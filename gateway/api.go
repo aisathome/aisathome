@@ -390,6 +390,7 @@ func (g *Gateway) chatPrepare(w http.ResponseWriter, c *chatCaller, body map[str
 	g.countPrompt(conv)
 	rt.setPrompt(conv, requestMaxTokens(body, g.cfg.DefaultMaxTokens))
 	rt.who, rt.conv = keyHash(c.userKey), conv.hashes
+	rt.avoid = g.avoid.nodes(rt.who, rt.conv, time.Now())        // nodes that failed this prompt lately go last (redo.go)
 	discarded := g.noteDiscards(rt.who, conv.prompt, time.Now()) // answers this prompt throws away (discard.go)
 	// A request that continues a session stays on the model that answered it (session.go).
 	rt.model = g.binds.model(rt.who, conv.prompt, want, time.Now())
@@ -407,11 +408,12 @@ func (g *Gateway) chatPrepare(w http.ResponseWriter, c *chatCaller, body map[str
 	return &chatJob{req: req, rt: rt, reqText: reqText, queueWait: queueWait}, true
 }
 
-// chatExecute finds a node and runs the request on it: one retry on another connection while no
-// output went out, and for preempted science a place behind the people.
+// chatExecute finds a node and runs the request on it: redone on another node, up to maxRedos times,
+// while no output went out (redo.go), and for preempted science a place behind the people.
 func (g *Gateway) chatExecute(w http.ResponseWriter, r *http.Request, job *chatJob) {
 	rt, req := job.rt, job.req
-	defer g.liveStart(req)() // the named task's call in flight until here, however it ends (tasks_live.go)
+	defer g.liveStart(req)()  // the named task's call in flight until here, however it ends (tasks_live.go)
+	defer g.chargeUnsent(req) // the attempt the request ended with, if nothing of it reached the client (redo.go)
 	start := time.Now()
 	deadline := start.Add(time.Duration(job.queueWait) * time.Second)
 	preempted := 0
@@ -423,7 +425,9 @@ func (g *Gateway) chatExecute(w http.ResponseWriter, r *http.Request, job *chatJ
 		}
 		g.press.outcome(outcome, time.Now())
 	}()
-	for attempt := 0; attempt < 2; attempt++ { // one retry before any output, on another connection
+	var failed *nodeConn // the node of the attempt that failed, when this one redoes it
+	var failedModel string
+	for attempt := 0; attempt <= maxRedos; attempt++ {
 		n, model, why := g.pickWait(r.Context(), rt, deadline)
 		if !waited {
 			waited = true
@@ -445,6 +449,11 @@ func (g *Gateway) chatExecute(w http.ResponseWriter, r *http.Request, job *chatJ
 			}
 			return
 		}
+		if failed != nil { // another node redoes it: the failed attempt is not charged
+			req.unsent = 0
+			g.countRedone(failed, failedModel)
+			failed = nil
+		}
 		rt.exclude[n] = true
 		// Answers from every node but the requester's own are checked (guard.go); a pilot's even for
 		// its own account. An account's node is only flagged (guard.flagOnly), unless no person
@@ -456,10 +465,19 @@ func (g *Gateway) chatExecute(w http.ResponseWriter, r *http.Request, job *chatJ
 			gd.flagOnly = flagOnlyNode(n) && !req.unattended
 		}
 		started, err := g.run(w, r, req, n, model, gd)
+		if nodeAtFault(err, r.Context().Err() != nil) {
+			// Its next request (a redo, or the client's own retry of a broken stream) goes elsewhere
+			// while another node is free.
+			g.avoid.add(rt.who, n.id, rt.conv, time.Now())
+			if rt.avoid == nil {
+				rt.avoid = map[string]bool{}
+			}
+			rt.avoid[n.id] = true
+		}
 		if errors.Is(err, errPreempted) && !started {
 			// Nothing reached the client: send it again, behind the people, on any node (the
-			// one it gave up included). This is no failover attempt, and it gets some time to
-			// wait even near its deadline.
+			// one it gave up included). This is no redo, and it gets some time to wait even near
+			// its deadline.
 			if preempted++; preempted > maxPreemptRetries {
 				outcome = pressPreempted
 				preemptedError(w)
@@ -492,7 +510,16 @@ func (g *Gateway) chatExecute(w http.ResponseWriter, r *http.Request, job *chatJ
 			apiError(w, http.StatusServiceUnavailable, "the gateway is busy; try again shortly")
 			return
 		}
-		g.log.Warn("node failed before output, retrying", "node", n.id, "err", errCategory(err.Error()))
+		if r.Context().Err() != nil {
+			return // the client left: nothing to redo it for
+		}
+		if attempt < maxRedos {
+			g.log.Warn("node failed before output, redoing the request on another node", "node", n.id,
+				"err", errCategory(err.Error()), "redo", attempt+1)
+			failed, failedModel = n, model
+			// The attempt may have run long past the queue deadline: the redo still gets a fair wait.
+			deadline = later(deadline, time.Now().Add(redoWait))
+		}
 	}
 	apiError(w, http.StatusBadGateway, "request failed on all available nodes")
 }

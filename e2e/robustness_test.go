@@ -216,7 +216,7 @@ func wantCancel(t *testing.T, cancels <-chan string) {
 }
 
 // When the gateway gives up on a node after output began, the node is told to stop, the
-// client's stream ends with an error event, and the visible work is billed as failed.
+// client's stream ends with a retryable error event, and the visible work is billed as failed.
 func TestGatewayGivesUpMidAnswer(t *testing.T) {
 	for _, c := range []struct {
 		name, body, clientErr string
@@ -246,7 +246,7 @@ func TestGatewayGivesUpMidAnswer(t *testing.T) {
 			resp := r.do(t, "POST", "/v1/chat/completions", "user-key", c.body)
 			b, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
-			if resp.StatusCode != 200 || !strings.Contains(string(b), `"error":{"message":"`+c.clientErr+`"}`) {
+			if resp.StatusCode != 200 || !strings.Contains(string(b), `"error":{"code":"node_failed","message":"`+c.clientErr+`; try again","type":"server_error"}`) {
 				t.Fatalf("status %d, stream does not end with the error event: %.300s", resp.StatusCode, b)
 			}
 			wantCancel(t, cancels)

@@ -67,6 +67,9 @@ type route struct {
 	need       int    // context tokens: estimated prompt plus max_tokens
 	needMin    int    // prompt plus minOutputRoom: enough when no node fits need
 	exclude    map[*nodeConn]bool
+	// avoid holds the ids of nodes that failed this request, or the prompt it repeats or continues, lately
+	// (redo.go): tried only when no other node is free, unlike exclude.
+	avoid map[string]bool
 	// For sticky routing: the requester (as the prefix cache keys it) and the block hashes of
 	// the rendered conversation. Empty: no preference.
 	who  string
@@ -330,7 +333,9 @@ func (g *Gateway) thresholdLocked(rt *route, now time.Time) int {
 // a free slot: the requester's own nodes first if it prefers them, then nodes whose operator
 // is under its share (or that hold this very conversation, already counted for it), then
 // any. Within each of these steps the node that holds the longest prefix of this conversation
-// for this requester comes first (stickyOrder), then the others round-robin. It returns the node and the local model name.
+// for this requester comes first (stickyOrder), then the others round-robin. Nodes the route
+// avoids (a node that failed this prompt lately, redo.go) come only after all of that found
+// none. It returns the node and the local model name.
 func (g *Gateway) pick(rt *route) (*nodeConn, string) {
 	now := time.Now()
 	var hits map[string]prefixHit
@@ -374,9 +379,10 @@ func (g *Gateway) pick(rt *route) (*nodeConn, string) {
 		return "", false
 	}
 	yields, shareOK := g.yieldsLocked(rt, now), g.shareOKLocked(rt, now)
+	avoiding := len(rt.avoid) > 0
 	try := func(ok func(*nodeConn) bool) (*nodeConn, string) {
 		allowed := func(n *nodeConn) bool {
-			return rt.allows(n, now) && !yields(n) && shareOK(n) && (ok == nil || ok(n))
+			return rt.allows(n, now) && !yields(n) && shareOK(n) && (ok == nil || ok(n)) && !(avoiding && rt.avoid[n.id])
 		}
 		for _, n := range sticky {
 			if !allowed(n) {
@@ -403,22 +409,30 @@ func (g *Gateway) pick(rt *route) (*nodeConn, string) {
 		return nil, ""
 	}
 	own := rt.own
-	if rt.preferSelf && rt.self != "" {
-		if n, m := try(own); n != nil {
-			return n, m // serving oneself counts for no share
-		}
-	}
 	over, seen := g.overShareLocked(now, key)
 	// counted: the request goes on with a conversation this node holds, and that conversation
 	// already counts for the node's operator in the window. It adds nothing to the share.
 	counted := func(n *nodeConn) bool { return hits[n.id].cont && seen(n.operator) }
-	n, m := try(func(n *nodeConn) bool {
-		// Not own(n): an own node is never capped (it serves through try(nil) below, and counts for
-		// no share), but without the account's preference it is not preferred either.
-		return !over(n.operator) || counted(n)
-	})
-	if n == nil {
-		n, m = try(nil) // every free node is over its share: better served than waiting
+	choose := func() (*nodeConn, string) {
+		if rt.preferSelf && rt.self != "" {
+			if n, m := try(own); n != nil {
+				return n, m // serving oneself counts for no share
+			}
+		}
+		n, m := try(func(n *nodeConn) bool {
+			// Not own(n): an own node is never capped (it serves through try(nil) below, and counts for
+			// no share), but without the account's preference it is not preferred either.
+			return !over(n.operator) || counted(n)
+		})
+		if n == nil {
+			n, m = try(nil) // every free node is over its share: better served than waiting
+		}
+		return n, m
+	}
+	n, m := choose()
+	if n == nil && avoiding {
+		avoiding = false // only nodes that failed the requester lately are free: better one of them than waiting
+		n, m = choose()
 	}
 	if n != nil && !own(n) && !counted(n) {
 		g.shares = append(g.shares, shareEntry{now, n.operator, key})

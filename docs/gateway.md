@@ -71,6 +71,36 @@ answers only flagged, and their users must approve commands themselves.
 Every attempt is also logged, for every key, as `msg="chat request" req=<request id>
 node=<node id> ok=<true|false>` (no user, no content); a failover shows as two lines.
 
+### When a node fails in the middle of an answer
+
+A node can go away while it answers: a BOINC pilot whose task BOINC stops (it pauses, leaves, and
+the wrapper kills it 10 s later), a spot instance taken back, a laptop closed, a network drop. It
+can also stall or its engine can fail. What the gateway does depends on what reached the client
+(`gateway/redo.go`):
+
+- **Nothing yet** (a non-streaming request, or a stream before its first chunk): the gateway redoes
+  the whole request on another node, at most 2 times, with the same routing: the model or role,
+  the conversation's model, the project's `min_node_ctx`, own nodes only, personal data. A redo
+  waits for a busy node until the request's `queue_timeout_seconds` deadline, and at least 15 s
+  after the failure. A paused node, such as a pilot that is stopping, takes no request. The client
+  gets one answer, or 502 when the last attempt failed too.
+- **Part of a stream**: the stream ends, without `[DONE]`, with the error event `{"error":
+  {"code": "node_failed", "message": "<what happened>; try again", "type": "server_error"}}`.
+  opencode 2.x classifies it as a provider-side failure and retries the step with a fresh request;
+  the OpenAI SDKs (Python, Node) raise an `APIError` for the application to retry.
+
+Either way the node that failed is tried last, for 5 minutes and while another node is free, for
+the requester's requests that repeat or continue the failed prompt: the client's retry carries the
+same conversation, which the routing would otherwise send back to the node that holds it. The
+requester's other conversations (a project's other sessions) keep their nodes.
+
+Each attempt keeps its own usage record (`outcome: failed` for the failed one) and its credit under
+the usual rules (none for a failed answer); the failure counts (below) add `redone` to the failed
+node's row. The daily budget is charged for what reached the client: an attempt of which nothing
+reached the client is charged only when the request ends with it (the 502), never when another node
+redid it, so a redone request costs what its answer costs. A stream that broke off is charged for
+what it sent; the client's retry is a request of its own.
+
 ## Workload classes and science projects
 
 Every chat request has a **class**: `chat` (people in the chat front end, through a
@@ -801,7 +831,8 @@ also counts, per UTC day, node and model (with the context the node announced), 
 answer (`ok`), cut by `finish_reason` `length` at `max_tokens` or before it (the node's context was full),
 an engine error event in the stream (context exceeded, a tool call llama-server could not parse, other),
 another failure by category (`context_length_exceeded` before generation, `engine returned 500`, `node
-stalled`, ...), cancelled, preempted, blocked; answers with an unusable tool call; and the requests refused
+stalled`, ...), cancelled, preempted, blocked; answers with an unusable tool call; failed attempts the
+gateway redid on another node (`redone`, above); and the requests refused
 before any node (`too_long`, with the session's model when the request continues one: a session that began on
 a 16 GB node stays on its model). Counts only, never text, error messages, users or operators; kept 35 days in
 `state_dir/failures.json` (saved every 5 s and on close). `accounts node-failures [days] [node]` prints them

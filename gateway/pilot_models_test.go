@@ -226,7 +226,8 @@ func TestPilotCheckMatchesAllows(t *testing.T) {
 		"consent":          {func(rt *route) { rt.consent = true }},
 		"need":             {func(rt *route) { rt.need = 1 << 20 }},
 		"needMin":          {func(rt *route) { rt.needMin = 1 << 20 }},
-		"exclude":          {func(rt *route) { rt.exclude[other] = true }}, // connections that failed it; never a new one
+		"exclude":          {func(rt *route) { rt.exclude[other] = true }},                   // connections that failed it; never a new one
+		"avoid":            {func(rt *route) { rt.avoid = map[string]bool{other.id: true} }}, // only an order, by node id
 		"who":              {func(rt *route) { rt.who = "acct-y" }},
 		"conv":             {func(rt *route) { rt.conv = []uint64{1, 2} }},
 		"class":            nil, // every class is the base of each case below

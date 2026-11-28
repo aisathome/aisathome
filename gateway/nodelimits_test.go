@@ -386,8 +386,10 @@ func TestQueueBudgetEndsStreamWithError(t *testing.T) {
 		fill func(g *Gateway, n *nodeConn)
 		want string
 	}{
-		{"gateway", func(g *Gateway, _ *nodeConn) { g.qbytes.Store(maxQueuedTotal) }, "the gateway is busy; try again"},
-		{"node", func(_ *Gateway, n *nodeConn) { n.queued.Store(maxQueuedPerNode) }, "the node sent more than the gateway can hold for it"},
+		{"gateway", func(g *Gateway, _ *nodeConn) { g.qbytes.Store(maxQueuedTotal) },
+			`"error":{"message":"the gateway is busy; try again","type":"server_error"}`},
+		{"node", func(_ *Gateway, n *nodeConn) { n.queued.Store(maxQueuedPerNode) },
+			`"error":{"code":"node_failed","message":"the node sent more than the gateway can hold for it; try again","type":"server_error"}`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g := newTestGateway(t, Config{Keys: map[string]KeyInfo{"user-key": {User: "alice"}},
@@ -459,7 +461,7 @@ func TestQueueBudgetEndsStreamWithError(t *testing.T) {
 			write(protocol.Msg{Type: protocol.TypeChunk, ReqID: id, Data: json.RawMessage(`{"choices":[{"index":0,"delta":{"content":"second"}}]}`)})
 			select {
 			case out := <-done:
-				if !strings.Contains(out, "first") || strings.Contains(out, "second") || !strings.Contains(out, `"error":{"message":"`+c.want+`"}`) {
+				if !strings.Contains(out, "first") || strings.Contains(out, "second") || !strings.Contains(out, c.want) {
 					t.Fatalf("stream: %s", out)
 				}
 			case <-time.After(10 * time.Second):
