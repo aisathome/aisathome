@@ -114,8 +114,26 @@ jobs:
         uses: ./.github/actions/go
         with:
           cache: test
-      - name: go test -race (all but e2e)
-        run: go test -race -count=1 $(go list ./... | grep -v -E '/e2e(/|$)')
+      - name: go test -race (all but e2e; the gateway as 3 processes)
+        # The gateway's tests run one at a time and take most of this step, so its test binary runs
+        # as 3 processes, each every 3rd test (by -test.list order), while the other packages run
+        # beside them. A shard's full output only when it fails.
+        run: |
+          go test -race -c -o "$RUNNER_TEMP/gw.test" ./gateway
+          tests="$(cd gateway && "$RUNNER_TEMP/gw.test" -test.list '.*' | grep -E '^(Test|Example|Fuzz)')"
+          pids=()
+          for i in 0 1 2; do
+            part="$(awk -v i="$i" 'NR % 3 == i' <<<"$tests" | paste -sd'|')"
+            (cd gateway && "$RUNNER_TEMP/gw.test" -test.count=1 -test.timeout=10m -test.run "^($part)\$" > "$RUNNER_TEMP/gw-$i.log" 2>&1) &
+            pids+=("$!")
+          done
+          fail=0
+          go test -race -count=1 $(go list ./... | grep -v -E '/e2e(/|$)|/gateway$') || fail=1
+          for i in 0 1 2; do
+            if wait "${pids[$i]}"; then echo "gateway shard $i: $(tail -1 "$RUNNER_TEMP/gw-$i.log")"
+            else echo "gateway shard $i failed:"; cat "$RUNNER_TEMP/gw-$i.log"; fail=1; fi
+          done
+          exit "$fail"
       - name: the CPU-bound tests, without -race
         # They time scanning code (linear, not quadratic) or replay the model check's 100 prompts:
         # about 15 times slower under -race, with no goroutines for it to check, so the race run
