@@ -151,6 +151,18 @@ func (s *sessionBinds) continued(c convMark, t string, ch []uint64) bool {
 	return prev == c.full && s.step(prev, t[k*bindBlock:c.n]) == c.tail
 }
 
+// startsWith reports whether the nonce-free prompt t (chain ch) starts with all of c (or is c).
+func (s *sessionBinds) startsWith(c convMark, t string, ch []uint64) bool {
+	if c.n == 0 || len(t) < c.n {
+		return false
+	}
+	k, prev := c.n/bindBlock, uint64(0)
+	if k > 0 {
+		prev = ch[k-1]
+	}
+	return prev == c.full && s.step(prev, t[k*bindBlock:c.n]) == c.tail
+}
+
 // bind records that model m answered a conversation; forms are its text as a later request
 // can start (meter.conversations: the prompt and the answer, rendered the ways it reappears).
 func (s *sessionBinds) bind(who string, forms []string, m protocol.ModelInfo, now time.Time) {

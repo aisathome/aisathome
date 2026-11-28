@@ -59,18 +59,6 @@ type discardRef struct {
 	Node  string `json:"node"`
 }
 
-// startsWith reports whether the nonce-free prompt t (chain ch) starts with all of c (or is c).
-func (d *discardTracker) startsWith(c convMark, t string, ch []uint64) bool {
-	if c.n == 0 || len(t) < c.n {
-		return false
-	}
-	k, prev := c.n/bindBlock, uint64(0)
-	if k > 0 {
-		prev = ch[k-1]
-	}
-	return prev == c.full && d.h.step(prev, t[k*bindBlock:c.n]) == c.tail
-}
-
 // answered remembers an answer of node (operator op, request reqID) to who's prompt, with forms its
 // conversation as later prompts start.
 func (d *discardTracker) answered(who, prompt string, forms []string, node, op, reqID string, now time.Time) {
@@ -133,7 +121,7 @@ func (d *discardTracker) next(who, prompt string, now time.Time) []openAnswer {
 		}
 		kept := false
 		for _, f := range a.forms {
-			if d.startsWith(f, t, ch) {
+			if d.h.startsWith(f, t, ch) {
 				kept = true
 				break
 			}
@@ -141,7 +129,7 @@ func (d *discardTracker) next(who, prompt string, now time.Time) []openAnswer {
 		switch {
 		case kept:
 			closed[a.reqID] = true
-		case d.startsWith(a.prompt, t, ch):
+		case d.h.startsWith(a.prompt, t, ch):
 			closed[a.reqID] = true
 			out = append(out, a)
 		}

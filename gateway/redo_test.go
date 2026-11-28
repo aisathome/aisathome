@@ -5,7 +5,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -405,86 +405,66 @@ func TestRedoKeepsTheRoute(t *testing.T) {
 // The remembered failures are per requester and prompt (a request that repeats or continues the failed
 // prompt, not another conversation), expire, and are bounded.
 func TestAvoids(t *testing.T) {
-	g := newTestGateway(t, Config{})
-	defer g.Close()
-	conv := func(s string) []uint64 { return g.pcache.blockHashes(s) }
 	failed := strings.Repeat("a long agent session's prompt ", 100)
 	a := newAvoids()
 	now := time.Now()
-	a.add("alice", "n1", conv(failed), now)
-	a.add("alice", "n2", conv(failed), now.Add(time.Minute))
-	if got := a.nodes("alice", conv(failed), now.Add(time.Second)); !got["n1"] || !got["n2"] || len(got) != 2 {
+	a.add("alice", "n1", failed, now)
+	a.add("alice", "n2", failed, now.Add(time.Minute))
+	if got := a.nodes("alice", failed, now.Add(time.Second)); !got["n1"] || !got["n2"] || len(got) != 2 {
 		t.Fatalf("the same prompt avoids %v", got)
 	}
-	if got := a.nodes("alice", conv(failed+strings.Repeat(" and its next turn", 50)), now); !got["n1"] {
+	if got := a.nodes("alice", failed+strings.Repeat(" and its next turn", 50), now); !got["n1"] {
 		t.Fatalf("a prompt that continues it avoids %v", got)
 	}
-	if got := a.nodes("alice", conv(strings.Repeat("another session ", 100)), now); got != nil {
+	if got := a.nodes("alice", strings.Repeat("another session ", 100), now); got != nil {
 		t.Fatalf("another conversation avoids %v", got)
 	}
-	if got := a.nodes("alice", conv(failed[:len(failed)/2]), now); got != nil {
+	if got := a.nodes("alice", failed[:len(failed)/2], now); got != nil {
 		t.Fatalf("a shorter prompt avoids %v", got)
 	}
-	if got := a.nodes("bob", conv(failed), now); got != nil {
+	if got := a.nodes("bob", failed, now); got != nil {
 		t.Fatalf("another requester avoids %v", got)
 	}
-	if got := a.nodes("alice", conv(failed), now.Add(avoidFor+time.Second)); !got["n2"] || got["n1"] {
+	// Another session that shares the long system prompt and differs only in its last few words (less
+	// than a cache block) is another conversation.
+	shared := strings.Repeat("the project's long system prompt ", 100)
+	a.add("erin", "n1", shared+"user: fix the parser", now)
+	if got := a.nodes("erin", shared+"user: add a test", now); got != nil {
+		t.Fatalf("a session sharing only the system prompt avoids %v", got)
+	}
+	if got := a.nodes("erin", shared+"user: fix the parser\nassistant: done", now); !got["n1"] {
+		t.Fatalf("the session's next turn avoids %v", got)
+	}
+	if got := a.nodes("alice", failed, now.Add(avoidFor+time.Second)); !got["n2"] || got["n1"] {
 		t.Fatalf("after n1 expired: %v", got)
 	}
-	if got := a.nodes("alice", conv(failed), now.Add(avoidFor+2*time.Minute)); got != nil {
+	if got := a.nodes("alice", failed, now.Add(avoidFor+2*time.Minute)); got != nil {
 		t.Fatalf("after both expired: %v", got)
 	}
-	a.add("carol", "n", conv("short"), now) // no whole block: sticks nowhere, not remembered
+	a.add("carol", "n", "short", now) // shorter than a cache block: sticks nowhere, not remembered
 	if len(a.m["carol"]) != 0 {
 		t.Fatalf("a prompt without a whole block is remembered: %v", a.m["carol"])
 	}
 	for i := range avoidPerWho + 5 {
-		a.add("dave", "n", conv(failed+strings.Repeat("x", 256*(i+1))), now)
+		a.add("dave", "n", failed+strings.Repeat("x", 256*(i+1)), now)
 	}
 	if len(a.m["dave"]) != avoidPerWho {
 		t.Fatalf("%d prompts remembered for one requester, at most %d", len(a.m["dave"]), avoidPerWho)
 	}
 	for i := range maxAvoid + 10 {
-		a.add(string(rune('a'+i%26))+strings.Repeat("x", i/26), "n", conv(failed), now)
+		a.add(string(rune('a'+i%26))+strings.Repeat("x", i/26), "n", failed, now)
 	}
 	if len(a.m) > maxAvoid {
 		t.Fatalf("%d requesters remembered, at most %d", len(a.m), maxAvoid)
 	}
-	a.add("late", "n", conv(failed), now.Add(avoidFor+time.Second)) // the old ones expired: room again
-	if a.nodes("late", conv(failed), now.Add(avoidFor+2*time.Second)) == nil {
+	a.add("late", "n", failed, now.Add(avoidFor+time.Second)) // the old ones expired: room again
+	if a.nodes("late", failed, now.Add(avoidFor+2*time.Second)) == nil {
 		t.Fatal("a new failure is not remembered once the old ones expired")
 	}
 	var nilA *avoids
-	nilA.add("x", "n", conv(failed), now)
-	if nilA.nodes("x", conv(failed), now) != nil {
+	nilA.add("x", "n", failed, now)
+	if nilA.nodes("x", failed, now) != nil {
 		t.Fatal("nil avoids")
-	}
-}
-
-// Which failures make a node avoided: its own, not the client's, the gateway's, a guard's or a
-// preemption, nor a conversation too long for its context.
-func TestNodeAtFault(t *testing.T) {
-	for _, c := range []struct {
-		err        error
-		clientGone bool
-		want       bool
-	}{
-		{errors.New("node disconnected"), false, true},
-		{errors.New("node stalled"), false, true},
-		{errors.New("engine stream ended early"), false, true},
-		{errTooMuchOutput, false, true},
-		{nil, false, false},
-		{context.Canceled, true, false},
-		{errors.New("node disconnected"), true, false},
-		{errClientSlow, false, false},
-		{errPreempted, false, false},
-		{&guardError{"rule"}, false, false},
-		{errGatewayBusy, false, false},
-		{errors.New("context_length_exceeded"), false, false},
-	} {
-		if got := nodeAtFault(c.err, c.clientGone); got != c.want {
-			t.Errorf("nodeAtFault(%v, %v) = %v", c.err, c.clientGone, got)
-		}
 	}
 }
 
@@ -523,5 +503,270 @@ func TestRedoWaitsPastTheQueueDeadline(t *testing.T) {
 	}
 	if r.served.Load() != 3 {
 		t.Fatalf("%d attempts, want 3", r.served.Load())
+	}
+}
+
+// engineError is the error event llama-server ends its stream with, as the node passes it on, and then
+// the node's own error for the stream that ended without its end (node.go).
+func engineError(n *redoNode, id, message string) {
+	b, _ := json.Marshal(map[string]any{"error": map[string]any{"code": 500, "message": message, "type": "server_error"}})
+	n.write(protocol.Msg{Type: protocol.TypeChunk, ReqID: id, Data: b})
+	time.Sleep(20 * time.Millisecond)
+	n.write(protocol.Msg{Type: protocol.TypeError, ReqID: id, Error: "engine stream ended before the answer was complete"})
+}
+
+// An error event in the engine's stream is never passed on. Before any output the request is redone
+// (the event would have started a 200 stream and ruled the redo out); after some text the stream ends
+// with the gateway's retryable error only, not the engine's first, which a client would stop at. A
+// conversation too long for the context ends with the context error, and is not redone.
+func TestRedoEngineErrorEvent(t *testing.T) {
+	for _, c := range []struct {
+		name, body string
+		first      func(*redoNode, string)
+		check      func(t *testing.T, r *redoRig, code int, body string)
+	}{
+		{"stream, first event", redoStreamBody, func(n *redoNode, id string) { engineError(n, id, "the engine broke") },
+			func(t *testing.T, r *redoRig, code int, body string) {
+				if code != 200 || !wholeStream(body) || r.served.Load() != 2 {
+					t.Fatalf("not redone: HTTP %d after %d attempts: %s", code, r.served.Load(), body)
+				}
+			}},
+		{"non-streaming", redoBody, func(n *redoNode, id string) { engineError(n, id, "the engine broke") },
+			func(t *testing.T, r *redoRig, code int, body string) {
+				if code != 200 || !strings.Contains(body, `"content":"Hello, world"`) || r.served.Load() != 2 {
+					t.Fatalf("not redone: HTTP %d after %d attempts: %s", code, r.served.Load(), body)
+				}
+			}},
+		{"stream, after text", redoStreamBody, func(n *redoNode, id string) {
+			n.write(textChunk(id, "Hel"))
+			time.Sleep(50 * time.Millisecond)
+			engineError(n, id, "the engine broke")
+		}, func(t *testing.T, r *redoRig, code int, body string) {
+			want := `data: {"error":{"code":"node_failed","message":"the node's engine failed; try again","type":"server_error"}}`
+			if code != 200 || !strings.Contains(body, `"Hel"`) || !strings.HasSuffix(strings.TrimSpace(body), want) ||
+				strings.Count(body, `"error"`) != 1 || r.served.Load() != 1 {
+				t.Fatalf("HTTP %d after %d attempts, not the gateway's error alone: %s", code, r.served.Load(), body)
+			}
+		}},
+		{"stream, context exceeded", redoStreamBody, func(n *redoNode, id string) {
+			engineError(n, id, "Context size has been exceeded.")
+		}, func(t *testing.T, r *redoRig, code int, body string) {
+			if code != http.StatusBadRequest || !strings.Contains(body, "context_length_exceeded") || r.served.Load() != 1 {
+				t.Fatalf("HTTP %d after %d attempts: %s", code, r.served.Load(), body)
+			}
+			if len(r.g.avoid.m) != 0 {
+				t.Fatalf("a conversation too long for the context made its node avoided: %v", r.g.avoid.m)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRedoRig(t, c.first)
+			r.node("a", "node-token", false)
+			r.node("b", "node-token", false)
+			code, body := r.post(c.body)
+			if strings.Contains(body, "the engine broke") || strings.Contains(body, `"code":500`) {
+				t.Fatalf("the engine's error reached the client: %s", body)
+			}
+			c.check(t, r, code, body)
+		})
+	}
+}
+
+// eventWriter is a client that reads a stream: at the event that ends it with the failed node's error
+// it runs at, as the client could act on it at once.
+type eventWriter struct {
+	*httptest.ResponseRecorder
+	at func()
+}
+
+func (w *eventWriter) Write(b []byte) (int, error) {
+	if strings.Contains(string(b), `"node_failed"`) {
+		w.at()
+	}
+	return w.ResponseRecorder.Write(b)
+}
+
+// The failed node is remembered for the prompt before the client can read the stream's error event
+// (it may retry at once), and also when the client leaves right after it.
+func TestRedoBlameBeforeTheErrorEvent(t *testing.T) {
+	for _, leave := range []bool{false, true} {
+		r := newRedoRig(t, engineDies)
+		r.node("a", "node-token", false)
+		caller := &chatCaller{acct: KeyInfo{User: "alice"}, userKey: "alice", class: ClassAgent, charge: []string{"alice"}}
+		job := prepared(t, r.g, caller, strings.Repeat("Prove that the sum of two even numbers is even. ", 40),
+			map[string]any{"stream": true})
+		avoided := func() bool { return r.g.avoid.nodes(keyHash("alice"), job.req.conv.prompt, time.Now())["a"] }
+		ctx, cancel := context.WithCancel(context.Background())
+		var atEvent bool
+		w := &eventWriter{ResponseRecorder: httptest.NewRecorder(), at: func() {
+			atEvent = avoided()
+			if leave {
+				cancel()
+			}
+		}}
+		r.g.chatExecute(w, httptest.NewRequest("POST", "/v1/chat/completions", nil).WithContext(ctx), job)
+		cancel()
+		if !strings.Contains(w.Body.String(), `"node_failed"`) {
+			t.Fatalf("no error event: %s", w.Body)
+		}
+		if !atEvent || !avoided() {
+			t.Fatalf("client leaves %v: the node is avoided at the error event %v, after it %v", leave, atEvent, avoided())
+		}
+	}
+}
+
+// A node that failed a request does not redo it, also not once it reconnected: the redo waits for
+// another node.
+func TestRedoExcludesTheNodeOnReconnect(t *testing.T) {
+	r := newRedoRig(t, nil)
+	var hung atomic.Bool
+	r.script = func(n *redoNode, id, body string) {
+		switch {
+		case strings.Contains(body, "blocker"):
+			time.Sleep(1500 * time.Millisecond)
+			answer(n, id)
+		case n.id == "a" && hung.CompareAndSwap(false, true): // the first attempt: ended by the reconnect
+		default:
+			answer(n, id)
+		}
+	}
+	one := protocol.ModelInfo{Name: "qwen3.8-27b-q4", Roles: []string{"deep"}, Slots: 1, Ctx: 32768}
+	r.node("b", "node-token", false, one)
+	blocked := make(chan int, 1)
+	go func() {
+		code, _ := r.post(`{"model":"deep","messages":[{"role":"user","content":"blocker"}]}`)
+		blocked <- code
+	}()
+	waitFor(t, func() bool { return r.served.Load() == 1 })
+	r.node("a", "node-token", false, one)
+	got := make(chan string, 1)
+	go func() {
+		code, body := r.post(redoBody)
+		got <- fmt.Sprint(code, " ", body)
+	}()
+	waitFor(t, func() bool { return hung.Load() })
+	r.node("a", "node-token", false, one) // the same node connects again: its old connection is closed
+	if res := <-got; !strings.HasPrefix(res, "200 ") || !strings.Contains(res, "Hello, world") {
+		t.Fatalf("redo: %s", res)
+	}
+	if code := <-blocked; code != 200 {
+		t.Fatalf("blocker: HTTP %d", code)
+	}
+	if r.requests("a") != 1 || r.requests("b") != 2 {
+		t.Fatalf("requests: a %d, b %d; the redo went back to the node that failed it", r.requests("a"), r.requests("b"))
+	}
+}
+
+// A retry of a request with a secret in it avoids the node that failed it, although each request's
+// placeholder carries its own nonce (privacy.go).
+func TestRedoAvoidsAcrossSecretPlaceholders(t *testing.T) {
+	g := newTestGateway(t, Config{})
+	defer g.Close()
+	c := &chatCaller{acct: KeyInfo{User: "alice"}, userKey: "alice", class: ClassAgent, charge: []string{"alice"}}
+	content := "deploy with " + fakeKey + strings.Repeat(" and check the logs", 100)
+	first := prepared(t, g, c, content, nil)
+	g.avoid.add(keyHash("alice"), "n1", first.req.conv.prompt, time.Now())
+	retry := prepared(t, g, c, content, nil)
+	if retry.req.conv.prompt == first.req.conv.prompt {
+		t.Fatal("the placeholders have no nonce: the test tests nothing")
+	}
+	if !retry.rt.avoid["n1"] {
+		t.Fatalf("the retry does not avoid the node that failed it: %v", retry.rt.avoid)
+	}
+}
+
+// toolCallChunk is a piece of a streamed tool call's arguments.
+func toolCallChunk(id, args string) protocol.Msg {
+	b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{
+		"tool_calls": []any{map[string]any{"index": 0, "id": "call_1", "type": "function",
+			"function": map[string]any{"name": "write_file", "arguments": args}}}}}}})
+	return protocol.Msg{Type: protocol.TypeChunk, ReqID: id, Data: b}
+}
+
+// A stream that broke off is charged for what reached the client, not for a tool call the guard was
+// still holding when its node went away.
+func TestRedoBrokenStreamChargedForWhatWasDelivered(t *testing.T) {
+	plain := newRedoRig(t, dropMid)
+	plain.node("a", "node-token", false)
+	if code, body := plain.post(redoLongStream); code != 200 || !strings.Contains(body, "node_failed") {
+		t.Fatalf("HTTP %d %s", code, body)
+	}
+	want := plain.budget(1)
+
+	r := newRedoRig(t, func(n *redoNode, id string) {
+		n.write(textChunk(id, "Hel"))
+		for range 40 {
+			n.write(toolCallChunk(id, strings.Repeat("held back ", 20)))
+		}
+		time.Sleep(50 * time.Millisecond)
+		n.close()
+	})
+	r.node("a", "node-token", false)
+	code, body := r.post(redoLongStream)
+	if code != 200 || !strings.Contains(body, "node_failed") || strings.Contains(body, "held back") {
+		t.Fatalf("HTTP %d %s", code, body)
+	}
+	if got := r.budget(want); got != want {
+		t.Fatalf("charged %d, what reached the client costs %d", got, want)
+	}
+}
+
+// A request given up on because it did not take the node's output in time, before any output reached
+// the client, is not redone (the relay fell behind; another node would not change that) and is charged
+// once.
+func TestRedoNotForASlowClient(t *testing.T) {
+	r := newRedoRig(t, func(n *redoNode, id string) { n.write(textChunk(id, "Hel")) }) // then nothing more
+	r.node("a", "node-token", false)
+	r.node("b", "node-token", false)
+	got := make(chan string, 1)
+	go func() {
+		code, body := r.post(redoBody)
+		got <- fmt.Sprint(code, " ", body)
+	}()
+	var p *pendingReq
+	waitFor(t, func() bool {
+		r.g.mu.Lock()
+		var nodes []*nodeConn
+		for _, n := range r.g.node {
+			nodes = append(nodes, n)
+		}
+		r.g.mu.Unlock()
+		for _, n := range nodes {
+			n.mu.Lock()
+			for _, q := range n.pending {
+				p = q
+			}
+			n.mu.Unlock()
+		}
+		return p != nil
+	})
+	time.Sleep(100 * time.Millisecond) // "Hel" taken
+	p.giveUp(whyClientSlow)
+	if res := <-got; !strings.HasPrefix(res, "503 ") {
+		t.Fatalf("got %s, want 503", res)
+	}
+	if r.served.Load() != 1 {
+		t.Fatalf("%d attempts: a request whose client was too slow was redone", r.served.Load())
+	}
+	if used := r.budget(1); used <= 0 {
+		t.Fatal("the attempt was not charged")
+	}
+}
+
+// A redo is counted on the day its attempt failed, not the day the next node took it.
+func TestCountRedoneOnTheDayOfTheFailure(t *testing.T) {
+	g := newTestGateway(t, Config{})
+	defer g.Close()
+	n := &nodeConn{id: "a", models: []protocol.ModelInfo{{Name: "m", Ctx: 8192}}}
+	yesterday := time.Now().Add(-24 * time.Hour)
+	g.countRedone(n, "m", yesterday)
+	g.fails.mu.Lock()
+	defer g.fails.mu.Unlock()
+	found := false
+	for _, row := range g.fails.days[yesterday.UTC().Format(time.DateOnly)] {
+		found = found || (row.Node == "a" && row.Kinds[kindRedone] == 1)
+	}
+	if !found {
+		t.Fatalf("the redo is not counted on the day of the failure: %v", g.fails.days)
 	}
 }

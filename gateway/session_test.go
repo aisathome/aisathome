@@ -192,7 +192,7 @@ func free(n *nodeConn) {
 // is free and its own is busy. A request with no session takes any node serving the role.
 func TestPickHeldToSessionModel(t *testing.T) {
 	s, big, std := tierRig(t)
-	rt := &route{want: "deep", model: modelQ3.Name, exclude: map[*nodeConn]bool{}}
+	rt := &route{want: "deep", model: modelQ3.Name, exclude: map[string]bool{}}
 	for i := 0; i < 3; i++ { // round-robin would alternate
 		n, model := s.g.pick(rt)
 		if n != std || model != modelQ3.Name {
@@ -207,7 +207,7 @@ func TestPickHeldToSessionModel(t *testing.T) {
 	std.inflight = 0
 	seen := map[*nodeConn]bool{}
 	for i := 0; i < 4; i++ {
-		n, _ := s.g.pick(&route{want: "deep", exclude: map[*nodeConn]bool{}})
+		n, _ := s.g.pick(&route{want: "deep", exclude: map[string]bool{}})
 		seen[n] = true
 		free(n)
 	}
@@ -226,7 +226,7 @@ func TestSessionModelOffline(t *testing.T) {
 		s.g.mu.Lock()
 		delete(s.g.node, std.id) // the 16 GB node left
 		s.g.mu.Unlock()
-		rt := &route{want: "deep", model: modelQ3.Name, exclude: map[*nodeConn]bool{}}
+		rt := &route{want: "deep", model: modelQ3.Name, exclude: map[string]bool{}}
 		start := time.Now()
 		n, _, why := s.g.pickWait(context.Background(), rt, start.Add(200*time.Millisecond))
 		if n != nil || why != timedOut || time.Since(start) < 200*time.Millisecond {
@@ -264,7 +264,7 @@ func TestSessionModelOffline(t *testing.T) {
 		s.g.mu.Unlock()
 		got := make(chan *nodeConn, 1)
 		go func() {
-			n, _, _ := s.g.pickWait(context.Background(), &route{want: "deep", model: modelQ3.Name, exclude: map[*nodeConn]bool{}},
+			n, _, _ := s.g.pickWait(context.Background(), &route{want: "deep", model: modelQ3.Name, exclude: map[string]bool{}},
 				time.Now().Add(10*time.Second))
 			got <- n
 		}()

@@ -47,8 +47,8 @@ func (g *Gateway) signal() {
 }
 
 // route is the placement policy of one request: the model or role, and which nodes may see
-// it. exclude holds connections that already failed this request; a node that reconnected
-// is a new connection and may be tried.
+// it. exclude holds the ids of nodes that already failed this request: a node that reconnected
+// is the same node, and does not get it again either (redo.go).
 type route struct {
 	want        string
 	model       string // only nodes serving this model name: the session's (session.go); "" = any serving want
@@ -66,8 +66,8 @@ type route struct {
 	consent    bool   // the key allows volunteer nodes for agents
 	need       int    // context tokens: estimated prompt plus max_tokens
 	needMin    int    // prompt plus minOutputRoom: enough when no node fits need
-	exclude    map[*nodeConn]bool
-	// avoid holds the ids of nodes that failed this request, or the prompt it repeats or continues, lately
+	exclude    map[string]bool
+	// avoid holds the ids of nodes that failed the prompt this request repeats or continues, lately
 	// (redo.go): tried only when no other node is free, unlike exclude.
 	avoid map[string]bool
 	// For sticky routing: the requester (as the prefix cache keys it) and the block hashes of
@@ -220,7 +220,7 @@ func (rt *route) own(n *nodeConn) bool {
 // own data on one's own machine. Caller holds g.mu (n.held, n.probEnd).
 func (rt *route) allows(n *nodeConn, now time.Time) bool {
 	switch {
-	case rt.exclude[n] || n.held:
+	case rt.exclude[n.id] || n.held:
 		return false
 	case n.anon && (rt.class != ClassScience || !n.admitted):
 		return false // a node without an account: science only, and only once the model check admitted it (anon.go)

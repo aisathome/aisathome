@@ -889,7 +889,7 @@ func TestPilotNotOwnForPlacement(t *testing.T) {
 	r.bind(id, "5")
 	n := r.pilotNode(cred, 1)
 	n.deadline = time.Now().Add(time.Hour) // pick checks the deadline against the real clock, not the rig's
-	rt := &route{want: "m", class: ClassScience, project: "lab", self: n.operator, preferSelf: true, exclude: map[*nodeConn]bool{}}
+	rt := &route{want: "m", class: ClassScience, project: "lab", self: n.operator, preferSelf: true, exclude: map[string]bool{}}
 	got, _ := r.g.pick(rt)
 	if got != n {
 		t.Fatalf("picked %v", got)

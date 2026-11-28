@@ -56,10 +56,11 @@ func TestRedoWhenANodeStopsMidAnswer(t *testing.T) {
 		name, body string
 		first      time.Duration // the stopping node's engine: time to its first token
 		redone     bool          // the client gets the other node's whole answer
+		records    int           // usage records once redone: the failed attempt's only if it generated text
 	}{
-		{"non-streaming, mid-answer", `{"model":"deep","messages":[{"role":"user","content":"hi"}]}`, 50 * time.Millisecond, true},
-		{"stream, before the first token", `{"model":"deep","stream":true,"messages":[{"role":"user","content":"hi"}]}`, 10 * time.Second, true},
-		{"stream, mid-answer", `{"model":"deep","stream":true,"messages":[{"role":"user","content":"hi"}]}`, 50 * time.Millisecond, false},
+		{"non-streaming, mid-answer", `{"model":"deep","messages":[{"role":"user","content":"hi"}]}`, 50 * time.Millisecond, true, 2},
+		{"stream, before the first token", `{"model":"deep","stream":true,"messages":[{"role":"user","content":"hi"}]}`, 10 * time.Second, true, 1},
+		{"stream, mid-answer", `{"model":"deep","stream":true,"messages":[{"role":"user","content":"hi"}]}`, 50 * time.Millisecond, false, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRigCfg(t, nil)
@@ -111,11 +112,18 @@ func TestRedoWhenANodeStopsMidAnswer(t *testing.T) {
 				if strings.Contains(c.body, `"stream":true`) && !strings.Contains(res.body, "data: [DONE]") {
 					t.Fatalf("the stream did not end: %s", res.body)
 				}
-				u := waitUsage(t, r, 1)
+				waitUsage(t, r, c.records)
+				time.Sleep(100 * time.Millisecond) // and no more after them
+				u := r.usage(t)
+				if len(u) != c.records {
+					t.Fatalf("%d usage records, want %d: %v", len(u), c.records, u)
+				}
+				outcomes := map[string]any{}
 				for _, rec := range u {
-					if rec["node"] == "pilot-a" && rec["outcome"] != "failed" || rec["node"] == "node-b" && rec["outcome"] != "ok" {
-						t.Fatalf("usage records: %v", u)
-					}
+					outcomes[fmt.Sprint(rec["node"])] = rec["outcome"]
+				}
+				if outcomes["node-b"] != "ok" || (c.records == 2 && outcomes["pilot-a"] != "failed") {
+					t.Fatalf("usage records: %v", u)
 				}
 				return
 			}

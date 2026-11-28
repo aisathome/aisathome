@@ -82,24 +82,31 @@ can also stall or its engine can fail. What the gateway does depends on what rea
   the whole request on another node, at most 2 times, with the same routing: the model or role,
   the conversation's model, the project's `min_node_ctx`, own nodes only, personal data. A redo
   waits for a busy node until the request's `queue_timeout_seconds` deadline, and at least 15 s
-  after the failure. A paused node, such as a pilot that is stopping, takes no request. The client
-  gets one answer, or 502 when the last attempt failed too.
+  after the failure. A paused node, such as a pilot that is stopping, takes no request, and a node
+  that failed the request does not get it again, also not after it reconnected. An error event in
+  the engine's own stream counts as such a failure: it is never passed on to the client. The client
+  gets one answer, or 502 when the last attempt failed too. A request the gateway gave up on because
+  its relay fell behind the node is not redone: it ends with 503 and `Retry-After`.
 - **Part of a stream**: the stream ends, without `[DONE]`, with the error event `{"error":
   {"code": "node_failed", "message": "<what happened>; try again", "type": "server_error"}}`.
   opencode 2.x classifies it as a provider-side failure and retries the step with a fresh request;
   the OpenAI SDKs (Python, Node) raise an `APIError` for the application to retry.
 
 Either way the node that failed is tried last, for 5 minutes and while another node is free, for
-the requester's requests that repeat or continue the failed prompt: the client's retry carries the
-same conversation, which the routing would otherwise send back to the node that holds it. The
-requester's other conversations (a project's other sessions) keep their nodes.
+the requester's requests that repeat or continue the failed prompt (all of it, with hidden secrets'
+placeholders compared without their per-request part): the client's retry carries the same
+conversation, which the routing would otherwise send back to the node that holds it. The failure is
+remembered before the stream's error event goes out, so a retry sent at once already avoids the
+node. The requester's other conversations (a project's other sessions, also those that share a
+long system prompt) keep their nodes.
 
 Each attempt keeps its own usage record (`outcome: failed` for the failed one) and its credit under
 the usual rules (none for a failed answer); the failure counts (below) add `redone` to the failed
 node's row. The daily budget is charged for what reached the client: an attempt of which nothing
 reached the client is charged only when the request ends with it (the 502), never when another node
 redid it, so a redone request costs what its answer costs. A stream that broke off is charged for
-what it sent; the client's retry is a request of its own.
+what reached the client, not for what the gateway still held back (a tool call the safety check had
+not released yet); the client's retry is a request of its own.
 
 ## Workload classes and science projects
 
