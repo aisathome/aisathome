@@ -94,7 +94,45 @@ jobs:
           key: staticcheck-${{ runner.os }}-v0.8.2-${{ github.sha }}
 
   test:
-    # Every package but e2e (its own job below), and the packaging scripts.
+    # Every Go package but e2e (its own job below). The packaging scripts' tests: the scripts job.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: MariaDB for the BOINC bridge's SQL test (started in the background)
+        # boinc/bridge/mysql_test.go runs the bridge's queries against a real server when the DSN is
+        # set, and waits for the server to answer; the image's pull overlaps Go's setup and cache.
+        # mariadb:lts (12.3.3) by digest.
+        run: |
+          (docker run -d --name bridge-mariadb -e MARIADB_ROOT_PASSWORD=ci -e MARIADB_DATABASE=boinc_test \
+            -p 127.0.0.1:3306:3306 docker.io/library/mariadb@sha256:4aaf88b3106382c8c18e49f0cec60267be618fc22f858c4503afb2a2555afed3 \
+            > "$RUNNER_TEMP/mariadb.log" 2>&1 &)
+          echo 'AISATHOME_BRIDGE_TEST_MYSQL=root:ci@tcp(127.0.0.1:3306)/boinc_test' >> "$GITHUB_ENV"
+      - id: go
+        uses: ./.github/actions/go
+        with:
+          cache: test
+      - name: go test -race (all but e2e)
+        run: go test -race -count=1 $(go list ./... | grep -v -E '/e2e(/|$)')
+      - name: MariaDB's start (when the tests failed)
+        if: ${{ failure() }}
+        run: |
+          cat "$RUNNER_TEMP/mariadb.log" || true
+          docker logs bridge-mariadb 2>&1 | tail -40 || true
+      - name: save the Go caches (main only)
+        if: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.cache-paths }}
+          key: ${{ steps.go.outputs.cache-key }}
+
+  scripts:
+    # The packaging scripts and the shell tests, beside the Go tests (they share nothing but the
+    # checkout): the installer, its handoff to the agent, node.sh, the bundle, a release build
+    # installed by install.sh, and the prove2me backfill. Go builds the agent, the bundle and the
+    # release, so this job keeps its own Go cache.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -104,16 +142,7 @@ jobs:
       - id: go
         uses: ./.github/actions/go
         with:
-          cache: test
-      - name: MariaDB for the BOINC bridge's SQL test
-        # boinc/bridge/mysql_test.go runs the bridge's queries against a real server when the DSN is
-        # set (the test waits for the server to answer). mariadb:lts (12.3.3) by digest.
-        run: |
-          docker run -d --name bridge-mariadb -e MARIADB_ROOT_PASSWORD=ci -e MARIADB_DATABASE=boinc_test \
-            -p 127.0.0.1:3306:3306 docker.io/library/mariadb@sha256:4aaf88b3106382c8c18e49f0cec60267be618fc22f858c4503afb2a2555afed3
-          echo 'AISATHOME_BRIDGE_TEST_MYSQL=root:ci@tcp(127.0.0.1:3306)/boinc_test' >> "$GITHUB_ENV"
-      - name: go test -race (all but e2e)
-        run: go test -race -count=1 $(go list ./... | grep -v -E '/e2e(/|$)')
+          cache: scripts
       - name: install.sh tests
         run: ./node/packaging/linux/install_test.sh
       - name: install.sh to aisathome-node handoff (the real installer in a user, mount and network namespace)
@@ -282,7 +311,7 @@ jobs:
     # The required status check: green only when every Linux check above is green (a failed
     # or skipped job counts as a failure here).
     if: ${{ always() }}
-    needs: [lint, test, e2e, browser, validator]
+    needs: [lint, test, scripts, e2e, browser, validator]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -290,7 +319,7 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "lint, test, e2e, browser, validator: $RESULTS"
+          echo "lint, test, scripts, e2e, browser, validator: $RESULTS"
           for r in $RESULTS; do [ "$r" = success ] || exit 1; done
 
   windows:
