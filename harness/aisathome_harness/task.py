@@ -40,7 +40,7 @@ class Caps:
     infra_retry: bool = True     # a round the endpoint's failures consumed runs again once
 
 
-def run_task(project: Project, task: Task, endpoint: Endpoint, caps: Caps = Caps(),
+def run_task(project: Project, task: Task, endpoint: Endpoint, caps: Caps = Caps(),  # noqa: B008  (Caps is never changed here)
              probe: Callable[[], bool] | None = None, room: Callable[[], None] | None = None,
              wait: Callable[[Callable[[], bool]], bool] = rounds.wait_for_gateway) -> dict:
     """The task to its end; returns rounds.json (with `final`). `probe` says whether the endpoint answers

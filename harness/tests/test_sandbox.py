@@ -14,7 +14,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from aisathome_harness import loop
 from aisathome_harness.host import Host
 from aisathome_harness.lean.toolchain import LeanToolchain
 from aisathome_harness.sandbox import container, sandbox
@@ -341,7 +340,7 @@ class Recipe(unittest.TestCase):
             sb.command("hello", None)
         self.stuck = set()
         for down in ("Cannot connect to the Docker daemon at unix:///var/run/docker.sock.",
-                     "unable to resolve docker endpoint: open /home/u/.docker/contexts/meta/x/meta.json: "
+                     "unable to resolve docker endpoint: open /home/u/.docker/contexts/meta/x/meta.json: "  # noqa: ISC004  (one message over two lines)
                      "no such file or directory",
                      "Error: No such container: another-container"):
             self.daemon_down = down                        # nothing confirms that this container is gone
@@ -582,7 +581,7 @@ class Host_(unittest.TestCase):
             (slots / "slot.1").unlink()
             os.symlink(victim, slots / "slot.1")
             with self.assertRaises(OSError):
-                h.slot_dir
+                h.slot_dir  # noqa: B018  (reading the property raises: that is the test)
             with self.assertRaises(OSError), h.slot():
                 pass
             self.assertFalse(victim.exists())

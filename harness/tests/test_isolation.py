@@ -17,7 +17,6 @@ from __future__ import annotations
 import os
 import stat
 import subprocess
-import sys
 import tempfile
 import textwrap
 import unittest

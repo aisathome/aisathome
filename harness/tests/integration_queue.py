@@ -24,9 +24,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from aisathome_harness import checkpoint as K  # noqa: E402
-from aisathome_harness import queue as Q  # noqa: E402
-from aisathome_harness import worker as W  # noqa: E402
+from aisathome_harness import checkpoint as K
+from aisathome_harness import queue as Q
+from aisathome_harness import worker as W
 
 
 # ----------------------------------------------------------------------------- the toy project's child
@@ -132,7 +132,7 @@ def main(argv=None) -> int:
         return on_claim
 
     logs: list[str] = []
-    say = lambda m: (logs.append(m), print(m, flush=True))      # noqa: E731
+    say = lambda m: (logs.append(m), print(m, flush=True))
     ca = Counting(c)
     wa = W.Worker(ca, name_a, root / "a" / "state", child, on_claim=on_claim_for(root / "a" / "work"), kinds=["other"],
                   heartbeat_s=2, poll_s=1, report_wait_s=2, checkpoints=True, hold_s=0 if hold_ok else None, log=say)

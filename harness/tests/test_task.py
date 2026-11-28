@@ -8,7 +8,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import unittest
 from pathlib import Path
 
@@ -165,7 +164,7 @@ class TemplateAdapter(unittest.TestCase):
             self.assertTrue(s.git.has_base())
             self.assertEqual(s.sandbox.name, s.sandbox.name.lower())
             self.assertIn("write" if False else "At most 30 steps", s.prompt(30, 30))
-            with self.assertRaises(Exception):
+            with self.assertRaises(Exception):  # noqa: B017  (any failure will do: submit must not go through)
                 p.submit(task, ws)
 
 
