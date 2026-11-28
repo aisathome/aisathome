@@ -35,10 +35,13 @@ chmod +x "$rel/b/aisathome-node-bundle-linux-amd64/install.sh" "$rel/b/aisathome
 # run <answer>: node.sh piped into sh as the one-liner does, the answer on the "terminal". The machine is
 # $tmp/root (empty: a fresh machine).
 mkdir -p "$tmp/root"
+# sleep: a twentieth of a second, whatever node.sh asks (its download loop waits a second a turn; no
+# check here depends on the wait)
+mkdir -p "$tmp/stubs"; printf '#!/bin/sh\nexec /bin/sleep 0.05\n' > "$tmp/stubs/sleep"; chmod +x "$tmp/stubs/sleep"
 run() {
   printf '%s\n' "$1" > "$tmp/tty"; : > "$tmp/calls"; rm -f "$tmp/calls.stdin"
   out="$(CALLS="$tmp/calls" AISATHOME_RELEASE_BASE="file://$rel" AISATHOME_SUDO="" AISATHOME_TTY="$tmp/tty" TMPDIR="$tmp" \
-    AISATHOME_ROOT="$tmp/root" sh < "$script" 2>&1)"; code=$?
+    AISATHOME_ROOT="$tmp/root" PATH="$tmp/stubs:$PATH" sh < "$script" 2>&1)"; code=$?
   calls="$(cat "$tmp/calls")" stdin="$(cat "$tmp/calls.stdin" 2>/dev/null)"
 }
 

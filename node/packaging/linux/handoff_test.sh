@@ -142,10 +142,9 @@ SH
 # journalctl: llama-server's log as $st/journal has it (none: a clean start).
 # shellcheck disable=SC2016 # a stub script: its $ are for the stub
 printf '#!/bin/sh\ncat "$HANDOFF_STATE/journal" 2>/dev/null\nexit 0\n' > "$tmp/stubs/journalctl"
-# sleep: none while $st/fast-sleep is there (the installer's 3-minute wait for an engine that never answers
-# /health), the real one otherwise.
-# shellcheck disable=SC2016 # a stub script: its $ are for the stub
-printf '#!/bin/sh\n[ -e "$HANDOFF_STATE/fast-sleep" ] && exit 0\nexec /bin/sleep "$@"\n' > "$tmp/stubs/sleep"
+# sleep: a twentieth of a second, whatever the installer asks (its 3-minute wait for an engine that never
+# answers /health, the seconds after a restart): no check here depends on the wait.
+printf '#!/bin/sh\nexec /bin/sleep 0.05\n' > "$tmp/stubs/sleep"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/stubs/useradd"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/stubs/userdel"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/stubs/chown"
@@ -268,7 +267,7 @@ node_bin="$tmp/bin/aisathome-node"
 # fresh: a machine with nothing installed.
 fresh() {
   rm -rf "$conf" /opt/aisathome-node /var/lib/aisathome-node /etc/systemd/system/aisathome-* /usr/local/bin/aisathome-node
-  rm -f "$st"/*.state "$st"/*.log "$st"/*.link "$st"/*.revoked "$st"/*.held "$st"/*.register "$st/journal" "$st/health" "$st/start-fails" "$st/fast-sleep"
+  rm -f "$st"/*.state "$st"/*.log "$st"/*.link "$st"/*.revoked "$st"/*.held "$st"/*.register "$st/journal" "$st/health" "$st/start-fails"
   echo 30 > "$st/tps"; : > "$st/systemctl.log"
 }
 # seed <gateway> [<token> [<record>|-]]: an earlier install: node.json for gateway (node id box-1),
@@ -764,24 +763,24 @@ want_code "update, slow, start refused: says it did not start" 1
 has "update, slow, start refused: says it did not start" "the node did not start again: sudo systemctl start aisathome-node"
 lacks "update, slow, start refused: says it did not start" "runs again"; booted "update, slow, start refused: says it did not start"
 
-# An engine that never answers /health (no wait: fast-sleep). Out of GPU memory on an update: stopped, start at
+# An engine that never answers /health. Out of GPU memory on an update: stopped, start at
 # boot unchanged. On a first install: stopped and disabled. llama-server that fell back to the CPU and then
 # could not allocate: stopped and disabled on an update too (the no-GPU case, not out of GPU memory).
-seed "$gwa" "$toka"; touch "$st/fast-sleep"; echo bad > "$st/health"
+seed "$gwa" "$toka"; echo bad > "$st/health"
 echo "cudaMalloc failed: out of memory" > "$st/journal"
 inst -- --keep-token
 want_code "update, out of GPU memory: stopped, boot unchanged" 1; has "update, out of GPU memory: stopped, boot unchanged" "ran out of GPU memory"
 booted "update, out of GPU memory: stopped, boot unchanged"; states "update, out of GPU memory: stopped, boot unchanged" inactive inactive
-fresh; touch "$st/fast-sleep"; echo bad > "$st/health"; echo "cudaMalloc failed: out of memory" > "$st/journal"
+fresh; echo bad > "$st/health"; echo "cudaMalloc failed: out of memory" > "$st/journal"
 inst -- --anonymous --enable-at-boot --gateway-url "$gwa"
 want_code "first install, out of GPU memory: stopped and disabled" 1; unbooted "first install, out of GPU memory: stopped and disabled"
-seed "$gwa" "$toka"; touch "$st/fast-sleep"; echo bad > "$st/health"
+seed "$gwa" "$toka"; echo bad > "$st/health"
 printf '%s\n' "warning: no usable GPU found, --gpu-layers option will be ignored" "llama_model_load: error loading model: unable to allocate CPU buffer" > "$st/journal"
 inst -- --keep-token
 want_code "update, CPU fallback then out of memory: stopped and disabled" 1
 has "update, CPU fallback then out of memory: stopped and disabled" "ran on the CPU, so the installer stopped it"
 unbooted "update, CPU fallback then out of memory: stopped and disabled"
-rm -f "$st/journal" "$st/health" "$st/fast-sleep"; echo 30 > "$st/tps"
+rm -f "$st/journal" "$st/health"; echo 30 > "$st/tps"
 
 if [[ $fails -gt 0 ]]; then echo "handoff: $fails failure(s)"; exit 1; fi
 echo "handoff: all tests passed"
