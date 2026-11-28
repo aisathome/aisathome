@@ -77,7 +77,7 @@ TOKENS = [
      INSTANCE),
     # `#` commands (the toolchain's, Mathlib's and its dependencies'); a `#` before another name is Mathlib's
     # cardinality notation (`#s`), and an unknown command at column 0 is a STRUCTURE refusal anyway
-    (r"(?<![\w.'!?])#(?:adaptation_note|aesop_\w+|allow_unused_tactic|browse|check\w*|clear_deprecations|"
+    (r"(?<![\w.'!?])#(?:adaptation_note|aesop_\w+|allow_unused_tactic|browse|check\w*|clear_deprecations|"  # noqa: ISC004  (one regex over several lines)
      r"click_suggestions|computability|conv|count_heartbeats!?|create_deprecated_module|defeq_abuse|discr_tree_\w+|"
      r"dump_\w+|ensure_defeq|eval!?|exit|explode|expr_graph|find\w*|grind_lint|guard\w*|help|html|import_\w+|"
      r"info_trees|instances|lint|list_linters|leansearch|loogle|moogle|log_keys|long_\w+|minimize_imports|"

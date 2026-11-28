@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 from typing import Callable
 
-from .lexer import code_mask  # noqa: E402,F401  (comments and literal text blanked; see lexer.py)
+from .lexer import code_mask  # comments and literal text blanked; see lexer.py
 
 WORD_RE = re.compile(r"\b(sorry|admit|native_decide)\b")
 

@@ -184,7 +184,7 @@ class S3Store:
             q = {"list-type": "2", "prefix": prefix, **({"continuation-token": token} if token else {})}
             root = ET.fromstring(self._request("GET", query=q))
             ns = {"s": root.tag.split("}")[0].strip("{")} if root.tag.startswith("{") else {}
-            find = (lambda e, t: e.findall(f"s:{t}", ns)) if ns else (lambda e, t: e.findall(t))
+            find = (lambda e, t: e.findall(f"s:{t}", ns)) if ns else (lambda e, t: e.findall(t))  # noqa: B023  (used within this pass of the loop)
             keys += [k.text for c in find(root, "Contents") for k in find(c, "Key")]
             trunc = find(root, "IsTruncated")
             nxt = find(root, "NextContinuationToken")

@@ -16,7 +16,6 @@ from pathlib import Path
 from unittest import mock
 
 from aisathome_harness import loop, rounds, safefs
-from aisathome_harness.hostgit import TreeGit
 
 HERE = Path(__file__).resolve().parent
 

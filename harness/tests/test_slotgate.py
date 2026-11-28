@@ -169,7 +169,7 @@ class NoSlots(unittest.TestCase):
         said = []
         g = boot([task("a", seq=1), task("b", seq=2)], log=said.append)
         self.assertEqual((g(), g.pick), (None, "a"))
-        self.assertEqual(said, ["gate: no model slots online; claiming a model task (a) so the gateway sees the demand "
+        self.assertEqual(said, ["gate: no model slots online; claiming a model task (a) so the gateway sees the demand "  # noqa: ISC004  (one line of the log over two)
                                 "for one"])
         g = boot([task("a", "leased", seq=1), task("b", seq=2)])
         self.assertEqual((g(), g.pick), (self.NONE, None))

@@ -238,7 +238,7 @@ async def pipe(r: asyncio.StreamReader, w: asyncio.StreamWriter, stats: dict, ke
     finally:
         try:
             w.close()
-        except Exception:
+        except Exception:  # noqa: BLE001, S110  (closing a connection that may be gone already)
             pass
 
 

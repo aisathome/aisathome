@@ -1200,7 +1200,7 @@ def _run_session(s: Session, base_url, key_file, model, wall_min, steps, resume,
                     "context": ctx, "context_source": ctx_src}
         segs_now = prior_segs + step_segments(segments + [seg_meta], round_no)
 
-        def tick(seg_active_s: float, done=list(segments), ck=ck, seg_meta=seg_meta, segs_now=segs_now):
+        def tick(seg_active_s: float, done=list(segments), ck=ck, seg_meta=seg_meta, segs_now=segs_now):  # noqa: B006  (a copy taken when tick is defined, on purpose)
             write_steps(raw, s.task_id, segs_now, read_lockwait(home), s.say)    # each step as it ends
             # run.json as soon as the session has an id, then every checkpoint_s with the diff
             try:
@@ -1215,8 +1215,8 @@ def _run_session(s: Session, base_url, key_file, model, wall_min, steps, resume,
                 write_partial_run(raw, {
                     "task": s.task_id, "model": model, "base_url": base_url, "session": ck["sid"],
                     "wall_cap_min": wall_min, "step_cap": steps, "events_start": ev_start,
-                    **({"first_edit_nudge": nudged} if nudged else {}),
-                    **({"loop_nudge": looped} if looped else {}), **({"step_continue": True} if told_on else {}),
+                    **({"first_edit_nudge": nudged} if nudged else {}),  # noqa: B023  (tick runs during this round and writes the counts as they are then)
+                    **({"loop_nudge": looped} if looped else {}), **({"step_continue": True} if told_on else {}),  # noqa: B023  (as above)
                     **({"followup_round": fu_round, "base_steps": base_steps, "round_tools": round_tools} if fu_round else {}),
                     **({"step_notice": notice} if notice else {}),
                     **({"retry_from": budget} if budget else {}),

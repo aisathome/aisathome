@@ -20,7 +20,7 @@ from unittest import mock
 
 from aisathome_harness import behaviour, evidence, loop_guard, stepmetrics
 from aisathome_harness.lean import axioms, pkgsets, sorry_text
-from aisathome_harness.sandbox import egress_forward, sandbox
+from aisathome_harness.sandbox import egress_forward
 
 
 def ev(kind: str, ts: int, **kw) -> dict:

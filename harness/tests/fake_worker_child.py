@@ -7,14 +7,13 @@ finds it resumes and finishes at once.
 """
 from __future__ import annotations
 
-import json
 import signal
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from aisathome_harness import worker as W  # noqa: E402
+from aisathome_harness import worker as W
 
 
 def run(spec: dict) -> dict:
