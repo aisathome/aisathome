@@ -484,14 +484,23 @@ jobs:
           key: ${{ steps.go.outputs.cache-key }}
 
   harness:
-    # harness/ (the Python package aisathome_harness): its offline tests. Standard library only, so the
-    # runner's own Python 3.12 (Ubuntu 24.04) runs them; no third-party action, nothing installed.
+    # harness/ (the Python package aisathome_harness): its lint, type check and offline tests. Standard
+    # library only, so the runner's own Python 3.12 (Ubuntu 24.04) runs the tests; only the lint and type
+    # check install anything (ruff and mypy, pinned by SHA-256 in harness/requirements-dev.txt).
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: ruff and mypy (harness)
+        # their settings and what they leave out, with the reasons: harness/pyproject.toml
+        working-directory: harness
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lint"
+          "$RUNNER_TEMP/lint/bin/pip" install -q --require-hashes -r requirements-dev.txt
+          "$RUNNER_TEMP/lint/bin/ruff" check --output-format github .
+          "$RUNNER_TEMP/lint/bin/mypy"
       - name: harness tests (offline)
         working-directory: harness
         run: |
