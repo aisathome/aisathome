@@ -112,7 +112,7 @@ What we expect of tests:
 4. **CI must pass.** The required checks are `check` (gofmt, vet, staticcheck, govulncheck, the
    internal-references lint, `go test -race`, the installer and bundle tests, the e2e tests and
    the browser test) and `site` (tests, `astro check`, build and `npm run check`). The Windows
-   and harness jobs run on every push too and should be green.
+   and harness jobs run on every pull request too and should be green.
 5. A maintainer reviews and merges, usually with "Rebase and merge". Gateway changes go live
    after a run on a staging gateway; node changes ship with the next tagged release.
 
