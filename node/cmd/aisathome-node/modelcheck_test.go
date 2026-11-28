@@ -122,6 +122,9 @@ func runMC(t *testing.T, env mcEnv, args ...string) (int, string, string) {
 // passes, the saved run compares offline (also against the older b11146 reference, with a note
 // on the build); changed answers fail.
 func TestModelcheckEndToEnd(t *testing.T) {
+	if raceEnabled {
+		t.Skip("CPU-bound (100 prompts, several times): runs without -race (ci.yml); TestModelcheckRecord runs the HTTP path under it")
+	}
 	ref, err := modelcheck.LoadBuiltin("qwen3.8-27b-iq4xs-b12342-rtx4090")
 	if err != nil {
 		t.Fatal(err)
@@ -201,6 +204,9 @@ func TestModelcheckEndToEnd(t *testing.T) {
 }
 
 func TestModelcheckCannotCheck(t *testing.T) {
+	if raceEnabled {
+		t.Skip("CPU-bound (it loads the built-in references): runs without -race (ci.yml)")
+	}
 	env := testEnv()
 	if code, _, errs := runMC(t, env, "-server", "http://192.0.2.1:8000"); code != mcCannot || !strings.Contains(errs, "not on this computer") {
 		t.Errorf("remote: %d %s", code, errs)

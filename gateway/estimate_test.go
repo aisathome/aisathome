@@ -155,7 +155,8 @@ func TestCountingIsBounded(t *testing.T) {
 		g.countPrompt(cp)
 		return cp.ids != nil
 	}
-	if !counted(1<<20 + 1) {
+	// (CPU-bound: without -race only; the slots below are the part with goroutines)
+	if !raceEnabled && !counted(1<<20+1) {
 		t.Fatal("a long prompt is not counted")
 	}
 	// With every slot taken a prompt waits, and goes on when one is free.
