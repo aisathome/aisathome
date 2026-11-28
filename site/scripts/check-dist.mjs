@@ -40,9 +40,11 @@ for (const f of html) {
 		if (!existsSync(join(dist, url)) && !existsSync(join(dist, url, 'index.html'))) errors.push(`${page}: broken dev log link ${url}`);
 	}
 	const sync = text.indexOf(`<script>${themeSync}</script>`);
-	const starlight = text.indexOf('window.StarlightThemeProvider');
+	// Starlight's own theme script in <head> (its ThemeProvider.astro): the line that sets the theme, found nowhere else.
+	const starlight = text.indexOf(`dataset.theme = theme === 'light' ? 'light' : 'dark'`);
 	if (sync < 0 || !themeSync.includes('aisathome_theme')) errors.push(`${page}: no theme script (src/scripts/theme-sync.js)`);
-	else if (starlight >= 0 && starlight < sync) errors.push(`${page}: the theme script runs after Starlight's`);
+	else if (starlight < 0) errors.push(`${page}: Starlight's theme script not found (has Starlight's ThemeProvider changed?)`);
+	else if (starlight < sync) errors.push(`${page}: the theme script runs after Starlight's`);
 	for (const [, url] of text.matchAll(/<(?:script|link|img|iframe|source)\b[^>]*\s(?:src|href)="(https?:\/\/[^"]+)"/g)) {
 		const isCanonical = /rel="(canonical|alternate|sitemap)"/.test(text.slice(text.lastIndexOf('<', text.indexOf(url)), text.indexOf(url)));
 		if (!ownHosts.test(url) && !isCanonical) errors.push(`${page}: loads from a third party: ${url}`);
