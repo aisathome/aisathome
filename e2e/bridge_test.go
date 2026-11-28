@@ -121,10 +121,18 @@ func (s *boincSim) Validate(_ context.Context, id int64, _ string) (string, erro
 	return "", nil
 }
 
+// Cancel is cancel_jobs: an unsent result is over (didn't need); one a host has stays in progress
+// until the host reports or its deadline passes.
 func (s *boincSim) Cancel(_ context.Context, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.jobs[name] = bridge.Job{HasResult: true, ServerState: bridge.ServerStateOver, Outcome: bridge.OutcomeDidntNeed,
+	j := s.jobs[name]
+	if j.HasResult && j.ServerState == bridge.ServerStateInProgress {
+		j.ErrorMask |= bridge.WUErrorCancelled
+		s.jobs[name] = j
+		return nil
+	}
+	s.jobs[name] = bridge.Job{App: j.App, HasResult: true, ServerState: bridge.ServerStateOver, Outcome: bridge.OutcomeDidntNeed,
 		ErrorMask: bridge.WUErrorCancelled}
 	return nil
 }
@@ -329,6 +337,103 @@ func TestBridgeEndToEnd(t *testing.T) {
 	}
 	if len(sim.valid) != 1 || sim.valid[0] != sim.ids[id] {
 		t.Errorf("validator runs %v, want once on work unit %d", sim.valid, sim.ids[id])
+	}
+}
+
+// TestBridgeUnconnectedPilotEndToEnd: BOINC sends a pilot to a host that then vanishes (staging,
+// 2026-11-28). Half an hour after the bind the gateway stops counting it as supply and the bridge
+// makes a replacement; two hours after BOINC sent it the bridge cancels its work unit and reports
+// it, which ends it at the gateway; if the host comes back, its credential is refused.
+func TestBridgeUnconnectedPilotEndToEnd(t *testing.T) {
+	clk := &e2eClock{}
+	a := newAcctRigNodes(t, 100, nil, func(c *gateway.Config) {
+		c.Projects = []gateway.Project{{ID: "lab", KeySHA256: []string{sha(pilotSciKey)}, AgentOK: true, PilotProbationOK: true}}
+		c.Connectors = []gateway.Connector{{ID: "boinc", KeySHA256: []string{sha(connectorKey)}, MaxPilots: 2}}
+		c.PilotsNow = clk.now
+	})
+	engine := mockEngine(t, false)
+	t.Cleanup(engine.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sim := newBoincSim()
+	cfg := bridge.Config{Gateway: a.gw.URL, Connector: "boinc", KeyFile: "unused", Batch: 1,
+		PilotGateway: "ws" + strings.TrimPrefix(a.gw.URL, "http") + "/v1/node/connect", ProjectDir: t.TempDir(),
+		Model:  bridge.RemoteFile{URL: "https://models.test/m.gguf", NBytes: 1, MD5: strings.Repeat("0", 32)},
+		WebURL: "http://boinc.test/proj/"}
+	b, err := bridge.New(cfg, connectorKey, sim, sim, sim, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Now = clk.now
+	task := map[string]any{"id": "T-0", "kind": "other", "created_by": "owner", "spec": map[string]any{"task": 0}}
+	if code, out := taskCall(t, a, "POST", "/v1/projects/lab/tasks", pilotSciKey, task); code != 201 {
+		t.Fatalf("task: %d %v", code, out)
+	}
+	if code, out := taskCall(t, a, "POST", "/v1/projects/lab/tasks/claim", pilotSciKey, map[string]any{"worker": "w0"}); code != 200 {
+		t.Fatalf("claim: %d %v", code, out)
+	}
+	if err := b.Demand(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sim.works) != 1 {
+		t.Fatalf("work units: %v, want 1", sim.works)
+	}
+	var id string
+	for id = range sim.works {
+	}
+	cred := strings.TrimSpace(string(sim.staged[sim.works[id]]))
+	sim.setJob(id, bridge.Job{App: "pilot", HasResult: true, ServerState: bridge.ServerStateInProgress, User: 5, Host: 4, Sent: clk.now()})
+	if err := b.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if p := a.pilotRecord(t, id); p["state"] != gateway.PilotBound {
+		t.Fatalf("after BOINC sent it: %v", p)
+	}
+	// The host vanished. 20 minutes on it may still be downloading the model: still supply.
+	clk.add(20 * time.Minute)
+	if err := b.Demand(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sim.works) != 1 {
+		t.Fatalf("a replacement after 20 minutes: %v", sim.works)
+	}
+	// Half an hour after the bind: not supply any more; the bridge makes a replacement.
+	clk.add(10 * time.Minute)
+	if err := b.Demand(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sim.works) != 2 {
+		t.Fatalf("work units %v: want a replacement for the pilot that never connected", sim.works)
+	}
+	// Two hours after BOINC sent it: cancelled and reported, so it ends at the gateway.
+	if err := b.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if p := a.pilotRecord(t, id); p["state"] != gateway.PilotBound {
+		t.Fatalf("ended before the bridge's window: %v", p)
+	}
+	clk.add(90 * time.Minute)
+	if err := b.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if p := a.pilotRecord(t, id); p["state"] != gateway.PilotEnded || p["end_reason"] != "reported: cancelled" {
+		t.Fatalf("after the bridge's window: %v", p)
+	}
+	if j := sim.jobs[id]; j.ErrorMask&bridge.WUErrorCancelled == 0 {
+		t.Errorf("work unit not cancelled in BOINC: %+v", j)
+	}
+	// The host comes back and runs the pilot after all: its credential no longer works.
+	a.runPilot(ctx, cred, engine.URL)
+	time.Sleep(1200 * time.Millisecond)
+	if n := a.g.NodeCount(); n != 0 {
+		t.Fatalf("the cancelled pilot connected (%d nodes)", n)
+	}
+	// The demand is met by the replacement: nothing more.
+	if err := b.Demand(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sim.works) != 2 {
+		t.Errorf("work units %v, want 2", sim.works)
 	}
 }
 

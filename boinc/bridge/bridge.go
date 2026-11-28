@@ -9,7 +9,8 @@
 //     pilot's deadline, are cancelled (cancel_jobs) and reported;
 //   - binds and ends: once BOINC sends a work unit, it tells the gateway which BOINC user, host
 //     and team run it; once BOINC has the result (or gave up on it), it reports the outcome, which
-//     ends the pilot;
+//     ends the pilot; a sent pilot that never connects (its host vanished, say) is cancelled and
+//     reported after UnconnectedMinutes, rather than held until BOINC's deadline two days later;
 //   - credit: once the gateway's credit for a finished pilot is final (it holds it for a day), it
 //     writes it into a file and runs the project's validator on that work unit, which reads it
 //     (BOINC grants it as the result's credit);
@@ -189,8 +190,8 @@ func pilotIDs(ps []Pilot) []string {
 	return out
 }
 
-// Sync tells the gateway who runs each sent work unit and which have ended, and ends pilots that
-// never got a work unit.
+// Sync tells the gateway who runs each sent work unit and which have ended, ends pilots that
+// never got a work unit, and cancels sent ones that never connected (unconnected).
 func (b *Bridge) Sync(ctx context.Context) error {
 	open, err := b.openPilots(ctx)
 	if err != nil {
@@ -227,10 +228,34 @@ func (b *Bridge) Sync(ctx context.Context) error {
 		}
 		if outcome, done := j.reported(); done {
 			errs = append(errs, b.report(ctx, p.ID, outcome, ""))
+			continue
+		}
+		if p.State == pilotBound && j.inProgress() && !j.Sent.IsZero() && now.Sub(j.Sent) >= b.cfg.unconnected() {
+			errs = append(errs, b.cancelUnconnected(ctx, p.ID, j, now))
 		}
 	}
 	b.st.open = counts
 	return errors.Join(errs...)
+}
+
+// cancelUnconnected ends a pilot that BOINC sent UnconnectedMinutes ago and that never connected
+// to the gateway (a pilot that connected once is "connected" or "disconnected" there, never "bound"
+// again). Its host has vanished, is off, or holds it behind other work: either way it serves
+// nothing, and until BOINC's deadline (the work unit's delay bound, two days) it would hold one of
+// the connector's pilots. BOINC's cancel_jobs cancels the work unit (if the host comes back, the
+// scheduler tells its client to abort the task when the project has send_result_abort) and the
+// report ends the pilot, which refuses its credential from then on; the next demand pass makes a
+// new pilot for any host. The result stays
+// in progress in BOINC until the host reports or the deadline passes; the bridge no longer looks
+// at it then, the pilot being ended.
+func (b *Bridge) cancelUnconnected(ctx context.Context, pid string, j Job, now time.Time) error {
+	if err := b.tools.Cancel(ctx, pid); err != nil {
+		return fmt.Errorf("cancel %s: %w", pid, err)
+	}
+	b.st.cancelled++
+	b.log.Info("pilot never connected; cancelled", "pilot", pid, "boinc_host", j.Host,
+		"sent", j.Sent.UTC().Format(time.RFC3339), "after", now.Sub(j.Sent).Round(time.Minute))
+	return b.report(ctx, pid, "cancelled", "never connected")
 }
 
 func (b *Bridge) report(ctx context.Context, pid, outcome, why string) error {

@@ -26,7 +26,7 @@ func TestLoadConfig(t *testing.T) {
 	}
 	if c.Gateway != "https://api.example.org" || c.App != "pilot" || c.WUTemplate != "templates/pilot_in" ||
 		c.CreditDir != "/home/boincadm/project/credit" || c.WebURL != "http://apache/project/" || c.DeadlineHours != 60 ||
-		c.MinRunwayHours != 54 || c.PollSeconds != 10 || c.DemandSeconds != 60 {
+		c.MinRunwayHours != 54 || c.PollSeconds != 10 || c.DemandSeconds != 60 || c.UnconnectedMinutes != 120 {
 		t.Errorf("defaults: %+v", c)
 	}
 	for _, bad := range []struct{ from, to string }{
@@ -39,6 +39,7 @@ func TestLoadConfig(t *testing.T) {
 		{`"batch": 1`, `"batch": 1, "unknown": true`},
 		{`"batch": 1`, `"batch": 1, "wu_template": "../x"`},
 		{`"batch": 1`, `"batch": 1, "deadline_hours": 50`},
+		{`"batch": 1`, `"batch": 1, "unconnected_minutes": 5`},
 		{`"batch": 1`, `"batch": 1, "validator": "bin/pilot_validator"`},
 		{`"batch": 1`, `"batch": 1, "validator": "/usr/bin/x", "max_granted_credit": 5`},
 	} {

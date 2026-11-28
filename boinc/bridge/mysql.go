@@ -115,7 +115,7 @@ func (m *MySQL) Jobs(ctx context.Context, names []string) (map[string]Job, error
 		// The work unit's one result, if the transitioner made it; ordered so that a later result
 		// (there should be none) wins.
 		rows, err := m.db.QueryContext(ctx, `SELECT w.name, w.appid, w.error_mask, r.id, r.server_state, r.outcome,
-				r.validate_state, r.userid, r.hostid, r.teamid, r.opaque
+				r.validate_state, r.userid, r.hostid, r.teamid, r.opaque, r.sent_time
 			FROM workunit w LEFT JOIN result r ON r.workunitid = w.id
 			WHERE w.batch = ? AND w.name IN (?`+strings.Repeat(",?", n-1)+`)
 			ORDER BY w.id, r.id`, args...)
@@ -126,9 +126,9 @@ func (m *MySQL) Jobs(ctx context.Context, names []string) (map[string]Job, error
 			var name string
 			var appID int64
 			var j Job
-			var rid, state, outcome, vstate, user, host, team sql.NullInt64
+			var rid, state, outcome, vstate, user, host, team, sent sql.NullInt64
 			var opaque sql.NullFloat64
-			if err := rows.Scan(&name, &appID, &j.ErrorMask, &rid, &state, &outcome, &vstate, &user, &host, &team, &opaque); err != nil {
+			if err := rows.Scan(&name, &appID, &j.ErrorMask, &rid, &state, &outcome, &vstate, &user, &host, &team, &opaque, &sent); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -137,6 +137,9 @@ func (m *MySQL) Jobs(ctx context.Context, names []string) (map[string]Job, error
 				j.ServerState, j.Outcome, j.ValidateState = int(state.Int64), int(outcome.Int64), int(vstate.Int64)
 				j.User, j.Host, j.Team = user.Int64, host.Int64, team.Int64
 				j.Claimed = opaque.Float64 != 0
+				if sent.Int64 > 0 {
+					j.Sent = time.Unix(sent.Int64, 0)
+				}
 			}
 			app, ok := apps[appID]
 			if !ok {
