@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/aisathome/aisathome/node/pilot"
 	"github.com/aisathome/aisathome/node/setup"
@@ -31,6 +32,9 @@ func runPilot(args []string, stderr io.Writer) int {
 	fs.StringVar(&o.LlamaServer, "llama-server", "", "run this llama-server instead of the bundle's")
 	fs.DurationVar(&o.MaxServe, "max-serve", 0, "serve at most this long (default 4h)")
 	fs.DurationVar(&o.IdleExit, "idle-exit", 0, "end after this long without a request (default 30m)")
+	fs.DurationVar(&o.StopBudget, "stop-budget", pilot.DefaultStopBudget,
+		"after SIGTERM, be gone within this long; requests in flight finish for all of it but 2.5 s. Above 8s only "+
+			"with a wrapper that waits longer than BOINC's stock one (10 s) before it kills the task")
 	fs.StringVar(&o.Checkpoint, "checkpoint", "", "job.xml's checkpoint file")
 	fs.StringVar(&o.FractionDone, "fraction-done", "", "job.xml's fraction-done file")
 	fs.StringVar(&o.Summary, "summary", "", "the task's output file (JSON summary)")
@@ -41,6 +45,11 @@ func runPilot(args []string, stderr io.Writer) int {
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "pilot: unexpected arguments %q\n", fs.Args())
+		return 2
+	}
+	if o.StopBudget < 3*time.Second || o.StopBudget > pilot.MaxStopBudget {
+		fmt.Fprintf(stderr, "pilot: --stop-budget must be between 3s and %s (BOINC's client kills a task 60 s after asking it to quit)\n",
+			pilot.MaxStopBudget)
 		return 2
 	}
 	if *minTPS < 0 {
@@ -62,7 +71,7 @@ func runPilot(args []string, stderr io.Writer) int {
 		defer f.Close()
 		engineOut = f
 	}
-	// BOINC's wrapper asks the task to end with SIGTERM and kills it 10 s later.
+	// BOINC's wrapper asks the task to end with SIGTERM and kills it 10 s later (--stop-budget).
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return pilot.Run(ctx, o, pilot.Deps{Log: log, EngineOutput: engineOut}).Code

@@ -509,6 +509,59 @@ func TestSigtermStopsInTime(t *testing.T) {
 	}
 }
 
+// SIGTERM with an answer in flight that takes a few seconds more (BOINC preempted the pilot for
+// another project, or the volunteer came back): the pilot pauses at once, so the gateway routes
+// nothing new to it and a request already on its way is refused (the gateway retries it
+// elsewhere), lets the answer finish, then leaves, all within the 8 s budget.
+func TestSigtermLetsAnswersFinish(t *testing.T) {
+	r := newRig(t)
+	r.eng.chunks, r.eng.chunkDelay = 30, 100*time.Millisecond // about 3 s; the drain is 5.5 s
+	ctx, sigterm := context.WithCancel(context.Background())
+	ch := r.run(ctx)
+	connected(t, r.gw)
+	r.gw.request(t, "long")
+	r.gw.waitAnswered(t, "long")
+	start := time.Now()
+	sigterm()
+	r.gw.until(t, "a paused heartbeat after SIGTERM", func() bool { return r.gw.paused })
+	r.gw.request(t, "late") // on its way before the gateway saw the pause
+	r.gw.until(t, "the late request to be refused", func() bool { return r.gw.done["late"] == protocol.TypeError })
+	res := wait(t, ch, 10*time.Second)
+	if took := time.Since(start); took > DefaultStopBudget {
+		t.Errorf("stop took %s, more than the %s budget", took, DefaultStopBudget)
+	}
+	if res.Reason != ReasonSigterm || res.Code != 0 {
+		t.Fatalf("result %+v, want sigterm, 0", res)
+	}
+	if got := r.gw.ended("long"); got != protocol.TypeDone {
+		t.Errorf("the answer in flight ended with %q, want %q: SIGTERM cut it off", got, protocol.TypeDone)
+	}
+	if got := r.gw.closeReason(t); got != "pilot: sigterm" {
+		t.Errorf("close reason %q", got)
+	}
+	if s := r.summary(); s.Requests != 1 {
+		t.Errorf("summary %+v, want the one answer counted", s)
+	}
+}
+
+// The drain after SIGTERM fits the wrapper: all of the budget but the reserve for leaving and
+// stopping the engine, so 5.5 s of the default 8 s, and a budget raised for a wrapper that waits
+// longer gives the answers that much more.
+func TestSigtermDrain(t *testing.T) {
+	for _, c := range []struct{ budget, want time.Duration }{
+		{DefaultStopBudget, 5500 * time.Millisecond},
+		{30 * time.Second, 27500 * time.Millisecond},
+		{4 * time.Second, 2 * time.Second}, // at least half the budget
+	} {
+		if got := sigtermDrain(c.budget); got != c.want {
+			t.Errorf("sigtermDrain(%s) = %s, want %s", c.budget, got, c.want)
+		}
+	}
+	if MaxStopBudget+2*time.Second > 60*time.Second {
+		t.Errorf("MaxStopBudget %s leaves no room under the client's 60 s quit timeout", MaxStopBudget)
+	}
+}
+
 // A SIGTERM during the drain at the time limit still stops the pilot within the stop budget,
 // not after the drain, even with an engine slow to stop: the budget is wall-clock time, however
 // far the pilot's clock has moved on.
@@ -537,6 +590,29 @@ func TestSigtermDuringDrain(t *testing.T) {
 	}
 }
 
+// A SIGTERM during the long drain at the time limit gives the answer in flight the same drain as
+// any SIGTERM: one that finishes within it is not cut off.
+func TestSigtermDuringDrainLetsAnswersFinish(t *testing.T) {
+	r := newRig(t)
+	r.eng.chunks, r.eng.chunkDelay = 40, 100*time.Millisecond // about 4 s
+	r.o.DrainWait = time.Minute
+	ctx, sigterm := context.WithCancel(context.Background())
+	ch := r.run(ctx)
+	connected(t, r.gw)
+	r.gw.request(t, "long")
+	r.gw.waitAnswered(t, "long")
+	r.jump(r.o.MaxServe)
+	r.gw.until(t, "a paused heartbeat at the time limit", func() bool { return r.gw.paused })
+	sigterm()
+	res := wait(t, ch, 15*time.Second)
+	if res.Reason != ReasonSigterm {
+		t.Fatalf("result %+v, want sigterm", res)
+	}
+	if got := r.gw.ended("long"); got != protocol.TypeDone {
+		t.Errorf("the answer in flight ended with %q, want %q", got, protocol.TypeDone)
+	}
+}
+
 // When the wrapper dies without a SIGTERM (it was killed), the pilot notices that its parent
 // changed and stops as for SIGTERM.
 func TestParentGone(t *testing.T) {
@@ -548,11 +624,19 @@ func TestParentGone(t *testing.T) {
 		}
 		return 4242
 	}
+	r.eng.chunks, r.eng.chunkDelay = 100000, 50*time.Millisecond
 	ch := r.run(context.Background())
 	connected(t, r.gw)
+	r.gw.request(t, "endless")
+	r.gw.waitAnswered(t, "endless")
+	start := time.Now()
 	gone.Store(true)
 	if res := wait(t, ch, 10*time.Second); res.Reason != ReasonSigterm {
 		t.Fatalf("result %+v, want sigterm", res)
+	}
+	// The client killed the wrapper and may give the GPU to another task now: no drain.
+	if took := time.Since(start); took > sigtermDrain(DefaultStopBudget) {
+		t.Errorf("stop took %s with the wrapper gone; it must not wait for requests in flight", took)
 	}
 }
 

@@ -36,14 +36,29 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
   reports as an error; exit 0 once the task has served an answer, in this run or an earlier run
   of the same task, so that BOINC validates the result and the work served earns its credit: a
   file next to the checkpoint, `pilot_checkpoint.served`, records it across runs);
-- on SIGTERM (the client quits or preempts the task; the wrapper kills it 10 s later) pauses,
-  gives requests in flight 3 s, closes the connection and stops the engine, within 8 s;
+- on SIGTERM (the client quits or preempts the task; the wrapper kills it 10 s later) pauses at
+  once, so the gateway routes nothing new to it (a request already on its way is refused and the
+  gateway retries it elsewhere), lets requests in flight finish for 5.5 s, then closes the
+  connection and stops the engine, within 8 s (`--stop-budget`, below). When the wrapper is gone
+  without a SIGTERM (the client killed it), it stops at once;
 - closes the connection with its reason (`pilot: time`, `idle`, `sigterm` or `engine`) and writes
   a small summary as the task's output file (with its tier and, when it ran one, the speed test);
 - reports a checkpoint only when it has been idle for 5 minutes past one of the client's
   60-minute rotation boundaries, so a busy pilot keeps the GPU and an idle one lets the client
   run the volunteer's other projects;
 - reports the fraction done as elapsed time over 4 hours.
+
+**How long a stop may take.** The client asks a GPU task to quit whenever it suspends or preempts
+it (the volunteer's activity or a suspend, another project's deadline; a GPU task is always
+removed from memory) and when the client exits, and kills it if it is still there 60 s later
+(`QUIT_TIMEOUT` in the client's `client_state.h`). The stock wrapper polls the client every second;
+on a quit it sends the task SIGTERM and kills the task and everything it started 10 s later
+(`kill_descendants` in BOINC's `lib/proc_control.cpp`), with no setting to change that. So the
+pilot's stop budget is 8 s and answers in flight get 5.5 s of it: enough for a short answer, not for
+a 700-token one (about 16 s on a 3090). `--stop-budget` (at most 50 s, under the client's 60 s)
+gives answers all of the budget but 2.5 s; raising it is only safe with a wrapper whose wait before
+the kill is longer than the budget, set together in the same app version (`job.xml`'s command
+line, or a host's `app_config.xml`).
 
 **It never opens BOINC's `init_data.xml`**, which holds the volunteer's account key, and it logs
 neither that key nor the credential. A test runs the pilot in a task folder with an

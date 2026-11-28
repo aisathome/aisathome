@@ -5,8 +5,10 @@
 //
 //   - after MaxServe (4 h): it pauses, lets requests in flight finish, leaves, exits 0;
 //   - after IdleExit (30 min) with no request routed to it: leaves, exits 0;
-//   - on SIGTERM (BOINC quits or preempts the task; the wrapper kills it 10 s later): it pauses,
-//     gives requests in flight a moment, leaves and is gone within StopBudget;
+//   - on SIGTERM (BOINC quits or preempts the task; the wrapper kills it 10 s later): it pauses at
+//     once, so the gateway routes nothing new to it, lets requests in flight finish for all of
+//     StopBudget but a reserve for leaving and stopping the engine, leaves and is gone within
+//     StopBudget;
 //   - when the card cannot hold its tier or is below the speed floor (checked before it connects,
 //     since no installer ran): exits 1 without connecting, with the reason "engine" or "slow";
 //   - when the engine keeps failing: leaves, exits 1 (BOINC reports an error), unless it has
@@ -84,7 +86,8 @@ type Options struct {
 	MaxServe  time.Duration // default 4 h
 	IdleExit  time.Duration // default 30 min
 	DrainWait time.Duration // at MaxServe: how long requests in flight may take to finish; default 10 min
-	// StopBudget bounds the whole stop after SIGTERM; default 8 s, under the wrapper's 10 s.
+	// StopBudget bounds the whole stop after SIGTERM; default 8 s, under the wrapper's 10 s (see
+	// MaxStopBudget). Requests in flight may finish for all of it but stopReserve.
 	StopBudget time.Duration
 	// The checkpoint rule (fairness inside the BOINC client): the pilot touches Checkpoint only
 	// when it has been idle for YieldIdle (default 5 min) past a Slice boundary (default 60 min,
@@ -108,7 +111,7 @@ func (o *Options) defaults() {
 		p *time.Duration
 		v time.Duration
 	}{{&o.MaxServe, 4 * time.Hour}, {&o.IdleExit, 30 * time.Minute}, {&o.DrainWait, 10 * time.Minute},
-		{&o.StopBudget, 8 * time.Second}, {&o.Slice, time.Hour}, {&o.YieldIdle, 5 * time.Minute},
+		{&o.StopBudget, DefaultStopBudget}, {&o.Slice, time.Hour}, {&o.YieldIdle, 5 * time.Minute},
 		{&o.EngineWait, 15 * time.Minute}} {
 		if *d.p <= 0 {
 			*d.p = d.v
@@ -164,6 +167,28 @@ type Summary struct {
 
 // engineFailures is how many times the engine may end on its own before the pilot gives up.
 const engineFailures = 3
+
+// The stop after SIGTERM. BOINC's client asks a GPU task to quit when it suspends or preempts it
+// (another project's deadline, the volunteer's activity) and when the client itself exits; it
+// kills the task if it is still there 60 s later (QUIT_TIMEOUT). The stock wrapper, on that quit,
+// sends the pilot SIGTERM and kills the pilot and everything it started 10 s later
+// (kill_descendants in BOINC's lib/proc_control.cpp; not configurable). So the default budget is
+// 8 s, and a larger one is only for a wrapper that waits longer: MaxStopBudget stays under the
+// client's 60 s with room for the wrapper's 1 s polling.
+const (
+	DefaultStopBudget = 8 * time.Second
+	MaxStopBudget     = 50 * time.Second
+	// stopReserve is the part of StopBudget kept for leaving the gateway (at most 2 s for the close
+	// handshake) and stopping the engine (it has nothing in flight by then, and takes well under a
+	// second: 0.1 s on the 3090 in BOINC on 2026-11-28); the rest is for requests in flight.
+	stopReserve = 2500 * time.Millisecond
+)
+
+// sigtermDrain is how long requests in flight may run after SIGTERM within budget: all of it but
+// stopReserve, and at least half (a small budget, in tests).
+func sigtermDrain(budget time.Duration) time.Duration {
+	return max(budget-stopReserve, budget/2)
+}
 
 // Run runs one pilot until it ends by one of its rules or ctx ends (SIGTERM). It returns why.
 func Run(ctx context.Context, o Options, d Deps) Result {
@@ -351,6 +376,7 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	defer tick.Stop()
 	w := watch{o: o, start: start, lastActive: start, nextSlice: start.Add(o.Slice)}
 	reason := ""
+	gone := false // the wrapper is gone: the client killed it and may give the GPU to another task now
 	for reason == "" {
 		select {
 		case <-ctx.Done():
@@ -365,33 +391,43 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 		case <-tick.C:
 			if p := d.Parent(); p != parent {
 				log.Warn("the wrapper is gone; stopping")
-				reason = ReasonSigterm
+				reason, gone = ReasonSigterm, true
 				break
 			}
 			reason = w.step(d.Now(), agent.Status(), log)
 		}
 	}
 
-	// Stop: no new requests, let those in flight finish (as long as the reason allows), leave
-	// with the reason, stop the engine. The stop's deadlines are wall-clock time, like the
-	// wrapper's kill and the time.Until that measures them, not d.Now's.
+	// Stop: pause first (the gateway routes nothing new here, and a request already on its way is
+	// refused, which the gateway retries elsewhere), let those in flight finish as long as the
+	// reason allows, leave with the reason, stop the engine. The stop's deadlines are wall-clock
+	// time, like the wrapper's kill and the time.Until that measures them, not d.Now's.
 	now := time.Now()
 	deadline := now.Add(o.StopBudget)
-	drain := min(3*time.Second, o.StopBudget/2)
-	if reason == ReasonTime {
+	drain := sigtermDrain(o.StopBudget)
+	switch {
+	case reason == ReasonTime:
 		drain, deadline = o.DrainWait, now.Add(o.DrainWait+o.StopBudget)
+	case reason == ReasonEngine || gone: // nothing to wait for, or no time: the GPU is wanted now
+		drain = 0
 	}
-	log.Info("pilot stopping", "reason", reason)
+	log.Info("pilot stopping", "reason", reason, "drain", drain)
 	agent.Pause()
-	// Only the long drain at the time limit gives way to SIGTERM; the others are short already.
+	poll := d.Tick/4 + time.Millisecond
+	// Only the long drain at the time limit gives way to SIGTERM; the others end within the budget.
 	dctx := context.Background()
 	if reason == ReasonTime {
 		dctx = ctx
 	}
-	if reason != ReasonEngine && !waitIdle(dctx, agent, drain, d.Tick/4+time.Millisecond) {
-		// SIGTERM during the drain at the time limit: the wrapper's 10 s count now.
-		reason, deadline = ReasonSigterm, time.Now().Add(o.StopBudget)
-		log.Info("pilot stopping", "reason", reason)
+	if !waitIdle(dctx, agent, drain, poll) {
+		// SIGTERM during the drain at the time limit: the wrapper's kill counts from now, and
+		// requests still in flight get the same drain as at any SIGTERM.
+		reason, deadline, drain = ReasonSigterm, time.Now().Add(o.StopBudget), sigtermDrain(o.StopBudget)
+		log.Info("pilot stopping", "reason", reason, "drain", drain)
+		waitIdle(context.Background(), agent, drain, poll)
+	}
+	if n := agent.Status().SlotsInUse; n > 0 {
+		log.Warn("requests still in flight; leaving anyway", "requests", n)
 	}
 	agent.Leave("pilot: "+reason, min(2*time.Second, time.Until(deadline)))
 	stopAgent()
