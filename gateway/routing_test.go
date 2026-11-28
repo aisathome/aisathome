@@ -51,7 +51,7 @@ func turn(topic string, k int) string {
 }
 
 func (s *stickyRig) route(who, prompt string) *route {
-	return &route{want: "deep", who: who, conv: s.g.pcache.blockHashes(prompt), exclude: map[*nodeConn]bool{}}
+	return &route{want: "deep", who: who, conv: s.g.pcache.blockHashes(prompt), exclude: map[string]bool{}}
 }
 
 // serve picks a node for rt, has it "serve" prompt (remembered as the credit path does) and
@@ -158,7 +158,7 @@ func TestPickStickyPolicyFirst(t *testing.T) {
 		{"own nodes only", func(s *stickyRig, rt *route, h *nodeConn) { rt.onlySelf = true }},
 		{"prefers own nodes", func(s *stickyRig, rt *route, h *nodeConn) { rt.preferSelf = true }},
 		{"only operator", func(s *stickyRig, rt *route, h *nodeConn) { rt.operator = "me" }},
-		{"excluded after a failure", func(s *stickyRig, rt *route, h *nodeConn) { rt.exclude[h] = true }},
+		{"excluded after a failure", func(s *stickyRig, rt *route, h *nodeConn) { rt.exclude[h.id] = true }},
 		{"held by a guard", func(s *stickyRig, rt *route, h *nodeConn) { h.held = true }},
 		{"agent without consent", func(s *stickyRig, rt *route, h *nodeConn) { rt.tools = true }},
 		{"context too small", func(s *stickyRig, rt *route, h *nodeConn) { rt.need, rt.needMin = 30000, 9000 }},
@@ -526,7 +526,7 @@ func TestOwnNodeNotPreferredWithoutPreference(t *testing.T) {
 	others := []*nodeConn{s.node("b", "op-b", 0), s.node("c", "op-c", 0)}
 	served := map[string]int{}
 	for i := 0; i < 9; i++ {
-		rt := &route{want: "deep", self: "me", exclude: map[*nodeConn]bool{}}
+		rt := &route{want: "deep", self: "me", exclude: map[string]bool{}}
 		n, _ := s.g.pick(rt)
 		if n == nil {
 			t.Fatalf("request %d: no node", i)
@@ -539,7 +539,7 @@ func TestOwnNodeNotPreferredWithoutPreference(t *testing.T) {
 	}
 	// With the preference it does take everything while free.
 	for i := 0; i < 3; i++ {
-		rt := &route{want: "deep", self: "me", preferSelf: true, exclude: map[*nodeConn]bool{}}
+		rt := &route{want: "deep", self: "me", preferSelf: true, exclude: map[string]bool{}}
 		if n, _ := s.g.pick(rt); n != own {
 			t.Fatalf("prefer own: picked %v", n)
 		}

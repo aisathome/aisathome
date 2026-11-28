@@ -390,7 +390,7 @@ func (g *Gateway) chatPrepare(w http.ResponseWriter, c *chatCaller, body map[str
 	g.countPrompt(conv)
 	rt.setPrompt(conv, requestMaxTokens(body, g.cfg.DefaultMaxTokens))
 	rt.who, rt.conv = keyHash(c.userKey), conv.hashes
-	rt.avoid = g.avoid.nodes(rt.who, rt.conv, time.Now())        // nodes that failed this prompt lately go last (redo.go)
+	rt.avoid = g.avoid.nodes(rt.who, conv.prompt, time.Now())    // nodes that failed this prompt lately go last (redo.go)
 	discarded := g.noteDiscards(rt.who, conv.prompt, time.Now()) // answers this prompt throws away (discard.go)
 	// A request that continues a session stays on the model that answered it (session.go).
 	rt.model = g.binds.model(rt.who, conv.prompt, want, time.Now())
@@ -427,6 +427,7 @@ func (g *Gateway) chatExecute(w http.ResponseWriter, r *http.Request, job *chatJ
 	}()
 	var failed *nodeConn // the node of the attempt that failed, when this one redoes it
 	var failedModel string
+	var failedAt time.Time
 	for attempt := 0; attempt <= maxRedos; attempt++ {
 		n, model, why := g.pickWait(r.Context(), rt, deadline)
 		if !waited {
@@ -451,10 +452,10 @@ func (g *Gateway) chatExecute(w http.ResponseWriter, r *http.Request, job *chatJ
 		}
 		if failed != nil { // another node redoes it: the failed attempt is not charged
 			req.unsent = 0
-			g.countRedone(failed, failedModel)
+			g.countRedone(failed, failedModel, failedAt)
 			failed = nil
 		}
-		rt.exclude[n] = true
+		rt.exclude[n.id] = true // by id: not again once it reconnected either
 		// Answers from every node but the requester's own are checked (guard.go); a pilot's even for
 		// its own account. An account's node is only flagged (guard.flagOnly), unless no person
 		// approves the requester's tool calls (a project's or an unattended key).
@@ -464,16 +465,9 @@ func (g *Gateway) chatExecute(w http.ResponseWriter, r *http.Request, job *chatJ
 			gd.installers = g.installs
 			gd.flagOnly = flagOnlyNode(n) && !req.unattended
 		}
+		// A node that failed it is remembered for the client's retry by run itself (relay.blame), before
+		// the client can learn of the failure.
 		started, err := g.run(w, r, req, n, model, gd)
-		if nodeAtFault(err, r.Context().Err() != nil) {
-			// Its next request (a redo, or the client's own retry of a broken stream) goes elsewhere
-			// while another node is free.
-			g.avoid.add(rt.who, n.id, rt.conv, time.Now())
-			if rt.avoid == nil {
-				rt.avoid = map[string]bool{}
-			}
-			rt.avoid[n.id] = true
-		}
 		if errors.Is(err, errPreempted) && !started {
 			// Nothing reached the client: send it again, behind the people, on any node (the
 			// one it gave up included). This is no redo, and it gets some time to wait even near
@@ -483,7 +477,7 @@ func (g *Gateway) chatExecute(w http.ResponseWriter, r *http.Request, job *chatJ
 				preemptedError(w)
 				return
 			}
-			delete(rt.exclude, n)
+			delete(rt.exclude, n.id)
 			attempt--
 			deadline = later(deadline, time.Now().Add(30*time.Second))
 			continue
@@ -505,7 +499,9 @@ func (g *Gateway) chatExecute(w http.ResponseWriter, r *http.Request, job *chatJ
 			contextError(w, err.Error())
 			return
 		}
-		if errors.Is(err, errGatewayBusy) {
+		// errClientSlow before any output: the relay fell behind the node (it had written nothing to the
+		// client yet). Another node would not change that, and the attempt was charged as cancelled.
+		if errors.Is(err, errGatewayBusy) || errors.Is(err, errClientSlow) {
 			w.Header().Set("Retry-After", "10")
 			apiError(w, http.StatusServiceUnavailable, "the gateway is busy; try again shortly")
 			return
@@ -516,7 +512,7 @@ func (g *Gateway) chatExecute(w http.ResponseWriter, r *http.Request, job *chatJ
 		if attempt < maxRedos {
 			g.log.Warn("node failed before output, redoing the request on another node", "node", n.id,
 				"err", errCategory(err.Error()), "redo", attempt+1)
-			failed, failedModel = n, model
+			failed, failedModel, failedAt = n, model, time.Now()
 			// The attempt may have run long past the queue deadline: the redo still gets a fair wait.
 			deadline = later(deadline, time.Now().Add(redoWait))
 		}

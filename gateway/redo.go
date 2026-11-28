@@ -10,19 +10,26 @@
 //     role, the session's model, the project's min_node_ctx, own-nodes-only, personal data: none of
 //     the route's rules changes between attempts). Each redo waits for a slot until the request's
 //     queue deadline, and at least redoWait after the failure. A paused node takes no request
-//     (route.usable, pick), and the connection that failed is excluded (route.exclude). The client
-//     gets one answer.
+//     (route.usable, pick), and a node that failed the request does not get it again, also not once
+//     it reconnected (route.exclude, by node id). The client gets one answer. An error event the
+//     engine puts in its stream (failures.go: engineErrorKind) is such a failure too: it is never
+//     passed on, so it does not start the client's answer.
+//   - Not for a client that did not keep up (errClientSlow): before any output reached the client
+//     that means the gateway's relay fell behind the node, which another node would not change; the
+//     request ends with 503, charged once.
 //   - Part of a stream: the gateway cannot take back what the client has, and a second node would
 //     not continue the same text, so the stream ends with an error event that OpenAI-compatible
 //     clients treat as retryable (nodeGone): type "server_error", "try again" in the message (what
 //     opencode 2.x classifies as a provider-side failure and retries with a fresh request). The
 //     client's retry is a new request, routed afresh.
 //
-// Either way the failed node is tried last for a while (avoidFor) for the failed prompt: a redo, or the
-// client's retry (the same prompt, or one that continues it), goes to another node while one is free
+// Either way the failed node is tried last for a while (avoidFor) for the failed prompt: the client's
+// retry (the same prompt, or one that continues it) goes to another node while one is free
 // (route.avoid). Without that the retry would stick to the node that failed it, since routing prefers
 // the node that holds the conversation (stickyOrder) and the failed attempt recorded it there. Only
-// that conversation: a project's other sessions, one requester to the gateway, keep their nodes.
+// that conversation: a project's other sessions, one requester to the gateway, keep their nodes. The
+// failure is remembered (relay.blame) before the client can learn of it from the stream's error event,
+// and whether or not the client is still there.
 //
 // Accounting. Every attempt keeps its own usage record, failure count and credit as before: a failed
 // attempt is "failed" in the usage log, earns what the credit rules give a failed answer, and its node
@@ -30,13 +37,13 @@
 // also counts "redone". The requester's daily budget is charged for what reached the client: an attempt
 // of which nothing reached the client is charged only if the request ends with it, so a request that is
 // redone is charged for the attempt that answered and nothing for the ones before (req.unsent). A
-// stream that broke off was charged for what it sent, and the client's retry is a request of its own.
+// stream that broke off is charged for what reached the client, not what the gateway still held (a
+// tool call the guard had not released yet), and the client's retry is a request of its own.
 //
 // SPDX-License-Identifier: Apache-2.0
 package gateway
 
 import (
-	"errors"
 	"sync"
 	"time"
 )
@@ -62,48 +69,38 @@ func nodeGone(what string) map[string]any {
 	return map[string]any{"message": what + "; try again", "type": "server_error", "code": "node_failed"}
 }
 
-// nodeAtFault reports whether an attempt that ended with err failed because of its node (a redo or the
-// client's retry should avoid it): not a client that left or was slow, not preemption, a guard's stop
-// (the node is held anyway), the gateway's own buffers, or a conversation too long for the context.
-func nodeAtFault(err error, clientGone bool) bool {
-	var flagged *guardError
-	switch {
-	case err == nil, clientGone, errors.Is(err, errClientSlow), errors.Is(err, errPreempted), errors.As(err, &flagged),
-		errors.Is(err, errGatewayBusy), isContextOverflow(err.Error()):
-		return false
-	}
-	return true
-}
-
 // avoids remembers, per requester (route.who), the prompts that failed on a node: until when that node
-// is tried last for a request that repeats or continues the prompt. A prompt is named by its last whole
-// block's chained hash (prefixcache.go) and that block's index, so a request starts with the failed
-// prompt exactly when its own hash at that index is the same; the requester's other conversations keep
-// their nodes. A prompt shorter than a block sticks to no node and is not remembered. At most maxAvoid
-// requesters, and avoidPerWho prompts each, are remembered. Nil-safe.
+// is tried last for a request that repeats or continues the prompt. A prompt is named by its whole
+// text, nonce-free (session.go: a secret's placeholder changes with every request, the retry's too),
+// as its length and chained hashes (convMark), so a request avoids the node exactly when its own
+// prompt starts with all of the failed one: a retry, or the conversation's next turn, but not another
+// session that only shares a system prompt with it. A prompt shorter than a cache block sticks to no
+// node (routing.go) and is not remembered. At most maxAvoid requesters, and avoidPerWho prompts each,
+// are remembered. Nil-safe.
 type avoids struct {
+	h  *sessionBinds // only its hashing (seeded per gateway)
 	mu sync.Mutex
 	m  map[string][]avoidEntry // who -> its failed prompts
 }
 
 type avoidEntry struct {
-	node  string
-	at    int    // the index of the prompt's last whole block
-	hash  uint64 // its chained hash
-	until time.Time
+	node   string
+	prompt convMark // the failed prompt, nonce-free
+	until  time.Time
 }
 
 // avoidPerWho bounds the failed prompts remembered per requester; the oldest go first.
 const avoidPerWho = 16
 
-func newAvoids() *avoids { return &avoids{m: map[string][]avoidEntry{}} }
+func newAvoids() *avoids { return &avoids{h: newSessionBinds(), m: map[string][]avoidEntry{}} }
 
-// add avoids node until now+avoidFor for who's requests that start with the prompt of block hashes conv.
-func (a *avoids) add(who, node string, conv []uint64, now time.Time) {
-	if a == nil || who == "" || len(conv) == 0 {
+// add avoids node until now+avoidFor for who's requests that repeat or continue prompt (rendered as a
+// node got it, redacted).
+func (a *avoids) add(who, node, prompt string, now time.Time) {
+	if a == nil || who == "" || len(prompt) < cacheBlock {
 		return
 	}
-	e := avoidEntry{node: node, at: len(conv) - 1, hash: conv[len(conv)-1], until: now.Add(avoidFor)}
+	e := avoidEntry{node: node, prompt: a.h.mark(prompt), until: now.Add(avoidFor)}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	es, known := a.m[who]
@@ -121,7 +118,7 @@ func (a *avoids) add(who, node string, conv []uint64, now time.Time) {
 	}
 	es = liveAvoids(es, now)
 	for i, old := range es {
-		if old.node == node && old.at == e.at && old.hash == e.hash {
+		if old.node == node && old.prompt == e.prompt {
 			es = append(es[:i], es[i+1:]...)
 			break
 		}
@@ -143,27 +140,31 @@ func liveAvoids(es []avoidEntry, now time.Time) []avoidEntry {
 	return live
 }
 
-// nodes is the set of node ids that failed a prompt who's request of block hashes conv repeats or
-// continues, at now, or nil.
-func (a *avoids) nodes(who string, conv []uint64, now time.Time) map[string]bool {
-	if a == nil || who == "" || len(conv) == 0 {
+// nodes is the set of node ids that failed a prompt that who's request prompt repeats or continues,
+// at now, or nil.
+func (a *avoids) nodes(who, prompt string, now time.Time) map[string]bool {
+	if a == nil || who == "" || len(prompt) < cacheBlock {
 		return nil
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	es, ok := a.m[who]
-	if !ok {
-		return nil
+	if ok {
+		if es = liveAvoids(es, now); len(es) == 0 {
+			delete(a.m, who)
+		} else {
+			a.m[who] = es
+			es = append([]avoidEntry(nil), es...) // hashed outside the lock
+		}
 	}
-	es = liveAvoids(es, now)
+	a.mu.Unlock()
 	if len(es) == 0 {
-		delete(a.m, who)
 		return nil
 	}
-	a.m[who] = es
+	t := nonceFree(prompt)
+	ch := a.h.chain(t)
 	var out map[string]bool
 	for _, e := range es {
-		if e.at < len(conv) && conv[e.at] == e.hash {
+		if a.h.startsWith(e.prompt, t, ch) {
 			if out == nil {
 				out = map[string]bool{}
 			}
@@ -186,8 +187,8 @@ func (g *Gateway) chargeUnsent(req *chatReq) {
 	req.unsent = 0
 }
 
-// countRedone counts, for the node and model of an attempt that failed, that its request was redone
-// on another node (failures.go).
-func (g *Gateway) countRedone(n *nodeConn, model string) {
-	g.fails.add(n.id, model, n.modelCtx(model), time.Now(), kindRedone)
+// countRedone counts, for the node and model of an attempt that failed at at, that its request was
+// redone on another node (failures.go): on the day of the failure, which a redo may follow after midnight.
+func (g *Gateway) countRedone(n *nodeConn, model string, at time.Time) {
+	g.fails.add(n.id, model, n.modelCtx(model), at, kindRedone)
 }

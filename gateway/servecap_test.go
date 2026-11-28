@@ -69,7 +69,7 @@ func TestServeCapacityOperatorTerms(t *testing.T) {
 	}
 
 	chat := func() *route {
-		return &route{want: "deep", class: ClassChat, rules: g.chatRulesOn(), exclude: map[*nodeConn]bool{}}
+		return &route{want: "deep", class: ClassChat, rules: g.chatRulesOn(), exclude: map[string]bool{}}
 	}
 	for i := 0; i < 3; i++ {
 		rec := httptest.NewRecorder()
@@ -88,7 +88,7 @@ func TestServeCapacityOperatorTerms(t *testing.T) {
 		t.Fatalf("one WARN line for three refusals expected: %s", out)
 	}
 	// Science is not refused into a WARN: it has nodes.
-	g.unavailable(httptest.NewRecorder(), &route{want: "deep", class: ClassScience, rules: true, exclude: map[*nodeConn]bool{}}, timedOut)
+	g.unavailable(httptest.NewRecorder(), &route{want: "deep", class: ClassScience, rules: true, exclude: map[string]bool{}}, timedOut)
 	// After the rate limit the next line counts the refusals since the last one (3 people's, 1 more now).
 	g.noChat.mu.Lock()
 	g.noChat.last = time.Now().Add(-noChatWarnEvery)

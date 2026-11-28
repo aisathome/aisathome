@@ -87,6 +87,7 @@ type relay struct {
 	free                  func()        // frees the node's slot; once, however often called
 	stopping              bool          // the node was told to stop: its slot waits for its confirmation
 	sent                  delivered     // what reached the client, as the node sent it (credit)
+	sentChars             int           // the generated text in sent, in characters (budget)
 	bufHeld               int64         // this request's share of g.buffered and of tokBuf
 	tokBuf                *atomic.Int64 // what the node token's requests buffer together
 	engineErr             string        // the category of an error event in the engine's stream (failures.go), or ""
@@ -184,6 +185,9 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 	err = n.send(sctx, protocol.Msg{Type: protocol.TypeRequest, ReqID: reqID, Body: raw})
 	scancel()
 	if err != nil {
+		if r.Context().Err() == nil { // the node's connection failed, not the client
+			rl.blame()
+		}
 		return false, err
 	}
 
@@ -197,7 +201,7 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 		select {
 		case <-stall.C: // the node went silent (e.g. a hung engine): give up on it
 			g.log.Warn("node stalled", "node", n.id, "req", reqID, "started", rl.started)
-			err = rl.fail("failed", nodeGone("the node stopped responding"), errors.New("node stalled"))
+			err = rl.failNode(nodeGone("the node stopped responding"), errors.New("node stalled"))
 		case <-p.slow: // delivery gave up on the request (pendingReq.giveUp)
 			err = rl.givenUp(p.why)
 		case <-r.Context().Done(): // client went away: tell the node to stop
@@ -220,6 +224,7 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 				}
 				rl.free() // the node is gone: nothing runs in its slot
 				rl.partial("failed")
+				rl.blame()
 				rl.sseError(nodeGone("the node serving this answer went away before it finished"))
 				err = errors.New("node disconnected")
 			}
@@ -264,6 +269,20 @@ func (rl *relay) fail(outcome string, evt map[string]any, err error) error {
 	return err
 }
 
+// failNode is fail for an attempt its node failed: the node is tried last for the prompt for a while
+// (blame) before the client can see evt and retry.
+func (rl *relay) failNode(evt map[string]any, err error) error {
+	rl.blame()
+	return rl.fail("failed", evt, err)
+}
+
+// blame remembers that the attempt's node failed the request's prompt, so that the client's retry, or
+// the conversation's next turn, goes to another node while one is free (redo.go). It runs before the
+// client can learn of the failure, and whether or not the client is still there.
+func (rl *relay) blame() {
+	rl.g.avoid.add(keyHash(rl.req.who), rl.n.id, rl.req.conv.prompt, time.Now())
+}
+
 // givenUp ends an attempt whose delivery was given up on (pendingReq.giveUp), for why. The client
 // gets an error event in each case. One that is not reading may not see it: the write is given
 // errWriteWithin, not writeSSE's 30 s, so the relay does not wait on it for long.
@@ -273,9 +292,9 @@ func (rl *relay) givenUp(why string) error {
 		rl.g.log.Warn("gateway request queues full", "node", rl.n.id, "req", rl.reqID)
 		return rl.fail("failed", map[string]any{"message": "the gateway is busy; try again", "type": "server_error"}, errGatewayBusy)
 	case whyNodeQueue:
-		return rl.fail("failed", nodeGone("the node sent more than the gateway can hold for it"), errNodeQueue)
+		return rl.failNode(nodeGone("the node sent more than the gateway can hold for it"), errNodeQueue)
 	case whyBadFrame:
-		return rl.fail("failed", nodeGone("the node sent a malformed message"), errBadFrame)
+		return rl.failNode(nodeGone("the node sent a malformed message"), errBadFrame)
 	}
 	rl.writeWithin = errWriteWithin
 	return rl.fail("cancelled", map[string]any{"message": "the client did not keep up with the answer"}, errClientSlow)
@@ -411,6 +430,11 @@ func (rl *relay) commit(rec *usageRecord) {
 		req.unsent = weighted(bu)
 		return
 	}
+	if rec.Outcome == "failed" || rec.Outcome == outcomePreempted {
+		// Ended by its node or the gateway, after part of it reached the client: charged for that part,
+		// not for what the gateway received but still held (a tool call the guard had not released).
+		bu.CompletionTokens = min(bu.CompletionTokens, rl.sent.chunks, rl.sentChars/2+16)
+	}
 	for _, k := range req.charge {
 		g.budget.add(k, weighted(bu), time.Now())
 	}
@@ -479,6 +503,7 @@ func (rl *relay) delivered(data []byte) {
 	rl.sent.chunk(data)
 	if hasText(data) {
 		rl.sent.chunks++
+		rl.sentChars += textLen(data)
 	}
 }
 
@@ -520,8 +545,8 @@ func (rl *relay) onChunk(m protocol.Msg) error {
 	if et := chunkTimings(m.Data); et != nil {
 		rl.timings = et
 	}
-	if k := engineErrorKind(m.Data); k != "" && rl.engineErr == "" {
-		rl.engineErr = k
+	if k := engineErrorKind(m.Data); k != "" {
+		return rl.engineFailed(k)
 	}
 	if hasText(m.Data) {
 		rl.relayed++
@@ -549,7 +574,7 @@ func (rl *relay) onChunk(m protocol.Msg) error {
 	}
 	if rl.chunks > rl.maxChunks || rl.collectedBytes > rl.maxBytes || (!rl.req.clientStream && rl.collectedBytes > maxCollected) || overToken {
 		g.log.Warn("node sent more output than requested", "node", rl.n.id, "chunks", rl.chunks)
-		return rl.fail("failed", nodeGone("the node sent more output than requested"), errTooMuchOutput)
+		return rl.failNode(nodeGone("the node sent more output than requested"), errTooMuchOutput)
 	}
 	// The guard reads the chunk as the node wrote it: what the gateway changes afterwards
 	// (clean re-encodes a chunk) must not hide from it what a client would read, such as a key
@@ -563,7 +588,7 @@ func (rl *relay) onChunk(m protocol.Msg) error {
 			return rl.block(gd.violationHit())
 		}
 		if big {
-			return rl.fail("failed", nodeGone("the node sent more output than requested"), errTooMuchOutput)
+			return rl.failNode(nodeGone("the node sent more output than requested"), errTooMuchOutput)
 		}
 		if gd.finish != nil { // a finish_reason after tool calls: they are complete
 			if hit := gd.check(); hit.rule != "" {
@@ -602,11 +627,35 @@ func (rl *relay) onError(m protocol.Msg) error {
 	// The engine failed (it crashed, or its node is stopping): another node may answer.
 	e := nodeGone(msg)
 	if isContextOverflow(msg) {
-		e = map[string]any{"message": msg, "type": "invalid_request_error", "code": "context_length_exceeded"}
+		e = contextEvent(msg)
+	} else {
+		rl.blame()
 	}
 	rl.sseError(e)
 	rl.partial("failed")
 	return errors.New(msg)
+}
+
+// engineFailed ends an attempt whose engine put an error event of category kind (engineErrorKind) in
+// its stream: llama-server ends the stream with it. The event is not passed on: a client would read the
+// engine's error as the answer's end (or before its first chunk, as a successful stream), and a
+// failure before any output is redone on another node. A stream that already started ends with the
+// gateway's own error event, as for any failed node; a conversation too long for the context is no
+// failure of the node.
+func (rl *relay) engineFailed(kind string) error {
+	if rl.engineErr == "" {
+		rl.engineErr = kind
+	}
+	if isContextOverflow(kind) {
+		return rl.fail("failed", contextEvent(kind), errors.New(kind))
+	}
+	return rl.failNode(nodeGone("the node's engine failed"), errors.New("engine error: "+kind))
+}
+
+// contextEvent is the error event that ends a stream too long for the node's context, as OpenAI words
+// it, so that clients compact and retry.
+func contextEvent(msg string) map[string]any {
+	return map[string]any{"message": msg, "type": "invalid_request_error", "code": "context_length_exceeded"}
 }
 
 // onDone finishes the answer: final guard checks, the usage record, and the end of the stream

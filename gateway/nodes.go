@@ -799,7 +799,7 @@ func (g *Gateway) overShareLocked(now time.Time, conv uint64) (over, seen func(o
 
 // routeFor builds the placement policy of a chat request.
 func (g *Gateway) routeFor(want string, body map[string]any, acct KeyInfo, reqAcct string, consent bool) *route {
-	rt := &route{want: want, operator: acct.OnlyOperator, consent: consent, exclude: map[*nodeConn]bool{}}
+	rt := &route{want: want, operator: acct.OnlyOperator, consent: consent, exclude: map[string]bool{}}
 	if hasTools(body) {
 		rt.tools = true
 	}

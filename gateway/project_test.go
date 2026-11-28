@@ -10,7 +10,7 @@ import (
 )
 
 func classRoute(class, project string, share float64) *route {
-	return &route{want: "deep", exclude: map[*nodeConn]bool{}, class: class, project: project, share: share}
+	return &route{want: "deep", exclude: map[string]bool{}, class: class, project: project, share: share}
 }
 
 // release frees a slot that pick reserved for rt, as relay.free does.

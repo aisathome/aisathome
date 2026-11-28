@@ -68,7 +68,7 @@ func waitQueued(t *testing.T, g *Gateway) {
 }
 
 func sciRoute(want string) *route {
-	return &route{want: want, class: ClassScience, project: "lab", exclude: map[*nodeConn]bool{}}
+	return &route{want: want, class: ClassScience, project: "lab", exclude: map[string]bool{}}
 }
 
 // A model no node offered recently and no connector lists is still unknown at once.
@@ -140,7 +140,7 @@ func TestPilotModelsTimeOut(t *testing.T) {
 // data, own nodes only, the emergency switch, tools without consent) stay unknown at once. The table
 // is read as it is now: a reload that drops the model ends the wait's grounds.
 func TestPilotModelsOnlyWhenAPilotCouldServe(t *testing.T) {
-	chat := func() *route { return &route{want: "deep", class: ClassChat, exclude: map[*nodeConn]bool{}} }
+	chat := func() *route { return &route{want: "deep", class: ClassChat, exclude: map[string]bool{}} }
 	t.Run("max_pilots 0", func(t *testing.T) {
 		unknownAtOnce(t, pilotModelsRig(t, func(c *Connector) { c.MaxPilots = 0 }), sciRoute("deep"))
 	})
@@ -226,7 +226,7 @@ func TestPilotCheckMatchesAllows(t *testing.T) {
 		"consent":          {func(rt *route) { rt.consent = true }},
 		"need":             {func(rt *route) { rt.need = 1 << 20 }},
 		"needMin":          {func(rt *route) { rt.needMin = 1 << 20 }},
-		"exclude":          {func(rt *route) { rt.exclude[other] = true }},                   // connections that failed it; never a new one
+		"exclude":          {func(rt *route) { rt.exclude[other.id] = true }},                // nodes that failed it, by id: a reconnected one too
 		"avoid":            {func(rt *route) { rt.avoid = map[string]bool{other.id: true} }}, // only an order, by node id
 		"who":              {func(rt *route) { rt.who = "acct-y" }},
 		"conv":             {func(rt *route) { rt.conv = []uint64{1, 2} }},
@@ -262,7 +262,7 @@ func TestPilotCheckMatchesAllows(t *testing.T) {
 			account: "acct-x", deadline: now.Add(time.Hour), probEnd: now.Add(-time.Hour), scienceOnly: !chat,
 			rules: nodeRules{terms: true}}
 		for _, class := range []string{ClassChat, ClassAgent, ClassScience} {
-			base := func() *route { return &route{want: "deep", class: class, exclude: map[*nodeConn]bool{}} }
+			base := func() *route { return &route{want: "deep", class: class, exclude: map[string]bool{}} }
 			check := func(name string, rt *route) {
 				g.mu.Lock()
 				want := rt.allows(pilot, now)

@@ -239,7 +239,7 @@ func TestAnonRetention(t *testing.T) {
 func TestAnonRoutes(t *testing.T) {
 	now := time.Now()
 	n := &nodeConn{id: "a-00000001", operator: "acct-x", account: "ax:00", anon: true}
-	sci := &route{class: ClassScience, rules: true, exclude: map[*nodeConn]bool{}}
+	sci := &route{class: ClassScience, rules: true, exclude: map[string]bool{}}
 	if sci.allows(n, now) {
 		t.Fatal("science on a node without an account before its admission")
 	}
@@ -255,7 +255,7 @@ func TestAnonRoutes(t *testing.T) {
 			{class: ClassChat, rules: rules, self: "acct-x"}, // as if its own operator asked
 			{class: "api", rules: rules},
 		} {
-			rt.exclude = map[*nodeConn]bool{}
+			rt.exclude = map[string]bool{}
 			if rt.allows(n, now) {
 				t.Errorf("rules %v: %+v went to a node without an account", rules, rt)
 			}
@@ -263,7 +263,7 @@ func TestAnonRoutes(t *testing.T) {
 	}
 	// Agent calls of a science project (prove2me) during probation, as for pilots.
 	n.probEnd = now.Add(time.Hour)
-	agents := &route{class: ClassScience, tools: true, consent: true, exclude: map[*nodeConn]bool{}}
+	agents := &route{class: ClassScience, tools: true, consent: true, exclude: map[string]bool{}}
 	if agents.allows(n, now) {
 		t.Error("science agents in probation without the project's exception")
 	}
@@ -550,7 +550,7 @@ func TestAnonExpiryNeverUnholdsALiveNode(t *testing.T) {
 	g.sweepNodes()
 	g.mu.Lock()
 	held, there := n.held, g.node[id] == n
-	usable := (&route{class: ClassScience, exclude: map[*nodeConn]bool{}}).allows(n, time.Now())
+	usable := (&route{class: ClassScience, exclude: map[string]bool{}}).allows(n, time.Now())
 	g.mu.Unlock()
 	if there && (!held || usable) {
 		t.Fatalf("a guard-held node is usable again during its deletion (held %v, science allowed %v)", held, usable)
