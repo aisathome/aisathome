@@ -252,7 +252,7 @@ toka="nt-n-0000a001.$(printf 'A%.0s' {1..43})" tokb="nt-n-0000b001.$(printf 'B%.
 anona="nt-a-0000a0a1.$(printf 'A%.0s' {1..43})" anonb="nt-a-0000b0a1.$(printf 'B%.0s' {1..43})"
 for _ in $(seq 50); do
   curl -fs -o /dev/null http://127.0.0.1:8000/health && curl -s -o /dev/null http://127.0.0.1:18081/ && curl -s -o /dev/null http://127.0.0.1:18082/ && break
-  sleep 0.1
+  /bin/sleep 0.1 # the real one: the stand-ins above are on PATH
 done
 
 # ---- Helpers -------------------------------------------------------------------------------------
