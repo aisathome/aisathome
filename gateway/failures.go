@@ -21,7 +21,8 @@
 //     blocked (a guard stopped the answer), gateway_busy (the gateway's own buffers were full).
 //
 // bad_tool_calls counts, beside that, answers with at least one tool call the gateway could not use
-// (no name, or arguments that are not a JSON object: signals.go). Requests the gateway refused before
+// (no name, or arguments that are not a JSON object: signals.go), and redone the failed attempts whose
+// request the gateway then redid on another node (redo.go): failed minus redone is what ended requests. Requests the gateway refused before
 // any node (no node with enough context: too_long, a session's model offline, ...) count as
 // refused:<reason> under the node "-" and the model asked for (the session's model, when it continues
 // one; "(unknown)" for a name no node offered, so nothing a client typed reaches the file).
@@ -61,6 +62,7 @@ const (
 	kindPreempted       = "preempted"
 	kindBlocked         = "blocked"
 	kindGatewayBusy     = "gateway_busy"
+	kindRedone          = "redone"
 	kindFailedPrefix    = "failed:"
 	kindRefusedPrefix   = "refused:"
 	engineToolCallParse = "tool_call_parse"
@@ -299,13 +301,18 @@ func (rl *relay) attemptKinds(err error) []string {
 
 // countAttempt counts how rl's attempt on its node ended (run, once per attempt).
 func (g *Gateway) countAttempt(rl *relay, err error) {
+	g.fails.add(rl.n.id, rl.model, rl.n.modelCtx(rl.model), time.Now(), rl.attemptKinds(err)...)
+}
+
+// modelCtx is the context n announced for model, or 0.
+func (n *nodeConn) modelCtx(model string) int {
 	ctx := 0
-	for _, m := range rl.n.models { // fixed at the node's hello
-		if m.Name == rl.model {
+	for _, m := range n.models { // fixed at the node's hello
+		if m.Name == model {
 			ctx = m.Ctx
 		}
 	}
-	g.fails.add(rl.n.id, rl.model, ctx, time.Now(), rl.attemptKinds(err)...)
+	return ctx
 }
 
 // printable keeps a node's or model's name to 128 bytes of printable ASCII ('?' for anything else), so

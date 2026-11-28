@@ -23,7 +23,8 @@ func TestAccountsNodeFailures(t *testing.T) {
 		map[string]any{"day": day(20), "rows": []any{
 			map[string]any{"node": "n-old", "model": "qwen3.8-27b", "ctx": 196608, "kinds": map[string]int{"ok": 50}}}},
 		map[string]any{"day": day(1), "rows": []any{
-			map[string]any{"node": "n-big", "model": "qwen3.8-27b", "ctx": 196608, "kinds": map[string]int{"ok": 9, "length_max_tokens": 1}},
+			map[string]any{"node": "n-big", "model": "qwen3.8-27b", "ctx": 196608, "kinds": map[string]int{"ok": 9, "length_max_tokens": 1,
+				"failed:node disconnected": 2, "redone": 1}},
 			map[string]any{"node": "n-small", "model": "qwen3.8-27b-q3", "ctx": 81920, "kinds": map[string]int{
 				"ok": 4, "length_context": 2, "bad_tool_calls": 1, "failed:context_length_exceeded": 2,
 				"failed:tool_call_parse": 1, "failed:node stalled": 1}},
@@ -58,13 +59,15 @@ func TestAccountsNodeFailures(t *testing.T) {
 		return nil
 	}
 	// n-small: 11 attempts (bad_tool_calls marks an answer), 6 answers, 2 cut at the context, 2 context
-	// exceeded, 1 parse error, 1 bad call, 1 other failure, 1 cancelled.
+	// exceeded, 1 parse error, 1 bad call, 1 other failure, none redone, 1 cancelled.
 	small := strings.Join(line("n-small "), " ")
-	if !strings.Contains(small, "n-small qwen3.8-27b-q3 81920 11 6 0 2 (18.2%) 2 (18.2%) 1 (9.1%) 1 (9.1%) 1 (9.1%) 1/0/0/0") {
+	if !strings.Contains(small, "n-small qwen3.8-27b-q3 81920 11 6 0 2 (18.2%) 2 (18.2%) 1 (9.1%) 1 (9.1%) 1 (9.1%) 0 1/0/0/0") {
 		t.Fatalf("n-small: %s\n%s", small, out)
 	}
-	if f := line("n-big "); f[3] != "10" || f[4] != "10" || f[5] != "1" {
-		t.Fatalf("n-big: %v", f)
+	// n-big: 12 attempts (redone marks a failed one), 10 answers, 2 other failures of which 1 was redone.
+	big := strings.Join(line("n-big "), " ")
+	if !strings.Contains(big, "n-big qwen3.8-27b 196608 12 10 1 (8.3%) 0 0 0 0 2 (16.7%) 1 (8.3%) 0/0/0/0") {
+		t.Fatalf("n-big: %s\n%s", big, out)
 	}
 	if strings.ContainsAny(out, "\x1b") || strings.Contains(out, "\nNODE forged") || !strings.Contains(out, "n-?[2Jevil") {
 		t.Fatalf("control characters reach the terminal:\n%q", out)

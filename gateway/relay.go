@@ -40,6 +40,9 @@ type chatReq struct {
 	arrived      time.Time  // when its body was read, for the time to its first token (pressure.go); zero = not counted
 	firstSeen    bool       // its first generated token came, on any attempt
 	unattended   bool       // a project's or an unattended key's (KeyInfo.Unattended): no person approves its tool calls
+	// unsent is the budget charge of the last attempt, failed before anything of it reached the client:
+	// charged when the request ends with it, waived when another node redoes it (redo.go).
+	unsent int64
 }
 
 // maxCollected bounds a non-streaming answer; all of them share g.buffered.
@@ -194,11 +197,11 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 		select {
 		case <-stall.C: // the node went silent (e.g. a hung engine): give up on it
 			g.log.Warn("node stalled", "node", n.id, "req", reqID, "started", rl.started)
-			err = rl.fail("failed", "the node stopped responding", errors.New("node stalled"))
+			err = rl.fail("failed", nodeGone("the node stopped responding"), errors.New("node stalled"))
 		case <-p.slow: // delivery gave up on the request (pendingReq.giveUp)
 			err = rl.givenUp(p.why)
 		case <-r.Context().Done(): // client went away: tell the node to stop
-			err = rl.fail("cancelled", "", r.Context().Err())
+			err = rl.fail("cancelled", nil, r.Context().Err())
 		case <-preempt: // a person's request waits for this slot (preempt.go)
 			err = rl.preempted()
 		case <-n.closed: // nothing left to cancel
@@ -217,6 +220,7 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 				}
 				rl.free() // the node is gone: nothing runs in its slot
 				rl.partial("failed")
+				rl.sseError(nodeGone("the node serving this answer went away before it finished"))
 				err = errors.New("node disconnected")
 			}
 		case m := <-p.ch:
@@ -249,13 +253,13 @@ func (rl *relay) onMsg(m protocol.Msg) (done bool, err error) {
 }
 
 // fail ends an attempt the gateway gives up on: the node is told to stop, the work it did is
-// billed as an estimate, and a client whose answer already started gets clientMsg as an
-// error event ("" = none). It returns err for run to return.
-func (rl *relay) fail(outcome, clientMsg string, err error) error {
+// billed as an estimate, and a client whose answer already started gets evt as an error event
+// (nil = none). It returns err for run to return.
+func (rl *relay) fail(outcome string, evt map[string]any, err error) error {
 	rl.stop()
 	rl.partial(outcome)
-	if clientMsg != "" {
-		rl.sseError(map[string]any{"message": clientMsg})
+	if evt != nil {
+		rl.sseError(evt)
 	}
 	return err
 }
@@ -267,14 +271,14 @@ func (rl *relay) givenUp(why string) error {
 	switch why {
 	case whyGatewayQ: // the gateway is short of queue space, not this client or node
 		rl.g.log.Warn("gateway request queues full", "node", rl.n.id, "req", rl.reqID)
-		return rl.fail("failed", "the gateway is busy; try again", errGatewayBusy)
+		return rl.fail("failed", map[string]any{"message": "the gateway is busy; try again", "type": "server_error"}, errGatewayBusy)
 	case whyNodeQueue:
-		return rl.fail("failed", "the node sent more than the gateway can hold for it", errNodeQueue)
+		return rl.fail("failed", nodeGone("the node sent more than the gateway can hold for it"), errNodeQueue)
 	case whyBadFrame:
-		return rl.fail("failed", "the node sent a malformed message", errBadFrame)
+		return rl.fail("failed", nodeGone("the node sent a malformed message"), errBadFrame)
 	}
 	rl.writeWithin = errWriteWithin
-	return rl.fail("cancelled", "the client did not keep up with the answer", errClientSlow)
+	return rl.fail("cancelled", map[string]any{"message": "the client did not keep up with the answer"}, errClientSlow)
 }
 
 var (
@@ -401,6 +405,12 @@ func (rl *relay) commit(rec *usageRecord) {
 	bu.PromptTokens = min(bu.PromptTokens, len(rl.raw)/3+256)
 	bu.CachedTokens = min(bu.CachedTokens, bu.PromptTokens)
 	bu.CompletionTokens = min(bu.CompletionTokens, rl.relayedChars/2+16) // by characters, not chunks
+	if rec.Outcome == "failed" && rl.sent.empty() {
+		// Nothing of it reached the client: charged only if the request ends with this attempt, not
+		// if it is redone on another node (redo.go; chatExecute settles it).
+		req.unsent = weighted(bu)
+		return
+	}
 	for _, k := range req.charge {
 		g.budget.add(k, weighted(bu), time.Now())
 	}
@@ -535,11 +545,11 @@ func (rl *relay) onChunk(m protocol.Msg) error {
 	}
 	if overGlobal && !overToken && rl.chunks <= rl.maxChunks && rl.collectedBytes <= maxCollected {
 		g.log.Warn("gateway answer buffers full", "node", rl.n.id)
-		return rl.fail("failed", "", errGatewayBusy) // not the node's fault: retried, not reported
+		return rl.fail("failed", nil, errGatewayBusy) // not the node's fault: retried, not reported
 	}
 	if rl.chunks > rl.maxChunks || rl.collectedBytes > rl.maxBytes || (!rl.req.clientStream && rl.collectedBytes > maxCollected) || overToken {
 		g.log.Warn("node sent more output than requested", "node", rl.n.id, "chunks", rl.chunks)
-		return rl.fail("failed", "the node sent more output than requested", errTooMuchOutput)
+		return rl.fail("failed", nodeGone("the node sent more output than requested"), errTooMuchOutput)
 	}
 	// The guard reads the chunk as the node wrote it: what the gateway changes afterwards
 	// (clean re-encodes a chunk) must not hide from it what a client would read, such as a key
@@ -553,7 +563,7 @@ func (rl *relay) onChunk(m protocol.Msg) error {
 			return rl.block(gd.violationHit())
 		}
 		if big {
-			return rl.fail("failed", "the node sent more output than requested", errTooMuchOutput)
+			return rl.fail("failed", nodeGone("the node sent more output than requested"), errTooMuchOutput)
 		}
 		if gd.finish != nil { // a finish_reason after tool calls: they are complete
 			if hit := gd.check(); hit.rule != "" {
@@ -569,7 +579,7 @@ func (rl *relay) onChunk(m protocol.Msg) error {
 	}
 	for _, data := range outs {
 		if err := rl.send(rl.clean(data)); err != nil {
-			return rl.fail("cancelled", "", err)
+			return rl.fail("cancelled", nil, err)
 		}
 	}
 	return nil
@@ -589,9 +599,10 @@ func (rl *relay) clean(data []byte) []byte {
 func (rl *relay) onError(m protocol.Msg) error {
 	rl.free()
 	msg := errCategory(m.Error) // never pass on (or log) free text from a node
-	e := map[string]any{"message": msg}
+	// The engine failed (it crashed, or its node is stopping): another node may answer.
+	e := nodeGone(msg)
 	if isContextOverflow(msg) {
-		e["type"], e["code"] = "invalid_request_error", "context_length_exceeded"
+		e = map[string]any{"message": msg, "type": "invalid_request_error", "code": "context_length_exceeded"}
 	}
 	rl.sseError(e)
 	rl.partial("failed")

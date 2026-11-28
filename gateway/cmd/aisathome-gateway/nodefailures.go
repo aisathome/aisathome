@@ -70,7 +70,8 @@ func nodeFailures(out io.Writer, stateDir string, args []string, now time.Time) 
 	fmt.Fprintln(out, "The model is the tier: qwen3.8-27b-q3 = 16 GB (81,920 ctx), qwen3.8-27b = 24 GB (196,608 ctx).")
 	fmt.Fprintln(out, "ANSWERS reached the client; CUT MAX/CTX: finish_reason length at max_tokens / before it (context full);")
 	fmt.Fprintln(out, "CTX EXCEEDED: the engine refused or stopped for context; PARSE: the engine could not parse a tool call;")
-	fmt.Fprintln(out, "BAD CALLS: answers with an unusable tool call; OTHER FAILED: the node or engine failed otherwise.")
+	fmt.Fprintln(out, "BAD CALLS: answers with an unusable tool call; OTHER FAILED: the node or engine failed otherwise;")
+	fmt.Fprintln(out, "REDONE: failed attempts the gateway then redid on another node (the client got the other node's answer).")
 	fmt.Fprintln(out)
 
 	var nodes, models []*gateway.FailureRow
@@ -100,7 +101,7 @@ func nodeFailures(out io.Writer, stateDir string, args []string, now time.Time) 
 		return nodes[i].Node < nodes[j].Node
 	})
 	sort.Slice(models, func(i, j int) bool { return models[i].Model < models[j].Model })
-	header := "NODE\tMODEL\tCTX\tATTEMPTS\tANSWERS\tCUT MAX\tCUT CTX\tCTX EXCEEDED\tPARSE\tBAD CALLS\tOTHER FAILED\tCANCELLED/PREEMPTED/BLOCKED/BUSY"
+	header := "NODE\tMODEL\tCTX\tATTEMPTS\tANSWERS\tCUT MAX\tCUT CTX\tCTX EXCEEDED\tPARSE\tBAD CALLS\tOTHER FAILED\tREDONE\tCANCELLED/PREEMPTED/BLOCKED/BUSY"
 	table := func(title string, rows []*gateway.FailureRow) {
 		fmt.Fprintln(out, title)
 		if len(rows) == 0 {
@@ -118,9 +119,9 @@ func nodeFailures(out io.Writer, stateDir string, args []string, now time.Time) 
 				}
 				return fmt.Sprintf("%d (%.1f%%)", n, 100*float64(n)/float64(c.attempts))
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d/%d/%d/%d\n", safe(r.Node), safe(r.Model), ctxText(r.Ctx), c.attempts,
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d/%d/%d/%d\n", safe(r.Node), safe(r.Model), ctxText(r.Ctx), c.attempts,
 				c.answers, pc(c.lengthMax), pc(c.lengthCtx), pc(c.ctxExceeded), pc(c.parse), pc(c.badCalls), pc(c.otherFailed),
-				c.cancelled, c.preempted, c.blocked, c.busy)
+				pc(c.redone), c.cancelled, c.preempted, c.blocked, c.busy)
 		}
 		tw.Flush()
 		fmt.Fprintln(out)
@@ -160,11 +161,11 @@ func nodeFailures(out io.Writer, stateDir string, args []string, now time.Time) 
 }
 
 type failureSummary struct {
-	attempts, answers, lengthMax, lengthCtx, ctxExceeded, parse, badCalls, otherFailed, cancelled, preempted, blocked, busy int
+	attempts, answers, lengthMax, lengthCtx, ctxExceeded, parse, badCalls, otherFailed, redone, cancelled, preempted, blocked, busy int
 }
 
 // summarize turns a row's kinds (gateway/failures.go) into the table's columns. bad_tool_calls is an
-// answer's extra mark, not an attempt of its own.
+// answer's extra mark and redone a failed attempt's, not attempts of their own.
 func summarize(k map[string]int) failureSummary {
 	var s failureSummary
 	for kind, n := range k {
@@ -179,6 +180,9 @@ func summarize(k map[string]int) failureSummary {
 			s.lengthCtx += n
 		case kind == "bad_tool_calls":
 			s.badCalls += n
+			continue
+		case kind == "redone":
+			s.redone += n
 			continue
 		case kind == "failed:context_length_exceeded":
 			s.ctxExceeded += n
