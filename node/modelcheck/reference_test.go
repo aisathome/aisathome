@@ -16,6 +16,9 @@ import (
 // TestBuiltins: every shipped reference matches its pin, parses, uses the published request and
 // prompt set, and names a tier's pinned model file, so a reference cannot drift from the tiers.
 func TestBuiltins(t *testing.T) {
+	if raceEnabled {
+		t.Skip("CPU-bound (it parses every shipped reference): runs without -race (ci.yml)")
+	}
 	prompts := Prompts()
 	if len(prompts) != 100 {
 		t.Fatalf("%d prompts, want 100", len(prompts))

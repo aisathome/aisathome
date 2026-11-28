@@ -386,6 +386,9 @@ func TestPipedInterpreterLaterStage(t *testing.T) {
 // each match that ends at it. The bound is relative to the same size of text with no interpreter,
 // which the other rules read just as long (and far longer under -race than the pipe rule).
 func TestPipedInterpreterLinear(t *testing.T) {
+	if raceEnabled {
+		t.Skip("CPU-bound timing: runs without -race (ci.yml)")
+	}
 	timed := func(c string) (time.Duration, guardHit) {
 		start := time.Now()
 		h := checkToolCall("bash", bashCall(c), "", nil)

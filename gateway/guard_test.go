@@ -376,6 +376,9 @@ func TestGuardKnownSourceSplices(t *testing.T) {
 // meant about 244 GB of scanning). It may take a few times what finding the addresses takes;
 // a quarter of maxHeldArgs is enough to tell (quadratic, it would take minutes).
 func TestGuardAddressCheckIsLinear(t *testing.T) {
+	if raceEnabled {
+		t.Skip("CPU-bound timing: runs without -race (ci.yml)")
+	}
 	known := defaultKnown(t)
 	req := requestText(map[string]any{"messages": []any{map[string]any{"role": "user", "content": "a b example.org"}}})
 	fill := func(unit, sep string) string {

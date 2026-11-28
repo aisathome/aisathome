@@ -303,6 +303,9 @@ func TestGuardRequestHostsOnlyFromClient(t *testing.T) {
 // The install-source check stays linear in the call's size: every source goes to one host check,
 // which looks each host up in the request once.
 func TestGuardInstallSourceIsLinear(t *testing.T) {
+	if raceEnabled {
+		t.Skip("CPU-bound timing: runs without -race (ci.yml)")
+	}
 	known := defaultKnown(t)
 	// More host words than a small map holds, which Go looks up without hashing the key.
 	var hosts string

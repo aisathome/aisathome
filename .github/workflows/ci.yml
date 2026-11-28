@@ -116,6 +116,14 @@ jobs:
           cache: test
       - name: go test -race (all but e2e)
         run: go test -race -count=1 $(go list ./... | grep -v -E '/e2e(/|$)')
+      - name: the CPU-bound tests, without -race
+        # They time scanning code (linear, not quadratic) or replay the model check's 100 prompts:
+        # about 15 times slower under -race, with no goroutines for it to check, so the race run
+        # skips them (raceEnabled, race_on_test.go) and they run here, once, by name.
+        run: |
+          go test -count=1 -run '^(TestGuardInstallSourceIsLinear|TestPipedInterpreterLinear|TestGuardAddressCheckIsLinear|TestCountingIsBounded)$' ./gateway
+          go test -count=1 -run '^(TestModelcheckEndToEnd|TestModelcheckCannotCheck)$' ./node/cmd/aisathome-node
+          go test -count=1 -run '^TestBuiltins$' ./node/modelcheck
       - name: MariaDB's start (when the tests failed)
         if: ${{ failure() }}
         run: |
