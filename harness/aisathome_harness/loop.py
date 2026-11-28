@@ -121,6 +121,9 @@ class Timing:
     awake_ceiling: int = 3           # awake time is capped at this many times the time cap
     stall_after_error_s: float = 180
     stall_after_preempt_s: float = 720
+    # opencode 2.4 writes no event while a retried attempt streams (its text and tool events come when a part ends),
+    # so after a `retry` a long generation is silence too: the stall limit then is this, from when it is sent again
+    stall_after_retry_s: float = 1800
     first_edit_grace: int = 2        # steps to wait for a stop between steps, then stop in the middle of one
     loop_grace: int = 2
     gateway_backoff_s: float = 120   # times the resume count, before resuming after an endpoint error
@@ -239,9 +242,10 @@ def opencode_config(base_url: str, key_file: str | None, model: str, steps: int,
     return merge_config(cfg, extra) if extra else cfg
 
 
-# the loop's own keys: the endpoint, the model, the step cap and the tools it allows (v1 names, and the v2 names
-# opencode 2.4 migrates them to)
-OWN_KEYS = ("provider", "providers", "model", "agent", "agents", "permission", "permissions", "tools")
+# the loop's own keys: the endpoint, the model, the agent whose step cap it sets, and the tools it allows (v1 names,
+# and the v2 names opencode 2.4 migrates them to)
+OWN_KEYS = ("provider", "providers", "model", "agent", "agents", "default_agent", "mode", "permission", "permissions",
+            "tools")
 
 
 def merge_config(cfg: dict, extra: dict) -> dict:
@@ -656,7 +660,10 @@ def model_used_s(events: Path, start: int, segments: list[dict]) -> float:
 
 
 def stall_limit(last_event: str, timing: Timing = DEFAULT_TIMING) -> float:
-    """Seconds of silence after an error event before run_segment treats the run as hung."""
+    """Seconds of silence after an error event before run_segment treats the run as hung (after opencode 2.4's
+    `retry`, whose retried attempt streams without events: Timing.stall_after_retry_s)."""
+    if '"type":"retry"' in last_event:
+        return max(timing.stall_after_retry_s, timing.stall_after_preempt_s if PREEMPTED in last_event else 0)
     return timing.stall_after_preempt_s if PREEMPTED in last_event else timing.stall_after_error_s
 
 
@@ -684,8 +691,12 @@ def gateway_interrupted(seg: dict, tail: str, preempt_pause: bool = False) -> bo
     Not when opencode itself went on after the error (it retried, e.g. after a preemption). With
     `preempt_pause`: also when opencode retried after a preemption and then exited inside a step (it ran out
     of retries while the endpoint kept preempting it): `ended_in_preempted_step`."""
-    if seg["suspend_interrupted"] or seg["timed_out"] or seg.get("background_wait_stopped"):
+    if seg["suspend_interrupted"] or seg["timed_out"]:
         return False
+    if seg.get("background_wait_stopped"):
+        # opencode 2.4 writes a failed turn's error only after the turn's background jobs end: a stop before that
+        # leaves the retries that failed it (a retry with nothing after it) as the endpoint error
+        return not recovered_after_error(tail) and gateway_error(tail)
     if preempt_pause and seg["exit"] != 0 and ended_in_preempted_step(tail):
         return True
     return bool((seg["exit"] != 0 or seg.get("stalled_after_error"))
@@ -859,11 +870,13 @@ def write_partial_run(raw: Path, meta: dict):
 
 class BackgroundWait:
     """Follows a segment's events from `offset` (run_segment polls it): opencode 2.4's `background_wait` event
-    (after the turn, `run` waits for the turn's background jobs) not followed by a step_start. `poll()` reads
-    the new events and returns the seconds waited since that event (-1 while there is none)."""
+    (after the turn, `run` waits for the turn's background jobs). `poll()` reads the new events and returns the
+    seconds since the segment's first one (-1 while there is none). A job's result can wake the session for a new
+    turn, which may start another job, and opencode writes the event again only when the number of jobs changes:
+    so the count goes on from the first event, through any wake. `steps` counts the segment's step_finish events."""
 
     def __init__(self, events: Path, offset: int = 0):
-        self.events, self.offset, self.since = events, offset, None
+        self.events, self.offset, self.since, self.steps = events, offset, None, 0
 
     def poll(self) -> float:
         try:
@@ -875,12 +888,11 @@ class BackgroundWait:
         end = data.rfind(b"\n") + 1
         self.offset += end
         for ln in data[:end].splitlines():
-            if ln.startswith(b'{"type":"background_wait","timestamp":'):
-                if self.since is None:
-                    m = re.match(rb'\{"type":"background_wait","timestamp":(\d+)', ln)
-                    self.since = int(m.group(1)) / 1000 if m else time.time()
-            elif ln.startswith(b'{"type":"step_start"'):
-                self.since = None          # a job's result woke the session: a new turn
+            if ln.startswith(b'{"type":"background_wait","timestamp":') and self.since is None:
+                m = re.match(rb'\{"type":"background_wait","timestamp":(\d+)', ln)
+                self.since = int(m.group(1)) / 1000 if m else time.time()
+            elif ln.startswith(b'{"type":"step_finish"'):
+                self.steps += 1
         return self.waited()
 
     def waited(self) -> float:
@@ -892,7 +904,8 @@ def run_segment(cmd: list[str], raw: Path, active_left_s: float, on_tick=None,
                 model_left_s: float | None = None, nudge: FirstEditWatch | None = None,
                 loop: LoopWatch | None = None, *, timing: Timing = DEFAULT_TIMING,
                 before: Callable[[], object] | None = None, stop: Callable[[], object] | None = None,
-                preempt_wait_left_s: float | None = None, log: Callable[[str], None] = print) -> dict:
+                preempt_wait_left_s: float | None = None, log: Callable[[str], None] = print,
+                steps_left: int | None = None) -> dict:
     """Run one opencode invocation (`cmd`), its stdout appended to raw/events.jsonl. `active_left_s` caps
     awake (monotonic) time; `model_left_s` (if given) caps the model's own time in this segment
     (model_time_s), the time cap proper. `nudge` (if given) can stop the segment for the first-edit nudge
@@ -903,7 +916,10 @@ def run_segment(cmd: list[str], raw: Path, active_left_s: float, on_tick=None,
     With Timing.preempt_wait_cap_s: the wait after a preemption is not awake time for `active_left_s`, the
     result has `preempted` and `preempt_wait_s` (on the awake clock: a suspend is not a wait) and
     `preempt_ended` (it ended inside a preempted step), and a segment still waiting after a preemption
-    when its wait reaches `preempt_wait_left_s` (if given) is stopped (`preempt_wait_exhausted`)."""
+    when its wait reaches `preempt_wait_left_s` (if given) is stopped (`preempt_wait_exhausted`).
+    opencode 2.4: a segment that has waited Timing.background_wait_s since its first `background_wait` is
+    stopped (`background_wait_stopped`), and so is one that, after such a wait, has finished more than
+    `steps_left` steps (a background job's result woke a turn, whose step count opencode starts afresh)."""
     if before:
         before()
     m0, w0 = time.monotonic(), time.time()
@@ -973,6 +989,10 @@ def run_segment(cmd: list[str], raw: Path, active_left_s: float, on_tick=None,
                 seg["background_wait_stopped"] = True
                 log(f"opencode waited {bg.waited():.0f}s for background jobs after the turn: stopping the segment")
                 break
+            if bg.since is not None and steps_left is not None and bg.steps > steps_left:
+                seg["background_wait_stopped"] = True
+                log(f"a turn woken by a background job went past the {steps_left} steps left: stopping the segment")
+                break
         if p.poll() is None:
             if stop:
                 stop()
@@ -1019,9 +1039,9 @@ def run_segment(cmd: list[str], raw: Path, active_left_s: float, on_tick=None,
 def session_usage(path: Path) -> dict:
     """Sum per-message token usage from an opencode session export (as the endpoint reported it). Every
     message with token usage counts, a compaction's summary request too (its tokens are model work; so
-    `assistant_messages` includes them); `compactions` and `compactions_failed` count the compaction records
-    (opencode 2.0 and 2.4 export each as a message of type `compaction`, status `completed` or `failed`), each
-    only when there is one."""
+    `assistant_messages` includes them); `compactions`, `compactions_failed` and `compactions_unfinished` count the
+    compaction records (opencode 2.0 and 2.4 export each as a message of type `compaction`, status `completed`,
+    `failed`, or `running` when the sandbox stopped during it), each only when there is one."""
     try:
         d = json.loads(path.read_text())
     except (json.JSONDecodeError, OSError):
@@ -1031,7 +1051,7 @@ def session_usage(path: Path) -> dict:
     for msg in d.get("messages", []):
         info = msg.get("info", msg)
         if info.get("type") == "compaction":
-            k = "compactions" if info.get("status") == "completed" else "compactions_failed"
+            k = {"completed": "compactions", "failed": "compactions_failed"}.get(info.get("status"), "compactions_unfinished")
             tot[k] = tot.get(k, 0) + 1
         tk = info.get("tokens")
         if not tk:
@@ -1461,7 +1481,7 @@ def _run_session(s: Session, base_url, key_file, model, wall_min, steps, resume,
             except OSError as e:    # a checkpoint never stops the run
                 s.say(f"checkpoint failed: {e}")
 
-        seg = segment(s.command(message, sid), raw, left, on_tick=tick, model_left_s=model_left,
+        seg = segment(s.command(message, sid), raw, left, on_tick=tick, model_left_s=model_left, steps_left=left_steps,
                       **({"nudge": nudge} if nudge else {}), **({"loop": loop} if loop else {}),
                       **({"preempt_wait_left_s": T.preempt_wait_cap_s - preempt_waited(round_segs)[0]}
                          if T.preempt_wait_cap_s > 0 else {}))
@@ -1495,7 +1515,7 @@ def _run_session(s: Session, base_url, key_file, model, wall_min, steps, resume,
             s.say(f"the follow-up stopped on the step limit with {left_now} steps left: told to go on")
             message = s.prompts.step_continue.format(left=left_now)
             continue
-        if seg.get("background_wait_stopped"):
+        if seg.get("background_wait_stopped") and not seg.get("gateway_interrupted"):
             break                            # the turn had ended: opencode only waited for its background jobs
         if T.preempt_wait_cap_s > 0 and seg.get("preempt_wait_exhausted"):
             s.say("ending the session for the task to be given back")
@@ -1562,8 +1582,9 @@ def _run_session(s: Session, base_url, key_file, model, wall_min, steps, resume,
                 **({"model_diff_failed": True} if not final_diff else {}),
                 **({"step_notice": notice} if notice else {}),
                 **({"opencode_version": oc_version} if oc_version else {}),
-                **({"background_wait_stopped": True} if any(sg.get("background_wait_stopped")
-                                                            for sg in segments[ran_from:]) else {}),
+                # the session ended on that stop (a segment of this call; one resumed after it does not count)
+                **({"background_wait_stopped": True} if len(segments) > ran_from
+                   and segments[-1].get("background_wait_stopped") else {}),
                 **({"retry_from": budget} if budget else {}),
                 **({"preempted": sum(s_.get("preempted", 0) for s_ in segments),
                     "preempt_wait_s": round(sum(s_.get("preempt_wait_s", 0) + s_.get("preempt_pause_s", 0)
