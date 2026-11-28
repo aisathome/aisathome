@@ -3,3 +3,8 @@
 *.jsonl
 /dist/
 __pycache__/
+# Release files a test install leaves at the root (the bundle, unpacked or not, and its checksums):
+# never committed
+/aisathome-node-bundle-*/
+/aisathome-node-bundle-*.tar.xz
+/SHA256SUMS
