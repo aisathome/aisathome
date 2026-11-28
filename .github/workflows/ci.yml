@@ -493,19 +493,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: harness tests (offline)
+        working-directory: harness
+        run: |
+          python3 -c 'import sys; assert sys.version_info[:2] >= (3, 12), sys.version'
+          python3 -m unittest discover -s tests -t . -v
       - name: ruff and mypy (harness)
-        # their settings and what they leave out, with the reasons: harness/pyproject.toml
+        # also when the tests failed, and the tests run whatever this finds; their settings and what
+        # they leave out, with the reasons: harness/pyproject.toml
+        if: ${{ !cancelled() }}
         working-directory: harness
         run: |
           python3 -m venv "$RUNNER_TEMP/lint"
           "$RUNNER_TEMP/lint/bin/pip" install -q --require-hashes -r requirements-dev.txt
           "$RUNNER_TEMP/lint/bin/ruff" check --output-format github .
           "$RUNNER_TEMP/lint/bin/mypy"
-      - name: harness tests (offline)
-        working-directory: harness
-        run: |
-          python3 -c 'import sys; assert sys.version_info[:2] >= (3, 12), sys.version'
-          python3 -m unittest discover -s tests -t . -v
 
   site:
     runs-on: ubuntu-24.04
