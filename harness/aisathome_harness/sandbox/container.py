@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shlex
 import subprocess
 from dataclasses import dataclass, field
@@ -41,6 +42,7 @@ from . import sandbox
 HOME = "/home/sbx"
 RUN = "/run/harness"
 BUILDSLOT = Path(__file__).resolve().parent / "buildslot.sh"
+_VERSIONS: dict[str, str | None] = {}     # image -> its opencode version (Sandbox.opencode_version)
 
 
 @dataclass
@@ -209,6 +211,21 @@ class Sandbox:
 
     def stop(self):
         subprocess.run(["docker", "kill", self.name], capture_output=True)
+
+    def opencode_version(self) -> str | None:
+        """The image's opencode version ("2.4.2"): `opencode --version` in a container without network, asked
+        once per image in this process; None when it does not answer."""
+        image = self.recipe.image
+        if image not in _VERSIONS:
+            try:
+                p = subprocess.run(["docker", "run", "--rm", "-u", self.recipe.user, "--network", "none", *sandbox.HARDEN,
+                                    "-e", "HOME=/tmp", image, "--version"], capture_output=True, text=True, timeout=60)
+                out = p.stdout.strip().splitlines()[-1:] if p.returncode == 0 else []
+            except (OSError, subprocess.TimeoutExpired):
+                out = []
+            v = out[0].removeprefix("opencode").strip().removeprefix("v") if out else ""
+            _VERSIONS[image] = v if re.fullmatch(r"[0-9][0-9A-Za-z.+-]{0,40}", v) else None
+        return _VERSIONS[image]
 
     def export(self, session_id: str) -> str:
         """opencode's session export, in a container without network; the export, or opencode's error output."""

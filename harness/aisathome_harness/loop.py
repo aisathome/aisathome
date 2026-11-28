@@ -42,6 +42,23 @@ answering with text only. So before a follow-up or resume into such a session, t
 opencode's session database (`clear_step_notice`) and the message starts with a note that a new step
 budget begins.
 
+opencode versions. The loop runs opencode 2.0.x and 2.4.x (checked against 2.0.28 and 2.4.2). What 2.4 changed
+on this path, and how the loop takes it:
+
+- An attempt that failed and is retried within its step is a `retry` event (`nextRetryAt`, the error), not an
+  `error` event, and the retried attempt has no step_start of its own. The loop reads a `retry` as it reads an
+  endpoint error (resume, stall, preemption) and counts the retried attempt's model time from its first output
+  in the events (a text or tool part's start). A segment whose steps recovered exits 0 (2.0 exited 1).
+- A shell command that reaches its timeout moves to the background, and `run` waits for the background jobs
+  of the turn with no limit (`background_wait`), then wakes the session with their results. The loop stops
+  such a segment once it has waited `Timing.background_wait_s` (`background_wait_stopped` in run.json).
+- Each assistant part is its own `session_part` row: `clear_step_notice` replaces the notice there too.
+- Defaults that 2.0 did not have: compaction 15% below the context (2.0: 10%), a background summary,
+  automations, ~/.claude/CLAUDE.md read. `Session.config_extra` and `opencode24_config` set them; the env
+  for the sandbox is `OPENCODE24_ENV`. The loop writes no 2.4 key unless the project asks.
+- Compaction is silent in `run --format json` in both versions; a failed one ends the run with an error
+  event (`compaction.failed`). The session export holds each compaction (`session_usage`: `compactions`).
+
 Everything that is the project's business (the tree, the sandbox, the prompts, what to copy out of the
 sandbox home at the end, extra run.json fields) comes in through `Session`. The tree and the HOME are the
 model's: the host touches them only through safefs (no symlink followed) and hostgit (a git directory of
@@ -77,13 +94,18 @@ MAX_STEPS_MARK = "MAXIMUM STEPS REACHED"
 STOP_SAYS_LIMIT = re.compile(r"(?i)\bmax(?:imum)?\.? steps|\bstep limit")
 STEP_TS = re.compile(rb'^\{"type":"(step_start|step_finish)","timestamp":(\d+)', re.M)
 STEP_ERR_TS = re.compile(rb'^\{"type":"(step_start|step_finish|error)","timestamp":(\d+)', re.M)
+# the events model time and preemption waits read: steps, errors, opencode 2.4's retries, and the output lines
+# whose part times show when a retried attempt produced something
+TIMED = re.compile(rb'^\{"type":"(step_start|step_finish|error|retry|text|reasoning|tool_use)","timestamp":(\d+)', re.M)
+OUTPUT = (b"text", b"reasoning", b"tool_use")
+ERRORISH = ('"type":"error"', '"type":"retry"')      # an endpoint error: 2.0's error event, 2.4's retry
 # An aisathome gateway preempts a background step for a person's request and ends its stream with this
 # error; opencode retries the step, which then waits in the queue and reads its whole prompt again. Silence
 # after such an error is not a hang until well past the endpoint's own limits.
 PREEMPTED = stepmetrics.PREEMPTED
 # Endpoint trouble (busy, a server stopped mid-request, a reset connection, a preemption) is treated as an
-# interruption: the session is resumed after a backoff.
-GATEWAY_ERROR = re.compile(r'"type":"error".{0,400}(503|busy|overloaded|provider\.transport|'
+# interruption: the session is resumed after a backoff. opencode 2.4 reports an attempt it retries as a `retry`.
+GATEWAY_ERROR = re.compile(r'"type":"(?:error|retry)".{0,400}(503|busy|overloaded|provider\.transport|'
                            r'ECONNRESET|Connection lost|socket connection was closed|502|504|without finish_reason)')
 NET_RE = re.compile(r"\b(curl|wget|git\s+(clone|fetch|pull|ls-remote|remote)|pip\s+install|"
                     r"lake\s+(update|exe\s+cache)|gh\s|nc\s|ssh\s|https?://)")
@@ -116,6 +138,12 @@ class Timing:
     preempt_wait_cap_s: float = 0
     preempt_backoff_s: float = 15
     preempt_backoff_max_s: float = 60
+    # opencode 2.4: after the turn, `run` waits for the turn's background jobs (a shell command moved to the
+    # background at its timeout) with no limit, and wakes the session with their results. A segment that has
+    # waited this long since its last `background_wait` event, with no step started since, is stopped and the
+    # session ends (`background_wait_stopped`). 0: at the first check after the event, as 2.0's run ended
+    # with the turn (its shell tool killed the command at the timeout instead). opencode 2.0 has no such event.
+    background_wait_s: float = 0
 
 
 @dataclass
@@ -197,20 +225,74 @@ def request_headers(headers: dict | None) -> dict:
 
 def opencode_config(base_url: str, key_file: str | None, model: str, steps: int,
                     model_options: dict | None = None, context: int = DEFAULT_CONTEXT,
-                    provider: Provider = DEFAULT_PROVIDER, headers: dict | None = None) -> dict:
+                    provider: Provider = DEFAULT_PROVIDER, headers: dict | None = None,
+                    extra: dict | None = None) -> dict:
     """opencode v2 config. `model_options` uses the v1 `options` form that v2 migrates: `reasoningEffort`
     becomes the request's `reasoning_effort`, and every other key (temperature, top_p, top_k, min_p,
-    presence_penalty, ...) is sent verbatim in the request body. Web tools are off. With `key_file`, the
+    presence_penalty, ...) is sent verbatim in the request body (2.0.28 and 2.4.2 both, checked 2026-11-28).
+    Web tools are off. With `key_file`, the
     config names the key's path in the container (`provider.key_path`), never the key; without it (the
     bundled sandbox, whose forwarder adds the key), a placeholder that the forwarder drops. `headers` go with
-    every request (the provider's `headers` option; the forwarder passes them on); none: the config as before."""
+    every request (the provider's `headers` option; the forwarder passes them on); none: the config as before.
+    `extra` (merge_config) adds the project's own settings, e.g. opencode24_config; none: the config as before."""
+    cfg = _base_config(base_url, key_file, model, steps, model_options, context, provider, headers)
+    return merge_config(cfg, extra) if extra else cfg
+
+
+# the loop's own keys: the endpoint, the model, the step cap and the tools it allows (v1 names, and the v2 names
+# opencode 2.4 migrates them to)
+OWN_KEYS = ("provider", "providers", "model", "agent", "agents", "permission", "permissions", "tools")
+
+
+def merge_config(cfg: dict, extra: dict) -> dict:
+    """`cfg` with `extra` merged in, dicts recursively (a copy). Refuses the loop's own keys (OWN_KEYS)."""
+    own = sorted(set(extra) & set(OWN_KEYS))
+    if own:
+        raise ValueError(f"opencode config: {', '.join(own)} are the loop's own settings")
+
+    def merged(a: dict, b: dict) -> dict:
+        out = dict(a)
+        for k, v in b.items():
+            out[k] = merged(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+        return out
+    return merged(cfg, extra)
+
+
+def compaction_buffer_2028(context: int) -> int:
+    """The tokens opencode 2.0.28 keeps free below a context window before it compacts (its default): a tenth of
+    the window, and at least 16,000 for a window of 32,000 or more. 2.4 keeps 15% (and the same minimum)."""
+    return max(context // 10, 16_000 if context >= 32_000 else 0)
+
+
+def opencode24_config(context: int, keep_tokens: int = 15_000, buffer: int | str | None = None) -> dict:
+    """The settings that make opencode 2.4 compact and run as 2.0.28 did, for `Session.config_extra` (as
+    `lambda ctx: opencode24_config(ctx)`): compaction when the conversation reaches the window less 2.0.28's
+    buffer (compaction_buffer_2028; `buffer` overrides it: tokens, or a share such as "15%"), keeping
+    `keep_tokens` of recent conversation beside the summary (15,000, both versions' default), the summary
+    written when compaction is due (no background summary, on by default since 2.3.1), and no automations (on
+    by default since 2.4.0). opencode 2.0.28 accepts these keys too: its own compaction keys at its defaults,
+    and it ignores the others. The sandbox's environment adds OPENCODE24_ENV."""
+    return {"compaction": {"auto": True, "background": False,
+                           "buffer": compaction_buffer_2028(context) if buffer is None else buffer,
+                           "keep": {"tokens": keep_tokens}},
+            "automations": False}
+
+
+# The environment for opencode 2.4 in the sandbox (Recipe.env): no ~/.claude/CLAUDE.md or Claude Code skills read
+# (2.3.1 reads them again), and no opencode free models offered (a session given one at startup, opencode
+# #66110, would call a host the sandbox cannot reach). opencode 2.0.28 knows neither and ignores them.
+OPENCODE24_ENV = {"OPENCODE_DISABLE_CLAUDE_CODE": "1", "OPENCODE_DISABLE_FREE_MODELS": "1"}
+
+
+def _base_config(base_url: str, key_file: str | None, model: str, steps: int, model_options: dict | None,
+                 context: int, provider: Provider, headers: dict | None) -> dict:
     m: dict = {"name": model, "limit": {"context": context, "output": 32768}}
     if model_options:
         m["options"] = dict(model_options)
     options = {"baseURL": base_url, "apiKey": "{file:" + provider.key_path + "}" if key_file else "dummy"}
-    extra = request_headers(headers)
-    if extra:
-        options["headers"] = extra
+    hdrs = request_headers(headers)
+    if hdrs:
+        options["headers"] = hdrs
     return {
         "$schema": "https://opencode.ai/config.json",
         "provider": {
@@ -247,7 +329,10 @@ def clear_step_notice(home: Path | None, prompts: Prompts = DEFAULT_PROMPTS, wor
     """Replace opencode's stored step-limit notice in the session's database (in the sandbox HOME, while no
     container runs). Reports what it did: {"replaced": rows changed now, "gone": rows an earlier follow-up
     changed, "left": rows still holding the notice}, or None when it cannot read the database.
-    Rows: `session_message`, type `assistant`, `data` as in the session export.
+    Rows: `session_message`, type `assistant`, `data` as in the session export (opencode 2.0: the message's text
+    parts in `content`); and from opencode 2.4.0 on, where each part of an assistant message is a row of its own
+    and the message row holds none, the `session_part` rows of type `text` of assistant messages (`data`
+    {"type": "text", "text": ...}). Both are read when there.
 
     The HOME is the model's: the database and its -wal/-shm files are read without following symlinks
     (safefs) into `work` (a host-only directory), changed there, checkpointed into one file and written
@@ -261,7 +346,10 @@ def clear_step_notice(home: Path | None, prompts: Prompts = DEFAULT_PROMPTS, wor
         return None
     work = Path(work) if work else Path(tempfile.gettempdir())
     work.mkdir(parents=True, exist_ok=True)
-    count = "SELECT count(*) FROM session_message WHERE type = 'assistant' AND data LIKE ?"
+    notice = f"CRITICAL - {MAX_STEPS_MARK}"
+    messages = "SELECT id, data FROM session_message WHERE type = 'assistant' AND data LIKE ?"
+    parts = ("SELECT p.message_id, p.ordinal, p.data FROM session_part p JOIN session_message m ON m.id = p.message_id "
+             "WHERE m.type = 'assistant' AND p.type = 'text' AND p.data LIKE ?")
     with tempfile.TemporaryDirectory(dir=work) as d:
         db = Path(d) / "opencode.db"
         db.write_bytes(data)
@@ -275,21 +363,31 @@ def clear_step_notice(home: Path | None, prompts: Prompts = DEFAULT_PROMPTS, wor
         try:
             con = sqlite3.connect(db, timeout=10)
             try:
+                has_parts = bool(con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_part'")
+                                 .fetchone())
+
+                def count(text: str) -> int:
+                    n = len(con.execute(messages, (f"%{text}%",)).fetchall())
+                    return n + (len(con.execute(parts, (f"%{text}%",)).fetchall()) if has_parts else 0)
                 replaced = 0
                 with con:
-                    for mid, row in con.execute("SELECT id, data FROM session_message WHERE type = 'assistant' AND data LIKE ?",
-                                                (f"%{MAX_STEPS_MARK}%",)).fetchall():
+                    for mid, row in con.execute(messages, (f"%{MAX_STEPS_MARK}%",)).fetchall():
                         dd = json.loads(row)
                         hit = [c for c in dd.get("content", []) if c.get("type") == "text"
-                               and c.get("text", "").startswith(f"CRITICAL - {MAX_STEPS_MARK}")]
+                               and c.get("text", "").startswith(notice)]
                         for c in hit:
                             c["text"] = prompts.step_notice_gone
                         if hit:
                             replaced += 1
                             con.execute("UPDATE session_message SET data = ? WHERE id = ?", (json.dumps(dd, ensure_ascii=False), mid))
-                report = {"replaced": replaced,
-                          "gone": con.execute(count, (f"%{prompts.step_notice_gone}%",)).fetchone()[0] - replaced,
-                          "left": con.execute(count, (f"%CRITICAL - {MAX_STEPS_MARK}%",)).fetchone()[0]}
+                    for mid, ordinal, row in (con.execute(parts, (f"%{MAX_STEPS_MARK}%",)).fetchall() if has_parts else []):
+                        dd = json.loads(row)
+                        if isinstance(dd, dict) and dd.get("type") == "text" and str(dd.get("text", "")).startswith(notice):
+                            dd["text"] = prompts.step_notice_gone
+                            replaced += 1
+                            con.execute("UPDATE session_part SET data = ? WHERE message_id = ? AND ordinal = ?",
+                                        (json.dumps(dd, ensure_ascii=False), mid, ordinal))
+                report = {"replaced": replaced, "gone": count(prompts.step_notice_gone) - replaced, "left": count(notice)}
                 if replaced:
                     con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             finally:
@@ -469,7 +567,10 @@ def model_time_s(events: Path, start: int = 0, now: float | None = None) -> floa
     endpoint error came after its start: an attempt that failed is the endpoint's, not the model's, and
     the wait for opencode's retry is not model time either. A step left open by a stop (no step_finish
     before the next step_start) counts nothing here; the stopped segment's `open_step_s` holds it
-    (model_used_s)."""
+    (model_used_s). opencode 2.4 retries an attempt within its step (a `retry` event, no new step_start): the
+    step then counts from the retried attempt's first output in the events (the start of its first text or
+    tool part), so its wait and the attempt's generation before that output are not counted; a retried step
+    with no output before its step_finish counts nothing."""
     try:
         with open(events, "rb") as fh:
             fh.seek(start)
@@ -482,19 +583,42 @@ def model_time_s(events: Path, start: int = 0, now: float | None = None) -> floa
     return total
 
 
+def _line_at(data: bytes, pos: int) -> bytes:
+    end = data.find(b"\n", pos)
+    return data[pos:end if end >= 0 else len(data)]
+
+
+def _output_start(line: bytes, ts: float) -> float:
+    """When the part of an output line (text, reasoning, tool_use) began: its `time.start` (a tool's
+    `state.time.start`), never later than the line itself; the line's time when it has none."""
+    try:
+        p = json.loads(line).get("part") or {}
+        t = (p.get("time") or (p.get("state") or {}).get("time") or {}).get("start")
+        return min(ts, int(t) / 1000) if t else ts
+    except (ValueError, TypeError, AttributeError):
+        return ts
+
+
 def _closed_and_open(data: bytes, pos: int = 0, endpos: int | None = None) -> tuple[float, float | None]:
     """The finished steps' seconds in data[pos:endpos], and the start of a step still open at its end
     (None when the last step finished, or an error event came after its start)."""
-    total, open_ts, failed = 0.0, None, False
-    for m in STEP_ERR_TS.finditer(data, pos, len(data) if endpos is None else endpos):
-        ts = int(m.group(2)) / 1000
-        if m.group(1) == b"step_start":
-            open_ts, failed = ts, False
-        elif m.group(1) == b"error":
+    total, open_ts, failed, retry_at = 0.0, None, False, None
+    for m in TIMED.finditer(data, pos, len(data) if endpos is None else endpos):
+        kind, ts = m.group(1), int(m.group(2)) / 1000
+        if kind == b"step_start":
+            open_ts, failed, retry_at = ts, False, None
+        elif kind == b"error":
             failed = True                  # a step that still finishes counts as before
+        elif kind == b"retry":
+            if open_ts is not None:        # opencode 2.4: the attempt failed and is retried in the same step
+                failed, retry_at = True, ts
+        elif kind in OUTPUT:
+            if retry_at is not None and open_ts is not None:     # the retried attempt's first output
+                open_ts, failed, retry_at = max(retry_at, _output_start(_line_at(data, m.start()), ts)), False, None
         elif open_ts is not None:
-            total += max(0.0, ts - open_ts)
-            open_ts = None
+            if retry_at is None:
+                total += max(0.0, ts - open_ts)
+            open_ts, retry_at = None, None
     return total, None if failed else open_ts
 
 
@@ -536,13 +660,23 @@ def stall_limit(last_event: str, timing: Timing = DEFAULT_TIMING) -> float:
     return timing.stall_after_preempt_s if PREEMPTED in last_event else timing.stall_after_error_s
 
 
+def _errorish(line: str) -> bool:
+    return any(k in line for k in ERRORISH)
+
+
 def recovered_after_error(events_tail: str) -> bool:
-    """True if opencode went on with a new step after the last error event of the segment: it retried
-    the request itself (a preemption, a dropped stream), and its exit code 1 only reports that an error
-    happened (opencode v2 `run --format json` sets it on any failed step, also one it continued)."""
+    """True if opencode went on after the last error of the segment: it retried the request itself (a
+    preemption, a dropped stream). opencode 2.0 sets exit code 1 on any failed step, also one it continued, and
+    starts a retried attempt with a new step_start; opencode 2.4 reports the attempt as a `retry` event, goes on
+    in the same step (its output or step_finish follow), and exits 0 when the turn ends well."""
     lines = events_tail.splitlines()
-    errs = [i for i, l in enumerate(lines) if '"type":"error"' in l]
-    return bool(errs) and any('"type":"step_start"' in l for l in lines[errs[-1] + 1:])
+    errs = [i for i, l in enumerate(lines) if _errorish(l)]
+    if not errs:
+        return False
+    after = lines[errs[-1] + 1:]
+    went_on = ('"type":"step_start"',) + (('"type":"step_finish"', '"type":"text"', '"type":"tool_use"',
+                                          '"type":"reasoning"') if '"type":"retry"' in lines[errs[-1]] else ())
+    return any(k in l for l in after for k in went_on)
 
 
 def gateway_interrupted(seg: dict, tail: str, preempt_pause: bool = False) -> bool:
@@ -550,22 +684,43 @@ def gateway_interrupted(seg: dict, tail: str, preempt_pause: bool = False) -> bo
     Not when opencode itself went on after the error (it retried, e.g. after a preemption). With
     `preempt_pause`: also when opencode retried after a preemption and then exited inside a step (it ran out
     of retries while the endpoint kept preempting it): `ended_in_preempted_step`."""
-    if seg["suspend_interrupted"] or seg["timed_out"]:
+    if seg["suspend_interrupted"] or seg["timed_out"] or seg.get("background_wait_stopped"):
         return False
     if preempt_pause and seg["exit"] != 0 and ended_in_preempted_step(tail):
         return True
     return bool((seg["exit"] != 0 or seg.get("stalled_after_error"))
                 and (seg.get("stalled_after_error") or not recovered_after_error(tail))
-                and GATEWAY_ERROR.search(tail))
+                and gateway_error(tail))
+
+
+def gateway_error(tail: str) -> bool:
+    """An endpoint error in the segment's events. With opencode 2.4 (a `retry` in them), only the error the
+    segment ended on counts: a retried attempt that recovered is not why it ended (a later compaction failure
+    or a stopped run is not the endpoint's). opencode 2.0's events: any endpoint error, as before."""
+    if '"type":"retry"' not in tail:
+        return bool(GATEWAY_ERROR.search(tail))
+    errs = [ln for ln in tail.splitlines() if _errorish(ln)]
+    return bool(errs and GATEWAY_ERROR.search(errs[-1]))
 
 
 def ended_in_preempted_step(tail: str) -> bool:
-    """The segment's last error was a preemption and no step finished after it."""
+    """The segment's last error (or opencode 2.4 retry) was a preemption and no step finished after it."""
     lines = [ln for ln in tail.splitlines() if ln.strip()]
-    errs = [i for i, ln in enumerate(lines) if '"type":"error"' in ln]
+    errs = [i for i, ln in enumerate(lines) if _errorish(ln)]
     if not errs or PREEMPTED not in lines[errs[-1]]:
         return False
     return not any('"type":"step_finish"' in ln for ln in lines[errs[-1] + 1:])
+
+
+def last_retry_at(line: str) -> float:
+    """A `retry` event's `nextRetryAt` in epoch seconds (when opencode 2.4 sends the attempt again); 0 for any
+    other line."""
+    if '"type":"retry"' not in line:
+        return 0.0
+    try:
+        return float(json.loads(line).get("nextRetryAt") or 0) / 1000
+    except (ValueError, TypeError, AttributeError):
+        return 0.0
 
 
 EVENT_TS = re.compile(rb'^\{"type":"(step_start|step_finish|error)","timestamp":(\d+)', re.M)
@@ -575,26 +730,32 @@ def preempt_stats(data: bytes, end_s: float | None = None, until_s: float | None
     """A segment's preemptions (its events, `data`): {"preempted": n, "preempt_wait_s": s}, the wait being
     the time from each preemption to the next step's start (its first streamed chunk) or the next other
     error event, or to `end_s` (epoch seconds) when none followed: what the session waited for the endpoint
-    after it was preempted. With `until_s`: as it stood at that time (later events left out, an open wait counted up to it)."""
-    n, wait, since = 0, 0.0, None
+    after it was preempted. With `until_s`: as it stood at that time (later events left out, an open wait counted up to it).
+    opencode 2.4 reports a preemption it retries as a `retry` event and starts no new step for the retried
+    attempt: that wait also ends at the step's next output or step_finish."""
+    n, wait, since, in_step = 0, 0.0, None, False
     if until_s is not None:
         end_s = until_s
     for ln in data.splitlines():
-        m = EVENT_TS.match(ln)
+        m = TIMED.match(ln)
         if not m:
             continue
         kind, ts = m.group(1), int(m.group(2)) / 1000.0
         if until_s is not None and ts > until_s:
             break
-        if kind == b"error" and PREEMPTED.encode() in ln:
+        if kind in (b"error", b"retry") and PREEMPTED.encode() in ln:
             n += 1
+            in_step = in_step or kind == b"retry"
             if since is None:
                 since = ts
-        elif since is not None and kind != b"step_finish":
+        elif since is not None and (kind in (b"step_start", b"error", b"retry")
+                                    or (in_step and (kind in OUTPUT or kind == b"step_finish"))):
             # the next step's start ends the wait, and so does another error (a 502 on the retry): the
-            # time after that is the endpoint's ordinary trouble, not a preemption's
-            wait += max(0.0, ts - since)
-            since = None
+            # time after that is the endpoint's ordinary trouble, not a preemption's. A retried attempt's
+            # output ends it where model time takes over (_closed_and_open)
+            end = _output_start(ln, ts) if kind in OUTPUT else ts
+            wait += max(0.0, end - since)
+            since, in_step = None, False
     if since is not None and end_s is not None:
         wait += max(0.0, end_s - since)
     return {"preempted": n, "preempt_wait_s": round(wait, 1)}
@@ -696,6 +857,37 @@ def write_partial_run(raw: Path, meta: dict):
 
 # ----------------------------------------------------------------------------- one segment
 
+class BackgroundWait:
+    """Follows a segment's events from `offset` (run_segment polls it): opencode 2.4's `background_wait` event
+    (after the turn, `run` waits for the turn's background jobs) not followed by a step_start. `poll()` reads
+    the new events and returns the seconds waited since that event (-1 while there is none)."""
+
+    def __init__(self, events: Path, offset: int = 0):
+        self.events, self.offset, self.since = events, offset, None
+
+    def poll(self) -> float:
+        try:
+            with open(self.events, "rb") as fh:
+                fh.seek(self.offset)
+                data = fh.read()
+        except OSError:
+            return self.waited()
+        end = data.rfind(b"\n") + 1
+        self.offset += end
+        for ln in data[:end].splitlines():
+            if ln.startswith(b'{"type":"background_wait","timestamp":'):
+                if self.since is None:
+                    m = re.match(rb'\{"type":"background_wait","timestamp":(\d+)', ln)
+                    self.since = int(m.group(1)) / 1000 if m else time.time()
+            elif ln.startswith(b'{"type":"step_start"'):
+                self.since = None          # a job's result woke the session: a new turn
+        return self.waited()
+
+    def waited(self) -> float:
+        return -1.0 if self.since is None else max(0.0, time.time() - self.since)
+
+
+
 def run_segment(cmd: list[str], raw: Path, active_left_s: float, on_tick=None,
                 model_left_s: float | None = None, nudge: FirstEditWatch | None = None,
                 loop: LoopWatch | None = None, *, timing: Timing = DEFAULT_TIMING,
@@ -720,6 +912,7 @@ def run_segment(cmd: list[str], raw: Path, active_left_s: float, on_tick=None,
     suspended, suspended_from = 0.0, None      # the jumps of the wall clock, and the poll before the first
     seg = {"timed_out": False, "suspend_interrupted": False}
     pause = timing.preempt_wait_cap_s > 0
+    bg = BackgroundWait(raw / "events.jsonl", start_size)
     with open(raw / "events.jsonl", "a") as out, open(raw / "opencode.stderr.log", "a") as err:
         p = subprocess.Popen(cmd, stdout=out, stderr=err)
         while True:
@@ -771,9 +964,15 @@ def run_segment(cmd: list[str], raw: Path, active_left_s: float, on_tick=None,
                 with open(ev, "rb") as fh:
                     fh.seek(max(start_size, size - 3000))
                     last = fh.read().decode(errors="replace").strip().splitlines()[-1:]
-                if last and '"type":"error"' in last[0] and time.time() - ev.stat().st_mtime > stall_limit(last[0], timing):
+                # opencode 2.4's `retry` is an error too; its silence counts from when it sends the attempt again
+                quiet = time.time() - max(ev.stat().st_mtime, last_retry_at(last[0]) if last else 0.0)
+                if last and _errorish(last[0]) and quiet > stall_limit(last[0], timing):
                     seg["stalled_after_error"] = True
                     break
+            if bg.poll() >= timing.background_wait_s:
+                seg["background_wait_stopped"] = True
+                log(f"opencode waited {bg.waited():.0f}s for background jobs after the turn: stopping the segment")
+                break
         if p.poll() is None:
             if stop:
                 stop()
@@ -818,7 +1017,11 @@ def run_segment(cmd: list[str], raw: Path, active_left_s: float, on_tick=None,
 # ----------------------------------------------------------------------------- statistics
 
 def session_usage(path: Path) -> dict:
-    """Sum per-message token usage from an opencode session export (as the endpoint reported it)."""
+    """Sum per-message token usage from an opencode session export (as the endpoint reported it). Every
+    message with token usage counts, a compaction's summary request too (its tokens are model work; so
+    `assistant_messages` includes them); `compactions` and `compactions_failed` count the compaction records
+    (opencode 2.0 and 2.4 export each as a message of type `compaction`, status `completed` or `failed`), each
+    only when there is one."""
     try:
         d = json.loads(path.read_text())
     except (json.JSONDecodeError, OSError):
@@ -827,6 +1030,9 @@ def session_usage(path: Path) -> dict:
            "cached_read": 0, "max_prompt": 0}
     for msg in d.get("messages", []):
         info = msg.get("info", msg)
+        if info.get("type") == "compaction":
+            k = "compactions" if info.get("status") == "completed" else "compactions_failed"
+            tot[k] = tot.get(k, 0) + 1
         tk = info.get("tokens")
         if not tk:
             continue
@@ -841,8 +1047,9 @@ def session_usage(path: Path) -> dict:
 
 
 def event_stats(path: Path) -> dict:
-    """Steps, tool calls, tokens, errors and the shell commands that look like network use."""
-    steps = tools = 0
+    """Steps, tool calls, tokens, errors and the shell commands that look like network use; opencode 2.4's
+    retried attempts (`retries`) and waits for background jobs (`background_waits`)."""
+    steps = tools = retries = bg_waits = 0
     tin = tout = treason = tcache = 0
     errors = []
     shell_cmds = []
@@ -867,10 +1074,15 @@ def event_stats(path: Path) -> dict:
                 shell_cmds.append(str(inp["command"]))
         elif typ == "error":
             errors.append(json.dumps(ev)[:500])
+        elif typ == "retry":
+            retries += 1
+        elif typ == "background_wait":
+            bg_waits += 1
     net = [c[:300] for c in shell_cmds if NET_RE.search(c)]
     return {"steps": steps, "tool_calls": tools, "tokens_in": tin, "tokens_out": tout,
             "tokens_reasoning": treason, "tokens_cache_read": tcache, "errors": errors[:20],
-            "shell_commands": len(shell_cmds), "network_like_commands": net}
+            "shell_commands": len(shell_cmds), "network_like_commands": net,
+            **({"retries": retries} if retries else {}), **({"background_waits": bg_waits} if bg_waits else {})}
 
 
 # ----------------------------------------------------------------------------- the session
@@ -924,6 +1136,12 @@ class Session:
     headers: dict | None = None
     segment: Callable[..., dict] | None = None    # override run_segment (tests)
     log: Callable[[str], None] | None = None
+    # the project's own opencode settings, merged into the config of every segment (merge_config): a dict, or a
+    # function of the segment's context window (e.g. `lambda ctx: opencode24_config(ctx)`); none: as before
+    config_extra: dict | Callable[[int], dict] | None = None
+    # () -> the opencode version in the sandbox ("2.4.2"), recorded in run.json (`opencode_version`); default:
+    # the sandbox's opencode_version, if it has one; None or a failure: not recorded
+    version: Callable[[], str | None] | None = None
 
     def __post_init__(self):
         sb = self.sandbox
@@ -934,6 +1152,7 @@ class Session:
             self.export = self.export or sb.export
             self.close = self.close or sb.close
             self.model_url = self.model_url or getattr(sb, "model_url", None)
+            self.version = self.version or getattr(sb, "opencode_version", None)
         if self.command is None:
             raise ValueError("Session needs a command or a sandbox")
 
@@ -1167,6 +1386,12 @@ def _run_session(s: Session, base_url, key_file, model, wall_min, steps, resume,
     if s.loop_guard and not looped:
         loop = LoopWatch(events, _size(events), grace=T.loop_grace)
     prior_segs = step_segments([], round_no, raw)       # the earlier rounds' segments
+    oc_version = None
+    if s.version:
+        try:
+            oc_version = s.version()
+        except Exception as e:  # noqa: BLE001  (provenance only: never stops the run)
+            s.say(f"opencode version unknown: {type(e).__name__}: {e}")
     segment = s.segment or (lambda cmd, raw_, left, **kw: run_segment(
         cmd, raw_, left, timing=T, before=s.before, stop=s.stop, log=s.say, **kw))
 
@@ -1182,8 +1407,10 @@ def _run_session(s: Session, base_url, key_file, model, wall_min, steps, resume,
             break
         ctx, ctx_src = s.context(base_url, key_file, model)
         inner_url, inner_key = (s.model_url(base_url), None) if s.model_url else (base_url, key_file)
+        extra = s.config_extra(ctx) if callable(s.config_extra) else s.config_extra
         safefs.write_text(home, CONFIG, json.dumps(
-            opencode_config(inner_url, inner_key, model, left_steps, s.model_options, ctx, s.provider, s.headers),
+            opencode_config(inner_url, inner_key, model, left_steps, s.model_options, ctx, s.provider, s.headers,
+                            extra=extra or None),
             indent=1))
         round_segs = segments[budget["segment"] if budget else 0:]     # what this round's caps count
         active_used = sum(s_.get("active_s", 0) - s_.get("preempt_wait_s", 0)    # a preemption's wait: a pause
@@ -1268,6 +1495,8 @@ def _run_session(s: Session, base_url, key_file, model, wall_min, steps, resume,
             s.say(f"the follow-up stopped on the step limit with {left_now} steps left: told to go on")
             message = s.prompts.step_continue.format(left=left_now)
             continue
+        if seg.get("background_wait_stopped"):
+            break                            # the turn had ended: opencode only waited for its background jobs
         if T.preempt_wait_cap_s > 0 and seg.get("preempt_wait_exhausted"):
             s.say("ending the session for the task to be given back")
             break
@@ -1332,6 +1561,9 @@ def _run_session(s: Session, base_url, key_file, model, wall_min, steps, resume,
                 "first_edit_nudge": nudged, "loop_nudge": looped, "step_continue": told_on,
                 **({"model_diff_failed": True} if not final_diff else {}),
                 **({"step_notice": notice} if notice else {}),
+                **({"opencode_version": oc_version} if oc_version else {}),
+                **({"background_wait_stopped": True} if any(sg.get("background_wait_stopped")
+                                                            for sg in segments[ran_from:]) else {}),
                 **({"retry_from": budget} if budget else {}),
                 **({"preempted": sum(s_.get("preempted", 0) for s_ in segments),
                     "preempt_wait_s": round(sum(s_.get("preempt_wait_s", 0) + s_.get("preempt_pause_s", 0)

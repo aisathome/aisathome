@@ -29,9 +29,13 @@ Source: opencode's events.jsonl. Per row:
   prompt_tokens     input + cache.read + cache.write; cached_tokens = cache.read
   completion_tokens output + reasoning; reasoning_tokens on their own
   finish_reason     opencode's (tool-calls, stop, length)
-  errors            error events since the previous step's end; preempted: one of them is a
-                    preemption by the endpoint (PREEMPTED)
-  retries           step_starts of this step before the one that answered
+  errors            error events (and opencode 2.4 retry events) since the previous step's end; preempted:
+                    one of them is a preemption by the endpoint (PREEMPTED)
+  retries           step_starts of this step before the one that answered; with opencode 2.4, which
+                    retries an attempt within its step and starts no new step for it, its retry
+                    events: the step's first chunk is then the retried attempt's first output in the
+                    events (the start of its first text or tool part; the step's end if it had none),
+                    as loop.model_time_s counts it
   resumed           the first step of a segment that continued an interrupted session (machine
                     stop, suspend, endpoint error); null if the segment is unknown
   node, queue_s     always null here: which server answered and how long the request queued are
@@ -116,9 +120,17 @@ def step_rows(events: list[tuple[int, dict]], segments: list[dict] | None = None
         ts = e["timestamp"] / 1000
         typ = e.get("type")
         p = e.get("part") or {}
-        if typ == "error":
+        if typ in ("text", "reasoning", "tool_use") and cur is not None and cur.get("retry_at") is not None:
+            # opencode 2.4: the first output of the attempt that answered after a retry
+            t = (p.get("time") or (p.get("state") or {}).get("time") or {}).get("start")
+            first = max(cur.pop("retry_at"), min(ts, t / 1000) if isinstance(t, (int, float)) and t else ts)
+            cur["first_chunk"], cur["wait_s"] = first, (first - prev_end) if prev_end else None
+        if typ in ("error", "retry"):
             errors += 1
             preempted = preempted or PREEMPTED in json.dumps(e.get("error"))
+            if typ == "retry" and cur is not None:     # opencode 2.4: retried within the step, no new step_start
+                cur["retries"] += 1
+                cur["retry_at"] = ts
         elif typ == "step_start":
             cur = {"first_chunk": ts, "tool_s": 0.0, "build_s": 0.0,
                    "retries": cur["retries"] + 1 if cur is not None else 0,
@@ -133,6 +145,9 @@ def step_rows(events: list[tuple[int, dict]], segments: list[dict] | None = None
                 if p.get("tool") in SHELL_TOOLS and isinstance(inp, dict) and BUILD_CMD.search(str(inp.get("command", ""))):
                     cur["build_s"] += d
         elif typ == "step_finish" and cur is not None:
+            if cur.get("retry_at") is not None:          # a retried attempt with no output: no model time
+                cur["first_chunk"] = ts
+                cur["wait_s"] = (ts - prev_end) if prev_end else None
             n += 1
             tk = p.get("tokens") or {}
             c = tk.get("cache") or {}
