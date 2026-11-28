@@ -189,6 +189,7 @@ fakellama() {  # fakellama <dir> <version line>: a llama.cpp build whose llama-s
   printf '#!/bin/sh\necho "ggml_cuda_init: found 1 CUDA devices:" >&2\necho "%s" >&2\necho "built with GNU 11.4.0 for Linux x86_64" >&2\n' "$2" > "$1/bin/llama-server"
   chmod +x "$1/bin/llama-server"
 }
+fakellama "$tmp/llb12774" "version: 1.1.0-dev (build 12774, commit 1715275)"
 fakellama "$tmp/llb12342" "version: 0.9.0-dev (build 12342, commit 0fb8f1577)"
 fakellama "$tmp/llb12323" "version: 12323 (93cf736a)"
 fakellama "$tmp/llb11146" "version: 0.5.0-dev (build 11146, commit 7fe450e19)"
@@ -201,11 +202,17 @@ has "spec mtp" "--metrics \\
   --spec-type draft-mtp -md /var/lib/aisathome-node/models/mtp-Qwen3.8-27B-Q4_0.gguf --spec-draft-n-max 2"
 has "spec mtp" "tier: big, speculation mtp: 1 x 196608 tokens"; has "spec mtp" "draft model: $hf/MTP/mtp-Qwen3.8-27B-Q4_0.gguf"
 has "spec mtp" "AISATHOME_PRESET=big, speculation mtp: 1 x 196608 tokens"
-run FAKE_MEM="$(card 24576 24000)" -- --dry-run --llama-build "$tmp/llb12342" --speculation dflash2
-ok "spec dflash2"; has "spec dflash2" "--spec-type draft-dflash -md /var/lib/aisathome-node/models/Qwen3.8-27B-DFlash2-Q4_K_M.gguf --spec-draft-n-max 7"
+run FAKE_MEM="$(card 24576 24000)" -- --dry-run --llama-build "$tmp/llb12774" --speculation mtp
+ok "spec mtp, b12774"; has "spec mtp, b12774" "speculation: mtp (llama.cpp b12774, 24000 MiB free, 21000 needed)"
+run FAKE_MEM="$(card 24576 24000)" -- --dry-run --llama-build "$tmp/llb12774" --speculation dflash2
+ok "spec dflash2"; has "spec dflash2" "--spec-type draft-dflash2 -md /var/lib/aisathome-node/models/Qwen3.8-27B-DFlash2-Q4_K_M.gguf --spec-draft-n-max 7"
 has "spec dflash2" "21400 needed"
+# draft-dflash2 came with b12377 (llama.cpp PR #32016): b12342 has DFlash2's speed-up (#31533) but not the type.
+run FAKE_MEM="$(card 24576 24000)" -- --dry-run --llama-build "$tmp/llb12342" --speculation dflash2
+ok "spec dflash2, b12342"; has "spec dflash2, b12342" "speculation: off; dflash2 needs llama.cpp b12377 or newer, and this llama-server is b12342"
+lacks "spec dflash2, b12342" "--spec-type"; has "spec dflash2, b12342" "tier: big: 1 x 196608"
 run FAKE_MEM="$(card 24576 24000)" -- --dry-run --llama-build "$tmp/llb12323" --speculation dflash2
-ok "spec dflash2, b12323"; has "spec dflash2, b12323" "speculation: off; dflash2 needs llama.cpp b12342 or newer, and this llama-server is b12323"
+ok "spec dflash2, b12323"; has "spec dflash2, b12323" "speculation: off; dflash2 needs llama.cpp b12377 or newer, and this llama-server is b12323"
 lacks "spec dflash2, b12323" "--spec-type"; has "spec dflash2, b12323" "tier: big: 1 x 196608"
 run FAKE_MEM="$(card 24576 24000)" -- --dry-run --llama-build "$tmp/llb12323" --speculation mtp
 ok "spec mtp, b12323"; has "spec mtp, b12323" "speculation: mtp (llama.cpp b12323"
@@ -248,7 +255,7 @@ sed "s|^conf=/etc/aisathome-node\$|conf=$sc|" "$installer" > "$tmp/install-spec.
 for c in "mtp mtp" "dflash2 dflash2" "none off" "off mtp" "garbage mtp"; do
   read -r stored want <<<"$c"
   echo "$stored" > "$sc/speculation"
-  out="$(env -i PATH="$PATH" FAKE_MEM="$(card 24576 24000)" bash "$tmp/install-spec.sh" --dry-run --llama-build "$tmp/llb12342" 2>&1)"; code=$?
+  out="$(env -i PATH="$PATH" FAKE_MEM="$(card 24576 24000)" bash "$tmp/install-spec.sh" --dry-run --llama-build "$tmp/llb12774" 2>&1)"; code=$?
   ok "stored speculation $stored"
   if [[ $want = off ]]; then lacks "stored speculation $stored" "--spec-type"; else has "stored speculation $stored" "tier: big, speculation $want:"; fi
 done
@@ -705,6 +712,18 @@ for f in libllama.so.0.5.0 libllama-server-impl.so; do
   [[ "$(stat -c %A "$tmp/libdst/$f" 2>/dev/null)" =~ ^-r..r..r.. ]] || fail "install_libs: $f is $(stat -c %A "$tmp/libdst/$f" 2>/dev/null), want readable by all"
 done
 [[ -L "$tmp/libdst/libllama.so.0" ]] || fail "install_libs: the libllama.so.0 symlink was not kept"
+# An update to a build whose libraries have another version (b12774: .so.1) removes llama.cpp's old
+# ones and keeps everything else in the folder (the CUDA runtime, for one).
+mkdir -p "$tmp/libsrc2/lib"; : > "$tmp/libsrc2/lib/libllama.so.1.1.0"; ln -s libllama.so.1.1.0 "$tmp/libsrc2/lib/libllama.so.1"
+: > "$tmp/libsrc2/lib/libggml-cuda.so.1.1.1"; : > "$tmp/libsrc2/lib/libllama-server-impl.so"
+: > "$tmp/libdst/libggml-cuda.so.0.29.0"; : > "$tmp/libdst/libmtmd.so.0.9.0"; : > "$tmp/libdst/libcublas.so.12"
+install_libs "$tmp/libsrc2" "$tmp/libdst"
+for f in libllama.so.0.5.0 libllama.so.0 libggml-cuda.so.0.29.0 libmtmd.so.0.9.0; do
+  [[ ! -e "$tmp/libdst/$f" && ! -L "$tmp/libdst/$f" ]] || fail "install_libs: the earlier build's $f was kept"
+done
+for f in libllama.so.1.1.0 libllama.so.1 libggml-cuda.so.1.1.1 libllama-server-impl.so libcublas.so.12; do
+  [[ -e "$tmp/libdst/$f" ]] || fail "install_libs: $f is missing after the update"
+done
 unset -f install_libs
 
 # The device rules against /proc/devices as two drivers list it. systemd allows, for each

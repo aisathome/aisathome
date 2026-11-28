@@ -22,8 +22,8 @@ GitHub Actions from the tagged source, in public, by the workflow
 
 - **The node agent and the gateway** are Go programs built with `CGO_ENABLED=0` (static
   binaries) by `scripts/build-release.sh`. `aisathome-node -version` prints the release.
-- **`llama-server`** is [llama.cpp](https://github.com/ggml-org/llama.cpp) release **b12342**, pinned
-  to commit `0fb8f157702702f33f4e018de8701b2569a1bc28`: measured on our agent workload before the
+- **`llama-server`** is [llama.cpp](https://github.com/ggml-org/llama.cpp) release **b12774** (upstream's v1.1.0), pinned
+  to commit `171527522610996f5f0acf12334e185156ca8f44`: measured on our agent workload before the
   switch (with and without speculative decoding).
   The build stops if the tag ever points elsewhere. `scripts/build-llama.sh` builds it inside
   NVIDIA's own image `nvidia/cuda:12.8.1-devel-ubuntu22.04`, pinned by its digest, for the

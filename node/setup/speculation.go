@@ -47,10 +47,12 @@ var Drafters = map[string]Drafter{
 	},
 	// DFlash2: z-lab's drafter (Apache-2.0), seven drafted tokens a step (its block size is 8).
 	// Measured 2026-11-12 on an RTX 3090: decode x2.27 on long agent steps with llama.cpp PR
-	// #31533 (few-row MMQ for batch sizes 2-24), only x1.6 without it; +2.9 GB. #31533 is commit
-	// 0fb8f15, first released as b12342: an older build refuses this mode.
+	// #31533 (few-row MMQ for batch sizes 2-24, first released as b12342), only x1.6 without it;
+	// +2.9 GB. Its own --spec-type, draft-dflash2, came with PR #32016 (b12377, which split the
+	// DFlash methods; draft-dflash still loads the file, but upstream recommends each method's own
+	// type): an older build refuses this mode.
 	SpecDFlash2: {
-		Mode: SpecDFlash2, SpecType: "draft-dflash", DraftMax: 7, ExtraMiB: 2900, MinBuild: 12342,
+		Mode: SpecDFlash2, SpecType: "draft-dflash2", DraftMax: 7, ExtraMiB: 2900, MinBuild: 12377,
 		Model: Model{
 			URL:    "https://huggingface.co/z-lab/Qwen3.8-27B-DFlash2-GGUF/resolve/2d9571f8ce46e151f61c6499c99dee6079e1d610/Qwen3.8-27B-DFlash2-Q4_K_M.gguf",
 			SHA256: "1a25c56858e1ebe93f2718ac1d49d1151f9323325c1bbfd6209370f4db131ebd",
@@ -75,7 +77,8 @@ func NormSpec(mode string) (string, error) {
 }
 
 // The build number in `llama-server --version`: "version: 0.9.0-dev (build 12323, commit
-// 93cf736a8)" (b11146 to b12342 at least, Checked 2026-11-12/14), or the older "version: 12342
+// 93cf736a8)" (b11146 to b12342 at least, Checked 2026-11-12/14; b12774 says "version: 1.1.0-dev
+// (build 12774, commit 1715275)", Checked 2026-11-28), or the older "version: 12342
 // (0fb8f157)"; or in a release tag ("b12342").
 var (
 	reBuild    = regexp.MustCompile(`\(build (\d+), commit `)

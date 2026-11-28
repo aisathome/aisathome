@@ -11,6 +11,7 @@ func TestLlamaBuildNumber(t *testing.T) {
 	for in, want := range map[string]int{
 		"b12342": 12342,
 		"version: 0.9.0-dev (build 12323, commit 93cf736a8)\nbuilt with GNU 11.4.0 for Linux x86_64": 12323,
+		"version: 1.1.0-dev (build 12774, commit 1715275)\nbuilt with GNU 11.4.0 for Linux x86_64":   12774,
 		"ggml_cuda_init: found 1 CUDA devices:\nversion: 0.5.0-dev (build 11146, commit 7fe450e19)":  11146,
 		"version: 12342 (0fb8f157)\nbuilt with GNU 11.4.0 for Linux x86_64":                          12342,
 		"ggml_cuda_init: found 1 CUDA devices:\nversion: 12323 (93cf736a)\n":                         12323,
@@ -49,8 +50,9 @@ func TestNormSpec(t *testing.T) {
 	}
 }
 
-// SpecFor: big tier only; DFlash2 refuses a llama.cpp build without PR #31533 (b12342), and an
-// unknown build is too old for either mode.
+// SpecFor: big tier only; DFlash2 refuses a llama.cpp build without its own --spec-type
+// draft-dflash2 (PR #32016, b12377; it also needs #31533, b12342), and an unknown build is too old
+// for either mode.
 func TestSpecFor(t *testing.T) {
 	big, _ := TierByName("big")
 	std, _ := TierByName("standard")
@@ -67,12 +69,13 @@ func TestSpecFor(t *testing.T) {
 		{big, "mtp", 12342, true, ""},
 		{big, "mtp", 11146, false, "needs llama.cpp b12323 or newer; this engine is llama.cpp b11146"},
 		{big, "mtp", 0, false, "an unknown llama.cpp build"},
-		{big, "dflash2", 12342, true, ""},
-		{big, "dflash2", 12387, true, ""},
-		{big, "dflash2", 12341, false, "needs llama.cpp b12342 or newer"},
-		{big, "dflash2", 12323, false, "needs llama.cpp b12342 or newer; this engine is llama.cpp b12323"},
+		{big, "dflash2", 12377, true, ""},
+		{big, "dflash2", 12774, true, ""},
+		{big, "dflash2", 12376, false, "needs llama.cpp b12377 or newer"},
+		{big, "dflash2", 12342, false, "needs llama.cpp b12377 or newer; this engine is llama.cpp b12342"},
+		{big, "dflash2", 12323, false, "needs llama.cpp b12377 or newer; this engine is llama.cpp b12323"},
 		{std, "mtp", 12342, false, "big tier (24 GB cards) only; this node is in the standard tier"},
-		{std, "dflash2", 12342, false, "big tier"},
+		{std, "dflash2", 12774, false, "big tier"},
 		{big, "eagle", 12342, false, "must be off, mtp or dflash2"},
 	}
 	for _, c := range cases {
@@ -128,7 +131,7 @@ func TestEngineWithSpec(t *testing.T) {
 		t.Errorf("preset %q", p)
 	}
 	d := plain.WithSpec(Drafters[SpecDFlash2], "/m/df.gguf").Args()
-	if !slices.Equal(d[len(d)-6:], []string{"--spec-type", "draft-dflash", "-md", "/m/df.gguf", "--spec-draft-n-max", "7"}) {
+	if !slices.Equal(d[len(d)-6:], []string{"--spec-type", "draft-dflash2", "-md", "/m/df.gguf", "--spec-draft-n-max", "7"}) {
 		t.Errorf("dflash2 flags %q", d)
 	}
 	bad := e

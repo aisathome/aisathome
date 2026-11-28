@@ -201,6 +201,18 @@ func TestEngineSpeculation(t *testing.T) {
 		t.Errorf("mtp: %q, preset %q", args, cfg.Preset)
 	}
 
+	// DFlash2 runs with its own type, draft-dflash2 (llama.cpp b12377 on).
+	df := setup.Drafters[setup.SpecDFlash2]
+	dfFile := filepath.Join(t.TempDir(), df.Model.File())
+	sized(dfFile, df.Model.Size)
+	build = 12774
+	cfg = node.Config{Engine: &node.EngineConfig{Tier: "big", Model: model, Speculation: "dflash2", DraftModel: dfFile}}
+	if es, err = engineSettings(&cfg, node.LinuxLayout, dir); err != nil || !slices.Contains(es.Args(), "draft-dflash2") ||
+		slices.Contains(es.Args(), "draft-dflash") {
+		t.Errorf("dflash2: %q %v", es.Args(), err)
+	}
+	build = 12342
+
 	// "off" is the plain command.
 	cfg = node.Config{Engine: &node.EngineConfig{Tier: "big", Model: model, Speculation: "off"}}
 	if es, err = engineSettings(&cfg, node.LinuxLayout, dir); err != nil || slices.Contains(es.Args(), "--spec-type") {
@@ -227,11 +239,12 @@ func TestEngineSpeculation(t *testing.T) {
 	}{
 		// An explicit llama_server: on Windows the default one is the pinned release, whatever
 		// engineBuild says (review 2026-11-14: these cases failed there).
-		"dflash2, b12323 (no #31533)": {node.EngineConfig{Tier: "big", Model: model, LlamaServer: exe, Speculation: "dflash2"}, 12323, "needs llama.cpp b12342"},
-		"dflash2, build unknown":      {node.EngineConfig{Tier: "big", Model: model, LlamaServer: exe, Speculation: "dflash2"}, 0, "unknown llama.cpp build"},
-		"dflash2, no draft file":      {node.EngineConfig{Tier: "big", Model: model, LlamaServer: exe, Speculation: "dflash2"}, 12342, "missing"},
-		"standard tier":               {node.EngineConfig{Tier: "standard", Model: model, LlamaServer: exe, Speculation: "mtp"}, 12342, "big tier"},
-		"unknown mode":                {node.EngineConfig{Tier: "big", Model: model, LlamaServer: exe, Speculation: "eagle3"}, 12342, "off, mtp or dflash2"},
+		"dflash2, b12323 (no #31533)":        {node.EngineConfig{Tier: "big", Model: model, LlamaServer: exe, Speculation: "dflash2"}, 12323, "needs llama.cpp b12377"},
+		"dflash2, b12342 (no draft-dflash2)": {node.EngineConfig{Tier: "big", Model: model, LlamaServer: exe, Speculation: "dflash2"}, 12342, "needs llama.cpp b12377"},
+		"dflash2, build unknown":             {node.EngineConfig{Tier: "big", Model: model, LlamaServer: exe, Speculation: "dflash2"}, 0, "unknown llama.cpp build"},
+		"dflash2, no draft file":             {node.EngineConfig{Tier: "big", Model: model, LlamaServer: exe, Speculation: "dflash2"}, 12774, "missing"},
+		"standard tier":                      {node.EngineConfig{Tier: "standard", Model: model, LlamaServer: exe, Speculation: "mtp"}, 12342, "big tier"},
+		"unknown mode":                       {node.EngineConfig{Tier: "big", Model: model, LlamaServer: exe, Speculation: "eagle3"}, 12342, "off, mtp or dflash2"},
 	} {
 		build = c.build
 		ec := c.ec
