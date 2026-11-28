@@ -1,0 +1,32 @@
+# Dependabot: weekly update pull requests for what the repository pins, one grouped pull request per
+# ecosystem at a time: the GitHub Actions (by commit SHA, in the workflows and .github/actions), the Go
+# modules (go.mod), and the website's npm packages (site/). The harness has no dependencies; its
+# dev tools (harness/requirements-dev.txt) and the browser tests' (e2e/browser/requirements.txt) are
+# pinned by hash and updated by hand, as are the container images pinned by digest in ci.yml.
+# SPDX-License-Identifier: Apache-2.0
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: ["/", "/.github/actions/go"]
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      github-actions:
+        patterns: ["*"]
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      go:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /site
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      site:
+        patterns: ["*"]
