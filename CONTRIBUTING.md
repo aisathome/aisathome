@@ -58,6 +58,7 @@ go test -race ./...                           # e2e included (it needs the relea
 python3 scripts/changelog.py check            # your changelog.d/ fragment
 
 cd harness && python3 -m unittest discover -s tests -t .
+cd harness && uv run --no-project --with-requirements requirements-dev.txt sh -c 'ruff check . && mypy'
 
 cd site && npm ci && npm test && npm run typecheck && npm run build && npm run check
 

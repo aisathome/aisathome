@@ -18,3 +18,104 @@ include = ["aisathome_harness*"]
 [tool.setuptools.package-data]
 "aisathome_harness.lean" = ["playbooks/*.md"]
 "aisathome_harness.sandbox" = ["buildslot.sh"]
+
+# Lint and type check (CI's harness job; the tools pinned in requirements-dev.txt, not dependencies of
+# the package). ruff: its default rules, less those below, each with the reason; a finding kept in one
+# place says why there (# noqa). Counts are from when the check was added.
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+ignore = [
+    "PLW1510", # 24 subprocess.run without check=: each caller reads the return code, or ignores it on purpose
+    "SIM115",  # 2 open without a with: a whole gzip file read in one expression; CPython closes it at once
+    "RUF017",  # 3 sum(lists, []) over a handful of short argument lists: not slow
+    "RUF059",  # 5 unpacked values left unused: the tuple says what the call returns
+    # style the code does not follow, and that changes nothing a reader or a run would see:
+    "FURB167", # 10 re.I for re.IGNORECASE
+    "UP035",   # 7 typing.Callable for collections.abc.Callable
+    "UP041",   # 5 socket.timeout for TimeoutError
+    "I001",    # 5 import order
+    "UP037",   # 4 quoted annotations
+    "UP017", "SIM102", "SIM117", "PIE810", "FURB162", "FURB188", "PIE804", "C402", "RET501", "PLR1711",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# 9 class-level tables of test cases and stand-ins' fixed answers, read only; the two that change
+# (test_kits' log, test_sandbox's stuck) are meant to be shared by the class
+"tests/*" = ["RUF012"]
+
+# mypy: the package (not the tests), as mypy checks by default. The modules below had errors when the
+# check was added (75 in all, none a bug: values mypy cannot see are not None, after a check it does not
+# follow, and dicts it types from their first entries); each lists only the error codes it had.
+[tool.mypy]
+python_version = "3.12"
+files = ["aisathome_harness"]
+
+[[tool.mypy.overrides]]
+module = "aisathome_harness.aws"  # 8
+disable_error_code = ["arg-type", "assignment", "return-value"]
+
+[[tool.mypy.overrides]]
+module = "aisathome_harness.checkpoint"  # 1
+disable_error_code = ["union-attr"]
+
+[[tool.mypy.overrides]]
+module = "aisathome_harness.evidence"  # 1
+disable_error_code = ["union-attr"]
+
+[[tool.mypy.overrides]]
+module = "aisathome_harness.hostgit"  # 1
+disable_error_code = ["assignment"]
+
+[[tool.mypy.overrides]]
+module = "aisathome_harness.lean.holes"  # 8
+disable_error_code = ["arg-type", "assignment", "union-attr", "var-annotated"]
+
+[[tool.mypy.overrides]]
+module = "aisathome_harness.lean.lexer"  # 4
+disable_error_code = ["union-attr"]
+
+[[tool.mypy.overrides]]
+module = "aisathome_harness.lean.proofscan"  # 1
+disable_error_code = ["union-attr"]
+
+[[tool.mypy.overrides]]
+module = "aisathome_harness.lean.sorry_text"  # 1
+disable_error_code = ["index"]
+
+[[tool.mypy.overrides]]
+module = "aisathome_harness.loop"  # 27
+disable_error_code = ["assignment", "dict-item", "index", "misc", "union-attr"]
+
+[[tool.mypy.overrides]]
+module = "aisathome_harness.loop_guard"  # 2
+disable_error_code = ["arg-type", "index"]
+
+[[tool.mypy.overrides]]
+module = "aisathome_harness.queue"  # 2
+disable_error_code = ["union-attr", "valid-type"]
+
+[[tool.mypy.overrides]]
+module = "aisathome_harness.rounds"  # 6
+disable_error_code = ["arg-type", "union-attr"]
+
+[[tool.mypy.overrides]]
+module = "aisathome_harness.sandbox.egress_forward"  # 1
+disable_error_code = ["union-attr"]
+
+[[tool.mypy.overrides]]
+module = "aisathome_harness.sandbox.jail"  # 1
+disable_error_code = ["arg-type"]
+
+[[tool.mypy.overrides]]
+module = "aisathome_harness.sandbox.sandbox"  # 5
+disable_error_code = ["assignment"]
+
+[[tool.mypy.overrides]]
+module = "aisathome_harness.slotgate"  # 3
+disable_error_code = ["operator", "type-var"]
+
+[[tool.mypy.overrides]]
+module = "aisathome_harness.worker"  # 3
+disable_error_code = ["arg-type", "attr-defined"]

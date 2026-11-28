@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# The harness's lint and type check, for development and CI only: the package itself keeps
+# `dependencies = []` (pyproject.toml). requirements-dev.txt pins these and what they pull in, by
+# version and SHA-256 (pip --require-hashes); regenerate it after a change here with
+#   uv pip compile --universal --python-version 3.12 --generate-hashes requirements-dev.in -o requirements-dev.txt
+mypy==2.4.1
+ruff==0.17.6
