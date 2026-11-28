@@ -1,12 +1,20 @@
-# Checks for every push and pull request; release.yml runs the same jobs before building.
+# Checks for every pull request and every push to main; release.yml runs the same jobs before building.
 # SPDX-License-Identifier: Apache-2.0
 name: ci
 
 on:
+  # A pull request's commits run once, as the pull request (the required check "check" is that run's);
+  # a branch without one runs nothing. main runs on every push: its runs save the caches.
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
   workflow_call:
+
+# A new commit on a pull request cancels the run of the one before it. Runs on main, and the run a
+# release makes (workflow_call: its own event, a tag push or a manual run), are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
