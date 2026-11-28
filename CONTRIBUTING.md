@@ -24,7 +24,7 @@ question before a large change saves everyone time. How the pieces fit together:
 | Component | You need | Path |
 |---|---|---|
 | Gateway, node, protocol, e2e | Go, the version in `go.mod` | `gateway/`, `node/`, `protocol/`, `e2e/` |
-| Site | Node.js 22.12 or newer | `site/` |
+| Site | Node.js 22.23.4 or newer | `site/` |
 | Harness | Python 3.12 or newer, standard library only (Docker and opencode only for real sessions, not for the tests) | `harness/` |
 | Windows node and installer | Windows, Go; Inno Setup 6 for the installer | `node/packaging/windows/` |
 

@@ -1,9 +1,9 @@
 """The website's own pages in a browser, from the build in site/dist (conftest.py: dist_url, site_pages): the dev log
 (list, posts, feed, the home page's section, the menu link), the privacy notice and the operator terms, the node docs
 (the two tiers, the update page, the Windows page, /node/'s sections), the footer and the about page's links, the live
-strip's tokens label (with a fixed /v1/stats), the menu at every width, and the network page's credit tiles with large
-numbers (a fixed /v1/stats/credit). What the pages say is checked here, next to the pages, so a change of wording
-changes its test in the same pull request.
+strip's tokens label (with a fixed /v1/stats), the menu at every width, the network page's credit tiles with large
+numbers (a fixed /v1/stats/credit), and the theme shared with the account pages (the cookie). What the pages say is
+checked here, next to the pages, so a change of wording changes its test in the same pull request.
 
   cd e2e/browser && uv run --with-requirements requirements.txt pytest -q test_site_pages.py
 
@@ -545,3 +545,39 @@ def test_credit_tiles_fit_large_numbers(site_pages, dist_url, width, total, show
         rows.setdefault(round(b["top"]), []).append(b)
     assert sorted(len(r) for r in rows.values()) in ([2, 2], [4]), f"tiles per row: {[len(r) for r in rows.values()]}"
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "the page scrolls sideways"
+
+
+# ---- the theme shared with the account pages (site/src/scripts/theme-sync.js: the aisathome_theme cookie)
+
+THEME_SELECT = "starlight-theme-select select"
+
+
+def _theme(page) -> dict:
+    return page.evaluate("""() => ({doc: document.documentElement.dataset.theme,
+        selects: [...document.querySelectorAll('starlight-theme-select select')].map(s => s.value)})""")
+
+
+def test_the_theme_cookie_sets_the_theme_and_the_select(site_pages, dist_url):
+    """A theme chosen on the account pages (the cookie) paints the page and shows in the theme select, over the
+    system's scheme; choosing another in the select writes the cookie."""
+    page = site_pages(scheme="dark")
+    page.context.add_cookies([{"name": "aisathome_theme", "value": "light", "url": dist_url}])
+    page.goto(dist_url + "/docs/")
+    t = _theme(page)
+    assert t["doc"] == "light" and t["selects"] and set(t["selects"]) == {"light"}, t
+    page.locator(THEME_SELECT).filter(visible=True).first.select_option("dark")
+    assert page.evaluate("document.documentElement.dataset.theme") == "dark"
+    assert "aisathome_theme=dark" in page.evaluate("document.cookie")
+
+
+def test_back_to_a_cached_page_takes_a_newer_theme(site_pages, dist_url):
+    """Back to a page kept in the back/forward cache after the account pages changed the theme: the page and its theme
+    select follow the cookie (a pageshow with persisted set, as the browser sends it)."""
+    page = site_pages(scheme="dark")
+    page.context.add_cookies([{"name": "aisathome_theme", "value": "light", "url": dist_url}])
+    page.goto(dist_url + "/docs/")
+    assert _theme(page)["doc"] == "light"
+    page.context.add_cookies([{"name": "aisathome_theme", "value": "dark", "url": dist_url}])
+    page.evaluate("dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
+    t = _theme(page)
+    assert t["doc"] == "dark" and set(t["selects"]) == {"dark"}, t

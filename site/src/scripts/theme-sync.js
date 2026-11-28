@@ -35,6 +35,8 @@
 		var t = e.persisted && sync();
 		if (!t) return;
 		if (t === 'auto') document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-		if (window.StarlightThemeProvider) StarlightThemeProvider.updatePickers(t);
+		document.querySelectorAll('starlight-theme-select select').forEach(function (s) {
+			s.value = t;
+		});
 	});
 })();

@@ -24,6 +24,9 @@ const shareImage = [
 
 export default defineConfig({
 	site,
+	// Scoped styles as :where(.astro-HASH) (no added specificity), as Starlight forced before 0.43. Astro's
+	// default, [data-astro-cid-HASH], is more specific and can change which of the site's rules win.
+	scopedStyleStrategy: 'where',
 	// No image processing (no native sharp dependency); the site has almost no images.
 	image: { service: passthroughImageService() },
 	integrations: [

@@ -4,7 +4,7 @@ The website: landing page and docs, built with [Astro](https://astro.build) +
 [Starlight](https://starlight.astro.build) into static files (`dist/`) that Caddy serves.
 Content is Markdown in `src/content/docs/`; the sidebar is in `astro.config.mjs`.
 
-Build (Node ≥ 22.12; here in a container, telemetry off):
+Build (Node ≥ 22.23.4, the oldest Astro runs on; here in a container, telemetry off):
 
 ```bash
 docker run --rm -e ASTRO_TELEMETRY_DISABLED=1 -v "$PWD":/w -w /w -u "$(id -u):$(id -g)" \
