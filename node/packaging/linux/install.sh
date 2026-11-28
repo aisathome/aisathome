@@ -204,13 +204,14 @@ tier_model() {
 #   mtp      Qwen3.8's multi-token-prediction head (Unsloth's sidecar, the model's revision), 2
 #            drafted tokens a step; decode x1.8 on long agent steps, +2.5 GB (RTX 3090, 2026-11-12).
 #   dflash2  z-lab's DFlash2 drafter (Apache-2.0), 7 a step; x2.27, +2.9 GB, but only with
-#            llama.cpp PR #31533 (0fb8f15, first released as b12342; without it x1.6).
-spec_type() { case "$1" in mtp) echo draft-mtp ;; dflash2) echo draft-dflash ;; esac; }
+#            llama.cpp PR #31533 (0fb8f15, first released as b12342; without it x1.6). Its own
+#            --spec-type, draft-dflash2, came with PR #32016 (b12377), hence that minimum.
+spec_type() { case "$1" in mtp) echo draft-mtp ;; dflash2) echo draft-dflash2 ;; esac; }
 spec_draft_max() { case "$1" in mtp) echo 2 ;; dflash2) echo 7 ;; esac; }
 # spec_extra (MiB): what the draft model adds to tier_min_free.
 spec_extra() { case "$1" in mtp) echo 2500 ;; dflash2) echo 2900 ;; esac; }
 # spec_min_build: the oldest llama.cpp release (b<N>) the mode may run on.
-spec_min_build() { case "$1" in mtp) echo 12323 ;; dflash2) echo 12342 ;; esac; }
+spec_min_build() { case "$1" in mtp) echo 12323 ;; dflash2) echo 12377 ;; esac; }
 # spec_model <mode>: "<url> <sha256> <bytes>" of the draft model (x-linked-etag and
 # x-linked-size of the resolve URLs, Checked 2026-11-14).
 spec_model() {
@@ -1012,8 +1013,16 @@ PY
 # install_libs <build dir> <lib dir>: llama.cpp's shared libraries, with modes set here rather
 # than taken from the source. A bundle unpacked under umask 077 has owner-only files, which
 # the aisathome service user then cannot load ("cannot open shared object file", 2026-10-15).
+# llama.cpp's own libraries left from an earlier build that this one does not ship are removed: b12774
+# moved them from .so.0 to .so.1, and the old libggml-cuda alone is 459 MB.
 install_libs() {
+  local keep f
+  keep="$(find "$1" -name '*.so*' \( -type f -o -type l \) -printf '%f\n')"
   find "$1" -name '*.so*' \( -type f -o -type l \) -exec cp -P {} "$2"/ \;
+  for f in "$2"/libggml* "$2"/libllama* "$2"/libmtmd*; do
+    [[ -e "$f" || -L "$f" ]] || continue
+    grep -qxF -- "${f##*/}" <<<"$keep" || rm -f -- "$f"
+  done
   find "$2" -type f -exec chmod u=rwX,go=rX {} +
 }
 

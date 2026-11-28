@@ -16,11 +16,12 @@ set -euo pipefail
 
 [[ $# -eq 1 ]] || { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
-# The llama.cpp release the node runs (b12342, 2026-11-13: the release at PR #31533, few-row MMQ for batch sizes
-# 2-24, which speculative decoding's verify step uses; it has upstream's Windows CUDA 12.4 build, which the Windows
+# The llama.cpp release the node runs (b12774 = upstream's v1.1.0, 2026-11-26: the prompt-cache restore and
+# hybrid-model fixes since b12342, the few-row MMQ fix on speculation's verify path (#32566), GGUF and grammar
+# hardening, about 290 MiB less GPU memory with MTP; it has upstream's Windows CUDA 12.4 build, which the Windows
 # node ships; node/setup/llama.go pins the same commit). The commit pins the tag: a moved tag fails the build.
-LLAMA_TAG=b12342
-LLAMA_COMMIT=0fb8f157702702f33f4e018de8701b2569a1bc28
+LLAMA_TAG=b12774
+LLAMA_COMMIT=171527522610996f5f0acf12334e185156ca8f44
 # Real (SASS) code only, no PTX: RTX 30 (8.6), RTX 40 (8.9), RTX 50 (12.0; llama.cpp turns
 # 120 into 120a anyway). Without PTX, a CUDA 12.8 build runs on any CUDA 12 driver (>= 525)
 # through minor version compatibility, which does not cover PTX; see MIN_DRIVER.
@@ -74,7 +75,7 @@ build="${LLAMA_BUILD_DIR:-$work/build}"
 linkstub="$work/linkstub"; mkdir -p "$linkstub"
 [[ -f "$cuda_lib/stubs/libcuda.so" ]] || { echo "no driver stub in $cuda_lib/stubs" >&2; exit 1; }
 ln -sf "$cuda_lib/stubs/libcuda.so" "$linkstub/libcuda.so.1"
-# LLAMA_BUILD_NUMBER is the release's number (b12342 -> 12342): llama.cpp counts the commits of the
+# LLAMA_BUILD_NUMBER is the release's number (b12774 -> 12774): llama.cpp counts the commits of the
 # checkout otherwise, which is 1 in this shallow clone, so `llama-server --version` said "build 1"
 # (v0.5.0's bundle) and nothing could tell from it which release it is (speculation needs that).
 # shellcheck disable=SC2016 # $ORIGIN is for the linker, not the shell

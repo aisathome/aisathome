@@ -44,7 +44,7 @@ What is in it (`BUILD-INFO` has the exact values):
 
 | | |
 |---|---|
-| llama.cpp | release `b12342`, commit `0fb8f157702702f33f4e018de8701b2569a1bc28` (the presets were benchmarked with v0.5.0 and re-measured with b12323 and this release) |
+| llama.cpp | release `b12774` (upstream's v1.1.0), commit `171527522610996f5f0acf12334e185156ca8f44` (the presets were benchmarked with v0.5.0 and re-measured with b12323 and b12342; on an RTX 3090 this release used the same or less GPU memory than b12342) |
 | CUDA | 12.8.1 (`nvidia/cuda:12.8.1-devel-ubuntu22.04`, pinned by digest), real code for `86-real;89-real;120a-real`, no PTX |
 | Libraries | llama.cpp's, `libcudart.so.12`, `libcublas.so.12`, `libcublasLt.so.12` (NVIDIA, unmodified), `libgomp.so.1`; see `THIRD_PARTY_NOTICES.md` |
 | Size | 497 MB packed (xz), 927 MiB unpacked; cuBLAS is most of it (869 MB unpacked, 439 MB packed). Measured on a local build with the same CUDA 12.8.1 libraries, 2026-10-11 |
@@ -111,7 +111,7 @@ For other GPUs, older systems, or if you prefer to compile.
   sudo apt-get install -y cuda-toolkit-12-2 cmake ninja-build build-essential
   export PATH=/usr/local/cuda/bin:$PATH   # nvcc is not on PATH by default
 
-  git clone --depth 1 --branch b12342 https://github.com/ggml-org/llama.cpp && cd llama.cpp
+  git clone --depth 1 --branch b12774 https://github.com/ggml-org/llama.cpp && cd llama.cpp
   cmake -B build -G Ninja -DGGML_CUDA=ON "-DCMAKE_CUDA_ARCHITECTURES=86;89" -DCMAKE_BUILD_TYPE=Release
   cmake --build build --target llama-server
   ```
@@ -235,7 +235,7 @@ a word):
 | Mode | Draft model (downloaded and checked like the model) | Needs llama.cpp | Extra free GPU memory |
 |---|---|---|---|
 | `mtp` | Qwen3.8's multi-token-prediction head, `mtp-Qwen3.8-27B-Q4_0.gguf` (1.4 GB, Unsloth, the model's revision), 2 tokens a step | b12323 | 2,500 MiB (21,000 in all) |
-| `dflash2` | z-lab's DFlash2 drafter, `Qwen3.8-27B-DFlash2-Q4_K_M.gguf` (1.1 GB, Apache-2.0), 7 tokens a step | b12342 (PR #31533) | 2,900 MiB (21,400 in all) |
+| `dflash2` | z-lab's DFlash2 drafter, `Qwen3.8-27B-DFlash2-Q4_K_M.gguf` (1.1 GB, Apache-2.0), 7 tokens a step | b12377 (PR #32016, its `draft-dflash2` type; the speed-up needs PR #31533, b12342) | 2,900 MiB (21,400 in all) |
 
 Big tier only: on 16 GB cards neither fits beside the standard tier's context. The Windows node
 takes the same setting as `"engine": {"speculation": "mtp"}` in `node.json`, with the draft

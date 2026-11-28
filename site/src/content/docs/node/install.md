@@ -28,7 +28,7 @@ curl -fLO $base/aisathome-node-bundle-linux-amd64.tar.xz && curl -fLO $base/SHA2
 ```
 
 The bundle (about 0.5 GB) holds the installer, the node agent and `llama-server` with
-llama.cpp b12342, built with CUDA 12.8 for the RTX 30, 40 and 50 series, plus the NVIDIA
+llama.cpp b12774 (v1.1.0), built with CUDA 12.8 for the RTX 30, 40 and 50 series, plus the NVIDIA
 CUDA runtime and cuBLAS libraries it needs (see `THIRD_PARTY_NOTICES.md`). If the latest
 release has no bundle yet, use [build it yourself](#build-it-yourself).
 
@@ -142,7 +142,7 @@ sudo dpkg -i cuda-keyring_1.1-1_all.deb && sudo apt-get update
 sudo apt-get install -y cuda-toolkit-12-2 cmake ninja-build build-essential git
 export PATH=/usr/local/cuda/bin:$PATH   # nvcc is not on PATH by default
 
-git clone --depth 1 --branch b12342 https://github.com/ggml-org/llama.cpp && cd llama.cpp
+git clone --depth 1 --branch b12774 https://github.com/ggml-org/llama.cpp && cd llama.cpp
 cmake -B build -G Ninja -DGGML_CUDA=ON "-DCMAKE_CUDA_ARCHITECTURES=86;89" -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target llama-server
 cd ..
