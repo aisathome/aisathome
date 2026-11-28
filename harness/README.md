@@ -144,7 +144,10 @@ the cloud's instance metadata service; the sandbox's own network has no route ou
 
 ## Run one task
 
-You need Linux, Python 3.12, Docker (your user in the `docker` group), a sandbox image with opencode v2,
+You need Linux, Python 3.12, Docker (your user in the `docker` group), a sandbox image with opencode v2
+(the session loop is checked against 2.0.28 and 2.4.2; with 2.4, `Session(config_extra=lambda ctx:
+loop.opencode24_config(ctx))` and `loop.OPENCODE24_ENV` in the recipe's `env` turn off its background
+summaries, automations and Claude Code files, and compact where 2.0 did),
 python3 and CA certificates, and an OpenAI-compatible endpoint: its base URL, a model name and, if it
 wants one, a file holding the API key. The key file is mounted only into the egress forwarder's
 container, which runs as your user (so a key file only you can read works) and adds the key to each
@@ -177,7 +180,7 @@ a scripted endpoint that makes the one edit gets `proved`.
    ~/.elan/bin/elan toolchain install leanprover/lean4:v4.33.1
    ```
 
-3. **The sandbox image** (opencode v2.4.1, checked against its release's SHA256SUMS):
+3. **The sandbox image** (opencode v2.4.2, checked against its release's SHA256SUMS):
 
    ```bash
    docker build -t harness-lean-example .

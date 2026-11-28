@@ -5,7 +5,7 @@
 #
 #   docker build -t harness-lean-example harness/examples/lean
 FROM debian:bookworm-slim
-ARG OPENCODE_VERSION=2.4.1
+ARG OPENCODE_VERSION=2.4.2
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git python3 \
  && rm -rf /var/lib/apt/lists/*

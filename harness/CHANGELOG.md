@@ -7,8 +7,61 @@ releases are `v<version>` in the repository's own CHANGELOG.md). The format foll
 
 ## [Unreleased]
 
+## [0.4.1] - unreleased
+
+opencode 2.4 on the session loop's path (checked against 2.4.2 and 2.0.28, both run against a scripted endpoint),
+and the fixes since 0.4.0. The opencode 2.4 changes leave a session on opencode 2.0 as it was: every 2.4 setting is
+the project's choice, and the loop reads 2.4's new events only where 2.0 has none. Runners ran main at bb71a41
+(still numbered 0.4.0) from 2026-11-27; this version number tells the two apart for a project's `harness_min`.
+
+### Added
+
+- **opencode 2.4's settings, for a project to choose.** `Session.config_extra` (a dict, or a function of the
+  segment's context window) is merged into opencode's config of every segment (`merge_config`; the loop's own
+  keys, the endpoint, model, step cap and tools, are refused). `opencode24_config(context)` gives the settings
+  under which 2.4 compacts and runs as 2.0.28 did: compaction at the window less 2.0.28's buffer
+  (`compaction_buffer_2028`: a tenth of the window, at least 16,000 tokens; 2.4 keeps 15%), 15,000 tokens of
+  recent conversation kept (both versions' default), no background summary (on by default since 2.3.1) and no
+  automations (on since 2.4.0). `OPENCODE24_ENV` is the sandbox's environment for 2.4: no Claude Code files
+  (`OPENCODE_DISABLE_CLAUDE_CODE`, read again since 2.3.1) and no opencode free models
+  (`OPENCODE_DISABLE_FREE_MODELS`). opencode 2.0.28 accepts both and changes nothing.
+- **An outer limit on 2.4's wait for background jobs.** In 2.4 a shell command that reaches its timeout moves to
+  the background instead of being killed, and after the turn `run` waits for the turn's background jobs with no
+  limit (a `background_wait` event), then wakes the session with their results. `Timing.background_wait_s`
+  (default 0: at the first check after the event, as 2.0's run ended with the turn) stops such a segment; the
+  session ends, and run.json says `background_wait_stopped`. The segment's exit code is then the stop's.
+- run.json: `opencode_version` (`Session.version`, by default the sandbox's new `opencode_version()`:
+  `opencode --version` in the image, once per image), `retries` and `background_waits` (2.4's events; each only
+  when there is one), and in `session_usage` `compactions` and `compactions_failed` (each compaction record in the
+  session export, either version; only when there is one). Compaction itself is silent in `run --format json` in
+  both versions; a failed one ends the run with an error event of type `compaction.failed`.
+- `SlotGate(..., bootstrap=N)`, off by default (0: with no model slots online the gate waits for a slot, as
+  before). With N >= 1 and no model slots online (`nodes.slots` 0) a model task may still be claimed while the
+  project's leased (and held) model tasks are fewer than N; its first model request waits in the gateway's queue
+  for a pilot. The gateway asks a connector for a pilot only for workers it has seen claim or holding a lease, so a
+  project whose GPUs are all pilots needs this to start. The memory gate still applies.
+
+### Changed
+
+- The Lean example's sandbox image (`examples/lean/Dockerfile`): opencode v2.4.2 (was v2.4.1), checked against
+  its release's SHA256SUMS as before.
+
 ### Fixed
 
+- **The stale step-limit notice is taken out of an opencode 2.4 session too.** From 2.4.0 each part of an
+  assistant message is a `session_part` row and the message row holds none, so `clear_step_notice` changed
+  nothing and the next round still read "CRITICAL - MAXIMUM STEPS REACHED" as its own last message. It now
+  replaces the notice in the `session_part` text rows of assistant messages as well (with 2.4.2, the next
+  request then carries the replacement, checked).
+- **opencode 2.4's retried attempts are read as endpoint errors.** 2.4 reports an attempt it retries within its
+  step as a `retry` event, where 2.0 wrote an error event and started a new step; it starts no new step for the
+  retried attempt, and exits 0 when the turn ends well (2.0: 1 after any failed step). The loop now reads a
+  `retry` as it reads an error: for a resume (only the error a 2.4 segment ended on counts, not a retried attempt
+  that recovered before it), for a stall (silence counted from when the attempt is sent again), and for a
+  preemption (`preempted`, `preempt_wait_s`, the preemption pause). Model time and steps.jsonl count a retried
+  step from the retried attempt's first output in the events (a text or tool part's start), so the wait and the
+  retried attempt's queue are not the model's, nor its generation before that first output; a retried step
+  with no output counts nothing. With 2.0's events every count is as before.
 - **A proof with its own recursive definition passes the replay check.** Lean compiles every recursive `def`,
   structural recursion included, through a partial `<f>._unsafe_rec` that it adds itself and the logic never uses;
   `lean.replay` refused that constant as "not a safe definition", so any proof defining a recursive helper failed.
@@ -28,8 +81,11 @@ releases are `v<version>` in the repository's own CHANGELOG.md). The format foll
   only a segment that follows it. The record's format is unchanged: a run.json that ended on a give-back after
   N > 0 resumes, written by an earlier harness, now resumes with `max_resumes - N` resumes left instead of one
   more, and a later endpoint-error resume's backoff grows by one step accordingly.
+- `SlotGate` and `spare_capacity`: a `/v1/stats` reply cut short (`http.client.IncompleteRead`) counts as stats
+  unreadable (no slot limit that time, logged; the memory gate and the pick still apply) instead of escaping the
+  gate, which left the worker to claim with no gate at all.
 
-## [0.4.0] - unreleased
+## [0.4.0] - 2026-11-26
 
 ### Added
 
@@ -47,18 +103,6 @@ releases are `v<version>` in the repository's own CHANGELOG.md). The format foll
   held for another worker, not skipped by this worker, and one this release can run (`runnable`); while the slots
   are full only tasks that use no model (`uses_model`) are picked. `spare_capacity` counts the room left alike.
   Standard library only; the project passes its settings as values.
-- `SlotGate(..., bootstrap=N)`, off by default (0: with no model slots online the gate waits for a slot, as
-  before). With N >= 1 and no model slots online (`nodes.slots` 0) a model task may still be claimed while the
-  project's leased (and held) model tasks are fewer than N; its first model request waits in the gateway's queue
-  for a pilot. The gateway asks a connector for a pilot only for workers it has seen claim or holding a lease, so a
-  project whose GPUs are all pilots needs this to start. The memory gate still applies.
-
-### Fixed
-
-- `SlotGate` and `spare_capacity`: a `/v1/stats` reply cut short (`http.client.IncompleteRead`) counts as stats
-  unreadable (no slot limit that time, logged; the memory gate and the pick still apply) instead of escaping the
-  gate, which left the worker to claim with no gate at all.
-
 ## [0.3.0] - 2026-11-25
 
 The first tag since 0.2.0. It holds the entries below, the queue worker (the next section) and the fixes

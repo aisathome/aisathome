@@ -19,6 +19,16 @@ kills that process). Actions:
     {"start": {}}          a step_start with no step_finish (opencode exits inside that step)
     {"wait": 30}           sleep (a test stops the process here)
 
+opencode 2.4's shapes (checked against 2.4.2's `run --format json`, 2026-11-28):
+
+    {"step": {..., "retry": [{"error": {...}, "ms": 30000}]}}
+        a step whose attempt fails and is retried within it: after its step_start, one `retry` event per
+        entry (the event clock moves on by `ms`, the wait until the next attempt), then the step as above;
+        its text part carries `time` as 2.4's does
+    {"retry": {"error": {...}, "ms": 0}}   a `retry` event for the open step (after {"start": {}})
+    {"background_wait": [{"id": "sh_1", "kind": "shell", "title": "..."}]}
+        after the turn, `run` waits for these background jobs
+
 Event times start at the real clock and advance by each step's `ms`, so the time between a step's
 start and finish is exact while the clock-based caps still see a recent step.
 """
@@ -52,6 +62,13 @@ def main(argv: list[str]) -> int:
     sid = session or "ses_fake" + str(n)
     clock = [int(time.time() * 1000)]
     msg_no = [0]
+    attempt = [1]
+
+    def retry(mid: str, r: dict):
+        attempt[0] += 1
+        emit("retry", messageID=mid, attempt=attempt[0], nextRetryAt=clock[0] + int(r.get("ms", 0)),
+             error=r.get("error") or {"type": "provider.internal", "message": "server busy", "status": 503})
+        clock[0] += int(r.get("ms", 0))
 
     def emit(kind: str, part: dict | None = None, **extra):
         ev = {"type": kind, "timestamp": clock[0], "sessionID": sid, **extra}
@@ -69,11 +86,17 @@ def main(argv: list[str]) -> int:
         elif "start" in act:                   # a step that starts and never finishes (opencode exits in it)
             msg_no[0] += 1
             emit("step_start", {"type": "step-start", "messageID": f"msg_{n}_{msg_no[0]}"})
+        elif "retry" in act:
+            retry(f"msg_{n}_{msg_no[0]}", act["retry"])
+        elif "background_wait" in act:
+            emit("background_wait", jobs=act["background_wait"])
         elif "step" in act:
             st = act["step"]
             msg_no[0] += 1
             mid = f"msg_{n}_{msg_no[0]}"
             emit("step_start", {"type": "step-start", "messageID": mid})
+            for r in st.get("retry", []):
+                retry(mid, r)
             if st.get("edit"):
                 p = cwd / st["edit"]["path"]
                 p.parent.mkdir(parents=True, exist_ok=True)
@@ -86,7 +109,8 @@ def main(argv: list[str]) -> int:
                                             "output": tc.get("output", ""), "metadata": {"exit": tc.get("exit", 0)},
                                             "time": {"start": t0, "end": t0 + 100}}})
             if st.get("text"):
-                emit("text", {"type": "text", "text": st["text"], "messageID": mid})
+                emit("text", {"type": "text", "text": st["text"], "messageID": mid,
+                              **({"time": {"start": clock[0], "end": clock[0] + 100}} if "retry" in st else {})})
             clock[0] += int(st.get("ms", 1000))
             tk = {"input": 100, "output": 10, "reasoning": 0, "cache": {"read": 0, "write": 0}}
             tk.update(st.get("tokens") or {})
