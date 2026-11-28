@@ -134,9 +134,24 @@ class Exits(unittest.TestCase):
     def test_a_stall_after_a_retry_is_an_endpoint_interruption(self):
         tail = start(0) + retry(500)
         self.assertTrue(loop.gateway_interrupted(self.seg(exit=137, stalled_after_error=True), tail))
-        self.assertFalse(loop.gateway_interrupted(self.seg(exit=137, background_wait_stopped=True), tail))
         self.assertAlmostEqual(loop.last_retry_at(retry(500, 4_500).strip()), 5.0)
         self.assertEqual(loop.last_retry_at(start(0).strip()), 0.0)
+
+    def test_a_retried_attempt_streams_without_events_so_its_stall_limit_is_longer(self):
+        t = loop.Timing()
+        self.assertEqual(loop.stall_limit(retry(0).strip(), t), t.stall_after_retry_s)
+        self.assertEqual(loop.stall_limit(line("error", 0, error=BUSY).strip(), t), t.stall_after_error_s)
+        self.assertGreater(t.stall_after_retry_s, t.stall_after_preempt_s)
+
+    def test_a_turn_that_failed_while_a_job_ran_is_resumed_after_the_wait_is_stopped(self):
+        """2.4 writes a failed turn's error only once its background jobs end; stopped before that, the retries
+        that failed it are the endpoint error. A turn that recovered after its retry is not resumed."""
+        bg = line("background_wait", 90_000, jobs=[])
+        failed = start(0) + "".join(retry(1000 * i) for i in range(1, 11)) + bg
+        self.assertTrue(loop.gateway_interrupted(self.seg(exit=137, background_wait_stopped=True), failed))
+        ok = start(0) + retry(500) + tool_at(5_000, 4_000) + finish(5_100) + bg
+        self.assertFalse(loop.gateway_interrupted(self.seg(exit=137, background_wait_stopped=True), ok))
+        self.assertFalse(loop.gateway_interrupted(self.seg(exit=137, background_wait_stopped=True), start(0) + finish(1) + bg))
 
 
 class Segment(Tmp):
@@ -153,18 +168,32 @@ class Segment(Tmp):
         self.assertFalse(s.get("gateway_interrupted") or s["timed_out"])
         self.assertLess(s["active_s"], 10)
 
-    def test_a_wait_that_a_new_turn_ended_is_not_stopped(self):
+    def test_the_wait_counts_from_its_first_event_through_a_wake(self):
+        """A job's result wakes a turn that may start another job, and opencode writes the event again only when
+        the number of jobs changes: the limit goes on from the first event."""
         now = int(loop.time.time() * 1000)
         w = loop.BackgroundWait(self.ev)
-        self.ev.write_text(finish(now) + line("background_wait", now, jobs=[]))
-        self.assertGreaterEqual(w.poll(), 0)
-        with open(self.ev, "a") as f:
-            f.write(start(now + 5000))
         self.assertEqual(w.poll(), -1)
+        self.ev.write_text(finish(now - 60_000) + line("background_wait", now - 60_000, jobs=[]))
+        self.assertGreaterEqual(w.poll(), 59)
+        with open(self.ev, "a") as f:
+            f.write(start(now - 5000) + finish(now - 4000))
+        self.assertGreaterEqual(w.poll(), 59)
+        self.assertEqual(w.steps, 2)
+
+    def test_a_woken_turn_past_the_steps_left_is_stopped(self):
+        now = int(loop.time.time() * 1000)
+        lines = (start(now) + finish(now + 1) + line("background_wait", now + 2, jobs=[])
+                 + (start(now + 3) + finish(now + 4)) * 3)
+        script = f"import sys,time; sys.stdout.write({lines!r}); sys.stdout.flush(); time.sleep(30)"
+        s = loop.run_segment([sys.executable, "-c", script], self.root, 60, steps_left=2,
+                             timing=loop.Timing(poll_s=0.05, background_wait_s=600))
+        self.assertTrue(s.get("background_wait_stopped"))
+        self.assertLess(s["active_s"], 10)
 
     def test_silence_after_a_retry_is_a_stall(self):
         now = int(loop.time.time() * 1000)
-        s = self.run_script(start(now) + retry(now, 0), stall_after_error_s=0.3)
+        s = self.run_script(start(now) + retry(now, 0), stall_after_error_s=0.3, stall_after_retry_s=0.3)
         self.assertTrue(s.get("stalled_after_error"))
         self.assertTrue(s.get("gateway_interrupted"))
 
@@ -173,7 +202,7 @@ class Segment(Tmp):
         script = (f"import sys,time; sys.stdout.write({start(now) + retry(now, 2_000)!r}); sys.stdout.flush(); "
                   f"time.sleep(1.2); sys.stdout.write({tool_at(now + 1500, now + 1400) + finish(now + 1600)!r})")
         s = loop.run_segment([sys.executable, "-c", script], self.root, 60,
-                             timing=loop.Timing(poll_s=0.05, stall_after_error_s=0.3))
+                             timing=loop.Timing(poll_s=0.05, stall_after_error_s=0.3, stall_after_retry_s=0.3))
         self.assertFalse(s.get("stalled_after_error"))
         self.assertEqual(s["exit"], 0)
 
@@ -249,6 +278,16 @@ class Stats(Tmp):
         self.assertAlmostEqual(r["model_s"], 3)
         self.assertAlmostEqual(r["wait_s"], 39)
 
+    def test_a_retry_after_output_starts_a_new_message_and_counts_once(self):
+        """2.4.2 after a preemption mid-stream: the partial text, a retry, then a new message's step_start."""
+        self.ev.write_text(start(0) + text_at(2_000, 1_500, "Working ") + retry(2_000, 1_000, {"message": PRE})
+                           + line("step_start", 8_000, part={"type": "step-start", "messageID": "msg_2"})
+                           + line("step_finish", 9_000, part={"type": "step-finish", "messageID": "msg_2", "tokens": {}}))
+        (r,) = stepmetrics.step_rows(stepmetrics.read_events(self.ev))
+        self.assertEqual((r["retries"], r["errors"], r["preempted"]), (1, 1, True))
+        self.assertAlmostEqual(r["model_s"], 1)
+        self.assertAlmostEqual(loop.model_time_s(self.ev), 1)
+
     def test_compactions_in_the_export(self):
         """2.0.28 and 2.4.2 both export a compaction as a message of type `compaction`, with its summary
         request's tokens."""
@@ -258,9 +297,11 @@ class Stats(Tmp):
             {"type": "user", "text": "go"}, {"type": "assistant", "tokens": tk, "content": []},
             {"type": "compaction", "status": "completed", "reason": "auto", "tokens": tk},
             {"type": "compaction", "status": "failed", "reason": "auto", "tokens": tk},
+            {"type": "compaction", "status": "running", "reason": "auto"},
             {"type": "idle", "outcome": "failed"}]}))
         u = loop.session_usage(exp)
-        self.assertEqual((u["assistant_messages"], u["compactions"], u["compactions_failed"]), (3, 1, 1))
+        self.assertEqual((u["assistant_messages"], u["compactions"], u["compactions_failed"], u["compactions_unfinished"]),
+                         (3, 1, 1, 1))
         exp.write_text(json.dumps({"messages": [{"type": "assistant", "tokens": tk}]}))
         self.assertNotIn("compactions", loop.session_usage(exp))
 
@@ -282,7 +323,8 @@ class Config(unittest.TestCase):
         self.assertEqual(loop.opencode_config("http://x/v1", None, "m", 9, extra={}), base)
         merged = loop.merge_config({"compaction": {"auto": True, "keep": {"tokens": 1}}}, {"compaction": {"keep": {"tokens": 2}}})
         self.assertEqual(merged, {"compaction": {"auto": True, "keep": {"tokens": 2}}})
-        for k in ("agent", "agents", "provider", "providers", "model", "permission", "permissions", "tools"):
+        for k in ("agent", "agents", "default_agent", "mode", "provider", "providers", "model", "permission",
+                  "permissions", "tools"):
             with self.assertRaises(ValueError):
                 loop.opencode_config("http://x/v1", None, "m", 9, extra={k: {}})
 
@@ -319,6 +361,18 @@ class Sessions(unittest.TestCase):
         run = out["runs"][-1]
         self.assertTrue(run["background_wait_stopped"])
         self.assertEqual((run["resumed"], len(out["calls"]), run["background_waits"]), (0, 1, 1))
+
+    def test_a_turn_that_failed_while_a_job_ran_is_resumed(self):
+        inv = [{"actions": [step("sleep 600 &"), {"start": {}}, {"retry": {"ms": 1000}}, {"retry": {"ms": 1000}},
+                            {"background_wait": [{"id": "sh_1", "kind": "shell", "title": "sleep 600"}]}, {"wait": 30}],
+                "exit": 0},
+               {"actions": [step("ls"), talk("RESULT: done")], "exit": 0}]
+        out = play("f", PROMPTS, ({}, 10, 30, ["fresh"], inv))
+        run = out["runs"][-1]
+        self.assertEqual([(sg.get("background_wait_stopped"), sg.get("gateway_interrupted")) for sg in run["segments"]],
+                         [(True, True), (None, None)])
+        self.assertEqual((run["resumed"], len(out["calls"])), (1, 2))
+        self.assertNotIn("background_wait_stopped", run)        # this run's last segment ended well
 
     def test_config_extra_and_the_version_reach_the_run(self):
         inv = [{"actions": [step("ls"), talk("RESULT: done")], "exit": 0}]

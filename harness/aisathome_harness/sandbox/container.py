@@ -217,11 +217,16 @@ class Sandbox:
         once per image in this process; None when it does not answer."""
         image = self.recipe.image
         if image not in _VERSIONS:
+            name = f"{self.name}-version"
             try:
-                p = subprocess.run(["docker", "run", "--rm", "-u", self.recipe.user, "--network", "none", *sandbox.HARDEN,
-                                    "-e", "HOME=/tmp", image, "--version"], capture_output=True, text=True, timeout=60)
+                p = subprocess.run(["docker", "run", "--rm", "--name", name, "-u", self.recipe.user, "--network", "none",
+                                    *sandbox.HARDEN, "-e", "HOME=/tmp", image, "--version"],
+                                   capture_output=True, text=True, timeout=60)
                 out = p.stdout.strip().splitlines()[-1:] if p.returncode == 0 else []
-            except (OSError, subprocess.TimeoutExpired):
+            except subprocess.TimeoutExpired:
+                subprocess.run(["docker", "rm", "-f", name], capture_output=True)   # --rm waits for an exit
+                out = []
+            except OSError:
                 out = []
             v = out[0].removeprefix("opencode").strip().removeprefix("v") if out else ""
             _VERSIONS[image] = v if re.fullmatch(r"[0-9][0-9A-Za-z.+-]{0,40}", v) else None

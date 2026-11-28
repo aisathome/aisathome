@@ -132,8 +132,9 @@ def step_rows(events: list[tuple[int, dict]], segments: list[dict] | None = None
                 cur["retries"] += 1
                 cur["retry_at"] = ts
         elif typ == "step_start":
+            # a retry event already counted this retry (opencode 2.4 starts a new message for a retry after output)
             cur = {"first_chunk": ts, "tool_s": 0.0, "build_s": 0.0,
-                   "retries": cur["retries"] + 1 if cur is not None else 0,
+                   "retries": cur["retries"] + (0 if cur.get("retry_at") is not None else 1) if cur is not None else 0,
                    "wait_s": (ts - prev_end) if prev_end else None}
         elif typ == "tool_use" and cur is not None:
             st = p.get("state") or {}

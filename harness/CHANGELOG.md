@@ -18,7 +18,7 @@ the project's choice, and the loop reads 2.4's new events only where 2.0 has non
 
 - **opencode 2.4's settings, for a project to choose.** `Session.config_extra` (a dict, or a function of the
   segment's context window) is merged into opencode's config of every segment (`merge_config`; the loop's own
-  keys, the endpoint, model, step cap and tools, are refused). `opencode24_config(context)` gives the settings
+  keys, the endpoint, model, agent and its step cap (`default_agent` too) and tools, are refused). `opencode24_config(context)` gives the settings
   under which 2.4 compacts and runs as 2.0.28 did: compaction at the window less 2.0.28's buffer
   (`compaction_buffer_2028`: a tenth of the window, at least 16,000 tokens; 2.4 keeps 15%), 15,000 tokens of
   recent conversation kept (both versions' default), no background summary (on by default since 2.3.1) and no
@@ -28,12 +28,16 @@ the project's choice, and the loop reads 2.4's new events only where 2.0 has non
 - **An outer limit on 2.4's wait for background jobs.** In 2.4 a shell command that reaches its timeout moves to
   the background instead of being killed, and after the turn `run` waits for the turn's background jobs with no
   limit (a `background_wait` event), then wakes the session with their results. `Timing.background_wait_s`
-  (default 0: at the first check after the event, as 2.0's run ended with the turn) stops such a segment; the
-  session ends, and run.json says `background_wait_stopped`. The segment's exit code is then the stop's.
+  (default 0: at the first check after the event, as 2.0's run ended with the turn) stops such a segment,
+  counted from its first such event through any wake (opencode writes the event again only when the number of
+  jobs changes), and so does a woken turn that goes past the segment's steps left (opencode counts a woken turn's
+  steps afresh). The session ends, and run.json says `background_wait_stopped`; the segment's exit code is then
+  the stop's. A turn that failed while a job ran (2.4 writes its error only after the jobs end) is resumed as an
+  endpoint error when its retries show it.
 - run.json: `opencode_version` (`Session.version`, by default the sandbox's new `opencode_version()`:
   `opencode --version` in the image, once per image), `retries` and `background_waits` (2.4's events; each only
-  when there is one), and in `session_usage` `compactions` and `compactions_failed` (each compaction record in the
-  session export, either version; only when there is one). Compaction itself is silent in `run --format json` in
+  when there is one), and in `session_usage` `compactions`, `compactions_failed` and `compactions_unfinished` (each
+  compaction record in the session export by its status, either version; only when there is one). Compaction itself is silent in `run --format json` in
   both versions; a failed one ends the run with an error event of type `compaction.failed`.
 - `SlotGate(..., bootstrap=N)`, off by default (0: with no model slots online the gate waits for a slot, as
   before). With N >= 1 and no model slots online (`nodes.slots` 0) a model task may still be claimed while the
@@ -57,11 +61,13 @@ the project's choice, and the loop reads 2.4's new events only where 2.0 has non
   step as a `retry` event, where 2.0 wrote an error event and started a new step; it starts no new step for the
   retried attempt, and exits 0 when the turn ends well (2.0: 1 after any failed step). The loop now reads a
   `retry` as it reads an error: for a resume (only the error a 2.4 segment ended on counts, not a retried attempt
-  that recovered before it), for a stall (silence counted from when the attempt is sent again), and for a
+  that recovered before it), for a stall (silence counted from when the attempt is sent again, up to
+  `Timing.stall_after_retry_s`, 30 min: the retried attempt streams with no event until a part ends), and for a
   preemption (`preempted`, `preempt_wait_s`, the preemption pause). Model time and steps.jsonl count a retried
   step from the retried attempt's first output in the events (a text or tool part's start), so the wait and the
   retried attempt's queue are not the model's, nor its generation before that first output; a retried step
-  with no output counts nothing. With 2.0's events every count is as before.
+  with no output counts nothing. A retry after partial output starts a new message (and step), counted once.
+  With 2.0's events every count is as before.
 - **A proof with its own recursive definition passes the replay check.** Lean compiles every recursive `def`,
   structural recursion included, through a partial `<f>._unsafe_rec` that it adds itself and the logic never uses;
   `lean.replay` refused that constant as "not a safe definition", so any proof defining a recursive helper failed.
