@@ -1077,10 +1077,21 @@ have             = sessions_per_slot × GPU slots online that those projects may
 science pilots   = ceil(max(0, science sessions − have) / sessions_per_slot)
 chat pilots      = chat_headroom while pilots_chat_enabled, else 0
 target           = min(science pilots + chat pilots, max_pilots, spend cap if set)
-outstanding      = its pilots not ended (created, bound, connected, disconnected)
-pilots_wanted    = min(max(0, target − outstanding), unsent_buffer − unsent, mint_per_hour left)
+outstanding      = its pilots not ended (created, bound, connected, disconnected), but unconnected ones
+unconnected      = bound 30 minutes ago or more and never connected
+pilots_wanted    = min(max(0, target − outstanding), unsent_buffer − unsent, mint_per_hour left,
+                       max_pilots − outstanding − unconnected)
 cancel_unsent    = min(unsent, max(0, outstanding − target))
 ```
+
+**An unconnected pilot is not supply.** A machine took it and it has not connected for half an hour
+after its bind. The machine may have vanished, be switched off, or be holding the pilot behind
+other work. A healthy pilot connects within minutes: about 5 after BOINC sent it on a host that
+had to download the model first, seconds when the model is already there. So the connector makes
+another pilot. One that was only slow counts again once it connects, and a surplus pilot ends by
+itself when it is idle. An unconnected pilot still holds its credential, so it still counts
+against `max_pilots`. Its connector ends it in its own time: the BOINC bridge cancels it two hours
+after BOINC sent it (`unconnected_minutes`).
 
 A project's `min_node_ctx` narrows `have` to the slots of nodes with that much context.
 
@@ -1102,7 +1113,7 @@ that can serve what is waiting:
   tier's target uses.
 
 The top-level `target`, `pilots_wanted` and `cancel_unsent` are the tiers' sums, and `tiers` has
-each: `{"standard": {"ctx", "target", "pilots_wanted", "cancel_unsent", "outstanding", "unsent"},
+each: `{"standard": {"ctx", "target", "pilots_wanted", "cancel_unsent", "outstanding", "unsent", "unconnected"},
 "big": {…}}`. A pilot created without a tier, or with a tier the config no longer has, counts as
 the largest. So a connector that names no tier gets the largest kind for the whole `pilots_wanted`
 (they serve every tier's need), and its `cancel_unsent` is only surplus of that kind. A node's
@@ -1110,7 +1121,7 @@ slots count for a project with a floor only as far as its models with that much 
 
 Open tasks are queued or leased; a runner worker counts once it claims (a task or none) or renews a
 lease, and the distinct workers holding leases count after a restart. The answer shows each part
-(`science`, `chat`, `pilots` by state, `capped_by`). The spend cap is a hook for the monthly cap on
+(`science`, `chat`, `pilots` by state with `unconnected` apart from `bound`, `capped_by`). The spend cap is a hook for the monthly cap on
 feeding pilots with science; none is set yet. The science part counts the same open
 tasks and slots as runner autoscaling's demand, seen from the other side: there runners are
 bounded by GPU slots, here pilots by runners, so neither grows the other from nothing; the runner

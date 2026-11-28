@@ -7,9 +7,16 @@
 //	science pilots = ceil(max(0, science − have) / sessions_per_slot)    (a pilot is one slot)
 //	chat pilots    = chat_headroom while pilots_chat_enabled, else 0
 //	target   = min(science pilots + chat pilots, max_pilots, the spend cap if one is set)
-//	outstanding = this connector's pilots that have not ended (created, bound, connected, disconnected)
-//	pilots_wanted = min(max(0, target − outstanding), unsent_buffer − unsent, mint_per_hour left)
+//	outstanding = this connector's pilots that have not ended (created, bound, connected, disconnected),
+//	              but those bound pilotConnectWindow ago that never connected ("unconnected")
+//	pilots_wanted = min(max(0, target − outstanding), unsent_buffer − unsent, mint_per_hour left,
+//	              max_pilots − outstanding − unconnected)
 //	cancel_unsent = min(unsent, max(0, outstanding − target))
+//
+// An unconnected pilot is not supply: its machine took it and has not connected for half an hour
+// (vanished, off, or busy with other work). It still holds its credential and may yet connect, so
+// it counts against max_pilots, as in createPilot; the connector cancels it in its own time (the
+// BOINC bridge after unconnected_minutes), which ends it.
 //
 // "Unsent" are created pilots no machine has taken yet (not bound). The science number is the one
 // runner autoscaling (planned) starts from, seen from the other side: there, demand is open tasks
@@ -77,6 +84,7 @@ type demandTier struct {
 	CancelUnsent int `json:"cancel_unsent"`
 	Outstanding  int `json:"outstanding"`
 	Unsent       int `json:"unsent"`
+	Unconnected  int `json:"unconnected"` // not in Outstanding
 }
 
 type demandScience struct {
@@ -229,8 +237,8 @@ func (g *Gateway) demand(c *connector, now time.Time) (*pilotDemand, error) {
 	}
 	nt := max(len(c.tiers), 1)
 	d := &pilotDemand{Connector: c.ID, MaxPilots: c.MaxPilots, UnsentBuffer: c.UnsentBuffer, Pilots: map[string]int{}, At: now.UTC()}
-	out, unsent := make([]int, nt), make([]int, nt) // per tier
-	outstanding, unsentAll := 0, 0
+	out, unsent, stale := make([]int, nt), make([]int, nt), make([]int, nt) // per tier
+	outstanding, unsentAll, unconnected := 0, 0, 0
 	for _, st := range pilotStates[:len(pilotStates)-1] { // all but ended
 		d.Pilots[st] = 0
 	}
@@ -243,8 +251,11 @@ func (g *Gateway) demand(c *connector, now time.Time) (*pilotDemand, error) {
 		}
 		unsent[i] += by[PilotCreated]
 		unsentAll += by[PilotCreated]
+		stale[i] += by[pilotUnconnected]
+		unconnected += by[pilotUnconnected]
 	}
 	d.Pilots["outstanding"] = outstanding
+	d.Pilots[pilotUnconnected] = unconnected
 	var sci []int
 	d.Science, sci = g.scienceDemand(c, now)
 	d.Chat = demandChat{Enabled: c.PilotsChatEnabled, Headroom: c.ChatHeadroom}
@@ -284,7 +295,7 @@ func (g *Gateway) demand(c *connector, now time.Time) (*pilotDemand, error) {
 		}
 	}
 	d.MintLeft = max(0, c.MintPerHour-recent)
-	room := min(max(0, c.UnsentBuffer-unsentAll), d.MintLeft, max(0, c.MaxPilots-outstanding))
+	room := min(max(0, c.UnsentBuffer-unsentAll), d.MintLeft, max(0, c.MaxPilots-outstanding-unconnected))
 	wanted, cancel := make([]int, nt), make([]int, nt)
 	for i := nt - 1; i >= 0; i-- { // the largest tier first
 		wanted[i] = min(need[i], room)
@@ -297,7 +308,7 @@ func (g *Gateway) demand(c *connector, now time.Time) (*pilotDemand, error) {
 		d.Tiers = map[string]*demandTier{}
 		for i, t := range c.tiers {
 			d.Tiers[t.Name] = &demandTier{Ctx: t.Ctx, Target: target[i], Wanted: wanted[i], CancelUnsent: cancel[i],
-				Outstanding: out[i], Unsent: unsent[i]}
+				Outstanding: out[i], Unsent: unsent[i], Unconnected: stale[i]}
 		}
 	}
 	return d, nil

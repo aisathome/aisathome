@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -174,6 +175,67 @@ func TestSyncBindsThenReports(t *testing.T) {
 	}
 	if r.gw.reported[ids[0]] != "success" || r.gw.reported[ids[1]] != "expired" {
 		t.Errorf("reported %v", r.gw.reported)
+	}
+}
+
+// A pilot whose host took it and then vanished (staging, 2026-11-28: the host was destroyed) never
+// connects. The bridge leaves it alone while its host may still be downloading the model, then
+// cancels its work unit and reports it, so it no longer holds one of the connector's pilots for the
+// work unit's two days. A pilot that connected once is never cancelled this way, and one whose
+// result BOINC has is reported as usual.
+func TestSyncCancelsAPilotThatNeverConnected(t *testing.T) {
+	r := newRig(t)
+	ids := r.created(t, 3)
+	sent := r.clk.now()
+	for i, id := range ids {
+		r.boinc.setJob(id, Job{HasResult: true, ServerState: ServerStateInProgress, User: 7, Host: int64(9 + i), Sent: sent})
+	}
+	if err := r.b.Sync(ctx); err != nil { // binds all three
+		t.Fatal(err)
+	}
+	r.gw.pilots[ids[1]].State = pilotDisconnected // it connected, then BOINC suspended it
+	r.clk.add(r.cfg.unconnected() - time.Minute)  // still downloading, perhaps
+	if err := r.b.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.boinc.cancelled) != 0 || len(r.gw.reported) != 0 {
+		t.Fatalf("cancelled %v, reported %v before the window", r.boinc.cancelled, r.gw.reported)
+	}
+	r.clk.add(time.Minute)
+	r.boinc.setJob(ids[2], Job{HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeClientError, User: 7, Host: 11, Sent: sent})
+	if err := r.b.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.boinc.cancelled, ids[:1]) || r.gw.reported[ids[0]] != "cancelled" {
+		t.Fatalf("cancelled %v, reported %v; want only %s cancelled", r.boinc.cancelled, r.gw.reported, ids[0])
+	}
+	if r.gw.reported[ids[1]] != "" || r.gw.reported[ids[2]] != "error" {
+		t.Errorf("reported %v: the pilot that connected must stay, the one BOINC has must be reported as usual", r.gw.reported)
+	}
+	// The pilot is ended now: the next pass leaves it alone, though BOINC keeps its result in
+	// progress until the host reports or the deadline passes.
+	if err := r.b.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.boinc.cancelled) != 1 {
+		t.Errorf("cancelled again: %v", r.boinc.cancelled)
+	}
+}
+
+// A failed cancel_jobs leaves the pilot as it was; the next pass tries again.
+func TestSyncUnconnectedCancelFails(t *testing.T) {
+	r := newRig(t)
+	id := r.created(t, 1)[0]
+	r.boinc.setJob(id, Job{HasResult: true, ServerState: ServerStateInProgress, User: 7, Host: 9, Sent: r.clk.now()})
+	r.b.Sync(ctx)
+	r.clk.add(r.cfg.unconnected())
+	r.boinc.cancelErr = errors.New("cancel_jobs: exit status 1")
+	if err := r.b.Sync(ctx); err == nil || r.gw.reported[id] != "" {
+		t.Fatalf("err %v, reported %v: a pilot whose work unit was not cancelled must not be ended", err, r.gw.reported)
+	}
+	r.boinc.cancelErr = nil
+	if err := r.b.Sync(ctx); err != nil || r.gw.reported[id] != "cancelled" {
+		t.Fatalf("err %v, reported %v", err, r.gw.reported)
 	}
 }
 

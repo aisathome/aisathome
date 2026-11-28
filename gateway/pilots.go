@@ -65,7 +65,17 @@ const (
 	pilotTimeFmt = "2006-01-02T15:04:05.000Z"
 	// pilotListMax bounds a list of pilots.
 	pilotListMax = 500
+	// pilotConnectWindow: a bound pilot that has not connected this long after its bind no longer
+	// counts as supply in its connector's demand (connector_demand.go): its machine vanished, is
+	// off, or holds it behind other work. A healthy one connects within minutes: 4.6 minutes from
+	// BOINC's send on 2026-11-28 with a first 13 GB download at about 100 MB/s, 9 seconds with the
+	// model already there. One that is only slow is merely not counted until it connects: the
+	// connector makes one more pilot, within its caps, and a surplus pilot ends by itself when idle.
+	pilotConnectWindow = 30 * time.Minute
 )
+
+// pilotUnconnected is the pseudo-state pilotCounts gives a bound pilot past pilotConnectWindow.
+const pilotUnconnected = "unconnected"
 
 // Close reasons a pilot sends ("pilot: <reason>", node/pilot) that end it for good.
 var pilotFinalReasons = map[string]bool{"pilot: time": true, "pilot: idle": true, "pilot: engine": true}
@@ -300,12 +310,14 @@ func (s *scienceDB) pilots(connector, state string, limit int) ([]*Pilot, error)
 }
 
 // pilotCounts counts connector's pilots that have not ended by tier ("" for one created without a
-// tier) and state, and those created in the hour before now.
+// tier) and state, and those created in the hour before now. A bound pilot bound pilotConnectWindow
+// or longer ago (it never connected: connecting leaves "bound" for good) counts as pilotUnconnected.
 func (s *scienceDB) pilotCounts(connector string, now time.Time) (map[string]map[string]int, int, error) {
 	ctx, cancel := pilotCtx()
 	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `SELECT tier, state, COUNT(*) FROM pilots WHERE connector = ? AND state != 'ended'
-		GROUP BY tier, state`, connector)
+	rows, err := s.db.QueryContext(ctx, `SELECT tier, CASE WHEN state = 'bound' AND bound_at <= ? THEN ? ELSE state END AS st,
+		COUNT(*) FROM pilots WHERE connector = ? AND state != 'ended' GROUP BY tier, st`,
+		ptime(now.Add(-pilotConnectWindow)), pilotUnconnected, connector)
 	if err != nil {
 		return nil, 0, s.fail("pilot counts", connector, err)
 	}

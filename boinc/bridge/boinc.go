@@ -8,6 +8,7 @@ package bridge
 import (
 	"context"
 	"fmt"
+	"time"
 )
 
 // BOINC's result and work-unit states, from db/boinc_db_types.h in BOINC's source
@@ -45,6 +46,8 @@ type Job struct {
 	ValidateState int
 	// User, Host and Team are BOINC's ids, set when the result is sent (0 before; Team 0: none).
 	User, Host, Team int64
+	// Sent is when BOINC sent the result to its host (result.sent_time; zero before).
+	Sent time.Time
 	// Claimed: the pilot validator claimed the result (result.opaque 1) before granting its credit.
 	// Claimed and still waiting means a run was interrupted between the framework's writes.
 	Claimed bool
@@ -58,6 +61,9 @@ func (j Job) awaitingValidation() bool {
 
 // sent: a host has the work unit (or had it).
 func (j Job) sent() bool { return j.HasResult && j.Host != 0 }
+
+// inProgress: a host has the work unit and has not reported it.
+func (j Job) inProgress() bool { return j.HasResult && j.ServerState == ServerStateInProgress }
 
 // unsent: no host has taken the work unit yet, and it can still be cancelled as unsent.
 func (j Job) unsent() bool {

@@ -785,6 +785,58 @@ func TestPilotDemand(t *testing.T) {
 	}
 }
 
+// A bound pilot that has not connected within pilotConnectWindow (its machine vanished) stops
+// counting as supply, so the connector makes another; it still counts against max_pilots, and once
+// it connects it is supply again.
+func TestPilotDemandUnconnected(t *testing.T) {
+	r := newPilotRig(t, func(c *Config) {
+		c.Connectors[0].MaxPilots, c.Connectors[0].MintPerHour, c.Connectors[0].UnsentBuffer = 3, 10, 3
+	})
+	demand := func() map[string]any { return r.want(200, "GET", "/v1/connectors/boinc/demand", testConnectorKey, nil) }
+	num := func(m map[string]any, k string) int { return int(m[k].(float64)) }
+	tr := &taskRig{t: t, g: r.g}
+	tr.call("POST", "/v1/projects/lab/tasks", testProjectKey, newTask("Ta", "p2m-v7"))
+	tr.call("POST", "/v1/projects/lab/tasks/claim", testProjectKey, map[string]any{"worker": "w0"})
+	later := func(d time.Duration) { // the runner worker stays active meanwhile
+		r.advance(d)
+		r.g.tasks.mu.Lock()
+		r.g.tasks.sawWorker("lab", "w0", r.clock())
+		r.g.tasks.mu.Unlock()
+	}
+	if d := demand(); num(d, "target") != 1 || num(d, "pilots_wanted") != 1 {
+		t.Fatalf("one session waiting: %v", d)
+	}
+	id, _ := r.create()
+	r.bind(id, "5")
+	later(pilotConnectWindow - time.Minute) // downloading the model, perhaps
+	if d := demand(); num(d, "pilots_wanted") != 0 || num(d["pilots"].(map[string]any), "bound") != 1 {
+		t.Fatalf("a pilot bound %s ago is still supply: %v", pilotConnectWindow-time.Minute, d)
+	}
+	later(time.Minute)
+	d := demand()
+	ps := d["pilots"].(map[string]any)
+	if num(d, "pilots_wanted") != 1 || num(ps, "outstanding") != 0 || num(ps, pilotUnconnected) != 1 || num(ps, "bound") != 0 {
+		t.Fatalf("a pilot bound %s ago that never connected: %v", pilotConnectWindow, d)
+	}
+	// It still holds a credential and may yet connect: it counts against max_pilots.
+	cfg := r.g.cfg
+	cfg.Connectors = testConnectors()
+	cfg.Connectors[0].MaxPilots, cfg.Connectors[0].MintPerHour, cfg.Connectors[0].UnsentBuffer = 1, 10, 3
+	r.g.Reload(cfg)
+	if d := demand(); num(d, "pilots_wanted") != 0 {
+		t.Fatalf("max_pilots 1 with an unconnected pilot: %v", d)
+	}
+	cfg.Connectors[0].MaxPilots = 3
+	r.g.Reload(cfg)
+	// A slow one that connects after all is supply again (and never "bound" again).
+	if ok, _ := r.g.sci.pilotConnected(id, "aisathome-node/0.7.0", r.clock()); !ok {
+		t.Fatal("an unconnected pilot may not connect")
+	}
+	if d := demand(); num(d, "pilots_wanted") != 0 || num(d["pilots"].(map[string]any), pilotUnconnected) != 0 {
+		t.Fatalf("after it connected: %v", d)
+	}
+}
+
 // An account's own API key reads and sets its "chat on pilots" switch; other keys cannot.
 func TestAccountSettingsAPI(t *testing.T) {
 	r := newPilotRig(t, nil)

@@ -57,6 +57,11 @@ type Config struct {
 	// MinRunwayHours: at least the work unit's delay_bound plus a pilot's run (default 54: 48 h
 	// and 4 h, plus 2).
 	MinRunwayHours int `json:"min_runway_hours,omitempty"`
+	// UnconnectedMinutes: a pilot that BOINC sent this long ago and that has never connected to the
+	// gateway is cancelled (cancel_jobs) and reported, so it no longer holds one of the connector's
+	// pilots for the work unit's two days (default 120: a first download of the model, 14 GB, takes
+	// 2 to 8 minutes at 28 to 100 MB/s and still fits at about 17 Mbit/s).
+	UnconnectedMinutes int `json:"unconnected_minutes,omitempty"`
 
 	// CreditDir is where the bridge writes each pilot's final credit for the validator (default
 	// ProjectDir/credit).
@@ -226,6 +231,12 @@ func (c *Config) check() error {
 	if c.DeadlineHours < 1 || c.MinRunwayHours < 1 || c.MinRunwayHours >= c.DeadlineHours {
 		bad("deadline_hours must be more than min_runway_hours")
 	}
+	if c.UnconnectedMinutes == 0 {
+		c.UnconnectedMinutes = 120
+	}
+	if c.UnconnectedMinutes < 10 {
+		bad("unconnected_minutes: at least 10 (a host may take minutes to download the model)")
+	}
 	if c.CreditDir == "" && filepath.IsAbs(c.ProjectDir) {
 		c.CreditDir = filepath.Join(c.ProjectDir, "credit")
 	}
@@ -287,6 +298,9 @@ func (c *Config) Apps() []string {
 	return out
 }
 
+func (c *Config) unconnected() time.Duration {
+	return time.Duration(c.UnconnectedMinutes) * time.Minute
+}
 func (c *Config) poll() time.Duration   { return time.Duration(c.PollSeconds) * time.Second }
 func (c *Config) demand() time.Duration { return time.Duration(c.DemandSeconds) * time.Second }
 

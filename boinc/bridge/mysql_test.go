@@ -21,7 +21,8 @@ CREATE TABLE workunit (id integer NOT NULL AUTO_INCREMENT, appid integer NOT NUL
   error_mask integer NOT NULL DEFAULT 0, batch integer NOT NULL DEFAULT 0, PRIMARY KEY (id), UNIQUE KEY (name));
 CREATE TABLE result (id integer NOT NULL AUTO_INCREMENT, workunitid integer NOT NULL, server_state integer NOT NULL,
   outcome integer NOT NULL, validate_state integer NOT NULL, hostid integer NOT NULL, userid integer NOT NULL,
-  teamid integer NOT NULL, appid integer NOT NULL, name varchar(254) NOT NULL, opaque double NOT NULL DEFAULT 0, PRIMARY KEY (id),
+  teamid integer NOT NULL, appid integer NOT NULL, name varchar(254) NOT NULL, opaque double NOT NULL DEFAULT 0,
+  sent_time integer NOT NULL DEFAULT 0, PRIMARY KEY (id),
   KEY res_app_state (appid, server_state), KEY res_wuid (workunitid));
 `
 
@@ -89,8 +90,9 @@ func TestMySQLStore(t *testing.T) {
 	res(8, ServerStateOver, OutcomeSuccess, ValidateStateValid, 9, 7, 0)
 	wu(9, "p-000000000009", 1, 0) // another validator pass left it inconclusive
 	res(9, ServerStateOver, OutcomeSuccess, ValidateStateInconclusive, 9, 7, 0)
-	exec("UPDATE result SET opaque = 1 WHERE workunitid = 4") // claimed by the pilot validator
-	app = 3                                                   // the 16 GB tier's app
+	exec("UPDATE result SET opaque = 1 WHERE workunitid = 4")             // claimed by the pilot validator
+	exec("UPDATE result SET sent_time = 1795874400 WHERE workunitid = 3") // sent 2026-11-28 14:00 UTC
+	app = 3                                                               // the 16 GB tier's app
 	wu(10, "p-000000000010", 1, 0)
 	res(10, ServerStateOver, OutcomeSuccess, ValidateStateInit, 9, 7, 0)
 	app = 1 // another app's work unit in the bridge's batch: not the bridge's
@@ -114,7 +116,8 @@ func TestMySQLStore(t *testing.T) {
 	want := map[string]Job{
 		"p-000000000001": {App: "pilot"},
 		"p-000000000002": {App: "pilot", HasResult: true, ServerState: ServerStateUnsent},
-		"p-000000000003": {App: "pilot", HasResult: true, ServerState: ServerStateInProgress, Host: 9, User: 7, Team: 3},
+		"p-000000000003": {App: "pilot", HasResult: true, ServerState: ServerStateInProgress, Host: 9, User: 7, Team: 3,
+			Sent: time.Unix(1795874400, 0)},
 		"p-000000000004": {App: "pilot", HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeSuccess, Host: 9, User: 7, Claimed: true},
 		"p-000000000005": {App: "pilot", ErrorMask: WUErrorCancelled, HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeDidntNeed},
 		"p-000000000010": {App: "pilot_std", HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeSuccess, Host: 9, User: 7},
