@@ -152,6 +152,7 @@ class TemplateAdapter(unittest.TestCase):
         import os
         from unittest import mock
         from aisathome_harness.host import Host
+        from aisathome_harness.project import SubmitRefused
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"MYPROJECT_WORK": f"{d}/work",
                                                                              "MYPROJECT_RAW": f"{d}/raw"}):
             spec = importlib.util.spec_from_file_location("tpl", Path(__file__).resolve().parent.parent / "template" / "adapter.py")
@@ -164,7 +165,7 @@ class TemplateAdapter(unittest.TestCase):
             self.assertTrue(s.git.has_base())
             self.assertEqual(s.sandbox.name, s.sandbox.name.lower())
             self.assertIn("write" if False else "At most 30 steps", s.prompt(30, 30))
-            with self.assertRaises(Exception):  # noqa: B017  (any failure will do: submit must not go through)
+            with self.assertRaises(SubmitRefused):     # the submit lock, not the template's own _submit
                 p.submit(task, ws)
 
 
