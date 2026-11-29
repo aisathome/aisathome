@@ -463,11 +463,21 @@ valid results reset.
 
 ## Open
 
-- A held host (`docs/gateway.md`, "Held hosts") still gets work units from BOINC: the gateway ends
-  each at its bind, so it never serves, and its result is invalid. BOINC's own block of a host
-  (`host.max_results_day` -1, which its scheduler reads before sending anything) needs a write to the
-  project's database, which the bridge does not have; for a host that keeps coming back, the project's
-  administrator can set it by hand.
+- **Held hosts.** A held host (`docs/gateway.md`, "Held hosts") still gets work units from BOINC:
+  the gateway ends each at its bind, so it never serves, and its result is invalid. Blocking a host in
+  BOINC itself needs a write to the project's database, and the bridge stays read-only on it by
+  design. For a host that keeps coming back, the project's administrator blocks it by hand, with the
+  host id from `accounts nodes` or the ops page:
+
+  ```sql
+  UPDATE host SET max_results_day = -1 WHERE id = <host id>;  -- block
+  UPDATE host SET max_results_day = 0 WHERE id = <host id>;   -- undo (0: the project's default)
+  ```
+
+  BOINC's scheduler then refuses every request from that host for the whole project ("Not accepting
+  requests from this host", and the client waits a day before asking again; `handle_request.cpp`). A
+  volunteer who detaches and attaches again gets a new host id, which a gateway hold does not cover
+  either; holding the BOINC user (`hold_users`) or banning the user in BOINC covers that.
 
 - The pilot starts a fresh 4-hour budget when the client restarts a task it quit.
 - The client counts the pilot's whole working set, prompt cache included, against its limit; the
