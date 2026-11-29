@@ -94,6 +94,45 @@ func TestFailureCountsKeepAndBound(t *testing.T) {
 	}
 }
 
+// The state file's format does not change: what the counts save, and what they save again after
+// loading that file, is internal/failures/testdata/failures.json byte for byte. A new format is a new
+// version, not an edit of that file.
+func TestFailuresFileFormat(t *testing.T) {
+	golden := filepath.Join("internal", "failures", "testdata", "failures.json")
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Days far ahead: a save drops the days more than failuresKeepDays before today.
+	day := time.Date(2099, 1, 2, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	f := newFailureCounts()
+	f.path = filepath.Join(dir, "a.json")
+	f.add("n-b", "qwen3.8-27b", 196608, day, "ok", "ok", "bad_tool_calls")
+	f.add("n-a", "qwen3.8-27b-q3", 81920, day, "length_context", "failed:context_length_exceeded")
+	f.add("n-a", "qwen3.8-27b-q3", 81920, day.AddDate(0, 0, -1), "redone")
+	f.add("-", "(unknown)", 0, day, "refused:too_long")
+	f.add("n-\x1b[2J", "m\n", 0, day, "cancelled")
+	if err := f.save(); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(f.path); string(got) != string(want) {
+		t.Fatalf("saved\n%s\nwant\n%s", got, want)
+	}
+
+	g := newFailureCounts()
+	g.path = golden
+	g.load(slog.New(slog.NewTextHandler(io.Discard, nil)), day)
+	g.path = filepath.Join(dir, "b.json")
+	g.dirty = true
+	if err := g.save(); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(g.path); string(got) != string(want) {
+		t.Fatalf("saved after a load\n%s\nwant\n%s", got, want)
+	}
+}
+
 // A 16 GB node's attempts end in each way the counts tell apart; a request too long for any node is
 // refused before one. The counts reach the state dir, name no prompt, error text or user, and the CLI
 // reads them (cmd/aisathome-gateway).
