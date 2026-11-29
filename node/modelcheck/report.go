@@ -11,7 +11,9 @@ import (
 
 // Pick chooses the built-in reference for the model a server serves: the same model file (by
 // name, else by llama.cpp's file type), recorded on the same llama.cpp build if there is one,
-// else on the newest build (Differences then says so).
+// else on the nearest build (the newer one on a tie), else, when the server's build is unknown,
+// on the newest (Differences then says so). A new release's reference so becomes the default
+// for its engine and newer ones, while an older engine keeps the reference nearest its build.
 func Pick(refs []*Reference, p Props) (*Reference, error) {
 	var cands []*Reference
 	for _, r := range refs {
@@ -41,7 +43,22 @@ func Pick(refs []*Reference, p Props) (*Reference, error) {
 			return r, nil
 		}
 	}
-	return cands[0], nil
+	best := cands[0]
+	if n := buildNum(tag); n > 0 {
+		for _, r := range cands[1:] {
+			if absDiff(buildNum(r.Engine.Build), n) < absDiff(buildNum(best.Engine.Build), n) {
+				best = r
+			}
+		}
+	}
+	return best, nil
+}
+
+func absDiff(a, b int) int {
+	if a > b {
+		return a - b
+	}
+	return b - a
 }
 
 func buildNum(tag string) int {

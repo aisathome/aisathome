@@ -178,13 +178,18 @@ Shipped in `node/modelcheck/references/` and listed in `modelcheck.Builtins` wit
 the program checks the pin when it loads one. `TestBuiltins` fails when a file has no entry, a
 pin is wrong, or a reference's model file, SHA-256 or KV type is not a tier's (`node/setup`).
 Without `-ref`, the check picks the built-in for the model file the engine serves, on the same
-llama.cpp build if there is one, else the newest; the report says when the build differs.
+llama.cpp build if there is one, else on the nearest build (the newer on a tie; the newest when
+the engine's build is unknown); the report says when the build differs. So a release's
+reference is the default for its build and newer ones, and an older engine without a reference
+of its own keeps the one nearest its build.
 
 | Reference | Recorded on | Status |
 |---|---|---|
-| `qwen3.8-27b-iq4xs-b12342-rtx4090` | big tier file, llama.cpp b12342 (`0fb8f15`, the node v0.6 engine, the node's own build), RTX 4090, 1 x 196608, q4_0 KV, speculation off, 2026-11-15 | the default for b12342 (and newer) engines. On the recording machine a second plain run matched it exactly and a run with MTP passed it (largest group 0.0009, no confident flip) |
+| `qwen3.8-27b-iq4xs-b12774-rtx4090` | big tier file, llama.cpp b12774 (`1715275`, upstream's v1.1.0; the release dry run's bundle, its own llama-server), RTX 4090 (rented, 300 W limit), 1 x 196608, q4_0 KV, speculation off, 2026-11-29 | the default for b12774 and newer engines. On the recording machine a second plain run matched it exactly (largest group 0.0000), a run with MTP passed it (largest group 0.0009, no confident flip), and the same b12774 engine passed the b12342 reference (largest group 0.0017, 1 confident flip; the limits are 0.0085 and 2) |
+| `qwen3.8-27b-iq4xs-b12342-rtx4090` | big tier file, llama.cpp b12342 (`0fb8f15`, the node v0.6 engine, the node's own build), RTX 4090, 1 x 196608, q4_0 KV, speculation off, 2026-11-15 | the default for b12342 engines, kept while nodes run that build. On the recording machine a second plain run matched it exactly and a run with MTP passed it (largest group 0.0009, no confident flip) |
 | `qwen3.8-27b-iq4xs-b11146-rtx4090` | big tier file, llama.cpp b11146 (`7fe450e`, the node v0.4 engine), RTX 4090, 1 x 196608, q4_0 KV, 2026-10-23 | the reference the limits were set against; kept for older engines. b12342 passes it, plain and with MTP (largest group 0.0032, no confident flip) |
-| `qwen3.8-27b-q3kxl-b12323-rtx4060ti` | standard tier file, llama.cpp b12323 (`93cf736`, the node v0.5.0 bundle's own llama-server), RTX 4060 Ti 16 GB (rented), 1 x 81920, q4_0 KV, speculation off, 2026-11-22 | the default for standard-tier engines from b12323 on; staging's public stand-in for the standard tier's secret and admission sets |
+| `qwen3.8-27b-q3kxl-b12774-rtx4090` | standard tier file, llama.cpp b12774 (`1715275`; the release dry run's bundle, its own llama-server), RTX 4090 (rented, 300 W limit), 1 x 81920, q4_0 KV, speculation off, 2026-11-29 | the default for standard-tier engines from b12774 on. Recorded on a 4090, not on a 16 GB card (the tier's class), because a built-in needs the release's bundle: an RTX 5070 Ti's b12774 run passes it (largest group 0.0023, no confident flip), but that run used the bench's local build of the same tag, not the release bundle. A 16 GB card's recording with a release bundle can replace it at a later release. On the recording machine a second plain run matched it exactly (0.0000), and the same engine passed the b12323 reference (largest group 0.0065, 1 confident flip) |
+| `qwen3.8-27b-q3kxl-b12323-rtx4060ti` | standard tier file, llama.cpp b12323 (`93cf736`, the node v0.5.0 bundle's own llama-server), RTX 4060 Ti 16 GB (rented), 1 x 81920, q4_0 KV, speculation off, 2026-11-22 | the default for standard-tier engines on b12323 and b12342; staging's public stand-in for the standard tier's secret and admission sets |
 | `qwen3.8-27b-q3kxl-b11146-rtx4090` | standard tier file, llama.cpp b11146, RTX 4090, 1 x 131072, q4_0 KV, 2026-10-11 | provisional: no honest standard-tier node on another card compared yet |
 
 A new llama.cpp build moves the logprobs about as much as another GPU type does, and the two

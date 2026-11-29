@@ -140,12 +140,20 @@ func TestPick(t *testing.T) {
 		r.Model, r.Engine.Build, r.Name = Model{File: file, Ftype: ftype}, build, file+build
 		return r
 	}
-	refs := []*Reference{mk("big.gguf", "IQ4_XS", "b11146"), mk("big.gguf", "IQ4_XS", "b12342"), mk("small.gguf", "Q3_K", "b11146")}
+	refs := []*Reference{mk("big.gguf", "IQ4_XS", "b11146"), mk("big.gguf", "IQ4_XS", "b12774"), mk("big.gguf", "IQ4_XS", "b12342"),
+		mk("small.gguf", "Q3_K", "b11146")}
 	for _, c := range []struct {
 		path, ftype, build, want string
 	}{
 		{"/m/big.gguf", "", "b11146-7fe450e", "big.ggufb11146"},
-		{"/m/big.gguf", "", "b12400-abcdef0", "big.ggufb12342"}, // newest when none matches the build
+		{"/m/big.gguf", "", "b12342-0fb8f15", "big.ggufb12342"},
+		{"/m/big.gguf", "", "b12774-1715275", "big.ggufb12774"},
+		{"/m/big.gguf", "", "b12900-abcdef0", "big.ggufb12774"}, // newer than all: the newest
+		{"/m/big.gguf", "", "b12323-93cf736", "big.ggufb12342"}, // none on its build: the nearest
+		{"/m/big.gguf", "", "b12558-abcdef0", "big.ggufb12774"}, // a tie: the newer
+		{"/m/big.gguf", "", "b12557-abcdef0", "big.ggufb12342"},
+		{"/m/big.gguf", "", "b10000-abcdef0", "big.ggufb11146"}, // older than all: the oldest
+		{"/m/big.gguf", "", "unknown", "big.ggufb12774"},        // no build: the newest
 		{`C:\m\SMALL.gguf`, "", "b12342-0fb8f15", "small.ggufb11146"},
 		{"/m/renamed.gguf", "Q3_K", "b1-0fb8f15", "small.ggufb11146"}, // by file type
 	} {
