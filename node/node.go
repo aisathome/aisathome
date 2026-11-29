@@ -203,6 +203,32 @@ func PilotNodeID(cred string) (string, bool) {
 	return "p-" + h, true
 }
 
+// IssuedPilotCredential reports whether cred has exactly the form the gateway issues a pilot
+// (gateway/pilots.go newPilotCredential): "pc-", 12 lowercase hex digits, ".", and 43 base64url
+// characters (32 random bytes, no padding). The BOINC pilot refuses anything else before it dials:
+// its credential is a file the work unit brings, and no other content may reach an Authorization
+// header.
+func IssuedPilotCredential(cred string) bool {
+	if len(cred) != len("pc-")+12+len(".")+IssuedTokenSecretLen {
+		return false
+	}
+	if _, ok := PilotNodeID(cred); !ok {
+		return false
+	}
+	return base64URL(cred[len("pc-")+12+len("."):])
+}
+
+// base64URL reports whether s holds only unpadded base64url characters.
+func base64URL(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !('A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 // IssuedTokenNodeID returns the node id of a token that has exactly the form the gateway issues
 // (gateway/nodes.go newNodeToken): "nt-n-" and 8 lowercase hex digits, ".", and 43 base64url
 // characters (32 random bytes, no padding). Anything else is refused: a token handed over by a
@@ -237,14 +263,8 @@ func issuedToken(token string) (string, bool) {
 		return "", false
 	}
 	secret := token[len("nt-")+len(id)+len("."):]
-	if len(secret) != IssuedTokenSecretLen {
+	if len(secret) != IssuedTokenSecretLen || !base64URL(secret) {
 		return "", false
-	}
-	for i := 0; i < len(secret); i++ {
-		c := secret[i]
-		if !('A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_') {
-			return "", false
-		}
 	}
 	return id, true
 }

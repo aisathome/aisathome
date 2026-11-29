@@ -16,6 +16,7 @@ section: Security
 - **A work unit can no longer point the pilot at another engine or model.** The wrapper appends
   the work unit's arguments, which come from the project's server, to the signed `job.xml`'s
   command line, and the pilot took the last value of any option. `job.xml` now ends with
-  `--work-unit`, and after it the pilot accepts only `--gateway`, `--tier` and `--cache-ram`; any
-  other option, such as `--llama-server`, `--engine-archive`, `--model` or `--engine-log`, makes it
-  exit 2 before it starts anything. Needs a new app version (`job.xml` changed). (node, boinc)
+  `--work-unit`, and after it the pilot accepts only `--tier` and `--cache-ram`; any other option,
+  such as `--gateway` (the gateway is now `job.xml`'s too, below), `--llama-server`,
+  `--engine-archive`, `--model` or `--engine-log`, makes it exit 2 before it starts anything. Needs
+  a new app version (`job.xml` changed). (node, boinc)

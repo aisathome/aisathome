@@ -435,7 +435,7 @@ type rig struct {
 
 func testConfig(t *testing.T, gw string) Config {
 	dir := t.TempDir()
-	c := Config{Gateway: gw, Connector: "boinc", KeyFile: "/dev/null", PilotGateway: "wss://gw.example/v1/node/connect",
+	c := Config{Gateway: gw, Connector: "boinc", KeyFile: "/dev/null",
 		ProjectDir: dir, Batch: 1, Model: RemoteFile{URL: "https://example.org/model.gguf", NBytes: 1000, MD5: strings.Repeat("a", 32)},
 		WebURL: "http://apache/project/"}
 	if err := c.check(); err != nil {

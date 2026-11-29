@@ -29,6 +29,24 @@ func TestPilotNodeID(t *testing.T) {
 	}
 }
 
+// IssuedPilotCredential takes exactly the form the gateway issues a pilot: pc-<12 hex>.<43 base64url>.
+func TestIssuedPilotCredential(t *testing.T) {
+	secret := "AZaz09-_" + strings.Repeat("x", 35)
+	if !IssuedPilotCredential("pc-0123456789ab." + secret) {
+		t.Fatal("an issued pilot credential is refused")
+	}
+	for _, bad := range []string{
+		"", "pc-", "pc-0123456789ab", "pc-0123456789ab.", "pc-0123456789AB." + secret, "pc-0123456789a." + secret,
+		"pc-0123456789abc." + secret[1:], "pc-0123456789ab." + secret[:42], "pc-0123456789ab." + secret + "A",
+		"pc-0123456789ab." + secret[:42] + "=", "pc-0123456789ab." + secret[:42] + "/", "pc-0123456789ab." + secret[:42] + "\n",
+		"nt-n-0123abcd." + secret, "Bearer pc-0123456789ab." + secret, "-----BEGIN OPENSSH PRIVATE KEY-----",
+	} {
+		if IssuedPilotCredential(bad) {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
 // IssuedTokenNodeID takes exactly the form the gateway issues: nt-n-<8 hex>.<43 base64url>.
 func TestIssuedTokenNodeID(t *testing.T) {
 	secret := "AZaz09-_" + strings.Repeat("x", 35)

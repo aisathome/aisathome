@@ -66,10 +66,14 @@ const (
 // Options is one pilot's command line.
 type Options struct {
 	Gateway string // ws(s)://host/v1/node/connect
-	// CredentialFile holds the node credential (never the command line: see boinc/README.md). It
-	// may be BOINC's soft-link file for the credential; the pilot follows the link itself.
+	// CredentialFile holds the pilot credential (never the command line: see boinc/README.md). It
+	// may be BOINC's soft-link file for the credential, or a symlink; the pilot follows the link
+	// itself, and only into ProjectDir.
 	CredentialFile string
-	Model          string // the GGUF file (the wrapper resolves BOINC's soft link: boinc_resolve(model.gguf))
+	// ProjectDir is the BOINC project folder ($PROJECT_DIR in job.xml), the only place a link to the
+	// credential may lead; "" = links are refused.
+	ProjectDir string
+	Model      string // the GGUF file (the wrapper resolves BOINC's soft link: boinc_resolve(model.gguf))
 	// Tier is the engine settings' tier (node/setup Tiers), or TierAuto (the default): the tier of
 	// the model file, else of the card.
 	Tier string
@@ -281,7 +285,7 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	if !strings.HasPrefix(o.Gateway, "wss://") && !strings.HasPrefix(o.Gateway, "ws://") {
 		return fail(fmt.Errorf("--gateway must be a ws:// or wss:// URL"))
 	}
-	cred, err := readCredential(o.CredentialFile)
+	cred, err := readCredential(o.CredentialFile, o.ProjectDir)
 	if err != nil {
 		return fail(err)
 	}
@@ -768,32 +772,126 @@ func waitIdle(ctx context.Context, a *node.Agent, d, poll time.Duration) bool {
 	return true
 }
 
-// readCredential reads the node credential from its file: one line, no spaces. The file may be
-// BOINC's soft-link file in the slot folder (`<soft_link>../../projects/…/name</soft_link>`, or
-// a symlink): the pilot follows it itself rather than through the wrapper's boinc_resolve(),
-// which would print the credential's physical name (also its download URL) into the stderr that
-// BOINC shows on the public result page. For the same reason no error names a file.
-func readCredential(path string) (string, error) {
+// maxCredentialFile bounds what the pilot reads of the credential file, or of BOINC's soft-link
+// file in its place: a pilot credential is 59 bytes, a soft-link file a path.
+const maxCredentialFile = 4096
+
+// readCredential reads the pilot credential from its file: exactly the form the gateway issues
+// (node.IssuedPilotCredential), on one line. The file may be BOINC's soft-link file in the slot
+// folder (`<soft_link>../../projects/…/name</soft_link>`, or a symlink): the pilot follows it itself
+// rather than through the wrapper's boinc_resolve(), which would print the credential's physical
+// name (also its download URL) into the stderr that BOINC shows on the public result page. For the
+// same reason no error names a file. A link is followed only to a file inside projectDir (the BOINC
+// project folder, from job.xml), after resolving every symlink on the way: the work unit, which the
+// project's server makes and nobody signs, could otherwise bring a soft-link file of its own that
+// points at any file the volunteer's account can read, and the pilot would send its content to the
+// gateway. Without projectDir a link is refused.
+func readCredential(path, projectDir string) (string, error) {
 	if path == "" {
 		return "", errors.New("--credential-file is required")
 	}
-	b, err := readFile(path)
+	b, err := readCredentialFile(path, projectDir)
 	if err != nil {
 		return "", fmt.Errorf("credential file: %w", err)
+	}
+	if c := strings.TrimSpace(string(b)); node.IssuedPilotCredential(c) {
+		return c, nil
+	}
+	return "", errors.New("credential file: must hold one pilot credential (pc-<12 hex digits>.<43 characters>) on one line")
+}
+
+// readCredentialFile reads the credential file at path, following a BOINC link (a symlink, or a
+// soft-link file) only into projectDir.
+func readCredentialFile(path, projectDir string) ([]byte, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return nil, pathless(err)
+	}
+	if fi.Mode()&fs.ModeSymlink != 0 {
+		return readInProject(path, projectDir)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	b, err := readSmall(func() (*os.File, error) { return os.Open(path) })
+	if err != nil {
+		return nil, err
 	}
 	if link, ok := softLink(b); ok {
 		if !filepath.IsAbs(link) {
 			link = filepath.Join(filepath.Dir(path), link)
 		}
-		if b, err = readFile(link); err != nil {
-			return "", fmt.Errorf("credential file (soft link): %w", err)
+		b, err = readInProject(link, projectDir)
+		if err != nil {
+			return nil, fmt.Errorf("(soft link) %w", err)
 		}
 	}
-	c := strings.TrimSpace(string(b))
-	if c == "" || strings.ContainsAny(c, " \t\r\n<>") || len(c) > 512 {
-		return "", errors.New("credential file: must hold one credential on one line")
+	return b, nil
+}
+
+// errOutsideProject: a link to the credential leads out of the project folder.
+var errOutsideProject = errors.New("it links to a file outside the BOINC project folder")
+
+// readInProject reads the file that target (a path, or a symlink) resolves to, if that file is in
+// projectDir once every symlink in both is resolved. The read goes through an os.Root at the
+// resolved project folder, so a symlink swapped in after the check cannot lead out of it either.
+func readInProject(target, projectDir string) ([]byte, error) {
+	if projectDir == "" {
+		return nil, errors.New("it is a link, and no --project-dir says where it may lead")
 	}
-	return c, nil
+	root, err := resolvedAbs(projectDir)
+	if err != nil {
+		return nil, fmt.Errorf("project folder: %w", err)
+	}
+	real, err := resolvedAbs(target)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(root, real)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil, errOutsideProject
+	}
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, fmt.Errorf("project folder: %w", pathless(err))
+	}
+	defer r.Close()
+	if fi, err := r.Lstat(rel); err != nil {
+		return nil, pathless(err)
+	} else if !fi.Mode().IsRegular() {
+		return nil, errors.New("it links to something that is not a regular file")
+	}
+	return readSmall(func() (*os.File, error) { return r.Open(rel) })
+}
+
+// resolvedAbs is p made absolute with every symlink in it resolved and cleaned.
+func resolvedAbs(p string) (string, error) {
+	p, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	if p, err = filepath.EvalSymlinks(p); err != nil {
+		return "", pathless(err)
+	}
+	return filepath.Clean(p), nil
+}
+
+// readSmall reads at most maxCredentialFile bytes of the file open returns; a longer file is an
+// error. No error names the file.
+func readSmall(open func() (*os.File, error)) ([]byte, error) {
+	f, err := open()
+	if err != nil {
+		return nil, pathless(err)
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxCredentialFile+1))
+	if err != nil {
+		return nil, pathless(err)
+	}
+	if len(b) > maxCredentialFile {
+		return nil, fmt.Errorf("larger than %d bytes", maxCredentialFile)
+	}
+	return b, nil
 }
 
 // softLink returns the target of a BOINC soft-link file: its first line is
@@ -806,15 +904,6 @@ func softLink(b []byte) (string, bool) {
 	}
 	p, ok := strings.CutSuffix(rest, "</soft_link>")
 	return p, ok && p != ""
-}
-
-// readFile is os.ReadFile with an error that does not name the file.
-func readFile(path string) ([]byte, error) {
-	b, err := os.ReadFile(path)
-	if pe := (*fs.PathError)(nil); errors.As(err, &pe) {
-		err = fmt.Errorf("%s: %w", pe.Op, pe.Err)
-	}
-	return b, err
 }
 
 // Unpack unpacks the node's Linux bundle (a .tar.xz holding <dir>/bin/llama-server and

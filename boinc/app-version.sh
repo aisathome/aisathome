@@ -3,7 +3,7 @@
 #
 #   boinc/app-version.sh --version 1 --wrapper <BOINC wrapper, x86_64 Linux> \
 #     --node <aisathome-node, linux/amd64> --bundle <aisathome-node-bundle-linux-amd64.tar.xz> \
-#     --out <dir> [--app pilot] [--plan-class cuda_big] [--beta]
+#     --out <dir> [--app pilot] [--plan-class cuda_big] [--beta] [--staging]
 #
 # It writes <out>/<app>/<version>/x86_64-pc-linux-gnu__<plan class>/ with the four files and
 # version.xml, and lists the files to sign. Signing is offline, with the project's code-signing
@@ -12,12 +12,15 @@
 # SHA-256, because BOINC never lets a physical name change content, and the pilot unpacks the
 # bundle into a folder named after it. The apps pilot (24 GB cards) and pilot_std (16 GB cards)
 # take the same four files: the pilot picks its tier from the model file its task brings.
+# The gateway the pilots serve is in the job file, which is signed with the rest: job.xml names the
+# production gateway; --staging takes job-staging.xml instead (the staging gateway), for the
+# staging apps, which must never be the production ones (a work unit cannot choose its app version).
 # The wrapper is the one boinc/wrapper/build.sh builds; the script says on stderr whether the
 # given file matches that build's pinned SHA-256 (boinc/wrapper/expected.sha256).
 set -euo pipefail
 
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
-version="" wrapper="" node="" bundle="" out="" app=pilot plan=cuda_big beta=0
+usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+version="" wrapper="" node="" bundle="" out="" app=pilot plan=cuda_big beta=0 job=job.xml
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version) version="${2:-}"; shift 2 ;;
@@ -28,6 +31,7 @@ while [[ $# -gt 0 ]]; do
     --app) app="${2:-}"; shift 2 ;;
     --plan-class) plan="${2:-}"; shift 2 ;;
     --beta) beta=1; shift ;;
+    --staging) job=job-staging.xml; shift ;;
     *) usage ;;
   esac
 done
@@ -52,11 +56,11 @@ h() { sha256sum "$1" | cut -c1-12; }
 name() { echo "$2_$(h "$1")$3"; }
 w="$(name "$wrapper" wrapper "")"
 n="$(name "$node" aisathome-node "")"
-j="$(name "$here/job.xml" job .xml)"
+j="$(name "$here/$job" job .xml)"
 b="$(name "$bundle" aisathome-node-bundle-linux-amd64 .tar.xz)"
 install -m 0755 "$wrapper" "$dir/$w"
 install -m 0755 "$node" "$dir/$n"
-install -m 0644 "$here/job.xml" "$dir/$j"
+install -m 0644 "$here/$job" "$dir/$j"
 install -m 0644 "$bundle" "$dir/$b"
 
 {
@@ -79,5 +83,6 @@ install -m 0644 "$bundle" "$dir/$b"
 } > "$dir/version.xml"
 
 echo "$dir"
+echo "gateway: $(grep -o -- '--gateway [^ ]*' "$here/$job" | cut -d' ' -f2) ($job)"
 echo "sign these offline (a .sig beside each):"
 printf '  %s\n' "$w" "$n" "$j" "$b"

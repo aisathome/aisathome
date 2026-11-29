@@ -17,7 +17,7 @@ func TestLoadConfig(t *testing.T) {
 		return p
 	}
 	good := `{"gateway": "https://api.example.org/", "connector": "boinc", "key_file": "/run/bridge/key",
-		"pilot_gateway": "wss://api.example.org/v1/node/connect", "project_dir": "/home/boincadm/project", "batch": 1,
+		"project_dir": "/home/boincadm/project", "batch": 1,
 		"model": {"url": "https://example.org/m.gguf", "nbytes": 14252845984, "md5": "` + strings.Repeat("0", 32) + `"},
 		"web_url": "http://apache/project"}`
 	c, err := LoadConfig(write(good))
@@ -29,10 +29,17 @@ func TestLoadConfig(t *testing.T) {
 		c.MinRunwayHours != 54 || c.PollSeconds != 10 || c.DemandSeconds != 60 || c.UnconnectedMinutes != 120 {
 		t.Errorf("defaults: %+v", c)
 	}
+	// The legacy pilot_gateway (app versions before 1.04) still loads, and is still checked.
+	legacy := strings.Replace(good, `"batch": 1`, `"batch": 1, "pilot_gateway": "wss://api.example.org/v1/node/connect"`, 1)
+	if c, err := LoadConfig(write(legacy)); err != nil || c.PilotGateway != "wss://api.example.org/v1/node/connect" {
+		t.Errorf("legacy pilot_gateway: %+v %v", c, err)
+	}
+	if _, err := LoadConfig(write(strings.Replace(legacy, "/v1/node/connect", "/other", 1))); err == nil {
+		t.Error("accepted a pilot_gateway that is not a node WebSocket")
+	}
 	for _, bad := range []struct{ from, to string }{
 		{`"batch": 1`, `"batch": 0`},
 		{`"connector": "boinc"`, `"connector": "BOINC!"`},
-		{`wss://api.example.org/v1/node/connect`, `wss://api.example.org/other`},
 		{`"project_dir": "/home/boincadm/project"`, `"project_dir": "project"`},
 		{`"md5": "`, `"md5": "x`},
 		{`https://example.org/m.gguf`, `http://example.org/m.gguf`},
@@ -90,7 +97,7 @@ func TestLoadConfigTiers(t *testing.T) {
 		return `{"url": "https://example.org/` + u + `", "nbytes": 13146393504, "md5": "` + strings.Repeat("0", 32) + `"}`
 	}
 	good := `{"gateway": "https://api.example.org/", "connector": "boinc", "key_file": "/run/bridge/key",
-		"pilot_gateway": "wss://api.example.org/v1/node/connect", "project_dir": "/home/boincadm/project", "batch": 1,
+		"project_dir": "/home/boincadm/project", "batch": 1,
 		"tiers": [{"name": "big", "app": "pilot", "model": ` + m("iq4.gguf") + `},
 			{"name": "standard", "app": "pilot_std", "model": ` + m("q3.gguf") + `}],
 		"web_url": "http://apache/project"}`

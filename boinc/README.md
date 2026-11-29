@@ -55,7 +55,8 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
   about 4.8 GiB of cache on a 32 GB machine with the defaults, none when less than 512 MiB would be
   left. `--cache-ram` sets it in MiB instead (0: none), for example from the volunteer's
   `app_config.xml` (`job.xml` appends its command line);
-- connects to the gateway over the node WebSocket with the credential the work unit carries;
+- connects to the gateway that its app version's `job.xml` names (never one from the work unit)
+  over the node WebSocket, with the credential the work unit carries;
 - ends after 4 hours (it pauses, lets requests in flight finish, then exits 0), after 30 minutes
   with no request routed to it (exit 0; the gateway's model check sends no probe to a pilot that
   has had no other request for 10 minutes, `model_check.pilot_idle_seconds`, so probes do not keep
@@ -93,13 +94,24 @@ neither that key nor the credential. A test runs the pilot in a task folder with
 
 **The credential is a file, and its name stays private.** The wrapper prints the task's command
 line to stderr, and BOINC shows each result's stderr on the project's public result page. The
-work unit's command line carries only the gateway URL; the credential comes as a per-work-unit
+work unit's command line carries only the tier; the credential comes as a per-work-unit
 input file with an unguessable name. Input files are plain HTTP downloads at a URL derived from
 that name, so the name must not appear either: `job.xml` passes the logical name (`credential`)
 rather than `boinc_resolve(credential)`, which the wrapper would print resolved, and the pilot
 follows BOINC's soft-link file itself and names no file in its errors. The pilot's own log
 (stderr) holds no secrets for the same reason; llama-server's output goes to `engine.log` in the
 task folder, which is not uploaded.
+
+**What a work unit can make the pilot read and send.** A work unit is not signed, and its input
+files can be anything its maker chose. So the pilot follows a link to the credential (BOINC's
+soft-link file, or a symlink) only to a file inside the project folder (`--project-dir
+$PROJECT_DIR` in `job.xml`), after resolving every symlink on the way, and reads it through a
+handle rooted there; a link elsewhere ends the task with `engine`, exit 1. It then takes the
+file's content only if it is exactly a pilot credential as the gateway issues it
+(`pc-<12 hex digits>.<43 base64url characters>`, at most 4 KB read): anything else is refused
+before it dials, so no other file's content can reach an `Authorization` header, and the error
+quotes nothing of it. A test work unit made by hand needs a pilot credential too (the connector
+API makes one), not an account's node token.
 
 **The task's environment is only `job.xml`'s `<setenv>` entries.** On Linux the wrapper starts
 the task with those variables instead of its own environment, so `job.xml` sets `PATH` next to
@@ -109,7 +121,8 @@ the task with those variables instead of its own environment, so `job.xml` sets 
 
 | File | What |
 |---|---|
-| `job.xml` | the wrapper's job file (part of the app version; the same for both apps) |
+| `job.xml` | the wrapper's job file (part of the app version; the same for both production apps): the production gateway |
+| `job-staging.xml` | the same job file with the staging gateway, for the staging apps' app versions (`app-version.sh --staging`) |
 | `templates/pilot_in.xml` | input template: file 0 the model, a remote sticky file from its pinned Hugging Face URL (`create_work --remote_file URL NBYTES MD5`, open name `model.gguf`); file 1 the credential (open name `credential`); one result, no quorum, 2-day deadline |
 | `templates/pilot_out.xml` | output template: the summary (`summary.json`, at most 64 KB) |
 | `app-version.sh` | lays out one app version for a project's `apps/` folder, unsigned |
@@ -117,19 +130,37 @@ the task with those variables instead of its own environment, so `job.xml` sets 
 | `bridge/` | the bridge between the project and a gateway (below) |
 | `validator/` | the pilot app's validator, which grants the bridge's credit (below) |
 
-A work unit's command line is `--passthrough_child --gateway wss://<gateway>/v1/node/connect`.
+A work unit's command line is `--passthrough_child`, and from a bridge with tiers `--passthrough_child --tier <tier>`.
 The command line goes to the wrapper, which refuses options it does not know; it hands what
-follows `--passthrough_child` to the task (`<append_cmdline_args/>` in `job.xml`).
+follows `--passthrough_child` to the task (`<append_cmdline_args/>` in `job.xml`), followed by the
+volunteer's `app_config.xml` `<cmdline>` (which is how a volunteer sets `--cache-ram`; that is why
+`<append_cmdline_args/>` stays, and why every work unit carries `--passthrough_child`).
 
-**A work unit may set only `--gateway`, `--tier` and `--cache-ram`.** `job.xml`'s command line
+**The gateway is the app version's.** `job.xml` names the production gateway
+(`wss://api.aisathome.org/v1/node/connect`), and `job-staging.xml` the staging one; each is part of
+a signed app version, so whoever controls the project's server, its database or the bridge's host
+cannot point pilots at a gateway of their own (which would receive the credential, the people's
+requests and the pilot's answers). Staging therefore has its own apps (for example `pilot_staging`
+and `pilot_std_staging`, with the same plan classes) whose app versions take `job-staging.xml`, and
+the staging bridge's `tiers` name those apps: a work unit picks its app, never its app version, so
+staging and production must never share an app.
+
+**A work unit may set only `--tier` and `--cache-ram`.** `job.xml`'s command line
 ends with `--work-unit`, and the wrapper appends the work unit's arguments (and the volunteer's
 `app_config.xml` `<cmdline>`) after it. `job.xml` is part of the signed app version; the work unit
 comes from the project's server, which signs nothing. So the pilot takes after `--work-unit` only
-the gateway, the tier (one of the signed tier table's, whose pinned SHA-256 the model file must
-then have) and the prompt cache's size. Any other argument there, such as `--llama-server`,
-`--engine-archive`, `--engine-dir`, `--model`, `--engine-log` or `--boinc-dir`, makes the pilot
-exit 2 before it starts anything: the engine, the model and the bundle are always the app
-version's own files and the task's pinned model.
+the tier (one of the signed tier table's, whose pinned SHA-256 the model file must then have) and
+the prompt cache's size (capped, below). Any other argument there, such as `--gateway` with another
+URL, `--llama-server`, `--engine-archive`, `--engine-dir`, `--model`, `--project-dir`,
+`--engine-log` or `--boinc-dir`, makes the pilot exit 2 before it starts anything: the gateway, the
+engine, the model and the bundle are always the app version's own and the task's pinned model. A
+`--gateway` that repeats the job file's own URL exactly is let through, because work units made
+before the bridge stopped sending it carry it; it changes nothing.
+
+**Changing over.** App versions before 1.04 have no gateway in `job.xml` and need it from the
+work unit. The bridge's `pilot_gateway` (legacy) keeps putting it there: set it while such app
+versions can still be sent, and remove it once they are deprecated. A 1.04 pilot accepts it,
+because it is the same URL.
 
 ## Two apps, one set of files
 
@@ -152,6 +183,9 @@ boinc/app-version.sh --version 1 --app pilot --plan-class cuda_big --beta \
   --bundle aisathome-node-bundle-linux-amd64.tar.xz \
   --out <dir>
 ```
+
+For a staging app add `--staging` (and `--app pilot_staging`, say): the version then takes
+`job-staging.xml`, whose physical name differs, and the script prints the gateway it names.
 
 The wrapper is the one `boinc/wrapper/build.sh` builds (below); the script says on stderr whether
 the file given matches that build's pinned SHA-256, and lays out the version either way.
@@ -252,7 +286,6 @@ project's own web server, which should keep those pages out of its access log.
   "gateway": "https://api.example.org",
   "connector": "boinc",
   "key_file": "/run/bridge/connector.key",
-  "pilot_gateway": "wss://api.example.org/v1/node/connect",
   "project_dir": "/home/boincadm/project",
   "batch": 1,
   "model": {"url": "https://huggingface.co/<repo>/resolve/<revision>/<file>.gguf", "nbytes": 14252845984, "md5": "<32 hex>"},
@@ -281,7 +314,7 @@ bridge's tier, `name` and `ctx` for the connector's `pilot_tiers`. The file's `s
 when a field is renamed or removed; a deployment should refuse a schema it does not know, and a tier the
 file does not define.
 
-Each work unit's command line also names the node's tier (`--tier standard` or `--tier big`; a tier's
+Each work unit's command line from a bridge with tiers names the node's tier (`--tier standard` or `--tier big`; a tier's
 `node_tier`, default its name), so the pilot runs the model with that tier's context and model name
 whatever the app version's `job.xml` says.
 
@@ -293,7 +326,9 @@ tier, a work unit's tier read from its app; the validator runs with each work un
 tiers and the bridge's must be the same (`-check` compares them); with tiers in the bridge and none at the
 gateway, the bridge creates nothing.
 
-Optional: `app` (`pilot`), `wu_template` and `result_template` (`templates/pilot_in`,
+Optional: `pilot_gateway` (legacy, `wss://host/v1/node/connect`: repeated on each work unit's
+command line for app versions before 1.04, whose `job.xml` names no gateway; remove it once those
+are deprecated), `app` (`pilot`), `wu_template` and `result_template` (`templates/pilot_in`,
 `templates/pilot_out`), `target_host`, `deadline_hours` (60: the pilot's deadline at the gateway, after which its credential is refused),
 `min_runway_hours` (54: the work unit's 48 h delay bound, a 4 h pilot and 2 h), `unconnected_minutes` (120, at least
 10: how long after BOINC sent a pilot it may take to connect before the bridge cancels it; a first download of the
@@ -384,6 +419,6 @@ file is left exactly as it was, and that a result an interrupted run claimed is 
 - The gateway mints per-pilot credentials (`pc-<hex>.<secret>`, "Connectors and pilots" in
   `docs/gateway.md`): one pilot, one connection at a time, until the pilot ends or its deadline
   passes; the node agent takes its node id from it. The bridge (below) requests them; a test work
-  unit made by hand can still carry an ordinary node token. The project keeps the credential file in
+  unit made by hand needs one too (the pilot refuses any other form). The project keeps the credential file in
   its download folder until the work unit is done and the file deleter removes it; the credential
   dies with the pilot, which makes that copy worthless.

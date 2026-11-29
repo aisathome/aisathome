@@ -325,7 +325,7 @@ func newRig(t *testing.T) *rig {
 	}
 	r.o = Options{
 		Gateway:        r.gw.url(),
-		CredentialFile: write("credential", "nt-n-0000beef.s3cretcredential\n"),
+		CredentialFile: write("credential", testCred+"\n"),
 		Model:          write("model.gguf", "GGUF"),
 		LlamaServer:    write("llama-server", "#!/bin/sh\n"),
 		IdleExit:       time.Minute, MaxServe: time.Hour,
@@ -775,26 +775,42 @@ func TestAccountKeyNeverLeaves(t *testing.T) {
 			t.Errorf("the credential appears in the %s", what)
 		}
 	}
-	if !strings.Contains(r.gw.wire(), "Authorization: Bearer nt-n-0000beef.s3cretcredential") {
+	if !strings.Contains(r.gw.wire(), "Authorization: Bearer "+testCred) {
 		t.Error("the pilot did not authenticate with its credential")
 	}
 }
 
+// testCred is a pilot credential in the form the gateway issues; pilotCred makes one around secret.
+var testCred = pilotCred("s3cretcredential")
+
+func pilotCred(secret string) string {
+	return "pc-00000000beef." + secret + strings.Repeat("x", node.IssuedTokenSecretLen-len(secret))
+}
+
 func TestCredentialFile(t *testing.T) {
 	dir := t.TempDir()
-	for name, content := range map[string]string{"empty": "", "two words": "a b", "two lines": "a\nb\n"} {
+	for name, content := range map[string]string{"empty": "", "two words": "a b", "two lines": testCred + "\n" + testCred + "\n",
+		"node token": "nt-n-0000beef." + strings.Repeat("x", 43), "short secret": testCred[:len(testCred)-1],
+		"long secret": testCred + "x", "upper-case id": strings.Replace(testCred, "beef", "BEEF", 1),
+		"private key": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----\n",
+		"large":       strings.Repeat(" ", maxCredentialFile) + testCred} {
 		p := filepath.Join(dir, name)
 		os.WriteFile(p, []byte(content), 0o600)
-		if _, err := readCredential(p); err == nil {
+		if _, err := readCredential(p, dir); err == nil {
 			t.Errorf("%s: accepted", name)
+		} else if strings.Contains(err.Error(), "OPENSSH") || strings.Contains(err.Error(), dir) {
+			t.Errorf("%s: the error quotes the file or its name: %v", name, err)
 		}
 	}
-	if _, err := readCredential(filepath.Join(dir, "missing")); err == nil {
+	if _, err := readCredential(filepath.Join(dir, "missing"), dir); err == nil {
 		t.Error("missing file accepted")
 	}
+	if _, err := readCredential(dir, dir); err == nil {
+		t.Error("a folder accepted")
+	}
 	p := filepath.Join(dir, "ok")
-	os.WriteFile(p, []byte("nt-n-0000beef.secret\n"), 0o600)
-	if c, err := readCredential(p); err != nil || c != "nt-n-0000beef.secret" {
+	os.WriteFile(p, []byte(testCred+"\n"), 0o600)
+	if c, err := readCredential(p, ""); err != nil || c != testCred {
 		t.Errorf("got %q, %v", c, err)
 	}
 }
@@ -804,6 +820,7 @@ func TestCredentialFile(t *testing.T) {
 // download URL, appears neither in its log nor in its summary, even when the file is missing.
 func TestCredentialSoftLink(t *testing.T) {
 	const phys = "pc-p-test-0123456789abcdef0123456789abcdef"
+	linked := pilotCred("linkedsecret")
 	for _, kind := range []string{"soft link", "symlink"} {
 		t.Run(kind, func(t *testing.T) {
 			if kind == "symlink" {
@@ -812,6 +829,7 @@ func TestCredentialSoftLink(t *testing.T) {
 			r := newRig(t)
 			project := filepath.Join(filepath.Dir(r.slot), "projects", "example.org_x")
 			os.MkdirAll(project, 0o755)
+			r.o.ProjectDir = project
 			rel, _ := filepath.Rel(r.slot, filepath.Join(project, phys))
 			link := filepath.Join(r.slot, "credential")
 			os.Remove(link)
@@ -820,12 +838,12 @@ func TestCredentialSoftLink(t *testing.T) {
 			} else {
 				os.WriteFile(link, []byte("<soft_link>"+rel+"</soft_link>\n"), 0o644)
 			}
-			os.WriteFile(filepath.Join(project, phys), []byte("nt-n-0000beef.linkedsecret\n"), 0o600)
+			os.WriteFile(filepath.Join(project, phys), []byte(linked+"\n"), 0o600)
 			r.o.IdleExit = 500 * time.Millisecond
 			ch := r.run(context.Background())
 			connected(t, r.gw)
 			wait(t, ch, 10*time.Second)
-			if !strings.Contains(r.gw.wire(), "Authorization: Bearer nt-n-0000beef.linkedsecret\n") {
+			if !strings.Contains(r.gw.wire(), "Authorization: Bearer "+linked+"\n") {
 				t.Errorf("the pilot did not authenticate with the linked credential:\n%s", r.gw.wire())
 			}
 			os.Remove(filepath.Join(project, phys)) // deleted, or not downloaded
@@ -839,6 +857,76 @@ func TestCredentialSoftLink(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A link to the credential is followed only to a file inside the project folder, once every symlink
+// is resolved: a work unit that brings its own soft-link file (or a symlink planted in the project
+// folder) cannot make the pilot read another file of the volunteer's and send it to the gateway. The
+// pilot then never dials, and neither the file's content nor its path appears in the log.
+func TestCredentialLinkOutsideProject(t *testing.T) {
+	base := t.TempDir()
+	slot, project, outside := filepath.Join(base, "slots", "0"), filepath.Join(base, "projects", "example.org_x"), filepath.Join(base, "home")
+	for _, d := range []string{slot, filepath.Join(project, "sub"), outside} {
+		os.MkdirAll(d, 0o755)
+	}
+	// Even a well-formed credential outside the project folder is refused: it is not the task's.
+	secret := filepath.Join(outside, "secret")
+	os.WriteFile(secret, []byte(pilotCred("outsidesecret")+"\n"), 0o600)
+	os.WriteFile(filepath.Join(project, "good"), []byte(testCred+"\n"), 0o600)
+	symlinks := runtime.GOOS != "windows"
+	if symlinks {
+		os.Symlink(secret, filepath.Join(project, "planted"))     // inside the folder, leads out
+		os.Symlink(outside, filepath.Join(project, "sub", "out")) // a folder that leads out
+	}
+	softLinkTo := func(name, target string) string {
+		p := filepath.Join(slot, name)
+		os.WriteFile(p, []byte("<soft_link>"+target+"</soft_link>\n"), 0o644)
+		return p
+	}
+	cases := map[string]string{
+		"relative":           softLinkTo("relative", "../../home/secret"),
+		"absolute":           softLinkTo("absolute", secret),
+		"through the folder": softLinkTo("through", "../../projects/example.org_x/../../home/secret"),
+		"the folder itself":  softLinkTo("folder", "../../projects/example.org_x"),
+		"a sibling folder":   softLinkTo("sibling", "../../projects/example.org_x2/good"),
+	}
+	if symlinks {
+		cases["planted symlink"] = softLinkTo("planted", "../../projects/example.org_x/planted")
+		cases["symlinked folder"] = softLinkTo("symfolder", "../../projects/example.org_x/sub/out/secret")
+		direct := filepath.Join(slot, "direct")
+		os.Symlink(secret, direct)
+		cases["symlink"] = direct
+	}
+	for name, p := range cases {
+		c, err := readCredential(p, project)
+		if err == nil {
+			t.Errorf("%s: read %q", name, c)
+			continue
+		}
+		if strings.Contains(err.Error(), base) || strings.Contains(err.Error(), "outsidesecret") {
+			t.Errorf("%s: the error names the file or quotes it: %v", name, err)
+		}
+	}
+	if c, err := readCredential(softLinkTo("good", "../../projects/example.org_x/good"), project); err != nil || c != testCred {
+		t.Errorf("a soft link into the project folder: %q %v", c, err)
+	}
+	if _, err := readCredential(softLinkTo("good", "../../projects/example.org_x/good"), ""); err == nil {
+		t.Error("a soft link followed without a project folder")
+	}
+
+	// Through Run: the pilot never dials.
+	r := newRig(t)
+	r.o.ProjectDir = project
+	r.o.CredentialFile = cases["relative"]
+	if res := wait(t, r.run(context.Background()), 5*time.Second); res.Code != 1 || res.Reason != ReasonEngine {
+		t.Errorf("result %+v, want code 1", res)
+	}
+	if w := r.gw.wire(); w != "" {
+		t.Errorf("the pilot dialled the gateway:\n%s", w)
+	}
+	if l := r.logs(); strings.Contains(l, "outsidesecret") || strings.Contains(l, base) || !strings.Contains(l, "outside the BOINC project folder") {
+		t.Errorf("log:\n%s", l)
 	}
 }
 
