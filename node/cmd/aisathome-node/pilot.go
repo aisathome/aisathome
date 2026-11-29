@@ -39,6 +39,8 @@ func runPilot(args []string, stderr io.Writer) int {
 	fs.StringVar(&o.FractionDone, "fraction-done", "", "job.xml's fraction-done file")
 	fs.StringVar(&o.Summary, "summary", "", "the task's output file (JSON summary)")
 	minTPS := fs.Float64("min-tps", setup.MinDecodeTPS, "speed floor: decode tokens/s after a 32k-token prompt (0: measure, never refuse)")
+	cacheRAM := fs.Int("cache-ram", -1, "the engine's prompt cache in RAM, MiB (0: none; default: within half of what the BOINC client lets its tasks use)")
+	fs.StringVar(&o.BOINCDir, "boinc-dir", "", "the BOINC client's data folder, for its memory limit (default: the one the task's slot folder is in)")
 	engineLog := fs.String("engine-log", "engine.log", "llama-server's output (a capped file; \"\" discards it)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -59,6 +61,15 @@ func runPilot(args []string, stderr io.Writer) int {
 	o.MinTPS = *minTPS
 	if o.MinTPS == 0 {
 		o.MinTPS = -1 // measure, never refuse
+	}
+	switch {
+	case *cacheRAM < -1:
+		fmt.Fprintln(stderr, "pilot: --cache-ram must be 0 or more MiB")
+		return 2
+	case *cacheRAM == 0:
+		o.CacheRAMMiB = -1 // none
+	case *cacheRAM > 0:
+		o.CacheRAMMiB = *cacheRAM
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	var engineOut io.Writer

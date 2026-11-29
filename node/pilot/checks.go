@@ -173,10 +173,15 @@ func waitHealthy(ctx context.Context, base string, d, poll time.Duration) error 
 
 // speedCacheFile, in the engine folder (the BOINC project folder), remembers passed speed tests
 // for speedCacheFor, so that a task the client restarts, and the next pilots on the same card,
-// do not test again. Failures are never remembered.
+// do not test again. A refusal below the floor is remembered too, for slowCacheFor and for that one
+// card (the BOINC device it was given): the next pilots BOINC sends for it refuse at once, before
+// they load the model, instead of spending minutes of the GPU on a test that fails again (at 3
+// tokens/s the 32k-token prompt alone takes over 3 minutes). Short, since a refusal may have a
+// passing cause, another program on the card during the test; after it the card is tested again.
 const (
 	speedCacheFile = "speed-checks.json"
 	speedCacheFor  = 7 * 24 * time.Hour
+	slowCacheFor   = 6 * time.Hour
 	speedCacheMax  = 32
 )
 
@@ -188,6 +193,13 @@ type speedPass struct {
 // speedKey names one card, tier and engine for the cache.
 func speedKey(d Device, tier, engineID string) string {
 	return fmt.Sprintf("%s|%d|%s|%s", d.Desc, d.TotalMiB, tier, engineID)
+}
+
+// slowKey names a refusal of one card, tier and engine for the cache: also by the BOINC device the
+// card is (gpu, the CUDA_VISIBLE_DEVICES the client assigned), so that one slow card of a machine
+// does not stop its other cards of the same model.
+func slowKey(d Device, tier, engineID, gpu string) string {
+	return "slow|" + speedKey(d, tier, engineID) + "|gpu=" + gpu
 }
 
 // engineID names the engine for the cache: the unpacked bundle's folder (named after the archive,
@@ -224,10 +236,29 @@ func cachedPass(dir, key string, now time.Time) (speedPass, bool) {
 	return p, true
 }
 
-// rememberPass records a pass for key, dropping expired entries (and the oldest beyond
-// speedCacheMax). The file is replaced whole: pilots on other GPUs of the same machine may write
-// at the same time, and the last one wins (losing another's entry costs one more test).
-func rememberPass(dir, key string, p speedPass) error {
+// cachedSlow returns the refusal remembered for key (a slowKey), if it is recent.
+func cachedSlow(dir, key string, now time.Time) (speedPass, bool) {
+	p, ok := readSpeedCache(dir)[key]
+	if !ok || now.Sub(p.At) >= slowCacheFor || now.Before(p.At.Add(-time.Hour)) {
+		return speedPass{}, false
+	}
+	return p, true
+}
+
+// rememberPass records a pass for key, and forgets the refusal slow (a slowKey) of the same card.
+func rememberPass(dir, key, slow string, p speedPass) error {
+	return rememberSpeed(dir, key, p, slow)
+}
+
+// rememberSlow records a refusal for key (a slowKey).
+func rememberSlow(dir, key string, p speedPass) error {
+	return rememberSpeed(dir, key, p, "")
+}
+
+// rememberSpeed records p for key and deletes forget, dropping expired entries (and the oldest beyond
+// speedCacheMax). The file is replaced whole: pilots on other GPUs of the same machine may write at
+// the same time, and the last one wins (losing another's entry costs one more test).
+func rememberSpeed(dir, key string, p speedPass, forget string) error {
 	if dir == "" {
 		return nil
 	}
@@ -236,6 +267,9 @@ func rememberPass(dir, key string, p speedPass) error {
 		if p.At.Sub(v.At) >= speedCacheFor {
 			delete(m, k)
 		}
+	}
+	if forget != "" {
+		delete(m, forget)
 	}
 	m[key] = p
 	for len(m) > speedCacheMax {
@@ -273,4 +307,13 @@ func slowError(d Device, s setup.Speed, minTPS float64) error {
 	return fmt.Errorf("the GPU (%s) writes %.1f tokens/s after a %d-token prompt; the network needs at least %g. "+
 		"If other programs used the GPU during the test, or its clocks or power limit are lowered, undo that",
 		d.Desc, s.TPS, s.PromptTokens, minTPS)
+}
+
+// slowAgainError is the refusal of a card that was below the speed floor at its test at p.At: no new
+// test before slowCacheFor has passed.
+func slowAgainError(d Device, p speedPass, minTPS float64) error {
+	return fmt.Errorf("the GPU (%s) wrote %.1f tokens/s at its speed test at %s; the network needs at least %g. "+
+		"It is tested again from %s. If other programs used the GPU during the test, or its clocks or power "+
+		"limit are lowered, undo that", d.Desc, p.TPS, p.At.UTC().Format(time.RFC3339), minTPS,
+		p.At.Add(slowCacheFor).UTC().Format(time.RFC3339))
 }

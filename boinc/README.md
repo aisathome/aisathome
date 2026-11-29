@@ -27,7 +27,22 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
   least 20 tokens/s after a 32,000-token prompt (`--min-tps`; 0 measures and never refuses). Below
   that it ends with the reason `slow` and exits 1 without connecting. A pass is remembered for 7
   days per card, tier and engine bundle in `speed-checks.json` in the engine folder, so a task the
-  client restarts, and the next tasks on the same card, start serving at once;
+  client restarts, and the next tasks on the same card, start serving at once. A refusal is
+  remembered there too, for 6 hours and for that card only (the BOINC device it was given): the
+  next tasks on it end with `slow` at once, before they load the model, rather than spend minutes
+  of the GPU on a test that fails again (at 3 tokens/s the prompt alone takes over 3 minutes).
+  After 6 hours, or once the volunteer deletes the file, the card is tested again;
+- keeps llama-server's prompt cache in RAM (`--cache-ram`) within the BOINC client's memory limit,
+  not the machine's RAM: the client lets all its tasks together use a share of the RAM (by default
+  50 % while the computer is in use, 90 % while it is not; the volunteer's computing preferences),
+  and a pilot with the installer's cache (half the RAM, up to 16 GiB) filled all of it on a 32 GB
+  machine, so the client stopped the volunteer's other projects' tasks. The pilot reads the lower of
+  the two limits from the client's `global_prefs.xml` and `global_prefs_override.xml` (the client's
+  data folder, two levels above the task's slot folder, or `--boinc-dir`; it reads no other file of
+  the client's) and keeps itself, about 3 GiB without the cache, and the cache within half of it:
+  about 4.8 GiB of cache on a 32 GB machine with the defaults, none when less than 512 MiB would be
+  left. `--cache-ram` sets it in MiB instead (0: none), for example from the volunteer's
+  `app_config.xml` (`job.xml` appends its command line);
 - connects to the gateway over the node WebSocket with the credential the work unit carries;
 - ends after 4 hours (it pauses, lets requests in flight finish, then exits 0), after 30 minutes
   with no request routed to it (exit 0; the gateway's model check sends no probe to a pilot that
@@ -181,8 +196,8 @@ key. The gateway is the source of truth; the bridge mirrors it into BOINC:
 | Every | What |
 |---|---|
 | 60 s | **Demand**: as many pilots as the gateway wants. For each, it creates the pilot at the gateway, writes the credential into the download directory as a per-work-unit input file with an unguessable name (`bin/dir_hier_path`, mode 0640) and runs `bin/create_work` with the pilot's id as the work unit's name, the model as a remote sticky file and the credential as file 1. Unsent work units the gateway no longer wants (newest first), and those whose pilot has less than `min_runway_hours` left, are cancelled (`bin/cancel_jobs --name`) and reported `cancelled`. If BOINC sent the work unit while it was being cancelled, the pilot is not ended: it is bound and reported when its result is over. If `create_work` fails, the pilot is ended and its credential removed only when the work unit really is not there (a timed-out `create_work` may have made it) |
-| 10 s | **Binds and ends**: when BOINC sends a work unit, it tells the gateway the BOINC user, host and team (`result.userid`, `hostid`, `teamid`); when the result is over, it reports the outcome (success, error, `expired` for no reply by the deadline, `cancelled`). A pilot with no work unit 5 minutes after its creation is reported `error` (the bridge stopped between the two steps). A pilot that BOINC sent but that never connected to the gateway is cancelled (`bin/cancel_jobs --name`) and reported `cancelled` 2 hours after BOINC sent it (`result.sent_time`; `unconnected_minutes`). Its host vanished, is off, or holds it behind other work. Without this it would hold one of the connector's pilots until BOINC's deadline, two days later. The gateway already stopped counting it as supply 30 minutes after the bind. The credential is refused from the report on. If the host comes back, the client aborts the task at its next scheduler request when the project's `config.xml` has `<send_result_abort/>`. Without it, the task runs, cannot connect, and ends idle |
-| 60 s | **Credit**: for each successful result that waits for validation (every page of them, oldest first, so a backlog still in the gateway's hold never keeps later ones out), it asks the gateway for the pilot's credit and, once final (a day after the pilot's end), writes it to `credit_dir/<pilot id>` (one number; written whole) and runs the validator (below) on that one work unit, which grants it. Whether a run granted is read from the database, not from its exit status; one that did not is logged with the validator's output and tried again on a later pass, at most every 10 minutes. A result the validator claimed but did not finish (a run killed between its writes) is never run again, since it could grant twice: it is logged ("stuck" in the status line) for a person to check the totals, as is a result another validator pass left inconclusive (BOINC never asks again for those; setting the work unit's `need_validate` to 1 by hand lets the bridge finish it). Validator runs in one pass start within 2 minutes; the rest wait for the next pass, so binds, reports and requests are not held up. Withheld credit is written as 0; `zero_credit` writes 0 for every pilot (a bridge for a test gateway) |
+| 10 s | **Binds and ends**: when BOINC sends a work unit, it tells the gateway the BOINC user, host and team (`result.userid`, `hostid`, `teamid`); when the result is over, it reports the outcome (success, error, `expired` for no reply by the deadline, `cancelled`). A pilot with no work unit 5 minutes after its creation is reported `error` (the bridge stopped between the two steps). A pilot that BOINC sent but that never connected to the gateway is cancelled (`bin/cancel_jobs --name`) and reported `cancelled` 2 hours after BOINC sent it (`result.sent_time`; `unconnected_minutes`). Its host vanished, is off, or holds it behind other work. Without this it would hold one of the connector's pilots until BOINC's deadline, two days later. The gateway already stopped counting it as supply 30 minutes after the bind. The credential is refused from the report on. If the host comes back, the client aborts the task at its next scheduler request when the project's `config.xml` has `<send_result_abort>` (`make_project` sets it). Without it, the task runs, cannot connect, and ends idle. A client that holds the task behind other work asks the scheduler only when it needs work or reports, which may be hours later; `<next_rpc_delay>` in `config.xml` makes every client ask at least that often, so the abort reaches it before the task starts and downloads the model |
+| 60 s | **Credit**: for each successful result that waits for validation (every page of them, oldest first, so a backlog still in the gateway's hold never keeps later ones out), it asks the gateway for the pilot's credit and, once final (a day after the pilot's end, or the connector's `credit_hold_minutes`), writes it to `credit_dir/<pilot id>` (one number; written whole) and runs the validator (below) on that one work unit, which grants it. Whether a run granted is read from the database, not from its exit status; one that did not is logged with the validator's output and tried again on a later pass, at most every 10 minutes. A result the validator claimed but did not finish (a run killed between its writes) is never run again, since it could grant twice: it is logged ("stuck" in the status line) for a person to check the totals, as is a result another validator pass left inconclusive (BOINC never asks again for those; setting the work unit's `need_validate` to 1 by hand lets the bridge finish it). Validator runs in one pass start within 2 minutes; the rest wait for the next pass, so binds, reports and requests are not held up. Withheld credit is written as 0; `zero_credit` writes 0 for every pilot (a bridge for a test gateway) |
 | 10 s | **People's requests**: "Run on BOINC" calls `create_account.php` with the address, the display name and the person's password hash (or, without one, the hash of a password derived from the request with the connector key, so a retry after a crash finds the same user), then `am_get_info.php` for the user id and the weak (attach-only) key. A claim calls `am_get_info.php` with the account key the person gave. BOINC's refusals become the request's failure reason; a failed call (network, database, a wrong invitation code) is tried again 2 minutes later |
 | 60 s | A status line in its log (open pilots by state, created, cancelled, bound, reported, requests answered, credit files, errors) |
 
@@ -335,11 +350,15 @@ file is left exactly as it was, and that a result an interrupted run claimed is 
 ## Open
 
 - The pilot starts a fresh 4-hour budget when the client restarts a task it quit.
-- The client's RAM accounting with the memory-mapped model and the prompt cache is not measured.
+- The client counts the pilot's whole working set, prompt cache included, against its limit; the
+  cache rule above keeps the pilot to half of it, measured only on one 32 GB machine.
 - A card below the speed floor (an RTX 5060 Ti 16 GB: 13.8 tokens/s at 32k) still gets tasks and
-  downloads the model once: plan classes cannot tell its speed. Each of its tasks then ends with
-  `slow` as an error, and BOINC's per-host quota for failing hosts brings it down to about one task
-  a day.
+  downloads the model once: plan classes cannot tell its speed. Its first task ends with `slow` after
+  the test, the next ones at once (the refusal is remembered), each as an error. BOINC's quota for
+  failing hosts then cuts the tasks the host gets: each error lowers its jobs a day for that app
+  version by one, down to one, and each success doubles them again, up to the project's
+  `daily_result_quota` (`config.xml`). It only bites with a small quota: `make_project`'s default,
+  500, lets a failing host take hundreds of tasks a day, so the project sets a small one.
 - The gateway mints per-pilot credentials (`pc-<hex>.<secret>`, "Connectors and pilots" in
   `docs/gateway.md`): one pilot, one connection at a time, until the pilot ends or its deadline
   passes; the node agent takes its node id from it. The bridge (below) requests them; a test work
