@@ -144,11 +144,17 @@ func TestModelcheckEndToEnd(t *testing.T) {
 		!strings.Contains(out, "recorded on llama.cpp b11146, this engine is b12342") {
 		t.Errorf("against the b11146 reference: %d\n%s", code, out)
 	}
-	// A b12323 engine (no reference of its own) gets the newest build's reference, with a note.
+	// A b12323 engine (no reference of its own) gets the nearest build's reference, with a note;
+	// a b12774 engine gets its own.
 	fake.props = strings.Replace(bigProps, "b12342-0fb8f15", "b12323-93cf736", 1)
 	if code, out, _ := runMC(t, env, "-server", srv.URL, "-limit", "4"); code != mcPass ||
 		!strings.Contains(out, "against qwen3.8-27b-iq4xs-b12342-rtx4090") || !strings.Contains(out, "this engine is b12323") {
 		t.Errorf("b12323 engine: %d\n%s", code, out)
+	}
+	fake.props = strings.Replace(bigProps, "b12342-0fb8f15", "b12774-1715275", 1)
+	if code, out, _ := runMC(t, env, "-server", srv.URL, "-limit", "4"); code != mcPass ||
+		!strings.Contains(out, "against qwen3.8-27b-iq4xs-b12774-rtx4090") || strings.Contains(out, "recorded on llama.cpp") {
+		t.Errorf("b12774 engine: %d\n%s", code, out)
 	}
 	fake.props = bigProps
 	run, err := modelcheck.LoadFile(saved, "")

@@ -329,10 +329,14 @@ type Builtin struct {
 // Builtins are the references this release ships. Add one per llama.cpp build and model file
 // at release time (docs/modelcheck.md); a test checks every pin and the metadata.
 var Builtins = []Builtin{
+	{Name: "qwen3.8-27b-iq4xs-b12774-rtx4090", File: "qwen3.8-27b-iq4xs-b12774-rtx4090.json.gz",
+		SHA256: "cae8a7674ddfa48a88bae910e14f4706a01d341c1ba4d8181b80d097d54d9315"},
 	{Name: "qwen3.8-27b-iq4xs-b12342-rtx4090", File: "qwen3.8-27b-iq4xs-b12342-rtx4090.json.gz",
 		SHA256: "51a432cbac8ddc5ca9da86af7b9884db89599a56a1b28ebb47435665ca9db9f1"},
 	{Name: "qwen3.8-27b-iq4xs-b11146-rtx4090", File: "qwen3.8-27b-iq4xs-b11146-rtx4090.json.gz",
 		SHA256: "54aeab626227e0ee3170d69926ed6a6c724d200907dc837fa6ee1414d067c982"},
+	{Name: "qwen3.8-27b-q3kxl-b12774-rtx4090", File: "qwen3.8-27b-q3kxl-b12774-rtx4090.json.gz",
+		SHA256: "887d8193873a8e5f583e16cc6103065c5aee7cc4c26e73197f71b0db72285669"},
 	{Name: "qwen3.8-27b-q3kxl-b12323-rtx4060ti", File: "qwen3.8-27b-q3kxl-b12323-rtx4060ti.json.gz",
 		SHA256: "9a05c589e2d7c1e64da03e47120f946f354f8a21b9918483b1f1dc6348f36418"},
 	{Name: "qwen3.8-27b-q3kxl-b11146-rtx4090", File: "qwen3.8-27b-q3kxl-b11146-rtx4090.json.gz",

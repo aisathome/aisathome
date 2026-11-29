@@ -13,3 +13,9 @@ section: Changed
 - **An update removes llama.cpp's libraries from the earlier build.** b12774's libraries end in
   `.so.1` instead of `.so.0`, and the old ones (about 0.5 GB) stayed in `/opt/aisathome-node/lib`.
   (node)
+- **`aisathome-node modelcheck` ships references recorded on b12774 for both tiers**,
+  `qwen3.8-27b-iq4xs-b12774-rtx4090` and `qwen3.8-27b-q3kxl-b12774-rtx4090`, the defaults for
+  b12774 and newer engines. The older references stay. An engine without a reference of its own
+  build is now checked against the nearest build's, not the newest's, so a b12323 or b12342
+  engine keeps the reference it had. The standard tier's was recorded on an RTX 4090; an RTX
+  5070 Ti on b12774 passes it. (node)
