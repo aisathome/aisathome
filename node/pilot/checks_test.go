@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -612,7 +613,7 @@ func TestSpeedCacheConcurrentWriters(t *testing.T) {
 // also a file pending deletion (access denied) and a sharing violation. Others are real failures.
 func TestLockBusy(t *testing.T) {
 	for _, err := range []error{fs.ErrExist, fs.ErrPermission, &fs.PathError{Op: "open", Path: "x", Err: fs.ErrExist},
-		&fs.PathError{Op: "open", Path: "x", Err: fs.ErrPermission}} {
+		&fs.PathError{Op: "open", Path: "x", Err: fs.ErrPermission}, &fs.PathError{Op: "open", Path: "x", Err: syscall.EISDIR}} {
 		if !lockBusy(err) {
 			t.Errorf("%v: not busy", err)
 		}
