@@ -721,7 +721,7 @@ func (mc *modelChecker) coverFor(n *nodeConn, body map[string]any) map[string]an
 
 // scienceCover is what a science request to n that got no probe cover adds so that it can be replayed
 // (replay.go), nil when nothing: only with the replay checks on, to a node that has passed a check.
-func (mc *modelChecker) scienceCover(n *nodeConn) map[string]any {
+func (mc *modelChecker) scienceCover(g *Gateway, n *nodeConn) map[string]any {
 	if mc == nil || mc.replay == nil || !mc.checks(n) {
 		return nil
 	}
@@ -729,11 +729,22 @@ func (mc *modelChecker) scienceCover(n *nodeConn) map[string]any {
 	s := mc.st.Nodes[n.id]
 	passed := s != nil && s.Pass > 0
 	mc.mu.Unlock()
-	return mc.replay.coverFor(n, passed)
+	return mc.replay.coverFor(n, passed, nodeUnconfirmed(g, n))
+}
+
+// nodeUnconfirmed reads n.unconfirmed (guarded by g.mu): a linked node its account has not confirmed
+// as its own, never a trusted reference (replay.go).
+func nodeUnconfirmed(g *Gateway, n *nodeConn) bool {
+	if g == nil {
+		return true
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return n.unconfirmed
 }
 
 // replayCapture keeps a request to n for a replay check if it qualifies (replay.go), nil otherwise.
-func (mc *modelChecker) replayCapture(n *nodeConn, model string, req *chatReq, reqID string, nb map[string]any, raw []byte) *replayCapture {
+func (mc *modelChecker) replayCapture(g *Gateway, n *nodeConn, model string, req *chatReq, reqID string, nb map[string]any, raw []byte) *replayCapture {
 	if mc == nil || mc.replay == nil || req.logprobs {
 		return nil
 	}
@@ -741,14 +752,7 @@ func (mc *modelChecker) replayCapture(n *nodeConn, model string, req *chatReq, r
 	if req.conv != nil {
 		tokens = len(req.conv.ids)
 	}
-	return mc.replay.capture(n, model, req.class, req.project, reqID, nb, raw, tokens)
-}
-
-// replayOffer keeps a captured request whose answer reached its client (replay.go).
-func (mc *modelChecker) replayOffer(c *replayCapture) {
-	if mc != nil && c != nil {
-		mc.replay.offer(c)
-	}
+	return mc.replay.capture(n, nodeUnconfirmed(g, n), model, req.class, req.project, reqID, nb, raw, tokens)
 }
 
 // noteFrame counts a request body to a node serving model, as the node gets it, for frameWatch.
@@ -1401,8 +1405,8 @@ func (g *Gateway) mcStart() {
 
 // checkNode is a connected node as the replay checks see it (replay.go): whether it is held.
 type checkNode struct {
-	n    *nodeConn
-	held bool
+	n                 *nodeConn
+	held, unconfirmed bool
 }
 
 // checkNodes lists the connected nodes by id, with whether each is held.
@@ -1410,7 +1414,7 @@ func checkNodes(g *Gateway) []checkNode {
 	g.mu.Lock()
 	out := make([]checkNode, 0, len(g.node))
 	for _, n := range g.node {
-		out = append(out, checkNode{n: n, held: n.held})
+		out = append(out, checkNode{n: n, held: n.held, unconfirmed: n.unconfirmed})
 	}
 	g.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].n.id < out[j].n.id })

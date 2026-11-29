@@ -270,11 +270,19 @@ serving the same model, then compares the two answers (`gateway/replay.go`).
   reach a second machine. The checked node gets **no extra request**. A trusted node (below) is never
   checked, and its requests are never kept.
 - **What is kept, and for how long.** The request as the node got it, after the gateway's filters, with
-  the answer's first 33 positions. It is kept in memory only: at most 4 per node and 64 MiB in all, for at
-  most 10 minutes. It is never written to disk or logged. A prompt over `max_context_tokens` (default
+  the answer's first 33 positions. It is kept in memory only: at most 4 per node and 64 MiB in all
+  (requests and positions together), for at most 10 minutes. It is never written to disk or logged. A prompt over `max_context_tokens` (default
   32,768; the gateway's own count, else the body's size over 3) is not kept. An answer that asked for
   probabilities and gave none it can use is counted and not judged; the probes judge answers without
-  probabilities.
+  probabilities. A request that ends with an assistant message the engine continues is not kept.
+- **The positions are the answer the client got.** Before a request is kept, the tokens of its
+  positions, in order, must spell the text the node streamed to the client (its content and reasoning;
+  white space and the thinking tags aside, which a reasoning parser trims). A node that sends the
+  probabilities of one answer and the text of another fails there, as a failed replay, without a
+  reference. Positions after the answer's first tool call are not compared, since the engine streams a
+  tool call as parsed arguments rather than as its tokens, and neither are the few positions just
+  before it that the engine's parser holds back. An answer that begins with a tool call is counted and
+  not judged.
 - **How often.** Each node falls due at random (exponential) intervals. The mean rate is
   `checks_per_node_hour` (default 2), weighted by risk:
   - times 3 in a node's first 6 hours;
@@ -291,24 +299,31 @@ serving the same model, then compares the two answers (`gateway/replay.go`).
   A due replay takes one of the node's kept requests at random.
 - **The reference.** With the `trusted` source (the only one available yet), the reference is one of
   `trusted_nodes` or the nodes of `trusted_accounts`: the operator's own machines, never a pilot, a node
-  without an account, or a volunteer's node. It must serve the same model name, which means the same
+  without an account, or a volunteer's node. A trusted node is identified by its token, never by the id
+  it announces: an account node (whose id is its token's), or a config token's node with `node_id`. A
+  linked node its account has not confirmed as its own ("This is my machine") is never trusted. The
+  emergency own-only switch stops replays as it stops science on strangers' nodes. It must serve the same model name, which means the same
   tier: a reference never crosses tiers, and a model with no trusted node is never replayed. A replay
   takes only a free slot that no waiting request could use. It yields to any request that then waits,
   has a 2-minute deadline, and is dropped when no reference of the model is free within 10 minutes.
   The replay is the kept request, greedy (temperature 0, no other sampler settings), with `max_tokens`
-  32 and `n_probs` 20, streamed. The conversation, tools, system prompt and template switches are as the
-  node got them.
+  32 and `n_probs` 20, streamed. Its repetition, presence and frequency penalties stay as the request had
+  them, since they change which token wins even when greedy. The conversation, tools, system prompt and
+  template switches are as the node got them.
 - **Comparison.** The answers are compared as a probe is ("What is compared", "Sampled probes"), up to
   their first difference, over the positions both can speak for:
   - 32 when the reference was cut at its `max_tokens`;
   - its length plus one when the reference ended by itself;
-  - only as far as the node's answer goes when that answer was cut by its own `max_tokens`.
+  - only as far as the node's answer goes when that answer was cut by its own `max_tokens` or by a length
+    limit (`finish_reason` `length`), or stopped at a tool call.
 
   A difference is a confident flip by the sampled rule (the reference gave the node's token less than
   0.1%) when the request sampled, by the greedy margin when it did not.
 - **Verdict.** Replays are judged in groups of 4, as probes are: the KL statistic of a group against
   `replay.max_check_kl` (default the model check's 0.0085), confident flips against 2. A window of 25
-  groups gives pass, suspect or fail with the model check's rules.
+  groups gives pass, suspect or fail with the model check's rules. When `max_check_kl` changes, the
+  window's groups are judged again by the new limit at the next start; a group that failed for answers
+  whose positions did not spell their text stays failed.
 - **Results.** Saved in `state_dir/replay-check.json`: request ids and numbers, never text. A node not
   seen for 30 days is dropped. They show on the "Replay checks" card of `/account/ops` and in
   `aisathome-gateway accounts replay-check [node]`. Per model, both show the cost and what the replays
