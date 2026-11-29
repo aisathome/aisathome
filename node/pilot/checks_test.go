@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -586,6 +587,22 @@ func TestSpeedCacheConcurrentWriters(t *testing.T) {
 		}
 		if left, _ := filepath.Glob(filepath.Join(dir, "*.lock")); len(left) != 0 {
 			t.Fatalf("lock left behind: %v", left)
+		}
+	}
+}
+
+// The lock file's create errors that mean "busy, try again": an existing file everywhere; on Windows
+// also a file pending deletion (access denied) and a sharing violation. Others are real failures.
+func TestLockBusy(t *testing.T) {
+	for _, err := range []error{fs.ErrExist, fs.ErrPermission, &fs.PathError{Op: "open", Path: "x", Err: fs.ErrExist},
+		&fs.PathError{Op: "open", Path: "x", Err: fs.ErrPermission}} {
+		if !lockBusy(err) {
+			t.Errorf("%v: not busy", err)
+		}
+	}
+	for _, err := range []error{fs.ErrNotExist, errors.New("disk full"), &fs.PathError{Op: "open", Path: "x", Err: fs.ErrNotExist}} {
+		if lockBusy(err) {
+			t.Errorf("%v: busy", err)
 		}
 	}
 }
