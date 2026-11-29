@@ -41,6 +41,20 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
   (checked against the pinned build, b12774): `/slots`, `/metrics`, `/props`, the model list and
   the completions need the key, so the machine's other users and programs, which can reach
   127.0.0.1 too, can neither use the engine nor read what it is working on;
+- runs llama-server confined (`engine.LlamaSandbox`): with `no_new_privs` (no setuid program or
+  file capability raises what it may do) and, where the kernel has Landlock (Linux 5.13 and later,
+  when enabled), reaching only its own bundle and the system's libraries (to run), the model file,
+  its key file, `/proc`, `/sys` and the loader's cache (to read), `/dev` (the GPU's devices) and a
+  scratch folder `engine-tmp` in the task's folder (`TMPDIR`, the only place it may write). From
+  Landlock ABI 4 (Linux 6.7) it may also bind no TCP port but its own and open no TCP connection.
+  llama-server holds the model's output and parses what people send; a flaw in it then reaches
+  neither the volunteer's files nor the BOINC client's folder (account keys) nor the project folder
+  (other tasks' credentials). A kernel without Landlock, or without its network rules, runs the
+  engine with what it has, and the pilot's log says once what applied (`engine sandbox`). The card's
+  listing (`--list-devices`, above) runs outside it: the first CUDA program after a boot may have
+  the driver load its modules through `nvidia-modprobe`, a setuid program that `no_new_privs`
+  would stop. Tested with the pinned build (b12774) on an RTX 4090 under Landlock ABI 1 (Linux
+  5.15): the card is listed and the model served from it;
 - runs the installer's speed test before it connects, since no installer ran on the machine: at
   least 20 tokens/s after a 32,000-token prompt (`--min-tps`; 0 measures and never refuses). Below
   that it ends with the reason `slow` and exits 1 without connecting. A pass is remembered for 7

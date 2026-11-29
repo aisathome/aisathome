@@ -11,10 +11,14 @@ import (
 
 // proc is one running engine process.
 type proc struct {
-	cmd  *exec.Cmd
-	done chan error // the process's exit, once
-	sys  sysProc    // the platform's part (proc_*.go)
-	once sync.Once
+	cmd    *exec.Cmd
+	done   chan error    // the process's exit, once
+	exited chan struct{} // closed once the process has exited and been waited for
+	sys    sysProc       // the platform's part (proc_*.go)
+	once   sync.Once
+	// What the Command's Sandbox applied (Linux), for the log, and why not all of it.
+	sandbox    string
+	sandboxErr error
 }
 
 // start starts c with its output to out.
@@ -27,11 +31,14 @@ func start(c Command, out io.Writer) (*proc, error) {
 	// The output is copied through a pipe; do not wait for it long after the process ended
 	// (a process the engine started could hold the pipe open).
 	cmd.WaitDelay = 5 * time.Second
-	p := &proc{cmd: cmd, done: make(chan error, 1)}
-	if err := p.startSys(); err != nil {
+	p := &proc{cmd: cmd, done: make(chan error, 1), exited: make(chan struct{})}
+	if err := p.startSys(c.Sandbox); err != nil {
 		return nil, err
 	}
-	go func() { p.done <- cmd.Wait() }()
+	go func() {
+		p.done <- cmd.Wait()
+		close(p.exited)
+	}()
 	return p, nil
 }
 

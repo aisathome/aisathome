@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -79,6 +80,17 @@ func fakeLlamaServer(dir string, args []string) {
 			}
 		}
 	}
+	// What the engine's sandbox, if any, lets it read: the task's folder (its working folder's
+	// parent's slots/0 in the pilot test) holds init_data.xml.
+	if slot := os.Getenv("FAKE_LLAMA_SLOT"); slot != "" {
+		res := "ok"
+		if _, err := os.ReadFile(filepath.Join(slot, "init_data.xml")); errors.Is(err, syscall.EACCES) {
+			res = "EACCES"
+		} else if err != nil {
+			res = err.Error()
+		}
+		os.WriteFile(filepath.Join(dir, "read-slot"), []byte(res), 0o600)
+	}
 	// With a key, every request but /health needs it (llama-server's public endpoints); a refused
 	// request is recorded in "refused".
 	mux := http.NewServeMux()
@@ -87,6 +99,7 @@ func fakeLlamaServer(dir string, args []string) {
 			f, _ := os.OpenFile(filepath.Join(dir, "refused"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 			fmt.Fprintln(f, r.URL.Path)
 			f.Close()
+			fmt.Fprintln(os.Stderr, "fake llama-server: refused", r.URL.Path)
 			http.Error(w, `{"error":{"code":401,"message":"Invalid API Key"}}`, http.StatusUnauthorized)
 			return
 		}

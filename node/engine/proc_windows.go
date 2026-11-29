@@ -43,7 +43,7 @@ func newJob() (windows.Handle, error) {
 
 // startSys starts the engine suspended, puts it into a new job and only then lets it run, so
 // it never runs outside the job (nor could anything it starts).
-func (p *proc) startSys() error {
+func (p *proc) startSys(*Sandbox) error { // the sandbox is Linux-only
 	job, err := newJob()
 	if err != nil {
 		return err

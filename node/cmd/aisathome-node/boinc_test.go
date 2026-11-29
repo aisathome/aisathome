@@ -135,8 +135,9 @@ func boincResolve(slot, name string) string {
 	return name
 }
 
-// writeBundle writes a node bundle (.tar.xz) whose bin/llama-server is script.
-func writeBundle(t *testing.T, path, script string) {
+// writeBundle writes a node bundle (.tar.xz) whose bin/llama-server is script, and whose lib/ holds
+// files (name to content), executable.
+func writeBundle(t *testing.T, path, script string, files map[string][]byte) {
 	t.Helper()
 	f, err := os.Create(path)
 	if err != nil {
@@ -160,6 +161,12 @@ func writeBundle(t *testing.T, path, script string) {
 		if h.Typeflag == tar.TypeReg {
 			tw.Write([]byte(script))
 		}
+	}
+	for name, b := range files {
+		if err := tw.WriteHeader(&tar.Header{Name: dir + "lib/" + name, Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(b))}); err != nil {
+			t.Fatal(err)
+		}
+		tw.Write(b)
 	}
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)

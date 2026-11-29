@@ -2,6 +2,7 @@
 package engine
 
 import (
+	"runtime"
 	"syscall"
 	"time"
 )
@@ -12,10 +13,31 @@ type sysProc struct{}
 // startSys starts the engine in its own process group, so a stop reaches anything it started,
 // and with SIGKILL as its parent-death signal, so it does not outlive the agent. (The signal
 // follows the thread that started it; Go ends a thread only when a goroutine locked to it
-// returns, which this package never does.)
-func (p *proc) startSys() error {
+// returns, which this package does only once the engine has exited, below.)
+//
+// With a sandbox, the engine starts from a thread of its own: locked to one goroutine, given
+// no_new_privs and the Landlock rules (restrictThread), which the engine inherits, and kept until
+// the engine has exited, for the parent-death signal. The thread is never unlocked, so no other
+// goroutine runs on it with the restrictions; the Go runtime creates new threads from a template
+// thread, never from a locked one. A sandbox the kernel cannot fully apply is logged, and the
+// engine starts with what applied.
+func (p *proc) startSys(sb *Sandbox) error {
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-	return p.cmd.Start()
+	if sb == nil {
+		return p.cmd.Start()
+	}
+	rules := buildRuleset(landlockABI(), *sb)
+	started := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread() // never unlocked: the thread ends with this goroutine
+		p.sandbox, p.sandboxErr = restrictThread(rules)
+		err := p.cmd.Start()
+		started <- err
+		if err == nil {
+			<-p.exited
+		}
+	}()
+	return <-started
 }
 
 // stop asks the engine's process group to end (SIGTERM), kills it after wait, and waits for

@@ -395,6 +395,11 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 		return fail(fmt.Errorf("engine key file: %w", err))
 	}
 	defer os.Remove(s.APIKeyFile)
+	scratch, err := makeScratch(filepath.Dir(s.APIKeyFile))
+	if err != nil {
+		return fail(fmt.Errorf("engine scratch folder: %w", err))
+	}
+	defer os.RemoveAll(scratch)
 	if err := s.Validate(); err != nil {
 		return fail(fmt.Errorf("engine: %w", err))
 	}
@@ -405,7 +410,15 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	}
 	// The wrapper sets CUDA_VISIBLE_DEVICES to the GPU the client assigned (job.xml); the
 	// engine inherits it with the rest of the environment.
-	cmd := engine.Command{Path: exe, Args: s.Args(), Env: s.Env(), Dir: filepath.Dir(exe)}
+	// On Linux the engine runs confined (engine.LlamaSandbox): no_new_privs, and where the kernel
+	// has Landlock, only its own program and libraries, the system's, the model and its key file,
+	// /proc, /sys and /dev, a scratch folder to write in, and its port. It holds the model's
+	// output and parses what people send; whatever goes wrong in it stays out of the volunteer's
+	// files, the BOINC client's folder (account keys) and the project folder (other tasks'
+	// credentials). The card's listing above runs without it: the driver may need to load its
+	// modules the first time (nvidia-modprobe, a setuid program), which no_new_privs would stop.
+	cmd := engine.Command{Path: exe, Args: s.Args(), Env: append(s.Env(), "TMPDIR="+scratch, "CUDA_CACHE_PATH="+scratch),
+		Dir: filepath.Dir(exe), Sandbox: engine.LlamaSandbox(exe, libDir, []string{o.Model, s.APIKeyFile}, scratch, s.Port)}
 	if libDir != "" {
 		cmd.Env = append(cmd.Env, "LD_LIBRARY_PATH="+libDir)
 	}
@@ -721,6 +734,23 @@ func writeEngineKey(dir, key string) (string, error) {
 	}
 	if err != nil {
 		os.Remove(p)
+		return "", pathless(err)
+	}
+	return p, nil
+}
+
+// engineScratchDir is the engine's own folder for temporary files (TMPDIR, the CUDA cache), beside
+// its key file: the only place its sandbox lets it write. It is made empty for each run and
+// removed when the pilot ends.
+const engineScratchDir = "engine-tmp"
+
+// makeScratch makes engineScratchDir in dir, empty and for its owner only, and returns its path.
+func makeScratch(dir string) (string, error) {
+	p := filepath.Join(dir, engineScratchDir)
+	if err := os.RemoveAll(p); err != nil {
+		return "", pathless(err)
+	}
+	if err := os.Mkdir(p, 0o700); err != nil {
 		return "", pathless(err)
 	}
 	return p, nil
