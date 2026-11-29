@@ -46,7 +46,8 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
   when enabled), reaching only its own bundle and the system's libraries (to run), the model file,
   its key file, `/proc`, `/sys` and the loader's cache (to read), `/dev` (the GPU's devices) and a
   scratch folder `engine-tmp` in the task's folder (`TMPDIR`, the only place it may write). From
-  Landlock ABI 4 (Linux 6.7) it may also bind no TCP port but its own and open no TCP connection.
+  Landlock ABI 4 (Linux 6.7) it may also bind no fixed TCP port but its own and open no TCP
+  connection (Landlock checks ports, not addresses; `--host 127.0.0.1` keeps it on loopback).
   llama-server holds the model's output and parses what people send; a flaw in it then reaches
   neither the volunteer's files nor the BOINC client's folder (account keys) nor the project folder
   (other tasks' credentials). A kernel without Landlock, or without its network rules, runs the
