@@ -280,8 +280,7 @@ func (g *Gateway) setup(cfg Config) (err error) {
 		g.hist.load(log)
 		g.press.path = filepath.Join(cfg.StateDir, pressureFile)
 		g.press.load(log, time.Now())
-		g.fails.path = filepath.Join(cfg.StateDir, FailuresFile)
-		g.fails.load(log, time.Now())
+		g.fails.load(filepath.Join(cfg.StateDir, FailuresFile), log, time.Now())
 		g.glog.path = filepath.Join(cfg.StateDir, GuardLogFile)
 		g.glog.load(log, time.Now())
 	}

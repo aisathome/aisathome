@@ -168,14 +168,14 @@ func (r *redoRig) post(body string) (int, string) {
 
 // kinds sums today's failure counts of node id (failures.go).
 func (r *redoRig) kinds(id string) map[string]int {
-	f := r.g.fails
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	out := map[string]int{}
-	for _, row := range f.days[time.Now().UTC().Format(time.DateOnly)] {
-		if row.Node == id {
-			for k, n := range row.Kinds {
-				out[k] += n
+	today := time.Now().UTC().Format(time.DateOnly)
+	for _, day := range r.g.fails.snapshot() {
+		for _, row := range day.Rows {
+			if day.Day == today && row.Node == id {
+				for k, n := range row.Kinds {
+					out[k] += n
+				}
 			}
 		}
 	}
@@ -759,13 +759,15 @@ func TestCountRedoneOnTheDayOfTheFailure(t *testing.T) {
 	n := &nodeConn{id: "a", models: []protocol.ModelInfo{{Name: "m", Ctx: 8192}}}
 	yesterday := time.Now().Add(-24 * time.Hour)
 	g.countRedone(n, "m", yesterday)
-	g.fails.mu.Lock()
-	defer g.fails.mu.Unlock()
+	days := g.fails.snapshot()
 	found := false
-	for _, row := range g.fails.days[yesterday.UTC().Format(time.DateOnly)] {
-		found = found || (row.Node == "a" && row.Kinds[kindRedone] == 1)
+	for _, day := range days {
+		for _, row := range day.Rows {
+			found = found || (day.Day == yesterday.UTC().Format(time.DateOnly) && row.Node == "a" && row.Kinds[kindRedone] == 1)
+		}
 	}
 	if !found {
-		t.Fatalf("the redo is not counted on the day of the failure: %v", g.fails.days)
+		raw, _ := json.Marshal(days)
+		t.Fatalf("the redo is not counted on the day of the failure: %s", raw)
 	}
 }
