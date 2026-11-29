@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -35,6 +36,8 @@ const modelcheckUsage = `Usage:
   aisathome-node modelcheck record -out FILE  record a reference (maintainers, at a release)
   aisathome-node modelcheck compare -ref REF -run FILE   compare a saved run, offline
   aisathome-node modelcheck list              list the built-in references
+  aisathome-node modelcheck shape -from BODY -out FILE   a request shape for record -shape
+  aisathome-node modelcheck shape -listen ADDR -out FILE the same, from the next request sent to ADDR
 
 It sends 100 short prompts to the local llama-server (greedy, top-20 logprobs, thinking off)
 and compares the answers with a reference recorded on a known llama.cpp build, model file and
@@ -50,6 +53,8 @@ type mcEnv struct {
 	hash func(path string) (string, error)
 	// retry is the wait before asking the engine again (0: the client's default).
 	retry time.Duration
+	// listening, if set, is told the address `shape -listen` listens on (tests).
+	listening func(addr string)
 }
 
 func runModelcheck(args []string, stdout, stderr io.Writer) int {
@@ -68,6 +73,8 @@ func (e mcEnv) main(ctx context.Context, args []string, stdout, stderr io.Writer
 			return e.compare(ctx, args[1:], stdout, stderr)
 		case "list":
 			return e.list(stdout, stderr)
+		case "shape":
+			return e.shape(ctx, args[1:], stdout, stderr)
 		case "help":
 			fmt.Fprint(stdout, modelcheckUsage)
 			return 0
@@ -371,6 +378,7 @@ func (e mcEnv) record(ctx context.Context, args []string, stdout, stderr io.Writ
 	spec := fl.String("speculation", setup.SpecOff, "the engine's speculative decoding: off, mtp or dflash2")
 	limit := fl.Int("limit", 0, "only the first N prompts (for testing; a published reference has all)")
 	promptsFile := fl.String("prompts", "", "a private prompt set (JSON list of {id, text}) instead of the public one: the gateway's secret model-check reference, never published")
+	shapeFile := fl.String("shape", "", "record in this request shape (`modelcheck shape`): the gateway's probes are then sent in it")
 	if err := fl.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -380,6 +388,15 @@ func (e mcEnv) record(ctx context.Context, args []string, stdout, stderr io.Writ
 	if *out == "" || fl.NArg() > 0 {
 		fmt.Fprintln(stderr, "modelcheck record: needs -out FILE")
 		return mcCannot
+	}
+	format, rq := modelcheck.Format, modelcheck.DefaultRequest
+	if *shapeFile != "" {
+		shape, err := modelcheck.LoadShape(*shapeFile)
+		if err != nil {
+			fmt.Fprintln(stderr, "modelcheck record:", err)
+			return mcCannot
+		}
+		format, rq.Shape, rq.Thinking = modelcheck.Format2, shape, shape.Thinking()
 	}
 	sp, err := setup.NormSpec(*spec)
 	if err != nil {
@@ -453,7 +470,8 @@ func (e mcEnv) record(ctx context.Context, args []string, stdout, stderr io.Writ
 		*name = refName(p.ModelFile(), tag, gpu.Name, sp)
 	}
 	fmt.Fprintf(stderr, "Recording %s on %s: %d prompts.\n", *name, *server, len(prompts))
-	results := c.Run(ctx, prompts, modelcheck.DefaultRequest, progress(stderr))
+	c.Record = true // greedy, also in a shape that samples
+	results := c.Run(ctx, prompts, rq, progress(stderr))
 	for _, r := range results {
 		if r.Error != "" {
 			fmt.Fprintf(stderr, "modelcheck record: prompt %s: %s; no reference written\n", r.ID, r.Error)
@@ -465,18 +483,18 @@ func (e mcEnv) record(ctx context.Context, args []string, stdout, stderr io.Writ
 		return mcCannot
 	}
 	ref := &modelcheck.Reference{
-		Format: modelcheck.Format, Kind: modelcheck.KindReference, Name: *name,
+		Format: format, Kind: modelcheck.KindReference, Name: *name,
 		Created: e.now().UTC().Format("2006-01-02"), Note: *note,
 		Engine: modelcheck.Engine{Name: "llama.cpp", Build: tag, Commit: commit, BuildInfo: p.BuildInfo},
 		Model:  modelcheck.Model{File: p.ModelFile(), SHA256: sha, Ftype: p.ModelFtype},
-		GPU:    gpu, Server: srv, Request: modelcheck.DefaultRequest, Results: results,
+		GPU:    gpu, Server: srv, Request: rq, Results: results,
 	}
 	if err := ref.Validate(); err != nil {
 		fmt.Fprintln(stderr, "modelcheck record:", err)
 		return mcFail
 	}
 	mode := os.FileMode(0o644)
-	if *promptsFile != "" { // the secret pool and its answers: readable by its owner only
+	if *promptsFile != "" || *shapeFile != "" { // the secret pool and its answers, or a project's request shape: readable by its owner only
 		mode = 0o600
 	}
 	sum, err := writeRef(*out, ref, mode)
@@ -485,8 +503,8 @@ func (e mcEnv) record(ctx context.Context, args []string, stdout, stderr io.Writ
 		return mcCannot
 	}
 	fmt.Fprintf(stdout, "Wrote %s\n  %s\n  sha256 %s\n", *out, ref.Label(), sum)
-	if *promptsFile != "" { // a secret set: never shipped in the node program or published
-		fmt.Fprintf(stdout, "A reference of a private prompt set: keep it with the gateway's secrets (model_check.references), never in a repository.\n")
+	if *promptsFile != "" || *shapeFile != "" { // a secret set or a project's shape: never shipped in the node program or published
+		fmt.Fprintf(stdout, "A reference of a private prompt set or request shape: keep it with the gateway's secrets (model_check.references), never in a repository.\n")
 		return mcPass
 	}
 	// The built-ins are the gzipped files themselves, pinned by the SHA-256 of those bytes.
@@ -497,4 +515,95 @@ func (e mcEnv) record(ctx context.Context, args []string, stdout, stderr io.Writ
 		fmt.Fprintf(stdout, "Built-in references are gzipped (.json.gz): gzip this file and pin the SHA-256 of the .gz to ship it.\n")
 	}
 	return mcPass
+}
+
+// shape is `aisathome-node modelcheck shape`: the request shape of one request body as a node got it
+// (a JSON object, from a file or "-" for stdin, or the next chat request sent to -listen), for
+// `record -shape` (docs/modelcheck.md): its fields but the check's own, and of its messages only the
+// leading system ones.
+func (e mcEnv) shape(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fl := newFlags("shape", stderr)
+	from := fl.String("from", "", "a request body as a node gets it (JSON; - for stdin)")
+	listen := fl.String("listen", "", "instead, take the next chat request sent to this address (host:port), answered with an error")
+	out := fl.String("out", "", "the shape file to write")
+	if err := fl.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return mcCannot
+	}
+	if (*from == "") == (*listen == "") || *out == "" || fl.NArg() > 0 {
+		fmt.Fprintln(stderr, "modelcheck shape: needs -from BODY or -listen ADDR, and -out FILE")
+		return mcCannot
+	}
+	var body []byte
+	var err error
+	switch {
+	case *listen != "":
+		body, err = e.catch(ctx, *listen, stderr)
+	case *from == "-":
+		body, err = io.ReadAll(io.LimitReader(os.Stdin, 64<<20))
+	default:
+		body, err = os.ReadFile(*from)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "modelcheck shape:", err)
+		return mcCannot
+	}
+	shape, err := modelcheck.ShapeOf(body)
+	if err != nil {
+		fmt.Fprintln(stderr, "modelcheck shape:", err)
+		return mcCannot
+	}
+	fields, _ := shape.Fields()
+	b, _ := json.MarshalIndent(fields, "", " ")
+	if err := os.WriteFile(*out, append(b, '\n'), 0o600); err != nil { // a project's system prompt: its owner's only
+		fmt.Fprintln(stderr, "modelcheck shape:", err)
+		return mcCannot
+	}
+	msgs, _ := fields["messages"].([]any)
+	tools, _ := fields["tools"].([]any)
+	fmt.Fprintf(stdout, "Wrote %s: %d leading system message(s), %d tools, thinking %v, sampled %v\n  frame %s\n",
+		*out, len(msgs), len(tools), shape.Thinking(), shape.Sampled(), shape.FrameSum())
+	return mcPass
+}
+
+// catch listens on addr for one OpenAI-compatible chat request (POST …/chat/completions) and returns
+// its body; the client gets an error (HTTP 503), so an agent sends nothing further.
+func (e mcEnv) catch(ctx context.Context, addr string, stderr io.Writer) ([]byte, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	got := make(chan []byte, 1)
+	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			http.NotFound(w, r)
+			return
+		}
+		b, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
+		if err != nil {
+			http.Error(w, "unreadable body", http.StatusBadRequest)
+			return
+		}
+		select {
+		case got <- b:
+		default:
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		fmt.Fprint(w, `{"error":{"message":"captured for a model-check request shape; no answer","type":"unavailable"}}`)
+	})}
+	go srv.Serve(ln)
+	defer srv.Close()
+	fmt.Fprintf(stderr, "Waiting for one chat request at http://%s/v1 ...\n", ln.Addr())
+	if e.listening != nil {
+		e.listening(ln.Addr().String())
+	}
+	select {
+	case b := <-got:
+		return b, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }

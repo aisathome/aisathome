@@ -267,3 +267,58 @@ func TestBadNumbers(t *testing.T) {
 		}
 	}
 }
+
+// A run in a shape that samples leaves the greedy answer wherever it samples another token: that is a
+// confident flip only when the reference found the token unlikely (below 0.1%), not by the greedy
+// margin. A greedy run keeps the margin rule.
+func TestSampledFlips(t *testing.T) {
+	pos := func(chosen string) Token {
+		return Token{Key: chosen, Top: alts("78", 0.75, "79", 0.2495, "7a", 0.0005)}
+	}
+	build := func(shape Shape, run0 string) (*Reference, *Reference) {
+		ref, run := refOf(), refOf()
+		for i := 0; i < 4; i++ {
+			id := fmt.Sprintf("p%d", i)
+			ref.Results = append(ref.Results, Result{ID: id, Text: id, Tokens: []Token{pos("78"), pos("78")}})
+			k := "78"
+			if i == 0 {
+				k = run0
+			}
+			run.Results = append(run.Results, Result{ID: id, Text: id, Tokens: []Token{pos(k), pos("78")}})
+		}
+		ref.Request.Shape, run.Request.Shape = shape, shape
+		return ref, run
+	}
+	th := Thresholds{MaxCheckKL: 1, MaxFlips: 0, Margin: 0.5, GroupSize: 4}
+	for _, c := range []struct {
+		name  string
+		shape Shape
+		token string
+		flip  bool
+	}{
+		{"greedy, the second token", "", "79", true},
+		{"sampled, the second token", `{"temperature":0.6}`, "79", false},
+		{"sampled, no temperature (the engine's default samples)", `{"tools":[]}`, "79", false},
+		{"sampled, a token below 0.1%", `{"temperature":0.6}`, "7a", true},
+		{"sampled, a token not in the list", `{"temperature":0.6}`, "7b", true},
+		{"temperature 0 is greedy", `{"temperature":0}`, "79", true},
+	} {
+		ref, run := build(c.shape, c.token)
+		rep := Compare(ref, run, th)
+		if rep.Flips != map[bool]int{true: 1, false: 0}[c.flip] || rep.Diverged != 1 {
+			t.Errorf("%s: %d flips, %d diverged (%s %v)", c.name, rep.Flips, rep.Diverged, rep.Verdict, rep.Reasons)
+		}
+	}
+	// A sampled run that stops early: a flip only if the reference left the end below 0.1%.
+	ref, run := build(`{"temperature":0.6}`, "78")
+	run.Results[1].Tokens = run.Results[1].Tokens[:1]
+	if rep := Compare(ref, run, th); rep.Flips != 0 {
+		t.Errorf("an early end the reference gave 25%%: %d flips", rep.Flips)
+	}
+	for i := range ref.Results[1].Tokens {
+		ref.Results[1].Tokens[i] = Token{Key: "78", Top: alts("78", 0.9999, "79", 0.00005)}
+	}
+	if rep := Compare(ref, run, th); rep.Flips != 1 {
+		t.Errorf("an early end the reference gave under 0.1%%: %d flips", rep.Flips)
+	}
+}

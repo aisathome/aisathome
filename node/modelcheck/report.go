@@ -87,8 +87,12 @@ func WriteText(w io.Writer, ref, run *Reference, rep Report) {
 		fmt.Fprintf(w, "  %d prompts, %d positions compared; %d answers left the reference's\n", rep.Prompts, rep.Positions, rep.Diverged)
 		fmt.Fprintf(w, "  KL divergence per group of %d prompts: largest %.4f (limit %.4f); over all positions %.4f\n",
 			th.GroupSize, rep.CheckKLMax, th.MaxCheckKL, rep.KLMean)
-		fmt.Fprintf(w, "  confident flips: %d (limit %d; a different token where the reference led by more than %.1f nats)\n",
-			rep.Flips, th.MaxFlips, th.Margin)
+		if ref.Request.Shape.Sampled() {
+			fmt.Fprintf(w, "  confident flips: %d (limit %d; a sampled token the reference gave less than 0.1%%)\n", rep.Flips, th.MaxFlips)
+		} else {
+			fmt.Fprintf(w, "  confident flips: %d (limit %d; a different token where the reference led by more than %.1f nats)\n",
+				rep.Flips, th.MaxFlips, th.Margin)
+		}
 		for _, p := range rep.Results {
 			if p.Flip {
 				fmt.Fprintf(w, "    %s at token %d: reference %s, this run %s (margin %.2f)\n", p.ID, p.Diverge, p.RefText, p.RunText, p.Margin)

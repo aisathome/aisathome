@@ -119,7 +119,7 @@ func Compare(ref, run *Reference, th Thresholds) Report {
 			errs = append(errs, r.ID+": "+msg)
 			continue
 		}
-		rep.Results = append(rep.Results, comparePrompt(r, a, th.Margin))
+		rep.Results = append(rep.Results, comparePrompt(r, a, th.Margin, ref.Request.Shape.Sampled()))
 	}
 	if len(errs) > 0 {
 		shown := errs
@@ -188,9 +188,20 @@ func Compare(ref, run *Reference, th Thresholds) Report {
 	return rep
 }
 
+// sampledFlipLP: in a sampled run (a request shape that samples), a difference is a confident flip
+// when the reference gives the run's token a probability below e^sampledFlipLP (0.1%). The
+// reference's numbers are the model's before sampling; a temperature up to 1 makes such a token no
+// likelier, and top-k, top-p or min-p either drop it or raise it only by renormalizing what they
+// keep. An honest node therefore picks one rarely, at the one difference a prompt has, and the
+// window allows MaxFlips. Not yet measured on honest nodes as the greedy limits were
+// (docs/modelcheck.md).
+var sampledFlipLP = math.Log(1e-3)
+
 // comparePrompt compares one prompt's answers position by position while they agree, plus the
-// first position where they differ (its distribution still follows the same prefix).
-func comparePrompt(ref, run *Result, margin float64) PromptResult {
+// first position where they differ (its distribution still follows the same prefix). A greedy
+// run's difference is a confident flip when the reference's top token led by more than margin; a
+// sampled run's (sampled) when the reference found the run's token unlikely (sampledFlipLP).
+func comparePrompt(ref, run *Result, margin float64, sampled bool) PromptResult {
 	pr := PromptResult{ID: ref.ID, Diverge: -1}
 	n := min(len(ref.Tokens), len(run.Tokens))
 	for t := 0; t < n; t++ {
@@ -203,6 +214,9 @@ func comparePrompt(ref, run *Result, margin float64) PromptResult {
 			pr.Diverge = t
 			m := marginOf(rt)
 			pr.Margin, pr.Flip = finite(m), m > margin
+			if sampled {
+				pr.Flip = lpOf(rt, run.Tokens[t].Key) < sampledFlipLP
+			}
 			pr.RefText, pr.RunText = keyText(ref.Tokens[t].Key), keyText(run.Tokens[t].Key)
 			return pr
 		}
@@ -216,8 +230,12 @@ func comparePrompt(ref, run *Result, margin float64) PromptResult {
 		pr.Margin = -1
 		pr.RefText, pr.RunText = "(end)", "(end)"
 		if n < len(ref.Tokens) {
-			m := marginOf(topOf(ref.Tokens[n].Top))
+			top := topOf(ref.Tokens[n].Top)
+			m := marginOf(top)
 			pr.Margin, pr.Flip = finite(m), m > margin
+			if sampled { // the end's probability is at most what the top token leaves
+				pr.Flip = math.Log(math.Max(1-math.Exp(top[0].LP), eps)) < sampledFlipLP
+			}
 			pr.RefText = keyText(ref.Tokens[n].Key)
 		} else {
 			pr.RunText = keyText(run.Tokens[n].Key)
@@ -260,6 +278,22 @@ func topOf(alts []Alt) []Alt {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].LP > out[j].LP })
 	return out
+}
+
+// lpOf is the logprob a sorted top list (topOf) gives key: its own, or for a key not in the list
+// what filled gives it (at most the list's smallest probability).
+func lpOf(top []Alt, key string) float64 {
+	for _, a := range top {
+		if a.Key == key {
+			return a.LP
+		}
+	}
+	keys := []string{key}
+	for _, a := range top {
+		keys = append(keys, a.Key)
+	}
+	probs, _, _ := filled(top, keys)
+	return math.Log(math.Max(probs[key], eps))
 }
 
 // marginOf is top-1 minus top-2 logprob (infinite with one alternative).

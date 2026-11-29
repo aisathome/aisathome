@@ -119,3 +119,47 @@ func TestLoadAndFetchPinned(t *testing.T) {
 		t.Errorf("404: %v", err)
 	}
 }
+
+// Format 2 carries a request shape; format 1 has none and is written as before (no "shape" key), so
+// the published format-1 references and the gateway's format-1 secret sets keep working, and an older
+// program refuses a shaped reference instead of comparing it with an unshaped run.
+func TestFormat2(t *testing.T) {
+	old := refOf(two("a", 0.9, false))
+	if b, _ := old.Encode(false); strings.Contains(string(b), `"shape"`) {
+		t.Errorf("a format-1 reference written with a shape key:\n%s", b)
+	}
+	b12342, err := LoadBuiltin("qwen3.8-27b-iq4xs-b12342-rtx4090")
+	if err != nil || b12342.Format != Format || b12342.Request != DefaultRequest {
+		t.Fatalf("a published format-1 reference: %v %+v", err, b12342)
+	}
+
+	shaped := refOf(two("a", 0.9, false), two("b", 0.7, false))
+	shaped.Format = Format2
+	shaped.Request.Shape, shaped.Request.Thinking = agentShape(t), true
+	for _, gz := range []bool{true, false} {
+		b, err := shaped.Encode(gz)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := Parse(b)
+		if err != nil {
+			t.Fatalf("gz %v: %v", gz, err)
+		}
+		if got.Request != shaped.Request || got.Format != Format2 {
+			t.Errorf("gz %v: request %+v", gz, got.Request)
+		}
+	}
+	for name, mutate := range map[string]func(r *Reference){
+		"format 1 with a shape":    func(r *Reference) { r.Format = Format },
+		"format 2 without a shape": func(r *Reference) { r.Request.Shape = "" },
+		"thinking not the shape's": func(r *Reference) { r.Request.Thinking = false },
+		"a field of the check's":   func(r *Reference) { r.Request.Shape = `{"logprobs":true}` },
+	} {
+		r := *shaped
+		mutate(&r)
+		b, _ := r.Encode(false)
+		if _, err := Parse(b); err == nil {
+			t.Errorf("%s: parsed", name)
+		}
+	}
+}

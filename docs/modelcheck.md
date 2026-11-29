@@ -13,7 +13,9 @@ release that changes llama.cpp or a model file records a new one.
 
 - **Request:** `/v1/chat/completions`, one user message, temperature 0, `max_tokens` 32,
   `logprobs` with `top_logprobs` 20, `chat_template_kwargs.enable_thinking` false, no system
-  prompt. The reference stores its request; a run uses the reference's.
+  prompt. The reference stores its request; a run uses the reference's. A reference for the
+  gateway's check may instead carry a **request shape** (format 2, "Request shapes" below): the
+  prompt then goes into a request of that shape.
 - **Positions:** while both greedy answers agree, plus the first position where they differ (its
   distribution still follows the same prefix). Tokens are keyed by their bytes. When one answer
   ends where the other goes on, they part there: a node that stops early is judged by the
@@ -51,14 +53,21 @@ The gateway checks every node and pilot itself (`gateway/modelcheck.go`): it sen
 **secret** probe prompts at random times and compares the answers with a reference by the method
 above (KL per group of 4 prompts, confident flips, the same limits).
 
-- **What a node sees.** A `request` like any other: a fresh request id, streamed, the gateway's
-  default `max_tokens`, one user message, temperature 0, `logprobs` with `top_logprobs` 20,
-  `enable_thinking` false, no tools, nothing in the protocol that marks it. The answer runs to its
-  end (at most 4,096 tokens); its first positions are compared (as many as the reference has, plus
-  one to see whether it went on). A share of people's streamed requests without tools
-  (`cover_share`, default 0.2) to nodes that have passed a check (so their engine is known to
-  answer with logprobs) asks for the same logprobs, which the gateway removes before the client
-  sees them, so "logprobs" alone does not mark a probe. On a rented RTX 4090 (2026-11-20,
+- **What a node sees.** A `request` like any other: a fresh request id, streamed, nothing in the
+  protocol that marks it. With a reference in a request shape ("Request shapes" below), it is the
+  request the shape was taken from (a science request: its tools, system prompt, sampling,
+  `max_tokens` and template switches), with the secret prompt as its last user message and the top
+  20 probabilities asked for with `n_probs`. With a format-1 reference, it is the gateway's default
+  `max_tokens`, one user message, temperature 0, `logprobs` with `top_logprobs` 20,
+  `enable_thinking` false, no tools. The answer runs to its end or to a bound drawn at random
+  between 2,048 and 4,096 tokens, where it is stopped; its first positions are compared (as many as
+  the reference has, plus one to see whether it went on). A share of the streamed requests of the
+  probes' kind (with the shape's tools, or without tools for a format-1 reference; `cover_share`,
+  default 0.2) to nodes that have passed a check (so their engine is known to answer with
+  probabilities) asks for the same probabilities, which the gateway removes before the client sees
+  them. Asking for them marks a probe less, but still marks it unless `cover_share` is 1: a node
+  that serves every request asking for probabilities with the right model and the rest with another
+  passes every probe. On a rented RTX 4090 (2026-11-20,
   b12342, UD-IQ4_XS) the probe's shape gave exactly the reference's numbers: 20 of 20 public
   prompts the same 32 tokens streamed with `max_tokens` 16384 as non-streamed with 32, largest
   logprob difference 0; the full public set on that card against the published b12342 reference
@@ -131,13 +140,18 @@ reference recorded with thinking or other logprobs, or a pool under 16 prompts.
 
 **Recording the secret reference.** Generate a few hundred fresh prompts (real-user-shaped requests
 from many templates with random content, each asking for several sentences so the greedy answer
-runs past 32 tokens) into a JSON list of `{"id", "text"}`, then, on a maintainer's own card of the
-reference class with the release's engine, exactly as for a published reference:
+runs past 32 tokens) into a JSON list of `{"id", "text"}`. Take the request shape of the traffic the
+nodes serve ("Request shapes" below), then, on a maintainer's own card of the reference class with
+the release's engine, exactly as for a published reference:
 
 ```bash
-aisathome-node modelcheck record -prompts pool.json -out modelcheck-iq4xs.json.gz \
-  -name qwen3.8-27b-iq4xs-b12342-rtx4090-secret -note "Gateway model check, secret pool."
+aisathome-node modelcheck record -prompts pool.json -shape shape.json -out modelcheck-iq4xs.json.gz \
+  -name qwen3.8-27b-iq4xs-b12774-rtx4090-secret -note "Gateway model check, secret pool."
 ```
+
+In a shape whose requests think (science's do), the compared positions are the start of the
+thinking, and the prompts need no longer answers. Without `-shape` the reference is format 1 and its
+probes have the old, fixed request.
 
 The file is written readable by its owner only (0600); a pool has at most 2,000 prompts. Never
 record it on a rented machine (its host can read the disk) or commit the pool, its generator or
@@ -147,16 +161,85 @@ leaked or nodes have seen most of it (each node sees a check about every 2 hours
 prompts lasts a node about two weeks before it repeats).
 
 **What it catches and what not.** It catches a wrong model file (another quant: Q3 and below fail
-clearly; neighbouring 4-bit files often pass), another model, and a proxy without logprobs. It does
-not catch a node agent modified to recognise probes and route them to the real model: a probe is
-greedy, asks for top-20 logprobs and has no tools, which few real requests do (science traffic
-always has tools, so on a science-only pilot a chat-shaped request stands out). The cover share
-removes "logprobs" as a sign but not the rest. The check proves that the right model was reachable
-when probed, not that it wrote the other answers: that is the replay's job.
+clearly; neighbouring 4-bit files often pass), another model, and a proxy without logprobs. It is
+not built to catch a node agent modified to recognise probes and route them to the real model. With
+a format-1 reference that is easy: a probe is greedy, asks for top-20 logprobs and has no tools,
+which science never does, so on a science-only pilot every request without tools is a probe. A
+reference in a request shape removes the request's fields as a sign (see "Request shapes" for what
+remains). The check proves that the right model was reachable when probed, not that it wrote the
+other answers: that is the replay's job.
+
+### Request shapes (format 2)
+
+A reference may carry a **request shape**: every field of a request a node sees but the prompt (its
+system prompt and other messages before the prompt, tools, `tool_choice`, sampling, `max_tokens`,
+`reasoning_effort`, `chat_template_kwargs`), taken from a real request of the traffic the nodes
+serve. Each probe is then that request with the secret prompt as its last user message. The
+gateway adds `model`, `stream` and `stream_options` as it does to every request, and its default
+`max_tokens` when the shape has none. A test (`e2e/modelcheck_shape_test.go`) checks that a probe
+and the science request its shape came from are the same request in every field a node sees but the
+prompt text.
+
+- **Recording.** `modelcheck record -shape` sends each prompt in the shape, streamed as the probe is,
+  but greedy: the shape's sampling (temperature, top-p, top-k, min-p, penalties, seed) is left out
+  and the temperature is 0. llama-server reports each position's top probabilities from the model's
+  logits before sampling, so a probe that samples gets numbers comparable with the greedy
+  recording; it only leaves the greedy answer sooner. The thinking switch, `reasoning_effort`, the
+  tools and the system prompt change the prompt the model reads, so they stay in the recording as
+  in the probe.
+- **Probabilities.** llama-server refuses `logprobs` on a streamed request with tools ("logprobs is
+  not supported with tools + stream", b12342 and b12774), so a shaped probe asks with `n_probs` (20),
+  llama-server's own field, which puts the same entries in the same place of each chunk. The cover
+  share then goes on requests of the shape's kind (with tools, if it has them) and adds `n_probs`.
+- **Sampled probes.** A probe whose shape samples (a temperature above 0, or none, which leaves the
+  engine's default) is compared up to the first position where its answer leaves the reference's,
+  as before. A difference there counts as a confident flip only when the reference gave the node's
+  token less than 0.1% (or, for an answer that stopped, left the end less than that), instead of the
+  greedy margin of 0.5 nats. The KL statistic is the same (per position, averaged over a group).
+  These limits have not been measured on honest nodes in a sampled shape yet: before `withhold` or
+  a shaped admission set relies on them, run `aisathome-node modelcheck -ref <the shaped reference>`
+  (it samples as the probes do) on the recording card and on other honest cards, and watch the
+  observe-only results of our own nodes.
+- **When the traffic changes.** A shape is a snapshot. When opencode, a project's prompt or its
+  sampling changes, probes stand out again. The gateway counts the requests of the shape's kind to
+  checked nodes and, once a day, logs a warning ("no request of the last day had the probes'
+  request shape") when 20 or more came and none had the shape's fields (all but the messages, and
+  the check's own). Then take a new shape and record the reference again.
+- **Taking a shape.** `aisathome-node modelcheck shape -listen 127.0.0.1:8999 -out shape.json` waits
+  for one chat request (answered with an error) and writes its shape. Point a project's agent at
+  `http://127.0.0.1:8999/v1` for one step, with the configuration and opencode release the runners
+  use. Or pass a request body as a node got it with `-from body.json`. Either way only the leading
+  system messages are kept, not the task or the conversation. The shape holds the project's system
+  prompt: it is written readable by its owner only, and a reference recorded with it too; keep both
+  with the gateway's secrets.
+- **Admission sets** need no shape: a node without an account gets nothing but probes until it is
+  admitted, so its probes have nothing to stand apart from. Keep them format 1, under the measured
+  greedy limits. The ongoing (secret) set is the one to record in the shape of the traffic.
+- **What remains.** A shape removes the request's fields as a sign. It does not remove:
+  - the prompt's content and the conversation's depth: a probe is a first turn (system prompt and
+    one user message) whose user message is not a task the node has seen, while most science
+    requests continue a conversation the node holds in its cache;
+  - the shape's dynamic parts (a date or a working directory in an agent's system prompt) once they
+    move on, until the shape is taken again;
+  - the request for probabilities, unless `cover_share` is 1 (each covered request costs the node
+    some throughput and the gateway some bandwidth);
+  - timing: the probes' arrival is random and they take only a free slot, but a node that sees a
+    request when no runner of a project it serves is active can guess;
+  - public statistics: task pages count a project's requests in flight; probes are in no statistic,
+    so a node that watches them while it serves can correlate.
+
+  Neither the X-Aisathome-Task header nor the key or account of a request reaches a node, and the
+  operator's page shows a probe with tools as the node's last science request, so those are no
+  sign.
+
 
 ## File format
 
-`aisathome-modelcheck/1`: one JSON object, gzipped for the built-ins.
+`aisathome-modelcheck/1`: one JSON object, gzipped for the built-ins. `aisathome-modelcheck/2` is the
+same with a request shape in `request.shape`; programs before this format refuse it, and a format-1
+file is read and written as before (no `shape` key), so the published references and format-1
+secret sets keep working. The built-in references stay format 1: an operator's check of their own
+engine has no traffic to look like, and `TestBuiltins` requires the published request.
 
 | Field | Content |
 |---|---|
@@ -166,7 +249,7 @@ when probed, not that it wrote the other answers: that is the replay's job.
 | `model` | `file` (name only, never a path), `sha256`, `ftype` (llama.cpp's file type) |
 | `gpu` | `name` (nvidia-smi's) and `cap` (compute capability) |
 | `server` | `tier`, `ctx`, `slots`, `kv`, `speculation` |
-| `request` | `max_tokens`, `top_logprobs`, `thinking` |
+| `request` | `max_tokens`, `top_logprobs`, `thinking`, and in format 2 `shape` (the request shape, an object) |
 | `results` | per prompt: `id`, `text`, `tokens`: per position `k` (the chosen token's bytes in hex) and `top` (`[hex bytes, logprob]` pairs) |
 
 A run saved with `-out` has the same format, so `modelcheck compare -ref A -run B` compares any

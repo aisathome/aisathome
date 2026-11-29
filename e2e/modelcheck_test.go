@@ -76,8 +76,11 @@ type mcEngine struct {
 	mu        sync.Mutex
 	probes    []map[string]any
 	people    atomic.Int32
-	coverSeen atomic.Int32 // people's requests that asked for logprobs
+	coverSeen atomic.Int32 // people's requests that asked for logprobs (or n_probs)
 	toolCmd   string       // if set, a request that is no probe gets a bash tool call running it
+	others    []map[string]any
+	tail      int          // a probe's answer goes on for this many more chunks (without logprobs)
+	cut       atomic.Int32 // probes stopped by the gateway during the tail
 }
 
 func bytesList(key string) []int {
@@ -123,12 +126,16 @@ func (e *mcEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if res == nil {
 		e.people.Add(1)
-		if body["logprobs"] == true {
+		e.mu.Lock()
+		e.others = append(e.others, body)
+		e.mu.Unlock()
+		asked := body["logprobs"] == true || body["n_probs"] != nil
+		if asked {
 			e.coverSeen.Add(1)
 		}
 		for _, piece := range []string{"Hello", ", ", "world"} {
 			lp := ""
-			if body["logprobs"] == true {
+			if asked {
 				lp = fmt.Sprintf(`,"logprobs":{"content":[{"id":1,"token":%q,"bytes":[72],"logprob":-0.1,"top_logprobs":[{"id":1,"token":%q,"bytes":[72],"logprob":-0.1}]}]}`, piece, piece)
 			}
 			fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":%q},\"finish_reason\":null%s}]}\n\n", piece, lp)
@@ -165,11 +172,28 @@ func (e *mcEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, "data: %s\n\n", b)
 			flush()
 		}
+		for i := 0; i < e.tail; i++ {
+			select { // paced, so that the gateway's stop arrives before the tail ends
+			case <-r.Context().Done():
+				e.cut.Add(1)
+				return
+			case <-time.After(50 * time.Microsecond):
+			}
+			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"x\"},\"finish_reason\":null}]}\n\n")
+			flush()
+		}
 	}
 	fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
 	fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":3}}\n\n")
 	fmt.Fprint(w, "data: [DONE]\n\n")
 	flush()
+}
+
+// otherBodies are the bodies of the requests that were no probe.
+func (e *mcEngine) otherBodies() []map[string]any {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]map[string]any(nil), e.others...)
 }
 
 func (e *mcEngine) probeBodies() []map[string]any {
