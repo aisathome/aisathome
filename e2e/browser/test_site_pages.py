@@ -14,7 +14,7 @@ import re
 import xml.etree.ElementTree as ET
 
 import pytest
-from conftest import DIST, SRC
+from conftest import DIST, SRC, gateway_answer
 from playwright.sync_api import expect
 
 ASSESSMENT = "/devlog/2-cases-for-ai-inference-at-home-for-science/"
@@ -403,7 +403,7 @@ def test_about_page_links_issues_not_discussions(site_pages, dist_url):
 
 # ---- the live strip (a fixed /v1/stats)
 
-STATS = {"updated": "2026-11-13T16:10:23Z", "nodes": {"online": 2}, "total": {"completed": 11_000, "tokens": 5_250_000}}
+STATS = gateway_answer("stats.json", {"updated": "2026-11-13T16:10:23Z", "nodes.online": 2, "total.completed": 11_000, "total.tokens": 5_250_000})
 TOKENS_LABEL = "Tokens processed at home"
 TOKENS_NOTE = "on consumer GPUs with open models, not OpenAI, Anthropic or Google"
 
@@ -515,11 +515,7 @@ def test_the_menu_marks_the_current_section(site_pages, dist_url):
 # ---- the network page's credit tiles with large numbers (a fixed /v1/stats/credit)
 
 def _credit(total: float) -> str:
-    return json.dumps({"updated": "2026-11-13T12:00:00Z", "nodes": {"online": 1, "with_credit": 12},
-                       "total": {"credit": total, "today": 48211.3, "recent_average": 0.5},
-                       "volunteers": {"count": 34, "nodes": 1, "credit": 12.5, "today": 1.2, "recent_average": 0.5},
-                       "anonymous": {"count": 0, "credit": 0, "today": 0}, "maintainer": {"nodes": 0, "credit": 0, "today": 0},
-                       "top": [{"rank": 1, "name": "alice", "total_credit": 12.5, "today": 1.2, "recent_average": 0.5, "nodes": 1}]})
+    return json.dumps(gateway_answer("credit.json", {"total.credit": total, "total.today": 48211.3, "volunteers.count": 34, "nodes.with_credit": 12}))
 
 
 @pytest.mark.parametrize("width", [390, 820, 1400])

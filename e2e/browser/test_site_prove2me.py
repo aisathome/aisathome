@@ -30,6 +30,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from conftest import gateway_answer
 from playwright.sync_api import expect
 
 SRC = Path(__file__).resolve().parents[2]
@@ -1210,10 +1211,12 @@ def test_the_chart_hides_when_nothing_is_accepted_and_comes_back(pages, site, re
 
 # ---- the status block at the top: the whole queue as one bar in parts per trial, a line per open trial, the numbers
 
-STATS = {"updated": "2026-11-18T14:58:00Z", "nodes": {"online": 2, "busy": 1, "slots": 2, "held": 0, "paused": 0},
-         "today": {"requests": 10, "projects": {"prove2me": {"requests": 4}}},
-         "total": {"requests": 100, "projects": {"prove2me": {"requests": 40, "prompt_tokens": 1000, "cached_tokens": 100,
-                                                             "completion_tokens": 50, "node_seconds": 3600}}}}
+STATS = gateway_answer("stats.json", {
+    "updated": "2026-11-18T14:58:00Z", "nodes.online": 2, "nodes.busy": 1, "nodes.slots": 2, "today.requests": 10,
+    "today.projects.prove2me.requests": 4, "total.requests": 100, "total.projects.prove2me.requests": 40,
+    "total.projects.prove2me.prompt_tokens": 1000, "total.projects.prove2me.cached_tokens": 100,
+    "total.projects.prove2me.uncached_prompt_tokens": 900, "total.projects.prove2me.completion_tokens": 50,
+    "total.projects.prove2me.node_seconds": 3600})
 
 
 def _two_open(records):

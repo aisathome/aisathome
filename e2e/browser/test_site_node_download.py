@@ -18,6 +18,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from conftest import gateway_answer
 from playwright.sync_api import expect
 
 SRC = Path(__file__).resolve().parents[2]
@@ -29,8 +30,8 @@ RELEASE_TS = SRC / "site/src/data/node-release.ts"
 # The build's copy (the page without JavaScript, and whenever the gateway's answer is not shown).
 BUILD_VERSION = re.search(r"\tversion: '(v[0-9.]+)'", RELEASE_TS.read_text()).group(1)
 BUILD_HREF = RELEASES + "latest/download/AIsAtHome-node-setup.exe"
-NEWER = {"version": "v99.1.0", "installerBytes": 400 * 2**20, "bundleBytes": 612_000_000, "versionFreeInstaller": True,
-         "fetched_at": "2026-11-26T12:00:00Z"}
+NEWER = gateway_answer("node-release.json", {"version": "v99.1.0", "installerBytes": 400 * 2**20, "bundleBytes": 612_000_000,
+                                              "versionFreeInstaller": True})
 ANDROID_UA = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
 
 

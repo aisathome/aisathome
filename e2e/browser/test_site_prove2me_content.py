@@ -17,7 +17,7 @@ import json
 import re
 
 import pytest
-from conftest import DIST as DIST_DIR, SRC
+from conftest import DIST as DIST_DIR, SRC, gateway_answer
 from playwright.sync_api import expect
 
 JSON = "/science/prove2me.json"
@@ -153,14 +153,11 @@ TOK = ("prompt_tokens", "cached_tokens", "output_tokens")
 O04 = "https://prove2.me/theorems/7f145aaf-e97f-4d4f-bd5a-1b6d57c5d1fa"
 
 
-STATS = {"updated": "2026-11-13T16:10:23Z", "nodes": {"online": 2, "slots": 2, "busy": 2, "paused": 0, "held": 0},
-         "today": {"date": "2026-11-13", "requests": 400, "completed": 390, "prompt_tokens": 1, "completion_tokens": 1,
-                   "projects": {"prove2me": {"requests": 100, "prompt_tokens": 3_700_000, "completion_tokens": 190_000,
-                                             "node_seconds": 7949.2}}},
-         "total": {"requests": 12_000, "completed": 11_000, "tokens": 5, "since": "2026-10-06",
-                   "projects": {"prove2me": {"requests": 1234, "prompt_tokens": 14_000_000, "completion_tokens": 700_000,
-                                             "cached_tokens": 13_000_000, "uncached_prompt_tokens": 1_000_000,
-                                             "node_seconds": 36_000}}}}
+STATS = gateway_answer("stats.json", {
+    "updated": "2026-11-13T16:10:23Z", "nodes.online": 2, "nodes.slots": 2, "nodes.busy": 2, "today.requests": 400,
+    "today.projects.prove2me.requests": 100, "total.projects.prove2me.requests": 1234, "total.projects.prove2me.prompt_tokens": 14_000_000,
+    "total.projects.prove2me.completion_tokens": 700_000, "total.projects.prove2me.cached_tokens": 13_000_000,
+    "total.projects.prove2me.uncached_prompt_tokens": 1_000_000, "total.projects.prove2me.node_seconds": 36_000})
 
 
 def _open_all(page, sel="details[data-p2m-trial], [data-p2m-now] details[data-leaf-detail], details[data-p2m-list], details[data-p2m-alltasks]"):
