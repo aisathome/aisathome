@@ -46,9 +46,10 @@ type taskStore struct {
 	compactAge func(project string) time.Duration
 	// maxFull: maxFullBytes; a test lowers it.
 	maxFull int
-	// workers: when each project's workers last claimed (a task or none) or renewed a lease, in
-	// memory: how many runner workers can feed science now (connector demand).
-	workers map[string]map[string]time.Time
+	// workers: when each project's workers last claimed (a task or none), renewed a lease or said
+	// they wait at their runner's slot gate (a claim with waiting), in memory: how many runner
+	// workers can feed science now (connector demand).
+	workers map[string]map[string]workerSeen
 	// inflight: per project and task, the model calls in flight that named it (tasks_live.go), under
 	// liveMu alone: a request's start never waits for mu.
 	liveMu   sync.Mutex
@@ -57,7 +58,7 @@ type taskStore struct {
 
 func newTaskStore(dir string, log *slog.Logger) *taskStore {
 	return &taskStore{dir: dir, now: time.Now, log: log, byPr: map[string]*projectTasks{}, write: writeFileAtomic, maxFull: maxFullBytes,
-		workers:    map[string]map[string]time.Time{},
+		workers:    map[string]map[string]workerSeen{},
 		inflight:   map[liveKey]int64{},
 		compactAge: func(string) time.Duration { return defaultCompactDays * 24 * time.Hour }}
 }
@@ -800,23 +801,36 @@ func (s *taskStore) noteNode(project, id, class string) {
 	slices.Sort(t.NodeClasses)
 }
 
-// workerFresh: a worker that claimed or renewed within this long counts as running (workers poll
-// for a task every minute when idle and renew leases every minute).
+// workerFresh: a worker that claimed, renewed or said it waits at the slot gate within this long
+// counts as running (workers poll for a task every minute when idle, their slot gate says it waits
+// at most every minute, and they renew leases every minute).
 const workerFresh = 5 * time.Minute
 
 // maxWorkersSeen bounds the workers remembered per project (names come from the project's key).
 const maxWorkersSeen = 1024
 
-// sawWorker records that worker of project was active at now. Holds s.mu.
+// workerSeen is when a worker was last active, and whether that was a wait at its runner's slot
+// gate (waiting) rather than a claim or a renewal.
+type workerSeen struct {
+	at      time.Time
+	waiting bool
+}
+
+// sawWorker records that worker of project was active at now (a claim or a renewal). Holds s.mu.
 func (s *taskStore) sawWorker(project, worker string, now time.Time) {
+	s.seen(project, worker, workerSeen{at: now})
+}
+
+// seen records a worker's activity. Holds s.mu.
+func (s *taskStore) seen(project, worker string, at workerSeen) {
 	m := s.workers[project]
 	if m == nil {
-		m = map[string]time.Time{}
+		m = map[string]workerSeen{}
 		s.workers[project] = m
 	}
 	if _, ok := m[worker]; !ok && len(m) >= maxWorkersSeen {
-		for w, at := range m {
-			if now.Sub(at) > workerFresh {
+		for w, ws := range m {
+			if at.at.Sub(ws.at) > workerFresh {
 				delete(m, w)
 			}
 		}
@@ -824,18 +838,33 @@ func (s *taskStore) sawWorker(project, worker string, now time.Time) {
 			return
 		}
 	}
-	m[worker] = now
+	m[worker] = at
+}
+
+// waiting records that worker of project would claim a task now but waits at its runner's slot
+// gate for a model slot (a claim with waiting: true). It leases nothing; the worker counts as
+// active, as a claim would make it, so the connector demand sees the sessions the slots hold back.
+func (s *taskStore) waiting(project, worker string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, now, err := s.open(project)
+	if err != nil {
+		return err
+	}
+	s.seen(project, worker, workerSeen{at: now, waiting: true})
+	return nil
 }
 
 // scienceLoad is a project's open tasks (queued or leased) and the workers that can run them now:
-// those active within workerFresh, and at least the distinct workers holding a lease (after a
-// restart, before they renew).
-func (s *taskStore) scienceLoad(project string) (open, workers int) {
+// those active within workerFresh (a claim, a renewal or a wait at the slot gate), and at least the
+// distinct workers holding a lease (after a restart, before they renew). waiting is how many of
+// those workers last said they wait at the slot gate and hold no lease.
+func (s *taskStore) scienceLoad(project string) (open, workers, waiting int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, err := s.load(project)
 	if err != nil {
-		return 0, 0
+		return 0, 0, 0
 	}
 	now := s.now()
 	leasing := map[string]bool{}
@@ -850,10 +879,14 @@ func (s *taskStore) scienceLoad(project string) (open, workers int) {
 			}
 		}
 	}
-	for w, at := range s.workers[project] {
-		if now.Sub(at) <= workerFresh {
-			leasing[w] = true
+	for w, ws := range s.workers[project] {
+		if now.Sub(ws.at) > workerFresh {
+			continue
 		}
+		if ws.waiting && !leasing[w] {
+			waiting++
+		}
+		leasing[w] = true
 	}
-	return open, len(leasing)
+	return open, len(leasing), waiting
 }

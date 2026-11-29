@@ -1122,6 +1122,7 @@ serve does not wait for one: it is answered as unknown at once, as while `pilots
 ```
 science sessions = Σ over projects with agent_ok:
                    min(open tasks, runner workers active in the last 5 minutes)
+                   (active: claimed, renewed a lease, or waits at its slot gate for a model slot)
 have             = sessions_per_slot × GPU slots online that those projects may use
                    (held and paused nodes and this connector's own pilots left out)
 science pilots   = ceil(max(0, science sessions − have) / sessions_per_slot)
@@ -1170,9 +1171,26 @@ the largest. So a connector that names no tier gets the largest kind for the who
 (they serve every tier's need), and its `cancel_unsent` is only surplus of that kind. A node's
 slots count for a project with a floor only as far as its models with that much context have them.
 
-Open tasks are queued or leased; a runner worker counts once it claims (a task or none) or renews a
-lease, and the distinct workers holding leases count after a restart. The answer shows each part
-(`science`, `chat` with `opt_ins`, the accounts that opted in to chat and API on their pilots and, under the chat rules, accepted the operator terms, `pilots` by state with `unconnected` apart from `bound`, `capped_by`). The spend cap is a hook for the monthly cap on
+Open tasks are queued or leased; a runner worker counts once it claims (a task or none), renews a
+lease or says it waits at its slot gate, and the distinct workers holding leases count after a restart.
+
+**A worker waiting for a model slot counts.** A runner's slot gate (the harness's `slotgate.py`) holds
+a worker back while the project's leased model tasks fill `per_slot` × the GPU slots online, so that
+worker claims nothing. Counted only by its claims, it would be invisible: the slots online would cap
+the sessions that count at those they already serve (`have`), and no pilot could be asked for while
+any GPU is online (seen on 2026-11-29: 46 open tasks, about 10 workers, 2 busy slots, no pilot
+wanted). So the gate says it waits, at most once a minute, with a claim of `{"worker", "waiting":
+true}`: it leases nothing (204) and counts the worker as active for 5 minutes, like a claim. It takes
+the worker only (anything else with it: 400). `science.runner_workers_waiting` is how many of
+`runner_workers` last said they wait and hold no lease. An older gateway refuses the field (400,
+nothing claimed) and an older harness never sends it; either way the demand is as before. A waiting
+worker asks for GPUs, never for runners: runner autoscaling sizes the pool by the `demand` of
+`/v1/stats/pressure`, min(open tasks, science slots), which counts no workers. The sessions need no
+cap of their own by the tasks not yet leased: a leased task beyond the slots online waits for a slot
+too, and the sessions the slots serve are taken off as `have`.
+
+The answer shows each part
+(`science` with `runner_workers_waiting`, `chat` with `opt_ins`, the accounts that opted in to chat and API on their pilots and, under the chat rules, accepted the operator terms, `pilots` by state with `unconnected` apart from `bound`, `capped_by`). The spend cap is a hook for the monthly cap on
 feeding pilots with science; none is set yet. The science part counts the same open
 tasks and slots as runner autoscaling's demand, seen from the other side: there runners are
 bounded by GPU slots, here pilots by runners, so neither grows the other from nothing; the runner

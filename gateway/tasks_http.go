@@ -164,6 +164,19 @@ func (g *Gateway) handleTaskClaim(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if c.Waiting { // a wait at the runner's slot gate: seen, nothing leased
+		if c.Lease != "" || c.LeaseSec != 0 || len(c.Kinds) > 0 || c.MaxClass != 0 || c.Task != "" || c.HoldSec != nil ||
+			c.Result != nil || c.Reason != "" || c.Requeue || c.ClosedBy != "" {
+			apiError(w, http.StatusBadRequest, "a claim with waiting takes worker only")
+			return
+		}
+		if err := g.tasks.waiting(id, c.Worker); err != nil {
+			taskError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if c.LeaseSec == 0 {
 		c.LeaseSec = defaultLeaseSec
 	}
@@ -182,7 +195,7 @@ func (g *Gateway) handleTaskClaim(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if c.Lease != "" || c.Result != nil || c.Reason != "" || c.Requeue || c.ClosedBy != "" {
-		apiError(w, http.StatusBadRequest, "claim takes worker, lease_seconds, kinds, max_class, task and hold_seconds only")
+		apiError(w, http.StatusBadRequest, "claim takes worker, lease_seconds, kinds, max_class, task, hold_seconds and waiting only")
 		return
 	}
 	if c.HoldSec != nil && (*c.HoldSec < 0 || *c.HoldSec > int(affinityWindow/time.Second)) {
@@ -226,8 +239,8 @@ func (g *Gateway) leaseRequest(w http.ResponseWriter, r *http.Request, limit int
 	if err == nil && (len(c.Lease) != 32 || strings.Trim(c.Lease, "0123456789abcdef") != "") {
 		err = errors.New("lease: the id the claim returned")
 	}
-	if err == nil && (c.LeaseSec != 0 || len(c.Kinds) > 0 || c.MaxClass != 0 || c.Task != "" || c.HoldSec != nil) {
-		err = errors.New("lease_seconds, kinds, max_class, task and hold_seconds belong to a claim")
+	if err == nil && (c.LeaseSec != 0 || len(c.Kinds) > 0 || c.MaxClass != 0 || c.Task != "" || c.HoldSec != nil || c.Waiting) {
+		err = errors.New("lease_seconds, kinds, max_class, task, hold_seconds and waiting belong to a claim")
 	}
 	if err != nil {
 		apiError(w, http.StatusBadRequest, err.Error())
@@ -332,7 +345,7 @@ func (g *Gateway) handleTaskCancel(w http.ResponseWriter, r *http.Request) {
 	if !decodeTaskBody(w, r, maxTaskControlBody, &c) {
 		return
 	}
-	if c.Worker != "" || c.Lease != "" || c.LeaseSec != 0 || len(c.Kinds) > 0 || c.MaxClass != 0 || c.Result != nil || c.Requeue || c.Task != "" || c.HoldSec != nil {
+	if c.Worker != "" || c.Lease != "" || c.LeaseSec != 0 || len(c.Kinds) > 0 || c.MaxClass != 0 || c.Result != nil || c.Requeue || c.Task != "" || c.HoldSec != nil || c.Waiting {
 		apiError(w, http.StatusBadRequest, "cancel takes a reason and closed_by only")
 		return
 	}

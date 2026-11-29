@@ -49,7 +49,9 @@
 // task that came back is held for its last worker for the lease's hold (affinityWindow unless the
 // claim set hold_seconds; it has the checkpoint), then anyone may
 // claim it. A claim may name one task (`task`): a worker takes back the task whose lease it lost, to
-// resume from its own checkpoint.
+// resume from its own checkpoint. A claim with `waiting` (the worker only) takes nothing and answers
+// 204: the worker would claim but waits at its runner's slot gate for a model slot, and counts as an
+// active worker for the connector demand (connector_demand.go) as a claim would make it.
 //
 // Retention (replacing the export gate of 2026-10-27): the gateway keeps every
 // task. A finished task is never dropped and never makes create refuse a new one; `exported` is an
@@ -310,6 +312,10 @@ type taskControl struct {
 	// an expiry, 0 to affinityWindow seconds; absent: affinityWindow. 0 for a worker whose checkpoints
 	// any worker can resume (the stateless spot runner keeps them in S3, 2026-11-12).
 	HoldSec *int `json:"hold_seconds,omitempty"`
+	// Waiting (claim): the worker would claim now but waits at its runner's slot gate for a model
+	// slot. Nothing is leased (204); the worker counts as active for the connector demand
+	// (connector_demand.go). Takes worker only. An older gateway refuses the field (400).
+	Waiting bool `json:"waiting,omitempty"`
 }
 
 func (t *Task) event(at time.Time, what, worker, note string) {
