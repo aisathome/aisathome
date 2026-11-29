@@ -78,8 +78,10 @@ func clientRAMPct(dir string) (float64, string) {
 
 type ramPct struct{ busy, idle float64 }
 
-// ramPrefs reads the RAM limits from one preferences file: the lowest value of each tag anywhere in
-// it (at the top or in any venue). A value of 0 is the client's "no limit", 100.
+// ramPrefs reads the RAM limits from one preferences file: the lowest value of each tag among the
+// preferences' own elements, the children of the <global_preferences> root and of a <venue> among
+// them (lib/prefs.cpp's layout); the same tag nested anywhere else does not count. A value of 0 is
+// the client's "no limit", 100.
 func ramPrefs(path string) (ramPct, bool, bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -99,7 +101,17 @@ func ramPrefs(path string) (ramPct, bool, bool, error) {
 	gotBusy, gotIdle := false, false
 	d := xml.NewDecoder(bytes.NewReader(b))
 	d.Strict = false
-	tag := ""
+	var open []string // the open elements, outermost first
+	// own reports whether the innermost open element is one of the preferences' own.
+	own := func() bool {
+		switch {
+		case len(open) == 2:
+			return open[0] == "global_preferences" && open[1] != "venue"
+		case len(open) == 3:
+			return open[0] == "global_preferences" && open[1] == "venue"
+		}
+		return false
+	}
 	for {
 		tok, err := d.Token()
 		if errors.Is(err, io.EOF) {
@@ -110,10 +122,16 @@ func ramPrefs(path string) (ramPct, bool, bool, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			tag = t.Name.Local
+			open = append(open, t.Name.Local)
 		case xml.EndElement:
-			tag = ""
+			if len(open) > 0 {
+				open = open[:len(open)-1]
+			}
 		case xml.CharData:
+			if len(open) == 0 || !own() {
+				continue
+			}
+			tag := open[len(open)-1]
 			if tag != tagRAMBusy && tag != tagRAMIdle {
 				continue
 			}

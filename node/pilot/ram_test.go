@@ -160,3 +160,29 @@ func TestClientPrefsTooLarge(t *testing.T) {
 		t.Errorf("a file past the limit: %g from %q, want the defaults", got, from)
 	}
 }
+
+// Only the preferences' own elements count: those at the top of <global_preferences> and those of a
+// <venue> there, never the same tag nested in some other element, and nothing outside the root.
+func TestClientPrefsOnlyTheirOwnElements(t *testing.T) {
+	for name, body := range map[string]string{
+		"inside another element": `<global_preferences><ram_max_used_busy_pct>60</ram_max_used_busy_pct>
+<extra><ram_max_used_busy_pct>5</ram_max_used_busy_pct></extra></global_preferences>`,
+		"inside a nested venue": `<global_preferences><ram_max_used_busy_pct>60</ram_max_used_busy_pct>
+<venue name="home"><other><ram_max_used_busy_pct>5</ram_max_used_busy_pct></other></venue></global_preferences>`,
+		"another root": `<global_preferences><ram_max_used_busy_pct>60</ram_max_used_busy_pct></global_preferences>
+<something_else><ram_max_used_busy_pct>5</ram_max_used_busy_pct></something_else>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writePrefs(t, dir, clientPrefsFile, body)
+			if got, _ := clientRAMPct(dir); got != 60 {
+				t.Errorf("%g, want 60 (the top-level value only)", got)
+			}
+		})
+	}
+	dir := t.TempDir()
+	writePrefs(t, dir, clientPrefsFile, `<venue name="x"><ram_max_used_busy_pct>5</ram_max_used_busy_pct></venue>`)
+	if got, _ := clientRAMPct(dir); got != 50 {
+		t.Errorf("no <global_preferences> root: %g, want the default 50", got)
+	}
+}
