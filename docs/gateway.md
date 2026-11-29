@@ -764,7 +764,8 @@ aisathome-gateway accounts nodes per-account 10   # node tokens per account (max
 aisathome-gateway accounts nodes anon close|open  # stop or allow new nodes without an account (anon_closed)
 aisathome-gateway accounts nodes anon limit 25    # the pool of nodes without an account (max_anon_nodes, default 25; "default" unsets it)
 aisathome-gateway accounts node-revoke n-1a2b3c4d # delete one node token (a node without an account's too: a-…)
-aisathome-gateway accounts node-clear n-1a2b3c4d  # let a held node serve again
+aisathome-gateway accounts node-clear n-1a2b3c4d  # let a held node serve again (a pilot: also lift the host hold it made)
+aisathome-gateway accounts host-clear boinc host 11 # lift a connector's hold on a host (or "user 5")
 aisathome-gateway accounts guard-log [n-1a2b3c4d] # recent stops, holds and flags with what matched (14 days)
 aisathome-gateway accounts node-checks [7] [n-1a2b3c4d] # answer checks and signals per node over the last days
 aisathome-gateway accounts node-failures [7] [n-1a2b3c4d] # how attempts ended per node and model (tier): cut, context exceeded, parse errors, failures, refusals
@@ -923,6 +924,8 @@ gateway is BOINC-specific beyond the configuration.
   "unsent_buffer": 2,
   "max_credit_per_pilot": 150000,
   "max_credit_per_account_day": 1800000,
+  "hold_hours": 72,
+  "hold_users": false,
   "pilot_tiers": [{"name": "standard", "ctx": 81920}, {"name": "big", "ctx": 196608}],
   "accounts": {
     "name": "BOINC",
@@ -950,6 +953,8 @@ gateway is BOINC-specific beyond the configuration.
 | `unsent_buffer` | Created pilots no machine has taken yet, at most (default 2). |
 | `max_credit_per_pilot`, `max_credit_per_account_day` | Credit caps (default 150,000 and 1,800,000; `-1`: none). See `docs/credit.md`. |
 | `credit_hold_minutes` | How long after its last disconnect an ended pilot's credit becomes final (default 1440, a day; 10 to 20160). Until then a guard hold or the model check can still withhold it. Shorten it only where the credit counts for nothing, such as a staging gateway whose bridge grants BOINC credit 0, so that a test sees the credit reach BOINC the same hour. |
+| `hold_hours` | When one of its pilots is held (a guard stopped its answer, or the model check failed it while withholding), the connector host it ran on (BOINC's host id, from the bind) is held this long: a pilot bound to that host meanwhile is ended at its bind (`end_reason` `host held: <rule>`), its credential refused and its credit withheld, and the host's other open pilots end the same way when the hold starts. Unset: 72; `0`: until the operator clears it (`accounts host-clear`, or `node-clear` of the held pilot); at most 8760. See "Held hosts" below. |
+| `hold_users` | Off by default. On, such a hold also holds the pilot's connector user, with all of that user's hosts. |
 | `pilot_tiers` | Optional: the kinds of pilot it brings, by the context their model serves (the node's tiers: `standard`, 16 GB cards at 81,920 tokens; `big`, 24 GB cards at 196,608). Names 1-32 lower-case letters, digits, `_` or `-`; names and contexts distinct; at most 8. A pilot is created for one tier, and the demand says how many of each are wanted ("Pilots wanted"). The gateway routes a pilot by what it announces once connected; the tier only sizes the demand. None: one kind of pilot, as before tiers. |
 | `accounts` | Optional: people link their account to the connector's users from the account page ("Linked accounts" below). `name` as people know the connector; `attach_url` (https) what machines attach to; `attach_command` the one-line attach, `{url}` and `{key}` replaced; `key_url` (https) where people find the account key to claim with (BOINC: `weak_auth.php`, which shows both keys); `address_domain` the domain of the pseudonymous addresses (mail to it should be dropped). |
 
@@ -967,7 +972,7 @@ refused):
 | `POST /v1/connectors/{id}/pilots` `{"deadline": "<RFC 3339>", "tier": "<name>"}` | Create a pilot: `{"pilot": {...}, "credential": "pc-…"}`, 201. The credential is shown only here; only its SHA-256 is stored. `tier` is one of `pilot_tiers` (none given: the largest, so a connector from before tiers keeps working; an unknown one, or any for a connector without tiers, 400); the record keeps it as `tier`. 409 at `max_pilots`, 429 over `mint_per_hour` |
 | `GET /v1/connectors/{id}/pilots?state=&limit=` | Its pilots, newest first (`limit` 1-500, default 100) |
 | `GET /v1/connectors/{id}/pilots/{pid}` | One pilot: `tier` (with `pilot_tiers`), state, deadline, user/host/team, `account` (`linked` or `unclaimed`, never which), times, `close_reason`, `end_reason`, `connections`, `served_seconds`, `requests` (answers that went to the client, whole or in part), `failed` (the others), `self_served`, `tokens`, `metered_credit`, `credit`, `withheld`, `agent` |
-| `POST /v1/connectors/{id}/pilots/{pid}/bind` `{"user", "host", "team"}` | Who runs it: the connector's own ids (1-64 letters, digits, `.`, `_`, `:` or `-`; never an address). Binding again with the same ids changes nothing; other ids, or an ended pilot, get 409 |
+| `POST /v1/connectors/{id}/pilots/{pid}/bind` `{"user", "host", "team"}` | Who runs it: the connector's own ids (1-64 letters, digits, `.`, `_`, `:` or `-`; never an address). Binding again with the same ids changes nothing; other ids, or an ended pilot, get 409. Answer: `{"pilot": {...}}`; when the host (or, with `hold_users`, the user) is held, the pilot is ended at once (`state` `ended`, `end_reason` `host held: <rule>`, `withheld` set): the bind still succeeds, since BOINC has already sent the work unit |
 | `POST /v1/connectors/{id}/pilots/{pid}/reported` `{"outcome": "success\|error\|cancelled\|expired"}` | Its work item is done (or was cancelled): the pilot ends (`end_reason` `reported: <outcome>`) and its connection, if any, is closed. Idempotent |
 | `POST /v1/connectors/{id}/users/{user}/operator-terms` `{"version", "accepted_at"}` | The connector's user accepted the operator terms (BOINC: the bridge, when BOINC records the user's ENROLL consent to `terms_of_use.txt`, which holds the operator terms). `version` the terms version accepted, `accepted_at` when (RFC 3339; stored as sent; at most a minute ahead of the gateway's clock, more is refused; a withdrawal is recorded after any acceptance it withdraws and never moves back, so a retried record never undoes it). An optional `country` is accepted and ignored. Recorded on the user's account, the linked one or a new unclaimed one; a record older than the account's acceptance or withdrawal changes nothing. Answer: `{"recorded", "current", "current_version", "account_kind"}`: `recorded` whether this call changed the record, `current` whether the account's acceptance is current now (its pilots serve chat only once it has also opted in to chat and API on them, "What a pilot may serve"). The user's connected pilots follow within the call |
 | `GET /v1/connectors/{id}/pilots/{pid}/credit` | `{"pilot", "state", "final", "final_at", "credit", "withheld"}`: `credit` only once `final`; until then `final_at` says when (null while the pilot has not ended) |
@@ -1114,6 +1119,36 @@ the accounts file). While no account of a connector has opted in (with the opera
 rules apply), a person's request for a model only its pilots
 serve does not wait for one: it is answered as unknown at once, as while `pilots_chat_enabled` is off. Nothing here makes a pilot confidential: whoever runs the machine can read what it serves
 ("hardened, not confidential"). Public task views name a pilot's class as `pilot`.
+
+### Held hosts
+
+A pilot is one work unit, so a hold on the pilot alone (a guard stopped its answer, or the model
+check failed it while withholding) would last only until BOINC sends the same machine its next work
+unit. So the hold also holds the **connector host** the pilot ran on (BOINC's host id, from the bind)
+and, with `hold_users`, its connector user, for the connector's `hold_hours` (default 72; 0: until
+cleared). The holds are kept in the accounts file (`host_holds`), beside the node holds, so they
+survive a restart (`gateway/hostholds.go`).
+
+- **When it starts**, the host's other open pilots end at once (`end_reason` `host held: <rule>`),
+  their credit withheld: they run on the same machine from the same model file. The held pilot itself
+  stays held (it gets no requests, its credit withheld) until it leaves by its idle rule.
+- **While it lasts**, a pilot bound to the host is ended at its bind, its credit withheld (`withheld`
+  `host held: <rule>`, or `user held: <rule>`). The gateway cannot refuse the bind: BOINC has already
+  sent the work unit, and the bind only tells the gateway where. Ending it there refuses the
+  pilot's credential, so it never serves; it never counts as supply, so the demand makes a pilot for
+  another machine instead of waiting on this one. The task on the held host cannot connect and ends
+  idle; its result is then validated as invalid (`boinc/README.md`, "The validator"). The bridge does
+  not cancel the work unit: a task the project aborts does not lower the host's quota in BOINC, and the
+  host would only ask for its next one sooner. How many work units a held host takes is up to BOINC (its
+  quota for the host); each costs the project nothing but a pilot record.
+- **Where it shows**: `accounts nodes` ("Held connector hosts and users"), the ops page's card "Held
+  connector hosts", and the account page of the account linked to the pilot's connector user, which
+  says in plain words which host is held, until when, and whether a check found another model or a
+  safety check stopped an answer (no rule names, no numbers).
+- **Clearing**: `accounts node-clear <pilot>` (or "Clear hold" on the ops page) lifts the pilot's hold
+  and the host and user holds it made; `accounts host-clear <connector> host|user <id>` lifts one. The
+  gateway applies a change from the command line within seconds. A hold past its time is ignored and
+  dropped at the next hold.
 
 ### Pilots wanted
 

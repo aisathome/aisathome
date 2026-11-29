@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // check_set and check_pair of the pilot validator against credit files: a pilot's file makes its
-// result canonical and valid with that claimed credit; no file yet, or a file that is not one
-// non-negative number, is an error that changes nothing (the framework then leaves the work unit
-// for its next scan); a work unit that is not a pilot's is valid with no credit; a second result
-// is never valid.
+// result canonical and valid with that claimed credit; a file saying "withheld" makes it invalid,
+// with no canonical result; no file yet, or a file that is neither, is an error that changes
+// nothing (the framework then leaves the work unit for its next scan); a work unit that is not a
+// pilot's is valid with no credit; a second result is never valid.
 
 #include <cstdio>
 #include <cstdlib>
@@ -81,6 +81,26 @@ static void check(const char* name, bool wait, double credit) {
     if (failures == 0) printf("ok   %s\n", name);
 }
 
+// One result whose credit the gateway withheld: claimed, invalid, no canonical result, no credit.
+static void check_withheld(const char* name) {
+    std::vector<RESULT> rs{result(next_id++, name), result(next_id++, name)};
+    WORKUNIT wu;
+    wu.clear();
+    DB_ID_TYPE canonical = 99;
+    double dummy = 0;
+    bool retry = true;
+    int ret = check_set(rs, wu, canonical, dummy, retry);
+    if (retry) fail("asked for a retry", name);
+    if (ret != 0) fail("an error", name);
+    if (canonical != 0 || rs[0].validate_state != VALIDATE_STATE_INVALID || rs[0].claimed_credit != 0 || rs[0].opaque != 1 ||
+        rs[1].validate_state != VALIDATE_STATE_INVALID) {
+        printf("    canonical %lu, state %d, credit %f, opaque %d\n", (unsigned long)canonical, rs[0].validate_state,
+            rs[0].claimed_credit, (int)rs[0].opaque);
+        fail("withheld: not claimed and invalid without a canonical result", name);
+    }
+    if (failures == 0) printf("ok   %s (withheld)\n", name);
+}
+
 int main() {
     char tmpl[] = "/tmp/pilot-validator-XXXXXX";
     if (!mkdtemp(tmpl)) return 2;
@@ -102,9 +122,16 @@ int main() {
     put("p-00000000000d", "12 13\n");
     put("p-00000000000e", "nan\n");
     put("p-00000000000f", "");
+    put("p-0000000000a1", "withheld model check\n");
+    put("p-0000000000a2", "withheld\n");
+    put("p-0000000000a3", "withheld guard: download-and-execute");
+    put("p-0000000000a4", "withheldx\n");
+    put("p-0000000000a5", "withheld \x01\n");
+    put("p-0000000000a6", "withheld a\nb\n");
+    put("p-0000000000a7", "0 withheld\n");
 
     check("p-0123456789ab_0", false, 1234.5);
-    check("p-00000000000a_0", false, 0);        // withheld or idle: valid, 0
+    check("p-00000000000a_0", false, 0);        // idle (or a bridge from before "withheld"): valid, 0
     check("p-000000000001_0", true, 0);         // no file yet
     check("p-00000000000b_0", true, 0);         // negative
     check("p-00000000000c_0", true, 0);         // not a number
@@ -113,6 +140,13 @@ int main() {
     check("p-00000000000f_0", true, 0);         // empty
     check("p-test-20261118152746_0", false, 0); // a test work unit made by hand
     check("p-0123456789AB_0", false, 0);        // not a pilot's name
+    check_withheld("p-0000000000a1_0");          // withheld, with a reason
+    check_withheld("p-0000000000a2_0");          // withheld, no reason
+    check_withheld("p-0000000000a3_0");          // no newline at the end
+    check("p-0000000000a4_0", true, 0);         // not the word
+    check("p-0000000000a5_0", true, 0);         // a control character in the reason
+    check("p-0000000000a6_0", true, 0);         // two lines
+    check("p-0000000000a7_0", true, 0);         // a number, then more
 
     // A result an earlier, interrupted run claimed: nothing granted, nothing changed.
     {

@@ -300,8 +300,8 @@ key. The gateway is the source of truth; the bridge mirrors it into BOINC:
 | Every | What |
 |---|---|
 | 60 s | **Demand**: as many pilots as the gateway wants. For each, it creates the pilot at the gateway, writes the credential into the download directory as a per-work-unit input file with an unguessable name (`bin/dir_hier_path`, mode 0640) and runs `bin/create_work` with the pilot's id as the work unit's name, the model as a remote sticky file and the credential as file 1. Unsent work units the gateway no longer wants (newest first), and those whose pilot has less than `min_runway_hours` left, are cancelled (`bin/cancel_jobs --name`) and reported `cancelled`. If BOINC sent the work unit while it was being cancelled, the pilot is not ended: it is bound and reported when its result is over. If `create_work` fails, the pilot is ended and its credential removed only when the work unit really is not there (a timed-out `create_work` may have made it) |
-| 10 s | **Binds and ends**: when BOINC sends a work unit, it tells the gateway the BOINC user, host and team (`result.userid`, `hostid`, `teamid`); when the result is over, it reports the outcome (success, error, `expired` for no reply by the deadline, `cancelled`). A pilot with no work unit 5 minutes after its creation is reported `error` (the bridge stopped between the two steps). A pilot that BOINC sent but that never connected to the gateway is cancelled (`bin/cancel_jobs --name`) and reported `cancelled` 2 hours after BOINC sent it (`result.sent_time`; `unconnected_minutes`). Its host vanished, is off, or holds it behind other work. Without this it would hold one of the connector's pilots until BOINC's deadline, two days later. The gateway already stopped counting it as supply 30 minutes after the bind. The credential is refused from the report on. If the host comes back, the client aborts the task at its next scheduler request when the project's `config.xml` has `<send_result_abort>` (`make_project` sets it). Without it, the task runs, cannot connect, and ends idle. A client that holds the task behind other work asks the scheduler only when it needs work or reports, which may be hours later; `<next_rpc_delay>` in `config.xml` makes every client ask at least that often, so the abort reaches it before the task starts and downloads the model |
-| 60 s | **Credit**: for each successful result that waits for validation (every page of them, oldest first, so a backlog still in the gateway's hold never keeps later ones out), it asks the gateway for the pilot's credit and, once final (a day after the pilot's end, or the connector's `credit_hold_minutes`), writes it to `credit_dir/<pilot id>` (one number; written whole) and runs the validator (below) on that one work unit, which grants it. Whether a run granted is read from the database, not from its exit status; one that did not is logged with the validator's output and tried again on a later pass, at most every 10 minutes. A result the validator claimed but did not finish (a run killed between its writes) is never run again, since it could grant twice: it is logged ("stuck" in the status line) for a person to check the totals, as is a result another validator pass left inconclusive (BOINC never asks again for those; setting the work unit's `need_validate` to 1 by hand lets the bridge finish it). Validator runs in one pass start within 2 minutes; the rest wait for the next pass, so binds, reports and requests are not held up. Withheld credit is written as 0; `zero_credit` writes 0 for every pilot (a bridge for a test gateway) |
+| 10 s | **Binds and ends**: when BOINC sends a work unit, it tells the gateway the BOINC user, host and team (`result.userid`, `hostid`, `teamid`). When the gateway holds that host (or user) after one of its pilots was held (`docs/gateway.md`, "Held hosts"), the bind answers with the pilot already ended: the bridge logs it and counts it (`held_hosts_binds`), and leaves the work unit alone (the task cannot connect, ends idle, and its result is validated invalid; a cancel would not lower the host's quota in BOINC, since BOINC does not count a task the project aborts against the host); when the result is over, it reports the outcome (success, error, `expired` for no reply by the deadline, `cancelled`). A pilot with no work unit 5 minutes after its creation is reported `error` (the bridge stopped between the two steps). A pilot that BOINC sent but that never connected to the gateway is cancelled (`bin/cancel_jobs --name`) and reported `cancelled` 2 hours after BOINC sent it (`result.sent_time`; `unconnected_minutes`). Its host vanished, is off, or holds it behind other work. Without this it would hold one of the connector's pilots until BOINC's deadline, two days later. The gateway already stopped counting it as supply 30 minutes after the bind. The credential is refused from the report on. If the host comes back, the client aborts the task at its next scheduler request when the project's `config.xml` has `<send_result_abort>` (`make_project` sets it). Without it, the task runs, cannot connect, and ends idle. A client that holds the task behind other work asks the scheduler only when it needs work or reports, which may be hours later; `<next_rpc_delay>` in `config.xml` makes every client ask at least that often, so the abort reaches it before the task starts and downloads the model |
+| 60 s | **Credit**: for each successful result that waits for validation (every page of them, oldest first, so a backlog still in the gateway's hold never keeps later ones out), it asks the gateway for the pilot's credit and, once final (a day after the pilot's end, or the connector's `credit_hold_minutes`), writes it to `credit_dir/<pilot id>` (one number; written whole) and runs the validator (below) on that one work unit, which grants it. Whether a run granted is read from the database, not from its exit status; one that did not is logged with the validator's output and tried again on a later pass, at most every 10 minutes. A result the validator claimed but did not finish (a run killed between its writes) is never run again, since it could grant twice: it is logged ("stuck" in the status line) for a person to check the totals, as is a result another validator pass left inconclusive (BOINC never asks again for those; setting the work unit's `need_validate` to 1 by hand lets the bridge finish it). Validator runs in one pass start within 2 minutes; the rest wait for the next pass, so binds, reports and requests are not held up. Credit the gateway withheld is written as `withheld <reason>` (the reason in printable ASCII, at most 120 bytes), which the validator marks invalid; `zero_credit` writes 0 for every pilot (a bridge for a test gateway) but still passes `withheld` on, so a test bridge sees that path |
 | 10 s | **People's requests**: "Run on BOINC" calls `create_account.php` with the address, the display name and the person's password hash (or, without one, the hash of a password derived from the request with the connector key, so a retry after a crash finds the same user), then `am_get_info.php` for the user id and the weak (attach-only) key. A claim calls `am_get_info.php` with the account key the person gave. BOINC's refusals become the request's failure reason; a failed call (network, database, a wrong invitation code) is tried again 2 minutes later |
 | 60 s | A status line in its log (open pilots by state, created, cancelled, bound, reported, requests answered, credit files, errors) |
 
@@ -402,7 +402,8 @@ BOINC's validator framework (`sched/validator.cpp`) with its own `check_set` and
 framework's lower-level interface: `check_set` reads `<credit_dir>/<work unit name>`, the file the
 bridge writes once the gateway's credit is final, into the result's claimed credit and makes the
 result canonical and valid; with `--post_assigned_credit` BOINC grants exactly that, capped by
-`--max_granted_credit`.
+`--max_granted_credit`. A file that says `withheld` (the gateway withheld the credit) makes the
+result invalid instead (below).
 
 **It never runs as a daemon.** The bridge runs it on one work unit right after writing that work
 unit's file:
@@ -430,9 +431,15 @@ start the stock validator daemon for the pilot app.
   that still waits: a person checks whether the interrupted run reached the totals. A run killed
   after writing the result but before the work unit leaves the work unit without its canonical
   result (the credit is right; the work unit is not assimilated): also for a person.
-- A file holding 0 (withheld, idle) is valid with no credit.
-- A file that is not one non-negative number is an error, logged: the result waits (the bridge's
-  to fix) instead of losing its credit.
+- A file holding 0 (an idle pilot) is valid with no credit.
+- A file holding `withheld`, optionally with a space and a reason (one line of printable ASCII), is
+  **invalid**: claimed like a grant, nothing granted, no canonical result. The framework then runs
+  BOINC's `is_invalid` on the host (its run of valid results, `consecutive_valid`, starts again at 0,
+  and a job a day above `daily_result_quota` is taken back), writes the result as invalid and
+  transitions the work unit, which errors for lack of another result (`max_total_results` 1): no
+  second result is made. The log line gives the reason.
+- A file that is neither one non-negative number nor `withheld` is an error, logged: the result waits
+  (the bridge's to fix) instead of losing its credit.
 - A work unit that is not a pilot's (`p-` and 12 hex digits), such as a test work unit made by
   hand: valid with no credit.
 - A second result of a work unit (there should never be one) is invalid, so a pilot never earns
@@ -450,9 +457,17 @@ BOINC=/path/to/boinc MYSQL_HOST=127.0.0.1 MYSQL_USER=root MYSQL_PASSWORD=... \
 CI builds it against server release 1.6.3 (`server_release/1.6/1.6.3`) and runs both: the
 integration test loads BOINC's own schema, runs the validator on one work unit at a time as the
 bridge does, and checks the grant, the cap, the host and user totals, that a work unit without its
-file is left exactly as it was, and that a result an interrupted run claimed is not granted again.
+file is left exactly as it was, that a result an interrupted run claimed is not granted again, and
+that a withheld result is invalid with nothing granted, its work unit done and the host's run of
+valid results reset.
 
 ## Open
+
+- A held host (`docs/gateway.md`, "Held hosts") still gets work units from BOINC: the gateway ends
+  each at its bind, so it never serves, and its result is invalid. BOINC's own block of a host
+  (`host.max_results_day` -1, which its scheduler reads before sending anything) needs a write to the
+  project's database, which the bridge does not have; for a host that keeps coming back, the project's
+  administrator can set it by hand.
 
 - The pilot starts a fresh 4-hour budget when the client restarts a task it quit.
 - The client counts the pilot's whole working set, prompt cache included, against its limit; the

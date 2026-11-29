@@ -30,9 +30,16 @@
 // nothing and logs it: the bridge sees a claimed result that still waits and leaves it to a
 // person, who checks whether the interrupted run reached the totals.
 //
+// Withheld: when the gateway withheld the pilot's credit (a guard held it, the model check found it
+// serving another model, or its BOINC host was held), the bridge writes "withheld" and the reason
+// instead of a number. check_set then claims the result as above and marks it invalid, with no
+// canonical result: BOINC counts an invalid result against the host (it resets the host's run of
+// valid results, and the project's pages show it), where a valid result with 0 credit would count
+// for it. The work unit has max_total_results 1, so the transitioner makes no other result for it.
+//
 // A work unit whose name is not a pilot's (a test work unit made by hand) is valid with no
-// credit. A file that is not one non-negative number is an error too, logged: it is the bridge's
-// to fix, and the result waits rather than losing its credit.
+// credit. A file that is neither one non-negative number nor "withheld" is an error too, logged:
+// it is the bridge's to fix, and the result waits rather than losing its credit.
 
 #include <cerrno>
 #include <cmath>
@@ -103,17 +110,38 @@ bool pilot_name(const char* result_name, std::string& wu) {
     return true;
 }
 
-// read_credit reads a credit file: one finite, non-negative number, optionally followed by
-// white space. Returns 0, ERR_FOPEN (no file) or ERR_XML_PARSE (anything else).
-int read_credit(const std::string& path, double& credit) {
+// read_credit reads a credit file: one finite, non-negative number, or "withheld" with an optional
+// reason after a space (printable ASCII, one line), optionally followed by white space. Returns 0
+// (credit set, or withheld true and reason set), ERR_FOPEN (no file) or ERR_XML_PARSE (anything
+// else).
+int read_credit(const std::string& path, double& credit, bool& withheld, std::string& reason) {
     FILE* f = fopen(path.c_str(), "r");
     if (!f) return ERR_FOPEN;
-    char buf[64];
+    char buf[256];
     size_t n = fread(buf, 1, sizeof(buf) - 1, f);
     bool more = !feof(f);
     fclose(f);
     if (more || n == 0) return ERR_XML_PARSE;
     buf[n] = 0;
+    if (strlen(buf) != n) return ERR_XML_PARSE; // a NUL inside
+    withheld = false;
+    reason.clear();
+    static const char kw[] = "withheld";
+    if (strncmp(buf, kw, sizeof(kw) - 1) == 0) {
+        const char* p = buf + sizeof(kw) - 1;
+        size_t end = strlen(p);
+        while (end > 0 && (p[end - 1] == '\n' || p[end - 1] == '\r' || p[end - 1] == ' ' || p[end - 1] == '\t')) end--;
+        if (end > 0 && *p != ' ') return ERR_XML_PARSE; // "withheldx"
+        for (size_t i = 0; i < end; i++) {
+            if (p[i] < 0x20 || p[i] > 0x7e) return ERR_XML_PARSE;
+        }
+        size_t start = 0;
+        while (start < end && p[start] == ' ') start++;
+        reason.assign(p + start, end - start);
+        withheld = true;
+        credit = 0;
+        return 0;
+    }
     char* end;
     errno = 0;
     double v = strtod(buf, &end);
@@ -124,38 +152,48 @@ int read_credit(const std::string& path, double& credit) {
     return 0;
 }
 
-// pilot_credit: the credit for a result (0, credit set), or why to wait (ERR_NOT_FOUND: no file
-// yet; ERR_XML_PARSE: a file that is not one non-negative number).
-int pilot_credit(const RESULT& result, double& credit) {
+// pilot_credit: the credit for a result (0, credit set; withheld true when the gateway withheld it),
+// or why to wait (ERR_NOT_FOUND: no file yet; ERR_XML_PARSE: a file that is neither one
+// non-negative number nor "withheld").
+int pilot_credit(const RESULT& result, double& credit, bool& withheld) {
     std::string wu;
+    withheld = false;
     if (!pilot_name(result.name, wu)) {
         credit = 0;
         log_messages.printf(MSG_NORMAL, "[RESULT#%lu %s] not a pilot's: no credit\n", result.id, result.name);
         return 0;
     }
-    int retval = read_credit(credit_dir + "/" + wu, credit);
+    std::string reason;
+    int retval = read_credit(credit_dir + "/" + wu, credit, withheld, reason);
     if (retval == ERR_FOPEN) {
         log_messages.printf(MSG_DEBUG, "[RESULT#%lu %s] no credit file yet\n", result.id, result.name);
         return ERR_NOT_FOUND;
     }
     if (retval) {
-        log_messages.printf(MSG_CRITICAL, "[RESULT#%lu %s] credit file is not one non-negative number\n",
+        log_messages.printf(MSG_CRITICAL, "[RESULT#%lu %s] credit file is neither one non-negative number nor \"withheld\"\n",
             result.id, result.name);
         return ERR_XML_PARSE;
+    }
+    if (withheld) {
+        log_messages.printf(MSG_NORMAL, "[RESULT#%lu %s] credit withheld by the gateway (%s): invalid\n", result.id,
+            result.name, reason.empty() ? "no reason given" : reason.c_str());
+        return 0;
     }
     log_messages.printf(MSG_NORMAL, "[RESULT#%lu %s] credit %f from the gateway\n", result.id, result.name, credit);
     return 0;
 }
 
 // check_set gets the work unit's viable results (over, success, not invalid): one for a pilot.
-// The first is canonical and valid with the bridge's credit; any other (there should be none) is
-// invalid, so a work unit never earns twice. Without the file: an error, changing nothing.
+// The first is canonical and valid with the bridge's credit, or, when the gateway withheld it,
+// invalid with no canonical result; any other (there should be none) is invalid, so a work unit
+// never earns twice. Without the file: an error, changing nothing.
 int check_set(std::vector<RESULT>& results, WORKUNIT&, DB_ID_TYPE& canonicalid, double&, bool& retry) {
     retry = false;
     canonicalid = 0;
     if (results.empty()) return 0;
     double credit;
-    int retval = pilot_credit(results[0], credit);
+    bool withheld;
+    int retval = pilot_credit(results[0], credit, withheld);
     if (retval) return retval;
     retval = claim_result(results[0].id);
     if (retval == ERR_DB_NOT_UNIQUE) {
@@ -172,8 +210,12 @@ int check_set(std::vector<RESULT>& results, WORKUNIT&, DB_ID_TYPE& canonicalid, 
     }
     results[0].opaque = 1; // the framework writes the result back with it
     results[0].claimed_credit = credit;
-    results[0].validate_state = VALIDATE_STATE_VALID;
-    canonicalid = results[0].id;
+    if (withheld) {
+        results[0].validate_state = VALIDATE_STATE_INVALID;
+    } else {
+        results[0].validate_state = VALIDATE_STATE_VALID;
+        canonicalid = results[0].id;
+    }
     for (size_t i = 1; i < results.size(); i++) {
         results[i].validate_state = VALIDATE_STATE_INVALID;
     }

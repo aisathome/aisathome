@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: Apache-2.0
+package gateway
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func ptrInt(v int) *int { return &v }
+
+// bindOn binds pilot id to user on host and returns the pilot's record as the bind answered it.
+func (r *pilotRig) bindOn(id, user, host string) map[string]any {
+	r.t.Helper()
+	return r.want(200, "POST", pilotsPath+"/"+id+"/bind", testConnectorKey, map[string]any{"user": user, "host": host})["pilot"].(map[string]any)
+}
+
+// A pilot held by the model check holds the BOINC host it ran on for hold_hours (72 by default): the
+// host's other open pilots end with their credit withheld, a pilot bound to it later ends at its bind
+// with its credential refused and its credit withheld, and once the hold has run out the host gets
+// pilots again. The user's other hosts are not held (hold_users off).
+func TestHostHoldAfterAPilotsHold(t *testing.T) {
+	r := newPilotRig(t, nil)
+	a, credA := r.create()
+	b, _ := r.create()
+	c, _ := r.create()
+	r.bindOn(a, "5", "11")
+	r.bindOn(b, "5", "11")
+	r.bindOn(c, "6", "12")
+	nA := r.pilotNode(credA, 1)
+	r.g.holdNode(nA, guardHit{rule: ruleModelCheck, why: "failed the model check"}, "")
+	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, nA.id) }) // test nodes have no connection to close
+
+	holds := r.g.accounts.HostHolds(r.clock())
+	if len(holds) != 1 || holds[0].Kind != HoldHost || holds[0].ID != "11" || holds[0].User != "5" || holds[0].Pilot != a ||
+		holds[0].Rule != ruleModelCheck || holds[0].Until == nil || !holds[0].Until.Equal(r.clock().Add(72*time.Hour)) {
+		t.Fatalf("host holds: %+v", holds)
+	}
+	pa, _ := r.g.sci.pilot("boinc", a)
+	pb, _ := r.g.sci.pilot("boinc", b)
+	pc, _ := r.g.sci.pilot("boinc", c)
+	if pa.Withheld != "model check" || pa.State == PilotEnded {
+		t.Errorf("the held pilot: withheld %q, state %s (its own hold keeps it, idle, until it leaves)", pa.Withheld, pa.State)
+	}
+	if pb.State != PilotEnded || pb.EndReason != "host held: model-check" || pb.Withheld != "host held: model-check" {
+		t.Errorf("the host's other pilot: %s %q %q", pb.State, pb.EndReason, pb.Withheld)
+	}
+	if pc.State != PilotBound || pc.Withheld != "" {
+		t.Errorf("another host's pilot: %s %q", pc.State, pc.Withheld)
+	}
+
+	// The next pilot BOINC sends to host 11, of any user: ended at its bind.
+	d, credD := r.create()
+	p := r.bindOn(d, "7", "11")
+	if p["state"] != PilotEnded || p["end_reason"] != "host held: model-check" || p["withheld"] != "host held: model-check" {
+		t.Fatalf("a pilot bound to the held host: %v", p)
+	}
+	if pl, status, _ := r.g.authPilot(credD); pl != nil || status != 401 {
+		t.Errorf("its credential: %v %d", pl, status)
+	}
+	r.advance(25 * time.Hour)
+	if cr := r.want(200, "GET", pilotsPath+"/"+d+"/credit", testConnectorKey, nil); cr["final"] != true || cr["credit"] != 0.0 ||
+		cr["withheld"] != "host held: model-check" {
+		t.Errorf("its credit: %v", cr)
+	}
+	// The same user on another host: served (hold_users is off).
+	e, _ := r.create()
+	if p := r.bindOn(e, "5", "13"); p["state"] != PilotBound {
+		t.Errorf("the user's other host: %v", p)
+	}
+	// After the 72 hours the host gets pilots again.
+	r.advance(47*time.Hour + time.Minute)
+	f, _ := r.create()
+	if p := r.bindOn(f, "7", "11"); p["state"] != PilotBound {
+		t.Errorf("after the hold ran out: %v", p)
+	}
+	if h := r.g.accounts.HostHolds(r.clock()); len(h) != 0 {
+		t.Errorf("holds after they ran out: %+v", h)
+	}
+}
+
+// With hold_users and hold_hours 0 the hold covers all of the user's hosts until cleared, survives a
+// restart (it is in the accounts file), and node-clear of the pilot lifts it.
+func TestHostHoldUntilClearedWithUsers(t *testing.T) {
+	r := newPilotRig(t, func(c *Config) { c.Connectors[0].HoldHours, c.Connectors[0].HoldUsers = ptrInt(0), true })
+	a, credA := r.create()
+	r.bindOn(a, "5", "11")
+	nA := r.pilotNode(credA, 1)
+	r.g.holdNode(nA, guardHit{rule: "download-and-execute", why: "x"}, "req")
+	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, nA.id) })
+	holds := r.g.accounts.HostHolds(r.clock())
+	if len(holds) != 2 || holds[0].Until != nil || holds[1].Kind != HoldUser || holds[1].ID != "5" {
+		t.Fatalf("holds: %+v", holds)
+	}
+	r.advance(1000 * time.Hour)
+	b, _ := r.create()
+	if p := r.bindOn(b, "5", "99"); p["state"] != PilotEnded || p["end_reason"] != "user held: download-and-execute" {
+		t.Fatalf("the user's other host, 1000 hours later: %v", p)
+	}
+	// What the gateway wrote, another process (a restart, the CLI) reads.
+	other, err := OpenAccountStore(r.g.acfg.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := other.HostHolds(r.clock()); len(h) != 2 {
+		t.Fatalf("after reopening the accounts file: %+v", h)
+	}
+	if err := other.ClearNode(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.g.accounts.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if h := r.g.accounts.HostHolds(r.clock()); len(h) != 0 {
+		t.Fatalf("node-clear left %+v", h)
+	}
+	c, _ := r.create()
+	if p := r.bindOn(c, "5", "11"); p["state"] != PilotBound {
+		t.Errorf("after the clear: %v", p)
+	}
+	// A pilot with only host holds left (its own was cleared) can be cleared; one with none cannot.
+	if err := r.g.accounts.ClearNode(a); err == nil {
+		t.Error("clearing a pilot that holds nothing")
+	}
+}
+
+// host-clear lifts one host or user hold; a later hold of the same host only makes it last longer.
+func TestHostHoldStore(t *testing.T) {
+	r := newPilotRig(t, nil)
+	s, now := r.g.accounts, r.clock()
+	in := func(h time.Duration) *time.Time { t := now.Add(h); return &t }
+	for _, h := range []HostHold{
+		{Connector: "boinc", Kind: HoldHost, ID: "11", Rule: "a", Pilot: "p-000000000001", At: now, Until: in(time.Hour)},
+		{Connector: "boinc", Kind: HoldHost, ID: "11", Rule: "b", Pilot: "p-000000000002", At: now, Until: in(3 * time.Hour)},
+		{Connector: "boinc", Kind: HoldHost, ID: "11", Rule: "c", Pilot: "p-000000000003", At: now, Until: in(2 * time.Hour)},
+		{Connector: "boinc", Kind: HoldUser, ID: "5", Rule: "a", Pilot: "p-000000000001", At: now},
+		{Connector: "other", Kind: HoldHost, ID: "11", Rule: "a", Pilot: "p-000000000004", At: now, Until: in(time.Hour)},
+	} {
+		if err := s.HoldHost(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hs := s.HostHolds(now)
+	if len(hs) != 3 || hs[0].Rule != "a" || !hs[0].Until.Equal(*in(3 * time.Hour)) {
+		t.Fatalf("holds: %+v", hs)
+	}
+	if h, ok := s.hostHeld("boinc", "9", "11", now.Add(150*time.Minute)); !ok || h.Kind != HoldHost {
+		t.Errorf("host 11 at 2.5 h: %+v %v", h, ok)
+	}
+	if h, ok := s.hostHeld("boinc", "5", "12", now.Add(100*time.Hour)); !ok || h.Kind != HoldUser {
+		t.Errorf("user 5: %+v %v", h, ok)
+	}
+	if _, ok := s.hostHeld("boinc", "9", "12", now); ok {
+		t.Error("an unheld host and user")
+	}
+	if err := s.ClearHostHold("boinc", "host", "12"); err == nil || !strings.Contains(err.Error(), "holds no host 12") {
+		t.Errorf("clearing what is not held: %v", err)
+	}
+	if err := s.ClearHostHold("boinc", "machine", "11"); err == nil {
+		t.Error("an unknown kind")
+	}
+	if err := s.ClearHostHold("boinc", "host", "11"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.hostHeld("boinc", "9", "11", now); ok {
+		t.Error("host 11 still held after host-clear")
+	}
+	if _, ok := s.hostHeld("other", "9", "11", now); !ok {
+		t.Error("host-clear lifted another connector's hold")
+	}
+}
+
+// The account page says, in plain words, which of the account's hosts are held, why and until when.
+func TestHeldHostRows(t *testing.T) {
+	until := time.Date(2026, 12, 2, 15, 4, 0, 0, time.UTC)
+	tbl := &connectorTable{byID: map[string]*connector{"boinc": {Connector: Connector{ID: "boinc", Accounts: &ConnectorAccounts{Name: "BOINC"}}}}}
+	a := Account{Links: []AccountLink{{Connector: "boinc", User: "5"}}}
+	rows := heldHostRows([]HostHold{
+		{Connector: "boinc", Kind: HoldHost, ID: "11", User: "5", Rule: ruleModelCheck, Until: &until},
+		{Connector: "boinc", Kind: HoldUser, ID: "5", User: "5", Rule: "download-and-execute"},
+		{Connector: "boinc", Kind: HoldHost, ID: "12", User: "6", Rule: ruleModelCheck}, // another user's
+	}, a, tbl)
+	if len(rows) != 2 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	if r := rows[0]; r.What != "Your BOINC host 11" || r.Until != "until 2026-12-02 15:04 UTC" || !strings.Contains(r.Why, "different model") {
+		t.Errorf("host row: %+v", r)
+	}
+	if r := rows[1]; !strings.Contains(r.What, "user 5") || r.Until != "until we lift the hold" || !strings.Contains(r.Why, "safety check") {
+		t.Errorf("user row: %+v", r)
+	}
+	for _, r := range rows {
+		if strings.Contains(r.Why+r.What, "KL") || strings.Contains(r.Why, "model-check") {
+			t.Errorf("internals on the account page: %+v", r)
+		}
+	}
+}

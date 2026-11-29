@@ -676,3 +676,45 @@ func TestAccountsCreditAdjust(t *testing.T) {
 		}
 	}
 }
+
+// `accounts nodes` lists the held connector hosts and users; host-clear lifts one, node-clear of the
+// pilot the ones it made.
+func TestAccountsHostHolds(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "accounts.json")
+	store, _ := gateway.OpenAccountStore(file)
+	now := time.Now().UTC()
+	until := now.Add(72 * time.Hour)
+	store.HoldHost(gateway.HostHold{Connector: "boinc", Kind: gateway.HoldHost, ID: "11", User: "5", Rule: "model-check",
+		Pilot: "p-0123456789ab", At: now, Until: &until})
+	store.HoldHost(gateway.HostHold{Connector: "boinc", Kind: gateway.HoldUser, ID: "5", User: "5", Rule: "model-check",
+		Pilot: "p-0123456789ab", At: now})
+	store.HoldHost(gateway.HostHold{Connector: "boinc", Kind: gateway.HoldHost, ID: "12", User: "6", Rule: "file-upload",
+		Pilot: "p-00000000000c", At: now})
+	run := func(args ...string) string {
+		var out, msg bytes.Buffer
+		if err := runAccounts(append([]string{"-file", file}, args...), &out, &msg); err != nil {
+			t.Fatalf("%v: %v %s", args, err, msg.String())
+		}
+		return strings.Join(strings.Fields(out.String()), " ")
+	}
+	out := run("nodes")
+	for _, want := range []string{"Held connector hosts and users", "boinc host 11 model-check p-0123456789ab " + now.Format("2006-01-02 15:04") +
+		" " + until.Format("2006-01-02 15:04"), "boinc user 5 model-check p-0123456789ab", "cleared", "boinc host 12 file-upload"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("nodes lacks %q:\n%s", want, out)
+		}
+	}
+	run("host-clear", "boinc", "host", "12")
+	if out := run("nodes"); strings.Contains(out, "host 12") {
+		t.Fatalf("host-clear left it:\n%s", out)
+	}
+	run("node-clear", "p-0123456789ab") // its node hold is gone already: its host and user holds go
+	if out := run("nodes"); strings.Contains(out, "Held connector hosts") {
+		t.Fatalf("node-clear of the pilot left its host holds:\n%s", out)
+	}
+	for _, bad := range [][]string{{"host-clear", "boinc", "host", "12"}, {"host-clear", "boinc", "machine", "1"}, {"host-clear", "boinc", "host"}} {
+		if err := runAccounts(append([]string{"-file", file}, bad...), &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+			t.Fatalf("%v accepted", bad)
+		}
+	}
+}

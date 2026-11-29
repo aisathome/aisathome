@@ -25,6 +25,9 @@ const (
 
 	ValidateStateInit  = 0 // VALIDATE_STATE_INIT: not validated yet
 	ValidateStateValid = 1 // VALIDATE_STATE_VALID
+	// VALIDATE_STATE_INVALID: the pilot validator marks a result invalid when the gateway withheld
+	// its credit (the credit file says "withheld").
+	ValidateStateInvalid = 2
 	// VALIDATE_STATE_INCONCLUSIVE: a validator pass found no canonical result. The pilot validator
 	// never leaves a result here (the bridge runs it only once the credit file is written; see
 	// boinc/validator), but a result some other pass left here still gets its file.

@@ -99,7 +99,20 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
 - **Withheld.** If a guard holds the pilot, its credit is withheld (`withheld: "guard: <rule>"`)
   and its final credit is 0. The gateway's model check withholds it the same way (`withheld: "model
   check"`) once its `withhold` switch is on (off: observe-only; [modelcheck.md](modelcheck.md)). Its
-  probe prompts earn nothing.
+  probe prompts earn nothing. Such a hold also holds the BOINC host the pilot ran on for the
+  connector's `hold_hours` (default 72): a pilot that BOINC sends that host meanwhile, and the
+  host's other running pilots, are ended with their credit withheld (`withheld: "host held: <rule>"`;
+  [gateway.md](gateway.md), "Held hosts").
+- **Withheld is invalid in BOINC.** For withheld credit the bridge writes `withheld <reason>` into
+  the credit file instead of a number, and the validator marks the result **invalid**, with nothing
+  granted and no canonical result, instead of valid with 0 credit. An invalid result counts against
+  the host in BOINC: it ends the host's run of valid results (`consecutive_valid`, which BOINC uses
+  to call a host reliable) and takes back a job a day that valid results had added above the
+  project's `daily_result_quota`, and the project's pages list it as invalid. (BOINC cuts a host's
+  quota hard only for results that fail on the host; an invalid one counts less, so the gateway's
+  hold on the host is what stops its next pilots.) A pilot that earned nothing without being withheld
+  (idle) stays valid with 0. The 150,000 cap per result and the grant-once claim apply as before
+  ([boinc/README.md](../boinc/README.md), "The validator").
 - **Idle earns nothing**: credit comes only from metered answers.
 
 **The tokenizer file.** Qwen3.8's `tokenizer.json` (12.8 MB, not in the repo):

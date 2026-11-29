@@ -11,7 +11,9 @@
 #   (need_validate kept, not inconclusive, no extra result asked for, no error); a run once the
 #   file is there grants it;
 # - a result an earlier run claimed but did not finish (killed between the framework's writes):
-#   nothing granted again, nothing changed.
+#   nothing granted again, nothing changed;
+# - a pilot whose credit the gateway withheld ("withheld <reason>" in its file): invalid, nothing
+#   granted, no canonical result, the work unit done, and the host's run of valid results reset.
 #
 #   BOINC=<built tree> MYSQL_HOST=127.0.0.1 MYSQL_PORT=3306 MYSQL_USER=root MYSQL_PASSWORD=... \
 #     boinc/validator/integration_test.sh
@@ -45,13 +47,19 @@ INSERT INTO workunit (id, name, appid, need_validate, min_quorum, target_nresult
   VALUES (1, 'p-0123456789ab', 1, 1, 1, 1, 1, 1, 1, 2000000000, 1, 1),
          (2, 'p-00000000000a', 1, 1, 1, 1, 1, 1, 1, 2000000000, 1, 1),
          (3, 'p-00000000000b', 1, 1, 1, 1, 1, 1, 1, 2000000000, 1, 1),
-         (4, 'p-00000000000c', 1, 1, 1, 1, 1, 1, 1, 2000000000, 1, 1);
+         (4, 'p-00000000000c', 1, 1, 1, 1, 1, 1, 1, 2000000000, 1, 1),
+         (5, 'p-0000000000a1', 1, 1, 1, 1, 1, 1, 1, 2000000000, 1, 1);
 INSERT INTO result (id, workunitid, name, server_state, outcome, validate_state, hostid, userid, appid,
     create_time, sent_time, received_time)
   VALUES (1, 1, 'p-0123456789ab_0', 5, 1, 0, 1, 1, 1, 1, 1, 1),
          (2, 2, 'p-00000000000a_0', 5, 1, 0, 1, 1, 1, 1, 1, 1),
          (3, 3, 'p-00000000000b_0', 5, 1, 0, 1, 1, 1, 1, 1, 1),
          (4, 4, 'p-00000000000c_0', 5, 1, 0, 1, 1, 1, 1, 1, 1);
+-- Result 5 ran app version 1, whose record for host 1 has a run of 5 valid results.
+INSERT INTO result (id, workunitid, name, server_state, outcome, validate_state, hostid, userid, appid,
+    app_version_id, create_time, sent_time, received_time)
+  VALUES (5, 5, 'p-0000000000a1_0', 5, 1, 0, 1, 1, 1, 1, 1, 1, 1);
+INSERT INTO host_app_version (host_id, app_version_id, consecutive_valid, max_jobs_per_day) VALUES (1, 1, 5, 10);
 -- Result 4: claimed by a run that was killed after the claim (and maybe after the totals).
 UPDATE result SET opaque = 1 WHERE id = 4;
 SQL
@@ -73,6 +81,7 @@ XML
 echo 123.25 > "$proj/credit/p-0123456789ab"
 echo 5000 > "$proj/credit/p-00000000000b" # above the cap
 echo 77 > "$proj/credit/p-00000000000c"   # its run was interrupted
+echo 'withheld model check' > "$proj/credit/p-0000000000a1"
 run() { # run <work unit id>, as the bridge does; a hang (a spinning scan) fails
   timeout 60 env BOINC_PROJECT_DIR="$proj" "$here/pilot_validator" --app pilot --one_pass --one_pass_N_WU 1 \
     --min_wu_id "$1" --max_wu_id "$1" --post_assigned_credit --max_granted_credit 1000 \
@@ -101,7 +110,16 @@ expect "totals unchanged by it" "1123.25 1123.25" "$(q 'SELECT h.total_credit, u
 # shellcheck disable=SC2015 # echo does not fail
 grep -q 'claimed by an earlier run' "$proj/validator.log" && echo "ok   and the log says so" || { echo "FAIL no log line for the claimed result"; fails=$((fails + 1)); }
 
-echo 0 > "$proj/credit/p-00000000000a" # final at last: withheld
+run 5
+expect "withheld: invalid, nothing granted, claimed" "2 0 1" "$(q 'SELECT validate_state, granted_credit, opaque FROM result WHERE id = 5')"
+expect "its work unit: done, no canonical result, not to assimilate" "0 0 0" \
+  "$(q 'SELECT need_validate, canonical_resultid, assimilate_state FROM workunit WHERE id = 5')"
+expect "the host's run of valid results reset" "0" "$(q 'SELECT consecutive_valid FROM host_app_version WHERE host_id = 1 AND app_version_id = 1')"
+expect "totals unchanged by the withheld result" "1123.25 1123.25" "$(q 'SELECT h.total_credit, u.total_credit FROM host h, user u WHERE h.id = 1 AND u.id = 1')"
+# shellcheck disable=SC2015 # echo does not fail
+grep -q 'credit withheld by the gateway (model check): invalid' "$proj/validator.log" && echo "ok   and the log gives the reason" || { echo "FAIL no log line for the withheld result"; fails=$((fails + 1)); }
+
+echo 0 > "$proj/credit/p-00000000000a" # final at last: 0 (idle)
 run 2
 expect "a run once the file is there: valid, granted 0" "1 0" "$(q 'SELECT validate_state, granted_credit FROM result WHERE id = 2')"
 expect "and its work unit done" "0 2" \

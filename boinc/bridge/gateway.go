@@ -76,6 +76,9 @@ type Pilot struct {
 	Team     string    `json:"team"`
 	Created  time.Time `json:"created_at"`
 	Tier     string    `json:"tier"`
+	// EndReason: why it ended, once it has ("host held: model check" when the bind found its BOINC
+	// host held).
+	EndReason string `json:"end_reason"`
 }
 
 // Pilot states at the gateway.
@@ -84,6 +87,7 @@ const (
 	pilotBound        = "bound"
 	pilotConnected    = "connected"
 	pilotDisconnected = "disconnected"
+	pilotEnded        = "ended"
 )
 
 // openStates: every state but ended.
@@ -94,6 +98,9 @@ type Credit struct {
 	Final   bool       `json:"final"`
 	FinalAt *time.Time `json:"final_at"`
 	Credit  *float64   `json:"credit"`
+	// Withheld: why the gateway withheld the credit (a guard held the pilot, the model check failed
+	// it, its host was held), or "" when it did not.
+	Withheld string `json:"withheld"`
 }
 
 // Request is one of people's pending requests (GET .../requests).
@@ -148,8 +155,14 @@ func (g *Gateway) Pilots(ctx context.Context, state string) ([]Pilot, error) {
 	return out.Pilots, g.call(ctx, "GET", "/pilots?limit=500&state="+url.QueryEscape(state), nil, &out)
 }
 
-func (g *Gateway) Bind(ctx context.Context, pid, user, host, team string) error {
-	return g.call(ctx, "POST", "/pilots/"+url.PathEscape(pid)+"/bind", map[string]string{"user": user, "host": host, "team": team}, nil)
+// Bind tells the gateway who runs pilot pid and returns its record: ended at once (end_reason "host
+// held: ...") when the gateway holds that BOINC host or user.
+func (g *Gateway) Bind(ctx context.Context, pid, user, host, team string) (Pilot, error) {
+	var out struct {
+		Pilot Pilot `json:"pilot"`
+	}
+	err := g.call(ctx, "POST", "/pilots/"+url.PathEscape(pid)+"/bind", map[string]string{"user": user, "host": host, "team": team}, &out)
+	return out.Pilot, err
 }
 
 func (g *Gateway) Reported(ctx context.Context, pid, outcome string) error {
