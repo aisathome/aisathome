@@ -158,7 +158,7 @@ func sandboxProbe(base string) {
 	} else {
 		try("bind-own", err)
 	}
-	if l, err := net.Listen("tcp", "127.0.0.1:0"); err == nil {
+	if l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", os.Getenv("ENGINE_TEST_OTHER"))); err == nil {
 		l.Close()
 		try("bind-other", nil)
 	} else {
@@ -198,9 +198,13 @@ func TestSandboxedEngine(t *testing.T) {
 			c.Close()
 		}
 	}()
-	port := freePort(t)
+	port, other := freePort(t), freePort(t)
+	for other == port {
+		other = freePort(t)
+	}
 	cmd := helper("probe", base)
-	cmd.Env = append(cmd.Env, "ENGINE_TEST_PORT="+strconv.Itoa(port), "ENGINE_TEST_DIAL="+ln.Addr().String())
+	cmd.Env = append(cmd.Env, "ENGINE_TEST_PORT="+strconv.Itoa(port), "ENGINE_TEST_OTHER="+strconv.Itoa(other),
+		"ENGINE_TEST_DIAL="+ln.Addr().String())
 	cmd.Sandbox = LlamaSandbox(cmd.Path, "", []string{filepath.Join(base, "allowed")}, filepath.Join(base, "rw"), port)
 
 	var logs lockedBuffer
