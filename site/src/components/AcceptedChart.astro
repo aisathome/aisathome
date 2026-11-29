@@ -13,9 +13,11 @@ import { acceptedChartSVG, acceptedRowsHTML, type AcceptedSeries } from '../data
 interface Props {
 	series: AcceptedSeries | null;
 	inlineSeries?: boolean;
+	/** In place of the table of the numbers (one row per proof), a link to where they are (the prove2me page: its weight). */
+	numbersHref?: string;
 	[attr: string]: unknown;
 }
-const { series, inlineSeries = true, class: cls, ...attrs } = Astro.props;
+const { series, inlineSeries = true, numbersHref, class: cls, ...attrs } = Astro.props;
 ---
 
 <figure class:list={['p2m-chart not-content', cls as string | undefined]} data-p2m-chart data-source="build" hidden={!series} {...attrs}>
@@ -25,7 +27,7 @@ const { series, inlineSeries = true, class: cls, ...attrs } = Astro.props;
 		<li><span class="swatch dash"></span>A trial starts (its number above)</li>
 	</ul>
 	<div class="p2m-svg" data-p2m-chart-svg set:html={series ? acceptedChartSVG(series) : ''} />
-	<details class="p2m-chart-table">
+	{numbersHref ? <p class="p2m-chart-numbers"><a href={numbersHref}>Every proof accepted, with its date →</a></p> : <details class="p2m-chart-table">
 		<summary>The numbers</summary>
 		<div class="p2m-chart-wrap" tabindex="0" role="region" aria-label="Proofs by the model accepted by prove2me, newest first">
 			<table>
@@ -40,7 +42,7 @@ const { series, inlineSeries = true, class: cls, ...attrs } = Astro.props;
 				<tbody data-p2m-chart-rows set:html={series ? acceptedRowsHTML(series) : ''} />
 			</table>
 		</div>
-	</details>
+	</details>}
 	{inlineSeries && <script is:inline type="application/json" data-p2m-chart-series set:html={JSON.stringify(series).replace(/</g, '\\u003c')} />}
 </figure>
 
@@ -68,7 +70,8 @@ const { series, inlineSeries = true, class: cls, ...attrs } = Astro.props;
 	.p2m-svg :global(.trial) { stroke: var(--sl-color-gray-4); stroke-width: 1; stroke-dasharray: 3 3; }
 	.p2m-svg :global(.step) { fill: none; stroke: var(--c-line); stroke-width: 2.5; stroke-linejoin: round; }
 	.p2m-svg :global(.pt) { fill: var(--c-line); stroke: var(--chart-bg); stroke-width: 1.5; }
-	.p2m-chart-table { margin-top: 0.5rem; }
+	.p2m-chart-table, .p2m-chart-numbers { margin-top: 0.5rem; }
+	.p2m-chart-numbers { font-size: 0.9rem; }
 	.p2m-chart-table summary { cursor: pointer; font-size: 0.9rem; color: var(--sl-color-gray-2); }
 	.p2m-chart-wrap { max-height: 18rem; overflow: auto; }
 	.p2m-chart-table table { width: 100%; margin-top: 0.5rem; border-collapse: collapse; font-size: 0.85rem; }

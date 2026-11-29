@@ -208,6 +208,10 @@ main .caps { font-size: 0.85rem; }
 .p2m-now .now-nums { grid-column: 4; grid-row: 1 / span 2; display: flex; flex-direction: column; align-items: flex-end; font-size: 0.82rem; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--sl-color-gray-2); }
 .p2m-now .now-row:hover .now-title { color: var(--sl-color-accent-high); }
 .p2m-now .now-more { margin: 0 0 0.75rem 1.6rem; }
+/* One line per leaf (2026-11-29): no marker, not a button; the leaf's id links to its page. */
+.p2m-now .now-line { margin: 0; cursor: auto; }
+.p2m-now .now-line::before { content: '·'; color: var(--sl-color-gray-4); }
+.p2m-now .now-line .leaf a, .p2m-leaves th a[data-leaf-link], .p2m-table th a[data-leaf-link] { color: var(--sl-color-accent-high); }
 .p2m-now .now-id { margin: 0 !important; }
 @media (max-width: 40rem) {
 	.p2m-now .now-row { grid-template-columns: 1rem minmax(0, 1fr); }

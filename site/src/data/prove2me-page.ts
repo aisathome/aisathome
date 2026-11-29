@@ -18,20 +18,22 @@
 import { createHash } from 'node:crypto';
 import { counts, outcomeLabel, p2m, plainTitle, sumTokens, theoremURL, tokTitle, tokensWithCache, computedTokens } from './prove2me';
 import { FROZEN_THROUGH, taskTableRows, type TasksView } from './prove2me-current';
-import { allRuns, builtDetail, builtTaskRows, historyOf, leavesView, scienceView, trialDetails, type TrialDetail } from './prove2me-records';
+import { allRuns, builtDetail, builtTaskRows, historyOf, leavesView, scienceView, trialDetails, type Records, type TrialDetail } from './prove2me-records';
 import { mergeRows, type TaskTableRow } from './task-table';
+import { acceptedLeaves } from './prove2me-view';
 import { statusView, type StatusView } from './prove2me-status';
-import { nowAll, type NowCtx } from './prove2me-now';
-import { buildRecords } from './prove2me-build';
-import { acceptedSeries } from './prove2me-chart';
+import { nowAll, nowBlocksHTML, type NowCtx } from './prove2me-now';
+import { buildRecords, type RecordsFrom } from './prove2me-build';
+import { SUBS_SHOWN, headlineStripHTML, kpisHTML, leafScoreHTML, smallNumbersHTML, submissionRowsHTML, submissionsAllHTML, trialRowsHTML, trialsFootHTML } from './prove2me-view';
+import { acceptedChartSVG, acceptedRowsHTML, acceptedSeries } from './prove2me-chart';
+import { leafRuns } from './prove2me-leaf';
 import type { FrozenTrial } from './prove2me-view';
 import type { LeafInfo } from './prove2me-tasks';
 
 const safe = (u: string) => (theoremURL.test(u) ? u : undefined);
 
-async function compute() {
-	// The gateway's records as the build fetched them (or its committed copy when the gateway did not answer the build).
-	const { records: rec, from: recFrom } = await buildRecords();
+/** The page's data from the records `rec` (the build's: prove2me-build.ts; a test's own). */
+export function computeFrom(rec: Records, recFrom: RecordsFrom) {
 	// A leaf closed by reuse: the proved theorem its one-line proof imports (the leaf's line says so).
 	const reuseOf: Record<string, string> = Object.fromEntries(p2m.submissions.filter((s) => s.kind === 'reuse' && s.reuses).map((s) => [s.theorem, s.reuses!.theorem]));
 	// For "Working on now": the build's theorem pages (a leaf a document lists without one) and its reuses.
@@ -63,7 +65,7 @@ async function compute() {
 	const runs = allRuns(hist, rec);
 	const earlier = (leaf: string, n: number) => [...new Set(runs.filter((r) => r.leaf === leaf && r.trial < n).map((r) => r.trial))].sort((a, b) => a - b);
 	const nowDocs = nowAll(null, rec);
-	const nowCtx: NowCtx = { theorems: known.theorems, reuses: reuseOf, titles: known.titles, earlier };
+	const nowCtx: NowCtx = { theorems: known.theorems, reuses: reuseOf, titles: known.titles, earlier, accepted: acceptedLeaves(view) };
 	// The texts name F01's trial-5 run; its task count comes from the data.
 	const f01 = p2m.trials.flatMap((tr) => tr.leaves).find((r) => r.leaf === 'F01' && r.outcome === 'proved' && r.tasks);
 	// A leaf's id (p2m- and the start of prove2me's theorem id) leads everywhere; the trials' alias (O04, F01) is shown small.
@@ -148,14 +150,47 @@ async function compute() {
 	const knownBody = JSON.stringify({ records: recordsKnown, known: knownInline, chart: acceptedSeries(view) });
 	const knownName = `known-${createHash('sha256').update(knownBody).digest('hex').slice(0, 12)}`;
 	const knownFile = { name: knownName, path: `/science/prove2me/${knownName}.json`, body: knownBody };
+	// Every leaf tried or queued, with its runs, for its own page (prove2me-leaf.ts, theorems/[leaf].astro).
+	const leaves = leafRuns({ history: hist, frozen, built: builtDetails, records: rec });
 	return {
-		knownFile, knownInline, rec, recFrom, reuseOf, known, trials, hist, view, lv, st, frozenTrials, frozen, builtDetails, runs, earlier, nowDocs, nowCtx, f01,
+		leaves, knownFile, knownInline, rec, recFrom, reuseOf, known, trials, hist, view, lv, st, frozenTrials, frozen, builtDetails, runs, earlier, nowDocs, nowCtx, f01,
 		idOfTheorem, idOfAlias, aliasIds, leafIds, taskLeaves, taskHoles, builtRows, recordsKnown, record,
+	};
+}
+
+// The gateway's records as the build fetched them (or its committed copy when the gateway did not answer the build).
+const compute = async () => {
+	const { records, from } = await buildRecords();
+	return computeFrom(records, from);
+};
+
+/** The prove2me page's parts that come from the records (pages/science/prove2me.astro): one place, so the test that the
+ * page does not grow with every trial (tests/prove2me-size.test.ts) measures what the page carries. */
+export function overviewParts(p: Prove2mePage) {
+	const kp = kpisHTML(p.view.kpis);
+	const score = leafScoreHTML(p.lv);
+	const series = acceptedSeries(p.view);
+	return {
+		headline: headlineStripHTML(p.view, p2m.model),
+		// "Working on now": one line per leaf, at most NOW_CAP a block (prove2me-now.ts)
+		now: nowBlocksHTML(p.nowDocs, p.rec.tasks, { ...p.nowCtx, compact: true }),
+		kpis: kp,
+		small: smallNumbersHTML(p.view, p.f01?.tasks?.length, p.idOfAlias),
+		// the newest few, and all of them as a line linking to the record page
+		submissions: submissionRowsHTML(p.view, SUBS_SHOWN),
+		submissionsAll: submissionsAllHTML(p.view),
+		// one row per trial; what a row opens to is drawn when it opens
+		trials: trialRowsHTML(p.view, p.frozen, p.builtDetails, false),
+		trialsFoot: trialsFootHTML(p.view),
+		score,
+		series,
+		chartSVG: series ? acceptedChartSVG(series) : '',
+		chartRows: series ? acceptedRowsHTML(series) : '',
 	};
 }
 
 let once: ReturnType<typeof compute> | null = null;
 /** The build's prove2me data, computed once per build (the page, the record page and record.json read the same). */
 export const prove2mePage = () => (once ??= compute());
-export type Prove2mePage = Awaited<ReturnType<typeof compute>>;
+export type Prove2mePage = ReturnType<typeof computeFrom>;
 export type Prove2meRecord = Prove2mePage['record'];

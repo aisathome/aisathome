@@ -15,27 +15,34 @@
 // now", the list of every leaf, every task) is drawn in the browser when it opens, from the records the page reads and
 // the build's copy (/science/prove2me/record.json, prove2me-page.ts); without JavaScript each links the same part on
 // the record page (/science/prove2me/record/), which has them all. The page was 2.4 MB of HTML, 1.9 MB of it closed.
+//
+// Fixed size (2026-11-29): the page went over its budget as campaigns and proofs accrued. Every leaf tried or queued now
+// has its own page (/science/prove2me/theorems/<leaf>/, prove2me-leaf.ts) with its runs, outlines, holes and tasks;
+// here a leaf is one line that links there ("Working on now", at most eight a campaign; a trial's list), a trial's row
+// opens to its facts and list drawn when it opens, the submissions are the newest five (all of them on the record
+// page), and the chart's table of numbers is a link. tests/prove2me-size.test.ts holds it to that.
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { day, hhmm, p2m } from '../../data/prove2me';
 import { FROZEN_THROUGH } from '../../data/prove2me-current';
-import { builtLabelHTML, headlineStripHTML, kpisHTML, lazyHTML, leafScoreHTML, smallNumbersHTML, submissionRowsHTML, trialRowsHTML, trialsFootHTML, trialsHeadHTML, RECORD_PATH } from '../../data/prove2me-view';
+import { builtLabelHTML, lazyHTML, trialsHeadHTML, RECORD_PATH } from '../../data/prove2me-view';
 import { queueBarHTML, statusTexts } from '../../data/prove2me-status';
-import { nowBlocksHTML } from '../../data/prove2me-now';
-import { acceptedSeries } from '../../data/prove2me-chart';
 import AcceptedChart from '../../components/AcceptedChart.astro';
 import { THEOREMS_PATH } from '../../data/prove2me-theorems';
-import { prove2mePage } from '../../data/prove2me-page';
+import { overviewParts, prove2mePage } from '../../data/prove2me-page';
 import '../../styles/prove2me.css';
 
-const { rec, knownFile, view, lv, st, frozen, builtDetails, nowDocs, nowCtx, f01, idOfAlias } = await prove2mePage();
-// The proofs prove2me accepted, counted up over time (as on the home page), under the headline numbers.
-const acceptedOverTime = acceptedSeries(view);
-const kp = kpisHTML(view.kpis);
-const score = leafScoreHTML(lv);
+const page = await prove2mePage();
+const { rec, knownFile, view, lv, st } = page;
+// What comes from the records (prove2me-page.ts overviewParts): the headline, "Working on now" (one line per leaf, at
+// most eight a campaign, each linking to the leaf's page), the numbers, the submissions, the trials (one row each), the
+// leaves' scorecard and the chart of the proofs prove2me accepted, counted up over time (as on the home page).
+const parts = overviewParts(page);
+const acceptedOverTime = parts.series;
+const kp = parts.kpis;
+const score = parts.score;
 const stx = statusTexts(st, new Date(rec.updated));
 const bar = queueBarHTML(st);
-// "Working on now": one row per leaf; a row's outlines and tasks are drawn when it opens (nowCtx.full).
-const nowHTML = nowBlocksHTML(nowDocs, rec.tasks, { ...nowCtx, full: () => false });
+const nowHTML = parts.now;
 const cacheTimes = Math.round(view.kpis.withCache / Math.max(view.kpis.computed, 1));
 const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed)) / Math.max(view.kpis.withCache, 1));
 
@@ -60,7 +67,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 	]}
 >
 	{/* The headline: the same number, in the same words, as the proved theorems page's, and the way there (live, see the script). */}
-	<section class="p2m-headline not-content" data-p2m-headline data-source="build" aria-label="Proofs accepted by prove2me" set:html={headlineStripHTML(view, p2m.model)} />
+	<section class="p2m-headline not-content" data-p2m-headline data-source="build" aria-label="Proofs accepted by prove2me" set:html={parts.headline} />
 
 	<p>
 		<a href={p2m.project_url} data-p2m-link="home">prove2me</a> collects theorems from mathematical research papers, stated in Lean 4
@@ -103,7 +110,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 
 	<h2 id="working-on-now">Working on now</h2>
 	{/* The build's copy; the browser replaces it with the project's data document and the gateway's tasks (see the script). */}
-	<section class="p2m-now not-content" data-p2m-now data-p2m-fresh data-trial={nowDocs.map((d) => d.trial.id).join(' ')} data-source="build">
+	<section class="p2m-now not-content" data-p2m-now data-p2m-fresh data-trial={page.nowDocs.map((d) => d.trial.id).join(' ')} data-source="build">
 		{/* When the blocks are from: first, so a reader knows before the rows (until the first read, the line after it). */}
 		<p class="meta p2m-asof" data-now-asof>As of {day(rec.updated)}, {hhmm(rec.updated)}: a copy from the site’s last build.</p>
 		<p class="meta p2m-asof p2m-pending" data-p2m-pending role="status" set:html={builtLabelHTML(rec.updated)} />
@@ -119,10 +126,10 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 	<h2 id="results">Results so far</h2>
 	{/* The build's numbers; the browser redoes them from the gateway's records (see the script). */}
 	<dl class="p2m-kpis not-content" data-p2m-kpis data-source="build" style={`--kpis: ${kp.n}`} set:html={kp.html} />
-	<p data-p2m-small set:html={smallNumbersHTML(view, f01?.tasks?.length, idOfAlias)} />
+	<p data-p2m-small set:html={parts.small} />
 	{/* No inline series here (2026-11-29, the page's budget): it comes with the known file (prove2me-page.ts knownFile),
 	    which draws it again at its real width, as do the gateway's records (showRecords). */}
-	<AcceptedChart series={acceptedOverTime} inlineSeries={false} class="p2m-accepted-chart" />
+	<AcceptedChart series={acceptedOverTime} inlineSeries={false} numbersHref={`${THEOREMS_PATH}#theorems`} class="p2m-accepted-chart" />
 
 	<section class="p2m-live not-content" data-p2m-live hidden aria-labelledby="p2m-live-head">
 		<h3 id="p2m-live-head">prove2me on the network</h3>
@@ -138,15 +145,17 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 
 	<h2 id="submissions">Submitted to prove2me</h2>
 	<p>Every proof we submitted and prove2me’s verdict, newest first. <a href={THEOREMS_PATH} data-p2m-theorems-link="submissions">Each accepted proof with what it cost →</a></p>
-	{/* Newest trial first; the area shows about five and scrolls for the rest (a keyboard can scroll it too). */}
+	{/* The newest five (2026-11-29: the page does not grow with every proof), newest trial first; all of them, with their
+	    split, on the record page (the line under the table). */}
 	<div class="p2m-wrap p2m-subs-scroll not-content" data-p2m-subs-scroll tabindex="0" role="region" aria-label="Submitted to prove2me, newest trial first">
 		<table class="p2m-table" data-p2m-submissions data-source="build">
 			<thead>
 				<tr><th scope="col">Leaf</th><th scope="col">Theorem</th><th scope="col">From</th><th scope="col">Submitted</th><th scope="col">prove2me’s verdict</th></tr>
 			</thead>
-			<tbody set:html={submissionRowsHTML(view)} />
+			<tbody set:html={parts.submissions} />
 		</table>
 	</div>
+	<p data-p2m-subs-all set:html={parts.submissionsAll} />
 	<p class="caps">Closed by reuse: the proof imports a theorem someone else had already proved; not counted as the model’s proof.</p>
 
 	<h2 id="trials">Trials</h2>
@@ -160,8 +169,8 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 	<div class="p2m-trials not-content" data-p2m-trials data-p2m-fresh data-source="build">
 		<p class="p2m-trow p2m-thead" aria-hidden="true" set:html={trialsHeadHTML()} />
 		{/* each list is drawn when its trial opens (the browser), else linked on the record page */}
-		<div class="p2m-trial-rows" data-p2m-trial-lists set:html={trialRowsHTML(view, frozen, builtDetails, false)} />
-		<p class="p2m-trow p2m-tall" data-p2m-trials-all set:html={trialsFootHTML(view)} />
+		<div class="p2m-trial-rows" data-p2m-trial-lists set:html={parts.trials} />
+		<p class="p2m-trow p2m-tall" data-p2m-trials-all set:html={parts.trialsFoot} />
 	</div>
 
 	<h2 id="leaves">Every leaf</h2>
@@ -285,13 +294,13 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 	import { CURRENT_URL, FROZEN_THROUGH, day, fetchAllTasks, hhmm, parseCurrent, probeRound, refutedOutlines, taskTableRows, theoremURL, walkPages } from '../../data/prove2me-current';
 	import { CAMPAIGNS_URL, RESULTS_URL, allRuns, getJSON, leavesView, parseCampaigns, parseResults, scienceView, trialDetails, type History, type Records } from '../../data/prove2me-records';
 	import {
-		RECORD_JSON, RECORD_PATH, acceptedOf, showBuiltDays, frozenListHTML, headlineStripHTML, kpisHTML, leafFiltersHTML, leafListHTML, leafRowsHTML, leafScoreHTML, smallNumbersHTML,
-		submissionRowsHTML, trialDetailHTML, trialListHTML, trialPlainRowHTML, trialsFootHTML, trialsNewestFirst,
+		RECORD_JSON, RECORD_PATH, acceptedLeaves, acceptedOf, showBuiltDays, frozenListHTML, headlineStripHTML, kpisHTML, leafFiltersHTML, leafListHTML, leafRowsHTML, leafScoreHTML, smallNumbersHTML,
+		SUBS_SHOWN, submissionRowsHTML, submissionsAllHTML, trialDetailHTML, trialInnerHTML, trialPlainRowHTML, trialsFootHTML, trialsNewestFirst,
 	} from '../../data/prove2me-view';
 	import type { Prove2meRecord } from '../../data/prove2me-page';
 	import type { CurrentDoc, TasksView } from '../../data/prove2me-current';
 	import { parseNodes, queueBarHTML, statusTexts, statusView, type Nodes, type StatusView } from '../../data/prove2me-status';
-	import { isBenchDoc, nowAll, nowBlocksHTML, nowLeafPartsHTML, type NowCtx } from '../../data/prove2me-now';
+	import { isBenchDoc, nowAll, nowBlocksHTML, type NowCtx } from '../../data/prove2me-now';
 	import { mountAcceptedChart, type AcceptedSeries } from '../../data/prove2me-chart';
 
 	/** The submissions' scroll area: as tall as its head and first five rows, at most 85% of the window (a
@@ -336,10 +345,9 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 
 	// ---- the sections drawn when they open (2026-11-28): each trial's list, each leaf's outlines and tasks in "Working
 	// on now", the list of every leaf and every task. A closed section costs nothing; an open one is drawn again with
-	// each minute's read. Each draws from the gateway's newest records (lastLive, nowState) once the first read has
+	// each minute's read. Each draws from the gateway's newest records (lastLive) once the first read has
 	// run, else from the build's copy (record.json, fetched once, when a section first needs it).
 	let lastLive: Records | null = null;
-	let nowState: { docs: CurrentDoc[]; tasks: TasksView; ctx: NowCtx } | null = null;
 	/** The page's first read of the gateway (loadNow): a section opened before it ends waits for it. */
 	let firstRead: Promise<unknown> = Promise.resolve();
 	let recordValue: Prove2meRecord | null = null;
@@ -409,7 +417,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 		const n = Number(d.dataset.p2mTrial);
 		const frozen = (r: Prove2meRecord) => {
 			const f = r.frozen.find((x) => x.trial === n);
-			return f ? frozenListHTML(f) : null;
+			return f ? frozenListHTML(f, false) : null;
 		};
 		if (n <= FROZEN_THROUGH) return fill(slot, () => (recordValue ? frozen(recordValue) : record().then((r) => (r ? frozen(r) : null))));
 		const detail = (live: Records | null) => (live && recordsKnown ? trialDetails([], live, recordsKnown.history).find((x) => x.sum.number === n) : undefined);
@@ -417,25 +425,12 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 			liveOr(
 				() => {
 					const x = detail(lastLive);
-					return x ? trialListHTML(x) : null;
+					return x ? trialInnerHTML(x, false) : null;
 				},
 				(r) => {
 					const x = r.details.find((y) => y.sum.number === n);
-					return x ? trialListHTML(x) : null;
+					return x ? trialInnerHTML(x, false) : null;
 				},
-			),
-		);
-	};
-	/** A leaf's outlines and tasks in "Working on now": from the blocks the page shows (the gateway's), else the build's. */
-	const openNowLeaf = (d: HTMLDetailsElement) => {
-		const slot = unfilled(d);
-		if (!slot || slot.dataset.lazyState === 'done') return;
-		const trial = d.closest<HTMLElement>('[data-now-trial]')?.dataset.nowTrial ?? '';
-		const alias = d.dataset.leafDetail ?? '';
-		fill(slot, () =>
-			liveOr(
-				() => (nowState ? nowLeafPartsHTML(nowState.docs, nowState.tasks, nowState.ctx, trial, alias) : null),
-				(r) => nowLeafPartsHTML(r.now.docs, r.now.tasks, { theorems: known.theorems, reuses: known.reuses, titles: known.titles }, trial, alias),
 			),
 		);
 	};
@@ -607,11 +602,14 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 		tpl.innerHTML = html; // every value escaped (prove2me-view.ts)
 		return tpl.content.firstElementChild as HTMLElement;
 	};
+	/** The trial whose proof of each leaf prove2me accepted (showRecords), for a bench's line ("Already proved"). */
+	let acceptedNow: Record<string, number> = {};
 	const showRecords = (live: Records) => {
 		const known = recordsKnown;
 		if (!known) return;
 		const h = known.history;
 		const v = scienceView(h, live);
+		acceptedNow = acceptedLeaves(v);
 		acceptedChart.update(v);
 		const head = document.querySelector<HTMLElement>('[data-p2m-headline]');
 		if (head) {
@@ -629,7 +627,9 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 		if (small) small.innerHTML = smallNumbersHTML(v, known.f01Tasks ?? undefined, (a) => known.aliasIds[a] ?? a);
 		const subs = document.querySelector<HTMLElement>('[data-p2m-submissions]');
 		if (subs) {
-			subs.querySelector('tbody')!.innerHTML = submissionRowsHTML(v); // every value escaped (prove2me-view.ts)
+			subs.querySelector('tbody')!.innerHTML = submissionRowsHTML(v, SUBS_SHOWN); // every value escaped (prove2me-view.ts)
+			const all = document.querySelector<HTMLElement>('[data-p2m-subs-all]');
+			if (all) all.innerHTML = submissionsAllHTML(v);
 			fitSubmissions();
 			subs.dataset.source = 'live';
 		}
@@ -656,7 +656,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 				if (!d) return old ?? fromHTML(trialPlainRowHTML(t, acceptedOf(v, t.number)));
 				// an open trial's list is drawn with it; a closed one's when it opens
 				const open = old instanceof HTMLDetailsElement && old.open;
-				const fresh = fromHTML(trialDetailHTML(d, open)) as HTMLDetailsElement;
+				const fresh = fromHTML(trialDetailHTML(d, open, open, false)) as HTMLDetailsElement;
 				if (open) {
 					const inner = new Set([...old.querySelectorAll<HTMLDetailsElement>('details[data-leaf-tasks]')].filter((x) => x.open).map((x) => x.dataset.leafTasks));
 					fresh.open = true;
@@ -695,20 +695,17 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 		const trialsShown = docs.filter((d) => !isBenchDoc(d));
 		const newest = trialsShown[trialsShown.length - 1];
 		const probes = nowBox.querySelector<HTMLElement>('[data-now-probes]')!;
-		// a leaf's row and its task table stay open across the refresh
-		const openable = '[data-now-trial] details:is([data-leaf-detail], [data-leaf-tasks])';
-		const key = (d: HTMLDetailsElement) => `${d.closest<HTMLElement>('[data-now-trial]')?.dataset.nowTrial}|${d.dataset.leafDetail ? 'row' : 'tasks'}|${d.dataset.leafDetail ?? d.dataset.leafTasks}`;
-		const opened = new Set([...nowBox.querySelectorAll<HTMLDetailsElement>(openable)].filter((d) => d.open).map(key));
 		const runs = live && recordsKnown ? allRuns(recordsKnown.history, live) : [];
 		const earlier = (leaf: string, n: number) => [...new Set(runs.filter((r) => r.leaf === leaf && r.trial < n).map((r) => r.trial))].sort((a, b) => a - b);
 		const tpl = document.createElement('template');
-		const ctx: NowCtx = { theorems: known.theorems, reuses: known.reuses, titles: titlesOf(live), earlier };
-		nowState = { docs, tasks, ctx };
-		// the leaf's row the reader is on keeps the focus
-		const focusedRow = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-p2m-now] summary')?.parentElement as HTMLDetailsElement | null | undefined;
-		const focusKey = focusedRow?.matches('[data-leaf-detail], [data-leaf-tasks]') ? key(focusedRow) : '';
-		// every value escaped (prove2me-now.ts); an open row's outlines and tasks drawn with it, a closed one's when it opens
-		tpl.innerHTML = nowBlocksHTML(docs, tasks, { ...ctx, full: (trial, alias) => opened.has(`${trial}|row|${alias}`) });
+		const ctx: NowCtx = { theorems: known.theorems, reuses: known.reuses, titles: titlesOf(live), earlier, accepted: acceptedNow };
+		// the leaf's link the reader is on keeps the focus
+		const focusKey = (() => {
+			const a = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-p2m-now] a[data-leaf-link]');
+			return a ? `${a.closest<HTMLElement>('[data-now-trial]')?.dataset.nowTrial}|${a.getAttribute('href')}` : '';
+		})();
+		// every value escaped (prove2me-now.ts); one line per leaf, linking to its page (2026-11-29)
+		tpl.innerHTML = nowBlocksHTML(docs, tasks, { ...ctx, compact: true });
 		const blocks = [...tpl.content.children] as HTMLElement[];
 		const asof = nowBox.querySelector<HTMLElement>('[data-now-asof]')!;
 		nowBox.append(probes); // out of the old blocks before they go
@@ -719,10 +716,10 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 		const home = blocks.find((b) => b.dataset.nowTrial === newest?.trial.id) ?? blocks[blocks.length - 1];
 		home.querySelector('[data-now-head]')!.after(probes);
 		if (newest) showProbes(newest, tasks);
-		nowBox.querySelectorAll<HTMLDetailsElement>(openable).forEach((d) => {
-			d.open = opened.has(key(d));
-			if (focusKey && key(d) === focusKey) d.querySelector<HTMLElement>(':scope > summary')?.focus({ preventScroll: true });
-		});
+		if (focusKey)
+			nowBox.querySelectorAll<HTMLElement>('a[data-leaf-link]').forEach((a) => {
+				if (`${a.closest<HTMLElement>('[data-now-trial]')?.dataset.nowTrial}|${a.getAttribute('href')}` === focusKey) a.focus({ preventScroll: true });
+			});
 		asof.hidden = false;
 		const own = docs.filter((d) => d.schema !== 'campaign' && !isBenchDoc(d));
 		asof.textContent = !own.length
@@ -804,19 +801,16 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 			// keep what the page shows
 		}
 	};
-	// #leaf-<id> or #leaf-<alias>: that leaf's row is marked (the alias is a span inside the row) and opened once per
-	// address, so a reader who closes it again keeps it closed through the minute's refresh
-	let openedFor = '';
+	// #leaf-<id> or #leaf-<alias>: that leaf's line is marked (the alias is the line's own anchor); the first time for an
+	// address the reader is taken there, its link gets the focus
+	let focusedFor = '';
 	const markLeaf = () => {
 		const li = location.hash.startsWith('#leaf-') ? document.getElementById(location.hash.slice(1))?.closest('li') : null;
 		document.querySelectorAll('[data-p2m-now] li.target').forEach((x) => x !== li && x.classList.remove('target'));
 		li?.classList.add('target');
-		const row = li?.querySelector<HTMLDetailsElement>(':scope > details[data-leaf-detail]');
-		if (row && openedFor !== `${location.hash}|${nowBox?.dataset.source}`) {
-			// the first time for this address the reader is taken there: the row's line gets the focus
-			if (!openedFor.startsWith(`${location.hash}|`)) row.querySelector<HTMLElement>(':scope > summary')?.focus({ preventScroll: true });
-			row.open = true;
-			openedFor = `${location.hash}|${nowBox?.dataset.source}`;
+		if (li && focusedFor !== location.hash) {
+			li.querySelector<HTMLElement>('a[data-leaf-link]')?.focus({ preventScroll: true });
+			focusedFor = location.hash;
 		}
 	};
 	window.addEventListener('hashchange', markLeaf);
@@ -907,7 +901,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 	const focusTarget = () =>
 		setTimeout(() => {
 			if (location.hash.startsWith('#trial-')) openTrial(true);
-			else if (location.hash.startsWith('#leaf-')) document.getElementById(location.hash.slice(1))?.closest('li')?.querySelector<HTMLElement>(':scope > details > summary')?.focus({ preventScroll: true });
+			else if (location.hash.startsWith('#leaf-')) document.getElementById(location.hash.slice(1))?.closest('li')?.querySelector<HTMLElement>('a[data-leaf-link]')?.focus({ preventScroll: true });
 		}, 0);
 	if (document.readyState === 'complete') focusTarget();
 	else window.addEventListener('load', focusTarget, { once: true });
@@ -919,7 +913,6 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 			const d = e.target;
 			if (!(d instanceof HTMLDetailsElement) || !d.open) return;
 			if (d.matches('[data-p2m-trial]')) openTrial_(d);
-			else if (d.matches('[data-p2m-now] details[data-leaf-detail]')) openNowLeaf(d);
 			else if (d === taskBox) openTasks();
 			else if (d === leafList) openLeaves();
 		},

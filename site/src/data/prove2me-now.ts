@@ -14,7 +14,7 @@ import { day, submissionText, theoremURL, trialQueue, type CurrentDoc, type Task
 import { leafTokensText, liveLeaves, taskTableHTML, type LiveLeaf } from './prove2me-live';
 import { leafPlan, leafPlanHTML, type LeafPlan } from './prove2me-outlines';
 import { texText } from './tex-text';
-import { lazyHTML } from './prove2me-view';
+import { lazyHTML, leafIdHTML } from './prove2me-view';
 import { nowDocs, type Records } from './prove2me-records';
 import { benchName, isBench } from './prove2me-status';
 
@@ -22,15 +22,16 @@ const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;'
 const andList = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 const roleLabel: Record<string, string> = { calibration: 'Calibration', open: 'Open', comparison: 'Comparison' };
 
-/** The bench documents: one per bench with tasks running or waiting, its leaves in the order its tasks were
- * made, each leaf's theorem and page from the campaign that listed it. */
-export function benchDocs(live: Records): CurrentDoc[] {
+/** The bench documents: one per bench with tasks running or waiting (with `all`, every bench the tasks name, a bench
+ * with none left "finished"), its leaves in the order its tasks were made, each leaf's theorem and page from the
+ * campaign that listed it. */
+export function benchDocs(live: Records, all = false): CurrentDoc[] {
 	const byBench = new Map<string, Records['tasks']['tasks']>();
 	for (const t of [...live.tasks.tasks].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)))
 		if (isBench(t.labels.trial)) byBench.set(t.labels.trial, [...(byBench.get(t.labels.trial) ?? []), t]);
 	const items = new Map(live.campaigns.flatMap((c) => c.items.map((i) => [i.id, i] as const)));
 	return [...byBench]
-		.filter(([, ts]) => ts.some((t) => t.state === 'queued' || t.state === 'leased'))
+		.filter(([, ts]) => all || ts.some((t) => t.state === 'queued' || t.state === 'leased'))
 		.sort(([a], [b]) => a.localeCompare(b))
 		.map(([id, ts]) => {
 			const starts = ts.map((t) => t.started_at).filter((s): s is string => !!s).sort();
@@ -45,7 +46,10 @@ export function benchDocs(live: Records): CurrentDoc[] {
 				schema: 'bench',
 				project: 'prove2me',
 				updated_at: live.updated,
-				trial: { id, number: 0, scaffold: ts.find((t) => t.labels.scaffold)?.labels.scaffold ?? '', start: starts[0]?.slice(0, 10) ?? null, status: 'running', description: '', budget: '' },
+				trial: {
+					id, number: 0, scaffold: ts.find((t) => t.labels.scaffold)?.labels.scaffold ?? '', start: starts[0]?.slice(0, 10) ?? null,
+					status: ts.some((t) => t.state === 'queued' || t.state === 'leased') ? 'running' : 'finished', description: '', budget: '',
+				},
 				leaves,
 				submissions: [],
 			} as CurrentDoc;
@@ -56,6 +60,9 @@ export function benchDocs(live: Records): CurrentDoc[] {
 export const nowAll = (doc: CurrentDoc | null, live: Records | null) => [...nowDocs(doc, live), ...(live ? benchDocs(live) : [])];
 
 export const isBenchDoc = (d: CurrentDoc) => d.schema === 'bench';
+
+/** "Working on now"'s lines a block at most on the prove2me page (compact), so the page does not grow with a campaign. */
+export const NOW_CAP = 8;
 
 /** A block's head line. */
 export function nowHead(d: CurrentDoc): string {
@@ -77,6 +84,11 @@ export interface NowCtx {
 	reuses?: Record<string, string>;
 	/** prove2me's title of a leaf by its id (the campaigns' items and the build's leaves), for the row's short title. */
 	titles?: Record<string, string>;
+	/** One line per leaf (the prove2me page, 2026-11-29): its id linking to its own page (prove2me-leaf.ts), its title,
+	 * its state and GPU-hours, nothing under it: the leaf's page has its outlines, holes and tasks. */
+	compact?: boolean;
+	/** The trial whose proof of a leaf prove2me accepted, by leaf id: a bench's line for such a leaf says so. */
+	accepted?: Record<string, number>;
 	/** Whether a leaf's outlines and task table are drawn in its row (by the trial's id and the leaf's alias); without
 	 * it every row's are. The page draws them for the rows that are open only (2026-11-28), the rest when opened
 	 * (nowLeafPartsHTML); the record page draws them all. */
@@ -139,6 +151,22 @@ function leafHTML(doc: CurrentDoc, l: CurrentDoc['leaves'][number] | undefined, 
 	const holes = holesDone(plan);
 	const minutes = d ? d.rows.reduce((a, r) => a + (r.minutes ?? 0), 0) : 0;
 	const title = shortTitle(ctx.titles?.[leafID], theorem || leafID);
+	if (ctx.compact) {
+		const going = state === 'running' || state === 'queued';
+		const done = bench ? ctx.accepted?.[leafID] : undefined;
+		const line = done ? `Already proved (trial ${done}) · ${words}` : words;
+		return (
+			`<li${id(`leaf-${leafID}`)} data-current-leaf="${esc(alias)}"${l ? ` data-leaf-id="${esc(l.id)}"` : ''} data-state="${esc(state)}">` +
+			`<p class="now-row now-line"${l && alias !== leafID ? id(`leaf-${alias}`) : ''}>` +
+			`<span class="leaf">${leafIdHTML(leafID)}</span>` +
+			`<span class="now-title" data-now-title${title !== theorem ? ` title="${esc(theorem)}"` : ''}>${esc(title)}</span>` +
+			`<span class="state state-${esc(state)}" data-progress="${esc(plan?.summary ?? '')}" data-leaf-summary${done ? ` data-already="${done}"` : ''}>${esc(line)}</span>` +
+			`<span class="now-nums">` +
+			(holes ? `<span data-now-holes="${holes.solved}/${holes.total}">${esc(holes.text)}</span>` : '') +
+			(d && d.rows.length ? `<span data-now-hours="${(minutes / 60).toFixed(3)}">${esc(gpuText(minutes / 60))}${going ? ' so far' : ''}</span>` : '') +
+			`</span></p></li>`
+		);
+	}
 	// the row: what a reader scans; the rest opens under it
 	const row =
 		`<summary class="now-row">` +
@@ -169,10 +197,22 @@ function leafHTML(doc: CurrentDoc, l: CurrentDoc['leaves'][number] | undefined, 
 function blockHTML(doc: CurrentDoc, tasks: TasksView, ctx: NowCtx, taken: Set<string>): string {
 	const t = doc.trial;
 	const live = liveOf(doc, tasks);
-	const items = [
-		...doc.leaves.map((l) => leafHTML(doc, l, live.find((x) => x.leaf === l.alias), ctx, taken)),
-		...live.filter((x) => !doc.leaves.some((l) => l.alias === x.leaf)).map((x) => leafHTML(doc, undefined, x, ctx, taken)),
+	let rows = [
+		...doc.leaves.map((l) => ({ l, x: live.find((x) => x.leaf === l.alias) })),
+		...live.filter((x) => !doc.leaves.some((l) => l.alias === x.leaf)).map((x) => ({ l: undefined, x })),
 	];
+	// compact (the prove2me page): at most NOW_CAP lines a block, the leaves at work first, the rest a link to the
+	// trial's row (every leaf, a line each) or, for a bench, to the record page
+	const more = ctx.compact ? Math.max(0, rows.length - NOW_CAP) : 0;
+	if (more) {
+		const rank = (s: string | undefined) => (s === 'running' ? 0 : s === 'queued' ? 1 : 2);
+		rows = rows.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r.x?.state) - rank(b.r.x?.state) || a.i - b.i).slice(0, NOW_CAP).sort((a, b) => a.i - b.i).map((a) => a.r);
+	}
+	const items = rows.map(({ l, x }) => leafHTML(doc, l, x, ctx, taken));
+	if (more) {
+		const href = isBenchDoc(doc) ? '/science/prove2me/record/#working-on-now' : `#trial-${t.number}`;
+		items.push(`<li class="now-more-leaves" data-now-more="${more}"><a href="${esc(href)}">+${more} more ${more === 1 ? 'leaf' : 'leaves'} in ${esc(isBenchDoc(doc) ? benchName(t.id) : `trial ${t.number}`)} →</a></li>`);
+	}
 	// the trial's submissions of leaves it does not list (a leaf closed by reuse while the trial was prepared)
 	const others = doc.submissions.filter((s) => !doc.leaves.some((l) => l.id === s.leaf));
 	const subs = others.map((s) => `${s.leaf} (${s.alias}), ${submissionText(s)} on ${day(s.verdict_at ?? s.submitted_at, false)}`).join('; ');

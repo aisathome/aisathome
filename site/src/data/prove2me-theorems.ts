@@ -25,6 +25,8 @@ export const SELECTED_FROM = 11;
 export const MEDIAN_FROM = FROZEN_THROUGH + 1;
 export const THEOREMS_PATH = '/science/prove2me/theorems/';
 export const theoremPath = (leaf: string) => `${THEOREMS_PATH}${leaf}/`;
+/** A leaf id that may name a page (p2m- and 6 or 8 hex digits). */
+export const pageLeaf = /^p2m-[0-9a-f]{6}([0-9a-f]{2})?$/;
 
 /** Where "Contribute your GPU" leads, and who can join today: one place to change both (the run-a-node page now; the
  * BOINC join page once that is open). */

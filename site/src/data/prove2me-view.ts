@@ -37,6 +37,13 @@ export function plainHTML(s: string): string {
 		.join('');
 }
 const named = (leaf: string, alias: string) => (alias && alias !== leaf ? `${leaf} (${alias})` : leaf);
+/** A leaf's own page (2026-11-29: every leaf tried or queued has one, prove2me-leaf.ts); null for an id that names none. */
+export const leafPagePath = (id: string | null | undefined) => (id && /^p2m-[0-9a-f]{6}([0-9a-f]{2})?$/.test(id) ? `/science/prove2me/theorems/${id}/` : null);
+/** A leaf's id as the tables write it, linking to its page. */
+export const leafIdHTML = (id: string) => {
+	const href = leafPagePath(id);
+	return href ? `<a href="${href}" data-leaf-link>${esc(id)}</a>` : esc(id);
+};
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // ---- the headline numbers
@@ -96,7 +103,7 @@ export function submissionRowHTML(s: SubRec): string {
 		: `<td data-label="From">Trial ${s.trial}</td>`;
 	return (
 		`<tr data-submission="${esc(s.alias || s.leaf)}" data-leaf-id="${esc(s.leaf)}" data-verdict="${esc(s.verdict)}" data-kind="${esc(s.kind)}">` +
-		`<th scope="row">${esc(s.leaf)}${s.alias ? `<span class="sub" data-alias title="The id the trials used">${esc(s.alias)}</span>` : ''}</th>` +
+		`<th scope="row">${leafIdHTML(s.leaf)}${s.alias ? `<span class="sub" data-alias title="The id the trials used">${esc(s.alias)}</span>` : ''}</th>` +
 		`<td class="thm">${link(s.url, s.theorem, ' data-theorem')}${s.title && plainTitle(s.title) !== s.theorem ? `<span class="sub">${esc(plainTitle(s.title))}</span>` : ''}${reuse}</td>` +
 		from +
 		`<td data-label="Submitted"><time datetime="${esc(s.submitted_at)}">${esc(day(s.submitted_at))}, ${esc(hhmm(s.submitted_at))}</time></td>` +
@@ -108,8 +115,22 @@ export function submissionRowHTML(s: SubRec): string {
 /** The submissions as the table lists them: newest trial first, the newest submission first within a trial. */
 export const newestFirst = (subs: SubRec[]) => [...subs].sort((a, b) => b.trial - a.trial || b.submitted_at.localeCompare(a.submitted_at));
 
-/** The table's rows, newest trial first (the table shows about five and scrolls for the rest). */
-export const submissionRowsHTML = (v: ScienceView) => newestFirst(v.submissions).map(submissionRowHTML).join('');
+/** The table's rows, newest trial first; the prove2me page shows the newest `n` (2026-11-29: SUBS_SHOWN, so the page
+ * does not grow with every proof), the record page all. */
+export const submissionRowsHTML = (v: ScienceView, n = Infinity) => newestFirst(v.submissions).slice(0, n).map(submissionRowHTML).join('');
+export const SUBS_SHOWN = 5;
+
+/** Under the newest submissions: all of them with their split, linking to the record page's table of them. */
+export function submissionsAllHTML(v: ScienceView): string {
+	const n = (f: (s: SubRec) => boolean) => v.submissions.filter(f).length;
+	const parts = [
+		[n((s) => s.kind !== 'reuse' && s.verdict === 'accepted'), 'accepted'],
+		[n((s) => s.kind === 'reuse' && s.verdict === 'accepted'), 'closed by reuse'],
+		[n((s) => s.verdict === 'rejected'), 'rejected'],
+		[n((s) => s.verdict !== 'accepted' && s.verdict !== 'rejected'), 'not judged yet'],
+	].filter(([k]) => k) as [number, string][];
+	return `<a href="${RECORD_PATH}#submissions" data-p2m-record-link="submissions">All ${v.submissions.length} submissions</a>${parts.length ? ` (${esc(parts.map(([k, w]) => `${k} ${w}`).join(', '))})` : ''} →`;
+}
 
 // ---- the trials (2026-11-28: one list, newest first; each trial one row that opens to its own list, instead of a
 // table of eight columns above a second list of the same trials)
@@ -119,6 +140,9 @@ const tokText = (computed: number, exactCount: boolean) => `${exactCount ? '' : 
 const gpuH = (h: number) => (h < 10 ? h.toFixed(2) : h.toFixed(1));
 
 /** The model's proofs from trial `n` that prove2me accepted (reuses left out, as in the headline). */
+/** The trial whose proof of each leaf prove2me accepted (not a reuse), by leaf id. */
+export const acceptedLeaves = (v: ScienceView): Record<string, number> =>
+	Object.fromEntries(v.submissions.filter((s) => s.kind !== 'reuse' && s.verdict === 'accepted').map((s) => [s.leaf, s.trial]));
 export const acceptedOf = (v: ScienceView, n: number) => v.submissions.filter((s) => s.trial === n && s.kind !== 'reuse' && s.verdict === 'accepted').length;
 
 /** A trial's dates for its row: "7 Nov", "9–12 Nov", "16 Nov–" while it runs; '' before it starts. */
@@ -230,9 +254,10 @@ export function trialFacts(d: TrialDetail): string {
 	return `Trial ${t.number} ${when} on scaffold ${t.scaffold || '?'}${leaves}${proved}${acc}${reuse}.`;
 }
 
-/** A trial's list (opened, 2026-11-28 drawn only then: lazyHTML): a row per leaf and, under them, each leaf's outlines
- * and tasks. */
-export function trialListHTML(d: TrialDetail): string {
+/** A trial's list (opened, 2026-11-28 drawn only then: lazyHTML): a row per leaf and, under them with `plans` (the record
+ * page), each leaf's outlines and tasks; the prove2me page leaves those to each leaf's own page (2026-11-29), which the
+ * leaf's id links to. */
+export function trialListHTML(d: TrialDetail, plans = true): string {
 	const rows = d.leaves
 		.map((l) => {
 			// as the build's earlier trials: the outcome first (the outline that proved it), the leaf's line under it
@@ -243,7 +268,7 @@ export function trialListHTML(d: TrialDetail): string {
 			const mins = l.detail.rows.reduce((a, r) => a + (r.minutes ?? 0), 0);
 			return (
 				`<tr data-leaf="${esc(l.alias)}" data-leaf-id="${esc(l.id)}" data-outcome="${res}">` +
-				`<th scope="row">${esc(l.id)}${l.alias && l.alias !== l.id ? `<span class="sub" data-alias title="The id the trials used">${esc(l.alias)}</span>` : ''}</th>` +
+				`<th scope="row">${leafIdHTML(l.id)}${l.alias && l.alias !== l.id ? `<span class="sub" data-alias title="The id the trials used">${esc(l.alias)}</span>` : ''}</th>` +
 				`<td class="thm">${link(l.url, l.theorem)}${l.title ? `<span class="sub">${esc(plainTitle(l.title))}</span>` : ''}</td>` +
 				`<td data-label="Kind">${esc(leafRoleLabel[l.role] ?? 'Open')}${l.earlier.length ? `<span class="sub">tried before in trial${l.earlier.length > 1 ? 's' : ''} ${esc(andList(l.earlier.map(String)))}</span>` : ''}</td>` +
 				`<td data-label="Result" class="result ${res === 'proved' ? 'proved' : res === 'not_proved' ? 'failed' : ''}" data-cell="result">${esc(word)}<span class="sub" data-leaf-line>${esc(l.summary)}</span></td>` +
@@ -254,8 +279,8 @@ export function trialListHTML(d: TrialDetail): string {
 			);
 		})
 		.join('');
-	const plans = d.leaves
-		.filter((l) => l.detail.rows.length)
+	const parts = d.leaves
+		.filter((l) => plans && l.detail.rows.length)
 		.map(
 			(l) =>
 				`<div class="p2m-trial-leaf" data-trial-leaf="${esc(l.alias)}"><p class="p2m-tleaf">${esc(named(l.id, l.alias))}</p>` +
@@ -268,24 +293,28 @@ export function trialListHTML(d: TrialDetail): string {
 		(rows
 			? `<div class="p2m-wrap not-content"><table class="p2m-table p2m-leaves"><thead><tr><th scope="col">Leaf</th><th scope="col">Theorem</th><th scope="col">Kind</th><th scope="col">Result</th><th scope="col" class="num">Tasks</th><th scope="col" class="num">Model min</th><th scope="col" class="num">Tokens computed</th></tr></thead><tbody>${rows}</tbody></table></div>`
 			: '') +
-		(plans
-			? `<div class="p2m-trial-tasks not-content" data-p2m-trial-tasks="${d.sum.number}"><p class="caps">Each leaf’s outlines, newest first, with what became of every hole; under each, every task (outline, hole, try and assembly) with its counts, as in “Working on now”.</p>${plans}</div>`
+		(parts
+			? `<div class="p2m-trial-tasks not-content" data-p2m-trial-tasks="${d.sum.number}"><p class="caps">Each leaf’s outlines, newest first, with what became of every hole; under each, every task (outline, hole, try and assembly) with its counts, as in “Working on now”.</p>${parts}</div>`
 			: '')
 	);
 }
 
-/** A trial's row and what stays under it closed: its facts and text, its budget; its list (trialListHTML) only with
- * `list`, else the place the browser draws it in when the row opens. */
-export function trialDetailHTML(d: TrialDetail, list = true, open = false): string {
+/** What a trial's row opens to: its facts and text, its budget, and its list (`plans`: see trialListHTML). */
+export const trialInnerHTML = (d: TrialDetail, plans = true) =>
+	`<p data-trial-facts>${esc(trialFacts(d))}</p>` +
+	trialNumbersHTML(d.sum) +
+	(d.text.trim() ? `<div data-trial-text>${plainHTML(d.text)}</div>` : '') +
+	(d.budget ? `<p class="caps">Budget per leaf: ${esc(d.budget)}.</p>` : '') +
+	trialListHTML(d, plans);
+
+/** A trial's row and what it opens to (trialInnerHTML) with `list`; else (2026-11-29: the facts and text too, so the
+ * prove2me page does not grow with every trial) the place the browser draws it in when the row opens. */
+export function trialDetailHTML(d: TrialDetail, list = true, open = false, plans = true): string {
 	const t = d.sum;
 	return (
 		`<details${open ? ' open' : ''} class="p2m-trial" id="trial-${t.number}" data-p2m-trial="${t.number}" data-trial="${esc(t.label)}" data-source="${t.source}"${t.status !== 'finished' ? ` data-status="${t.status}"` : ''}>` +
 		`<summary class="p2m-trow">${trialSummaryHTML(t, d.accepted)}</summary>` +
-		`<p data-trial-facts>${esc(trialFacts(d))}</p>` +
-		trialNumbersHTML(t) +
-		(d.text.trim() ? `<div data-trial-text>${plainHTML(d.text)}</div>` : '') +
-		(d.budget ? `<p class="caps">Budget per leaf: ${esc(d.budget)}.</p>` : '') +
-		(list ? trialListHTML(d) : trialLazyHTML(t.number)) +
+		(list ? trialInnerHTML(d, plans) : trialLazyHTML(t.number)) +
 		`</details>`
 	);
 }
@@ -316,7 +345,7 @@ export function lazyHTML(kind: 'trial' | 'now' | 'leaves' | 'tasks', key: string
 		`<p class="p2m-lazy-note">${esc(what)}: <a href="${RECORD_PATH}#${esc(anchor)}" data-p2m-record-link="${kind}">on the record page</a>.</p></div>`
 	);
 }
-export const trialLazyHTML = (n: number) => lazyHTML('trial', String(n), `trial-${n}`, `Trial ${n}’s leaves, with each leaf’s outlines and tasks`);
+export const trialLazyHTML = (n: number) => lazyHTML('trial', String(n), `trial-${n}`, `Trial ${n}’s facts and leaves, with each leaf’s outlines and tasks`);
 
 /** A frozen trial's leaf (trials 1 to 5, from the build's history; prove2me-page.ts frozenTrials), as its list shows it. */
 export interface FrozenLeaf {
@@ -382,14 +411,14 @@ export function trialRowsHTML(v: ScienceView, frozen: FrozenTrial[], details: Tr
 		.join('');
 }
 
-/** A frozen trial's list: a row per leaf and, from trial 5, each leaf's outlines and tasks. */
-export function frozenListHTML(f: FrozenTrial): string {
+/** A frozen trial's list: a row per leaf and, from trial 5 with `plans` (see trialListHTML), each leaf's outlines and tasks. */
+export function frozenListHTML(f: FrozenTrial, plans = true): string {
 	const rows = f.leaves
 		.map((r) => {
 			const e = r.earlier;
 			return (
 				`<tr data-leaf="${esc(r.leaf)}" data-outcome="${esc(r.outcome)}" data-scored="${r.scored}">` +
-				`<th scope="row">${esc(r.id ?? r.leaf)}${r.id ? `<span class="sub" data-alias title="The id the trials used">${esc(r.leaf)}</span>` : ''}</th>` +
+				`<th scope="row">${r.id ? leafIdHTML(r.id) : esc(r.leaf)}${r.id ? `<span class="sub" data-alias title="The id the trials used">${esc(r.leaf)}</span>` : ''}</th>` +
 				`<td class="thm">${link(r.url, r.theorem)}<span class="sub">${esc(plainTitle(r.title))}</span></td>` +
 				`<td data-label="Kind">${esc(groupLabel[r.group] ?? r.group)}${e.length ? `<span class="sub">tried before in trial${e.length > 1 ? 's' : ''} ${esc(e.join(' and '))}</span>` : ''}</td>` +
 				`<td data-label="Result" class="result ${r.outcome === 'proved' ? 'proved' : r.scored ? 'failed' : 'unscored'}">${esc(r.result)}${!r.scored && r.why ? `<span class="sub">${esc(r.why)}</span>` : ''}</td>` +
@@ -402,7 +431,7 @@ export function frozenListHTML(f: FrozenTrial): string {
 			);
 		})
 		.join('');
-	const plans = f.v5
+	const parts = f.v5 && plans
 		? f.leaves
 				.filter((r) => r.tasks?.length)
 				.map((r) => {
@@ -420,8 +449,8 @@ export function frozenListHTML(f: FrozenTrial): string {
 	return (
 		`<div class="p2m-wrap not-content"><table class="p2m-table p2m-leaves"><thead><tr><th scope="col">Leaf</th><th scope="col">Theorem</th><th scope="col">Kind</th><th scope="col">Result</th>` +
 		`<th scope="col" class="num">${f.v5 ? 'Tasks' : 'Rounds'}</th><th scope="col" class="num">Model min</th><th scope="col" class="num">Tokens computed</th></tr></thead><tbody>${rows}</tbody></table></div>` +
-		(f.v5
-			? `<div class="p2m-trial-tasks not-content" data-p2m-trial-tasks="${f.trial}"><p class="caps">Each leaf’s outlines, newest first, with what became of every hole; under each, every task (outline, hole, try and assembly) with its counts, as in “Working on now”.</p>${plans}</div>`
+		(parts
+			? `<div class="p2m-trial-tasks not-content" data-p2m-trial-tasks="${f.trial}"><p class="caps">Each leaf’s outlines, newest first, with what became of every hole; under each, every task (outline, hole, try and assembly) with its counts, as in “Working on now”.</p>${parts}</div>`
 			: '')
 	);
 }
@@ -479,7 +508,7 @@ export function leafRowsHTML(v: LeavesView): string {
 				`<tr data-leaf-id="${esc(l.id)}" data-roles="${esc(l.roles.join(' '))}" data-outcome="${esc(l.outcome)}" data-order="${i}"` +
 				`${l.first ? ` data-sort-first="${Date.parse(`${l.first}T00:00:00Z`)}"` : ''} data-sort-outcome="${leafOutcomes.indexOf(l.outcome)}"` +
 				`${l.computed !== null ? ` data-sort-tokens="${l.computed}"` : ''}${l.minutes !== null ? ` data-sort-minutes="${l.minutes}"` : ''}>` +
-				`<th scope="row">${esc(l.id)}<span class="sub" data-alias title="The id the trials used">${esc(l.aliases.join(', '))}</span></th>` +
+				`<th scope="row">${leafIdHTML(l.id)}<span class="sub" data-alias title="The id the trials used">${esc(l.aliases.join(', '))}</span></th>` +
 				`<td class="thm">${link(l.url, l.theorem, `${l.title ? ` title="${esc(plainTitle(l.title))}"` : ''} data-sort-theorem`)}</td>` +
 				`<td data-label="Role">${esc(l.roles.map((r) => leafRoleLabel[r]).join(', '))}</td>` +
 				`<td data-label="Trials" data-cell="trials">${l.trials.length ? esc(l.trials.join(', ')) : '–'}</td>` +

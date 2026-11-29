@@ -7,8 +7,8 @@ import { p2m } from './prove2me';
 import { historyOf, type History, type Records } from './prove2me-records';
 import { theoremsView, type TheoremRow, type TheoremsView } from './prove2me-theorems';
 
-/** A leaf id that may name a page (p2m- and 6 or 8 hex digits). */
-export const pageLeaf = /^p2m-[0-9a-f]{6}([0-9a-f]{2})?$/;
+import { pageLeaf } from './prove2me-theorems';
+export { pageLeaf };
 
 export interface BuildTheorems {
 	history: History;

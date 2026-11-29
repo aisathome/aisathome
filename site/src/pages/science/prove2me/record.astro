@@ -6,7 +6,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { day, hhmm, p2m } from '../../../data/prove2me';
-import { leafListHTML, trialRowsHTML, trialsHeadHTML, trialsFootHTML, RECORD_JSON } from '../../../data/prove2me-view';
+import { leafListHTML, submissionRowsHTML, trialRowsHTML, trialsHeadHTML, trialsFootHTML, RECORD_JSON } from '../../../data/prove2me-view';
 import { nowBlocksHTML } from '../../../data/prove2me-now';
 import { taskTableHTML } from '../../../data/task-table';
 import { p2mTaskOptions } from '../../../data/prove2me-tasks';
@@ -25,6 +25,7 @@ const asOf = `${day(rec.updated)}, ${hhmm(rec.updated)} UTC`;
 	}}
 	headings={[
 		{ depth: 2, slug: 'working-on-now', text: 'Working on now' },
+		{ depth: 2, slug: 'submissions', text: 'Submitted to prove2me' },
 		{ depth: 2, slug: 'trials', text: 'Trials' },
 		{ depth: 2, slug: 'leaves', text: 'Every leaf' },
 		{ depth: 2, slug: 'tasks', text: 'Every task' },
@@ -41,6 +42,17 @@ const asOf = `${day(rec.updated)}, ${hhmm(rec.updated)} UTC`;
 		<h2 id="working-on-now">Working on now</h2>
 		<p class="caps">What was running or waiting at the build.</p>
 		<section class="p2m-now not-content" data-p2m-now data-source="build" set:html={nowBlocksHTML(nowDocs, rec.tasks, nowCtx)} />
+
+		<h2 id="submissions">Submitted to prove2me</h2>
+		<p class="caps">Every proof we submitted and prove2me’s verdict, newest trial first (the prove2me page shows the newest five).</p>
+		<div class="p2m-wrap not-content">
+			<table class="p2m-table" data-p2m-submissions data-source="build">
+				<thead>
+					<tr><th scope="col">Leaf</th><th scope="col">Theorem</th><th scope="col">From</th><th scope="col">Submitted</th><th scope="col">prove2me’s verdict</th></tr>
+				</thead>
+				<tbody set:html={submissionRowsHTML(view)} />
+			</table>
+		</div>
 
 		<h2 id="trials">Trials</h2>
 		<p class="caps">Newest first. Each trial changed the agent’s scaffold from what the one before taught.</p>
