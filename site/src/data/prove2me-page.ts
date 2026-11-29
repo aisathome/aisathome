@@ -20,7 +20,8 @@ import { counts, outcomeLabel, p2m, plainTitle, sumTokens, theoremURL, tokTitle,
 import { FROZEN_THROUGH, taskTableRows, type TasksView } from './prove2me-current';
 import { allRuns, builtDetail, builtTaskRows, historyOf, leavesView, scienceView, trialDetails, type Records, type TrialDetail } from './prove2me-records';
 import { mergeRows, type TaskTableRow } from './task-table';
-import { acceptedLeaves } from './prove2me-view';
+import { acceptedLeaves, setLeafPages } from './prove2me-view';
+import { pageLeaf, theoremsView } from './prove2me-theorems';
 import { statusView, type StatusView } from './prove2me-status';
 import { nowAll, nowBlocksHTML, type NowCtx } from './prove2me-now';
 import { buildRecords, type RecordsFrom } from './prove2me-build';
@@ -146,14 +147,19 @@ export function computeFrom(rec: Records, recFrom: RecordsFrom) {
 	const campaignItems = new Set(rec.campaigns.flatMap((c) => c.items.map((i) => i.id)));
 	const shown = new Set(nowDocs.flatMap((d) => d.leaves.map((l) => l.id)));
 	const knownInline = { ...known, titles: Object.fromEntries(Object.entries(known.titles).filter(([id]) => !campaignItems.has(id) || shown.has(id))) };
-	// The page's script's data as one file (see the head of this file), its name from its content.
-	const knownBody = JSON.stringify({ records: recordsKnown, known: knownInline, chart: acceptedSeries(view) });
-	const knownName = `known-${createHash('sha256').update(knownBody).digest('hex').slice(0, 12)}`;
-	const knownFile = { name: knownName, path: `/science/prove2me/${knownName}.json`, body: knownBody };
 	// Every leaf tried or queued, with its runs, for its own page (prove2me-leaf.ts, theorems/[leaf].astro).
 	const leaves = leafRuns({ history: hist, frozen, built: builtDetails, records: rec });
+	// The leaves with a page (theorems/[leaf].astro makes exactly these): every accepted one (its proof page) and every
+	// one tried or queued. A leaf id links only to one of them (prove2me-view.ts leafPagePath), here and in the browser:
+	// a campaign started after the build names leaves with no page until the next build.
+	const provedPages = theoremsView(hist, rec).theorems.map((t) => t.leaf).filter((id) => pageLeaf.test(id));
+	const leafPages = [...new Set([...provedPages, ...leaves.keys()])].sort();
+	// The page's script's data as one file (see the head of this file), its name from its content.
+	const knownBody = JSON.stringify({ records: recordsKnown, known: knownInline, chart: acceptedSeries(view), leafPages });
+	const knownName = `known-${createHash('sha256').update(knownBody).digest('hex').slice(0, 12)}`;
+	const knownFile = { name: knownName, path: `/science/prove2me/${knownName}.json`, body: knownBody };
 	return {
-		leaves, knownFile, knownInline, rec, recFrom, reuseOf, known, trials, hist, view, lv, st, frozenTrials, frozen, builtDetails, runs, earlier, nowDocs, nowCtx, f01,
+		leaves, leafPages, provedPages, knownFile, knownInline, rec, recFrom, reuseOf, known, trials, hist, view, lv, st, frozenTrials, frozen, builtDetails, runs, earlier, nowDocs, nowCtx, f01,
 		idOfTheorem, idOfAlias, aliasIds, leafIds, taskLeaves, taskHoles, builtRows, recordsKnown, record,
 	};
 }
@@ -161,7 +167,11 @@ export function computeFrom(rec: Records, recFrom: RecordsFrom) {
 // The gateway's records as the build fetched them (or its committed copy when the gateway did not answer the build).
 const compute = async () => {
 	const { records, from } = await buildRecords();
-	return computeFrom(records, from);
+	const p = computeFrom(records, from);
+	// the build's pages link a leaf only when it has a page (set here, not in computeFrom: the unit tests share one
+	// module and set it themselves)
+	setLeafPages(p.leafPages);
+	return p;
 };
 
 /** The prove2me page's parts that come from the records (pages/science/prove2me.astro): one place, so the test that the

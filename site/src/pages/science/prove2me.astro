@@ -295,7 +295,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 	import { CAMPAIGNS_URL, RESULTS_URL, allRuns, getJSON, leavesView, parseCampaigns, parseResults, scienceView, trialDetails, type History, type Records } from '../../data/prove2me-records';
 	import {
 		RECORD_JSON, RECORD_PATH, acceptedLeaves, acceptedOf, showBuiltDays, frozenListHTML, headlineStripHTML, kpisHTML, leafFiltersHTML, leafListHTML, leafRowsHTML, leafScoreHTML, smallNumbersHTML,
-		SUBS_SHOWN, submissionRowsHTML, submissionsAllHTML, trialDetailHTML, trialInnerHTML, trialPlainRowHTML, trialsFootHTML, trialsNewestFirst,
+		SUBS_SHOWN, setLeafPages, submissionRowsHTML, submissionsAllHTML, trialDetailHTML, trialInnerHTML, trialPlainRowHTML, trialsFootHTML, trialsNewestFirst,
 	} from '../../data/prove2me-view';
 	import type { Prove2meRecord } from '../../data/prove2me-page';
 	import type { CurrentDoc, TasksView } from '../../data/prove2me-current';
@@ -538,13 +538,17 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 	 * 2026-11-29): fetched with each read of the gateway's records (loadNow) until it is here.
 	 * Without it the page keeps the build's copy, as when the gateway does not answer. */
 	let knownLoad: Promise<void> | null = null;
+	// A leaf id links its page only when the build made one (the known file's leafPages): none until the file is here
+	// (what the page draws from the gateway waits for it), so a leaf a newer campaign added never links a missing page.
+	setLeafPages([]);
 	const loadKnown = (): Promise<void> => {
 		const src = document.querySelector<HTMLElement>('[data-p2m-known-src]')?.dataset.p2mKnownSrc;
 		if (!src || recordsKnown) return Promise.resolve();
 		return (knownLoad ??= getJSON(src, 20000)
 			.then((d) => {
-				const k = d as { records?: RecordsKnown; known?: Known; chart?: AcceptedSeries | null } | null;
+				const k = d as { records?: RecordsKnown; known?: Known; chart?: AcceptedSeries | null; leafPages?: string[] } | null;
 				if (!k?.records?.history || !k.known?.titles) throw new Error('not the known file');
+				setLeafPages(Array.isArray(k.leafPages) ? k.leafPages : []);
 				known = k.known;
 				recordsKnown = k.records;
 				acceptedChart.seed(k.chart ?? null);

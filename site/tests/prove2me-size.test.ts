@@ -11,8 +11,10 @@ import assert from 'node:assert/strict';
 import snapshot from '../src/data/science/prove2me-records.json';
 import { recordsOf } from '../src/data/prove2me-build';
 import { computeFrom, overviewParts } from '../src/data/prove2me-page';
-import { NOW_CAP } from '../src/data/prove2me-now';
+import { NOW_CAP, nowBlocksHTML } from '../src/data/prove2me-now';
+import { parseCurrent } from '../src/data/prove2me-current';
 import { trialOf, type Records } from '../src/data/prove2me-records';
+import { leafIdHTML, leafPagePath, setLeafPages } from '../src/data/prove2me-view';
 
 /** The records with every trial campaign from trial 6 on again as trial n + k, its leaves new (p2m- and two more hex
  * digits), its tasks and results with them. */
@@ -77,4 +79,42 @@ test('"Working on now" on the prove2me page: a line per leaf linking to its page
 		assert.ok(!/<details|data-leaf-plan|data-leaf-tasks/.test(line), `${id}: no detail inline`);
 		assert.ok(p.leaves.get(id)?.runs.length, `${id}: its page has its runs`);
 	}
+});
+
+test('a leaf id links its page only when the build made one: a leaf of a campaign started after the build is plain text', () => {
+	const p = computeFrom(recordsOf(snapshot)!, 'file');
+	// the leaves with a page: every one tried or queued and every accepted one (theorems/[leaf].astro builds exactly these)
+	for (const id of [...p.leaves.keys(), ...p.provedPages]) assert.ok(p.leafPages.includes(id), `${id}: in leafPages`);
+	assert.equal(new Set(p.leafPages).size, p.leafPages.length);
+	const known = [...p.leaves.keys()][0];
+	const unknown = 'p2m-0123ab';
+	assert.ok(!p.leafPages.includes(unknown));
+	const doc = parseCurrent({
+		schema: 'prove2me-current/1', project: 'prove2me', updated_at: '2026-11-30T10:00:00Z',
+		trial: { id: 't97', number: 97, scaffold: 'v17', start: '2026-11-30', status: 'running', description: '', budget: '' },
+		leaves: [
+			{ id: known, alias: 'K01', role: 'open', theorem: 'E2e.known_leaf', url: '' },
+			{ id: unknown, alias: 'U01', role: 'open', theorem: 'E2e.newer_leaf', url: '' },
+		],
+		submissions: [],
+	})!;
+	const line = (html: string, id: string) => html.match(new RegExp(`<li [^>]*data-leaf-id="${id}"[^>]*>([\\s\\S]*?)</li>`))?.[1] ?? '';
+	setLeafPages(p.leafPages);
+	try {
+		const html = nowBlocksHTML([doc], { updated: '2026-11-30T10:00:00Z', tasks: [] }, { ...p.nowCtx, compact: true });
+		assert.ok(line(html, known).includes(`<a href="/science/prove2me/theorems/${known}/" data-leaf-link>${known}</a>`), 'a leaf with a page links it');
+		assert.ok(line(html, unknown).includes(`<span class="leaf">${unknown}</span>`), 'a leaf without a page is its id in plain text');
+		assert.ok(!line(html, unknown).includes('<a '), 'a leaf without a page links nothing');
+		assert.equal(leafPagePath(unknown), null);
+		assert.equal(leafIdHTML(unknown), unknown);
+		assert.equal(leafPagePath(known), `/science/prove2me/theorems/${known}/`);
+		// the browser before the build's file is here: nothing linked
+		setLeafPages([]);
+		assert.equal(leafPagePath(known), null);
+	} finally {
+		setLeafPages(null);
+	}
+	// not set (a unit test's renderers): the id's form decides
+	assert.equal(leafPagePath(unknown), `/science/prove2me/theorems/${unknown}/`);
+	assert.equal(leafPagePath('C12'), null);
 });

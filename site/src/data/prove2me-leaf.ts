@@ -12,8 +12,8 @@ import { leafPlan, leafPlanHTML } from './prove2me-outlines';
 import { benchDocs } from './prove2me-now';
 import { trialDetails, trialOf, type History, type Records, type TrialDetail } from './prove2me-records';
 import { benchName } from './prove2me-status';
-import { pageLeaf, theoremPath } from './prove2me-theorems';
-import type { FrozenTrial } from './prove2me-view';
+import { pageLeaf } from './prove2me-theorems';
+import { leafIdHTML, type FrozenTrial } from './prove2me-view';
 
 const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
@@ -194,9 +194,8 @@ export function leafHistoryHTML(runs: LeafRun[]): string {
 /** A leaf's one line on the prove2me page (a trial's list, "Working on now"): its id, linking to its page, its name,
  * its state in that run and the run's GPU-hours. */
 export function leafLineHTML(l: { id: string; alias?: string; name: string; theorem?: string }, state: string, words: string, hours: number | null, running = false): string {
-	const id = pageLeaf.test(l.id) ? `<a href="${esc(theoremPath(l.id))}" data-leaf-link>${esc(l.id)}</a>` : esc(l.id);
 	return (
-		`<span class="leaf">${id}</span>` +
+		`<span class="leaf">${leafIdHTML(l.id)}</span>` +
 		`<span class="now-title"${l.theorem && l.theorem !== l.name ? ` title="${esc(l.theorem)}"` : ''}>${esc(l.name)}</span>` +
 		`<span class="state state-${esc(state)}" data-leaf-summary>${esc(words)}</span>` +
 		`<span class="now-nums">${hours !== null && hours > 0 ? `<span data-now-hours="${hours.toFixed(3)}">${esc(gpu(hours))} GPU-h${running ? ' so far' : ''}</span>` : ''}</span>`

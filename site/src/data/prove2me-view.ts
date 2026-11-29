@@ -37,8 +37,18 @@ export function plainHTML(s: string): string {
 		.join('');
 }
 const named = (leaf: string, alias: string) => (alias && alias !== leaf ? `${leaf} (${alias})` : leaf);
-/** A leaf's own page (2026-11-29: every leaf tried or queued has one, prove2me-leaf.ts); null for an id that names none. */
-export const leafPagePath = (id: string | null | undefined) => (id && /^p2m-[0-9a-f]{6}([0-9a-f]{2})?$/.test(id) ? `/science/prove2me/theorems/${id}/` : null);
+/** The leaves the build made a page for (theorems/[leaf].astro): set by the build (prove2me-page.ts) and, in the
+ * browser, from the build's known file. A leaf a campaign added after the build (the gateway's records, the data
+ * document) has no page until the next build, so it is not linked. null (not set: the unit tests that do not set it):
+ * every id of a leaf's form is linked. */
+let leafPages: ReadonlySet<string> | null = null;
+export function setLeafPages(ids: Iterable<string> | null) {
+	leafPages = ids ? new Set(ids) : null;
+}
+/** A leaf's own page (2026-11-29: every leaf tried or queued at the build has one, prove2me-leaf.ts); null for an id
+ * that names none. */
+export const leafPagePath = (id: string | null | undefined) =>
+	id && /^p2m-[0-9a-f]{6}([0-9a-f]{2})?$/.test(id) && (!leafPages || leafPages.has(id)) ? `/science/prove2me/theorems/${id}/` : null;
 /** A leaf's id as the tables write it, linking to its page. */
 export const leafIdHTML = (id: string) => {
 	const href = leafPagePath(id);
