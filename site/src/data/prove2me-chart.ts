@@ -136,7 +136,7 @@ export function acceptedRowsHTML(s: AcceptedSeries): string {
  * showing a figure the build left hidden (nothing accepted at the build), and hides it when the view has nothing to draw
  * (so it never keeps proofs the headline no longer counts). `show` does the same from a series already made (the proved
  * theorems page passes its view's own, so the chart and the headline come from one computation). */
-export function mountAcceptedChart(fig: HTMLElement | null): { update: (v: ScienceView) => void; show: (s: AcceptedSeries | null) => void } {
+export function mountAcceptedChart(fig: HTMLElement | null): { update: (v: ScienceView) => void; show: (s: AcceptedSeries | null) => void; seed: (s: AcceptedSeries | null) => void } {
 	const box = fig?.querySelector<HTMLElement>('[data-p2m-chart-svg]');
 	const rows = fig?.querySelector<HTMLElement>('[data-p2m-chart-rows]');
 	let series: AcceptedSeries | null = null;
@@ -167,5 +167,12 @@ export function mountAcceptedChart(fig: HTMLElement | null): { update: (v: Scien
 		draw(); // after unhiding: a hidden figure has no width
 		rows.innerHTML = acceptedRowsHTML(series); // every value escaped
 	};
-	return { update: (v) => show(acceptedSeries(v)), show };
+	/** The build's series from elsewhere than the figure (the prove2me page's known file): drawn at the real width, unless
+	 * the figure has a series already (inline, or the gateway's). */
+	const seed = (s: AcceptedSeries | null) => {
+		if (series || !s || fig?.dataset.source === 'live') return;
+		series = s;
+		draw();
+	};
+	return { update: (v) => show(acceptedSeries(v)), show, seed };
 }

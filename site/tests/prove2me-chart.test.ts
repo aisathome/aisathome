@@ -106,6 +106,19 @@ test('live: a read with nothing accepted hides the chart (never the old proofs u
 		chartB.update(v);
 		assert.equal(b.fig.hidden, false);
 		assert.equal((b.box.innerHTML.match(/<circle /g) ?? []).length, v.kpis.proofs);
+		// no series inline (the prove2me page): the build's drawing stays until seed() brings the series, which draws it
+		// at the box's width; a seed after the gateway's records changes nothing
+		const c = fakeFigure(acceptedSeries(scienceView(h, null)), false);
+		const cq = c.fig.querySelector;
+		c.fig.querySelector = (sel: string) => (sel === '[data-p2m-chart-series]' ? null : cq(sel));
+		const chartC = mountAcceptedChart(c.fig as unknown as HTMLElement);
+		assert.equal(c.box.innerHTML, '<svg>build</svg>');
+		chartC.seed(acceptedSeries(scienceView(h, null)));
+		assert.match(c.box.innerHTML, /^<svg viewBox="0 0 500 200"/);
+		assert.equal(c.fig.dataset.source, undefined);
+		chartC.update(none);
+		chartC.seed(acceptedSeries(scienceView(h, null)));
+		assert.deepEqual([c.fig.hidden, c.box.innerHTML], [true, '']);
 	} finally {
 		g.window = had.window;
 		g.requestAnimationFrame = had.raf;

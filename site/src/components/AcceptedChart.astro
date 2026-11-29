@@ -6,13 +6,16 @@
 // and with the gateway's newer records. With nothing to draw (no proof accepted yet) the figure is there but hidden, so
 // the live records can fill it; a live read with nothing accepted hides it again. Extra attributes go on the figure
 // (the home page keeps data-home-p2m-chart). A reuse is never in the series (prove2me-chart.ts acceptedSeries).
+// inlineSeries={false} leaves the series out of the HTML (the prove2me page, for its weight): the build's drawing then
+// scales to its width until the page's script draws it again from the gateway's records.
 import { acceptedChartSVG, acceptedRowsHTML, type AcceptedSeries } from '../data/prove2me-chart';
 
 interface Props {
 	series: AcceptedSeries | null;
+	inlineSeries?: boolean;
 	[attr: string]: unknown;
 }
-const { series, class: cls, ...attrs } = Astro.props;
+const { series, inlineSeries = true, class: cls, ...attrs } = Astro.props;
 ---
 
 <figure class:list={['p2m-chart not-content', cls as string | undefined]} data-p2m-chart data-source="build" hidden={!series} {...attrs}>
@@ -38,7 +41,7 @@ const { series, class: cls, ...attrs } = Astro.props;
 			</table>
 		</div>
 	</details>
-	<script is:inline type="application/json" data-p2m-chart-series set:html={JSON.stringify(series).replace(/</g, '\\u003c')} />
+	{inlineSeries && <script is:inline type="application/json" data-p2m-chart-series set:html={JSON.stringify(series).replace(/</g, '\\u003c')} />}
 </figure>
 
 <style>
