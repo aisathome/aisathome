@@ -109,6 +109,9 @@ type NodeHold struct {
 	// Evidence is what matched in the node's answer (guard_evidence.go): a fragment, secrets
 	// redacted, never the request. Dropped EvidenceKeep after At; the hold stays.
 	Evidence *GuardEvidence `json:"evidence,omitempty"`
+	// hosts are the connector host and user holds a pilot's hold makes (hostholds.go), written with it
+	// in the same change of the file (and retried with it); not part of the record.
+	hosts []HostHold
 }
 
 type nodeRef struct {
@@ -305,6 +308,9 @@ func (s *AccountStore) RevokeNode(account, nodeID string) error {
 // HoldNode stops a node until ClearNode (a guard fired on its answer).
 func (s *AccountStore) HoldNode(p NodeHold) error {
 	return s.update(func(f *AccountsFile) error {
+		if len(p.hosts) > 0 {
+			f.mergeHostHolds(p.hosts, p.At)
+		}
 		for _, q := range f.NodeHolds {
 			if q.Node == p.Node {
 				return nil
@@ -564,6 +570,11 @@ func (g *Gateway) holdNode(n *nodeConn, hit guardHit, reqID string) {
 	g.glog.add(ev)
 	evidence := ev.GuardEvidence
 	p := NodeHold{Node: n.id, Operator: n.operator, Rule: hit.rule, Reason: hit.why, At: ev.At, Req: reqID, Evidence: &evidence}
+	var hc *connector
+	var hp *Pilot
+	if n.pilot != "" { // and the machine it ran on, in the same write (hostholds.go)
+		p.hosts, hc, hp = pilotHostHolds(g, n.pilot, hit.rule, g.pilotNow())
+	}
 	if g.accounts != nil {
 		if err := g.accounts.HoldNode(p); err != nil {
 			g.log.Error("HOLD NOT RECORDED: writing the node's hold to the accounts file failed; it is held in "+
@@ -589,7 +600,12 @@ func (g *Gateway) holdNode(n *nodeConn, hit guardHit, reqID string) {
 			why = "model check"
 		}
 		g.withholdPilotCredit(n.pilot, why)
-		holdPilotHost(g, n.pilot, hit.rule) // and the machine it ran on (hostholds.go)
+		if hc != nil {
+			for _, h := range p.hosts {
+				g.log.Warn("connector "+h.Kind+" held", "connector", h.Connector, "id", h.ID, "rule", h.Rule, "pilot", h.Pilot, "until", h.Until)
+			}
+			endHostPilots(g, hc, hp, hit.rule, g.pilotNow())
+		}
 	}
 }
 

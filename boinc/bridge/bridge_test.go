@@ -407,6 +407,37 @@ func TestCreditWithheldAndZeroCredit(t *testing.T) {
 	}
 }
 
+// After an upgrade, a credit file an older bridge wrote as 0 for withheld credit is checked with the
+// gateway before the validator runs on it, and rewritten as withheld (so the result is invalid, not
+// valid with 0); a number for credit that was not withheld is validated as it is, asking once.
+func TestCreditFileFromAnOlderBridge(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.Validator, c.MaxGrantedCredit = "bin/pilot_validator", 150000 })
+	ids := r.created(t, 2)
+	zero, v := 0.0, 12.0
+	for i, id := range ids {
+		r.boinc.setJob(id, Job{HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeSuccess, User: 1, Host: 2})
+		writeCredit(r.cfg.CreditDir, id, []string{"0", "12"}[i])
+	}
+	r.gw.credits[ids[0]] = Credit{Final: true, Credit: &zero, Withheld: "model check"}
+	r.gw.credits[ids[1]] = Credit{Final: true, Credit: &v}
+	if err := r.b.Credit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := readCredit(t, r, ids[0]); got != "withheld model check\n" || r.boinc.jobs[ids[0]].ValidateState != ValidateStateInvalid {
+		t.Errorf("an older bridge's 0 for withheld credit: %q, state %d", got, r.boinc.jobs[ids[0]].ValidateState)
+	}
+	if got, _ := readCredit(t, r, ids[1]); got != "12\n" || r.boinc.jobs[ids[1]].ValidateState != ValidateStateValid {
+		t.Errorf("an older bridge's number: %q, state %d", got, r.boinc.jobs[ids[1]].ValidateState)
+	}
+	// The gateway unreachable: an old file waits rather than being validated unchecked.
+	id := r.created(t, 1)[0]
+	r.boinc.setJob(id, Job{HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeSuccess, User: 1, Host: 2})
+	writeCredit(r.cfg.CreditDir, id, "0")
+	if err := r.b.Credit(ctx); err == nil || r.boinc.jobs[id].ValidateState != ValidateStateInit {
+		t.Errorf("validated without the gateway's answer: %v, state %d", err, r.boinc.jobs[id].ValidateState)
+	}
+}
+
 // The reason in a credit file is one line of printable ASCII, bounded: the validator's format.
 func TestWithheldLine(t *testing.T) {
 	for in, want := range map[string]string{

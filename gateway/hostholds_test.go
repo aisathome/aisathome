@@ -2,7 +2,10 @@
 package gateway
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -183,7 +186,7 @@ func TestHeldHostRows(t *testing.T) {
 	if len(rows) != 2 {
 		t.Fatalf("rows: %+v", rows)
 	}
-	if r := rows[0]; r.What != "Your BOINC host 11" || r.Until != "until 2026-12-02 15:04 UTC" || !strings.Contains(r.Why, "different model") {
+	if r := rows[0]; r.What != "Your BOINC host 11" || r.Until != "until 2026-12-02 15:04 UTC" || !strings.Contains(r.Why, "failed a check") {
 		t.Errorf("host row: %+v", r)
 	}
 	if r := rows[1]; !strings.Contains(r.What, "user 5") || r.Until != "until we lift the hold" || !strings.Contains(r.Why, "safety check") {
@@ -193,5 +196,119 @@ func TestHeldHostRows(t *testing.T) {
 		if strings.Contains(r.Why+r.What, "KL") || strings.Contains(r.Why, "model-check") {
 			t.Errorf("internals on the account page: %+v", r)
 		}
+	}
+}
+
+// A pilot of a held host never gets a usable credential: the bind binds and ends it in one write, so a
+// connect racing the bind is refused whichever comes first. A hold that lands after a normal bind still
+// refuses the pilot at its connect and ends it with its credit withheld.
+func TestHostHoldBindRacesConnect(t *testing.T) {
+	r := newPilotRig(t, func(c *Config) { c.Connectors[0].MintPerHour = 1000 })
+	now := r.clock().UTC()
+	until := now.Add(time.Hour)
+	if err := r.g.accounts.HoldHost(HostHold{Connector: "boinc", Kind: HoldHost, ID: "11", Rule: ruleModelCheck, Pilot: "p-000000000001", At: now, Until: &until}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		id, cred := r.create()
+		var connected atomic.Bool
+		stop := make(chan struct{})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if pl, _, _ := r.g.authPilot(cred); pl != nil {
+					connected.Store(true)
+				}
+			}
+		}()
+		p := r.bindOn(id, "5", "11")
+		close(stop)
+		<-done
+		if pl, _, _ := r.g.authPilot(cred); pl != nil || connected.Load() {
+			t.Fatalf("round %d: the credential of a held host's pilot was usable", i)
+		}
+		if p["state"] != PilotEnded || p["withheld"] != "host held: model-check" {
+			t.Fatalf("round %d: %v", i, p)
+		}
+	}
+
+	// A hold written after a normal bind (by another gateway path): refused at the connect, ended, withheld.
+	id, cred := r.create()
+	if p := r.bindOn(id, "5", "12"); p["state"] != PilotBound {
+		t.Fatalf("an unheld host: %v", p)
+	}
+	if err := r.g.accounts.HoldHost(HostHold{Connector: "boinc", Kind: HoldHost, ID: "12", Rule: "file-upload", Pilot: "p-000000000002", At: now, Until: &until}); err != nil {
+		t.Fatal(err)
+	}
+	if pl, status, _ := r.g.authPilot(cred); pl != nil || status != 401 {
+		t.Fatalf("connect of a pilot whose host was held after its bind: %v %d", pl, status)
+	}
+	if p, _ := r.g.sci.pilot("boinc", id); p.State != PilotEnded || p.Withheld != "host held: file-upload" {
+		t.Errorf("after the refused connect: %s %q", p.State, p.Withheld)
+	}
+}
+
+// The credit endpoint withholds a pilot's credit when a host hold covers it, even if writing the
+// withholding into its record failed (fail closed): a hold made while the pilot was bound counts after
+// it has run out.
+func TestHostHoldCreditFailsClosed(t *testing.T) {
+	r := newPilotRig(t, nil)
+	id, _ := r.create()
+	r.bindOn(id, "5", "11")
+	r.advance(time.Hour)
+	now := r.clock().UTC()
+	until := now.Add(time.Minute)
+	// Written directly, as if ending and withholding the host's pilots had failed.
+	r.g.accounts.HoldHost(HostHold{Connector: "boinc", Kind: HoldHost, ID: "11", Rule: ruleModelCheck, Pilot: "p-000000000001", At: now, Until: &until})
+	r.advance(2 * time.Minute)
+	r.want(200, "POST", pilotsPath+"/"+id+"/reported", testConnectorKey, map[string]any{"outcome": "success"})
+	r.advance(25 * time.Hour)
+	if c := r.want(200, "GET", pilotsPath+"/"+id+"/credit", testConnectorKey, nil); c["final"] != true || c["credit"] != 0.0 ||
+		c["withheld"] != "host held: model-check" {
+		t.Errorf("credit of a pilot a host hold covered: %v", c)
+	}
+	// A pilot bound after the hold ran out is not covered.
+	b, _ := r.create()
+	r.bindOn(b, "5", "11")
+	r.want(200, "POST", pilotsPath+"/"+b+"/reported", testConnectorKey, map[string]any{"outcome": "success"})
+	r.advance(25 * time.Hour)
+	if c := r.want(200, "GET", pilotsPath+"/"+b+"/credit", testConnectorKey, nil); c["withheld"] != nil {
+		t.Errorf("a later pilot's credit withheld: %v", c)
+	}
+}
+
+// The host holds are written with the pilot's own hold, in one change: when the accounts file cannot be
+// written, both are retried together, and a pilot bound meanwhile is held by the unrecorded hold.
+func TestHostHoldRetriedWithThePilotsHold(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes a read-only directory")
+	}
+	r := newPilotRig(t, nil)
+	a, credA := r.create()
+	r.bindOn(a, "5", "11")
+	nA := r.pilotNode(credA, 1)
+	file := r.g.acfg.File
+	os.Chmod(filepath.Dir(file), 0o500) // the accounts file cannot be written
+	t.Cleanup(func() { os.Chmod(filepath.Dir(file), 0o700) })
+	r.g.holdNode(nA, guardHit{rule: ruleModelCheck, why: "failed"}, "")
+	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, nA.id) })
+	if len(r.g.accounts.HostHolds(r.clock())) != 0 {
+		t.Fatal("written although the file is read-only")
+	}
+	b, _ := r.create()
+	if p := r.bindOn(b, "5", "11"); p["state"] != PilotEnded { // user 5 has its account already: no write
+		t.Fatalf("a pilot bound while the hold is unrecorded: %v", p)
+	}
+	os.Chmod(filepath.Dir(file), 0o700)
+	r.g.recordHolds()
+	hs := r.g.accounts.HostHolds(r.clock())
+	if len(hs) != 1 || hs[0].ID != "11" || hs[0].Pilot != a || !r.g.accounts.isHeld(a) {
+		t.Fatalf("after the retry: %+v, pilot held %v", hs, r.g.accounts.isHeld(a))
 	}
 }
