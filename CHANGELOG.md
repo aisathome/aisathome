@@ -7,6 +7,330 @@ and **(site)** are live on aisathome.org once deployed.
 
 ## [Unreleased]
 
+## [v0.8.0] — 2026-11-29
+
+The node moves to llama.cpp b12774 (upstream's v1.1.0) on Linux and Windows, with model-check references recorded on it for both tiers. A BOINC pilot now serves 16 GB cards too, serves science only unless its volunteer opts in to chat and API, keeps within the BOINC client's memory limit, and earns its credit when its engine fails after serving. The node's local page says when a newer release is out, and an update keeps the node's engine address, local UI setting and start at boot. The gateway redoes a request on another node when its node fails before any output.
+
+### Added
+
+- **The BOINC bridge serves pilot tiers.** With `tiers` in its configuration, each of the gateway
+  connector's tiers gets its own BOINC app and model: the bridge creates each tier's pilots as work
+  units of that app, cancels unsent ones per tier, and runs the validator with each work unit's app,
+  so a 16 GB card only ever gets work units whose model fits it. A configuration with `app` and
+  `model` works as before. (gateway)
+- **The BOINC bridge, `aisathome-bridge`.** It runs on a BOINC project's host as the gateway's
+  connector: it makes a work unit for each pilot the gateway wants (the credential as an input file,
+  never on the command line), cancels unsent ones the gateway no longer wants, tells the gateway who
+  runs each and how it ended, writes each pilot's final credit for the project's validator, and
+  carries out "Run on BOINC" and claims with BOINC's stock account RPCs. It reads the project's
+  database and never writes it. See `boinc/README.md`. (gateway)
+- **The pilot app's BOINC validator.** `boinc/validator/` is BOINC's validator framework with a
+  `check_set` that reads each pilot's final credit from the file the bridge writes, so BOINC grants
+  exactly the credit the gateway metered (`--post_assigned_credit`). The bridge runs it on one work
+  unit right after writing that work unit's file (`validator` in the bridge's config), never as a
+  daemon: the framework cannot wait a day for a work unit with one result. Built against the
+  project's BOINC server release; CI builds it against 1.6.3 and tests it in BOINC's framework
+  against MariaDB. See `boinc/README.md`. (gateway)
+- **A project's campaigns can finish by themselves.** With `campaign_auto_finish` in a project's
+  config (off by default), the gateway finishes a running campaign once none of its tasks has been
+  queued or leased for `idle_hours` (default 6) and at least one has finished, with `ended_at` the
+  last task's end. A task belongs to a campaign through the labels the config names (`trial`,
+  `campaign`), so a waiting submission keeps its campaign open, and a new task for a finished
+  campaign reopens it. Finishing a campaign by hand still works. (gateway)
+- **A connector's credit hold can be set.** `credit_hold_minutes` (default 1440, a day; at least
+  10) is how long after its end a pilot's credit becomes final, so a staging gateway whose bridge
+  grants no credit can see a pilot's credit reach BOINC the same hour. (gateway)
+- **Failures per node and tier.** The gateway counts, per UTC day, node and model, how each attempt
+  ended: answered, cut at `max_tokens` or at the end of the node's context, context exceeded, a tool
+  call the engine could not parse, an unusable tool call, other failures by category, and the requests
+  refused before any node because no node had the context. Counts only, kept 35 days in the state dir;
+  `aisathome-gateway accounts node-failures [days] [node]` prints them per node and per model (the
+  16 GB and 24 GB tiers serve different model names). (gateway)
+- **The site's download block shows the latest release within minutes of its publication.** The
+  gateway reads the node's latest release from GitHub's public API every 10 minutes (no token),
+  keeps the last good one when GitHub fails, and serves it at `GET /v1/node/release`: version,
+  installer and bundle sizes, whether the version-free installer exists. Turned on with
+  `node_release_url`. (gateway)
+- **The Windows download on the home page, `/node/` and `/node/windows/` reads that release in the
+  browser**, so it no longer shows the previous release until the site is changed and deployed; its
+  button then links that release's own file, so the version, size and file always match. The
+  release the site was built with stays the copy without JavaScript, for search engines' JSON-LD
+  and whenever the gateway does not answer. (site)
+- **The node's local page says when a newer release is out.** "v0.8.0 is out (you run v0.7.0)",
+  with a link to the release notes and how to update: on Linux the one-line install to copy
+  (`curl -fsSL https://aisathome.org/node.sh | sh`) and the update page, on Windows the installer's
+  download page; the Windows tray's tooltip says it too. The agent asks its own gateway's
+  `/v1/node/release` (no token), at most once an hour and only while the page or the tray is open,
+  so the node contacts no other host for it; `AISATHOME_UPDATE_CHECK=off` turns the check off. The
+  page installs nothing. (node)
+- **A BOINC pilot serves 16 GB cards too.** It picks its tier from the model file its task
+  brings (the standard tier's UD-Q3_K_XL answers as `qwen3.8-27b-q3` with 81,920 tokens), checks
+  the card the client assigned as the engine sees it (`llama-server --list-devices`: big enough for
+  the tier, enough free memory), and runs the installer's speed test before it connects (at least
+  20 tokens/s after a 32,000-token prompt; a pass is remembered for 7 days per card, tier and
+  engine). A card that fails either check exits 1 without connecting. `boinc/app-version.sh` takes
+  `--app`, for the 16 GB tier's app `pilot_std`. (node)
+- **Pilots come in tiers, and a project can keep its sessions off small contexts.** A connector's
+  `pilot_tiers` names the kinds of pilot it brings by context (16 GB cards at 81,920 tokens, 24 GB
+  cards at 196,608); a pilot is created for one tier, and the demand says how many of each are
+  wanted. A project's `min_node_ctx` keeps its requests for a role off models with less context
+  and asks only for pilots of a tier that large; a request that names a model is not held to it.
+  (gateway)
+- **The prove2me page has the chart of accepted proofs.** The home page's chart of the proofs
+  prove2me accepted, counted up over time with each trial's start, now also sits right under
+  the page's headline numbers, with its table of the same proofs; it follows the gateway's
+  newer records as the numbers do. One component draws it on both pages. (site)
+- **A page of proved theorems.** `/science/prove2me/theorems/` leads with the number of the model's
+  proofs prove2me accepted and what it is out of, charts them over time and per trial, asks for GPUs
+  (with who can join today), and lists every proof prove2me accepted, with the selection of easier leaves from trial 11
+  on, and three costs (the median GPU-hours per proof, and all-in for recent trials and for every
+  trial), all computed from the gateway's records at the build and again every minute in the browser.
+  Each accepted leaf has a page of its own with a share card, and the list and each leaf are also JSON.
+  Reuses come from the gateway's `reuse` record; the site's own correction file is gone. TeX in
+  prove2me's titles reads as plain text (`$\Pr[\Sigma_S=\sigma^-_S]\ge\pi^-$` as "Pr[Σ_S = σ⁻_S] ≥ π⁻")
+  on these pages, the prove2me page and the share cards. Dev log 5's
+  "~24 GPU-hours per proof" now carries a dated note that points to the current numbers. (site)
+- **An external result records a reuse.** A project's result can carry `reuse`, what it reused instead
+  of the project's own work (prove2me: an accepted submission whose proof is a theorem another user had
+  proved): its name, page, author and relation. The writer sends it with the result, a later write
+  without it keeps it, and the new `PATCH /v1/projects/{id}/results/{result}` sets, changes or clears it
+  by the result's public id, for corrections and backfills. `scripts/prove2me_reuse_backfill.py`
+  records the three reuses from before the field. (gateway)
+- **A running task shows its model calls in flight.** `live.in_flight` counts the calls that named
+  the task and have not ended yet, in the public task views and the project's own task list, and
+  `live` now shows while a task's first call is still in flight; a long generation no longer looks
+  like a task doing nothing with the model. (gateway)
+- **A cancelled task that never ran can be created again under its id.** A `create` with
+  `"repost_cancelled": true` of the id of a task that was cancelled before any worker claimed it
+  replaces it, with the same content or another: the new task is queued and answers 201 as a new
+  one (and reopens its finished campaign under `campaign_auto_finish`). Without the flag, and for
+  every other existing task, a create answers as before (200 for the same content, 409 for other),
+  so repeated creates never bring withdrawn work back. (gateway)
+- **Each proved theorem's page shows its tasks and who served them.** The page of a proved theorem
+  lists the leaf's tasks in the trial that proved it (each outline, hole and assembly, with its
+  result, steps, model minutes and tokens) and which GPUs did each task's model work. The gateway's
+  public task list has a new `served_by`: per task, the nodes that served its model calls, named
+  only by their owner's public username, otherwise unnamed, from the usage log, so older tasks
+  have it too as far back as the log names them. A public username is one opt-in: it names your
+  account on the leaderboard and in the BOINC statistics, and your nodes on the proof pages; the
+  account page, the credit page and the privacy page say so. (gateway, site)
+- **The node's tiers as data: `node/setup/tiers.json`.** Each tier's card size, model file (URL,
+  SHA-256, size, and the MD5 a BOINC project needs for its remote files), context, KV type and model
+  name, in one versioned file. The node embeds it, the Linux installer's tier table is checked
+  against it in CI, and a deployment can read it at the code commit it deploys instead of keeping
+  its own copy. Nodes serve the same models with the same settings. (node)
+
+### Changed
+
+- **llama.cpp b12774 (upstream's v1.1.0), up from b12342, on Linux and Windows.** It brings
+  upstream's prompt-cache restore fixes for hybrid models like ours, the fix to the few-row
+  matrix kernels that speculative decoding's check step uses, GGUF and grammar hardening, and
+  about 290 MiB less GPU memory with MTP. On an RTX 3090 against b12342: MTP acceptance, tool
+  calls, prompt-cache reuse and decode speed the same; prefill the same (upstream's prefill gain
+  did not show with the node's q4_0 KV cache). The model files are unchanged. (node)
+- **`--speculation dflash2` runs with llama.cpp's own type for it, `draft-dflash2`**, which came
+  with b12377; on an older llama-server the node runs without it and says why. (node)
+- **An update removes llama.cpp's libraries from the earlier build.** b12774's libraries end in
+  `.so.1` instead of `.so.0`, and the old ones (about 0.5 GB) stayed in `/opt/aisathome-node/lib`.
+  (node)
+- **`aisathome-node modelcheck` ships references recorded on b12774 for both tiers**,
+  `qwen3.8-27b-iq4xs-b12774-rtx4090` and `qwen3.8-27b-q3kxl-b12774-rtx4090`, the defaults for
+  b12774 and newer engines. The older references stay. An engine without a reference of its own
+  build is now checked against the nearest build's, not the newest's, so a b12323 or b12342
+  engine keeps the reference it had. The standard tier's was recorded on an RTX 4090; an RTX
+  5070 Ti on b12774 passes it. (node)
+- **(site)** The node page's search description leads with the one-line Linux install and fits in a search result (under 160 characters).
+- **The "Run a node" page leads with the one-line Linux install.** `/node/` opens with the same
+  block as the home page (one component, so the two cannot offer different commands): the
+  `curl … | sh` one-liner beside the Windows installer, then a short "What you need" with the full
+  table folded, a picture of the node's own page with its v0.7.0 controls, "Link it to an account"
+  and "How the node runs" for v0.7.0 (the engine's own user, MTP on 24 GB cards, the permanent
+  uninstaller). The stop, start and remove table moved to `/node/operate/` (with Linux and Windows
+  columns), the tested systems to `/node/binaries/`, and `/node/update/` says that updating a 24 GB
+  node to v0.7.0 turns MTP on and how to keep it off. The node software's structured data is on
+  `/node/` now, with its version, release notes and GitHub download. (site)
+- **The one-line Linux install starts the node at boot.**
+  `curl -fsSL https://aisathome.org/node.sh | sh` now runs the installer with `--enable-at-boot`, so
+  a node without an account comes back after a reboot, as the Windows node does; it says so before
+  it asks to install. `sudo systemctl disable aisathome-llama aisathome-node` turns it off. (site)
+
+- **The one-line Linux install updates a node that is there already.** It used to install every
+  machine as a node without an account. Now, finding an installed node, it says "Existing node
+  found: updating it, keeping its settings" with the old and new versions and runs the installer
+  as an update: a linked node stays linked, one without an account stays so, the node id, gateway,
+  model, local password, counters and start at boot are kept, and a node from before v0.6.0 gets
+  the installer's link question. (site)
+
+- **An update keeps the node's engine address and local UI setting.** Run without `UI_PORT`, the
+  installer keeps the installed port or `off`, and a generated `node.json` keeps the installed
+  `upstream`; both used to fall back to the defaults. Start at boot (`--enable-at-boot`) is turned
+  on only once the node has its token. A node without an account whose token its gateway deleted
+  registers again on an update at the terminal instead of keeping the dead token. (node)
+- **A pilot whose engine fails after it served exits 0.** A pilot whose engine keeps failing used to
+  exit 1, which BOINC reports as an error and never validates, so answers it had served earned no
+  BOINC credit. Now it exits 0 once the task has served an answer, in this run or an earlier run of
+  the same task (a file next to the checkpoint records it), and BOINC grants the gateway's credit;
+  the close reason and the summary still say "engine". A pilot that never served exits 1 as before.
+  (node)
+- **A BOINC pilot lets answers in flight finish when BOINC pauses it.** On SIGTERM (the client
+  suspends, preempts or quits the task) the pilot still pauses at once, so the gateway sends it
+  nothing new, and now lets requests in flight run for 5.5 s of its 8 s stop instead of 3 s,
+  inside the stock wrapper's 10 s before it kills the task. `--stop-budget` gives them more with a
+  wrapper that waits longer. A pilot whose wrapper is gone stops at once. (node)
+- **BOINC pilots serve science only unless their volunteer opts in to chat and API.** A pilot no
+  longer takes people's chats, agents or API requests by default, also once the connector's
+  `pilots_chat_enabled` is on: its account opts in on the account page ("Also serve chat and API on
+  my pilots", which says that prompts from chat and API users are then processed on the
+  volunteer's GPU, that the credit per answer is the same, and that it can be turned off), or with
+  `PATCH /v1/account/settings` `{"chat_on_pilots": true}`. Connected pilots follow at once, without
+  a reconnect. Unclaimed accounts stay science only; `no_chat_users` still keeps a user's pilots on
+  science whatever the account chose. The old opt-out (`pilot_chat_off` in the accounts file) is
+  ignored, so every account starts science only. The demand keeps `chat_headroom` only while some
+  account has opted in (with the operator terms accepted, under the chat rules), and shows how many
+  have (`chat.opt_ins`). (gateway)
+- **The prove2me pages are simpler, and the proved theorems are easy to find.** The prove2me page
+  leads with the proved theorems page's headline number and a link there, and the theorems page
+  links back to the work. "Working on now" is one row per leaf (its line, holes solved, GPU-hours
+  so far) that opens to its outlines, holes and tasks. The trials are one list, newest first: a
+  row per trial with its dates, scaffold, leaves, accepted proofs and GPU-hours per proof, which
+  opens to the trial's leaves. "How to read this" keeps four short lines; the full method is
+  collapsed under them. The live lines say "Live, updated 10:21 UTC." The /science/ prove2me card
+  is built like the Tau Ceti card (status, one line, two numbers, links to the page and the
+  proved theorems), and its live numbers keep the card's look. The home page's science block is
+  one number, one line on prove2me, links to the proved theorems and the live work, and one short
+  line on Tau Ceti. Everything stays live. (site)
+- **A request whose node fails before any output is redone on another node, up to twice.** A
+  non-streaming request, or a stream before its first chunk, whose node goes away, stalls or fails
+  (a BOINC pilot being stopped, a spot instance taken back, a laptop closed) is redone on another
+  node with the same routing (the model, the conversation's model, `min_node_ctx`, own nodes only)
+  and charged to the daily budget once, for the attempt that answered; the failure counts show the
+  failed attempt as `redone` (REDONE in `accounts node-failures`). A stream that already carried
+  text ends with a retryable error event (`"type": "server_error"`, `"code": "node_failed"`, "try
+  again") instead of stopping without one when its node went away, and for 5 minutes the node that
+  failed is tried last for requests that repeat or continue the failed prompt, so a client's retry
+  goes elsewhere. (gateway)
+
+### Fixed
+
+- **A BOINC pilot keeps its prompt cache within the BOINC client's memory limit.** It used the
+  installer's cache, half the machine's RAM up to 16 GiB, and on a 32 GB machine at the client's
+  50 % in-use limit it took the client's whole share, so the client stopped the volunteer's other
+  projects' tasks. The pilot now reads the limit from the client's two memory preference files and
+  keeps itself and its cache within half of it (about 4.8 GiB of cache on that machine);
+  `--cache-ram` sets the cache instead. (node)
+- **The model check no longer keeps an idle pilot running.** A pilot leaves after 30 minutes
+  without a request, and the gateway's model-check probes count as requests, so after its work
+  ended a pilot stayed on the volunteer's GPU for well over an hour (before its first check, until
+  the task's 4-hour limit), with no work and no credit. Now a pilot that has had no request but
+  probes for `model_check.pilot_idle_seconds` (default 600) gets no probe until a request comes
+  again; a pilot serving work, and every other node, is checked as before. (gateway)
+- **A request for a model a connector's pilots serve waits for a pilot instead of failing.** The
+  gateway answered 404 "not served on this network" at once for any model no node had offered in
+  the last 24 hours, so after a restart, or a day with no such node online, the first science
+  request could never wait for the pilot its demand would bring. A connector's new `models` lists
+  the names and roles its pilots serve; a request for one of them waits up to the queue timeout
+  while the connector may create pilots and they may serve that kind of request. Other unknown
+  models still get 404 at once. (gateway)
+- **A BOINC pilot on a card below the speed floor refuses the next tasks at once.** Each task on
+  such a card ran the whole speed test again, minutes of the GPU at a few tokens/s, before it
+  refused. The refusal is now remembered for 6 hours for that card, and the next tasks end with
+  `slow` before they load the model; a pass forgets it. (node)
+- **A pilot whose machine vanished stops counting as supply.** A bound pilot that has not connected
+  30 minutes after its bind no longer counts in its connector's demand (`pilots.unconnected`), so
+  the connector makes another; it still counts against `max_pilots`. The BOINC bridge cancels such
+  a pilot's work unit and reports it 2 hours after BOINC sent it (`unconnected_minutes`), instead
+  of holding it until BOINC's deadline two days later. (gateway)
+- **The pressure statistics count every node science may use.** Science's slots and demand in
+  `/v1/stats/pressure` left out pilots that serve science only and nodes without an account that
+  the model check admitted, though science requests run on both; the counts were too low wherever
+  such nodes were online. They now judge a project's nodes by the same rules as its requests and
+  the connectors' pilot demand. (gateway)
+- **The prove2me page says a hole failed, and why.** A hole whose task had ended without a proof
+  showed "Waiting"; it now says Failed with the reason from its task's outcome, for example
+  "Failed: compile error" or "Failed: not proved (a sorry left)", or Cancelled when its task was
+  cancelled while it ran. Waiting is left for a hole whose task has not run. An outline no longer
+  says a newer outline was started when that outline was cancelled before it ran. (site)
+- **The prove2me page counts a leaf proved by its in-place task.** When the task that fills in
+  an outline's holes in place passes the full check itself, the leaf is proved with no assembly
+  after it; the page did not count such a leaf as proved by the model, so its count of open
+  leaves proved was one short. Its trial row, its leaf line and its task table now say proved
+  too. (site)
+- **Redoing a request whose node failed: follow-ups.** An error event in the engine's stream is no
+  longer passed on to the client: before any output the request is redone on another node (the event
+  used to start a 200 stream and rule the redo out), after some text the stream ends with the
+  gateway's retryable `node_failed` event alone. The node that failed is remembered before that event
+  goes out, and also when the client leaves at once, so an immediate retry already avoids it; the
+  retry is recognised by its whole prompt, also with a hidden secret in it, and a session that only
+  shares a long system prompt is not taken for it. A node that failed a request does not redo it
+  after reconnecting. A broken stream is charged for what reached the client, not for a tool call
+  still held back by the safety check. A request whose relay fell behind the node is not redone (it
+  ends with 503) and is charged once. The `redone` count is dated at the failure. (gateway)
+- **The home page and /science/ count a leaf proved by its in-place task, and refresh every minute.**
+  Their live count of open leaves proved left out a leaf whose in-place task passed the full check
+  itself (no assembly after it), so they said one fewer than the prove2me page; they now ask the
+  gateway for those tasks too. Both read the gateway's records again every minute while the page is
+  open, as the live strip and the prove2me page do, instead of once. The chart of accepted proofs
+  hides when a live read has no accepted proof instead of keeping the old ones under a zero, and a
+  page built before any acceptance fills it once there is one. The prove2me page dates the JSON of
+  its recorded history and links the gateway's live records beside it. (site)
+- **One count of proofs on the proved theorems page, the prove2me page, the home page and /science/.**
+  A proof is a submission by the model that prove2me accepted. The KPIs counted the accepted reuses as
+  proofs beside a headline that left them out, and "open leaves proved" counted leaves our own check
+  passed, prove2me's acceptance or not. Now the headline, the KPIs, the submissions line (as of 28 November, "64
+  submissions: 59 accepted proofs, 3 reuses, 1 rejected, 1 not judged"), the open leaves with an
+  accepted proof, the chart (proofs only, everywhere), the per-trial bars, the costs and the home
+  page's count all count the same proofs; reuses are always shown apart. Our own check is labelled as
+  ours. The median cost says why it counts fewer proofs than the headline (trials 1 to 5 are left
+  out). The live redraw of the theorems page draws its chart from the same view as its numbers. A test
+  reads every number back from the build's render and from the live redraw and fails when they
+  disagree. (site)
+- **A Linux update whose engine check fails keeps the node's start at boot.** When the speed test
+  after an update failed (most often because another program was using the GPU), the installer
+  stopped the node and turned start at boot off, so the node stayed offline, even after a reboot,
+  until the installer was run again. Now an update leaves start at boot as it was, and after a slow
+  speed test each service goes back to how it was before the update: a node that was running runs
+  again, and a start that systemd refuses is said. Out of GPU memory, the node is stopped and, if it
+  started at boot, tries again at the next boot. A first install that fails a check still ends
+  stopped and disabled, and so does any install where llama-server ran on the CPU (also when it then
+  ran out of memory) or the speed test failed instead of finishing slowly. An update that had moved the node's token aside (a gateway change,
+  or a token from before v0.6.0) puts the token back and ends the same way. (node)
+
+### Security
+
+- **The gateway and the node are built with Go 1.27.4.** Go 1.27.1 had 15 standard library
+  advisories fixed in 1.27.2 to 1.27.4. The one that reached the gateway's code is
+  [GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859): a race around `http.MaxBytesReader` could
+  crash an HTTP/1 server. Others cover HTTP/2, `crypto/x509`, `crypto/tls` and `html/template`.
+  `govulncheck` finds none left. The Go modules are unchanged. (gateway, node)
+
+### Known issues
+
+- **`aisathome-node modelcheck` notes that the engine serves `model.gguf`.** The installer saves the pinned model under that name, so the check says "expect a failure unless it is the same file under another name". It is the same file (the installer checked its SHA-256); the PASS or FAIL line is what counts. (node)
+- **Tested on an RTX 3090 and an RTX 4090 (driver 575), not on an RTX 50 card or a 535 driver.** The engine's RTX 50 build is new with b12774; the standard tier's model-check reference passes on an RTX 5070 Ti. (node)
+- **The Windows installer is still not code-signed.** SmartScreen, Defender or the browser may warn when you download or start it. Check its SHA-256 against `SHA256SUMS`, then choose **More info → Run anyway**. (node)
+
+### Updating a node
+
+**Linux:** run the one-line install again; it finds the installed node and updates it, keeping its settings, token, model file and start at boot:
+
+```
+curl -fsSL https://aisathome.org/node.sh | sh
+```
+
+Or by hand:
+
+```
+u=https://github.com/aisathome/aisathome/releases/download/v0.8.0
+curl -fLO $u/aisathome-node-bundle-linux-amd64.tar.xz && curl -fLO $u/SHA256SUMS \
+  && grep ' aisathome-node-bundle-linux-amd64.tar.xz$' SHA256SUMS | sha256sum -c - \
+  && tar -xJf aisathome-node-bundle-linux-amd64.tar.xz \
+  && cd aisathome-node-bundle-linux-amd64 && sudo ./install.sh
+```
+
+The update removes the earlier engine's libraries (about 0.5 GB). The model files are unchanged, so nothing large is downloaded.
+
+**Windows:** download `AIsAtHome-node-setup-v0.8.0.exe` (or `AIsAtHome-node-setup.exe`, the same file) and `SHA256SUMS` from the release, check the hash (`Get-FileHash AIsAtHome-node-setup-v0.8.0.exe` in PowerShell), and run it over the installed node.
+
 ## [v0.7.0] — 2026-11-25
 
 The Linux installer asks one plain question, "Link this node to your account? [Y/n]", turns MTP
@@ -1156,7 +1480,8 @@ https://aisathome.org/node/
 
 **Full changelog:** https://github.com/aisathome/aisathome/commits/v0.1.0
 
-[Unreleased]: https://github.com/aisathome/aisathome/compare/v0.7.0...main
+[Unreleased]: https://github.com/aisathome/aisathome/compare/v0.8.0...main
+[v0.8.0]: https://github.com/aisathome/aisathome/compare/v0.7.0...v0.8.0
 [v0.7.0]: https://github.com/aisathome/aisathome/compare/v0.6.0...v0.7.0
 [v0.6.0]: https://github.com/aisathome/aisathome/compare/v0.5.0...v0.6.0
 [v0.5.0]: https://github.com/aisathome/aisathome/compare/v0.4.0...v0.5.0
