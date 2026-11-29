@@ -5,6 +5,7 @@ answers it (`site_pages`).
 SPDX-License-Identifier: Apache-2.0
 """
 import functools
+import json
 import os
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -15,6 +16,20 @@ from playwright.sync_api import sync_playwright
 
 SRC = Path(__file__).resolve().parents[2]
 DIST = Path(os.environ.get("SITE_DIST", SRC / "site" / "dist"))
+
+
+def gateway_answer(name: str, values: dict) -> dict:
+    """The gateway's answer as its own test builds it (gateway/testdata/public/<name>, the file the site's unit test
+    also reads), with the values a test needs: `values` maps a dotted path ("total.tokens") to its value. Each path
+    must be in the answer, so a key the gateway renames or drops fails here too."""
+    d = json.loads((SRC / "gateway" / "testdata" / "public" / name).read_text())
+    for path, v in values.items():
+        *parents, last = path.split(".")
+        o = functools.reduce(lambda o, k: o[k], parents, d)
+        if last not in o:
+            raise KeyError(f"{name} has no {path}")
+        o[last] = v
+    return d
 
 
 @pytest.fixture(scope="session")
