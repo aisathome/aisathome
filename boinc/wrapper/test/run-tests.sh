@@ -6,14 +6,16 @@
 #   boinc/wrapper/test/run-tests.sh <wrapper> [image ...]
 #
 # Default images: the node's oldest supported (Ubuntu 22.04, Debian 12), their successors, and
-# current Fedora and Arch. Each container: --network none, read-only wrapper and fixtures, 2 CPUs.
+# Fedora and Arch pinned to a release (Arch has none: a dated base tag), so the check does not move
+# under anyone. Move the pins when a new release comes out (the wrapper is built against glibc 2.28,
+# so a newer distro is not expected to break it). Each container: --network none, read-only wrapper and fixtures, 2 CPUs.
 # Prints one table row per image; full logs in $LOGDIR (default: a temp folder). Exits 1 when a
 # check failed in any image (the stock prebuilt fails them all where libzip.so.4 is missing).
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 w="$(realpath "${1:?usage: run-tests.sh <wrapper> [image ...]}")"; shift
 images=("$@")
-[[ ${#images[@]} -gt 0 ]] || images=(ubuntu:22.04 debian:12 ubuntu:24.04 debian:13 fedora:latest archlinux:latest)
+[[ ${#images[@]} -gt 0 ]] || images=(ubuntu:22.04 debian:12 ubuntu:24.04 debian:13 fedora:45 archlinux:base-20261122.0.629543)
 logs="${LOGDIR:-$(mktemp -d)}"; mkdir -p "$logs"
 # The commit the wrapper must report (--version): the one the build pins.
 commit="$(sed -nE 's/^ARG BOINC_COMMIT=([0-9a-f]{40})$/\1/p' "$here/../Dockerfile")"

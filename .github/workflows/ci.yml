@@ -336,16 +336,37 @@ jobs:
   wrapper:
     # boinc/wrapper: BOINC's wrapper built from its pinned sources in Docker; build.sh fails when the
     # binary is not bit for bit the one expected.sha256 pins. Then the binary in clean distro
-    # images (test/run-tests.sh: Ubuntu, Debian, Fedora, Arch), standalone, without network.
+    # images (test/run-tests.sh: Ubuntu, Debian, Fedora, Arch, each pinned), standalone, without
+    # network. It builds only when a push or pull request changes boinc/wrapper or this workflow
+    # (it needs Docker Hub and archive.debian.org, which should not hold up unrelated changes); a
+    # release (workflow_call) always builds. Otherwise the job passes without building, so check
+    # keeps its meaning.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - id: changed
+        name: does this change touch the wrapper?
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          run=true
+          if [ "$EVENT" = pull_request ] || [ "$EVENT" = push ]; then
+            if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null &&
+               git diff --quiet "$BASE" HEAD -- boinc/wrapper .github/workflows/ci.yml; then
+              run=false
+            fi
+          fi
+          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
       - name: build the wrapper and compare it with expected.sha256
+        if: ${{ steps.changed.outputs.run == 'true' }}
         run: boinc/wrapper/build.sh "$RUNNER_TEMP/wrapper"
       - name: the wrapper in clean distro images
+        if: ${{ steps.changed.outputs.run == 'true' }}
         run: LOGDIR="$RUNNER_TEMP/wrapper-tests" boinc/wrapper/test/run-tests.sh "$RUNNER_TEMP/wrapper/wrapper_26019_x86_64-pc-linux-gnu"
       - name: the tests' logs (when they failed)
         if: ${{ failure() }}
