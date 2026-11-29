@@ -102,6 +102,14 @@ What we expect of tests:
   move there at a release, and a pull request that edits its Unreleased section fails the
   `changelog` check.
 
+## Gateway code
+
+A new gateway feature keeps its state in its own type, with its own lock: in
+`gateway/internal/<name>` when it needs none of the gateway's core types (`nodeConn`, `relay`,
+`route`, ...), else in its own file in `gateway`. `Gateway` gets at most the one field that holds
+it. `TestGatewayRatchets` (`gateway/ratchet_test.go`) fails when `Gateway` gains fields or methods,
+or more files use its lock `mu` or its node map `node` directly.
+
 ## Pull requests
 
 1. Fork the repository or create a branch from an up-to-date `main`. One topic per pull
