@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,6 +59,55 @@ func publicGolden(t *testing.T, file string, body []byte) {
 	if !reflect.DeepEqual(want, got) {
 		t.Errorf("%s is not what the handler answers now; -update-public rewrites it (then run the site's npm test). The answer:\n%s", path, out.Bytes())
 	}
+}
+
+// wallClock checks that each path of body ("a.b", "a[].b" for each item of an array a) is there and holds an RFC 3339
+// time, and writes at there instead: the handlers read these from the wall clock. The rest stays as sent, byte for byte.
+func wallClock(t *testing.T, body []byte, at time.Time, paths ...string) []byte {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal(body, &v); err != nil {
+		t.Fatalf("the answer: %v", err)
+	}
+	fixed, _ := json.Marshal(at.UTC().Format(time.RFC3339))
+	for _, p := range paths {
+		vals := pick(v, strings.Split(p, "."))
+		if len(vals) == 0 {
+			t.Errorf("the answer has no %s", p)
+		}
+		for _, x := range vals {
+			s, _ := x.(string)
+			if _, err := time.Parse(time.RFC3339, s); err != nil {
+				t.Errorf("%s: %v is not an RFC 3339 time", p, x)
+				continue
+			}
+			old, _ := json.Marshal(s)
+			body = bytes.ReplaceAll(body, old, fixed)
+		}
+	}
+	return body
+}
+
+// pick is every value at path in v; a step "x[]" goes into each item of the array x.
+func pick(v any, path []string) []any {
+	if len(path) == 0 {
+		return []any{v}
+	}
+	k, each := strings.CutSuffix(path[0], "[]")
+	m, _ := v.(map[string]any)
+	x, ok := m[k]
+	if !ok {
+		return nil
+	}
+	if !each {
+		return pick(x, path[1:])
+	}
+	var out []any
+	items, _ := x.([]any)
+	for _, it := range items {
+		out = append(out, pick(it, path[1:])...)
+	}
+	return out
 }
 
 // GET /v1/tasks (tasks_public.go): a page of 7 of 8 tasks, so `next` is a cursor. Between them every field is
@@ -145,14 +195,8 @@ func TestPublicJSONTasks(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("HTTP %d %s", w.Code, w.Body)
 	}
-	// `updated` is when the list was built, by the wall clock: the file has the rig's time instead (the rest
-	// as sent, in the struct's order)
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
-		t.Fatal(err)
-	}
-	raw["updated"], _ = json.Marshal(r.now)
-	body, _ := json.Marshal(raw)
+	// `updated` is when the list was built, by the wall clock: the file has the rig's time instead
+	body := wallClock(t, w.Body.Bytes(), r.now, "updated")
 
 	// the fixture covers the schema: each key of a task set (not null, not empty) in one of them, and live's
 	// updated_at, which is left out before the first counted call, there and not there
