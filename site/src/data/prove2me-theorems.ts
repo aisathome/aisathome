@@ -31,7 +31,8 @@ export const theoremPath = (leaf: string) => `${THEOREMS_PATH}${leaf}/`;
 export const CONTRIBUTE = {
 	url: '/node/',
 	label: 'Contribute your GPU →',
-	requirement: 'Needs an NVIDIA GPU with 24 GB of memory, with the Linux installer or the Windows one.',
+	requirement:
+		'Any NVIDIA GPU with 16 GB or more can run a node; proving these theorems needs 24 GB or more (proof sessions run to about 180k tokens of context).',
 } as const;
 
 /** One trial's open leaves tried and its proofs prove2me accepted (the per-trial chart). */
