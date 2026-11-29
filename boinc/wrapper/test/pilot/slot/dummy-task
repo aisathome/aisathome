@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stands in for aisathome-node pilot: records its args and environment, reports progress and a
+# checkpoint, writes the summary through the resolved path (the 4th argument pair) and exits 0.
+echo "$*" > task-args.txt
+env | sort > task-env.txt
+echo 0.5 > pilot_fraction
+date +%s > pilot_checkpoint
+summary=""; while [ $# -gt 0 ]; do [ "$1" = --summary ] && summary="$2"; shift; done
+printf '{"requests":0}' > "$summary"
+exit 0

@@ -1,0 +1,9 @@
+<job_desc>
+    <unzip_input>
+        <zipfilename>input.zip</zipfilename>
+    </unzip_input>
+    <task>
+        <application>dummy-task</application>
+        <setenv>PATH=/usr/local/bin:/usr/bin:/bin</setenv>
+    </task>
+</job_desc>

@@ -1,0 +1,4 @@
+#!/bin/sh
+echo "first result" > result_1.txt
+head -c 200000 /dev/zero | tr '\0' 'a' > result_2.txt
+exit 0

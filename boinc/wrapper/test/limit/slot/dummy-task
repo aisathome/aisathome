@@ -1,0 +1,4 @@
+#!/bin/sh
+trap 'echo "got TERM" > task.txt; exit 0' TERM
+sleep 60 &
+wait

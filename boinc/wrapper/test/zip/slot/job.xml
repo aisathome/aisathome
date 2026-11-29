@@ -1,0 +1,10 @@
+<job_desc>
+    <task>
+        <application>dummy-task</application>
+        <setenv>PATH=/usr/local/bin:/usr/bin:/bin</setenv>
+    </task>
+    <zip_output>
+        <zipfilename>results.zip</zipfilename>
+        <filename>result_.*</filename>
+    </zip_output>
+</job_desc>
