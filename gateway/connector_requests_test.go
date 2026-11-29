@@ -208,7 +208,7 @@ func TestClaimMergesUnclaimedAccount(t *testing.T) {
 		t.Errorf("connector's view: %v", v["account"])
 	}
 	page := r.page("gh:42")
-	for _, want := range []string{"boinccmd --project_attach https://boinc.test/proj/ " + weakKey("5"), "(claimed)", pid, "Chat on",
+	for _, want := range []string{"boinccmd --project_attach https://boinc.test/proj/ " + weakKey("5"), "(claimed)", pid, "Science only</span>",
 		"log in to the BOINC site with your account key"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("account page lacks %q", want)
@@ -266,27 +266,29 @@ func TestClaimCannotStealLink(t *testing.T) {
 	}
 }
 
-// After a claim the account's switch decides for the user's pilots: chat off if either account had
-// it off (on stays the default).
+// An unclaimed account's pilots serve science only (chat and API are an opt-in its person makes
+// after claiming it); after a claim the claiming account's switch decides for the user's pilots,
+// whatever the unclaimed account's was (only the operator can set that one).
 func TestClaimChatSetting(t *testing.T) {
-	for i, tc := range []struct{ targetOff, unclaimedOff, want bool }{{false, false, false}, {true, false, true}, {false, true, true}} {
+	for i, tc := range []struct{ targetOn, unclaimedOn, wantOn bool }{
+		{false, false, false}, {true, false, true}, {false, true, false}, {true, true, true}} {
 		r := newLinkRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled = true })
 		pid, cred := r.create()
 		user := string(rune('5' + i))
 		r.bind(pid, user)
 		p, _ := r.g.sci.pilot("boinc", pid)
-		if pl, _, _ := r.g.authPilot(cred); pl == nil || pl.scienceOnly {
-			t.Fatalf("unclaimed account's pilot: chat on by default: %+v", pl)
+		if pl, _, _ := r.g.authPilot(cred); pl == nil || !pl.scienceOnly {
+			t.Fatalf("unclaimed account's pilot: not science only by default: %+v", pl)
 		}
-		r.g.accounts.SetPilotChat(p.account, !tc.unclaimedOff)
+		r.g.accounts.SetPilotChat(p.account, tc.unclaimedOn)
 		r.addAccount("gh:42", StatusActive)
-		r.g.accounts.SetPilotChat("gh:42", !tc.targetOff)
+		r.g.accounts.SetPilotChat("gh:42", tc.targetOn)
 		r.claim("gh:42", user)
 		r.yes(r.onlyPending()["id"].(string))
 		a, _, _ := r.g.accounts.Get("gh:42")
 		pl, _, _ := r.g.authPilot(cred)
-		if a.PilotChatOff != tc.want || pl == nil || pl.scienceOnly != tc.want {
-			t.Errorf("%+v: chat off %v, pilot science only %v", tc, a.PilotChatOff, pl != nil && pl.scienceOnly)
+		if a.PilotChatOn != tc.wantOn || pl == nil || pl.scienceOnly == tc.wantOn {
+			t.Errorf("%+v: chat on %v, pilot science only %v", tc, a.PilotChatOn, pl != nil && pl.scienceOnly)
 		}
 	}
 }
@@ -333,7 +335,7 @@ func TestWaitlistedCanLink(t *testing.T) {
 	r.bind(pid, "5")
 	r.addAccount("gh:7", StatusWaitlisted) // held: stays on the waitlist
 	page := r.page("gh:7")
-	for _, want := range []string{"You are on the waitlist", "Claim a BOINC account", "Run on BOINC</button>", "Science only on my pilots"} {
+	for _, want := range []string{"You are on the waitlist", "Claim a BOINC account", "Run on BOINC</button>", "Also serve chat and API on my pilots"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("waitlist page lacks %q", want)
 		}
@@ -602,14 +604,18 @@ func TestConnectorRequestRecovery(t *testing.T) {
 	}
 }
 
-// The account page's switch: "science only on my pilots" and back, explained as hardened, not
-// confidential; connected pilots follow at once.
+// The account page's opt-in: science only by default, "also serve chat and API" and back, said
+// plainly (prompts on your GPU, the same credit, you can turn it off) and as hardened, not
+// confidential.
 func TestPilotChatForm(t *testing.T) {
 	r := newLinkRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled = true })
 	r.addAccount("gh:42", StatusActive)
 	r.g.accounts.Link("gh:42", "boinc", "42", r.clock())
 	page := r.page("gh:42")
-	for _, want := range []string{"hardened, not confidential", "Science only on my pilots", "Chat on"} {
+	for _, want := range []string{"hardened, not confidential", "Science only</span>", "By default it serves science only",
+		"Also serve chat and API on my pilots", "data-pilots-chat-optin",
+		"prompts from people who use the chat and the API are processed on your GPU", "Your BOINC credit is the same",
+		"You can turn it off here at any time"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}
@@ -617,18 +623,21 @@ func TestPilotChatForm(t *testing.T) {
 	if strings.Contains(page, "data-pilots-science-only") {
 		t.Error("says science only while the connector allows chat")
 	}
-	if w := r.form("gh:42", "/account/pilots/chat", url.Values{"chat": {"off"}}); w.Code != http.StatusSeeOther {
+	if a, _, _ := r.g.accounts.Get("gh:42"); a.PilotChatOn {
+		t.Fatal("chat and API on by default")
+	}
+	if w := r.form("gh:42", "/account/pilots/chat", url.Values{"chat": {"on"}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("switch: HTTP %d", w.Code)
 	}
-	if a, _, _ := r.g.accounts.Get("gh:42"); !a.PilotChatOff {
-		t.Fatal("still on")
-	}
-	if page := r.page("gh:42"); !strings.Contains(page, "Allow chat on my pilots") || !strings.Contains(page, "Science only</span>") {
-		t.Error("the page does not show it off")
-	}
-	r.form("gh:42", "/account/pilots/chat", url.Values{"chat": {"on"}})
-	if a, _, _ := r.g.accounts.Get("gh:42"); a.PilotChatOff {
+	if a, _, _ := r.g.accounts.Get("gh:42"); !a.PilotChatOn {
 		t.Fatal("still off")
+	}
+	if page := r.page("gh:42"); !strings.Contains(page, "Science only on my pilots") || !strings.Contains(page, "Chat and API on</span>") {
+		t.Error("the page does not show it on")
+	}
+	r.form("gh:42", "/account/pilots/chat", url.Values{"chat": {"off"}})
+	if a, _, _ := r.g.accounts.Get("gh:42"); a.PilotChatOn {
+		t.Fatal("still on")
 	}
 	if w := r.form("gh:42", "/account/pilots/chat", url.Values{"chat": {"maybe"}}); w.Code != 400 {
 		t.Errorf("bad value: HTTP %d", w.Code)

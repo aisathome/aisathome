@@ -225,6 +225,7 @@ func TestPilotDemandTiers(t *testing.T) {
 	})
 	t.Run("mixed, and chat to the smallest tier", func(t *testing.T) {
 		r := pilotTierRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled, c.Connectors[0].ChatHeadroom = true, 1 })
+		r.optIn("gh:6", "6")
 		r.sessions("lab", testProjectKey, "p2m-v7", 3)
 		r.sessions("short", shortProjectKey, "other", 2)
 		d := r.demandNow()

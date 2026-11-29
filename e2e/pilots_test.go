@@ -161,24 +161,24 @@ func TestPilotEndToEnd(t *testing.T) {
 		t.Fatal("the second connection replaced the first")
 	}
 
-	// Chat on pilots enabled by the connector: chat reaches the pilot; the account's switch turns
-	// it off again within a sweep.
+	// Chat on pilots enabled by the connector: still science only until the account opts in; then
+	// chat reaches the pilot, and turning the switch off keeps it off again, each within a sweep.
 	cfg := *saved
 	cfg.Connectors = append([]gateway.Connector(nil), saved.Connectors...)
 	cfg.Connectors[0].PilotsChatEnabled = true
 	if err := a.g.Reload(cfg); err != nil {
 		t.Fatal(err)
 	}
+	if code, _ := ask(t, a.rig, "user-key", deepBody); code != 503 {
+		t.Fatalf("chat with pilots_chat_enabled on, account not opted in: %d", code)
+	}
+	acct := a.unclaimed(t)
+	if err := a.store.SetPilotChat(acct, true); err != nil {
+		t.Fatal(err)
+	}
 	waitUntil(t, "chat to reach the pilot", func() bool { code, _ := ask(t, a.rig, "user-key", deepBody); return code == 200 })
 	if code, _ := ask(t, a.rig, "user-key", pii); code != http.StatusBadRequest {
 		t.Fatalf("personal data reached a chat pilot: %d", code)
-	}
-	acct := ""
-	a.store.Refresh() // the gateway wrote the unclaimed account
-	for _, x := range a.store.Snapshot().Accounts {
-		if x.Status == gateway.StatusUnclaimed {
-			acct = x.ID
-		}
 	}
 	if err := a.store.SetPilotChat(acct, false); err != nil {
 		t.Fatal(err)
@@ -222,8 +222,21 @@ func TestPilotEndToEnd(t *testing.T) {
 	}
 }
 
-// A pilot of a no_chat_users user serves science only even with chat on pilots enabled; reporting a
-// pilot drops its connection.
+// unclaimed returns the one unclaimed account (the gateway made it at a pilot's bind).
+func (a *acctRig) unclaimed(t *testing.T) string {
+	t.Helper()
+	a.store.Refresh()
+	for _, x := range a.store.Snapshot().Accounts {
+		if x.Status == gateway.StatusUnclaimed {
+			return x.ID
+		}
+	}
+	t.Fatal("no unclaimed account")
+	return ""
+}
+
+// A pilot of a no_chat_users user serves science only even with chat on pilots enabled and its
+// account opted in; reporting a pilot drops its connection.
 func TestPilotNoChatUserAndReported(t *testing.T) {
 	a, _ := pilotRig(t, true)
 	engine := mockEngine(t, false)
@@ -234,6 +247,10 @@ func TestPilotNoChatUserAndReported(t *testing.T) {
 	a.connector(t, "POST", "/pilots/"+id+"/bind", map[string]any{"user": scienceOnlyID, "host": "12"})
 	a.runPilot(ctx, cred, engine.URL)
 	waitUntil(t, "the pilot", func() bool { return a.g.NodeCount() == 1 })
+	if err := a.store.SetPilotChat(a.unclaimed(t), true); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Second) // the gateway reads the accounts file every 2 s and applies it to its nodes
 	if code, _ := ask(t, a.rig, "user-key", deepBody); code != 503 {
 		t.Fatalf("chat on a no_chat_users pilot: %d", code)
 	}

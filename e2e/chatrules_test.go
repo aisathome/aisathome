@@ -340,7 +340,8 @@ func TestChatRulesSurviveRestart(t *testing.T) {
 }
 
 // BOINC-first operators: the connector records its user's acceptance (the bridge, when BOINC records the
-// ENROLL consent); that user's pilot then serves chat.
+// ENROLL consent); that user's pilot then serves chat, its account having opted in to chat and API on
+// its pilots (here by the operator: an unclaimed account cannot do it itself).
 func TestChatRulesConnectorTerms(t *testing.T) {
 	a, _ := rulesRig(t)
 	_, keyB := a.apiUser(t, 2)
@@ -352,6 +353,10 @@ func TestChatRulesConnectorTerms(t *testing.T) {
 	a.connector(t, "POST", "/pilots/"+pid+"/bind", map[string]any{"user": "42", "host": "11"})
 	a.runPilot(ctx, cred, engine.URL)
 	waitUntil(t, "the pilot to connect", func() bool { return a.g.NodeCount() == 1 })
+	if err := a.store.SetPilotChat(a.unclaimed(t), true); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Second) // the gateway reads the accounts file every 2 s and applies it to its nodes
 
 	if code, body := ask(t, a.rig, keyB, deepBody); code != 503 || !strings.Contains(body, "operator terms") {
 		t.Fatalf("chat on a pilot without the operator terms: %d %s", code, body)

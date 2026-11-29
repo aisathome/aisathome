@@ -110,8 +110,18 @@ func TestClaimEndToEnd(t *testing.T) {
 		}
 	}
 
-	// The account page's switch keeps chat off the pilot, science goes on.
+	// Science only by default; the account page's opt-in lets chat and API reach the pilot without a
+	// reconnect, and turning it off keeps them off again while science goes on.
+	if code, _ := ask(t, a.rig, "user-key", deepBody); code != 503 {
+		t.Fatalf("chat on the pilot of an account that did not opt in: %d", code)
+	}
+	if resp, _ := a.post(t, "/account/pilots/chat", s, "chat=on"); resp.StatusCode != 303 {
+		t.Fatalf("opt-in: %d", resp.StatusCode)
+	}
 	waitUntil(t, "chat to reach the pilot", func() bool { code, _ := ask(t, a.rig, "user-key", deepBody); return code == 200 })
+	if p := a.pilotRecord(t, id); p["connections"].(float64) != 2 {
+		t.Errorf("the opt-in reconnected the pilot: %v", p["connections"])
+	}
 	if resp, _ := a.post(t, "/account/pilots/chat", s, "chat=off"); resp.StatusCode != 303 {
 		t.Fatalf("switch: %d", resp.StatusCode)
 	}

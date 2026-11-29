@@ -519,7 +519,7 @@ func TestAccountsPilotCommands(t *testing.T) {
 	run := func(args ...string) error {
 		return runAccounts(append([]string{"-file", file}, args...), &bytes.Buffer{}, &bytes.Buffer{})
 	}
-	for _, ok := range [][]string{{"chat-on-pilots", "gh:1", "off"}, {"link", "gh:1", "boinc", "678"}, {"link", "gh:1", "boinc", "678"}} {
+	for _, ok := range [][]string{{"chat-on-pilots", "gh:1", "on"}, {"link", "gh:1", "boinc", "678"}, {"link", "gh:1", "boinc", "678"}} {
 		if err := run(ok...); err != nil {
 			t.Fatalf("%v: %v", ok, err)
 		}
@@ -532,7 +532,7 @@ func TestAccountsPilotCommands(t *testing.T) {
 	}
 	store.Refresh()
 	a, _, _ := store.Get("gh:1")
-	if !a.PilotChatOff || len(a.Links) != 1 || a.Links[0].Connector != "boinc" || a.Links[0].User != "678" {
+	if !a.PilotChatOn || len(a.Links) != 1 || a.Links[0].Connector != "boinc" || a.Links[0].User != "678" {
 		t.Fatalf("gh:1: %+v", a)
 	}
 	if err := run("unlink", "gh:1", "boinc", "678"); err != nil {

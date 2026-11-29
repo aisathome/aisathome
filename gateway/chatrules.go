@@ -252,8 +252,9 @@ func (g *Gateway) chatView(account, id string) string {
 // the user accepted (OperatorTermsVersion for the current one; another is recorded but lets no pilot
 // serve chat), accepted_at when (RFC 3339; a time ahead of the gateway's clock counts as now). The user's
 // account is the linked one or a new unclaimed one. A record older than the account's own acceptance or
-// withdrawal changes nothing ("recorded": false). "current" says whether the account's pilots may serve
-// chat afterwards. Repeating a call changes nothing.
+// withdrawal changes nothing ("recorded": false). "current" says whether the account's acceptance is
+// current afterwards: its pilots serve chat only if it also opted in to chat and API on its pilots
+// (connector.go). Repeating a call changes nothing.
 func (g *Gateway) handleConnectorTerms(w http.ResponseWriter, r *http.Request) {
 	c := g.connectorFor(w, r)
 	if c == nil {
