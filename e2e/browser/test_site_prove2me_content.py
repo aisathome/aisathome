@@ -4,7 +4,8 @@ it from the fixed records site/tests/fixtures/prove2me-records-2026-11-18.json) 
 fixed documents. Checked here: the committed data's public fields and its own sums (site/src/data/science/prove2me.json);
 the table of every task (grouped, labelled, every result in words, every trial the gateway has, the outline probes);
 the list of every leaf (filters, sorting) and its scorecard; the headline numbers and the submissions (reuses marked
-and credited); the trials and every run (counts, tokens computed); "Working on now" as built; the network's share
+and credited; all of them on the record page); the trials and every run (counts, tokens computed); "Working on now"
+as built (one line per leaf, each leaf's full row on the record page); the network's share
 (a fixed /v1/stats); "How to read this"; a phone in both themes; the sidebar; the overview's cards and the home page's
 line and chart. Consistency is checked against the page itself and the data, not fixed counts, so a new export of the
 data changes nothing here. (The live parts against fixed documents: test_site_prove2me.py.)
@@ -160,9 +161,9 @@ STATS = gateway_answer("stats.json", {
     "total.projects.prove2me.uncached_prompt_tokens": 1_000_000, "total.projects.prove2me.node_seconds": 36_000})
 
 
-def _open_all(page, sel="details[data-p2m-trial], [data-p2m-now] details[data-leaf-detail], details[data-p2m-list], details[data-p2m-alltasks]"):
-    """Open the page's closed sections (each trial's list, "Working on now"'s rows, every leaf and every task are drawn
-    in the browser when they open) and wait until each is drawn."""
+def _open_all(page, sel="details[data-p2m-trial], details[data-p2m-list], details[data-p2m-alltasks]"):
+    """Open the page's closed sections (each trial's facts and list, every leaf and every task are drawn in the browser
+    when they open) and wait until each is drawn."""
     page.locator(sel).evaluate_all("ds => ds.forEach((d) => (d.open = true))")
     waiting = ":is(details[open] > .p2m-lazy, details[open] > .now-more > .p2m-lazy):not([data-lazy-state=done])"
     expect(page.locator(waiting)).to_have_count(0, timeout=20_000)
@@ -1104,16 +1105,21 @@ def test_headline_numbers_and_the_accepted_proof(site_pages, dist_url, data):
     accepted are the submissions table's accepted rows that are not reuses (one
     count of proofs, a reuse is never one) and submitted its rows, closed by reuse its accepted reuses, the runs proved
     and run the scorecard's, "trials 1 to N" the trials table's newest; "Small numbers" says the open leaves with an
-    accepted proof. The table lists the newest
-    trial first in a scroll area; every submission of the frozen data is in it (O04 linked to its theorem page)."""
+    accepted proof. The table lists the newest five, newest trial first, in a scroll area; the line under it counts
+    them all by verdict (2026-11-29) and the record page's table has them all, the same counts: every submission of the
+    frozen data is in it (O04 linked to its theorem page), each leaf id linking to the leaf's page."""
     page = _page(site_pages, "fail")
     page.goto(dist_url + PAGE)
     expect(page.locator("h1")).to_have_text("Science: prove2me")
+    m = re.fullmatch(r"All (\d+) submissions(?: \((.*)\))? →", page.locator("[data-p2m-subs-all]").inner_text())
+    assert m, page.locator("[data-p2m-subs-all]").inner_text()
+    n = int(m.group(1))
+    split = {w: int(k) for k, w in (x.split(" ", 1) for x in (m.group(2) or "").split(", ") if x)}
+    assert set(split) <= {"accepted", "closed by reuse", "rejected", "not judged yet"} and sum(split.values()) == n, split
     rows = page.locator("[data-p2m-submissions] tbody tr")
-    n = rows.count()
-    assert n >= len(data["submissions"]), n
-    accepted = page.locator("[data-p2m-submissions] tbody tr[data-verdict=accepted]").count()
-    reused = page.locator("[data-p2m-submissions] tbody tr[data-verdict=accepted][data-kind=reuse]").count()
+    expect(rows).to_have_count(min(5, n))
+    expect(page.locator("[data-p2m-subs-all] a")).to_have_attribute("href", "/science/prove2me/record/#submissions")
+    accepted, reused = split.get("accepted", 0) + split.get("closed by reuse", 0), split.get("closed by reuse", 0)
     expect(page.locator("[data-kpi=accepted] dd")).to_have_text(str(accepted - reused))
     expect(page.locator("[data-kpi=accepted] dt")).to_contain_text(f"of {n} submitted")
     if reused:
@@ -1134,6 +1140,16 @@ def test_headline_numbers_and_the_accepted_proof(site_pages, dist_url, data):
     order = [_trial_of(r.locator("td[data-label=From]").inner_text()) for r in rows.all()]
     assert order == sorted(order, reverse=True), order
     expect(page.locator("[data-p2m-subs-scroll]")).to_have_attribute("tabindex", "0")
+    expect(page.locator("main a[data-p2m-link=home]")).to_have_attribute("href", "https://prove2.me/")
+    # every submission, on the record page: the line's counts
+    page.goto(dist_url + "/science/prove2me/record/#submissions")
+    rows = page.locator("[data-p2m-submissions] tbody tr")
+    expect(rows).to_have_count(n)
+    assert n >= len(data["submissions"]), n
+    expect(page.locator("[data-p2m-submissions] tbody tr[data-verdict=accepted]")).to_have_count(accepted)
+    expect(page.locator("[data-p2m-submissions] tbody tr[data-verdict=accepted][data-kind=reuse]")).to_have_count(reused)
+    order = [_trial_of(r.locator("td[data-label=From]").inner_text()) for r in rows.all()]
+    assert order == sorted(order, reverse=True), order
     o04 = page.locator("tr[data-submission=O04]")
     expect(o04.locator("a[data-theorem]")).to_have_attribute("href", O04)
     expect(o04.locator("a[data-theorem]")).to_have_text("SeqPostedPricing.MatroidSPM.accept_prob_eq_quantile")
@@ -1144,6 +1160,7 @@ def test_headline_numbers_and_the_accepted_proof(site_pages, dist_url, data):
         row = page.locator(f"tr[data-submission='{s['leaf']}']")
         # the leaf id leads, the trials' alias small under it (as in the leaf and task tables)
         expect(row.locator("th")).to_have_text(f"{ids[s['theorem']]}{s['leaf']}")
+        expect(row.locator("th a[data-leaf-link]")).to_have_attribute("href", f"/science/prove2me/theorems/{ids[s['theorem']]}/")
         expect(row.locator("th [data-alias]")).to_have_text(s["leaf"])
         expect(row.locator("a[data-theorem]")).to_have_attribute("href", s["url"])
         expect(row).to_have_attribute("data-verdict", s["verdict"])
@@ -1152,13 +1169,13 @@ def test_headline_numbers_and_the_accepted_proof(site_pages, dist_url, data):
             continue
         expect(row.locator("td[data-label=From]")).to_have_text(f"Trial {s['trial']}")
         expect(row.locator("[data-reuses]")).to_have_count(0)
-    expect(page.locator("main a[data-p2m-link=home]")).to_have_attribute("href", "https://prove2.me/")
 
 
 def test_the_chart_of_accepted_proofs_under_the_numbers(site_pages, dist_url):
     """The home page's chart of accepted proofs is on the page too (code prove2me-chart), right under the headline
-    numbers and before the submissions: as built (the gateway's records refused), one point and one table row per
-    accepted proof, the total at the end the headline number; inside the screen at 390 px."""
+    numbers and before the submissions: as built (the gateway's records refused), one point per accepted proof, the
+    total at the end the headline number; in place of its table (2026-11-29) a link to the proved theorems list, whose
+    table has a row per accepted proof; inside the screen at 390 px."""
     k = _built_kpis(site_pages, dist_url)
     page = _page(site_pages, "fail")
     page.goto(dist_url + PAGE)
@@ -1168,7 +1185,8 @@ def test_the_chart_of_accepted_proofs_under_the_numbers(site_pages, dist_url):
     expect(fig.locator("svg[role=img] circle")).to_have_count(int(k["accepted"]))
     expect(fig.locator("svg text.end-n")).to_have_text(k["accepted"])
     assert fig.locator("svg[role=img]").get_attribute("aria-label").startswith(f"{k['accepted']} proof")
-    expect(fig.locator("tbody tr")).to_have_count(int(k["accepted"]))
+    expect(fig.locator("table, [data-p2m-chart-rows]")).to_have_count(0)
+    expect(fig.locator("p.p2m-chart-numbers a")).to_have_attribute("href", "/science/prove2me/theorems/#theorems")
     order = page.evaluate("""() => [...document.querySelectorAll('[data-p2m-kpis], figure[data-p2m-chart], [data-p2m-submissions]')]
         .map((e) => e.matches('[data-p2m-kpis]') ? 'kpis' : e.matches('figure') ? 'chart' : 'submissions')""")
     assert order == ["kpis", "chart", "submissions"], order
@@ -1177,14 +1195,18 @@ def test_the_chart_of_accepted_proofs_under_the_numbers(site_pages, dist_url):
     b = fig.locator("svg").bounding_box()
     assert b["x"] >= 0 and b["x"] + b["width"] <= 390, f"the chart on a phone: {b}"
     assert page.evaluate("document.documentElement.scrollWidth") <= 390, "the page scrolls sideways"
+    fig.locator("p.p2m-chart-numbers a").click()
+    expect(page).to_have_url(re.compile(r"/science/prove2me/theorems/#theorems$"))
+    expect(page.locator("figure[data-p2m-chart] [data-p2m-chart-rows] tr")).to_have_count(int(k["accepted"]))
 
 
 def test_a_leaf_closed_by_reuse_is_marked_and_credited(site_pages, dist_url, data):
     """A submission closed by reuse says so in its row (how it was found), links the theorem it uses and names its
     author; one line under the table says these are not counted as proved by the model. The frozen data's (N02, the same
     statement as a theorem another prove2me user had proved, found while trial 6 was prepared; N05, a part of a proved
-    theorem's conclusion, found during trial 6) are as recorded, closed by reuse wherever a trial's list names them, and
-    in the list of every leaf."""
+    theorem's conclusion, found during trial 6) are as recorded (in the record page's table of every submission; the
+    prove2me page shows the newest five), closed by reuse wherever a trial's list names them, and in the list of every
+    leaf."""
     reuses = [s for s in data["submissions"] if s["kind"] == "reuse"]
     if not reuses:
         pytest.skip("no submission closed by reuse in the data")
@@ -1195,12 +1217,23 @@ def test_a_leaf_closed_by_reuse_is_marked_and_credited(site_pages, dist_url, dat
     expect(caption).to_contain_text("Closed by reuse: the proof imports a theorem someone else had already proved; not counted as the model’s proof.")
     # the proved theorems page, from the section's lead line
     expect(page.locator("a[data-p2m-theorems-link=submissions]")).to_have_attribute("href", "/science/prove2me/theorems/")
-    for row in page.locator("[data-p2m-submissions] tbody tr[data-kind=reuse]").all():
+    shown = page.locator("[data-p2m-submissions] tbody tr[data-kind=reuse]").all()
+    for row in shown:
         expect(row.locator("td[data-label=From]")).to_contain_text("Closed by reuse")
         expect(row.locator("[data-reuses] a")).to_have_attribute("href", THEOREM)
     for s in reuses:
-        row = page.locator(f"tr[data-submission='{s['leaf']}']")
+        lid = next(l["id"] for l in data["leaves"] if l["theorem"] == s["theorem"])
+        expect(page.locator(f"[data-p2m-leaf-table] tr[data-leaf-id='{lid}']")).to_have_attribute("data-outcome", "reused")
+        # no run of any trial: a trial's list that names the leaf (the records' trial 6 does) says closed by reuse
+        assert not any(r["leaf"] == s["leaf"] for tr in data["trials"] for r in tr["leaves"]), s["leaf"]
+        for tr in page.locator(f"details[data-p2m-trial] tr[data-leaf='{s['leaf']}']").all():
+            expect(tr).to_have_attribute("data-outcome", "reused")
+    page.goto(dist_url + "/science/prove2me/record/#submissions")
+    expect(page.locator("[data-p2m-submissions] tbody tr[data-kind=reuse]")).to_have_count(len(reuses))
+    for s in reuses:
+        row = page.locator(f"[data-p2m-submissions] tr[data-submission='{s['leaf']}']")
         found = f"found during trial {s['trial']}" if s["found"] == "trial" else f"found while preparing trial {s['trial']}"
+        expect(row.locator("td[data-label=From]")).to_contain_text("Closed by reuse")
         expect(row.locator("td[data-label=From]")).to_contain_text(found)
         expect(row.locator("td[data-label=From]")).not_to_contain_text(f"Trial {s['trial']}")
         link = row.locator("[data-reuses] a")
@@ -1208,12 +1241,6 @@ def test_a_leaf_closed_by_reuse_is_marked_and_credited(site_pages, dist_url, dat
         expect(link).to_have_text(s["reuses"]["theorem"])
         expect(row.locator("[data-reuses]")).to_contain_text(f"by {s['reuses']['author']}")
         expect(row.locator("[data-reuses]")).to_contain_text("part of" if s["reuses"]["relation"] == "part" else "same statement as")
-        lid = next(l["id"] for l in data["leaves"] if l["theorem"] == s["theorem"])
-        expect(page.locator(f"[data-p2m-leaf-table] tr[data-leaf-id='{lid}']")).to_have_attribute("data-outcome", "reused")
-        # no run of any trial: a trial's list that names the leaf (the records' trial 6 does) says closed by reuse
-        assert not any(r["leaf"] == s["leaf"] for tr in data["trials"] for r in tr["leaves"]), s["leaf"]
-        for tr in page.locator(f"details[data-p2m-trial] tr[data-leaf='{s['leaf']}']").all():
-            expect(tr).to_have_attribute("data-outcome", "reused")
 
 
 # The trials: one row per trial, newest first, each a <details> whose summary
@@ -1247,7 +1274,8 @@ def test_every_trial_and_every_run(site_pages, dist_url, data):
     """The trials: one row per trial, newest first. Trials 1 to 5 with their counts recomputed from the frozen runs
     (our own check's: proved, calibration and open, under the row), each trial's list (opened from its row) with every
     run, its theorem link and result, unscored runs saying so and why; every later trial (from the records) with a row
-    and its own list; the All line's counts the sum of the trials'. A probe round's row says it is one."""
+    that opens to its facts and its own list (drawn then, 2026-11-29); the All line's counts the sum of the trials'. A
+    probe round's row says it is one."""
     page = _page(site_pages, "fail")
     page.goto(dist_url + PAGE)
     rows = page.locator(f"{TRIAL_ROWS}:not([data-probes])")
@@ -1284,7 +1312,12 @@ def test_every_trial_and_every_run(site_pages, dist_url, data):
                 expect(result).to_contain_text("Not proved")
     for n in numbers:
         if n > 5:
+            expect(page.locator(f"details[data-p2m-trial='{n}'] [data-trial-facts]")).to_have_count(0)   # closed: its summary only
+    _open_all(page, "details[data-p2m-trial]")
+    for n in numbers:
+        if n > 5:
             expect(page.locator(f"details[data-p2m-trial='{n}'] [data-trial-facts]")).to_contain_text(f"Trial {n} ")
+            expect(page.locator(f"details[data-p2m-trial='{n}'] table.p2m-leaves tbody tr").first).to_be_visible()
     sums = {c: [0, 0] for c in ("proved", "calibration", "open")}
     for r in rows.all():
         for c in sums:
@@ -1351,9 +1384,10 @@ def test_tokens_per_run_and_per_trial(site_pages, dist_url, data):
 
 def test_working_on_now_names_the_current_trial(site_pages, dist_url, data):
     """The build's copy (the records the site's build fetched): a block per trial not finished and per bench with open
-    tasks, each named with its start and scaffold, with no description and no budget; its leaves with their state, their
-    tokens computed and with the cache, their outlines and a task table whose count is its rows; and the line that says
-    it is the build's copy."""
+    tasks, each named with its start and scaffold, with no description and no budget; its leaves one line each
+    (2026-11-29), at most eight a block: the id linking to the leaf's page, the state, nothing that opens; and the line
+    that says it is the build's copy. The record page has each leaf's full row as built: its tokens computed and with
+    the cache, its outlines and a task table whose count is its rows."""
     page = _page(site_pages, "fail")
     page.goto(dist_url + PAGE)
     box = page.locator("[data-p2m-now]")
@@ -1362,19 +1396,37 @@ def test_working_on_now_names_the_current_trial(site_pages, dist_url, data):
     if blocks.count() == 0:
         expect(box).to_contain_text("No trial is running.")
         return
-    assert box.get_attribute("data-trial").split() == [b.get_attribute("data-now-trial") for b in blocks.all()]
+    trials = box.get_attribute("data-trial").split()
+    assert trials == [b.get_attribute("data-now-trial") for b in blocks.all()]
     head = re.compile(r"^(Trial \d+(, since \d+ \w+ \d{4})? · scaffold \S+|Trial \d+ (is being prepared|has ended) · scaffold \S*"
                       r"|Bench \S+(, since \d+ \w+ \d{4})? · scaffold \S*)$")
     for b in blocks.all():
         expect(b.locator("[data-now-head]")).to_have_text(head)
+        assert b.locator("li[data-current-leaf]").count() <= 8, b.get_attribute("data-now-trial")
+        for more in b.locator("li[data-now-more]").all():
+            expect(more.locator("a")).to_have_text(re.compile(r"^\+\d+ more (leaf|leaves) in (trial \d+|bench \S+) →$"))
     expect(box.locator("[data-now-about], [data-now-budget]")).to_have_count(0)
     assert "Budget:" not in box.inner_text()
-    # one row per leaf, closed: its id and its line; opened, the rest
-    for li in box.locator("li[data-current-leaf]").all():
-        expect(li.locator(":scope > details[data-leaf-detail] > summary .leaf")).to_have_text(re.compile(r"^p2m-[0-9a-f]{6}"))
-    page.locator("[data-p2m-now] details[data-leaf-detail]").evaluate_all("ds => ds.forEach((d) => (d.open = true))")
+    expect(box.locator("li[data-current-leaf] :is(details, [data-leaf-plan], .meta)")).to_have_count(0)
+    shown = {}
     for li in box.locator("li[data-current-leaf]").all():
         assert li.get_attribute("data-state") in ("running", "queued", "finished", "failed", "cancelled", "planned"), li.get_attribute("data-state")
+        link = li.locator(":scope > .now-line .leaf a[data-leaf-link]")
+        expect(link).to_have_text(re.compile(r"^p2m-[0-9a-f]{6}"))
+        lid = link.inner_text()
+        expect(link).to_have_attribute("href", f"/science/prove2me/theorems/{lid}/")
+        expect(li.locator("[data-leaf-summary]")).not_to_have_text("")
+        shown[(li.locator("xpath=ancestor::*[@data-now-trial]").get_attribute("data-now-trial"), lid)] = li.get_attribute("data-state")
+    expect(box.locator("[data-now-asof]")).to_contain_text("copy from the site’s last build")
+    # each leaf's full row: on the record page, as built
+    page.goto(dist_url + "/science/prove2me/record/#working-on-now")
+    rec = page.locator("[data-p2m-now]")
+    assert [b.get_attribute("data-now-trial") for b in rec.locator("[data-now-trial]").all()] == trials
+    rec.locator("details").evaluate_all("ds => ds.forEach((d) => (d.open = true))")
+    full = {}
+    for li in rec.locator("li[data-current-leaf]").all():
+        expect(li.locator(":scope > details[data-leaf-detail] > summary .leaf")).to_have_text(re.compile(r"^p2m-[0-9a-f]{6}"))
+        full[(li.locator("xpath=ancestor::*[@data-now-trial]").get_attribute("data-now-trial"), li.get_attribute("data-leaf-id"))] = li.get_attribute("data-state")
         tok = li.locator(".meta [data-tokens]")
         if tok.count():
             assert int(tok.get_attribute("data-computed")) <= int(tok.get_attribute("data-tokens"))
@@ -1384,7 +1436,8 @@ def test_working_on_now_names_the_current_trial(site_pages, dist_url, data):
             m = re.search(r"\((\d+)\)", table.locator("summary").inner_text())
             assert m, table.locator("summary").inner_text()
             expect(table.locator("tbody tr[data-task]:not([data-task=all])")).to_have_count(int(m.group(1)))
-    expect(box.locator("[data-now-asof]")).to_contain_text("copy from the site’s last build")
+    # the prove2me page's lines are the record page's leaves, in the same states
+    assert all(full.get(k) == v for k, v in shown.items()), (shown, full)
 
 
 def test_the_networks_share_shows_real_numbers_only(site_pages, dist_url):
@@ -1434,14 +1487,13 @@ def test_how_to_read_and_nothing_internal(site_pages, dist_url, data):
 
 @pytest.mark.parametrize("theme", ("dark", "light"))
 def test_the_page_fits_a_phone_in_both_themes(site_pages, dist_url, theme):
-    """At 390 px, with the live box shown and every trial and every leaf's task table open, nothing scrolls sideways and
-    the rows fit."""
+    """At 390 px, with the live box shown and every trial open, nothing scrolls sideways and the rows fit; so on a leaf's
+    page (2026-11-29: each leaf's outlines and task tables are there) with its task tables open."""
     page = _page(site_pages, STATS, width=390)
     page.goto(dist_url + PAGE)
     page.evaluate("t => { document.documentElement.dataset.theme = t }", theme)
     expect(page.locator("[data-p2m-live]")).to_be_visible()
-    _open_all(page, "details[data-p2m-trial], details[data-leaf-detail], details[data-p2m-method]")
-    page.locator("details[data-leaf-tasks]").evaluate_all("ds => ds.forEach((d) => (d.open = true))")
+    _open_all(page, "details[data-p2m-trial], details[data-p2m-method]")
     assert page.evaluate("document.documentElement.scrollWidth") <= 390, "the page scrolls sideways"
     _open_all(page, "details[data-p2m-list], details[data-p2m-alltasks]")
     # every trial's tasks: the default (the newest trial) can have none yet, so no row would be measured
@@ -1450,11 +1502,20 @@ def test_the_page_fits_a_phone_in_both_themes(site_pages, dist_url, theme):
         trial.first.select_option("")
     sels = [TRIAL_ROWS, "details[data-p2m-trial] tbody tr", "[data-p2m-submissions] tbody tr", "[data-p2m-now] .now-row", "[data-p2m-headline]",
             "[data-p2m-scorecard] tbody tr", "[data-p2m-leaf-table] tbody tr", "[data-tt-table] tbody tr"]
-    if page.locator("details[data-leaf-tasks] tbody tr").count():
-        sels.append("details[data-leaf-tasks] tbody tr")
     for sel in sels:
         box = page.locator(f"{sel} >> visible=true").first.bounding_box()
         assert box and box["x"] >= 0 and box["x"] + box["width"] <= 390, f"{sel} on a phone: {box}"
+    # a leaf's page: the first leaf in "Working on now" with a page of its own (not an accepted proof's)
+    leaf = next(href for href in page.locator("[data-p2m-now] a[data-leaf-link]").evaluate_all("as => as.map((a) => a.getAttribute('href'))")
+                if (DIST_DIR / href.lstrip("/") / "index.html").read_text().count("data-lf-history"))
+    page.goto(dist_url + leaf)
+    page.evaluate("t => { document.documentElement.dataset.theme = t }", theme)
+    page.locator("details[data-leaf-tasks]").evaluate_all("ds => ds.forEach((d) => (d.open = true))")
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390, f"{leaf} scrolls sideways"
+    for sel in ("[data-lf-status]", "[data-lf-run] .lf-line", "[data-lf-run] .p2m-holes li", "details[data-leaf-tasks] tbody tr"):
+        for el in page.locator(f"{sel} >> visible=true").all():
+            box = el.bounding_box()
+            assert box and box["x"] >= 0 and box["x"] + box["width"] <= 390, f"{leaf} {sel} on a phone: {box}"
 
 
 def test_sidebar_links_the_page(site_pages, dist_url):
@@ -1468,20 +1529,20 @@ def test_sidebar_links_the_page(site_pages, dist_url):
 
 def test_a_finished_v5_trial_keeps_its_tasks(site_pages, dist_url, data):
     """A finished v5 trial (trial 5 on, a leaf is many tasks) is in the Trials history, not in "Working on now": its
-    leaves table counts each leaf's tasks and outlines, a proved leaf names the outline that proved it, and below it
-    each leaf's task table, collapsed, has one row per task and the leaf's total. Its accepted proof (F01) is listed
-    under the submissions with its trial. Recomputed here from the JSON."""
+    leaves table counts each leaf's tasks and outlines, a proved leaf names the outline that proved it, each leaf's id
+    links to its page. On the record page (2026-11-29: the prove2me page leaves them to each leaf's page), below the
+    table each leaf's outlines and its task table, collapsed, with one row per task and the leaf's total; and its
+    accepted proof (F01) listed under the submissions with its trial. Recomputed here from the JSON."""
     v5 = [tr for tr in data["trials"] if any(r.get("tasks") for r in tr["leaves"])]
     if not v5:
         pytest.skip("no finished v5 trial in the data")
     page = _page(site_pages, "fail")
     page.goto(dist_url + PAGE)
     now = page.locator("[data-p2m-now]")
-    for tr in v5:
-        expect(now).not_to_have_attribute("data-trial", f"t{tr['trial']}")
-        details = _open_trial(page, tr["trial"])
+    lids = {r["leaf"]: next(l["id"] for l in data["leaves"] if l["theorem"] == r["theorem"]) for tr in v5 for r in tr["leaves"]}
+
+    def leaf_rows(details, tr):
         expect(details.locator("table.p2m-leaves thead")).to_contain_text("Tasks")
-        box = details.locator(f"[data-p2m-trial-tasks='{tr['trial']}']")
         for r in tr["leaves"]:
             row = details.locator(f"table.p2m-leaves tr[data-leaf='{r['leaf']}']")
             ngen = len({tk["gen"] for tk in r["tasks"]})
@@ -1489,10 +1550,22 @@ def test_a_finished_v5_trial_keeps_its_tasks(site_pages, dist_url, data):
             expect(row.locator("td[data-label=Tasks]")).to_contain_text(f"{ngen} outline{'s' if ngen != 1 else ''}")
             if r["outcome"] == "proved" and ngen > 1:
                 expect(row.locator(".result")).to_contain_text(f"Proved with outline {r['proved_in_outline']}")
+            expect(row.locator("th a[data-leaf-link]")).to_have_attribute("href", f"/science/prove2me/theorems/{lids[r['leaf']]}/")
+
+    for tr in v5:
+        expect(now).not_to_have_attribute("data-trial", f"t{tr['trial']}")
+        details = _open_trial(page, tr["trial"])
+        leaf_rows(details, tr)
+        expect(details.locator("[data-p2m-trial-tasks], details[data-leaf-tasks]")).to_have_count(0)
+    page.goto(dist_url + "/science/prove2me/record/#trials")
+    for tr in v5:
+        details = page.locator(f"details[data-p2m-trial='{tr['trial']}']")
+        leaf_rows(details, tr)
+        box = details.locator(f"[data-p2m-trial-tasks='{tr['trial']}']")
+        for r in tr["leaves"]:
             table = box.locator(f"details[data-leaf-tasks='{r['leaf']}']")
             expect(table).not_to_have_attribute("open", "")
-            lid = next(l["id"] for l in data["leaves"] if l["theorem"] == r["theorem"])
-            expect(table.locator("summary")).to_have_text(f"{lid} ({r['leaf']}): every task ({len(r['tasks'])})")
+            expect(table.locator("summary")).to_have_text(f"{lids[r['leaf']]} ({r['leaf']}): every task ({len(r['tasks'])})")
             # above the table, the leaf's outlines newest first and its line
             plan = box.locator(f"[data-trial-leaf='{r['leaf']}'] [data-leaf-plan='{r['leaf']}']")
             gens = sorted({tk["gen"] for tk in r["tasks"]}, reverse=True)
@@ -1512,7 +1585,7 @@ def test_a_finished_v5_trial_keeps_its_tasks(site_pages, dist_url, data):
             assert total == r["prompt_tokens"] + r["output_tokens"], r["leaf"]
     for s in data["submissions"]:
         if s["kind"] == "proof" and any(s["trial"] == tr["trial"] for tr in v5):
-            row = page.locator(f"tr[data-submission='{s['leaf']}']")
+            row = page.locator(f"[data-p2m-submissions] tr[data-submission='{s['leaf']}']")
             expect(row.locator("td[data-label=From]")).to_have_text(f"Trial {s['trial']}")
             if s["verdict"] == "accepted":
                 expect(row.locator(".verdict")).to_contain_text("Accepted")

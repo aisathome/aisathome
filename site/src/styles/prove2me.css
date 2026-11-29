@@ -251,22 +251,24 @@ main .caps { font-size: 0.85rem; }
 .p2m-holes li[title] { cursor: help; }
 .p2m-trial-leaf { margin-top: 0.9rem; }
 .p2m-tleaf { margin: 0; font: 700 0.85rem var(--font-mono, monospace); color: var(--sl-color-white); }
-:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks { margin-top: 0.35rem; font-size: 0.85rem; }
-:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks > summary { cursor: pointer; font-weight: 600; color: var(--sl-color-accent-high); }
-:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks-wrap { overflow-x: auto; margin-top: 0.4rem; }
-:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
-:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks :is(th, td) { padding: 0.3rem 0.6rem 0.3rem 0; border-bottom: 1px solid var(--sl-color-gray-5); text-align: left; vertical-align: baseline; }
-:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks :is(th, td):last-child { padding-right: 0; }
-:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks thead th { font-size: 0.7rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--sl-color-gray-3); }
-:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks tbody th { white-space: nowrap; font-weight: 600; color: var(--sl-color-white); }
-:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks tfoot :is(th, td) { font-weight: 700; color: var(--sl-color-white); border-bottom: 0; }
-:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks .tok { cursor: help; }
-:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks .sub { display: block; font-size: 0.75rem; font-weight: 400; white-space: normal; color: var(--sl-color-gray-3); }
-:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks .proved { font-weight: 600; color: var(--sl-color-accent-high); }
-:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks .running { color: var(--sl-color-accent-high); }
-:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks .cancelled { font-style: italic; color: var(--sl-color-gray-3); }
-:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks p.outline-note { margin: 0.35rem 0 0; font-size: 0.8rem; color: var(--sl-color-gray-3); }
+/* A leaf's task tables: in "Working on now" and under a trial (the record page), and in a leaf's runs on its own page
+   (.lf-runs, components/LeafPage.astro), where without these they had no scroll area and no phone layout. */
+:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks { margin-top: 0.35rem; font-size: 0.85rem; }
+:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks > summary { cursor: pointer; font-weight: 600; color: var(--sl-color-accent-high); }
+:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks-wrap { overflow-x: auto; margin-top: 0.4rem; }
+:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks :is(th, td) { padding: 0.3rem 0.6rem 0.3rem 0; border-bottom: 1px solid var(--sl-color-gray-5); text-align: left; vertical-align: baseline; }
+:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks :is(th, td):last-child { padding-right: 0; }
+:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks thead th { font-size: 0.7rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--sl-color-gray-3); }
+:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks tbody th { white-space: nowrap; font-weight: 600; color: var(--sl-color-white); }
+:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks tfoot :is(th, td) { font-weight: 700; color: var(--sl-color-white); border-bottom: 0; }
+:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks .tok { cursor: help; }
+:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks .sub { display: block; font-size: 0.75rem; font-weight: 400; white-space: normal; color: var(--sl-color-gray-3); }
+:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks .proved { font-weight: 600; color: var(--sl-color-accent-high); }
+:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks .running { color: var(--sl-color-accent-high); }
+:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks .cancelled { font-style: italic; color: var(--sl-color-gray-3); }
+:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks p.outline-note { margin: 0.35rem 0 0; font-size: 0.8rem; color: var(--sl-color-gray-3); }
 
 /* Phones: each row as a small card instead of a wide table. */
 @media (max-width: 40rem) {
@@ -295,14 +297,14 @@ main .caps { font-size: 0.85rem; }
 	.tt-table tbody tr:not([data-first]) .tt-group { display: none; }
 	.tt-table tbody th, .tt-table .tt-r { grid-column: 1 / -1; }
 	.tt-table .tt-time { text-align: right; }
-	:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks table, :is(.p2m-now, .p2m-trial-tasks) .p2m-tasks :is(tbody, tfoot) { display: block; }
-	:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks thead { display: none; }
-	:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks :is(tbody, tfoot) tr { display: grid; grid-template-columns: 1fr 1fr; gap: 0.15rem 0.75rem; padding: 0.5rem 0; border-bottom: 1px solid var(--sl-color-gray-5); }
-	:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks :is(th, td) { padding: 0; border: 0; }
-	:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks tr > th, :is(.p2m-now, .p2m-trial-tasks) .p2m-tasks td.result { grid-column: 1 / -1; }
-	:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks .num { text-align: left; }
-	:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks td[data-label]::before { content: attr(data-label) ': '; color: var(--sl-color-gray-3); font-weight: 400; }
-	:is(.p2m-now, .p2m-trial-tasks) .p2m-tasks tfoot td:empty { display: none; }
+	:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks table, :is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks :is(tbody, tfoot) { display: block; }
+	:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks thead { display: none; }
+	:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks :is(tbody, tfoot) tr { display: grid; grid-template-columns: 1fr 1fr; gap: 0.15rem 0.75rem; padding: 0.5rem 0; border-bottom: 1px solid var(--sl-color-gray-5); }
+	:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks :is(th, td) { padding: 0; border: 0; }
+	:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks tr > th, :is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks td.result { grid-column: 1 / -1; }
+	:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks .num { text-align: left; }
+	:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks td[data-label]::before { content: attr(data-label) ': '; color: var(--sl-color-gray-3); font-weight: 400; }
+	:is(.p2m-now, .p2m-trial-tasks, .lf-runs) .p2m-tasks tfoot td:empty { display: none; }
 }
 
 /* A section's part drawn in the browser when it opens (2026-11-28, prove2me-view.ts lazyHTML): without JavaScript a
