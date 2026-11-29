@@ -402,11 +402,11 @@ func TestAnonReserve(t *testing.T) {
 	g.editRoutingForTest(func(rs *routingView) { rs.waiting[&route{class: ClassScience}] = struct{}{} })
 	n := &nodeConn{id: "a-1", anon: true, models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1}}}
 	g.addNodeForTest(n)
-	if !g.mcReserve(n, "qwen3.8-27b") {
+	if !g.mcReserve(n, "qwen3.8-27b", &mcRef{}) {
 		t.Fatal("a node in admission gave no slot for a probe while a request waits elsewhere")
 	}
 	n.inflight, n.admitted = 0, true
-	if g.mcReserve(n, "qwen3.8-27b") {
+	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}) {
 		t.Fatal("an admitted node took a probe while a request waits")
 	}
 }

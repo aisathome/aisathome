@@ -62,9 +62,9 @@ func (s *Shape) UnmarshalJSON(b []byte) error {
 
 // shapeFields are the request fields a shape may set: what a node sees of a request (the gateway's
 // privacy filter keeps no others) but the fields the check sets itself (model, stream,
-// stream_options, logprobs, top_logprobs, n_probs) and n.
+// stream_options, logprobs, top_logprobs, n_probs).
 var shapeFields = map[string]bool{
-	"messages": true, "max_tokens": true, "max_completion_tokens": true, "stop": true,
+	"messages": true, "max_tokens": true, "max_completion_tokens": true, "stop": true, "n": true,
 	"tools": true, "tool_choice": true, "parallel_tool_calls": true, "response_format": true,
 	"grammar": true, "json_schema": true, "chat_template_kwargs": true, "reasoning_effort": true,
 	"thinking_budget_tokens": true, "reasoning_budget_tokens": true, "reasoning_budget_message": true,
@@ -256,8 +256,15 @@ func (rq Request) Body(text string, mode BodyMode) (map[string]any, error) {
 	if mode == ForProbe {
 		return b, nil
 	}
+	// The reference's positions, or fewer when the shape's own limit is lower (the probe stops there).
+	limit := rq.MaxTokens
+	for _, k := range []string{"max_tokens", "max_completion_tokens"} {
+		if v, ok := b[k].(float64); ok && v > 0 && int(v) < limit {
+			limit = int(v)
+		}
+	}
 	delete(b, "max_completion_tokens")
-	b["max_tokens"], b["stream"] = rq.MaxTokens, true
+	b["max_tokens"], b["stream"] = limit, true
 	if mode == ForRecord {
 		for k := range samplingFields {
 			delete(b, k)

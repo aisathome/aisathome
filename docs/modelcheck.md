@@ -127,14 +127,15 @@ gateway's secrets and pinned):
 ```json
 "model_check": {
   "enabled": true,
-  "references": [{"model": "qwen3.8-27b", "file": "/etc/aisathome/gateway/modelcheck-iq4xs.json.gz", "sha256": "<64 hex>"}],
+  "references": [{"model": "qwen3.8-27b", "file": "/etc/aisathome/gateway/modelcheck-iq4xs.json.gz", "sha256": "<64 hex>", "project": "prove2me"}],
   "admit_references": [{"model": "qwen3.8-27b", "file": "/etc/aisathome/gateway/modelcheck-admit-iq4xs.json.gz", "sha256": "<64 hex>"}],
   "interval_seconds": 1800, "recheck_seconds": 300, "admit_seconds": 20, "pilot_idle_seconds": 600,
   "withhold": false, "cover_share": 0.2
 }
 ```
 
-One reference per model name nodes announce (the big tier's `qwen3.8-27b`; the standard tier's
+`project` only for a reference in a request shape (the project it was taken from). One reference per
+model name nodes announce (the big tier's `qwen3.8-27b`; the standard tier's
 `qwen3.8-27b-q3` needs its own). The gateway refuses to start with a missing file, a wrong pin, a
 reference recorded with thinking or other logprobs, or a pool under 16 prompts.
 
@@ -180,7 +181,8 @@ gateway adds `model`, `stream` and `stream_options` as it does to every request,
 and the science request its shape came from are the same request in every field a node sees but the
 prompt text.
 
-- **Recording.** `modelcheck record -shape` sends each prompt in the shape, streamed as the probe is,
+- **Recording.** `modelcheck record -shape` sends each prompt in the shape, streamed as the probe is
+  (a stream cut before its end records nothing), with `max_tokens` 32 or the shape's own when lower,
   but greedy: the shape's sampling (temperature, top-p, top-k, min-p, penalties, seed) is left out
   and the temperature is 0. llama-server reports each position's top probabilities from the model's
   logits before sampling, so a probe that samples gets numbers comparable with the greedy
@@ -212,9 +214,21 @@ prompt text.
   system messages are kept, not the task or the conversation. The shape holds the project's system
   prompt: it is written readable by its owner only, and a reference recorded with it too; keep both
   with the gateway's secrets.
-- **Admission sets** need no shape: a node without an account gets nothing but probes until it is
-  admitted, so its probes have nothing to stand apart from. Keep them format 1, under the measured
-  greedy limits. The ongoing (secret) set is the one to record in the shape of the traffic.
+- **Where shaped probes go.** A probe in a shape carries a project's system prompt and tools, so the
+  reference's config entry names that project (`"project"`; the gateway refuses a shaped reference
+  without one), and its probes go only to nodes a request of that project could reach: the
+  project's `agent_ok`, account probation (or `pilot_probation_ok` for pilots), `min_node_ctx`, the
+  emergency own-only switch. A node the project may not use gets no probe from that reference: with
+  one reference per model, such nodes (an account's node in probation serving chat, say) go
+  unchecked while the ongoing set is shaped.
+- **What a shape may hold.** The gateway refuses to start with a shape that holds what it keeps from
+  nodes: a field, message field or template switch a node never sees, a credential its redaction
+  would replace, or personal data. A shape taken with `-listen` comes from the client's request,
+  before those filters: check the gateway's log when it starts with a new one.
+- **Admission sets** take no shape (the gateway refuses one): a node without an account gets nothing
+  but probes until it is admitted, so its probes have nothing to stand apart from. Keep them format
+  1, under the measured greedy limits. The ongoing (secret) set is the one to record in the shape of
+  the traffic.
 - **What remains.** A shape removes the request's fields as a sign. It does not remove:
   - the prompt's content and the conversation's depth: a probe is a first turn (system prompt and
     one user message) whose user message is not a task the node has seen, while most science

@@ -57,7 +57,7 @@ func shapedReference(t *testing.T, shape modelcheck.Shape) (gateway.ModelCheckRe
 		t.Fatal(err)
 	}
 	entry.File = filepath.Join(t.TempDir(), "shaped.json.gz")
-	entry.SHA256 = modelcheck.SHA256(b)
+	entry.SHA256, entry.Project = modelcheck.SHA256(b), "sciproj" // withProjects' project, the shape's source
 	if err := os.WriteFile(entry.File, b, 0o600); err != nil {
 		t.Fatal(err)
 	}

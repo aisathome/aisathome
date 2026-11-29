@@ -36,7 +36,7 @@ func testShapedRef(t *testing.T, n int) (ModelCheckReference, *modelcheck.Refere
 		t.Fatal(err)
 	}
 	entry.File = filepath.Join(t.TempDir(), "shaped.json.gz")
-	entry.SHA256 = modelcheck.SHA256(b)
+	entry.SHA256, entry.Project = modelcheck.SHA256(b), "sciproj"
 	if err := os.WriteFile(entry.File, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -143,5 +143,95 @@ func TestProbeWork(t *testing.T) {
 	}
 	if got := probeWorkLocked(n, ClassChat, false, now); got.project != "" {
 		t.Errorf("a probe without tools named a task: %+v", got)
+	}
+}
+
+// A shaped reference names its project, is no admission set, and holds nothing the gateway keeps
+// from nodes: fields a node never sees, a credential, personal data. A shape taken from a client's
+// request (`modelcheck shape -listen`) has not been through those filters.
+func TestModelCheckShapePrivacy(t *testing.T) {
+	entry, ref := testShapedRef(t, 20)
+	load := func(refs, admits []ModelCheckReference) error {
+		_, err := newModelChecker(ModelCheckConfig{Enabled: true, References: refs, AdmitReferences: admits}, "", quietLog())
+		return err
+	}
+	if err := load([]ModelCheckReference{entry}, nil); err != nil {
+		t.Fatal(err)
+	}
+	noProject := entry
+	noProject.Project = ""
+	if err := load([]ModelCheckReference{noProject}, nil); err == nil || !strings.Contains(err.Error(), "project") {
+		t.Errorf("a shaped reference without a project: %v", err)
+	}
+	legacy, _ := testMCRef(t, 20)
+	if err := load([]ModelCheckReference{entry}, []ModelCheckReference{entry}); err == nil || !strings.Contains(err.Error(), "admission") {
+		t.Errorf("a shaped admission set: %v", err)
+	}
+	legacy.Project = "sciproj"
+	if err := load([]ModelCheckReference{legacy}, nil); err == nil {
+		t.Error("a format-1 reference with a project")
+	}
+	for name, c := range map[string]struct{ shape, why string }{
+		"a field no node sees":      {`{"tools":[],"messages":[{"role":"system","content":"x","name":"Ann"}]}`, "never sees"},
+		"a template switch":         {`{"chat_template_kwargs":{"enable_thinking":true,"custom":"x"}}`, "never sees"},
+		"a credential":              {`{"messages":[{"role":"system","content":"use key ghp_` + strings.Repeat("a", 36) + `"}]}`, "credential"},
+		"personal data":             {`{"messages":[{"role":"system","content":"Mail ann.example@example.org for help."}]}`, "personal data"},
+		"a credential in the tools": {`{"tools":[{"type":"function","function":{"name":"x","description":"token sk-` + strings.Repeat("b", 30) + `"}}]}`, "credential"},
+	} {
+		shape := c.shape
+		r := *ref
+		r.Request.Shape = modelcheck.Shape(shape)
+		r.Request.Thinking = r.Request.Shape.Thinking()
+		b, err := r.Encode(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := entry
+		e.File = filepath.Join(t.TempDir(), "bad.json.gz")
+		e.SHA256 = modelcheck.SHA256(b)
+		os.WriteFile(e.File, b, 0o600)
+		if err := load([]ModelCheckReference{e}, nil); err == nil || !strings.Contains(err.Error(), c.why) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A shaped probe goes only to nodes its project's request could reach: the project configured, its
+// agents allowed on volunteer nodes past their account's probation (or on pilots in probation if it
+// says so), its min_node_ctx.
+func TestModelCheckShapedProbeRoute(t *testing.T) {
+	entry, _ := testShapedRef(t, 20)
+	mc := testChecker(t, ModelCheckConfig{Enabled: true, References: []ModelCheckReference{entry}}, "")
+	r := mc.refs["qwen3.8-27b"]
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	table := func(ps ...Project) *projectTable {
+		pt := &projectTable{byID: map[string]*Project{}}
+		for i := range ps {
+			pt.byID[ps[i].ID] = &ps[i]
+		}
+		return pt
+	}
+	node := func(probEnd time.Time, pilot string, ctx int) *nodeConn {
+		return &nodeConn{id: "n", pilot: pilot, deadline: now.Add(time.Hour), probEnd: probEnd,
+			models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1, Ctx: ctx}}}
+	}
+	past, future := now.Add(-time.Hour), now.Add(time.Hour)
+	for _, c := range []struct {
+		name string
+		pt   *projectTable
+		n    *nodeConn
+		want bool
+	}{
+		{"past probation, agents allowed", table(Project{ID: "sciproj", AgentOK: true}), node(past, "", 0), true},
+		{"project not configured", table(Project{ID: "other", AgentOK: true}), node(past, "", 0), false},
+		{"no config", nil, node(past, "", 0), false},
+		{"agents not allowed on volunteers", table(Project{ID: "sciproj"}), node(past, "", 0), false},
+		{"in probation", table(Project{ID: "sciproj", AgentOK: true}), node(future, "", 0), false},
+		{"a pilot in probation, allowed", table(Project{ID: "sciproj", AgentOK: true, PilotProbationOK: true}), node(future, "p-1", 0), true},
+		{"under min_node_ctx", table(Project{ID: "sciproj", AgentOK: true, MinNodeCtx: 65536}), node(past, "", 32768), false},
+	} {
+		if got := probeRouteLocked(c.n, "qwen3.8-27b", r, c.pt, false, nil, now); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
 	}
 }

@@ -52,6 +52,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aisathome/aisathome/node/modelcheck"
@@ -114,6 +115,11 @@ type ModelCheckReference struct {
 	Model  string `json:"model"`
 	File   string `json:"file"`
 	SHA256 string `json:"sha256"`
+	// Project is the science project whose request a reference in a request shape (format 2) was
+	// taken from. Required for such a reference: its probes go only to nodes that project's requests
+	// may reach (route.allows for the project, with or without tools as the shape has), since a probe
+	// carries the project's system prompt and tools.
+	Project string `json:"project,omitempty"`
 }
 
 const (
@@ -233,10 +239,11 @@ func ReadModelCheckState(stateDir string) (*ModelCheckState, error) {
 
 // mcRef is a loaded reference: by prompt id, in file order.
 type mcRef struct {
-	ref   *modelcheck.Reference
-	byID  map[string]*modelcheck.Result
-	ids   []string
-	admit bool // an admission set (AdmitReferences)
+	ref     *modelcheck.Reference
+	byID    map[string]*modelcheck.Result
+	ids     []string
+	admit   bool   // an admission set (AdmitReferences)
+	project string // a shaped reference's project (ModelCheckReference.Project), "" for format 1
 }
 
 // admitPrefix starts the ids of the admission sets' prompts.
@@ -334,10 +341,25 @@ func newModelChecker(cfg ModelCheckConfig, stateDir string, log *slog.Logger) (*
 				return nil, fmt.Errorf("model_check: %s was recorded with thinking %v and top_logprobs %d; the check sends top_logprobs %d, and thinks only in a request shape that does",
 					r.File, ref.Request.Thinking, ref.Request.TopLogprobs, modelcheck.DefaultRequest.TopLogprobs)
 			}
+			if ref.Request.Shape != "" {
+				// A shaped probe carries a project's system prompt and tools: only to the nodes the
+				// project's requests reach, and only what the gateway would let a node see of them.
+				switch {
+				case set.prefix != "":
+					return nil, fmt.Errorf("model_check: %s: an admission set has no request shape (a node not admitted yet gets nothing but probes; record it without -shape)", r.File)
+				case r.Project == "":
+					return nil, fmt.Errorf("model_check: %s has a request shape: name the project it was taken from (\"project\")", r.File)
+				}
+				if err := shapeReachesNodes(ref.Request.Shape); err != nil {
+					return nil, fmt.Errorf("model_check: %s: %w", r.File, err)
+				}
+			} else if r.Project != "" {
+				return nil, fmt.Errorf("model_check: %s: \"project\" is for a reference in a request shape", r.File)
+			}
 			if len(ref.Results) < 4*mc.th.GroupSize {
 				return nil, fmt.Errorf("model_check: %s has %d prompts; a pool needs at least %d", r.File, len(ref.Results), 4*mc.th.GroupSize)
 			}
-			m := &mcRef{ref: ref, byID: map[string]*modelcheck.Result{}, admit: set.prefix != ""}
+			m := &mcRef{ref: ref, byID: map[string]*modelcheck.Result{}, admit: set.prefix != "", project: r.Project}
 			for i := range ref.Results {
 				// The admission set's ids carry admitPrefix everywhere (records, uses, groups): never
 				// mistaken for the secret set's.
@@ -786,20 +808,20 @@ func (g *Gateway) mcTick() {
 			mc.mu.Unlock()
 			continue
 		}
+		r := mc.probeRefLocked(n, s, model)
 		mc.mu.Unlock()
-		if !g.mcReserve(n, model) { // busy, paused, held or wanted by a waiting request: soon again
+		if r == nil {
+			continue
+		}
+		// Busy, paused, held, wanted by a waiting request, or not a node the shaped reference's
+		// project may use: soon again.
+		if !g.mcReserve(n, model, r) {
 			mc.mu.Lock()
 			mc.next[n.id] = now.Add(30*time.Second + time.Duration(mc.rng.Int64N(int64(60*time.Second))))
 			mc.mu.Unlock()
 			continue
 		}
 		mc.mu.Lock()
-		r := mc.probeRefLocked(n, s, model)
-		if r == nil {
-			mc.mu.Unlock()
-			g.mcRelease(n)
-			continue
-		}
 		id := mc.pickPromptLocked(s, r)
 		mc.running[n.id] = true
 		mc.dirty = true
@@ -828,16 +850,26 @@ func (g *Gateway) mcTick() {
 	mc.frames.check(now, mc.log)
 }
 
-// mcReserve takes a free slot of n for a probe, as pick does for a request, unless n may not get
+// mcReserve takes a free slot of n for a probe from r, as pick does for a request, unless n may not get
 // requests now or a request is waiting for a node: probes never make a person (or science) wait. A node
-// without an account not admitted yet serves no waiting request, so they do not hold its probes back.
-func (g *Gateway) mcReserve(n *nodeConn, model string) bool {
+// without an account not admitted yet serves no waiting request, so they do not hold its probes back. A
+// shaped reference's probe goes only where its project's request could (probeRouteLocked).
+func (g *Gateway) mcReserve(n *nodeConn, model string, r *mcRef) bool {
 	now := time.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.node[n.id] != n || n.held || n.registering || (len(g.waiting) > 0 && (!n.anon || n.admitted)) ||
 		(n.pilot != "" && !now.Before(n.deadline)) {
 		return false
+	}
+	if r.project != "" {
+		var own *atomic.Bool
+		if g.accounts != nil {
+			own = &g.ownOnlyNow
+		}
+		if !probeRouteLocked(n, model, r, g.projects.Load(), g.chatRulesOn(), own, now) {
+			return false
+		}
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -846,6 +878,53 @@ func (g *Gateway) mcReserve(n *nodeConn, model string) bool {
 	}
 	n.inflight++
 	return true
+}
+
+// probeRouteLocked reports whether a probe of the shaped reference r may go to n: whether a request of
+// r's project, with tools if the shape has them, could (route.allows, and the project's min_node_ctx for
+// model). Not when the project is gone from the config. Caller holds g.mu.
+func probeRouteLocked(n *nodeConn, model string, r *mcRef, projects *projectTable, rules bool, ownOnly *atomic.Bool, now time.Time) bool {
+	if projects == nil || projects.byID[r.project] == nil {
+		return false
+	}
+	p := projects.byID[r.project]
+	rt := (&route{want: model, tools: r.ref.Request.Shape.HasTools(), consent: p.AgentOK, rules: rules,
+		ownOnlyNow: ownOnly, exclude: map[string]bool{}}).forProject(p)
+	if !rt.allows(n, now) {
+		return false
+	}
+	for _, m := range n.models {
+		if m.Name == model {
+			return rt.clearsFloor(m)
+		}
+	}
+	return false
+}
+
+// shapeReachesNodes checks that a request shape holds nothing the gateway keeps from a node: only
+// fields (and message fields, and template switches) a node may see (forNode), no credential the
+// gateway would replace (redactor), and no personal data (piiKind), which reaches only the
+// requester's own nodes. A shape taken from a client's request (`modelcheck shape -listen`) has not
+// been through those; the probe is not changed to fit, as its reference was recorded with the shape.
+func shapeReachesNodes(s modelcheck.Shape) error {
+	fields, err := s.Fields()
+	if err != nil {
+		return err
+	}
+	a, _ := json.Marshal(fields)
+	b, _ := json.Marshal(forNode(fields))
+	if string(a) != string(b) {
+		return errors.New("the request shape has fields a node never sees (take it from a request as a node got it, or drop them)")
+	}
+	red := newRedactor()
+	red.redactBody(forNode(fields))
+	if red.active() {
+		return errors.New("the request shape holds a credential, which the gateway keeps from nodes")
+	}
+	if kind := piiKind(fields); kind != "" {
+		return fmt.Errorf("the request shape holds personal data (%s), which reaches only its sender's own nodes", kind)
+	}
+	return nil
 }
 
 // mcRelease gives back the slot mcReserve took, for a probe that is not sent after all.

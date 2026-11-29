@@ -254,4 +254,12 @@ func TestAnswerInAShape(t *testing.T) {
 	if _, err := (&Client{BaseURL: errSrv.URL}).Answer(context.Background(), "x", rq); err == nil || !strings.Contains(err.Error(), "error") {
 		t.Errorf("an error event: %v", err)
 	}
+	// A stream cut between two events (no [DONE], no finish reason) makes no answer.
+	cutSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"!\"},\"logprobs\":{\"content\":[{\"id\":7,\"token\":\"!\",\"logprob\":-0.3,\"top_logprobs\":[{\"id\":7,\"token\":\"!\",\"logprob\":-0.3}]}]}}]}\n\n")
+	}))
+	defer cutSrv.Close()
+	if _, err := (&Client{BaseURL: cutSrv.URL}).Answer(context.Background(), "x", rq); err == nil || !strings.Contains(err.Error(), "cut") {
+		t.Errorf("a cut stream: %v", err)
+	}
 }

@@ -119,27 +119,43 @@ func (c *Client) once(ctx context.Context, path string, body any, out any) error
 type decoder interface{ decode([]byte) error }
 
 // streamed is a streamed answer's positions, read from its chunks as the gateway reads a probe's
-// (ChunkTokens).
+// (ChunkTokens). A stream that did not end ([DONE] or a finish reason) is an error: a cut one must
+// not make a reference or a pass.
 type streamed struct{ toks []Token }
 
 func (s *streamed) decode(b []byte) error {
+	ended := false
 	for _, line := range strings.Split(string(b), "\n") {
 		data, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "data:")
 		data = strings.TrimSpace(data)
+		if data == "[DONE]" {
+			ended = true
+		}
 		if !ok || data == "" || data == "[DONE]" {
 			continue
 		}
 		var e struct {
-			Error json.RawMessage `json:"error"`
+			Error   json.RawMessage `json:"error"`
+			Choices []struct {
+				Finish *string `json:"finish_reason"`
+			} `json:"choices"`
 		}
-		if json.Unmarshal([]byte(data), &e) == nil && len(e.Error) > 0 && string(e.Error) != "null" {
-			return fmt.Errorf("the stream ended with an error: %.300s", e.Error)
+		if json.Unmarshal([]byte(data), &e) == nil {
+			if len(e.Error) > 0 && string(e.Error) != "null" {
+				return fmt.Errorf("the stream ended with an error: %.300s", e.Error)
+			}
+			if len(e.Choices) > 0 && e.Choices[0].Finish != nil && *e.Choices[0].Finish != "" {
+				ended = true
+			}
 		}
 		t, err := ChunkTokens([]byte(data), len(s.toks))
 		if err != nil {
 			return err
 		}
 		s.toks = append(s.toks, t...)
+	}
+	if !ended {
+		return errors.New("the stream was cut before its end (no [DONE] and no finish reason)")
 	}
 	return nil
 }
