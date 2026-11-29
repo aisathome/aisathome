@@ -14,10 +14,12 @@ import type { TheoremRow } from '../../../../data/prove2me-theorems';
 export const getStaticPaths = (async () => {
 	const { pages } = await buildTheorems();
 	const proved = new Set(pages.map((t) => t.leaf));
-	const { leaves } = await prove2mePage();
+	// every leaf the prove2me pages may link (prove2me-page.ts leafPages, which the browser gets too): the accepted ones
+	// with their proof page, the others with their runs
+	const { leafPages } = await prove2mePage();
 	return [
 		...pages.map((t) => ({ params: { leaf: t.leaf }, props: { t } })),
-		...[...leaves.keys()].filter((id) => !proved.has(id)).map((id) => ({ params: { leaf: id }, props: { leaf: id } })),
+		...leafPages.filter((id) => !proved.has(id)).map((id) => ({ params: { leaf: id }, props: { leaf: id } })),
 	];
 }) satisfies GetStaticPaths;
 

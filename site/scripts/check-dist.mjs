@@ -334,6 +334,14 @@ else {
 	try {
 		const k = JSON.parse(page(knownSrc.slice(1)) || 'null');
 		if (!k?.records?.history || !k.known?.titles) errors.push(`${knownSrc}: not the prove2me page's data`);
+		// the leaves the script may link (prove2me-view.ts leafPagePath) are exactly the leaf pages built
+		const built = readdirSync(theoremsDir).filter((f) => existsSync(join(theoremsDir, f, 'index.html'))).sort();
+		const linked = Array.isArray(k?.leafPages) ? [...k.leafPages].sort() : null;
+		if (!linked) errors.push(`${knownSrc}: no leafPages (the leaves with a page)`);
+		else if (linked.join(' ') !== built.join(' ')) {
+			const miss = linked.filter((id) => !built.includes(id)), extra = built.filter((id) => !linked.includes(id));
+			errors.push(`${knownSrc}: leafPages is not the leaf pages built (no page: ${miss.slice(0, 5).join(', ') || '-'}; not listed: ${extra.slice(0, 5).join(', ') || '-'})`);
+		}
 	} catch (e) {
 		errors.push(`${knownSrc}: does not parse: ${e.message}`);
 	}

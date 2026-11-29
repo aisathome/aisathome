@@ -213,8 +213,10 @@ def test_working_on_now_is_live_from_the_document_and_the_tasks(pages, site, dat
     start and scaffold in the heading, no text and no budget; its leaves in its order, one line each: the id linking to
     the leaf's page, the state from the trial's tasks (another trial's or a probe's never count), GPU-hours; a leaf with
     no task yet "Not started yet"; a submission of another leaf under the list; #leaf-<id> and #leaf-<alias> both find
-    the leaf. On the leaf's page (here X01's run moved onto a built leaf's page), its outline and holes, a running
-    task's steps and tokens from the gateway's live counters."""
+    the leaf. The fixtures' leaves have no page in this build (their ids are the e2e's own), so each id is plain text: a
+    leaf links only a page the build made (a built leaf’s link and its focus: test_an_address_opens_and_draws_its_section).
+    On the leaf's page (here X01's run moved onto a built leaf's page), its outline and holes, a running task's steps
+    and tokens from the gateway's live counters."""
     doc = _fix_doc(data, schema=1, description="Scaffold v7. Holes are `sorry`; <b>no html</b>.\n\nSee [prove2me](https://prove2.me/) and *more*.")
     ids = {l["alias"]: l["id"] for l in doc["leaves"]}
     live = _fix_live()     # X03: no task yet
@@ -229,8 +231,8 @@ def test_working_on_now_is_live_from_the_document_and_the_tasks(pages, site, dat
     box = page.locator("[data-p2m-now][data-source=live][data-trial=t96]")
     expect(box).to_be_visible()
     expect(box.locator("[data-now-head]")).to_have_text("Trial 96, since 15 November 2026 · scaffold v7")
-    # one line per leaf (2026-11-29): its id linking to its page, short title, state, holes solved, GPU-hours; nothing
-    # opens under it
+    # one line per leaf (2026-11-29): its id (linking to its page when the build made one), short title, state, holes
+    # solved, GPU-hours; nothing opens under it
     expect(box.locator("details")).to_have_count(0)
     row1 = box.locator("li[data-current-leaf=X01] .now-row")
     expect(row1.locator(".leaf")).to_have_text(ids["X01"])
@@ -247,8 +249,8 @@ def test_working_on_now_is_live_from_the_document_and_the_tasks(pages, site, dat
         li = box.locator(f"li[data-current-leaf={l['alias']}]")
         expect(li).to_have_attribute("data-leaf-id", l["id"])
         expect(li).to_have_attribute("id", f"leaf-{l['id']}")
-        expect(li.locator(".leaf a[data-leaf-link]")).to_have_text(l["id"])
-        expect(li.locator(".leaf a[data-leaf-link]")).to_have_attribute("href", LEAF_PAGE.format(l["id"]))
+        expect(li.locator(".leaf")).to_have_text(l["id"])
+        expect(li.locator("a[data-leaf-link]")).to_have_count(0)     # no page of its own in this build
         expect(li.locator(".now-title")).to_have_text(l["theorem"])    # no prove2me title known: the theorem's name
         expect(li.locator("a[href^='https://prove2.me/']")).to_have_count(0)
     x1 = box.locator("li[data-current-leaf=X01]")
@@ -256,8 +258,6 @@ def test_working_on_now_is_live_from_the_document_and_the_tasks(pages, site, dat
     expect(x1).to_have_attribute("data-state", "running")
     expect(x1.locator(".state")).to_have_text("Running: outline 1, hole 1")
     expect(x1.locator("[data-leaf-plan], details[data-leaf-tasks]")).to_have_count(0)
-    # the address's leaf: its link has the reader's focus
-    page.wait_for_function("() => document.activeElement?.matches('a[data-leaf-link]') && document.activeElement.closest('li')?.dataset.currentLeaf === 'X01'")
     x2 = box.locator("li[data-current-leaf=X02]")
     expect(x2).to_have_attribute("data-state", "running")
     x3 = box.locator("li[data-current-leaf=X03]")
@@ -292,7 +292,8 @@ def test_working_on_now_is_live_from_the_document_and_the_tasks(pages, site, dat
 
 def test_working_on_now_follows_a_newer_document(pages, site, data):
     """A document for a trial the build does not know yet: its heading and text, being prepared with no leaf and no task;
-    then running with a leaf the build never saw (its theorem named from the document, its id linking to its page) and
+    then running with a leaf the build never saw (its theorem named from the document; it has no page until the next
+    build, so its id is plain text, never a link to a missing page) beside a leaf the build has a page for (linked), and
     the gateway's first task."""
     doc = _doc(data, trial=97, leaves=[], status="preparing", start=None, scaffold="v9", description="Scaffold v9: next.",
                budget="")
@@ -304,7 +305,8 @@ def test_working_on_now_follows_a_newer_document(pages, site, data):
     expect(box.locator("li[data-current-leaf]")).to_have_count(0)
     url = "https://prove2.me/theorems/0123abcd-0000-4000-8000-000000000001"
     leaf = {"id": "p2m-0123ab", "alias": "Z01", "role": "open", "theorem": "E2e.newer_leaf", "url": url}
-    doc = _doc(data, trial=97, leaves=[leaf], status="running", start="2026-12-01", scaffold="v9", description="Scaffold v9.")
+    built = {"id": SPARE_LEAF, "alias": "Z02", "role": "open", "theorem": "E2e.built_leaf", "url": ""}
+    doc = _doc(data, trial=97, leaves=[leaf, built], status="running", start="2026-12-01", scaffold="v9", description="Scaffold v9.")
     task = _ptask("t97-p2m-0123ab-s1", "t97", "Z01", "p2m-0123ab", "outline", "leased", live={"requests": 3})
     page = _page(pages, live=(doc, _tasks([task])))
     page.goto(site + PAGE)
@@ -313,8 +315,12 @@ def test_working_on_now_follows_a_newer_document(pages, site, data):
     li = box.locator("li[data-current-leaf=Z01]")
     expect(li).to_have_attribute("data-state", "running")
     expect(li.locator(".now-title")).to_have_text("E2e.newer_leaf")
-    expect(li.locator("a[data-leaf-link]")).to_have_attribute("href", LEAF_PAGE.format("p2m-0123ab"))
+    expect(li.locator(".leaf")).to_have_text("p2m-0123ab")
+    expect(li.locator("a")).to_have_count(0)
     expect(li.locator(".state")).to_have_text("Running: outline 1 (being written)")
+    z2 = box.locator("li[data-current-leaf=Z02]")
+    expect(z2.locator(".leaf a[data-leaf-link]")).to_have_attribute("href", LEAF_PAGE.format(SPARE_LEAF))
+    expect(z2).to_have_attribute("data-state", "planned")
 
 
 # ---- a leaf's outlines in words (2026-11-15: the task table and its one-line count were hard to follow)
