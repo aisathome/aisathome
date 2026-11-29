@@ -55,9 +55,8 @@ func TestFailureCountsKeepAndBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := newFailureCounts()
-	g.path = f.path
-	g.load(slog.New(slog.NewTextHandler(io.Discard, nil)), now)
-	days := g.snapshotLocked().Days
+	g.load(f.path, slog.New(slog.NewTextHandler(io.Discard, nil)), now)
+	days := g.snapshot()
 	if len(days) != 2 || days[0].Day != "2026-11-28" || days[1].Day != "2026-11-29" {
 		t.Fatalf("days %+v", days)
 	}
@@ -121,8 +120,7 @@ func TestFailuresFileFormat(t *testing.T) {
 	}
 
 	g := newFailureCounts()
-	g.path = golden
-	g.load(slog.New(slog.NewTextHandler(io.Discard, nil)), day)
+	g.load(golden, slog.New(slog.NewTextHandler(io.Discard, nil)), day)
 	g.path = filepath.Join(dir, "b.json")
 	g.dirty = true
 	if err := g.save(); err != nil {
@@ -237,14 +235,12 @@ func TestFailureCountsFromRequests(t *testing.T) {
 		t.Fatalf("too long: HTTP %d", code)
 	}
 
-	g.fails.mu.Lock()
-	st := g.fails.snapshotLocked()
-	g.fails.mu.Unlock()
-	if len(st.Days) != 1 {
-		t.Fatalf("days %+v", st.Days)
+	days := g.fails.snapshot()
+	if len(days) != 1 {
+		t.Fatalf("days %+v", days)
 	}
 	rows := map[string]*FailureRow{}
-	for _, r := range st.Days[0].Rows {
+	for _, r := range days[0].Rows {
 		rows[r.Node] = r
 	}
 	small := rows["n-small"]
@@ -258,9 +254,7 @@ func TestFailureCountsFromRequests(t *testing.T) {
 	}
 	// A refusal for a name no node offered keeps none of what the client typed.
 	g.countRefusal(&route{}, "my secret plan", "queue_full")
-	g.fails.mu.Lock()
-	unknown := g.fails.snapshotLocked().Days[0].Rows
-	g.fails.mu.Unlock()
+	unknown := g.fails.snapshot()[0].Rows
 	for _, r := range unknown {
 		if strings.Contains(r.Model, "secret") || (r.Node == failuresNoNode && r.Model != "deep" && r.Model != "(unknown)") {
 			t.Fatalf("refusal row %+v", r)

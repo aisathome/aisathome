@@ -148,7 +148,14 @@ func (f *failureCounts) pruneLocked(now time.Time) {
 	}
 }
 
-// snapshot is the counts as saved: days and rows sorted.
+// snapshot is a copy of the counts, oldest day first, each day's rows by node and model.
+func (f *failureCounts) snapshot() []*FailureDay {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.snapshotLocked().Days
+}
+
+// snapshotLocked is the counts as saved: days and rows sorted. Caller holds f.mu.
 func (f *failureCounts) snapshotLocked() failuresState {
 	st := failuresState{Version: failuresVersion}
 	for d, rows := range f.days {
@@ -197,7 +204,9 @@ func (f *failureCounts) save() error {
 	return err
 }
 
-func (f *failureCounts) load(log *slog.Logger, now time.Time) {
+// load reads the counts saved at path, which later saves write.
+func (f *failureCounts) load(path string, log *slog.Logger, now time.Time) {
+	f.path = path
 	st, err := ReadFailures(f.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return
