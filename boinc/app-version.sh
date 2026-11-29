@@ -31,7 +31,7 @@ while [[ $# -gt 0 ]]; do
     --app) app="${2:-}"; shift 2 ;;
     --plan-class) plan="${2:-}"; shift 2 ;;
     --beta) beta=1; shift ;;
-    --staging) job=job-staging.xml; shift ;;
+    --staging) job="job-staging.xml"; shift ;;
     *) usage ;;
   esac
 done
