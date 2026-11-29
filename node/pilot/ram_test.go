@@ -3,9 +3,11 @@ package pilot
 
 import (
 	"context"
+	"encoding/xml"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -79,18 +81,66 @@ func TestBoincCacheRAM(t *testing.T) {
 		pct    float64
 		want   int
 	}{
-		{31850, 50, 4890},                   // the 32 GB host of 2026-11-28 (the client saw 33.4 GB), defaults
-		{31850, 90, 11260},                  // the same, with a 90 % limit
-		{65536, 50, 13312},                  // 64 GB
-		{262144, 100, setup.CacheRAMMaxMiB}, // capped
-		{16384, 50, 1024},                   // 16 GB
-		{16384, 40, 0},                      // too little for a useful cache
-		{0, 50, setup.CacheRAMUnknownMiB},   // RAM unknown
-		{8192, 100, minCacheRAMMiB + 512},   // 8 GB, no limit: 4096 - 3072
-		{12288, 50, 0},                      // below the base
+		{31850, 50, maxCacheRAMMiB},       // the 32 GB host of 2026-11-28 (the client saw 33.4 GB), defaults: 4890, capped
+		{31850, 90, maxCacheRAMMiB},       // the same, with a 90 % limit
+		{65536, 50, maxCacheRAMMiB},       // 64 GB
+		{262144, 100, maxCacheRAMMiB},     // capped
+		{24576, 50, maxCacheRAMMiB},       // 24 GB: 3072, just the cap
+		{16384, 50, 1024},                 // 16 GB
+		{15990, 50, 925},                  // 16 GB as Linux sees it
+		{16384, 40, 0},                    // too little for a useful cache
+		{0, 50, setup.CacheRAMUnknownMiB}, // RAM unknown
+		{8192, 100, minCacheRAMMiB + 512}, // 8 GB, no limit: 4096 - 3072
+		{12288, 50, 0},                    // below the base
 	} {
 		if got := boincCacheRAM(c.ramMiB, c.pct); got != c.want {
 			t.Errorf("%d MiB at %g%%: %d, want %d", c.ramMiB, c.pct, got, c.want)
+		}
+	}
+}
+
+// The memory the work unit declares to BOINC (rsc_memory_bound in boinc/templates/pilot_in.xml, the
+// only work-unit template) is what the pilot uses at most: its base and the largest cache it ever
+// gives the engine, on any machine and with any --cache-ram (a work unit may set it). It fits the
+// scheduler's test on an 8 GB host (90 % usable) and the client's in-use limit on a 16 GB one (50 %).
+func TestMemoryBound(t *testing.T) {
+	var tmpl struct {
+		Bound string `xml:"workunit>rsc_memory_bound"`
+	}
+	b, err := os.ReadFile(filepath.Join("..", "..", "boinc", "templates", "pilot_in.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := xml.Unmarshal(b, &tmpl); err != nil {
+		t.Fatal(err)
+	}
+	bound, err := strconv.ParseFloat(tmpl.Bound, 64)
+	if err != nil || bound != pilotMemoryBoundMiB<<20 {
+		t.Fatalf("pilot_in.xml's rsc_memory_bound %q, want %d (pilotMemoryBoundMiB MiB)", tmpl.Bound, pilotMemoryBoundMiB<<20)
+	}
+	most := 0
+	for ram := 1024; ram <= 1<<20; ram += 512 {
+		for _, pct := range []float64{10, 25, 50, 75, 90, 100} {
+			most = max(most, boincCacheRAM(ram, pct))
+		}
+	}
+	most = max(most, boincCacheRAM(0, 50))
+	for _, opt := range []int{1, 2048, maxCacheRAMMiB, maxCacheRAMMiB + 1, 16384, 1 << 30} {
+		c, from := cacheRAM(Options{CacheRAMMiB: opt}, 65536)
+		most = max(most, c)
+		if opt > maxCacheRAMMiB && (c != maxCacheRAMMiB || !strings.Contains(from, "capped")) {
+			t.Errorf("--cache-ram %d: %d MiB (%s)", opt, c, from)
+		}
+	}
+	if pilotBaseRAMMiB+most > pilotMemoryBoundMiB {
+		t.Errorf("the pilot may use %d MiB, more than the %d MiB it declares", pilotBaseRAMMiB+most, pilotMemoryBoundMiB)
+	}
+	for _, h := range []struct {
+		ramMiB int
+		pct    float64
+	}{{8192, 90}, {15990, 50}} {
+		if float64(h.ramMiB)*h.pct/100 < pilotMemoryBoundMiB {
+			t.Errorf("a %d MiB host at %g%% cannot take the %d MiB the pilot declares", h.ramMiB, h.pct, pilotMemoryBoundMiB)
 		}
 	}
 }
@@ -124,11 +174,11 @@ func TestCacheRAMOption(t *testing.T) {
 	if c, from := cacheRAM(Options{CacheRAMMiB: -1, BOINCDir: dir}, 32768); c != 0 || from != "--cache-ram 0" {
 		t.Errorf("none: %d %q", c, from)
 	}
-	if c, from := cacheRAM(Options{CacheRAMMiB: 6000, BOINCDir: dir}, 32768); c != 6000 || from != "--cache-ram" {
+	if c, from := cacheRAM(Options{CacheRAMMiB: 2000, BOINCDir: dir}, 32768); c != 2000 || from != "--cache-ram" {
 		t.Errorf("given: %d %q", c, from)
 	}
 	c, from := cacheRAM(Options{BOINCDir: dir}, 32768)
-	if c != 5120 || !strings.Contains(from, "50% of 32768 MiB") || !strings.Contains(from, "global_prefs_override.xml") ||
+	if c != maxCacheRAMMiB || !strings.Contains(from, "50% of 32768 MiB") || !strings.Contains(from, "global_prefs_override.xml") ||
 		strings.Contains(from, dir) {
 		t.Errorf("by the client's limit: %d %q", c, from)
 	}

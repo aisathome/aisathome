@@ -57,10 +57,22 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
   machine, so the client stopped the volunteer's other projects' tasks. The pilot reads the lower of
   the two limits from the client's `global_prefs.xml` and `global_prefs_override.xml` (the client's
   data folder, two levels above the task's slot folder, or `--boinc-dir`; it reads no other file of
-  the client's) and keeps itself, about 3 GiB without the cache, and the cache within half of it:
-  about 4.8 GiB of cache on a 32 GB machine with the defaults, none when less than 512 MiB would be
-  left. `--cache-ram` sets it in MiB instead (0: none), for example from the volunteer's
-  `app_config.xml` (`job.xml` appends its command line);
+  the client's) and keeps itself, about 3 GiB without the cache, and the cache within half of it,
+  and never above 3 GiB: about 0.9 GiB of cache on a 16 GB machine with the defaults, 3 GiB from
+  about 24 GB on, none when less than 512 MiB would be left. `--cache-ram` sets it in MiB instead
+  (0: none), for example from the volunteer's `app_config.xml` (`job.xml` appends its command
+  line), within the same 3 GiB cap;
+- declares what it really uses: the work unit's `rsc_memory_bound` is 6 GiB (6442450944 bytes),
+  the pilot's 3 GiB and the largest cache it ever starts the engine with (a test keeps the two
+  together). The project's scheduler sends a work unit only to a host whose usable RAM (the RAM
+  times the client's higher limit, 90 % by default) is at least the bound, so 8 GB hosts still
+  qualify; the client, before it has seen the app version run, starts a task only while the
+  bound fits under its current limit, which on a 16 GB machine (about 7.8 GiB at the default
+  50 % while in use) it does. The bound was 4 GB, below what any pilot holds, and the cache could
+  reach 16 GiB, so the client's first estimate was too low and the declared number meant nothing;
+  raising the bound to cover a 16 GiB cache instead (19 GiB) would have kept every 16 GB machine
+  out. The cost: machines with 24 GB or more keep a 3 GiB cache (two or three agent
+  conversations) rather than up to 4.8 GiB with the defaults;
 - connects to the gateway that its app version's `job.xml` names (never one from the work unit)
   over the node WebSocket, with the credential the work unit carries;
 - ends after 4 hours (it pauses, lets requests in flight finish, then exits 0), after 30 minutes
@@ -129,7 +141,7 @@ the task with those variables instead of its own environment, so `job.xml` sets 
 |---|---|
 | `job.xml` | the wrapper's job file (part of the app version; the same for both production apps): the production gateway |
 | `job-staging.xml` | the same job file with the staging gateway, for the staging apps' app versions (`app-version.sh --staging`) |
-| `templates/pilot_in.xml` | input template: file 0 the model, a remote sticky file from its pinned Hugging Face URL (`create_work --remote_file URL NBYTES MD5`, open name `model.gguf`); file 1 the credential (open name `credential`); one result, no quorum, 2-day deadline |
+| `templates/pilot_in.xml` | input template: file 0 the model, a remote sticky file from its pinned Hugging Face URL (`create_work --remote_file URL NBYTES MD5`, open name `model.gguf`); file 1 the credential (open name `credential`); one result, no quorum, 2-day deadline, 6 GiB memory bound (above) |
 | `templates/pilot_out.xml` | output template: the summary (`summary.json`, at most 64 KB) |
 | `app-version.sh` | lays out one app version for a project's `apps/` folder, unsigned |
 | `wrapper/` | builds the app's main program, BOINC's stock wrapper, reproducibly with libzip linked in, and tests it in clean distro images (below) |
@@ -414,7 +426,8 @@ file is left exactly as it was, and that a result an interrupted run claimed is 
 
 - The pilot starts a fresh 4-hour budget when the client restarts a task it quit.
 - The client counts the pilot's whole working set, prompt cache included, against its limit; the
-  cache rule above keeps the pilot to half of it, measured only on one 32 GB machine.
+  cache rule above keeps the pilot to half of it and to the declared 6 GiB, measured only on one
+  32 GB machine (3.0 GB before the cache filled).
 - A card below the speed floor (an RTX 5060 Ti 16 GB: 13.8 tokens/s at 32k) still gets tasks and
   downloads the model once: plan classes cannot tell its speed. Its first task ends with `slow` after
   the test, the next ones at once (the refusal is remembered), each as an error. BOINC's quota for
