@@ -161,6 +161,10 @@ func TestJobFile(t *testing.T) {
 	if j.AppendArgs == nil {
 		t.Error("job.xml has no <append_cmdline_args/>: the task would not get --gateway")
 	}
+	// The work unit's arguments come after the mark, so the pilot takes only workUnitFlags from them.
+	if f := strings.Fields(j.CommandLine); len(f) == 0 || f[len(f)-1] != workUnitMark {
+		t.Errorf("job.xml's command line does not end with %s: a work unit could set any option", workUnitMark)
+	}
 	if strings.Contains(j.CommandLine, "boinc_resolve(credential)") {
 		t.Error("job.xml resolves the credential: the wrapper prints its physical name on the result page")
 	}

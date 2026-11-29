@@ -279,9 +279,14 @@ func lockSpeedCache(dir string) (func(), error) { return lockCache(dir, speedCac
 
 // lockCache takes the lock of the cache file name in dir (the speed cache, the model checks); the
 // function it returns lets it go.
-func lockCache(dir, name string) (func(), error) {
+func lockCache(dir, name string) (func(), error) { return lockCacheWait(dir, name, speedLockWait) }
+
+// lockCacheWait is lockCache waiting at most wait. A stale lock it cannot remove (a folder in its
+// place, a file it may not delete) counts as busy: it waits for it, sleeping between tries, and
+// gives up at the deadline.
+func lockCacheWait(dir, name string, wait time.Duration) (func(), error) {
 	lock := filepath.Join(dir, name+".lock")
-	end := time.Now().Add(speedLockWait)
+	end := time.Now().Add(wait)
 	for {
 		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err == nil {
@@ -292,11 +297,13 @@ func lockCache(dir, name string) (func(), error) {
 			return nil, err
 		}
 		if fi, serr := os.Stat(lock); serr == nil && time.Since(fi.ModTime()) > speedLockStale {
-			os.Remove(lock) // left by a pilot that died holding it
-			continue
+			// Left by a pilot that died holding it.
+			if rerr := os.Remove(lock); rerr == nil || errors.Is(rerr, fs.ErrNotExist) {
+				continue
+			}
 		}
 		if time.Now().After(end) {
-			return nil, fmt.Errorf("%s stayed locked for %s", name, speedLockWait)
+			return nil, fmt.Errorf("%s stayed locked for %s", name, wait)
 		}
 		time.Sleep(speedLockPoll)
 	}
@@ -305,7 +312,8 @@ func lockCache(dir, name string) (func(), error) {
 // writeCache replaces the cache file name in dir with b, through a temporary file and a rename, so
 // that a reader never sees half of it. The caller holds its lock. On Windows the rename fails
 // while a pilot that does not take the lock (a reader) has the file open; that passes within
-// milliseconds, so a busy rename is tried again for a while.
+// milliseconds, so a busy rename (access denied, a sharing violation) is tried again for a while.
+// An existing folder in the file's place is no such wait: that fails at once.
 func writeCache(dir, name string, b []byte) error {
 	f, err := os.CreateTemp(dir, "."+strings.TrimSuffix(name, ".json")+"-*")
 	if err != nil {
@@ -319,7 +327,7 @@ func writeCache(dir, name string, b []byte) error {
 		end := time.Now().Add(speedLockWait)
 		for {
 			err = os.Rename(f.Name(), filepath.Join(dir, name))
-			if err == nil || !lockBusy(err) || time.Now().After(end) {
+			if err == nil || !(errors.Is(err, fs.ErrPermission) || lockBusyOS(err)) || time.Now().After(end) {
 				break
 			}
 			time.Sleep(speedLockPoll)

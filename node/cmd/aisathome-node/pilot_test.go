@@ -247,6 +247,65 @@ func TestPilotUsage(t *testing.T) {
 	}
 }
 
+// A work unit's arguments (after job.xml's --work-unit) may set only the gateway, the tier and
+// the prompt cache. Anything that would point the engine, the model, the bundle or another file
+// elsewhere, or any other option, is refused before anything starts (exit 2, nothing written).
+func TestPilotWorkUnitArguments(t *testing.T) {
+	dir := t.TempDir()
+	job := []string{"--model", filepath.Join(dir, "model.gguf"), "--credential-file", filepath.Join(dir, "none"),
+		"--summary", filepath.Join(dir, "summary.json"), "--engine-archive", filepath.Join(dir, "engine.tar.xz"),
+		"--engine-dir", filepath.Join(dir, "engine"), "--engine-log", "", "--tier", "auto", "--work-unit"}
+	gw := []string{"--gateway", "wss://x/v1/node/connect"}
+	for _, wu := range [][]string{
+		{"--llama-server", "/bin/sh"},
+		{"-llama-server=/bin/sh"},
+		{"--engine-archive", "/tmp/other.tar.xz"},
+		{"--engine-dir", "/tmp/elsewhere"},
+		{"--model", "/tmp/other.gguf"},
+		{"--model=/tmp/other.gguf"},
+		{"--credential-file", "/etc/passwd"},
+		{"--summary", "/tmp/out.json"},
+		{"--engine-log", "/home/someone/.bashrc"},
+		{"--checkpoint", "/tmp/c"},
+		{"--fraction-done", "/tmp/f"},
+		{"--boinc-dir", "/tmp"},
+		{"--min-tps", "0"},
+		{"--max-serve", "100h"},
+		{"--stop-budget", "40s"},
+		{"--work-unit", "--model", "/tmp/other.gguf"},
+		{"extra"},
+		{"--help"},
+	} {
+		var out bytes.Buffer
+		args := append(append(append([]string{}, job...), gw...), wu...)
+		if code := runPilot(args, &out); code != 2 {
+			t.Errorf("work unit %q: exit %d, want 2 (refused)", wu, code)
+		}
+		if !strings.Contains(out.String(), "the work unit's command line may set only --gateway, --tier, --cache-ram") {
+			t.Errorf("work unit %q: %s", wu, out.String())
+		}
+		if _, err := os.Stat(filepath.Join(dir, "summary.json")); err == nil {
+			t.Fatalf("work unit %q: the pilot started", wu)
+		}
+	}
+	// What a work unit may set gets past the parsing: the pilot then stops at the missing
+	// credential (exit 1). The same flags before the mark are job.xml's own.
+	for _, wu := range [][]string{
+		gw,
+		{"--gateway", "wss://x/v1/node/connect", "--tier", "standard"},
+		{"--gateway=wss://x/v1/node/connect", "-tier=big", "--cache-ram", "4096"},
+	} {
+		var out bytes.Buffer
+		if code := runPilot(append(append([]string{}, job...), wu...), &out); code != 1 {
+			t.Errorf("work unit %q: exit %d, want 1 (no credential); %s", wu, code, out.String())
+		}
+	}
+	var out bytes.Buffer
+	if code := runPilot([]string{"--gateway", "wss://x/v1/node/connect", "--work-unit", "--cache-ram", "-2"}, &out); code != 2 {
+		t.Errorf("a work unit's --cache-ram is checked as job.xml's: exit %d", code)
+	}
+}
+
 func readFile(t *testing.T, p string) string {
 	t.Helper()
 	b, err := os.ReadFile(p)

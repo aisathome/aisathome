@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -16,10 +18,38 @@ import (
 	"github.com/aisathome/aisathome/node/setup"
 )
 
+// workUnitMark ends boinc/job.xml's command line, which is part of the signed app version. The
+// wrapper appends what follows --passthrough_child in the work unit's command line after it
+// (<append_cmdline_args/>), and the client appends the volunteer's app_config.xml <cmdline> to
+// that. The work unit's part comes from the project's server, which signs nothing, so after the
+// mark the pilot takes only workUnitFlags: the gateway to serve, the tier (one of the signed tier
+// table's, whose pinned SHA-256 the model file must then have), and the prompt cache's size (a
+// volunteer's setting, documented in boinc/README.md). Everything that names a file or a program
+// (the model, the engine, its bundle and folder, the credential, the summary, the checkpoint and
+// log files, the client's folder) and the other limits come from job.xml alone; any other argument
+// after the mark is refused, and the pilot starts nothing. Without the mark (the pilot run by hand)
+// every argument is the caller's own.
+const workUnitMark = "--work-unit"
+
+// workUnitFlags are the flags a work unit may set (workUnitMark).
+var workUnitFlags = []string{"gateway", "tier", "cache-ram"}
+
+// splitWorkUnit splits args at the first workUnitMark: job.xml's own arguments, and the work
+// unit's (nil without the mark).
+func splitWorkUnit(args []string) (own, wu []string, marked bool) {
+	for i, a := range args {
+		if a == workUnitMark {
+			return args[:i], args[i+1:], true
+		}
+	}
+	return args, nil, false
+}
+
 // runPilot is `aisathome-node pilot`: the agent as a BOINC task (package pilot), started by
 // BOINC's wrapper with boinc/job.xml. Its log goes to stderr, which BOINC uploads with the
 // result; llama-server's output goes to a capped file in the task's folder instead.
 func runPilot(args []string, stderr io.Writer) int {
+	args, wuArgs, marked := splitWorkUnit(args)
 	fs := flag.NewFlagSet("pilot", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var o pilot.Options
@@ -48,6 +78,24 @@ func runPilot(args []string, stderr io.Writer) int {
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "pilot: unexpected arguments %q\n", fs.Args())
 		return 2
+	}
+	if marked {
+		// The work unit's arguments: the same flags, but only workUnitFlags are defined.
+		wfs := flag.NewFlagSet("pilot (work unit)", flag.ContinueOnError)
+		wfs.SetOutput(io.Discard)
+		fs.VisitAll(func(f *flag.Flag) {
+			if slices.Contains(workUnitFlags, f.Name) {
+				wfs.Var(f.Value, f.Name, f.Usage)
+			}
+		})
+		if err := wfs.Parse(wuArgs); err != nil || wfs.NArg() > 0 {
+			if err == nil {
+				err = fmt.Errorf("unexpected arguments %q", wfs.Args())
+			}
+			fmt.Fprintf(stderr, "pilot: the work unit's command line may set only --%s: %v\n",
+				strings.Join(workUnitFlags, ", --"), err)
+			return 2
+		}
 	}
 	if o.StopBudget < 3*time.Second || o.StopBudget > pilot.MaxStopBudget {
 		fmt.Fprintf(stderr, "pilot: --stop-budget must be between 3s and %s (BOINC's client kills a task 60 s after asking it to quit)\n",
