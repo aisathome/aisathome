@@ -178,6 +178,57 @@ func TestSyncBindsThenReports(t *testing.T) {
 	}
 }
 
+// A pilot that BOINC sent to a host the gateway holds: the bind ends it at the gateway. The bridge
+// counts it, does not cancel its work unit (a task the project aborts does not lower the host's quota
+// in BOINC) and does not report it; once the task's result is over and the credit final, the file
+// says "withheld" and the validator marks the result invalid.
+func TestSyncPilotSentToAHeldHost(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.Validator, c.MaxGrantedCredit = "bin/pilot_validator", 150000 })
+	r.gw.heldHost = map[string]string{"9": "model check"}
+	ids := r.created(t, 2)
+	r.boinc.setJob(ids[0], Job{HasResult: true, ServerState: ServerStateInProgress, User: 7, Host: 9})
+	r.boinc.setJob(ids[1], Job{HasResult: true, ServerState: ServerStateInProgress, User: 7, Host: 10, Sent: r.clk.now()})
+	if err := r.b.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r.b.st.held != 1 || r.b.st.bound != 2 || r.gw.pilots[ids[0]].State != pilotEnded || r.gw.pilots[ids[1]].State != pilotBound {
+		t.Fatalf("held %d, bound %d, states %s %s", r.b.st.held, r.b.st.bound, r.gw.pilots[ids[0]].State, r.gw.pilots[ids[1]].State)
+	}
+	if len(r.boinc.cancelled) != 0 || len(r.gw.reported) != 0 {
+		t.Fatalf("cancelled %v, reported %v", r.boinc.cancelled, r.gw.reported)
+	}
+	if !strings.Contains(r.logs.String(), "pilot sent to a held host") || !strings.Contains(r.logs.String(), "host held: model check") {
+		t.Errorf("no log line for the held host:\n%s", r.logs.String())
+	}
+	// Hours later, unconnected: it is ended at the gateway, so nothing more happens to it.
+	r.clk.add(3 * time.Hour)
+	if err := r.b.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.boinc.cancelled) != 1 || r.boinc.cancelled[0] != ids[1] {
+		t.Fatalf("cancelled %v: only the other, unconnected pilot", r.boinc.cancelled)
+	}
+	// The task ended idle (exit 0): its credit is final and withheld, the result invalid.
+	r.boinc.setJob(ids[0], Job{HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeSuccess, User: 7, Host: 9})
+	zero := 0.0
+	r.gw.credits[ids[0]] = Credit{Final: true, Credit: &zero, Withheld: "host held"}
+	if err := r.b.Credit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := readCredit(t, r, ids[0]); got != "withheld host held\n" {
+		t.Fatalf("credit file %q", got)
+	}
+	if j := r.boinc.jobs[ids[0]]; j.ValidateState != ValidateStateInvalid || r.b.st.validated != 1 || r.b.st.stuck != 0 || r.b.st.withheld != 1 {
+		t.Fatalf("state %d, validated %d, stuck %d, withheld %d", j.ValidateState, r.b.st.validated, r.b.st.stuck, r.b.st.withheld)
+	}
+	if err := r.b.Cleanup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := readCredit(t, r, ids[0]); ok {
+		t.Error("the credit file of the invalid result was kept")
+	}
+}
+
 // A pilot whose host took it and then vanished (staging, 2026-11-28: the host was destroyed) never
 // connects. The bridge leaves it alone while its host may still be downloading the model, then
 // cancels its work unit and reports it, so it no longer holds one of the connector's pilots for the
@@ -323,10 +374,18 @@ func TestCreditWithheldAndZeroCredit(t *testing.T) {
 	id := r.created(t, 1)[0]
 	r.boinc.setJob(id, Job{HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeSuccess, User: 1, Host: 2})
 	zero := 0.0
-	r.gw.credits[id] = Credit{Final: true, Credit: &zero} // withheld: final 0
+	r.gw.credits[id] = Credit{Final: true, Credit: &zero, Withheld: "model check"}
+	r.b.Credit(ctx)
+	if got, _ := readCredit(t, r, id); got != "withheld model check\n" {
+		t.Errorf("withheld: %q", got)
+	}
+	// A final 0 without a reason (an idle pilot) stays a number: valid, no credit.
+	id = r.created(t, 1)[0]
+	r.boinc.setJob(id, Job{HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeSuccess, User: 1, Host: 2})
+	r.gw.credits[id] = Credit{Final: true, Credit: &zero}
 	r.b.Credit(ctx)
 	if got, _ := readCredit(t, r, id); got != "0\n" {
-		t.Errorf("withheld: %q", got)
+		t.Errorf("idle: %q", got)
 	}
 
 	r = newRig(t, func(c *Config) { c.ZeroCredit = true })
@@ -337,6 +396,30 @@ func TestCreditWithheldAndZeroCredit(t *testing.T) {
 	r.b.Credit(ctx)
 	if got, _ := readCredit(t, r, id); got != "0\n" {
 		t.Errorf("zero_credit: %q", got)
+	}
+	// zero_credit still passes "withheld" on, so a test bridge exercises the invalid path.
+	id = r.created(t, 1)[0]
+	r.boinc.setJob(id, Job{HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeSuccess, User: 1, Host: 2})
+	r.gw.credits[id] = Credit{Final: true, Credit: &v, Withheld: "guard: download-and-execute"}
+	r.b.Credit(ctx)
+	if got, _ := readCredit(t, r, id); got != "withheld guard: download-and-execute\n" {
+		t.Errorf("zero_credit, withheld: %q", got)
+	}
+}
+
+// The reason in a credit file is one line of printable ASCII, bounded: the validator's format.
+func TestWithheldLine(t *testing.T) {
+	for in, want := range map[string]string{
+		"model check":            "withheld model check",
+		"":                       "withheld",
+		"  ":                     "withheld",
+		"a\nb\tc":                "withheld a?b?c",
+		"modèle":                 "withheld mod?le",
+		strings.Repeat("x", 500): "withheld " + strings.Repeat("x", withheldReasonMax),
+	} {
+		if got := withheldLine(in); got != want {
+			t.Errorf("withheldLine(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -358,7 +441,7 @@ func TestCleanupRemovesOnlyFinishedCreditFiles(t *testing.T) {
 	r := newRig(t)
 	ids := []string{"p-000000000001", "p-000000000002", "p-000000000003", "p-000000000004"}
 	for _, id := range ids {
-		writeCredit(r.cfg.CreditDir, id, 1)
+		writeCredit(r.cfg.CreditDir, id, "1")
 	}
 	r.boinc.setJob(ids[0], Job{HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeSuccess, ValidateState: ValidateStateValid})
 	r.boinc.setJob(ids[1], Job{HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeSuccess, ValidateState: ValidateStateInconclusive}) // the validator looks again

@@ -51,7 +51,8 @@ const accountsUsage = `usage: aisathome-gateway accounts [-config gateway.json |
                        the last one and shows again to people who dismissed that
   notice clear         remove it
 
-  nodes                node tokens of all accounts, held nodes and the node settings
+  nodes                node tokens of all accounts, held nodes, held connector hosts and users,
+                       and the node settings
   nodes close | open   stop or allow new node tokens (existing nodes keep working)
   nodes limit <n>      at most n node tokens over all accounts (default 25)
   nodes per-account <n> | default
@@ -63,7 +64,12 @@ const accountsUsage = `usage: aisathome-gateway accounts [-config gateway.json |
                        at most n nodes without an account (default 25), apart from the limit above
   node-revoke <node>   delete a node token (e.g. n-1a2b3c4d, or a node without an account's
                        a-1a2b3c4d); the node is dropped
-  node-clear <node>    let a node that a guard held serve again
+  node-clear <node>    let a node that a guard (or the model check) held serve again; for a
+                       pilot, also lift the hold on the connector host (and user) it made
+  host-clear <connector> host|user <id>
+                       lift a connector's hold on a host or user (BOINC's host or user id): a
+                       held pilot holds the machine it ran on for the connector's hold_hours,
+                       so that its next pilots do not serve either
   guard-log [node]     the guards' recent stops, holds and flags (at most 200, of the past 14
                        days) with what matched: a piece of the node's answer, secrets redacted;
                        as of the gateway's last save (every 5 s; needs -config with state_dir)
@@ -307,6 +313,11 @@ func runAccounts(args []string, out, msg io.Writer) error {
 			return err
 		}
 		return store.ClearNode(a[1])
+	case "host-clear":
+		if err := need(3); err != nil {
+			return err
+		}
+		return store.ClearHostHold(a[1], a[2], a[3])
 	case "username-clear":
 		if err := need(1); err != nil {
 			return err
@@ -565,6 +576,21 @@ func listNodes(out io.Writer, store *gateway.AccountStore, now time.Time) error 
 			fmt.Fprintf(out, "  %s  %s\n", q.Node, q.Rule)
 			fmt.Fprint(out, evidenceLines(q.CurrentEvidence(now), q.Req))
 		}
+	}
+	if hh := store.HostHolds(now); len(hh) > 0 {
+		fmt.Fprintln(out, "\nHeld connector hosts and users (a pilot bound to one ends at once, its credit withheld;"+
+			" host-clear, or node-clear <pilot>, lifts it):")
+		tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "CONNECTOR\tKIND\tID\tRULE\tPILOT\tSINCE (UTC)\tUNTIL (UTC)")
+		for _, h := range hh {
+			until := "cleared"
+			if h.Until != nil {
+				until = h.Until.UTC().Format("2006-01-02 15:04")
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", h.Connector, h.Kind, h.ID, h.Rule, h.Pilot,
+				h.At.UTC().Format("2006-01-02 15:04"), until)
+		}
+		tw.Flush()
 	}
 	state, routing := "open", "any"
 	if settings.NodesClosed {

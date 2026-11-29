@@ -98,6 +98,8 @@ type Bridge struct {
 // counters since the last status line.
 type counters struct {
 	created, cancelled, bound, reported, answered, credited, validated, stuck, errors int
+	held                                                                              int // pilots the gateway ended at their bind: their BOINC host or user is held
+	withheld                                                                          int // credit files that say "withheld" (the validator marks those results invalid)
 	wanted                                                                            int
 	open                                                                              map[string]int
 }
@@ -162,7 +164,8 @@ func (b *Bridge) part(ctx context.Context, name string, f func(context.Context) 
 func (b *Bridge) logStatus() {
 	b.log.Info("bridge status", "open", b.st.open, "wanted", b.st.wanted, "created", b.st.created,
 		"cancelled", b.st.cancelled, "bound", b.st.bound, "reported", b.st.reported, "answered", b.st.answered,
-		"credit_files", b.st.credited, "validated", b.st.validated, "stuck", b.st.stuck, "errors", b.st.errors)
+		"credit_files", b.st.credited, "withheld", b.st.withheld, "held_hosts_binds", b.st.held, "validated", b.st.validated,
+		"stuck", b.st.stuck, "errors", b.st.errors)
 	open := b.st.open
 	b.st = counters{open: open}
 }
@@ -219,11 +222,23 @@ func (b *Bridge) Sync(ctx context.Context) error {
 			if j.Team > 0 {
 				team = strconv.FormatInt(j.Team, 10)
 			}
-			if err := b.gw.Bind(ctx, p.ID, strconv.FormatInt(j.User, 10), strconv.FormatInt(j.Host, 10), team); err != nil {
+			bp, err := b.gw.Bind(ctx, p.ID, strconv.FormatInt(j.User, 10), strconv.FormatInt(j.Host, 10), team)
+			if err != nil {
 				errs = append(errs, fmt.Errorf("bind %s: %w", p.ID, err))
 				continue
 			}
 			b.st.bound++
+			if bp.State == pilotEnded {
+				// The gateway holds this BOINC host (or user): it ended the pilot at the bind, so its
+				// credential is refused and its credit withheld. The task runs on the host, cannot
+				// connect and ends idle; its result is then validated as invalid (Credit). It is not
+				// cancelled: a task the project aborts does not lower the host's quota in BOINC, and the
+				// host would only ask for the next one sooner.
+				b.st.held++
+				b.log.Warn("pilot sent to a held host; the gateway ended it", "pilot", p.ID, "boinc_user", j.User,
+					"boinc_host", j.Host, "why", bp.EndReason)
+				continue
+			}
 			b.log.Info("pilot bound", "pilot", p.ID, "boinc_user", j.User, "boinc_host", j.Host)
 		}
 		if outcome, done := j.reported(); done {
@@ -478,13 +493,24 @@ func (b *Bridge) Credit(ctx context.Context) error {
 		if b.cfg.ZeroCredit {
 			v = 0
 		}
-		if err := writeCredit(b.cfg.CreditDir, name, v); err != nil {
+		// Withheld credit is written as "withheld" and the reason, also with zero_credit: the
+		// validator marks the result invalid, so BOINC counts it against the host.
+		content := strconv.FormatFloat(v, 'f', -1, 64)
+		if c.Withheld != "" {
+			content = withheldLine(c.Withheld)
+		}
+		if err := writeCredit(b.cfg.CreditDir, name, content); err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		delete(b.creditNext, name)
 		b.st.credited++
-		b.log.Info("pilot credit written", "pilot", name, "credit", v)
+		if c.Withheld != "" {
+			b.st.withheld++
+			b.log.Warn("pilot credit withheld; written for the validator to mark the result invalid", "pilot", name, "why", c.Withheld)
+		} else {
+			b.log.Info("pilot credit written", "pilot", name, "credit", v)
+		}
 		errs = append(errs, b.validate(ctx, row, now))
 	}
 	for name := range b.creditNext {
@@ -561,9 +587,32 @@ func (b *Bridge) validate(ctx context.Context, row Awaiting, now time.Time) erro
 	return nil
 }
 
+// withheldLine is a credit file's content for withheld credit: "withheld" and the gateway's reason,
+// kept to printable ASCII and withheldReasonMax bytes, the validator's format (boinc/validator).
+func withheldLine(reason string) string {
+	var sb strings.Builder
+	for _, r := range reason {
+		if sb.Len() >= withheldReasonMax {
+			break
+		}
+		if r >= 0x20 && r <= 0x7e {
+			sb.WriteRune(r)
+		} else {
+			sb.WriteByte('?')
+		}
+	}
+	if s := strings.TrimSpace(sb.String()); s != "" {
+		return "withheld " + s
+	}
+	return "withheld"
+}
+
+// withheldReasonMax bounds the reason in a credit file (the validator reads at most 255 bytes).
+const withheldReasonMax = 120
+
 // writeCredit writes a credit file whole (a temporary file renamed), so the validator never reads
-// half of one.
-func writeCredit(dir, name string, v float64) error {
+// half of one: content and a newline.
+func writeCredit(dir, name, content string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -572,7 +621,7 @@ func writeCredit(dir, name string, v float64) error {
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString(strconv.FormatFloat(v, 'f', -1, 64) + "\n")
+	_, err = f.WriteString(content + "\n")
 	if err == nil {
 		err = f.Sync()
 	}

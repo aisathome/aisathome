@@ -104,7 +104,13 @@ above (KL per group of 4 prompts, confident flips, the same limits).
   statistic.
 - **Observe-only, then withholding.** `withhold` is off. When it is on, a node whose result is
   fail is held like a guard hit (rule `model-check`; a pilot's credit is withheld), and
-  `accounts node-clear` lets it serve again with a fresh window. It takes effect only once the
+  `accounts node-clear` lets it serve again with a fresh window. For a pilot the hold reaches BOINC
+  and outlasts the work unit: the BOINC host it ran on is held for the connector's `hold_hours`
+  (default 72; with `hold_users`, its BOINC user too), so a pilot BOINC sends that host meanwhile is
+  ended at its bind and serves nothing, and its other running pilots end (docs/gateway.md, "Held
+  hosts"); once the withheld credit is final, the bridge writes "withheld" for the validator, which
+  marks the BOINC result invalid rather than valid with 0 credit, so BOINC counts it against the
+  host (docs/credit.md). `node-clear` of the pilot lifts the host's hold too. It takes effect only once the
   check has observed for 3 days (`observing_since` in the results file survives restarts; after
   more than a day without the check running, observing starts again), so
   the limits are first seen to hold on our own honest nodes, which it checks as any other

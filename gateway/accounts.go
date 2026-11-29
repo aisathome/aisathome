@@ -242,6 +242,7 @@ type AccountsFile struct {
 	Settings  AccountSettings `json:"settings"`
 	Accounts  []*Account      `json:"accounts"`
 	NodeHolds []NodeHold      `json:"node_holds,omitempty"` // nodes stopped by a guard, until the operator clears them
+	HostHolds []HostHold      `json:"host_holds,omitempty"` // connector hosts and users of held pilots (hostholds.go)
 	Funnel    *Funnel         `json:"funnel,omitempty"`     // daily counts for the ops page's funnel card (funnel.go)
 }
 

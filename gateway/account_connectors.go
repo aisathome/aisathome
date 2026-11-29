@@ -53,6 +53,40 @@ type pilotRow struct {
 	Requests                   int64
 	Credit                     string
 	Final                      bool
+	Withheld                   bool
+}
+
+// heldHostRow is a held connector host or user of the account, in plain words.
+type heldHostRow struct {
+	Kind, ID, What, Why, Until string
+}
+
+// heldHostRows says which of account a's connector hosts and users are held, and why.
+func heldHostRows(holds []HostHold, a Account, t *connectorTable) []heldHostRow {
+	var out []heldHostRow
+	for _, h := range holds {
+		if !slices.ContainsFunc(a.Links, func(l AccountLink) bool { return l.Connector == h.Connector && l.User == h.User }) {
+			continue
+		}
+		name := h.Connector
+		if c := t.byID[h.Connector]; c != nil && c.Accounts != nil {
+			name = c.Accounts.Name
+		}
+		r := heldHostRow{Kind: h.Kind, ID: h.ID, What: "Your " + name + " host " + h.ID, Until: "until we lift the hold"}
+		if h.Kind == HoldUser {
+			r.What = "Your " + name + " user " + h.ID + ", with all its hosts,"
+		}
+		if h.Until != nil {
+			r.Until = "until " + h.Until.UTC().Format("2006-01-02 15:04") + " UTC"
+		}
+		if h.Rule == ruleModelCheck {
+			r.Why = "a check found that one of its pilots answered with a different model from the one its tasks bring"
+		} else {
+			r.Why = "a safety check stopped one of its pilots' answers"
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 func requestWhat(kind, name string) string {
@@ -128,6 +162,9 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 		d.Connectors = append(d.Connectors, card)
 		d.PilotsChat = d.PilotsChat || c.PilotsChatEnabled
 	}
+	if g.accounts != nil {
+		d.HeldHosts = heldHostRows(g.accounts.HostHolds(now), a, t)
+	}
 	ps, err := g.sci.accountPilots(a.ID, accountPilotsShown)
 	if err != nil {
 		return
@@ -148,7 +185,7 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 		if p.Withheld != "" {
 			credit = 0
 		}
-		row.Credit = fmtCredit(credit)
+		row.Credit, row.Withheld = fmtCredit(credit), p.Withheld != ""
 		d.Pilots = append(d.Pilots, row)
 	}
 }

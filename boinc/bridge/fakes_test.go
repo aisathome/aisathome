@@ -36,6 +36,7 @@ type fakeGW struct {
 	requests []Request
 	answers  map[string]Answer
 	binds    map[string][3]string
+	heldHost map[string]string // BOINC host → why the gateway holds it: a bind to it ends the pilot
 	reported map[string]string
 	createSt int // answer POST .../pilots with this status instead
 	answerSt int // answer POST .../requests/{rid} with this status instead
@@ -112,6 +113,9 @@ func newFakeGW(t *testing.T, now func() time.Time) (*fakeGW, string) {
 		}
 		f.binds[p.ID] = [3]string{b.User, b.Host, b.Team}
 		p.State, p.User, p.Host, p.Team = pilotBound, b.User, b.Host, b.Team
+		if why, ok := f.heldHost[b.Host]; ok {
+			p.State, p.EndReason = pilotEnded, "host held: "+why
+		}
 		writeJ(w, 200, map[string]any{"pilot": p})
 	}))
 	mux.HandleFunc("POST /v1/connectors/{id}/pilots/{pid}/reported", auth(func(w http.ResponseWriter, r *http.Request) {
@@ -272,6 +276,9 @@ func (f *fakeBOINC) Validate(_ context.Context, id int64, app string) (string, e
 			return "", errors.New("signal: killed")
 		}
 		j.ValidateState = ValidateStateValid
+		if b, _ := os.ReadFile(filepath.Join(f.creditDir, n)); strings.HasPrefix(string(b), "withheld") {
+			j.ValidateState = ValidateStateInvalid
+		}
 		f.jobs[n] = j
 	}
 	return "", nil

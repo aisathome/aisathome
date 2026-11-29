@@ -96,6 +96,12 @@ type Connector struct {
 	// nothing rides on the credit, such as a staging gateway whose connector grants none, so that a
 	// test sees a pilot's credit reach BOINC the same day.
 	CreditHoldMinutes int `json:"credit_hold_minutes,omitempty"`
+	// HoldHours: when one of its pilots is held (a guard stopped its answer, or the model check failed
+	// it while withholding), the host it ran on is held this many hours: a pilot bound to it then is
+	// ended at once, its credit withheld (hostholds.go). Unset: 72; 0: until the operator clears it.
+	HoldHours *int `json:"hold_hours,omitempty"`
+	// HoldUsers: such a hold also holds the pilot's connector user (all of that user's hosts).
+	HoldUsers bool `json:"hold_users,omitempty"`
 	// Accounts, if set, lets people link their account to this connector's users from the account
 	// page (connector_requests.go): create a user, claim one, attach machines. Nil: only the
 	// operator links (`accounts link`).
@@ -218,6 +224,9 @@ func newConnectorTable(cs []Connector, projects *projectTable) (*connectorTable,
 		if c.CreditHoldMinutes != 0 && (c.CreditHoldMinutes < minCreditHoldMinutes || c.CreditHoldMinutes > maxCreditHoldMinutes) {
 			return nil, fmt.Errorf("connector %q: credit_hold_minutes: %d to %d, or 0 for the default (%d)",
 				c.ID, minCreditHoldMinutes, maxCreditHoldMinutes, defaultCreditHoldMinutes)
+		}
+		if c.HoldHours != nil && (*c.HoldHours < 0 || *c.HoldHours > maxHoldHours) {
+			return nil, fmt.Errorf("connector %q: hold_hours: 0 (until cleared) to %d, or unset for %d", c.ID, maxHoldHours, defaultHoldHours)
 		}
 		for _, v := range []float64{c.MaxCreditPerPilot, c.MaxCreditPerAccountDay} {
 			if math.IsNaN(v) || math.IsInf(v, 0) || (v < 0 && v != -1) {
@@ -534,6 +543,9 @@ func (g *Gateway) handlePilotBind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.log.Info("pilot bound", "connector", c.ID, "pilot", pid)
+	if p.State == PilotBound {
+		p = bindHeld(g, c, p, now) // its host or user held: ended at once
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"pilot": g.pilotView(p)})
 }
 

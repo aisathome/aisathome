@@ -36,8 +36,11 @@ type boincSim struct {
 	users  map[string]*simUser // by account key
 	ids    map[string]int64    // work unit ids
 	valid  []int64             // work units the validator ran on
-	emails map[string]*simUser // by address
-	nextID int64
+	// creditDir, if set, is where the validator reads the bridge's credit files: one that says
+	// "withheld" makes the result invalid, as the pilot validator does (boinc/validator).
+	creditDir string
+	emails    map[string]*simUser // by address
+	nextID    int64
 }
 
 type simUser struct {
@@ -106,7 +109,7 @@ func (s *boincSim) CreateWork(_ context.Context, name, cred string, t bridge.Tie
 }
 
 // Validate marks the work unit valid (the pilot validator, which the bridge runs once the credit
-// file is there).
+// file is there), or invalid when the file says "withheld" (with creditDir set).
 func (s *boincSim) Validate(_ context.Context, id int64, _ string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -115,6 +118,11 @@ func (s *boincSim) Validate(_ context.Context, id int64, _ string) (string, erro
 		if i == id {
 			j := s.jobs[n]
 			j.ValidateState, j.Claimed = bridge.ValidateStateValid, true
+			if s.creditDir != "" {
+				if b, _ := os.ReadFile(filepath.Join(s.creditDir, n)); strings.HasPrefix(string(b), "withheld") {
+					j.ValidateState = bridge.ValidateStateInvalid
+				}
+			}
 			s.jobs[n] = j
 		}
 	}

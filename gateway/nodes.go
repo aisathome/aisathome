@@ -325,7 +325,9 @@ func (s *AccountStore) ClearNode(nodeID string) error {
 var errHoldChanged = errors.New("this node's hold changed since the page was loaded: reload it and look again")
 
 // clearHold is ClearNode returning the hold it lifted; with a non-zero at only the hold made
-// then, the one the operator saw (the ops page), so a newer hold is never cleared unseen.
+// then, the one the operator saw (the ops page), so a newer hold is never cleared unseen. A pilot's
+// clear also lifts the host and user holds its hold made (hostholds.go); a pilot with only those
+// left (its own hold cleared before) is cleared too.
 func (s *AccountStore) clearHold(nodeID string, at time.Time) (NodeHold, error) {
 	var lifted NodeHold
 	err := s.update(func(f *AccountsFile) error {
@@ -336,6 +338,12 @@ func (s *AccountStore) clearHold(nodeID string, at time.Time) (NodeHold, error) 
 				}
 				lifted = p
 				f.NodeHolds = append(f.NodeHolds[:i], f.NodeHolds[i+1:]...)
+				f.HostHolds = slices.DeleteFunc(f.HostHolds, func(h HostHold) bool { return h.Pilot == nodeID })
+				return nil
+			}
+		}
+		if n := len(f.HostHolds); at.IsZero() && validPilotID(nodeID) {
+			if f.HostHolds = slices.DeleteFunc(f.HostHolds, func(h HostHold) bool { return h.Pilot == nodeID }); len(f.HostHolds) < n {
 				return nil
 			}
 		}
@@ -581,6 +589,7 @@ func (g *Gateway) holdNode(n *nodeConn, hit guardHit, reqID string) {
 			why = "model check"
 		}
 		g.withholdPilotCredit(n.pilot, why)
+		holdPilotHost(g, n.pilot, hit.rule) // and the machine it ran on (hostholds.go)
 	}
 }
 

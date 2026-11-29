@@ -100,6 +100,11 @@ type opsHold struct {
 	Evidence                       *GuardEvidence
 }
 
+// opsHostHold is one held connector host or user.
+type opsHostHold struct {
+	Connector, Kind, ID, Rule, Pilot, Since, Until string
+}
+
 type opsData struct {
 	shell
 	Project     string
@@ -117,6 +122,7 @@ type opsData struct {
 	Online      int           // of Nodes, not held
 	Serve       serveCapacity // of the nodes online, how many may serve each kind of request (servecap.go)
 	Holds       []opsHold     // every hold on record, connected or not
+	HostHolds   []opsHostHold // connector hosts and users held after a pilot's hold (hostholds.go)
 	Cost        string
 	CostNote    string
 	Now         string
@@ -381,6 +387,16 @@ func (g *Gateway) opsData(project string, now time.Time) opsData {
 			Ago: ago(now.Sub(p.At)), At: p.At.UTC().Format(time.RFC3339Nano), Connected: connected[p.Node], Recorded: recorded[p.Node],
 			Req: p.Req, Evidence: p.CurrentEvidence(now)})
 	}
+	if g.accounts != nil {
+		for _, h := range g.accounts.HostHolds(g.pilotNow()) {
+			o := opsHostHold{Connector: h.Connector, Kind: h.Kind, ID: h.ID, Rule: h.Rule, Pilot: h.Pilot,
+				Since: h.At.UTC().Format("01-02 15:04"), Until: "cleared"}
+			if h.Until != nil {
+				o.Until = h.Until.UTC().Format("01-02 15:04") + " UTC"
+			}
+			d.HostHolds = append(d.HostHolds, o)
+		}
+	}
 	d.CheckMode = g.cfg.Verify.Mode
 	for _, c := range g.checks.snapshot() {
 		d.Checks = append(d.Checks, opsCheck{Node: c.Node, Answers: c.Answers, Failed: c.Failed, Rules: c.rules(),
@@ -587,6 +603,10 @@ var opsTmpl = newPage("ops", template.FuncMap{
 <td data-label="What matched"><div class="ev">{{with .Evidence}}{{with .Fragment}}<code class="frag" data-fragment>{{.}}</code>{{end}}<span class="mut small">{{.Where}}{{with .Host}} · host <code data-host>{{.}}</code>{{end}}</span>{{else}}<span class="mut small">not kept (older than 14 days, or held before evidence was kept)</span>{{end}}{{with .Req}}<br><span class="mut small">request <code data-req>{{.}}</code></span>{{end}}</div></td>
 <td data-label="Held since">{{.Since}} UTC, {{.Ago}}</td>
 <td data-label="Clear">{{if .Recorded}}<form method="post" action="/account/ops/clear"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="at" value="{{.At}}"><button class="btn ghost" aria-label="Clear the {{.Rule}} hold of {{.Node}}">Clear hold</button></form>{{else}}<span class="mut small">not recorded yet</span>{{end}}</td></tr>{{end}}</table></div></div>{{end}}
+{{if .HostHolds}}<div class="card" id="host-holds"><h2>Held connector hosts ({{len .HostHolds}})</h2>
+<p class="mut small">A held pilot holds the machine it ran on (and, with the connector's <code>hold_users</code>, its user): a pilot bound to it ends at once, its credit withheld. Clearing the pilot's hold above lifts these too, or <code>aisathome-gateway accounts host-clear &lt;connector&gt; host|user &lt;id&gt;</code>.</p>
+<div class="table-wrap"><table><tr><th>Connector</th><th>Host or user</th><th>Rule</th><th>Pilot</th><th>Held since</th><th>Until</th></tr>
+{{range .HostHolds}}<tr data-host-hold="{{.Connector}}/{{.Kind}}/{{.ID}}"><td data-label="Connector">{{.Connector}}</td><td data-label="Host or user">{{.Kind}} <code>{{.ID}}</code></td><td data-label="Rule">{{.Rule}}</td><td data-label="Pilot"><code>{{.Pilot}}</code></td><td data-label="Held since">{{.Since}} UTC</td><td data-label="Until">{{.Until}}</td></tr>{{end}}</table></div></div>{{end}}
 {{with .Status}}
 <div class="card"><div class="card-head"><h2>Runner</h2>{{if .Runner.Paused}}<span class="badge paused">paused</span>{{end}}</div>
 <div class="kvs"><span>Queue service: <strong>{{.Runner.Service}}</strong></span><span>Free disk: <strong>{{printf "%.0f" .Runner.FreeGB}} GB</strong></span>

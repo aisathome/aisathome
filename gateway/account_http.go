@@ -690,6 +690,7 @@ type pageData struct {
 	Connectors []connectorCard
 	Pilots     []pilotRow
 	PilotsChat bool
+	HeldHosts  []heldHostRow // the account's connector hosts and users that are held (hostholds.go)
 }
 
 type nodeRow struct {
@@ -987,10 +988,13 @@ look at what passes through.</p>
 volunteers' machines only once the anti-retention measures and the privacy notice for them are in place.</p>{{end}}
 <form method="post" action="/account/pilots/chat">{{if .Account.PilotChatOn}}<input type="hidden" name="chat" value="off"><button class="btn secondary">Science only on my pilots</button>
 {{else}}<input type="hidden" name="chat" value="on"><button class="btn secondary">Also serve chat and API on my pilots</button>{{end}}</form>
+{{range .HeldHosts}}<p role="alert" data-held-host="{{.Kind}}-{{.ID}}"><span class="badge off">Held</span> {{.What}} gets no new pilots
+{{.Until}}: {{.Why}}. A pilot that starts on it meanwhile stops at once and earns no credit, and the pilot that was stopped earns none
+either. If you think this is a mistake, write to contact@aisathome.org.</p>{{end}}
 {{if .Pilots}}<div class="table-wrap"><table><tr><th>Pilot</th><th>State</th><th>Host</th><th>Started</th><th class="num">Served</th><th class="num">Answers</th><th class="num">Credit</th></tr>
 {{range .Pilots}}<tr data-pilot-id="{{.ID}}"><td><code>{{.ID}}</code></td><td><span class="badge">{{.State}}</span></td><td class="mut">{{.Host}}</td>
 <td class="mut">{{.Started.Format "2006-01-02 15:04"}}</td><td class="num">{{.Served}}</td><td class="num">{{.Requests}}</td>
-<td class="num">{{.Credit}}{{if not .Final}} <span class="mut small">pending</span>{{end}}</td></tr>{{end}}</table></div>
+<td class="num">{{if .Withheld}}<span class="mut" data-withheld>withheld</span>{{else}}{{.Credit}}{{if not .Final}} <span class="mut small">pending</span>{{end}}{{end}}</td></tr>{{end}}</table></div>
 <p class="hint">Pilot credit is granted through the connector (BOINC's own statistics), 24 hours after a pilot ends; it is not in the
 credit above.</p>{{else}}<p class="mut">No pilots yet.</p>{{end}}</div>{{end}}
 {{define "secret"}}<h1 id="secret-title">{{.Title}}</h1>
