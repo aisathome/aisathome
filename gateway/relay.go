@@ -114,7 +114,7 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 	if !req.logprobs && req.clientStream {
 		cover := g.mc.coverFor(n, nb)
 		if cover == nil && req.class == ClassScience {
-			cover = g.mc.scienceCover(n)
+			cover = g.mc.scienceCover(g, n)
 		}
 		for k, v := range cover {
 			nb[k] = v
@@ -122,7 +122,7 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 	}
 	raw, _ := json.Marshal(nb)
 	rl := &relay{g: g, w: w, ctx: r.Context(), req: req, n: n, model: model, gd: gd, reqID: reqID, raw: raw}
-	rl.replay = g.mc.replayCapture(n, model, req, reqID, nb, raw)
+	rl.replay = g.mc.replayCapture(g, n, model, req, reqID, nb, raw)
 	rl.mt = newMeter(nb, req.conv, g.tok)
 	rl.maxTokens = requestMaxTokens(nb, g.cfg.DefaultMaxTokens)
 	// A node may not send more than it was asked for: bounds memory (non-streaming answers are
@@ -743,7 +743,7 @@ func (rl *relay) onDone(m protocol.Msg) error {
 	if err != nil {
 		return fmt.Errorf("client gone at the end of the answer: %w", err)
 	}
-	rl.g.mc.replayOffer(rl.replay) // the answer reached its client: it may be replayed
+	replayOffer(rl.g, rl.replay) // the answer reached its client: it may be replayed
 	return nil
 }
 

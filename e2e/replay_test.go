@@ -122,6 +122,8 @@ func TestReplayChecksEndToEnd(t *testing.T) {
 	share := 1.0
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.Projects = []gateway.Project{{ID: "lab", KeySHA256: []string{sha(projectKey)}}}
+		// The trusted node's id is its token's: a node that only announces node-0 is not trusted.
+		c.NodeTokens["trusted-token"] = gateway.NodeToken{Operator: "own", NodeID: "node-0"}
 		c.ModelCheck = &gateway.ModelCheckConfig{Enabled: true, References: []gateway.ModelCheckReference{entry, other},
 			Tick: 10 * time.Millisecond, Interval: 20 * time.Millisecond, Recheck: 20 * time.Millisecond, CoverShare: &share,
 			Now: func() time.Time { return time.Now().Add(time.Duration(offset.Load())) },
@@ -129,7 +131,8 @@ func TestReplayChecksEndToEnd(t *testing.T) {
 				Tick: 10 * time.Millisecond, Mean: 10 * time.Millisecond}}
 	})
 	ctx := t.Context()
-	for _, id := range []string{"node-0", "node-1", "node-2"} {
+	r.startNode(ctx, "node-0", "trusted-token", servers["node-0"], 1)
+	for _, id := range []string{"node-1", "node-2"} {
 		r.startNode(ctx, id, "node-token", servers[id], 1)
 	}
 	r.startNodeCfg(ctx, node.Config{NodeID: "node-3", Token: "node-token", Upstream: servers["node-3"].URL,

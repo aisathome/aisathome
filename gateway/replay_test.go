@@ -4,6 +4,7 @@ package gateway
 import (
 	"encoding/json"
 	"math"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -74,26 +75,33 @@ func TestReplayCaptureQualifies(t *testing.T) {
 	nb := map[string]any{"n_probs": 20.0, "temperature": 0.6}
 	raw, _ := json.Marshal(nb)
 	cases := []struct {
-		name    string
-		n       *nodeConn
-		class   string
-		project string
-		nb      map[string]any
-		tokens  int
-		want    bool
+		name        string
+		n           *nodeConn
+		class       string
+		project     string
+		nb          map[string]any
+		tokens      int
+		want        bool
+		unconfirmed bool
 	}{
-		{"science with cover", vol, ClassScience, "lab", nb, 10, true},
-		{"a person's chat", vol, ClassChat, "", nb, 10, false},
-		{"an agent", vol, ClassAgent, "", nb, 10, false},
-		{"science without a project", vol, ClassScience, "", nb, 10, false},
-		{"science without cover", vol, ClassScience, "lab", map[string]any{"temperature": 0.6}, 10, false},
-		{"over max_context_tokens", vol, ClassScience, "lab", nb, 101, false},
-		{"a trusted node", &nodeConn{id: "n-trusted"}, ClassScience, "lab", nb, 10, false},
-		{"a trusted account's node", &nodeConn{id: "n-x", account: "gh:1"}, ClassScience, "lab", nb, 10, false},
-		{"a trusted account's pilot", &nodeConn{id: "p-0123456789ab", account: "gh:1", pilot: "p-0123456789ab"}, ClassScience, "lab", nb, 10, true},
+		{"science with cover", vol, ClassScience, "lab", nb, 10, true, false},
+		{"a person's chat", vol, ClassChat, "", nb, 10, false, false},
+		{"an agent", vol, ClassAgent, "", nb, 10, false, false},
+		{"science without a project", vol, ClassScience, "", nb, 10, false, false},
+		{"science without cover", vol, ClassScience, "lab", map[string]any{"temperature": 0.6}, 10, false, false},
+		{"over max_context_tokens", vol, ClassScience, "lab", nb, 101, false, false},
+		{"a trusted node", &nodeConn{id: "n-trusted", boundID: true}, ClassScience, "lab", nb, 10, false, false},
+		{"a trusted account's node", &nodeConn{id: "n-x", account: "gh:1", boundID: true}, ClassScience, "lab", nb, 10, false, false},
+		// An id a node only announces (a config token without node_id) is no trusted node: it is checked.
+		{"a trusted id, not its token's", &nodeConn{id: "n-trusted"}, ClassScience, "lab", nb, 10, true, false},
+		// A linked node its account has not confirmed as its own is no trusted node either.
+		{"a trusted account's unconfirmed node", &nodeConn{id: "n-y", account: "gh:1", boundID: true}, ClassScience, "lab", nb, 10, true, true},
+		{"an assistant message continued", vol, ClassScience, "lab", map[string]any{"n_probs": 20.0,
+			"messages": []any{map[string]any{"role": "user", "content": "u"}, map[string]any{"role": "assistant", "content": "a"}}}, 10, false, false},
+		{"a trusted account's pilot", &nodeConn{id: "p-0123456789ab", account: "gh:1", pilot: "p-0123456789ab"}, ClassScience, "lab", nb, 10, true, false},
 	}
 	for _, c := range cases {
-		got := rp.capture(c.n, "m", c.class, c.project, "req", c.nb, raw, c.tokens)
+		got := rp.capture(c.n, c.unconfirmed, "m", c.class, c.project, "req", c.nb, raw, c.tokens)
 		if (got != nil) != c.want {
 			t.Errorf("%s: kept %v, want %v", c.name, got != nil, c.want)
 		}
@@ -101,32 +109,41 @@ func TestReplayCaptureQualifies(t *testing.T) {
 			t.Errorf("%s: sampled %v, max_tokens %d", c.name, got.sampled, got.maxTokens)
 		}
 	}
-	if rp.coverFor(&nodeConn{id: "n-trusted"}, true) != nil {
+	if rp.coverFor(&nodeConn{id: "n-trusted", boundID: true}, true, false) != nil {
 		t.Error("cover for a trusted node")
 	}
-	if rp.coverFor(vol, false) != nil {
+	if rp.coverFor(vol, false, false) != nil {
 		t.Error("cover for a node that has not passed a model check")
 	}
 }
 
-// The requests kept are bounded: replayPerNode per node (the newest), replayMaxBytes in all; an answer
-// without usable probabilities is counted, not kept; a request past replayKeep is dropped.
+// keptCap is a capture whose positions spell its text ("a" each), as offer wants it.
+func keptCap(n *nodeConn, raw []byte, toks int) *replayCapture {
+	return &replayCapture{n: n, model: "m", reqID: "r", raw: raw, toks: replayToks(toks, 0.9), text: []byte(strings.Repeat("a", toks)), toolAt: -1}
+}
+
+// The requests kept are bounded: replayPerNode per node (the newest), replayMaxBytes in all, counting
+// their positions too; an answer without usable probabilities is counted, not kept; a request past
+// replayKeep is dropped.
 func TestReplayKeptIsBounded(t *testing.T) {
 	now := time.Now()
 	rp := testReplay(t, ReplayConfig{}, "", &now)
 	n := &nodeConn{id: "n-1"}
+	one := keptCap(n, []byte(strings.Repeat("x", 100)), 5).size()
+	if one <= 100+5*48 {
+		t.Fatalf("a capture's size %d leaves out its positions", one)
+	}
 	for i := 0; i < 3*replayPerNode; i++ {
-		c := &replayCapture{n: n, model: "m", reqID: "r", raw: []byte(strings.Repeat("x", 100)), toks: replayToks(5, 0.9)}
-		rp.offer(c)
+		rp.offer(keptCap(n, []byte(strings.Repeat("x", 100)), 5))
 	}
-	if k, b := rp.keptNow(); k != replayPerNode || b != replayPerNode*100 {
-		t.Fatalf("kept %d (%d bytes), want %d", k, b, replayPerNode)
+	if k, b := rp.keptNow(); k != replayPerNode || b != replayPerNode*one {
+		t.Fatalf("kept %d (%d bytes), want %d (%d)", k, b, replayPerNode, replayPerNode*one)
 	}
-	rp.offer(&replayCapture{n: n, model: "m", raw: []byte("y")})               // no probabilities
-	rp.offer(&replayCapture{n: n, model: "m", raw: []byte("y"), broken: true}) // a broken entry
+	rp.offer(&replayCapture{n: n, model: "m", raw: []byte("y"), toolAt: -1})               // no probabilities
+	rp.offer(&replayCapture{n: n, model: "m", raw: []byte("y"), broken: true, toolAt: -1}) // a broken entry
 	big := make([]byte, replayMaxBytes/2+1)
-	rp.offer(&replayCapture{n: &nodeConn{id: "n-2"}, model: "m", raw: big, toks: replayToks(5, 0.9)})
-	rp.offer(&replayCapture{n: &nodeConn{id: "n-3"}, model: "m", raw: big, toks: replayToks(5, 0.9)})
+	rp.offer(keptCap(&nodeConn{id: "n-2"}, big, 5))
+	rp.offer(keptCap(&nodeConn{id: "n-3"}, big, 5))
 	st := rp.snapshot().Models["m"]
 	if st.NoProbs != 2 || st.Skipped != 1 || st.Kept != replayPerNode*3+1 {
 		t.Errorf("stats: %+v", st)
@@ -143,6 +160,96 @@ func TestReplayKeptIsBounded(t *testing.T) {
 	}
 	if st := rp.snapshot().Models["m"]; st.NoReference != replayPerNode+1 {
 		t.Errorf("no reference: %d", st.NoReference)
+	}
+}
+
+// chunkJSON is a streamed chunk: content or reasoning text, a tool call, the positions' tokens, a
+// finish reason.
+func chunkJSON(content, reasoning string, tool bool, finish string, toks ...string) []byte {
+	delta := map[string]any{}
+	if content != "" {
+		delta["content"] = content
+	}
+	if reasoning != "" {
+		delta["reasoning_content"] = reasoning
+	}
+	if tool {
+		delta["tool_calls"] = []any{map[string]any{"index": 0, "function": map[string]any{"name": "bash", "arguments": "{}"}}}
+	}
+	ch := map[string]any{"index": 0, "delta": delta}
+	if finish != "" {
+		ch["finish_reason"] = finish
+	}
+	if len(toks) > 0 {
+		var lps []any
+		for _, tk := range toks {
+			bs := make([]int, len(tk))
+			for i := range tk {
+				bs[i] = int(tk[i])
+			}
+			lps = append(lps, map[string]any{"token": tk, "bytes": bs, "logprob": -0.1,
+				"top_logprobs": []any{map[string]any{"token": tk, "bytes": bs, "logprob": -0.1}}})
+		}
+		ch["logprobs"] = map[string]any{"content": lps}
+	}
+	b, _ := json.Marshal(map[string]any{"choices": []any{ch}})
+	return b
+}
+
+// A capture's positions must spell the answer the client got: the same text (white space and the
+// thinking tags aside) is kept; other text with valid probabilities is a failed replay at once, without
+// a reference; an answer that starts with a tool call is not judged; the few positions an engine holds
+// back before a tool call are left out; an answer cut at its length limit did not end by itself.
+func TestReplayBindsPositionsToTheAnswer(t *testing.T) {
+	run := func(chunks ...[]byte) *replayCapture {
+		c := &replayCapture{n: &nodeConn{id: "n-1"}, model: "m", toolAt: -1}
+		for _, ch := range chunks {
+			c.chunk(ch)
+		}
+		return c
+	}
+	honest := run(chunkJSON("", "<think>Let", false, "", "<think>", "Let"), chunkJSON("", " me think", false, "", " me", " think"),
+		chunkJSON("\n\nThe answer", "", false, "", "</think>", "\n\n", "The", " answer"), chunkJSON("", "", false, "stop"))
+	if r := honest.bind(); r != bindOK || len(honest.toks) != 8 || honest.cut {
+		t.Errorf("an honest answer: %d, %d positions, cut %v", r, len(honest.toks), honest.cut)
+	}
+	liar := run(chunkJSON("Something", "", false, "", "The"), chunkJSON(" else", "", false, "", " answer"))
+	if r := liar.bind(); r != bindMismatch {
+		t.Errorf("probabilities of another answer: %d", r)
+	}
+	extra := run(chunkJSON("The", "", false, "", "The", " answer")) // positions with no text the client got
+	if r := extra.bind(); r != bindMismatch {
+		t.Errorf("positions past the text: %d", r)
+	}
+	toolFirst := run(chunkJSON("", "", true, "", "<tool_call>"))
+	if r := toolFirst.bind(); r != bindNone {
+		t.Errorf("an answer that starts with a tool call: %d", r)
+	}
+	heldBack := run(chunkJSON("Run", "", false, "", "Run"), chunkJSON("", "", false, "", "<tool"), chunkJSON("", "", true, "", "_call>"))
+	if r := heldBack.bind(); r != bindOK || len(heldBack.toks) != 1 || heldBack.toolAt != 2 {
+		t.Errorf("held back before a tool call: %d, %d positions, tool at %d", r, len(heldBack.toks), heldBack.toolAt)
+	}
+	cut := run(chunkJSON("The", "", false, "", "The"), chunkJSON("", "", false, "length"))
+	if cut.bind() != bindOK || !cut.cut {
+		t.Error("an answer cut at its limit counts as ended")
+	}
+
+	// offer files a mismatch as a failed replay, and the group fails.
+	now := time.Now()
+	rp := testReplay(t, ReplayConfig{}, "", &now)
+	n := &nodeConn{id: "n-liar"}
+	for i := 0; i < 4; i++ {
+		c := run(chunkJSON("Something", "", false, "", "The"))
+		c.n, c.reqID = n, "req"
+		rp.offer(c)
+	}
+	st := rp.snapshot()
+	s := st.Nodes["n-liar"]
+	if st.Models["m"].Mismatched != 4 || s == nil || s.Fail != 1 || !strings.Contains(strings.Join(s.Checks[0].Reasons, ";"), "do not spell") {
+		t.Fatalf("mismatches filed: %+v %+v", st.Models["m"], s)
+	}
+	if k, _ := rp.keptNow(); k != 0 {
+		t.Error("a mismatched answer was kept for a replay")
 	}
 }
 
@@ -186,10 +293,13 @@ func TestReplayBody(t *testing.T) {
 	}
 	var m map[string]any
 	json.Unmarshal(b, &m)
-	for _, k := range []string{"top_p", "top_k", "min_p", "seed", "presence_penalty"} {
+	for _, k := range []string{"top_p", "top_k", "min_p", "seed"} {
 		if _, ok := m[k]; ok {
 			t.Errorf("%s kept", k)
 		}
+	}
+	if m["presence_penalty"] != 1.5 { // greedy, with the penalties the request had
+		t.Errorf("penalty dropped: %s", b)
 	}
 	if m["temperature"] != 0.0 || m["max_tokens"] != 32.0 || m["n_probs"] != 20.0 || m["stream"] != true || m["tools"] == nil ||
 		m["logit_bias"] == nil || len(m["messages"].([]any)) != 2 || m["chat_template_kwargs"] == nil {
@@ -443,5 +553,89 @@ func TestReplayRateKeysPilotsOnTheirHost(t *testing.T) {
 	rp.mu.Unlock()
 	if m := mean(d); m != 10*time.Minute {
 		t.Errorf("a pilot of another, new host: every %v", m)
+	}
+}
+
+// The emergency own-only switch stops replays too: no science prompt goes to a reference while it is
+// on, and the kept request waits (until replayKeep).
+func TestReplayRespectsOwnOnly(t *testing.T) {
+	now := time.Now()
+	rp := testReplay(t, ReplayConfig{TrustedNodes: []string{"n-trusted"}}, "", &now)
+	store, err := OpenAccountStore(filepath.Join(t.TempDir(), "accounts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := withRoutingForTest(&Gateway{log: quietLog(), accounts: store, mc: &modelChecker{replay: rp, st: ModelCheckState{Nodes: map[string]*ModelCheckNode{}}}})
+	ref := &nodeConn{id: "n-trusted", boundID: true, closed: make(chan struct{}), models: []protocol.ModelInfo{{Name: "m", Slots: 1}}}
+	g.addNodeForTest(ref)
+	n := &nodeConn{id: "n-1"}
+	rp.offer(keptCap(n, []byte("{}"), 5))
+	rp.mu.Lock()
+	rp.due[n.id] = now.Add(-time.Second)
+	rp.mu.Unlock()
+	g.ownOnlyNow.Store(true)
+	replayTick(g)
+	if st := rp.snapshot().Models["m"]; st.Sent != 0 || ref.inflight != 0 {
+		t.Fatalf("a replay sent under own-only: %+v, inflight %d", st, ref.inflight)
+	}
+	if k, _ := rp.keptNow(); k != 1 {
+		t.Errorf("the kept request was dropped: %d", k)
+	}
+}
+
+// When max_check_kl changes, the window's groups are judged again by the new limit at start: a failure
+// under the old one holds no one now. A mismatch stays a failure.
+func TestReplayRejudgesOnANewLimit(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	rp := testReplay(t, ReplayConfig{}, dir, &now)
+	rp.mu.Lock()
+	n := &nodeConn{id: "n-1"}
+	for i := 0; i < 8; i++ { // two groups at KL 0.01: failed under 0.0085
+		rp.fileLocked(n, "m", ReplayOne{At: now, Req: "r", Positions: 10, KLSum: 0.1, Diverge: -1}, now)
+	}
+	m := &nodeConn{id: "n-liar"}
+	for i := 0; i < 4; i++ {
+		rp.fileLocked(m, "m", ReplayOne{At: now, Req: "r", Diverge: -1, Flip: true, Mismatch: true}, now)
+	}
+	rp.mu.Unlock()
+	st := rp.snapshot()
+	if v, _, _ := st.Nodes["n-1"].Status(st.Thresholds); v != MCFail {
+		t.Fatalf("under 0.0085: %s", v)
+	}
+	if err := rp.save(); err != nil {
+		t.Fatal(err)
+	}
+	kl := 0.02
+	rp2 := testReplay(t, ReplayConfig{MaxCheckKL: &kl}, dir, &now)
+	st = rp2.snapshot()
+	if v, _, _ := st.Nodes["n-1"].Status(st.Thresholds); v != MCPass {
+		t.Errorf("under 0.02: %s %+v", v, st.Nodes["n-1"].Checks)
+	}
+	if st.Nodes["n-liar"].Checks[0].Verdict != modelcheck.Fail {
+		t.Errorf("a mismatch rejudged as a pass: %+v", st.Nodes["n-liar"].Checks)
+	}
+}
+
+// A pilot's failures count for its host from the start: the model check failing a connected pilot
+// before any replay marks its host, so the host's next pilots are replayed at x3.
+func TestReplayHostFromTheStart(t *testing.T) {
+	now := time.Now()
+	rp := testReplay(t, ReplayConfig{}, "", &now)
+	sci, err := openScienceDB("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sci.close() })
+	p, _, _ := sci.createPilot("boinc", "", now.Add(48*time.Hour), 10, 100, now)
+	sci.bindPilot("boinc", p.ID, "5", "11", "", "", now)
+	mc := &modelChecker{replay: rp, th: modelcheck.DefaultThresholds, st: ModelCheckState{Nodes: map[string]*ModelCheckNode{
+		p.ID: {Node: p.ID, Checks: []ModelCheckResult{{Verdict: modelcheck.Fail}, {Verdict: modelcheck.Fail}}}}}}
+	g := withRoutingForTest(&Gateway{log: quietLog(), sci: sci, mc: mc})
+	g.addNodeForTest(&nodeConn{id: p.ID, pilot: p.ID, closed: make(chan struct{})})
+	replayTick(g)
+	h := rp.snapshot().Hosts["boinc/11"]
+	if h == nil || h.LastFail.IsZero() {
+		t.Fatalf("the host of a pilot the model check failed, before any replay: %+v", h)
 	}
 }
