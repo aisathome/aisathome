@@ -117,9 +117,8 @@ func TestChatGatewayBusyIsNotRetried(t *testing.T) {
 		}()
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; {
-		g.mu.Lock()
-		n := len(g.node)
-		g.mu.Unlock()
+		var n int
+		g.editRoutingForTest(func(rs *routingView) { n = len(rs.node) })
 		if n == 2 {
 			break
 		}

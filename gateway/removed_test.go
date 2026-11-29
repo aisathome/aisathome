@@ -55,7 +55,9 @@ func TestRemovedTrustFieldsStart(t *testing.T) {
 		t.Errorf("the min_trust warning does not say what changes: %s", logs.String())
 	}
 	// Ignored, not kept: the old values change nothing.
-	if n := g.tokens["home-token"]; n.LegacyTrust != "trusted" || g.rulesFor("", n).terms {
+	var n NodeToken
+	g.editRoutingForTest(func(rs *routingView) { n = rs.tokens["home-token"] })
+	if n.LegacyTrust != "trusted" || g.rulesFor("", n).terms {
 		t.Errorf("a formerly trusted token: %+v", n)
 	}
 	if c := g.connector("boinc"); c == nil || !pilotScienceOnly(c, "1", false) {

@@ -52,9 +52,9 @@ func TestServeCapacityOperatorTerms(t *testing.T) {
 	s := &stickyRig{t, g}
 	a, b := s.node("a", "op-a", 0), s.node("b", "op-b", 0) // connected, operator terms not accepted
 	held := s.node("h", "op-h", 0)
-	g.mu.Lock()
-	held.held = true // a held node is not online and counts nowhere
-	g.mu.Unlock()
+	g.editRoutingForTest(func(*routingView) {
+		held.held = true // a held node is not online and counts nowhere
+	})
 
 	if got := statsServe(t, g); got != (serveCapacity{Chat: 0, Tools: 0, Science: 2}) {
 		t.Fatalf("serve before acceptance: %+v", got)
@@ -99,9 +99,9 @@ func TestServeCapacityOperatorTerms(t *testing.T) {
 	}
 
 	// a's operator accepts (the sweep sets this from the accounts file).
-	g.mu.Lock()
-	a.rules = nodeRules{terms: true}
-	g.mu.Unlock()
+	g.editRoutingForTest(func(*routingView) {
+		a.rules = nodeRules{terms: true}
+	})
 	if got := statsServe(t, g); got != (serveCapacity{Chat: 1, Tools: 1, Science: 2}) {
 		t.Fatalf("serve after acceptance: %+v", got)
 	}
@@ -131,9 +131,9 @@ func TestServeCapacityReasons(t *testing.T) {
 	s := newStickyRig(t)
 	g := s.g
 	n := s.node("n", "op-n", 0)
-	g.mu.Lock()
-	n.rules = nodeRules{terms: true}
-	g.mu.Unlock()
+	g.editRoutingForTest(func(*routingView) {
+		n.rules = nodeRules{terms: true}
+	})
 	check := func(name string, chat, science int, reason string) {
 		t.Helper()
 		c, online, why := g.serveCapacity(time.Now())
@@ -145,29 +145,29 @@ func TestServeCapacityReasons(t *testing.T) {
 
 	old := OperatorTermsVersion
 	OperatorTermsVersion = "draft-x"
-	g.mu.Lock()
-	n.rules = nodeRules{terms: false} // a draft is accepted by nobody (rulesFor)
-	g.mu.Unlock()
+	g.editRoutingForTest(func(*routingView) {
+		n.rules = nodeRules{terms: false} // a draft is accepted by nobody (rulesFor)
+	})
 	check("draft terms", 0, 1, whyTermsDraft)
 	OperatorTermsVersion = old
 
-	g.mu.Lock()
-	n.rules = nodeRules{terms: true}
-	n.pilot, n.deadline, n.scienceOnly = "p-1", time.Now().Add(time.Hour), true
-	g.mu.Unlock()
+	g.editRoutingForTest(func(*routingView) {
+		n.rules = nodeRules{terms: true}
+		n.pilot, n.deadline, n.scienceOnly = "p-1", time.Now().Add(time.Hour), true
+	})
 	check("pilot science only", 0, 1, whyPilotScience)
-	g.mu.Lock()
-	n.scienceOnly, n.registering = false, true
-	g.mu.Unlock()
+	g.editRoutingForTest(func(*routingView) {
+		n.scienceOnly, n.registering = false, true
+	})
 	check("pilot registering", 0, 0, whyPilotNotYet)
-	g.mu.Lock()
-	n.pilot, n.registering = "", false
-	g.mu.Unlock()
+	g.editRoutingForTest(func(*routingView) {
+		n.pilot, n.registering = "", false
+	})
 
 	g.cfg.ChatRulesOff = true
-	g.mu.Lock()
-	n.rules = nodeRules{}
-	g.mu.Unlock()
+	g.editRoutingForTest(func(*routingView) {
+		n.rules = nodeRules{}
+	})
 	check("rules off", 1, 1, "")
 	g.cfg.ChatRulesOff = false
 }

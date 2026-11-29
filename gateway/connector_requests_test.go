@@ -866,11 +866,11 @@ func TestPilotAccountChangeDuringRegistration(t *testing.T) {
 							return
 						default:
 						}
-						r.g.mu.Lock()
-						if x := r.g.node[id]; x != nil && !x.registering {
-							routable.Store(true)
-						}
-						r.g.mu.Unlock()
+						r.g.editRoutingForTest(func(rs *routingView) {
+							if x := rs.node[id]; x != nil && !x.registering {
+								routable.Store(true)
+							}
+						})
 						time.Sleep(time.Millisecond)
 					}
 				}()
@@ -890,12 +890,13 @@ func TestPilotAccountChangeDuringRegistration(t *testing.T) {
 			}
 			var n *nodeConn
 			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-				r.g.mu.Lock()
-				if x := r.g.node[id]; x != nil && !x.registering {
-					n = x
-				}
-				so := n != nil && n.scienceOnly
-				r.g.mu.Unlock()
+				var so bool
+				r.g.editRoutingForTest(func(rs *routingView) {
+					if x := rs.node[id]; x != nil && !x.registering {
+						n = x
+					}
+					so = n != nil && n.scienceOnly
+				})
 				if n != nil {
 					if !so {
 						t.Fatal("the switch turned off during registration did not count")

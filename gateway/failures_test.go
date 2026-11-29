@@ -176,7 +176,11 @@ func TestFailureCountsFromRequests(t *testing.T) {
 			}
 		}
 	}()
-	waitFor(t, func() bool { g.mu.Lock(); defer g.mu.Unlock(); return len(g.node) == 1 })
+	waitFor(t, func() bool {
+		var n int
+		g.editRoutingForTest(func(rs *routingView) { n = len(rs.node) })
+		return n == 1
+	})
 	ask := func(content string, maxTokens int) int {
 		t.Helper()
 		body, _ := json.Marshal(map[string]any{"model": "deep", "max_tokens": maxTokens,

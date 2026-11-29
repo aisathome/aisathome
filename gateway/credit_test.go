@@ -239,7 +239,7 @@ func TestExports(t *testing.T) {
 	}
 	s.SetUsername("gh:1", "O'Neil")
 	snapNodes := s.Snapshot()
-	g := &Gateway{accounts: s, credit: newCreditLedger(), node: map[string]*nodeConn{}}
+	g := withRoutingForTest(&Gateway{accounts: s, credit: newCreditLedger()})
 	now := time.Now()
 	for i, a := range snapNodes.Accounts {
 		g.credit.grant(a.Nodes[0].ID, a.ID, "", float64(10*(i+1)), a.Created, a.Nodes[0].Created, now)

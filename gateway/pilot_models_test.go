@@ -39,9 +39,9 @@ func setConnector(t *testing.T, g *Gateway, mod func(*Connector)) {
 // connectPilot adds a connected, registered science-only pilot serving "deep" and wakes waiters.
 func (s *stickyRig) connectPilot() *nodeConn {
 	n := s.node("p-000000000001", "acct-x", 0)
-	s.g.mu.Lock()
-	n.pilot, n.connector, n.deadline, n.scienceOnly = "p-000000000001", "boinc", time.Now().Add(time.Hour), true
-	s.g.mu.Unlock()
+	s.g.editRoutingForTest(func(*routingView) {
+		n.pilot, n.connector, n.deadline, n.scienceOnly = "p-000000000001", "boinc", time.Now().Add(time.Hour), true
+	})
 	s.g.signal()
 	return n
 }
@@ -264,9 +264,8 @@ func TestPilotCheckMatchesAllows(t *testing.T) {
 		for _, class := range []string{ClassChat, ClassAgent, ClassScience} {
 			base := func() *route { return &route{want: "deep", class: class, exclude: map[string]bool{}} }
 			check := func(name string, rt *route) {
-				g.mu.Lock()
-				want := rt.allows(pilot, now)
-				g.mu.Unlock()
+				var want bool
+				g.editRoutingForTest(func(*routingView) { want = rt.allows(pilot, now) })
 				if got := g.pilotsMayServe(rt); got != want {
 					t.Errorf("pilots_chat_enabled %v, %s, %s: pilotsMayServe %v, a connected pilot allowed %v", chat, class, name, got, want)
 				}

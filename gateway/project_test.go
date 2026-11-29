@@ -24,10 +24,9 @@ func (s *stickyRig) release(n *nodeConn, rt *route) {
 	s.g.signal()
 }
 
-func (s *stickyRig) waiters() int {
-	s.g.mu.Lock()
-	defer s.g.mu.Unlock()
-	return len(s.g.waiting)
+func (s *stickyRig) waiters() (n int) {
+	s.g.editRoutingForTest(func(rs *routingView) { n = len(rs.waiting) })
+	return n
 }
 
 func (s *stickyRig) waitWaiters(n int) {

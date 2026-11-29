@@ -225,9 +225,7 @@ func TestPressureNowDemand(t *testing.T) {
 		if probation {
 			n.probEnd = time.Now().Add(time.Hour)
 		}
-		g.mu.Lock()
-		g.node[id] = n
-		g.mu.Unlock()
+		g.addNodeForTest(n)
 		return n
 	}
 	add("t1", false, 2, 2)
@@ -291,9 +289,7 @@ func TestPressureNowScienceNodes(t *testing.T) {
 		n := &nodeConn{id: id, operator: "op-" + id, pending: map[string]*pendingReq{}, closed: make(chan struct{}),
 			models: []protocol.ModelInfo{{Name: "m", Slots: slots}}}
 		mod(n)
-		g.mu.Lock()
-		g.node[id] = n
-		g.mu.Unlock()
+		g.addNodeForTest(n)
 	}
 	add("n1", 1, func(*nodeConn) {})
 	add("p-000000000001", 2, func(n *nodeConn) {
@@ -495,9 +491,7 @@ func TestPressureDemandSharedSlots(t *testing.T) {
 		if pilotInProbation {
 			n.pilot, n.deadline, n.probEnd = "p-"+id, time.Now().Add(time.Hour), time.Now().Add(time.Hour)
 		}
-		g.mu.Lock()
-		g.node[id] = n
-		g.mu.Unlock()
+		g.addNodeForTest(n)
 	}
 	add("shared", false, 1) // a, b and c may use it
 	add("vol", true, 1)     // only c may
