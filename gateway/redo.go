@@ -190,5 +190,5 @@ func (g *Gateway) chargeUnsent(req *chatReq) {
 // countRedone counts, for the node and model of an attempt that failed at at, that its request was
 // redone on another node (failures.go): on the day of the failure, which a redo may follow after midnight.
 func (g *Gateway) countRedone(n *nodeConn, model string, at time.Time) {
-	g.fails.add(n.id, model, n.modelCtx(model), at, kindRedone)
+	g.fails.Add(n.id, model, n.modelCtx(model), at, kindRedone)
 }

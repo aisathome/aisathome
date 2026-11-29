@@ -170,7 +170,7 @@ func (r *redoRig) post(body string) (int, string) {
 func (r *redoRig) kinds(id string) map[string]int {
 	out := map[string]int{}
 	today := time.Now().UTC().Format(time.DateOnly)
-	for _, day := range r.g.fails.snapshot() {
+	for _, day := range r.g.fails.Snapshot() {
 		for _, row := range day.Rows {
 			if day.Day == today && row.Node == id {
 				for k, n := range row.Kinds {
@@ -759,7 +759,7 @@ func TestCountRedoneOnTheDayOfTheFailure(t *testing.T) {
 	n := &nodeConn{id: "a", models: []protocol.ModelInfo{{Name: "m", Ctx: 8192}}}
 	yesterday := time.Now().Add(-24 * time.Hour)
 	g.countRedone(n, "m", yesterday)
-	days := g.fails.snapshot()
+	days := g.fails.Snapshot()
 	found := false
 	for _, day := range days {
 		for _, row := range day.Rows {

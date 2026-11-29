@@ -7,17 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/coder/websocket"
 
+	"github.com/aisathome/aisathome/gateway/internal/failures"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -34,100 +33,6 @@ func TestEngineErrorKind(t *testing.T) {
 		if got := engineErrorKind([]byte(chunk)); got != want {
 			t.Errorf("%s: %q, want %q", chunk, got, want)
 		}
-	}
-}
-
-// The counts are per UTC day, node and model; they survive a save and a load, old days go, and a day
-// holds at most failuresMaxRows rows (the rest under "(other)").
-func TestFailureCountsKeepAndBound(t *testing.T) {
-	dir := t.TempDir()
-	now := time.Date(2026, 11, 28, 23, 59, 0, 0, time.UTC)
-	f := newFailureCounts()
-	f.path = filepath.Join(dir, FailuresFile)
-	f.add("n-a", "qwen3.8-27b-q3", 81920, now, kindOK, kindBadToolCalls)
-	f.add("n-a", "qwen3.8-27b-q3", 81920, now, kindFailedPrefix+"context_length_exceeded")
-	f.add("n-a", "qwen3.8-27b-q3", 81920, now.Add(2*time.Minute), kindOK) // the next UTC day
-	f.add("n-old", "qwen3.8-27b", 196608, now.AddDate(0, 0, -failuresKeepDays-1), kindOK)
-	for i := 0; i < failuresMaxRows+5; i++ {
-		f.add(fmt.Sprintf("n-%04d", i), "qwen3.8-27b", 196608, now, kindOK)
-	}
-	if err := f.save(); err != nil {
-		t.Fatal(err)
-	}
-	g := newFailureCounts()
-	g.load(f.path, slog.New(slog.NewTextHandler(io.Discard, nil)), now)
-	days := g.snapshot()
-	if len(days) != 2 || days[0].Day != "2026-11-28" || days[1].Day != "2026-11-29" {
-		t.Fatalf("days %+v", days)
-	}
-	var a, other *FailureRow
-	for _, r := range days[0].Rows {
-		switch r.Node {
-		case "n-a":
-			a = r
-		case failuresOther:
-			other = r
-		case "n-old":
-			t.Fatal("a day past failuresKeepDays was kept")
-		}
-	}
-	if len(days[0].Rows) != failuresMaxRows+1 || a == nil || a.Ctx != 81920 || a.Kinds[kindOK] != 1 ||
-		a.Kinds[kindBadToolCalls] != 1 || a.Kinds["failed:context_length_exceeded"] != 1 {
-		t.Fatalf("%d rows, n-a %+v", len(days[0].Rows), a)
-	}
-	if other == nil || other.Kinds[kindOK] != 6 { // n-a took a row before the 1000 others filled the day
-		t.Fatalf("other %+v", other)
-	}
-	f.add("n-\x1b[2J", strings.Repeat("m", 200)+"\n", 1, now, kindOK)
-	f.mu.Lock()
-	for _, r := range f.days["2026-11-28"] {
-		if strings.ContainsAny(r.Node+r.Model, "\x1b\n") || len(r.Model) > 128 {
-			t.Fatalf("unprintable or long name kept: %q %q", r.Node, r.Model)
-		}
-	}
-	f.mu.Unlock()
-	var nilCounts *failureCounts // a gateway part that is off
-	nilCounts.add("n", "m", 1, now, kindOK)
-	if nilCounts.save() != nil {
-		t.Fatal("nil save")
-	}
-}
-
-// The state file's format does not change: what the counts save, and what they save again after
-// loading that file, is internal/failures/testdata/failures.json byte for byte. A new format is a new
-// version, not an edit of that file.
-func TestFailuresFileFormat(t *testing.T) {
-	golden := filepath.Join("internal", "failures", "testdata", "failures.json")
-	want, err := os.ReadFile(golden)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Days far ahead: a save drops the days more than failuresKeepDays before today.
-	day := time.Date(2099, 1, 2, 12, 0, 0, 0, time.UTC)
-	dir := t.TempDir()
-	f := newFailureCounts()
-	f.path = filepath.Join(dir, "a.json")
-	f.add("n-b", "qwen3.8-27b", 196608, day, "ok", "ok", "bad_tool_calls")
-	f.add("n-a", "qwen3.8-27b-q3", 81920, day, "length_context", "failed:context_length_exceeded")
-	f.add("n-a", "qwen3.8-27b-q3", 81920, day.AddDate(0, 0, -1), "redone")
-	f.add("-", "(unknown)", 0, day, "refused:too_long")
-	f.add("n-\x1b[2J", "m\n", 0, day, "cancelled")
-	if err := f.save(); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := os.ReadFile(f.path); string(got) != string(want) {
-		t.Fatalf("saved\n%s\nwant\n%s", got, want)
-	}
-
-	g := newFailureCounts()
-	g.load(golden, slog.New(slog.NewTextHandler(io.Discard, nil)), day)
-	g.path = filepath.Join(dir, "b.json")
-	g.dirty = true
-	if err := g.save(); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := os.ReadFile(g.path); string(got) != string(want) {
-		t.Fatalf("saved after a load\n%s\nwant\n%s", got, want)
 	}
 }
 
@@ -239,7 +144,7 @@ func TestFailureCountsFromRequests(t *testing.T) {
 		t.Fatalf("too long: HTTP %d", code)
 	}
 
-	days := g.fails.snapshot()
+	days := g.fails.Snapshot()
 	if len(days) != 1 {
 		t.Fatalf("days %+v", days)
 	}
@@ -253,14 +158,14 @@ func TestFailureCountsFromRequests(t *testing.T) {
 	if small == nil || small.Model != "qwen3.8-27b-q3" || small.Ctx != 81920 || fmt.Sprint(small.Kinds) != fmt.Sprint(want) {
 		t.Fatalf("n-small %+v, want kinds %v", small, want)
 	}
-	if r := rows[failuresNoNode]; r == nil || r.Model != "deep" || r.Kinds["refused:too_long"] != 1 {
+	if r := rows[failures.NoNode]; r == nil || r.Model != "deep" || r.Kinds["refused:too_long"] != 1 {
 		t.Fatalf("refusals %+v", r)
 	}
 	// A refusal for a name no node offered keeps none of what the client typed.
 	g.countRefusal(&route{}, "my secret plan", "queue_full")
-	unknown := g.fails.snapshot()[0].Rows
+	unknown := g.fails.Snapshot()[0].Rows
 	for _, r := range unknown {
-		if strings.Contains(r.Model, "secret") || (r.Node == failuresNoNode && r.Model != "deep" && r.Model != "(unknown)") {
+		if strings.Contains(r.Model, "secret") || (r.Node == failures.NoNode && r.Model != "deep" && r.Model != "(unknown)") {
 			t.Fatalf("refusal row %+v", r)
 		}
 	}
