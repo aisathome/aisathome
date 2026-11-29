@@ -1,0 +1,13 @@
+<job_desc>
+    <task>
+        <application>aisathome-node</application>
+        <command_line>pilot --gateway wss://api.staging.aisathome.org/v1/node/connect --project-dir $PROJECT_DIR --model boinc_resolve(model.gguf) --credential-file credential --summary boinc_resolve(summary.json) --engine-archive boinc_resolve(engine.tar.xz) --engine-dir $PROJECT_DIR/engine --checkpoint pilot_checkpoint --fraction-done pilot_fraction --tier auto --work-unit</command_line>
+        <setenv>CUDA_VISIBLE_DEVICES=$GPU_DEVICE_NUM</setenv>
+        <setenv>PATH=/usr/local/bin:/usr/bin:/bin</setenv>
+        <append_cmdline_args/>
+        <checkpoint_filename>pilot_checkpoint</checkpoint_filename>
+        <fraction_done_filename>pilot_fraction</fraction_done_filename>
+        <multi_process/>
+        <time_limit>16200</time_limit>
+    </task>
+</job_desc>

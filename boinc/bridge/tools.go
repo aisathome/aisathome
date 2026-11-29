@@ -72,6 +72,16 @@ func tierArg(t Tier) string {
 	return ""
 }
 
+// legacyGatewayArg is --gateway for app versions before 1.04, whose job.xml names no gateway: only
+// with the configuration's pilot_gateway (Config.PilotGateway). The pilot from 1.04 on takes the
+// gateway from its job.xml and refuses a work unit's that differs.
+func legacyGatewayArg(c Config) string {
+	if c.PilotGateway != "" {
+		return " --gateway " + c.PilotGateway
+	}
+	return ""
+}
+
 func (t *ExecTools) CreateWork(ctx context.Context, name, credentialFile string, tier Tier) error {
 	if !appNameRe.MatchString(tier.App) {
 		return fmt.Errorf("create_work: app %q", tier.App)
@@ -79,8 +89,10 @@ func (t *ExecTools) CreateWork(ctx context.Context, name, credentialFile string,
 	args := []string{"--appname", tier.App, "--wu_name", name, "--batch", strconv.Itoa(t.cfg.Batch),
 		"--wu_template", t.cfg.WUTemplate, "--result_template", t.cfg.ResultTemplate,
 		// The wrapper refuses options it does not know and hands the task what follows
-		// --passthrough_child (the pilot app's job.xml).
-		"--command_line", "--passthrough_child --gateway " + t.cfg.PilotGateway + tierArg(tier)}
+		// --passthrough_child (the pilot app's job.xml), and the volunteer's app_config.xml
+		// <cmdline> after it. The gateway is the app version's own (its signed job.xml), never
+		// the work unit's: only a bridge with the legacy pilot_gateway still repeats it.
+		"--command_line", "--passthrough_child" + legacyGatewayArg(t.cfg) + tierArg(tier)}
 	if t.cfg.TargetHost > 0 {
 		args = append(args, "--target_host", strconv.FormatInt(t.cfg.TargetHost, 10))
 	}

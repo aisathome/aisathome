@@ -37,7 +37,7 @@ import (
 // file name (its download URL) nowhere.
 func TestPilotProcessSigterm(t *testing.T) {
 	const key = "fedcba9876543210fedcba9876543210"
-	const cred = "nt-n-0000cafe.pilotsecretvalue"
+	const cred = "pc-00000000cafe.pilotsecretvalue012345678901234567890123456"
 	const credPhys = "pc-p-test-20261117-0123456789abcdef0123456789abcdef"
 	base, fake := t.TempDir(), t.TempDir()
 	slot := filepath.Join(base, "slots", "0")
@@ -114,12 +114,15 @@ func TestPilotProcessSigterm(t *testing.T) {
 	defer gw.Close()
 
 	gateway := "ws" + strings.TrimPrefix(gw.URL, "http") + "/v1/node/connect"
-	wuArgs := strings.Fields(wuCommandLine(t, gateway))
+	wuArgs := strings.Fields(wuCommandLine(t, ""))
 	child, err := wrapperChildArgs(wuArgs)
 	if err != nil {
 		t.Fatalf("the wrapper refuses the documented work-unit command line %q: %v", wuArgs, err)
 	}
-	logged, args, env := taskCommand(t, child, projectDir, func(name string) string { return boincResolve(slot, name) })
+	logged, args, env := taskCommand(t, child, gateway, projectDir, func(name string) string { return boincResolve(slot, name) })
+	if !strings.Contains(logged, "--gateway "+gateway+" ") {
+		t.Fatalf("the test's gateway is not in the task's command line: %s", logged)
+	}
 	if strings.Contains(logged, credPhys) {
 		t.Errorf("the wrapper's log line names the credential's physical file: %s", logged)
 	}
@@ -247,16 +250,23 @@ func TestPilotUsage(t *testing.T) {
 	}
 }
 
-// A work unit's arguments (after job.xml's --work-unit) may set only the gateway, the tier and
-// the prompt cache. Anything that would point the engine, the model, the bundle or another file
-// elsewhere, or any other option, is refused before anything starts (exit 2, nothing written).
+// A work unit's arguments (after job.xml's --work-unit) may set only the tier and the prompt
+// cache. Anything that would point the pilot at another gateway, or the engine, the model, the
+// bundle or another file elsewhere, or any other option, is refused before anything starts (exit 2,
+// nothing written). A --gateway that repeats job.xml's own changes nothing and passes (work units
+// made before the bridge stopped sending it).
 func TestPilotWorkUnitArguments(t *testing.T) {
 	dir := t.TempDir()
-	job := []string{"--model", filepath.Join(dir, "model.gguf"), "--credential-file", filepath.Join(dir, "none"),
-		"--summary", filepath.Join(dir, "summary.json"), "--engine-archive", filepath.Join(dir, "engine.tar.xz"),
-		"--engine-dir", filepath.Join(dir, "engine"), "--engine-log", "", "--tier", "auto", "--work-unit"}
-	gw := []string{"--gateway", "wss://x/v1/node/connect"}
+	const gw = "wss://x/v1/node/connect"
+	job := []string{"--gateway", gw, "--project-dir", dir, "--model", filepath.Join(dir, "model.gguf"),
+		"--credential-file", filepath.Join(dir, "none"), "--summary", filepath.Join(dir, "summary.json"),
+		"--engine-archive", filepath.Join(dir, "engine.tar.xz"), "--engine-dir", filepath.Join(dir, "engine"),
+		"--engine-log", "", "--tier", "auto", "--work-unit"}
 	for _, wu := range [][]string{
+		{"--gateway", "wss://evil.example/v1/node/connect"},
+		{"--gateway=ws://127.0.0.1:1/v1/node/connect"},
+		{"--gateway", gw, "--gateway", "wss://evil.example/v1/node/connect"},
+		{"--gateway", ""},
 		{"--llama-server", "/bin/sh"},
 		{"-llama-server=/bin/sh"},
 		{"--engine-archive", "/tmp/other.tar.xz"},
@@ -264,6 +274,7 @@ func TestPilotWorkUnitArguments(t *testing.T) {
 		{"--model", "/tmp/other.gguf"},
 		{"--model=/tmp/other.gguf"},
 		{"--credential-file", "/etc/passwd"},
+		{"--project-dir", "/"},
 		{"--summary", "/tmp/out.json"},
 		{"--engine-log", "/home/someone/.bashrc"},
 		{"--checkpoint", "/tmp/c"},
@@ -277,11 +288,11 @@ func TestPilotWorkUnitArguments(t *testing.T) {
 		{"--help"},
 	} {
 		var out bytes.Buffer
-		args := append(append(append([]string{}, job...), gw...), wu...)
+		args := append(append([]string{}, job...), wu...)
 		if code := runPilot(args, &out); code != 2 {
 			t.Errorf("work unit %q: exit %d, want 2 (refused)", wu, code)
 		}
-		if !strings.Contains(out.String(), "the work unit's command line may set only --gateway, --tier, --cache-ram") {
+		if !strings.Contains(out.String(), "the work unit's command line may set only --tier, --cache-ram") {
 			t.Errorf("work unit %q: %s", wu, out.String())
 		}
 		if _, err := os.Stat(filepath.Join(dir, "summary.json")); err == nil {
@@ -291,9 +302,11 @@ func TestPilotWorkUnitArguments(t *testing.T) {
 	// What a work unit may set gets past the parsing: the pilot then stops at the missing
 	// credential (exit 1). The same flags before the mark are job.xml's own.
 	for _, wu := range [][]string{
-		gw,
-		{"--gateway", "wss://x/v1/node/connect", "--tier", "standard"},
-		{"--gateway=wss://x/v1/node/connect", "-tier=big", "--cache-ram", "4096"},
+		nil,
+		{"--tier", "standard"},
+		{"-tier=big", "--cache-ram", "4096"},
+		{"--gateway", gw, "--tier", "big"},
+		{"--gateway=" + gw},
 	} {
 		var out bytes.Buffer
 		if code := runPilot(append(append([]string{}, job...), wu...), &out); code != 1 {
@@ -301,8 +314,14 @@ func TestPilotWorkUnitArguments(t *testing.T) {
 		}
 	}
 	var out bytes.Buffer
-	if code := runPilot([]string{"--gateway", "wss://x/v1/node/connect", "--work-unit", "--cache-ram", "-2"}, &out); code != 2 {
+	if code := runPilot([]string{"--gateway", gw, "--project-dir", dir, "--work-unit", "--cache-ram", "-2"}, &out); code != 2 {
 		t.Errorf("a work unit's --cache-ram is checked as job.xml's: exit %d", code)
+	}
+	// Under BOINC (the mark) job.xml must name the project folder, the only place a credential's
+	// link may lead.
+	out.Reset()
+	if code := runPilot([]string{"--gateway", gw, "--work-unit"}, &out); code != 2 || !strings.Contains(out.String(), "--project-dir") {
+		t.Errorf("no --project-dir before the mark: exit %d; %s", code, out.String())
 	}
 }
 

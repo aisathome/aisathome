@@ -60,7 +60,7 @@ func TestExecToolsCreateWork(t *testing.T) {
 	}
 	want := strings.Join([]string{"--appname", "pilot", "--wu_name", "p-0123456789ab", "--batch", "2",
 		"--wu_template", "templates/pilot_in", "--result_template", "templates/pilot_out",
-		"--command_line", "--passthrough_child --gateway wss://gw.example/v1/node/connect",
+		"--command_line", "--passthrough_child",
 		"--target_host", "17",
 		"--remote_file", "https://example.org/model.gguf", "1000", strings.Repeat("a", 32), "pc-p-0123456789ab-ff", "--"}, "\n") + "\n"
 	if got := argsLog(t, cfg); got != want {
@@ -87,8 +87,8 @@ func TestExecToolsCreateWorkInTheTiersApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := argsLog(t, cfg)
-	if !strings.Contains(got, "--command_line\n--passthrough_child --gateway wss://gw.example/v1/node/connect --tier standard\n") {
-		t.Errorf("the standard tier's work unit does not name the pilot's tier:\n%s", got)
+	if !strings.Contains(got, "--command_line\n--passthrough_child --tier standard\n") {
+		t.Errorf("the standard tier's work unit does not name the pilot's tier, or names more:\n%s", got)
 	}
 	if !strings.HasPrefix(got, "--appname\npilot_std\n") ||
 		!strings.Contains(got, "--remote_file\nhttps://example.org/q3.gguf\n13146393504\n"+strings.Repeat("b", 32)+"\npc-p-0123456789ab-ff\n") {
@@ -96,6 +96,26 @@ func TestExecToolsCreateWorkInTheTiersApp(t *testing.T) {
 	}
 	if err := NewExecTools(cfg).CreateWork(ctx, "p-0123456789ab", "f", Tier{App: "-x"}); err == nil {
 		t.Error("create_work with an odd app name")
+	}
+}
+
+// The gateway is the app version's (its signed job.xml): a work unit names it only for a bridge
+// with the legacy pilot_gateway, for app versions before 1.04.
+func TestExecToolsCreateWorkGateway(t *testing.T) {
+	cfg := fakeProject(t, "")
+	tier := Tier{Name: "big", App: "pilot", Model: RemoteFile{URL: "https://example.org/m.gguf", NBytes: 1, MD5: strings.Repeat("b", 32)}}
+	if err := NewExecTools(cfg).CreateWork(ctx, "p-0123456789ab", "f", tier); err != nil {
+		t.Fatal(err)
+	}
+	if got := argsLog(t, cfg); !strings.Contains(got, "--command_line\n--passthrough_child --tier big\n") || strings.Contains(got, "--gateway") {
+		t.Errorf("a work unit names a gateway:\n%s", got)
+	}
+	cfg.PilotGateway = "wss://gw.example/v1/node/connect"
+	if err := NewExecTools(cfg).CreateWork(ctx, "p-0123456789ab", "f", tier); err != nil {
+		t.Fatal(err)
+	}
+	if got := argsLog(t, cfg); !strings.Contains(got, "--command_line\n--passthrough_child --gateway wss://gw.example/v1/node/connect --tier big\n") {
+		t.Errorf("the legacy pilot_gateway is not repeated:\n%s", got)
 	}
 }
 

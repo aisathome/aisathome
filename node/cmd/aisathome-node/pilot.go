@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -22,17 +23,19 @@ import (
 // wrapper appends what follows --passthrough_child in the work unit's command line after it
 // (<append_cmdline_args/>), and the client appends the volunteer's app_config.xml <cmdline> to
 // that. The work unit's part comes from the project's server, which signs nothing, so after the
-// mark the pilot takes only workUnitFlags: the gateway to serve, the tier (one of the signed tier
-// table's, whose pinned SHA-256 the model file must then have), and the prompt cache's size (a
-// volunteer's setting, documented in boinc/README.md). Everything that names a file or a program
-// (the model, the engine, its bundle and folder, the credential, the summary, the checkpoint and
-// log files, the client's folder) and the other limits come from job.xml alone; any other argument
-// after the mark is refused, and the pilot starts nothing. Without the mark (the pilot run by hand)
-// every argument is the caller's own.
+// mark the pilot takes only workUnitFlags: the tier (one of the signed tier table's, whose pinned
+// SHA-256 the model file must then have) and the prompt cache's size (a volunteer's setting,
+// documented in boinc/README.md, capped by the work unit's declared memory bound). Everything that
+// names a file, a program or a host (the gateway, the model, the engine, its bundle and folder, the
+// credential and the project folder it may link into, the summary, the checkpoint and log files,
+// the client's folder) and the other limits come from job.xml alone; any other argument after the
+// mark is refused, and the pilot starts nothing. The one exception is --gateway with exactly
+// job.xml's own value: work units made before the bridge stopped sending it carry it, and it
+// changes nothing. Without the mark (the pilot run by hand) every argument is the caller's own.
 const workUnitMark = "--work-unit"
 
 // workUnitFlags are the flags a work unit may set (workUnitMark).
-var workUnitFlags = []string{"gateway", "tier", "cache-ram"}
+var workUnitFlags = []string{"tier", "cache-ram"}
 
 // splitWorkUnit splits args at the first workUnitMark: job.xml's own arguments, and the work
 // unit's (nil without the mark).
@@ -54,7 +57,8 @@ func runPilot(args []string, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var o pilot.Options
 	fs.StringVar(&o.Gateway, "gateway", "", "the gateway's node URL (wss://host/v1/node/connect)")
-	fs.StringVar(&o.CredentialFile, "credential-file", "", "file holding the node credential")
+	fs.StringVar(&o.CredentialFile, "credential-file", "", "file holding the pilot credential")
+	fs.StringVar(&o.ProjectDir, "project-dir", "", "the BOINC project folder: a linked credential must be in it")
 	fs.StringVar(&o.Model, "model", "", "the GGUF model file")
 	fs.StringVar(&o.Tier, "tier", pilot.TierAuto, "engine settings tier: standard, big, or auto (the model file's tier, else the card's)")
 	fs.StringVar(&o.EngineArchive, "engine-archive", "", "the node's Linux bundle (.tar.xz), unpacked once under --engine-dir")
@@ -80,21 +84,12 @@ func runPilot(args []string, stderr io.Writer) int {
 		return 2
 	}
 	if marked {
-		// The work unit's arguments: the same flags, but only workUnitFlags are defined.
-		wfs := flag.NewFlagSet("pilot (work unit)", flag.ContinueOnError)
-		wfs.SetOutput(io.Discard)
-		fs.VisitAll(func(f *flag.Flag) {
-			if slices.Contains(workUnitFlags, f.Name) {
-				wfs.Var(f.Value, f.Name, f.Usage)
-			}
-		})
-		if err := wfs.Parse(wuArgs); err != nil || wfs.NArg() > 0 {
-			if err == nil {
-				err = fmt.Errorf("unexpected arguments %q", wfs.Args())
-			}
-			fmt.Fprintf(stderr, "pilot: the work unit's command line may set only --%s: %v\n",
-				strings.Join(workUnitFlags, ", --"), err)
+		if o.ProjectDir == "" {
+			fmt.Fprintln(stderr, "pilot: job.xml must set --project-dir before "+workUnitMark)
 			return 2
+		}
+		if code := parseWorkUnit(fs, wuArgs, o.Gateway, stderr); code != 0 {
+			return code
 		}
 	}
 	if o.StopBudget < 3*time.Second || o.StopBudget > pilot.MaxStopBudget {
@@ -134,6 +129,37 @@ func runPilot(args []string, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return pilot.Run(ctx, o, pilot.Deps{Log: log, EngineOutput: engineOut, ModelPin: pilotModelPin}).Code
+}
+
+// parseWorkUnit parses the work unit's arguments (after workUnitMark) into fs's values: only
+// workUnitFlags are defined, plus --gateway, which must repeat job.xml's (gateway). It returns 0, or
+// the exit code after saying why it refused.
+func parseWorkUnit(fs *flag.FlagSet, args []string, gateway string, stderr io.Writer) int {
+	wfs := flag.NewFlagSet("pilot (work unit)", flag.ContinueOnError)
+	wfs.SetOutput(io.Discard)
+	fs.VisitAll(func(f *flag.Flag) {
+		if slices.Contains(workUnitFlags, f.Name) {
+			wfs.Var(f.Value, f.Name, f.Usage)
+		}
+	})
+	wuGateway := wfs.String("gateway", "", "")
+	err := wfs.Parse(args)
+	if err == nil && wfs.NArg() > 0 {
+		err = fmt.Errorf("unexpected arguments %q", wfs.Args())
+	}
+	if err == nil {
+		wfs.Visit(func(f *flag.Flag) {
+			if f.Name == "gateway" && *wuGateway != gateway {
+				err = errors.New("--gateway: the gateway is the app version's (job.xml), not the work unit's")
+			}
+		})
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "pilot: the work unit's command line may set only --%s: %v\n",
+			strings.Join(workUnitFlags, ", --"), err)
+		return 2
+	}
+	return 0
 }
 
 // pilotModelPin is nil (the tiers' own pins) but in this package's tests, whose pilot runs with a

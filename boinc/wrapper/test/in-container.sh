@@ -44,10 +44,10 @@ run() {  # run <job> [wrapper args...]: copy the slot, run the wrapper in it, ke
 }
 
 # 1. pilot-shaped job
-run pilot --device 0 --passthrough_child --gateway wss://gateway.invalid/v1/node/connect
+run pilot --device 0 --passthrough_child --tier big
 s=/tmp/pilot/slot
 [ "$(cat $s/wrapper_exit)" = 0 ]; res pilot-exit-0 $?
-has $s/task-args.txt "pilot --model ../project/model_ab12.gguf --credential-file credential --summary ../project/summary_cd34.json --work-unit --gateway wss://gateway.invalid/v1/node/connect"; res pilot-args-resolved-and-passthrough $?
+has $s/task-args.txt "pilot --model ../project/model_ab12.gguf --credential-file credential --summary ../project/summary_cd34.json --work-unit --tier big"; res pilot-args-resolved-and-passthrough $?
 has $s/task-env.txt "CUDA_VISIBLE_DEVICES=0" && has $s/task-env.txt "PATH=/usr/local/bin:/usr/bin:/bin"; res pilot-setenv-macro $?
 [ -s $s/task-env.txt ] && ! grep -q '^HOSTNAME=\|^HOME=' $s/task-env.txt; res pilot-env-only-setenv $?
 [ "$(cat /tmp/pilot/project/summary_cd34.json 2>/dev/null)" = '{"requests":0}' ]; res pilot-output-via-softlink $?

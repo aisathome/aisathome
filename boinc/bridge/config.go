@@ -24,9 +24,12 @@ type Config struct {
 	Connector string `json:"connector"`
 	// KeyFile holds the connector key (one line). Only the bridge reads it.
 	KeyFile string `json:"key_file"`
-	// PilotGateway is the node WebSocket a pilot connects to, as its work unit's command line
-	// carries it ("wss://api.example.org/v1/node/connect").
-	PilotGateway string `json:"pilot_gateway"`
+	// PilotGateway is legacy, for app versions before 1.04: the node WebSocket a pilot connects to
+	// ("wss://api.example.org/v1/node/connect"), repeated on every work unit's command line. From
+	// 1.04 on the gateway is in the app version's signed job.xml (job-staging.xml for a staging
+	// app), the pilot refuses a work unit's gateway that differs, and this stays unset: a work unit
+	// comes from the project's server, which signs nothing.
+	PilotGateway string `json:"pilot_gateway,omitempty"`
 
 	// ProjectDir is the BOINC project's directory (bin/, templates/, download/, config.xml).
 	ProjectDir string `json:"project_dir"`
@@ -161,9 +164,11 @@ func (c *Config) check() error {
 	if c.KeyFile == "" {
 		bad("key_file: the file with the connector key")
 	}
-	if u, err := url.Parse(c.PilotGateway); err != nil || (u.Scheme != "wss" && u.Scheme != "ws") || u.Host == "" ||
-		u.Path != "/v1/node/connect" || u.RawQuery != "" {
-		bad("pilot_gateway: wss://host/v1/node/connect")
+	if c.PilotGateway != "" {
+		if u, err := url.Parse(c.PilotGateway); err != nil || (u.Scheme != "wss" && u.Scheme != "ws") || u.Host == "" ||
+			u.Path != "/v1/node/connect" || u.RawQuery != "" {
+			bad("pilot_gateway: wss://host/v1/node/connect (legacy: only for app versions before 1.04)")
+		}
 	}
 	if !filepath.IsAbs(c.ProjectDir) {
 		bad("project_dir: the BOINC project's directory, an absolute path")
