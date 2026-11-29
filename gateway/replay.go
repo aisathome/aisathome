@@ -19,7 +19,10 @@
 //
 // How often: each node has its own rate (checks_per_node_hour, default 2), raised for nodes in their
 // first replayNewFor and for nodes that failed a check (replay or model check) in their window, and
-// lowered for a long clean record; the replay of a node falls due at exponential intervals with that
+// lowered for a long clean record. A pilot is a new node every work unit, so its record is its
+// connector host's (ReplayHost: BOINC's host id from the bind): a host with a long clean record is not
+// checked as new with every pilot, and a host one of whose pilots failed stays checked more often across
+// its pilots, for replayKeepNodes; the replay of a node falls due at exponential intervals with that
 // mean and takes one of its recent qualifying requests at random. A replay takes only a free slot of
 // a reference node that no waiting request could use (reserveCheckSlot), yields to any request that
 // then waits for it, and is dropped when no reference node of the model is free within replayKeep.
@@ -155,6 +158,15 @@ func (s *ReplayNode) Status(th modelcheck.Thresholds) (verdict string, worstKL f
 	return (&ModelCheckNode{Checks: s.Checks}).Status(th)
 }
 
+// ReplayHost is what the replay checks know about one connector host (a BOINC host), over all its
+// pilots: a pilot's rate is weighted by its host's record, not by its own (one work unit).
+type ReplayHost struct {
+	FirstSeen time.Time `json:"first_seen"`
+	LastSeen  time.Time `json:"last_seen"`
+	Replays   int       `json:"replays"`            // its pilots' compared replays
+	LastFail  time.Time `json:"last_fail,omitzero"` // when one of its pilots' results (replay or model check) was last suspect or fail
+}
+
 // ReplayStats counts one model's replays, for the operator (what they cost, what they find).
 type ReplayStats struct {
 	Kept        int     `json:"kept"`         // qualifying answers kept for a replay
@@ -183,6 +195,7 @@ type ReplayState struct {
 	Withhold       bool                    `json:"withhold"`
 	Source         string                  `json:"source"`
 	Nodes          map[string]*ReplayNode  `json:"nodes"`
+	Hosts          map[string]*ReplayHost  `json:"hosts,omitempty"` // by "<connector>/<host>"
 	Models         map[string]*ReplayStats `json:"models"`
 }
 
@@ -247,6 +260,7 @@ type replayChecker struct {
 	kept    map[string][]*replayCapture // node id: its recent qualifying requests, oldest first
 	bytes   int                         // of kept
 	due     map[string]time.Time        // node id: when its next replay falls due
+	hostOf  map[string]string           // pilot id: its connector host, "<connector>/<host>" ("": not bound)
 	running map[string]bool             // node id: a replay of it in flight
 	dirty   bool
 	rng     *rand.Rand
@@ -257,7 +271,7 @@ type replayChecker struct {
 func newReplayChecker(cfg ReplayConfig, th modelcheck.Thresholds, mcCover float64, stateDir string, log *slog.Logger, now func() time.Time) (*replayChecker, error) {
 	rp := &replayChecker{cfg: cfg, th: th, byModel: map[string]replaySource{}, trustedN: map[string]bool{}, trustedA: map[string]bool{},
 		cover: mcCover, rate: defaultReplayRate, maxCtx: defaultReplayMaxCtx, log: log, now: now,
-		kept: map[string][]*replayCapture{}, due: map[string]time.Time{}, running: map[string]bool{},
+		kept: map[string][]*replayCapture{}, due: map[string]time.Time{}, running: map[string]bool{}, hostOf: map[string]string{},
 		rng: rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))}
 	source := func(name string) (replaySource, error) {
 		if name == "" {
@@ -325,7 +339,7 @@ func newReplayChecker(cfg ReplayConfig, th modelcheck.Thresholds, mcCover float6
 		}
 		rp.th.MaxCheckKL = *cfg.MaxCheckKL
 	}
-	rp.st = ReplayState{Nodes: map[string]*ReplayNode{}, Models: map[string]*ReplayStats{}}
+	rp.st = ReplayState{Nodes: map[string]*ReplayNode{}, Hosts: map[string]*ReplayHost{}, Models: map[string]*ReplayStats{}}
 	if stateDir != "" {
 		rp.path = filepath.Join(stateDir, ReplayCheckFile)
 		if s, err := ReadReplayState(stateDir); err == nil {
@@ -335,6 +349,9 @@ func newReplayChecker(cfg ReplayConfig, th modelcheck.Thresholds, mcCover float6
 			}
 			if rp.st.Models == nil {
 				rp.st.Models = map[string]*ReplayStats{}
+			}
+			if rp.st.Hosts == nil {
+				rp.st.Hosts = map[string]*ReplayHost{}
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			log.Error("replay check results not read; starting afresh", "err", err)
@@ -479,24 +496,34 @@ func (rp *replayChecker) offer(c *replayCapture) {
 }
 
 // meanLocked is the mean time between two replays of node s: an hour over the rate, weighted by risk
-// (mcBad: the model check's result for it is suspect or fail). Caller holds rp.mu.
-func (rp *replayChecker) meanLocked(s *ReplayNode, mcBad bool, now time.Time) time.Duration {
+// (mcBad: the model check's result for it is suspect or fail). A pilot bound to a connector host (host,
+// "" for any other node) is weighted by the host's record: new while the host is, failed while one of
+// its pilots failed in the last replayKeepNodes, clean after replayCleanAfter of its pilots' replays.
+// Caller holds rp.mu.
+func (rp *replayChecker) meanLocked(s *ReplayNode, mcBad bool, host string, now time.Time) time.Duration {
 	if rp.cfg.Mean > 0 {
 		return rp.cfg.Mean
 	}
-	w := 1.0
-	if s == nil || now.Sub(s.FirstSeen) < replayNewFor {
-		w *= 3
-	}
-	bad := mcBad
+	nodeBad := mcBad
 	if s != nil {
 		if v, _, _ := s.Status(rp.th); v == MCFail || v == MCSuspect {
-			bad = true
+			nodeBad = true
 		}
+	}
+	isNew, bad, clean := s == nil || now.Sub(s.FirstSeen) < replayNewFor, nodeBad, s != nil && s.Replays >= replayCleanAfter
+	if host != "" {
+		h := rp.st.Hosts[host]
+		isNew = h == nil || now.Sub(h.FirstSeen) < replayNewFor
+		bad = nodeBad || (h != nil && !h.LastFail.IsZero() && now.Sub(h.LastFail) < replayKeepNodes)
+		clean = h != nil && h.Replays >= replayCleanAfter
+	}
+	w := 1.0
+	if isNew {
+		w *= 3
 	}
 	if bad {
 		w *= 3
-	} else if s != nil && s.Replays >= replayCleanAfter {
+	} else if clean {
 		w /= 2
 	}
 	r := min(rp.rate*w, maxReplayRate)
@@ -546,6 +573,22 @@ func replayTick(g *Gateway) {
 	}
 	g.mc.mu.Unlock()
 
+	// The connector host of each pilot with kept requests, once per pilot (its bind does not change).
+	var look []*nodeConn
+	rp.mu.Lock()
+	for id, l := range rp.kept {
+		if _, ok := rp.hostOf[id]; !ok && len(l) > 0 && l[0].n.pilot != "" {
+			look = append(look, l[0].n)
+		}
+	}
+	rp.mu.Unlock()
+	found := map[string]string{}
+	for _, n := range look {
+		if h, ok := pilotHost(g, n.pilot); ok {
+			found[n.id] = h
+		}
+	}
+
 	type job struct {
 		c    *replayCapture
 		src  replaySource
@@ -553,6 +596,24 @@ func replayTick(g *Gateway) {
 	}
 	var jobs []job
 	rp.mu.Lock()
+	for id, h := range found {
+		rp.hostOf[id] = h
+	}
+	for id, h := range rp.hostOf {
+		if h == "" {
+			continue
+		}
+		if _, live := byID[id]; !live {
+			if _, kept := rp.kept[id]; !kept && !rp.running[id] {
+				delete(rp.hostOf, id) // the pilot has left: nothing more to file for it
+			}
+			continue
+		}
+		rp.noteHostLocked(h, now)
+		if mcBad[id] {
+			rp.st.Hosts[h].LastFail = now.UTC()
+		}
+	}
 	for id, s := range rp.st.Nodes {
 		if c, ok := byID[id]; ok && !s.HeldAt.IsZero() && !c.held && !rp.running[id] {
 			rp.log.Info("replay checks: a held node was cleared; its checks start afresh", "node", id)
@@ -579,7 +640,7 @@ func replayTick(g *Gateway) {
 		s := rp.st.Nodes[id]
 		next, ok := rp.due[id]
 		if !ok {
-			rp.due[id] = now.Add(rp.expDelayLocked(rp.meanLocked(s, mcBad[id], now)))
+			rp.due[id] = now.Add(rp.expDelayLocked(rp.meanLocked(s, mcBad[id], rp.hostOf[id], now)))
 			continue
 		}
 		if rp.running[id] || now.Before(next) || (s != nil && !s.HeldAt.IsZero()) {
@@ -632,7 +693,7 @@ func replayTick(g *Gateway) {
 			}
 		}
 		rp.running[id] = true
-		rp.due[id] = now.Add(rp.expDelayLocked(rp.meanLocked(rp.st.Nodes[id], mcBad[id], now)))
+		rp.due[id] = now.Add(rp.expDelayLocked(rp.meanLocked(rp.st.Nodes[id], mcBad[id], rp.hostOf[id], now)))
 		rp.statsLocked(j.c.model).Sent += len(chosen)
 		rp.dirty = true
 		rp.mu.Unlock()
@@ -642,6 +703,37 @@ func replayTick(g *Gateway) {
 			replayRun(g, j.c, j.src, chosen)
 		}()
 	}
+}
+
+// noteHostLocked returns connector host h's record, made at its first sight, seen at now. Caller holds rp.mu.
+func (rp *replayChecker) noteHostLocked(h string, now time.Time) *ReplayHost {
+	x := rp.st.Hosts[h]
+	if x == nil {
+		x = &ReplayHost{FirstSeen: now.UTC()}
+		rp.st.Hosts[h] = x
+		rp.dirty = true
+	}
+	x.LastSeen = now.UTC()
+	return x
+}
+
+// pilotHost is pilot's connector host as "<connector>/<host>" from its record ("" when it is not bound);
+// false when the record cannot be read now (tried again later).
+func pilotHost(g *Gateway, pilot string) (string, bool) {
+	if g.sci == nil {
+		return "", true
+	}
+	p, err := g.sci.pilot("", pilot)
+	if errors.Is(err, errNoPilot) {
+		return "", true
+	}
+	if err != nil {
+		return "", false
+	}
+	if p.Host == "" {
+		return "", p.State != PilotCreated
+	}
+	return p.Connector + "/" + p.Host, true
 }
 
 // releaseCheckSlot frees a slot reserveCheckSlot took and that no request used.
@@ -739,6 +831,10 @@ func (rp *replayChecker) fileLocked(n *nodeConn, model string, one ReplayOne, no
 	st.KL[b]++
 	st.KLMax = max(st.KLMax, kl)
 	s.Replays++
+	host := rp.hostOf[n.id]
+	if host != "" {
+		rp.noteHostLocked(host, now).Replays++
+	}
 	s.Recent = append(s.Recent, one)
 	if len(s.Recent) > replayRecent {
 		s.Recent = slices.Clone(s.Recent[len(s.Recent)-replayRecent:])
@@ -761,6 +857,9 @@ func (rp *replayChecker) fileLocked(n *nodeConn, model string, one ReplayOne, no
 		st.FailedGroup++
 	}
 	after, worst, flips := s.Status(rp.th)
+	if host != "" && (after == MCFail || after == MCSuspect) {
+		rp.st.Hosts[host].LastFail = now.UTC() // the host's next pilots are checked more often too
+	}
 	rp.log.Info("replay check", "node", n.id, "operator", n.operator, "model", model, "check", c.Verdict,
 		"kl", fmt.Sprintf("%.4f", c.KL), "flips", c.Flips, "result", after)
 	if after != MCFail {
@@ -824,6 +923,12 @@ func (rp *replayChecker) save() error {
 			rp.dirty = true
 		}
 	}
+	for h, s := range rp.st.Hosts {
+		if now.Sub(s.LastSeen) > replayKeepNodes {
+			delete(rp.st.Hosts, h)
+			rp.dirty = true
+		}
+	}
 	if !rp.dirty && now.Sub(rp.st.LastSaved) < time.Hour {
 		rp.mu.Unlock()
 		return nil
@@ -856,6 +961,11 @@ func (rp *replayChecker) snapshot() ReplayState {
 		c := *n
 		c.Checks, c.Recent, c.Group = slices.Clone(n.Checks), slices.Clone(n.Recent), slices.Clone(n.Group)
 		s.Nodes[id] = &c
+	}
+	s.Hosts = make(map[string]*ReplayHost, len(rp.st.Hosts))
+	for h, x := range rp.st.Hosts {
+		c := *x
+		s.Hosts[h] = &c
 	}
 	s.Models = make(map[string]*ReplayStats, len(rp.st.Models))
 	for m, st := range rp.st.Models {

@@ -359,3 +359,89 @@ func TestReplayOpsCard(t *testing.T) {
 		}
 	}
 }
+
+// A pilot is a new node every work unit: its replay rate is weighted by its BOINC host's record, not by
+// its own. A host with a long clean record is not replayed as new with every pilot; a host one of whose
+// pilots failed stays replayed more often across its pilots; a standing node keeps its own record.
+func TestReplayRateKeysPilotsOnTheirHost(t *testing.T) {
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	rp := testReplay(t, ReplayConfig{}, "", &now) // 2 an hour before the weights
+	sci, err := openScienceDB("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sci.close() })
+	pilot := func(host string) string {
+		p, _, err := sci.createPilot("boinc", "", now.Add(48*time.Hour), 10, 100, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if host != "" {
+			if _, err := sci.bindPilot("boinc", p.ID, "5", host, "", "", now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return p.ID
+	}
+	g := withRoutingForTest(&Gateway{log: quietLog(), sci: sci, mc: &modelChecker{replay: rp, st: ModelCheckState{Nodes: map[string]*ModelCheckNode{}}}})
+	// The scheduler learns each pilot's host from its record (once), for pilots with kept requests.
+	a, unbound := pilot("11"), pilot("")
+	if h, ok := pilotHost(g, unbound); h != "" || ok {
+		t.Errorf("a pilot not bound yet: %q %v (looked up again later)", h, ok)
+	}
+	na := &nodeConn{id: a, pilot: a, closed: make(chan struct{})}
+	g.addNodeForTest(na)
+	rp.offer(&replayCapture{n: na, model: "m", raw: []byte("{}"), toks: replayToks(5, 0.9)})
+	replayTick(g)
+	rp.mu.Lock()
+	host, rec := rp.hostOf[a], rp.st.Hosts["boinc/11"]
+	rp.mu.Unlock()
+	if host != "boinc/11" || rec == nil {
+		t.Fatalf("host of the pilot: %q, record %+v", host, rec)
+	}
+
+	mean := func(id string) time.Duration {
+		rp.mu.Lock()
+		defer rp.mu.Unlock()
+		return rp.meanLocked(rp.st.Nodes[id], false, rp.hostOf[id], now)
+	}
+	if m := mean(a); m != 10*time.Minute {
+		t.Errorf("a pilot of a new host: every %v, want 10m (new: x3)", m)
+	}
+	// Ten days and 150 clean replays later, a fresh pilot of the same host is not new: half the rate.
+	rp.mu.Lock()
+	rec.FirstSeen, rec.Replays = now.Add(-10*24*time.Hour), 150
+	b := pilot("11")
+	rp.hostOf[b] = "boinc/11"
+	rp.mu.Unlock()
+	if m := mean(b); m != time.Hour {
+		t.Errorf("a fresh pilot of a host with a long clean record: every %v, want 1h", m)
+	}
+	// A standing node keeps its own record: new at first.
+	if m := mean("n-standing"); m != 10*time.Minute {
+		t.Errorf("a new standing node: every %v, want 10m", m)
+	}
+	// One of the host's pilots fails its replays: the host's next pilots stay at x3.
+	nb := &nodeConn{id: b, pilot: b}
+	rp.mu.Lock()
+	for i := 0; i < 2*rp.th.GroupSize; i++ {
+		rp.fileLocked(nb, "m", ReplayOne{At: now, Req: "r", Positions: 10, KLSum: 5, Diverge: -1}, now)
+	}
+	if rec.LastFail.IsZero() || rec.Replays != 150+2*rp.th.GroupSize {
+		t.Errorf("host after a failing pilot: %+v", rec)
+	}
+	c := pilot("11")
+	rp.hostOf[c] = "boinc/11"
+	rp.mu.Unlock()
+	if m := mean(c); m != 10*time.Minute { // x3, where the clean record gave x0.5
+		t.Errorf("the next pilot of a host whose pilot failed: every %v, want 10m (x3)", m)
+	}
+	// A pilot of another host is new.
+	d := pilot("12")
+	rp.mu.Lock()
+	rp.hostOf[d] = "boinc/12"
+	rp.mu.Unlock()
+	if m := mean(d); m != 10*time.Minute {
+		t.Errorf("a pilot of another, new host: every %v", m)
+	}
+}

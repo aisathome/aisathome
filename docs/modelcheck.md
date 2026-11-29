@@ -283,10 +283,16 @@ serving the same model, then compares the two answers (`gateway/replay.go`).
   probabilities.
 - **How often.** Each node falls due at random (exponential) intervals. The mean rate is
   `checks_per_node_hour` (default 2), weighted by risk:
-  - times 3 in a node's first 6 hours (a pilot is a new node every work unit);
+  - times 3 in a node's first 6 hours;
   - times 3 when its replay or model-check result is suspect or fail;
   - half after 100 clean replays;
   - never more than 60 an hour.
+
+  A pilot is a new node every work unit, so a pilot is weighted by its BOINC host's record (connector
+  and host id, from the bind; `hosts` in the results file) instead of its own. It counts as new only
+  while the host is, and as clean after 100 replays of the host's pilots. It counts as failed while
+  any pilot of the host had a suspect or failing result (replay or model check) in the last 30 days,
+  so a host whose pilot failed stays at times 3 across its pilots.
 
   A due replay takes one of the node's kept requests at random.
 - **The reference.** With the `trusted` source (the only one available yet), the reference is one of
