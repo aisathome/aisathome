@@ -148,3 +148,15 @@ func TestPilotCacheFromClientPrefs(t *testing.T) {
 		t.Errorf("log should name the cache and no folder:\n%s", logs)
 	}
 }
+
+// A preferences file larger than clientPrefsMaxBytes is not read in part: it counts as broken.
+func TestClientPrefsTooLarge(t *testing.T) {
+	dir := t.TempDir()
+	body := `<global_preferences><ram_max_used_busy_pct>60</ram_max_used_busy_pct></global_preferences>` +
+		strings.Repeat(" ", clientPrefsMaxBytes) +
+		`<global_preferences><ram_max_used_busy_pct>10</ram_max_used_busy_pct></global_preferences>`
+	writePrefs(t, dir, clientPrefsFile, body)
+	if got, from := clientRAMPct(dir); got != 50 || from != "the client's defaults" {
+		t.Errorf("a file past the limit: %g from %q, want the defaults", got, from)
+	}
+}
