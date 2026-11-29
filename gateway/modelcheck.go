@@ -961,14 +961,6 @@ func shapeReachesNodes(s modelcheck.Shape) error {
 	return nil
 }
 
-// mcRelease gives back the slot mcReserve took, for a probe that is not sent after all.
-func (g *Gateway) mcRelease(n *nodeConn) {
-	n.mu.Lock()
-	n.inflight--
-	n.mu.Unlock()
-	g.signal()
-}
-
 // mcWanted reports whether a request waiting for a node could use n.
 func (g *Gateway) mcWanted(n *nodeConn) bool {
 	now := time.Now()
