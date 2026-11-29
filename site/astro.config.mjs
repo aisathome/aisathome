@@ -4,7 +4,9 @@
 import { defineConfig, passthroughImageService } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import tailwindcss from '@tailwindcss/vite';
-import { readFileSync } from 'node:fs';
+import sitemap from '@astrojs/sitemap';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 // Shares the theme choice with the account pages (see the file); inlined before Starlight's
 // theme script. The file's leading comment stays in the repo, not in every page.
@@ -30,6 +32,16 @@ export default defineConfig({
 	// No image processing (no native sharp dependency); the site has almost no images.
 	image: { service: passthroughImageService() },
 	integrations: [
+		// The sitemap (Starlight adds this integration itself unless the config has it): a page that asks not to be indexed
+		// (<meta name="robots" content="noindex">: a prove2me leaf without an accepted proof, components/LeafPage.astro)
+		// is left out of it. Read from the built page, so the page alone decides.
+		sitemap({
+			serialize(item) {
+				const path = new URL(item.url).pathname;
+				const file = fileURLToPath(new URL(`./dist${path}${path.endsWith('/') ? 'index.html' : ''}`, import.meta.url));
+				return existsSync(file) && /<meta name="robots" content="noindex"/.test(readFileSync(file, 'utf8')) ? undefined : item;
+			},
+		}),
 		starlight({
 			title: 'AIs@home',
 			description: 'Open-weight AI on volunteers’ GPUs. Non-commercial and open source.',

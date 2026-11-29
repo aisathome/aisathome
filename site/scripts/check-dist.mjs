@@ -194,7 +194,8 @@ else {
 		if (!m.startsWith(`${origin}/`) || !exists(m)) errors.push(`sitemap-index.xml: ${m} is not a file of this build`);
 		else pages.push(...locs(join(dist, new URL(m).pathname)));
 	}
-	const want = html.map((f) => relative(dist, f)).filter((f) => f !== '404.html').map((f) => `${origin}/${f.replace(/index\.html$/, '')}`).sort();
+	// every page but one that asks not to be indexed (a prove2me leaf without an accepted proof: astro.config.mjs)
+	const want = html.filter((f) => !/<meta name="robots" content="noindex"/.test(readFileSync(f, 'utf8'))).map((f) => relative(dist, f)).filter((f) => f !== '404.html').map((f) => `${origin}/${f.replace(/index\.html$/, '')}`).sort();
 	const got = [...pages].sort();
 	for (const u of got) if (!want.includes(u)) errors.push(`sitemap: ${u} is not a page of this build`);
 	for (const u of want) if (!got.includes(u)) errors.push(`sitemap: ${u} is missing`);
@@ -281,8 +282,18 @@ if (existsSync(join(theoremsDir, 'index.html'))) {
 		const lic = existsSync(join(dist, f)) ? JSON.parse(readFileSync(join(dist, f), 'utf8')).license : undefined;
 		if (lic?.spdx !== 'Apache-2.0' || lic?.url !== 'https://www.apache.org/licenses/LICENSE-2.0') errors.push(`${f}: no Apache-2.0 license field`);
 	}
+	// a leaf without an accepted proof has a page too (2026-11-29, components/LeafPage.astro): no JSON-LD, and in the
+	// sitemap exactly when it does not say noindex (prove2me-leaf.ts leafIndexable)
+	const sitemap = all.filter((f) => /sitemap-\d+\.xml$/.test(f)).map((f) => readFileSync(f, 'utf8')).join('');
 	for (const leaf of readdirSync(theoremsDir).filter((f) => existsSync(join(theoremsDir, f, 'index.html')))) {
-		one(`science/prove2me/theorems/${leaf}/index.html`, (d) => proofJsonLdProblems(d, origin, leaf));
+		const f = `science/prove2me/theorems/${leaf}/index.html`;
+		const text = readFileSync(join(dist, f), 'utf8');
+		const inMap = sitemap.includes(`/science/prove2me/theorems/${leaf}/</loc>`);
+		const noindex = /<meta name="robots" content="noindex"/.test(text);
+		if (noindex === inMap) errors.push(`${f}: ${noindex ? 'says noindex but is in the sitemap' : 'not in the sitemap'}`);
+		if (/\sdata-lf-status[\s=>]/.test(text)) {
+			if (jsonLdScripts(text).length) errors.push(`${f}: a leaf page without an accepted proof has JSON-LD`);
+		} else one(f, (d) => proofJsonLdProblems(d, origin, leaf));
 	}
 }
 const command = (text) => text.match(/data-node-start-linux[\s\S]*?<pre[\s\S]*?<\/pre>/)?.[0].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
@@ -308,6 +319,12 @@ const P2M_HTML_BUDGET = 300_000;
 const p2mFile = join(dist, 'science/prove2me/index.html');
 if (existsSync(p2mFile) && statSync(p2mFile).size > P2M_HTML_BUDGET) errors.push(`science/prove2me/index.html: ${statSync(p2mFile).size} bytes, over its budget of ${P2M_HTML_BUDGET}`);
 const p2mPage = page('science/prove2me/index.html');
+// Every leaf the prove2me page names in a line of its own (Working on now, the trials' lists, the submissions) links its
+// page, which exists (2026-11-29: every leaf tried or queued has one).
+for (const [row, id] of p2mPage.matchAll(/<(?:li|tr)\b[^>]*\sdata-leaf-id="(p2m-[0-9a-f]+)"[^>]*>[\s\S]*?<\/(?:li|tr)>/g)) {
+	if (!row.includes(`href="/science/prove2me/theorems/${id}/"`)) errors.push(`science/prove2me/index.html: leaf ${id} is not a link to its page`);
+	else if (!existsSync(join(dist, 'science/prove2me/theorems', id, 'index.html'))) errors.push(`science/prove2me/index.html: leaf ${id} links a page that does not exist`);
+}
 // What the page's script needs to redraw it (the frozen history, the theorem pages, titles, the build's status, the
 // chart's series) is a file beside it named by its content's hash (2026-11-29: inline JSON until then, 54 kB with
 // the live records and growing with every trial), not JSON in the HTML.

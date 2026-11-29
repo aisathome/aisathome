@@ -155,17 +155,17 @@ export function mountAcceptedChart(fig: HTMLElement | null): { update: (v: Scien
 		frame = requestAnimationFrame(draw);
 	});
 	const show = (next: AcceptedSeries | null) => {
-		if (!fig || !box || !rows) return;
+		if (!fig || !box) return;
 		series = next;
 		fig.dataset.source = 'live';
 		fig.hidden = !series;
 		if (!series) {
 			box.innerHTML = '';
-			rows.innerHTML = '';
+			if (rows) rows.innerHTML = '';
 			return;
 		}
 		draw(); // after unhiding: a hidden figure has no width
-		rows.innerHTML = acceptedRowsHTML(series); // every value escaped
+		if (rows) rows.innerHTML = acceptedRowsHTML(series); // every value escaped
 	};
 	/** The build's series from elsewhere than the figure (the prove2me page's known file): drawn at the real width, unless
 	 * the figure has a series already (inline, or the gateway's). */

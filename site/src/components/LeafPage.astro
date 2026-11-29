@@ -1,0 +1,95 @@
+---
+// The page of a leaf tried or queued that prove2me has not accepted a proof of (/science/prove2me/theorems/<leaf>/,
+// pages/science/prove2me/theorems/[leaf].astro; since 2026-11-29): its status (queued, in progress, not proved, proved
+// by our check) and its history over the trials and benches, each run's outlines, holes and tasks with its GPU-hours
+// (prove2me-leaf.ts). The prove2me page lists the leaf in one line that links here. Not in search engines' indexes nor in
+// the sitemap (noindex; astro.config.mjs leaves such pages out of it) unless prove2me-leaf.ts leafIndexable says so,
+// until a proof is accepted and this URL becomes its proof page. The browser reads the gateway's records every minute and draws the runs they have again
+// (scripts/leaf-live.ts); runs the records do not have (trials 1 to 5, older lists) stay the build's.
+// SPDX-License-Identifier: Apache-2.0
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { p2m } from '../data/prove2me';
+import { prove2mePage } from '../data/prove2me-page';
+import { leafHistoryHTML, leafIndexable, leafState, leafStateWord, leafStatusHTML } from '../data/prove2me-leaf';
+import { THEOREMS_PATH, nameOf } from '../data/prove2me-theorems';
+import { builtLabelHTML, RECORD_PATH } from '../data/prove2me-view';
+import { day, hhmm } from '../data/prove2me-current';
+import '../styles/prove2me.css';
+import '../styles/theorems.css';
+
+interface Props {
+	leaf: string;
+}
+const { leaf } = Astro.props;
+const { leaves, rec, knownFile } = await prove2mePage();
+const { facts, runs } = leaves.get(leaf)!;
+const name = nameOf({ title: facts.title, theorem: facts.theorem, leaf });
+const state = leafState(runs);
+// what the script needs of the build's runs to merge the gateway's with them (no outlines or tasks: those are in the page)
+const built = runs.map(({ parts: _parts, ...r }) => r);
+const known = { leaf, src: knownFile.path, runs: built };
+---
+
+<StarlightPage
+	frontmatter={{
+		title: name,
+		head: [
+			{ tag: 'title', content: `${name} (${leaf}) - prove2me leaf - AIs@home`.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`) },
+			...(leafIndexable(facts, runs) ? [] : [{ tag: 'meta' as const, attrs: { name: 'robots', content: 'noindex' } }]),
+		],
+		description: `prove2me leaf ${leaf} (${facts.theorem}): ${leafStateWord[state].toLowerCase()}; ${p2m.model}'s runs on it on the AIs@home network.`,
+	}}
+	headings={[
+		{ depth: 2, slug: 'statement', text: 'Statement' },
+		{ depth: 2, slug: 'runs', text: 'Runs' },
+	]}
+>
+	<p class="th-kicker">prove2me leaf · {leaf}{facts.alias && facts.alias !== leaf ? ` (${facts.alias} in the trials)` : ''}</p>
+	<p class="lf-status" data-lf-status data-source="build" set:html={leafStatusHTML(runs)} />
+	<p class="th-updated" data-lf-updated data-th-updated data-source="build">As of {day(rec.updated)}, {hhmm(rec.updated)} UTC: a copy from the site’s last build.</p>
+	<p class="th-updated th-pending" data-th-pending role="status" set:html={builtLabelHTML(rec.updated)} />
+	<script is:inline type="application/json" data-lf-known set:html={JSON.stringify(known).replace(/</g, '\\u003c')} />
+
+	<h2 id="statement">Statement</h2>
+	<div class="th-statement not-content">
+		<p><code>{facts.theorem || leaf}</code></p>
+		<p>
+			A plain-English statement is not written yet.{' '}
+			{facts.url ? <a href={facts.url} data-statement>Statement on prove2me →</a> : 'The statement is on prove2me.'}
+		</p>
+	</div>
+	<p>
+		This is a leaf of prove2me: one piece of a theorem from a research paper, stated in Lean 4 by a prove2me user, not by AIs@home.
+		prove2me has not accepted a proof of it from us. When it does, this page becomes the leaf’s proof page, at the same address.
+	</p>
+
+	<h2 id="runs">Runs</h2>
+	<p>
+		Every run of {p2m.model} on this leaf, newest first: in a trial, or in a bench (leaves of earlier trials run again on a newer
+		scaffold). Each with its outlines, what became of every hole, and every task. GPU-hours are the time the model spent generating.
+	</p>
+	<div class="lf-runs not-content" data-lf-history data-source="build" set:html={leafHistoryHTML(runs)} />
+	<ul>
+		<li><a href="/science/prove2me/" data-lf-work-link>The work on prove2me, live</a></li>
+		<li><a href={THEOREMS_PATH}>Every proved theorem</a></li>
+		<li><a href={RECORD_PATH}>The record</a>: every trial, leaf and task on one page</li>
+	</ul>
+</StarlightPage>
+
+<style is:global>
+	.lf-status { margin: 0.5rem 0 0; font-size: 1.05rem; }
+	.lf-status a, .lf-run h3 a { color: var(--sl-color-accent-high); }
+	.lf-state { font-weight: 700; }
+	.lf-proved { color: var(--sl-color-green-high, #4ade80); }
+	.lf-running, .lf-queued { color: var(--sl-color-accent-high); }
+	.lf-not_proved, .lf-stopped { color: var(--sl-color-gray-2); }
+	.lf-run { margin: 1.25rem 0; padding-top: 0.5rem; border-top: 1px solid var(--sl-color-gray-5); }
+	.lf-run h3 { margin: 0; font-size: 1.05rem; }
+	.lf-when { font-size: 0.85rem; font-weight: 400; color: var(--sl-color-gray-3); }
+	.lf-line { margin: 0.25rem 0 0.5rem; font-size: 0.9rem; }
+</style>
+
+<script>
+	import { liveLeaf } from '../scripts/leaf-live';
+	liveLeaf();
+</script>

@@ -10,7 +10,7 @@ import type { Prove2me } from '../src/data/prove2me';
 import type { PublicTask } from '../src/data/prove2me-current';
 import { builtDetail, historyOf, leavesView, parseCampaigns, parseResults, trialDetails, type Records, type TrialDetail } from '../src/data/prove2me-records';
 import { nowAll, nowBlocksHTML, nowLeafPartsHTML } from '../src/data/prove2me-now';
-import { RECORD_PATH, leafListHTML, leafRowsHTML, trialDetailHTML, trialListHTML } from '../src/data/prove2me-view';
+import { RECORD_PATH, leafListHTML, leafRowsHTML, trialDetailHTML, trialInnerHTML, trialListHTML } from '../src/data/prove2me-view';
 
 const p2m = raw as unknown as Prove2me;
 const records = (): Records => ({
@@ -23,7 +23,7 @@ const h = historyOf(p2m);
 const details = (live: Records) =>
 	trialDetails(p2m.trials.filter((t) => t.trial > 5).map((t) => builtDetail(p2m, h, t.trial)).filter((d): d is TrialDetail => !!d), live, h);
 
-test('a closed trial has its row, facts and counts, and a link to its list on the record page; opened, the full list', () => {
+test('a closed trial has its row and a link to its facts and list on the record page; opened, its facts and the full list', () => {
 	const live = records();
 	const ds = details(live);
 	assert.ok(ds.length >= 3);
@@ -33,11 +33,16 @@ test('a closed trial has its row, facts and counts, and a link to its list on th
 		const n = d.sum.number;
 		assert.ok(!closed.includes('<table') && !closed.includes('data-trial-leaf'), `trial ${n}: closed, no list`);
 		assert.ok(closed.includes(`<a href="${RECORD_PATH}#trial-${n}" data-p2m-record-link="trial">`), `trial ${n}: the record page's link`);
-		assert.ok(closed.includes('data-trial-facts') && closed.includes('data-trial-numbers'));
-		// the list drawn when it opens is the full one, in its place
-		const list = trialListHTML(d);
-		assert.ok(list.includes('<table') && full.includes(list));
-		assert.equal(full.replace(list, ''), closed.replace(/<div class="p2m-lazy"[\s\S]*?<\/div><\/details>$/, '</details>'));
+		// 2026-11-29: the facts and counts too are drawn when it opens (the page does not grow with every trial)
+		assert.ok(!closed.includes('data-trial-facts') && !closed.includes('data-trial-numbers'));
+		// what is drawn when it opens is the full row's, in its place; the prove2me page's without each leaf's outlines
+		// and tasks (on the leaf's own page), its leaves linking there
+		const inner = trialInnerHTML(d);
+		assert.ok(inner.includes('<table') && inner.includes('data-trial-facts') && full.includes(inner));
+		assert.equal(full.replace(inner, ''), closed.replace(/<div class="p2m-lazy"[\s\S]*?<\/div><\/details>$/, '</details>'));
+		const page = trialInnerHTML(d, false);
+		assert.ok(page.includes(trialListHTML(d, false)) && !page.includes('data-trial-leaf') && !page.includes('data-leaf-tasks'));
+		for (const l of d.leaves) assert.ok(page.includes(`<a href="/science/prove2me/theorems/${l.id}/" data-leaf-link>`), `trial ${n}: ${l.id} links its page`);
 		assert.ok(!/\sopen[\s>]/.test(full.slice(0, full.indexOf('>'))), 'the list drawn does not open the trial');
 	}
 });
