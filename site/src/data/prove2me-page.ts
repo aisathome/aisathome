@@ -8,7 +8,14 @@
 // the frozen trials, the build's task rows and when the gateway does not answer. The record page draws them in full,
 // with the same renderers, for readers without JavaScript and for search engines.
 //
+// 2026-11-29 (the page's budget): what the page's script needs to redraw it from the gateway's records (the frozen
+// history, the theorem pages, reuses and titles, the build's status) was JSON inline in the HTML, about 33 kB of it,
+// growing with every trial. It is now a file of its own beside the page, named by its content's hash (KNOWN_PATH below,
+// pages/science/prove2me/[known].json.ts), which the script fetches as it starts: a deploy's page never reads another
+// deploy's copy, and a browser may keep it as long as it likes.
+//
 // SPDX-License-Identifier: Apache-2.0
+import { createHash } from 'node:crypto';
 import { counts, outcomeLabel, p2m, plainTitle, sumTokens, theoremURL, tokTitle, tokensWithCache, computedTokens } from './prove2me';
 import { FROZEN_THROUGH, taskTableRows, type TasksView } from './prove2me-current';
 import { allRuns, builtDetail, builtTaskRows, historyOf, leavesView, scienceView, trialDetails, type TrialDetail } from './prove2me-records';
@@ -16,6 +23,7 @@ import { mergeRows, type TaskTableRow } from './task-table';
 import { statusView, type StatusView } from './prove2me-status';
 import { nowAll, type NowCtx } from './prove2me-now';
 import { buildRecords } from './prove2me-build';
+import { acceptedSeries } from './prove2me-chart';
 import type { FrozenTrial } from './prove2me-view';
 import type { LeafInfo } from './prove2me-tasks';
 
@@ -136,8 +144,12 @@ async function compute() {
 	const campaignItems = new Set(rec.campaigns.flatMap((c) => c.items.map((i) => i.id)));
 	const shown = new Set(nowDocs.flatMap((d) => d.leaves.map((l) => l.id)));
 	const knownInline = { ...known, titles: Object.fromEntries(Object.entries(known.titles).filter(([id]) => !campaignItems.has(id) || shown.has(id))) };
+	// The page's script's data as one file (see the head of this file), its name from its content.
+	const knownBody = JSON.stringify({ records: recordsKnown, known: knownInline, chart: acceptedSeries(view) });
+	const knownName = `known-${createHash('sha256').update(knownBody).digest('hex').slice(0, 12)}`;
+	const knownFile = { name: knownName, path: `/science/prove2me/${knownName}.json`, body: knownBody };
 	return {
-		knownInline, rec, recFrom, reuseOf, known, trials, hist, view, lv, st, frozenTrials, frozen, builtDetails, runs, earlier, nowDocs, nowCtx, f01,
+		knownFile, knownInline, rec, recFrom, reuseOf, known, trials, hist, view, lv, st, frozenTrials, frozen, builtDetails, runs, earlier, nowDocs, nowCtx, f01,
 		idOfTheorem, idOfAlias, aliasIds, leafIds, taskLeaves, taskHoles, builtRows, recordsKnown, record,
 	};
 }

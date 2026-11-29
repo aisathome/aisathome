@@ -27,7 +27,7 @@ import { THEOREMS_PATH } from '../../data/prove2me-theorems';
 import { prove2mePage } from '../../data/prove2me-page';
 import '../../styles/prove2me.css';
 
-const { rec, knownInline: known, view, lv, st, frozen, builtDetails, nowDocs, nowCtx, f01, idOfAlias, recordsKnown } = await prove2mePage();
+const { rec, knownFile, view, lv, st, frozen, builtDetails, nowDocs, nowCtx, f01, idOfAlias } = await prove2mePage();
 // The proofs prove2me accepted, counted up over time (as on the home page), under the headline numbers.
 const acceptedOverTime = acceptedSeries(view);
 const kp = kpisHTML(view.kpis);
@@ -72,11 +72,11 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 		versions. Our own full check judges every attempt: the proof must build, state exactly the leaf’s theorem, and use no
 		{' '}<code>sorry</code> and no axiom beyond Lean’s standard three. We submit every proof that passes it. AIs@home is not part of prove2me.
 	</p>
-	<script is:inline type="application/json" data-p2m-records-known set:html={JSON.stringify(recordsKnown).replace(/</g, '\\u003c')} />
 
 	{/* The status block: the queue and the open benchmarks and trials from the records the build fetched; the browser
-	    refreshes them from the gateway's records and adds /v1/stats every minute (prove2me-status.ts). */}
-	<section class="p2m-status not-content" data-p2m-status data-p2m-fresh data-source="build" data-trials={st.trials.map((x) => x.label).join(' ')} aria-labelledby="status">
+	    refreshes them from the gateway's records and adds /v1/stats every minute (prove2me-status.ts). data-p2m-known-src:
+	    the build's file of what the script needs to redraw the page (prove2me-page.ts knownFile). */}
+	<section class="p2m-status not-content" data-p2m-status data-p2m-fresh data-source="build" data-p2m-known-src={knownFile.path} data-trials={st.trials.map((x) => x.label).join(' ')} aria-labelledby="status">
 		<h2 id="status">Status</h2>
 		<p class="p2m-st-head" data-st="head">{stx.head}</p>
 		<p class="p2m-st-queue" data-st="queue" hidden={!stx.queue}>{stx.queue}</p>
@@ -102,7 +102,6 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 	</section>
 
 	<h2 id="working-on-now">Working on now</h2>
-	<script is:inline type="application/json" data-p2m-known set:html={JSON.stringify(known).replace(/</g, '\\u003c')} />
 	{/* The build's copy; the browser replaces it with the project's data document and the gateway's tasks (see the script). */}
 	<section class="p2m-now not-content" data-p2m-now data-p2m-fresh data-trial={nowDocs.map((d) => d.trial.id).join(' ')} data-source="build">
 		{/* When the blocks are from: first, so a reader knows before the rows (until the first read, the line after it). */}
@@ -121,7 +120,9 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 	{/* The build's numbers; the browser redoes them from the gateway's records (see the script). */}
 	<dl class="p2m-kpis not-content" data-p2m-kpis data-source="build" style={`--kpis: ${kp.n}`} set:html={kp.html} />
 	<p data-p2m-small set:html={smallNumbersHTML(view, f01?.tasks?.length, idOfAlias)} />
-	<AcceptedChart series={acceptedOverTime} class="p2m-accepted-chart" />
+	{/* No inline series here (2026-11-29, the page's budget): it comes with the known file (prove2me-page.ts knownFile),
+	    which draws it again at its real width, as do the gateway's records (showRecords). */}
+	<AcceptedChart series={acceptedOverTime} inlineSeries={false} class="p2m-accepted-chart" />
 
 	<section class="p2m-live not-content" data-p2m-live hidden aria-labelledby="p2m-live-head">
 		<h3 id="p2m-live-head">prove2me on the network</h3>
@@ -291,7 +292,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 	import type { CurrentDoc, TasksView } from '../../data/prove2me-current';
 	import { parseNodes, queueBarHTML, statusTexts, statusView, type Nodes, type StatusView } from '../../data/prove2me-status';
 	import { isBenchDoc, nowAll, nowBlocksHTML, nowLeafPartsHTML, type NowCtx } from '../../data/prove2me-now';
-	import { mountAcceptedChart } from '../../data/prove2me-chart';
+	import { mountAcceptedChart, type AcceptedSeries } from '../../data/prove2me-chart';
 
 	/** The submissions' scroll area: as tall as its head and first five rows, at most 85% of the window (a
 	 * phone's stacked rows); the CSS height stands without this. */
@@ -480,9 +481,6 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 	const nowBox = document.querySelector<HTMLElement>('[data-p2m-now]');
 	type Known = { reuses: Record<string, string>; theorems: Record<string, string>; titles: Record<string, string> };
 	let known: Known = { reuses: {}, theorems: {}, titles: {} };
-	try {
-		known = JSON.parse(document.querySelector('[data-p2m-known]')?.textContent || '{}') as Known;
-	} catch {}
 	const el = (tag: string, cls?: string, text?: string) => {
 		const e = document.createElement(tag);
 		if (cls) e.className = cls;
@@ -539,19 +537,27 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 
 	// The headline numbers, "Small numbers", the submissions, the trials table and each trial's list from trial 6 on: the
 	// build's history with the gateway's records (campaigns, results, tasks), drawn by the build's renderers.
-	const recordsKnown = (() => {
-		try {
-			return JSON.parse(document.querySelector('[data-p2m-records-known]')?.textContent || 'null') as {
-				history: History;
-				model: string;
-				f01Tasks: number | null;
-				aliasIds: Record<string, string>;
-				status: StatusView;
-			} | null;
-		} catch {
-			return null;
-		}
-	})();
+	type RecordsKnown = { history: History; model: string; f01Tasks: number | null; aliasIds: Record<string, string>; status: StatusView };
+	let recordsKnown: RecordsKnown | null = null;
+	/** The build's file of what the drawing above needs (data-p2m-known-src, prove2me-page.ts knownFile; inline JSON until
+	 * 2026-11-29): fetched with each read of the gateway's records (loadNow) until it is here.
+	 * Without it the page keeps the build's copy, as when the gateway does not answer. */
+	let knownLoad: Promise<void> | null = null;
+	const loadKnown = (): Promise<void> => {
+		const src = document.querySelector<HTMLElement>('[data-p2m-known-src]')?.dataset.p2mKnownSrc;
+		if (!src || recordsKnown) return Promise.resolve();
+		return (knownLoad ??= getJSON(src, 20000)
+			.then((d) => {
+				const k = d as { records?: RecordsKnown; known?: Known; chart?: AcceptedSeries | null } | null;
+				if (!k?.records?.history || !k.known?.titles) throw new Error('not the known file');
+				known = k.known;
+				recordsKnown = k.records;
+				acceptedChart.seed(k.chart ?? null);
+			})
+			.catch(() => {
+				knownLoad = null;
+			}));
+	};
 	// The status block: the build's until the gateway's records answer; the queue from the records,
 	// the nodes from /v1/stats (each loader keeps its own newest answer and draws the block again).
 	const statusBox = document.querySelector<HTMLElement>('[data-p2m-status]');
@@ -602,13 +608,14 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 		return tpl.content.firstElementChild as HTMLElement;
 	};
 	const showRecords = (live: Records) => {
-		if (!recordsKnown) return;
-		const h = recordsKnown.history;
+		const known = recordsKnown;
+		if (!known) return;
+		const h = known.history;
 		const v = scienceView(h, live);
 		acceptedChart.update(v);
 		const head = document.querySelector<HTMLElement>('[data-p2m-headline]');
 		if (head) {
-			head.innerHTML = headlineStripHTML(v, recordsKnown.model); // escaped (prove2me-view.ts)
+			head.innerHTML = headlineStripHTML(v, known.model); // escaped (prove2me-view.ts)
 			head.dataset.source = 'live';
 		}
 		const kpis = document.querySelector<HTMLElement>('[data-p2m-kpis]');
@@ -619,7 +626,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 			kpis.dataset.source = 'live';
 		}
 		const small = document.querySelector<HTMLElement>('[data-p2m-small]');
-		if (small) small.innerHTML = smallNumbersHTML(v, recordsKnown.f01Tasks ?? undefined, (a) => recordsKnown.aliasIds[a] ?? a);
+		if (small) small.innerHTML = smallNumbersHTML(v, known.f01Tasks ?? undefined, (a) => known.aliasIds[a] ?? a);
 		const subs = document.querySelector<HTMLElement>('[data-p2m-submissions]');
 		if (subs) {
 			subs.querySelector('tbody')!.innerHTML = submissionRowsHTML(v); // every value escaped (prove2me-view.ts)
@@ -754,7 +761,8 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 		// each source on its own: the task list (every page of it) feeds the task table without the rest; with the
 		// campaigns and results too, the numbers, submissions and trials; "Working on now" from the trial campaigns that
 		// have not finished and the document
-		const [d, ts, cs, rs] = await Promise.allSettled([
+		const [, d, ts, cs, rs] = await Promise.allSettled([
+			loadKnown(),
 			getJSON(CURRENT_URL),
 			fetchAllTasks(getJSON),
 			walkPages(getJSON, CAMPAIGNS_URL, parseCampaigns),

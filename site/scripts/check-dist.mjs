@@ -308,6 +308,20 @@ const P2M_HTML_BUDGET = 300_000;
 const p2mFile = join(dist, 'science/prove2me/index.html');
 if (existsSync(p2mFile) && statSync(p2mFile).size > P2M_HTML_BUDGET) errors.push(`science/prove2me/index.html: ${statSync(p2mFile).size} bytes, over its budget of ${P2M_HTML_BUDGET}`);
 const p2mPage = page('science/prove2me/index.html');
+// What the page's script needs to redraw it (the frozen history, the theorem pages, titles, the build's status, the
+// chart's series) is a file beside it named by its content's hash (2026-11-29: inline JSON until then, 54 kB with
+// the live records and growing with every trial), not JSON in the HTML.
+const knownSrc = p2mPage.match(/\sdata-p2m-known-src="(\/science\/prove2me\/known-[0-9a-f]{12}\.json)"/)?.[1];
+if (!knownSrc) errors.push('science/prove2me/index.html: no data-p2m-known-src (the script\'s data file)');
+else {
+	try {
+		const k = JSON.parse(page(knownSrc.slice(1)) || 'null');
+		if (!k?.records?.history || !k.known?.titles) errors.push(`${knownSrc}: not the prove2me page's data`);
+	} catch (e) {
+		errors.push(`${knownSrc}: does not parse: ${e.message}`);
+	}
+}
+if (/<script[^>]*type="application\/json"[^>]*data-p2m-(records-known|known|chart-series)/.test(p2mPage)) errors.push('science/prove2me/index.html: the script\'s data inline again (see data-p2m-known-src)');
 const recordPage = page('science/prove2me/record/index.html');
 if (!recordPage) errors.push('science/prove2me/record/index.html: missing');
 else {
