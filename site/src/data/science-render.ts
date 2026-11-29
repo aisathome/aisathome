@@ -328,7 +328,7 @@ not reviewed yet are left out of that count.</li>
 <li><strong>GPU hours</strong> are the time the model was working, summed over every attempt, failures included${gpu}.
 <strong>Qwen tokens</strong> are everything the model read and wrote${tok}. Most of what it reads is the same files again, served from a cache.</li>
 <li><strong>These are our own measurements,</strong> from the records of each run, not estimates. The model runs on the AIs@home
-network, which today is mostly the maintainer’s own GPUs, some of them rented.</li>
+network.</li>
 <li>${s.asOf ? `Pull request states as of <time datetime="${isoDay(s.asOf)}" data-science-asof>${dayLabel(s.asOf)}</time>. ` : ''}The data is
 final and published as JSON: <a href="${json}" data-science-json><code>${json}</code></a>.</li>
 </ul>`;

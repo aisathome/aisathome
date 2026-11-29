@@ -45,7 +45,7 @@ export const steps = [
 	},
 	{
 		title: 'A volunteer’s GPU answers',
-		text: 'A volunteer’s own GPU, at home, runs the model (currently Qwen3.8 27B) and writes the answer. While the network is small, the maintainer adds a few nodes of their own, some of them rented.',
+		text: 'A node’s GPU runs the model (currently Qwen3.8 27B) and writes the answer.',
 	},
 	{
 		title: 'The answer comes back',

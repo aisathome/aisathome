@@ -404,7 +404,7 @@ def test_about_page_links_issues_not_discussions(site_pages, dist_url):
 # ---- the live strip (a fixed /v1/stats)
 
 STATS = gateway_answer("stats.json", {"updated": "2026-11-13T16:10:23Z", "nodes.online": 2, "total.completed": 11_000, "total.tokens": 5_250_000})
-TOKENS_LABEL = "Tokens processed at home"
+TOKENS_LABEL = "Tokens processed"
 TOKENS_NOTE = "on consumer GPUs with open models, not OpenAI, Anthropic or Google"
 
 
@@ -416,9 +416,9 @@ def _live_strip(page, url):
     return strip
 
 
-def test_live_tokens_stat_says_at_home(site_pages, dist_url):
-    """The live strip's token count reads "Tokens processed at home", with one muted line under that stat only saying
-    what "at home" means. The three numbers stay on one line on a desktop; on a phone the note wraps inside the screen.
+def test_live_tokens_stat_and_its_note(site_pages, dist_url):
+    """The live strip's token count reads "Tokens processed", with one muted line under that stat only saying
+    where (consumer GPUs, open models). The three numbers stay on one line on a desktop; on a phone the note wraps inside the screen.
     Home and network pages."""
     page = site_pages()
     for path in ("/", "/network/"):
