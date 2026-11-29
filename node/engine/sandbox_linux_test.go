@@ -151,14 +151,19 @@ func sandboxProbe(base string) {
 	try("write-ro", os.WriteFile(filepath.Join(base, "ro", "x"), []byte("x"), 0o600))
 	_, err = os.ReadDir(base)
 	try("list-base", err)
+	// Plain TCP, as llama-server listens: Go listens with MPTCP where the kernel has it, and
+	// Landlock's TCP rules do not cover MPTCP sockets.
+	var lc net.ListenConfig
+	lc.SetMultipathTCP(false)
+	listen := func(addr string) (net.Listener, error) { return lc.Listen(context.Background(), "tcp", addr) }
 	port, _ := strconv.Atoi(os.Getenv("ENGINE_TEST_PORT"))
-	if l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); err == nil {
+	if l, err := listen(net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); err == nil {
 		l.Close()
 		try("bind-own", nil)
 	} else {
 		try("bind-own", err)
 	}
-	if l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", os.Getenv("ENGINE_TEST_OTHER"))); err == nil {
+	if l, err := listen(net.JoinHostPort("127.0.0.1", os.Getenv("ENGINE_TEST_OTHER"))); err == nil {
 		l.Close()
 		try("bind-other", nil)
 	} else {
