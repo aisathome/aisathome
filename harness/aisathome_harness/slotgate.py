@@ -17,13 +17,25 @@ gate picks the first queued task of that sort instead. /v1/stats unreadable (or 
 time (logged), as a worker without the gate; the memory gate still applies. The task list unreadable: OSError, which
 the worker logs before claiming as without a gate.
 
-No model slots online (`bootstrap`, off by default): the gateway asks a connector for a pilot (a GPU node made on
-demand) only for the project's workers it has seen claim or holding a lease, so a gate that waits for a slot before
-it claims would wait for good where pilots are the only GPUs. With `bootstrap` N >= 1 and `nodes.slots` 0 the gate
-still lets a model task be claimed while the project's leased (and held) model tasks are fewer than N. That lease
-is the demand; the task's first model request waits for the pilot as long as the gateway queues it (the project's
-queue timeout). The default, 0, waits for a slot. The memory gate still applies. /v1/stats unreadable is not 0
-slots.
+Waiting is demand (`waiting_s`): the gateway asks a connector for pilots (GPU nodes made on demand) for the
+sessions its project's workers could run, counting a worker it has seen claim, renew a lease, or say it waits. A
+worker held back here claims nothing, so while the gate waits for a model slot (the slots, or the idle-release
+ceiling; the memory gate allowing a session, and a model task queued that this worker could claim) it says so:
+`client.waiting(worker)`, a claim with `waiting` that leases nothing, at most every `waiting_s` seconds (default
+60, the worker's poll; the gateway counts a worker for 5 minutes). Without it the slots online would cap the
+sessions the gateway sees at those they already serve, and no pilot would be asked for while any GPU is online.
+Not when the gate lets the worker claim (the claim says it), nor when it waits for anything else. A gateway from
+before it refuses the field (400, nothing claimed): logged once, asked again after `WAITING_RETRY_S`. Another
+refusal or an unreachable gateway is logged and changes nothing of the gate's answer. A client without `waiting`,
+`worker` "" or `waiting_s` None: never said.
+
+No model slots online (`bootstrap`, off by default): before a gateway counted waiting workers it asked for a pilot
+only for the workers it had seen claim or holding a lease, so a gate that waits for a slot before it claims would
+wait for good where pilots are the only GPUs. With `bootstrap` N >= 1 and `nodes.slots` 0 the gate still lets a
+model task be claimed while the project's leased (and held) model tasks are fewer than N. That lease is the demand
+as well; the task's first model request waits for the pilot as long as the gateway queues it (the project's queue
+timeout). The default, 0, waits for a slot (and says it waits). The memory gate still applies. /v1/stats
+unreadable is not 0 slots.
 
 Idle release (`idle_s`): a leased model task counts against the slots only while it uses the model
 (`holds_slot`), from the task list's `live` record of its model calls:
@@ -63,10 +75,12 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from .queue import DEFAULT_LEASE_S
+from .queue import DEFAULT_LEASE_S, error_text, safe_text, waiting_refused
 
 STARTUP_S = 300.0              # idle release: a leased task with no model request ended in its lease holds its slot so long
 MAX_PER_SLOT = 2               # idle release: the ceiling of leased model tasks per model slot
+WAITING_S = 60.0               # a worker waiting for a model slot says so at most this often (the gateway counts it 5 min)
+WAITING_RETRY_S = 3600.0       # a gateway that refused `waiting` (an older one) is asked again after this long
 
 
 def epoch(ts) -> float:
@@ -195,7 +209,7 @@ class SlotGate:
                  memory: Callable[[], str | None] | None = None, idle_s: float | None = None,
                  max_per_slot: int = MAX_PER_SLOT, startup_s: float = STARTUP_S,
                  uses_model: Callable[[dict], bool] | None = None, log: Callable[[str], None] = _stderr,
-                 bootstrap: int = 0):
+                 bootstrap: int = 0, waiting_s: float | None = WAITING_S):
         if per_slot is not None and per_slot < 1:
             raise ValueError("per_slot: a whole number >= 1")
         if not isinstance(bootstrap, int) or bootstrap < 0:
@@ -206,6 +220,8 @@ class SlotGate:
             raise ValueError("max_per_slot: a whole number >= 1")
         if not startup_s >= 0:
             raise ValueError("startup_s: seconds >= 0")
+        if waiting_s is not None and not waiting_s >= 0:
+            raise ValueError("waiting_s: seconds >= 0")
         self.c, self.per_slot, self.clock = client, per_slot, clock
         self.idle_s, self.max_per_slot, self.startup_s = idle_s, max_per_slot, startup_s
         self.stats = stats or (lambda: get_json(client.gateway + "/v1/stats"))
@@ -215,6 +231,10 @@ class SlotGate:
         self.memory, self.log, self.bootstrap = memory, log, bootstrap
         self.pick: str | None = None
         self.skip: dict[str, float] = {}
+        self.waiting_s = waiting_s
+        self.waited_at: float | None = None      # when this worker last said it waits (clock.time())
+        self.waiting_off_until = 0.0             # the gateway refused `waiting` (an older one): not before this
+        self._waiting_said = ""                  # the last waiting problem logged (each said once in a row)
 
     def __call__(self) -> str | None:
         self.pick = None
@@ -246,6 +266,7 @@ class SlotGate:
                 boot = not slots and len(held) + len(leased) < self.bootstrap   # the demand for a pilot (see the top)
             elif self.idle_s is not None and busy + idle >= slots * cap:
                 why = f"{busy + idle} model task(s) leased ({idle} idle) for {slots} model slot(s) online (at most {cap} per slot)"
+        slot_wait = why is not None     # the slots (or the ceiling) say wait: the gateway hears it (see the top)
         if why is None and self.memory is not None:
             why = self.memory()
         self.skip = {k: v for k, v in self.skip.items() if v > now}
@@ -259,6 +280,8 @@ class SlotGate:
                 self.log(f"gate: no model slots online; claiming a model task ({ok[0].get('id')}) so the gateway "
                          f"sees the demand for one")
         if why is not None:
+            if slot_wait and ok and all(uses_model(t) for t in ok) and (self.memory is None or self.memory() is None):
+                self._say_waiting(now)
             ok = [t for t in ok if not uses_model(t)]
             if not ok:
                 return why
@@ -269,6 +292,34 @@ class SlotGate:
                    f"{self.runnable(queue[0]) or 'skipped here'})"
         self.pick = ok[0]["id"]         # always by id (see the top)
         return None
+
+
+    def _say_waiting(self, now: float):
+        """Tell the gateway this worker waits for a model slot (see the top), at most every `waiting_s`."""
+        say = getattr(self.c, "waiting", None)
+        if say is None or not self.worker or self.waiting_s is None or now < self.waiting_off_until:
+            return
+        if self.waited_at is not None and now - self.waited_at < self.waiting_s:
+            return
+        self.waited_at = now
+        try:
+            code, body = say(self.worker)
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            self._waiting_log(f"gate: could not say this worker waits for a slot (gateway unreachable: {type(e).__name__})")
+            return
+        if code in (200, 204):
+            self._waiting_said = ""
+        elif waiting_refused(code, body):
+            self.waiting_off_until = now + WAITING_RETRY_S
+            self._waiting_log("gate: the gateway does not count workers waiting for a slot (an older one); its pilot "
+                              f"demand sees only workers that claim; asking again in {WAITING_RETRY_S / 60:.0f} min")
+        else:
+            self._waiting_log(f"gate: saying this worker waits for a slot: HTTP {code} {safe_text(error_text(body), 200)}")
+
+    def _waiting_log(self, msg: str):
+        if msg != self._waiting_said:
+            self._waiting_said = msg
+            self.log(msg)
 
 
 class Picking:

@@ -147,6 +147,18 @@ class Client(unittest.TestCase):
         self.assertEqual(c.claim("w", hold_seconds=601).status, 400)
         self.assertEqual((len(self.gw.seen), c.hold_refused), (1, False))
 
+    def test_waiting_is_a_claim_that_leases_nothing(self):
+        p = "/v1/projects/proj/tasks/claim"
+        self.gw.answers[p] = [(204, {}), (400, {"error": {"message": 'not a valid request: json: unknown field "waiting"'}}),
+                              (400, {"error": {"message": "a claim with waiting takes worker only"}})]
+        r = self.c.waiting("w1")
+        self.assertEqual((r.status, self.gw.seen[-1]["method"], self.gw.seen[-1]["path"], self.gw.seen[-1]["body"]),
+                         (204, "POST", p, {"worker": "w1", "waiting": True}))
+        self.assertFalse(Q.waiting_refused(*r))
+        self.assertTrue(Q.waiting_refused(*self.c.waiting("w1")))      # a gateway from before it
+        self.assertFalse(Q.waiting_refused(*self.c.waiting("w1")))     # another refusal
+        self.assertEqual(len(self.gw.seen), 3)                         # never retried
+
     def test_typed_errors_from_check(self):
         self.gw.answers["/v1/projects/proj/tasks/t1/heartbeat"] = [(409, {"error": {"message": "lease lost"}})]
         r = self.c.heartbeat("t1", "w", "L")
