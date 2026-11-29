@@ -7,8 +7,9 @@ import "path/filepath"
 // no_new_privs (no setuid or file capability can raise what it may do) and, where the kernel has
 // Landlock, may touch the file system only below the paths listed, each with only the rights
 // listed, and, where Landlock has network rules (ABI 4 and later, Linux 6.7), bind no TCP port but
-// Port and connect over TCP nowhere. A kernel without Landlock, or without its network rules, runs
-// the engine with what it has: the supervisor logs once what applied.
+// Port and connect over TCP nowhere (plain TCP sockets: Landlock's TCP rules do not cover MPTCP or
+// UDP). A kernel without Landlock, or without its network rules, runs the engine with what it has:
+// the supervisor logs once what applied.
 //
 // A path that does not exist is left out (the system's library folders differ between
 // distributions). The rights apply to everything below a folder.
