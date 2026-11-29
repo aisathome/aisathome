@@ -138,7 +138,11 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 		if p.First != nil {
 			row.Started = *p.First
 		}
-		cv := p.creditView(now)
+		hold := time.Duration(defaultCreditHoldMinutes) * time.Minute // a connector since removed from the config
+		if c := t.byID[p.Connector]; c != nil {
+			hold = c.creditHold()
+		}
+		cv := p.creditView(now, hold)
 		row.Final = cv.Final
 		credit := p.Credit
 		if p.Withheld != "" {

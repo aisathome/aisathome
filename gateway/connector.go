@@ -90,6 +90,11 @@ type Connector struct {
 	// MaxCreditPerPilot and MaxCreditPerAccountDay cap pilot credit (0: the defaults below; -1: none).
 	MaxCreditPerPilot      float64 `json:"max_credit_per_pilot,omitempty"`
 	MaxCreditPerAccountDay float64 `json:"max_credit_per_account_day,omitempty"`
+	// CreditHoldMinutes: a pilot's credit becomes final this long after its last disconnect, once it
+	// has ended (pilots.go). Default 1440 (a day), at least minCreditHoldMinutes. Shorter only where
+	// nothing rides on the credit, such as a staging gateway whose connector grants none, so that a
+	// test sees a pilot's credit reach BOINC the same day.
+	CreditHoldMinutes int `json:"credit_hold_minutes,omitempty"`
 	// Accounts, if set, lets people link their account to this connector's users from the account
 	// page (connector_requests.go): create a user, claim one, attach machines. Nil: only the
 	// operator links (`accounts link`).
@@ -135,6 +140,11 @@ const (
 	defaultUnsentBuffer      = 2
 	defaultMaxCreditPerPilot = 150_000
 	defaultMaxCreditPerDay   = 1_800_000
+	defaultCreditHoldMinutes = 24 * 60
+	// minCreditHoldMinutes leaves a guard hold or a model check that lands as a pilot ends the time to
+	// withhold its credit before it is final.
+	minCreditHoldMinutes = 10
+	maxCreditHoldMinutes = 14 * 24 * 60
 )
 
 // connector is a checked Connector.
@@ -169,6 +179,11 @@ func (c *connector) largestTier() string {
 // maxConnectorModels caps a connector's models: a handful of names and roles, not a catalogue.
 const maxConnectorModels = 64
 
+// creditHold is how long after its last disconnect an ended pilot's credit becomes final.
+func (c *connector) creditHold() time.Duration {
+	return time.Duration(c.CreditHoldMinutes) * time.Minute
+}
+
 func (c *connector) maxCredit() (perPilot, perDay float64) {
 	perPilot, perDay = c.MaxCreditPerPilot, c.MaxCreditPerAccountDay
 	if perPilot == 0 {
@@ -199,6 +214,10 @@ func newConnectorTable(cs []Connector, projects *projectTable) (*connectorTable,
 		if c.MaxPilots < 0 || c.MintPerHour < 0 || c.MaxDeadlineHours < 0 || c.ChatHeadroom < 0 || c.SessionsPerSlot < 0 || c.UnsentBuffer < 0 {
 			return nil, fmt.Errorf("connector %q: limits must not be negative", c.ID)
 		}
+		if c.CreditHoldMinutes != 0 && (c.CreditHoldMinutes < minCreditHoldMinutes || c.CreditHoldMinutes > maxCreditHoldMinutes) {
+			return nil, fmt.Errorf("connector %q: credit_hold_minutes: %d to %d, or 0 for the default (%d)",
+				c.ID, minCreditHoldMinutes, maxCreditHoldMinutes, defaultCreditHoldMinutes)
+		}
 		for _, v := range []float64{c.MaxCreditPerPilot, c.MaxCreditPerAccountDay} {
 			if math.IsNaN(v) || math.IsInf(v, 0) || (v < 0 && v != -1) {
 				return nil, fmt.Errorf("connector %q: credit caps are positive, 0 (default) or -1 (none)", c.ID)
@@ -216,6 +235,9 @@ func newConnectorTable(cs []Connector, projects *projectTable) (*connectorTable,
 		}
 		if cc.UnsentBuffer == 0 {
 			cc.UnsentBuffer = defaultUnsentBuffer
+		}
+		if cc.CreditHoldMinutes == 0 {
+			cc.CreditHoldMinutes = defaultCreditHoldMinutes
 		}
 		if len(c.KeySHA256) == 0 {
 			return nil, fmt.Errorf("connector %q has no key_sha256", c.ID)
@@ -561,5 +583,5 @@ func (g *Gateway) handlePilotCredit(w http.ResponseWriter, r *http.Request) {
 	if p.Withheld == "" && g.nodeHeld(p.ID) { // a hold whose withholding write failed
 		p.Withheld = "guard hold"
 	}
-	writeJSON(w, http.StatusOK, p.creditView(g.pilotNow()))
+	writeJSON(w, http.StatusOK, p.creditView(g.pilotNow(), c.creditHold()))
 }

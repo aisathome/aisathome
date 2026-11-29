@@ -192,6 +192,9 @@ func TestConnectorConfigChecked(t *testing.T) {
 		"long model":       {ID: "boinc", KeySHA256: ok.KeySHA256, Models: []string{strings.Repeat("m", 129)}},
 		"model twice":      {ID: "boinc", KeySHA256: ok.KeySHA256, Models: []string{"deep", "qwen", "deep"}},
 		"too many models":  {ID: "boinc", KeySHA256: ok.KeySHA256, Models: manyModels(maxConnectorModels + 1)},
+		"short hold":       {ID: "boinc", KeySHA256: ok.KeySHA256, CreditHoldMinutes: minCreditHoldMinutes - 1},
+		"long hold":        {ID: "boinc", KeySHA256: ok.KeySHA256, CreditHoldMinutes: maxCreditHoldMinutes + 1},
+		"negative hold":    {ID: "boinc", KeySHA256: ok.KeySHA256, CreditHoldMinutes: -1},
 		"twice, same id":   {ID: "boinc", KeySHA256: []string{keyHash("ak-x")}},
 		"twice, same hash": {ID: "b2", KeySHA256: ok.KeySHA256},
 	} {
@@ -203,8 +206,15 @@ func TestConnectorConfigChecked(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if _, err := newConnectorTable([]Connector{ok}, pt); err != nil {
+	if ct, err := newConnectorTable([]Connector{ok}, pt); err != nil {
 		t.Errorf("valid connector refused: %v", err)
+	} else if h := ct.byID["boinc"].creditHold(); h != 24*time.Hour {
+		t.Errorf("default credit hold %s, want a day", h)
+	}
+	shortHold := ok
+	shortHold.CreditHoldMinutes = minCreditHoldMinutes
+	if ct, err := newConnectorTable([]Connector{shortHold}, pt); err != nil || ct.byID["boinc"].creditHold() != 10*time.Minute {
+		t.Errorf("connector with a %d-minute credit hold: %v", minCreditHoldMinutes, err)
 	}
 	withModels := ok
 	withModels.Models = manyModels(maxConnectorModels)
@@ -612,7 +622,7 @@ func TestPilotCredit(t *testing.T) {
 	if c["final"] != false || c["final_at"] == nil || c["state"] != PilotEnded {
 		t.Fatalf("ended, in the hold: %v", c)
 	}
-	r.advance(pilotCreditHold - time.Minute)
+	r.advance(24*time.Hour - time.Minute) // the default hold
 	if c := credit(id); c["final"] != false {
 		t.Fatalf("a minute before the hold ends: %v", c)
 	}
@@ -627,9 +637,40 @@ func TestPilotCredit(t *testing.T) {
 	delete(r.g.node, n2.id)
 	r.g.mu.Unlock()
 	r.want(200, "POST", pilotsPath+"/"+id2+"/reported", testConnectorKey, map[string]any{"outcome": "success"})
-	r.advance(pilotCreditHold)
+	r.advance(24 * time.Hour)
 	if c := credit(id2); c["final"] != true || c["credit"] != 0.0 || c["withheld"] != "guard: download-and-execute" {
 		t.Fatalf("withheld: %v", c)
+	}
+}
+
+// A connector's credit_hold_minutes replaces the day's hold: a staging connector that grants no
+// credit sees a pilot's credit final the same hour, and the account page agrees.
+func TestPilotCreditHoldPerConnector(t *testing.T) {
+	r := newPilotRig(t, func(c *Config) { c.Connectors[0].CreditHoldMinutes = 30 })
+	id, _ := r.create()
+	r.bind(id, "5")
+	r.g.sci.pilotConnected(id, "", r.clock())
+	since := r.clock()
+	r.advance(10 * time.Minute)
+	r.g.sci.pilotDisconnected(id, "pilot: time", since, r.clock())
+	credit := func() map[string]any { return r.want(200, "GET", pilotsPath+"/"+id+"/credit", testConnectorKey, nil) }
+	end := r.clock()
+	c := credit()
+	if c["final"] != false || c["final_at"] != end.Add(30*time.Minute).UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("ended, in its 30-minute hold: %v", c)
+	}
+	r.advance(29 * time.Minute)
+	if c := credit(); c["final"] != false {
+		t.Fatalf("a minute before the hold ends: %v", c)
+	}
+	r.advance(time.Minute)
+	if c := credit(); c["final"] != true || c["credit"] != 0.0 {
+		t.Fatalf("final after 30 minutes: %v", c)
+	}
+	// The other connector keeps the default.
+	tbl := r.g.connCfgs.Load()
+	if h := tbl.byID["other"].creditHold(); h != 24*time.Hour {
+		t.Errorf("other connector's hold %s, want the default day", h)
 	}
 }
 
