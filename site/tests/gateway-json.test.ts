@@ -8,7 +8,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { liveRelease, nodeRelease, type NodeRelease } from '../src/data/node-release';
+import { parsePressure } from '../src/data/pressure';
 import { fetchAllTasks, parseTasks, type LiveCounters, type PublicTask, type ServedRow, type TasksView } from '../src/data/prove2me-current';
+import { parseCampaigns, parseResults, type Campaign, type CampaignItem, type ExtResult, type Reuse } from '../src/data/prove2me-records';
+import { parseNodes, type Nodes } from '../src/data/prove2me-status';
 
 const golden = (file: string) => JSON.parse(readFileSync(new URL(`../../gateway/testdata/public/${file}`, import.meta.url), 'utf8'));
 
@@ -103,4 +107,113 @@ test('GET /v1/tasks: parseTasks takes the gateway answer whole', async () => {
 
 test('GET /v1/tasks: every key the gateway sends is read or ignored, every key the site reads is sent, as the kind it takes', () => {
 	assert.deepEqual(drift(tasksPage, [golden('tasks.json')], 'tasks'), []);
+});
+
+// ---- the other endpoints. Not here, golden files only until their pages read them through a parser: GET /v1/stats's
+// total and today (inline in src/components/LiveStats.astro and src/pages/science/prove2me.astro), GET
+// /v1/stats/history and GET /v1/stats/credit (inline in src/pages/network.astro).
+
+const stats = {
+	'...': 'total and today: read inline by LiveStats.astro and science/prove2me.astro, golden file only',
+	updated: 'string',
+	nodes: {
+		...({ online: 'number', busy: 'number', slots: 'number' } satisfies Record<Exclude<keyof Nodes, 'updated'>, Spec>),
+		paused: ignored('online and slots leave paused nodes out already; no page shows them'),
+		held: ignored('held nodes are not online; no page shows them'),
+	},
+};
+
+test('GET /v1/stats: parseNodes takes the nodes, and they are what the site takes', () => {
+	const d = golden('stats.json');
+	assert.deepEqual(drift(stats, [d], 'stats'), []);
+	assert.deepEqual(parseNodes(d), { online: d.nodes.online, busy: Math.min(d.nodes.busy, d.nodes.slots), slots: d.nodes.slots, updated: d.updated });
+});
+
+// pressure.ts renames the keys (mem_total_gb is memTotalGb), so these specs are written from parsePressure, not
+// checked against its types by the typecheck.
+const gauge = { avg: 'number', peak: 'number' };
+const dur = { count: 'number', p50: 'number', p95: 'number' };
+const bucket = {
+	start: 'string', samples: 'number', utilisation: 'number', slots: gauge, busy: gauge, queue: { people: gauge, science: gauge, all: gauge },
+	science_slots: gauge, open_tasks: gauge, demand: gauge, wait_s: { '*': dur }, first_token_s: { '*': dur }, outcomes: { '*': 'number' },
+	holds: 'number', runners: gauge,
+	runner: {
+		reports: 'number', cpu: gauge, iowait: gauge, mem_total_gb: 'number', mem_private_gb: gauge, page_cache_gb: { avg: 'number', low: 'number' },
+		refaults_s: gauge, disk_read_mb_s: gauge, disk_write_mb_s: gauge, free_gb_low: 'number', lean: { slots: 'number', busy: gauge, waiting: gauge, run_s: dur, wait_s: dur },
+		sessions: gauge, spot_notices: 'number', psi: { memory: gauge, cpu: ignored('CPU stalls: the runner line reads CPU use'), io: ignored('disk stalls: the runner line reads iowait') },
+		steal: ignored('time the hypervisor took: not shown'),
+	},
+	node: { requests: 'number', engine_timed: 'number', prefill_share: 'number', prefill_tok_s: 'number', decode_tok_s: 'number', cache_hit: 'number' },
+	held: ignored('held nodes: the section shows slots, and a held node has none'),
+};
+const { start: _, ...sum } = bucket; // a sum of buckets has no start
+const pressure: Spec = {
+	range: 'string', bucket: 'string', buckets: [bucket], last_24h: sum, updated: 'string',
+	total: ignored('the range’s sum: the section shows the buckets and the last 24 hours'),
+	now: ignored('the network this moment: the section shows what was sampled'),
+	sample_seconds: ignored('the page says 10 seconds in its text'),
+};
+
+test('GET /v1/stats/pressure: parsePressure takes every bucket whole, and every key is read or ignored', () => {
+	const d = golden('pressure.json');
+	assert.deepEqual(drift(pressure, [d], 'pressure'), []);
+	const v = parsePressure(d);
+	assert.ok(v, 'parsePressure refused the answer');
+	const parts = (b: { runner?: unknown; node?: unknown }) => [!!b.runner, !!b.node];
+	// a runner or node part that is not what it should be becomes null without a word
+	assert.deepEqual(v.buckets.map(parts), d.buckets.map(parts), 'a bucket, or its runner or node part, was dropped');
+	assert.deepEqual(parts(v.last24h), parts(d.last_24h));
+	assert.ok(v.buckets.some((b) => b.runner?.psiMemory), 'psi.memory was dropped');
+});
+
+const release = {
+	...({ version: 'string', installerBytes: 'number', bundleBytes: 'number', versionFreeInstaller: 'boolean' } satisfies Record<keyof NodeRelease, Spec>),
+	fetched_at: ignored('when the gateway last read GitHub: the block shows the release'),
+};
+
+test('GET /v1/node/release: liveRelease takes the answer, and every key is read or ignored', () => {
+	const d = golden('node-release.json');
+	assert.deepEqual(drift(release, [d], 'release'), []);
+	assert.deepEqual(liveRelease(d, { ...nodeRelease, version: 'v0.0.0' }), named(release, d)); // any build's copy older
+});
+
+const item = { id: 'string', title: 'string', url: 'string', role: 'string', labels } satisfies Record<keyof CampaignItem, Spec>;
+const campaign = {
+	...({
+		id: 'string', title: 'string', status: 'string', started_at: str, ended_at: str, labels, text: 'string', items: [item], updated_at: 'string',
+	} satisfies Record<keyof Campaign, Spec>),
+	project: ignored('the site asks for prove2me’s'),
+	results: ignored('the site counts the results it reads itself'),
+	created_at: ignored('a campaign is placed by started_at'),
+};
+const reuse = { name: 'string', url: 'string', author: 'string', relation: 'string' } satisfies Record<keyof Reuse, Spec>;
+const result = {
+	...({
+		id: 'string', campaign: str, item: str, task: str, url: str, state: 'string', verdict: 'string', labels, reuse, submitted_at: 'string', verdict_at: str,
+	} satisfies Record<keyof ExtResult, Spec>),
+	project: ignored('the site asks for prove2me’s'),
+	source: ignored('every result the site reads is prove2me’s verdict'),
+	created_at: ignored('a result is placed by submitted_at'),
+	updated_at: ignored('a result is placed by submitted_at'),
+};
+
+test('GET /v1/projects/{id}/campaigns and results: the parsers take every item, and every key is read or ignored', () => {
+	const c = golden('campaigns.json');
+	const r = golden('results.json');
+	const page = (items: Record<string, Spec>, ignore: Record<string, Spec>): Spec => ({ ...items, next: str /* walkPages */, project: ignored('the site asks for prove2me’s'), ...ignore });
+	assert.deepEqual(drift(page({ campaigns: [campaign] }, {}), [c], 'campaigns'), []);
+	assert.deepEqual(drift(page({ results: [result] }, { counts: ignored('the site counts the results it reads itself') }), [r], 'results'), []);
+	assert.deepEqual(
+		parseCampaigns(c)?.items,
+		c.campaigns.map((x: Obj) => ({ ...named(campaign, x), items: (x.items as Obj[]).map((i) => named(item, i)) })),
+		'parseCampaigns dropped or changed a campaign',
+	);
+	const rs = parseResults(r)?.items;
+	assert.ok(rs, 'parseResults refused the answer');
+	// item, url and reuse become null when they are not what the site takes; labels gain a reuse's (withReuse)
+	assert.deepEqual(
+		rs.map(({ id, item, url, reuse }) => ({ id, item, url, reuse })),
+		r.results.map(({ id, item, url, reuse }: Obj) => ({ id, item, url, reuse })),
+		'parseResults dropped or changed a result',
+	);
 });

@@ -1,0 +1,59 @@
+{
+	"anonymous": {
+		"count": 1,
+		"credit": 50,
+		"today": 50
+	},
+	"corrections": [
+		{
+			"credit": -20.5,
+			"reason": "counted twice, fixed in the gateway",
+			"time": "2026-11-28T12:00:00Z"
+		}
+	],
+	"credit_per_token": {
+		"cached_prompt": 0.00125,
+		"output": 0.125,
+		"prompt": 0.0125
+	},
+	"maintainer": {
+		"credit": 300,
+		"nodes": 1,
+		"today": 300
+	},
+	"nodes": {
+		"online": 0,
+		"with_credit": 5
+	},
+	"top": [
+		{
+			"rank": 1,
+			"name": "Alice",
+			"total_credit": 1500,
+			"today": 1500,
+			"recent_average": 149.5,
+			"nodes": 2
+		},
+		{
+			"rank": 2,
+			"name": "bob_42",
+			"total_credit": 179.5,
+			"today": 200,
+			"recent_average": 20,
+			"nodes": 1
+		}
+	],
+	"total": {
+		"credit": 2029.5,
+		"recent_average": 204.5,
+		"today": 2050
+	},
+	"updated": "2026-11-28T12:00:00Z",
+	"volunteers": {
+		"count": 3,
+		"credit": 1729.5,
+		"nodes": 4,
+		"recent_average": 174.5,
+		"today": 1750
+	}
+}

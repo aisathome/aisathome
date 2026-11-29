@@ -1,0 +1,102 @@
+{
+	"days": [
+		{
+			"completed": 1,
+			"completion_tokens": 90,
+			"date": "2026-11-25",
+			"prompt_tokens": 900,
+			"requests": 1
+		},
+		{
+			"classes": {
+				"chat": {
+					"requests": 1,
+					"prompt_tokens": 100,
+					"completion_tokens": 10
+				},
+				"science": {
+					"requests": 1,
+					"prompt_tokens": 1000,
+					"completion_tokens": 50
+				}
+			},
+			"completed": 2,
+			"completion_tokens": 60,
+			"date": "2026-11-26",
+			"nodes_avg": 2.5,
+			"nodes_peak": 3,
+			"prompt_tokens": 1100,
+			"requests": 2
+		},
+		{
+			"classes": {
+				"agent": {
+					"requests": 1,
+					"prompt_tokens": 7,
+					"completion_tokens": 0
+				},
+				"chat": {
+					"requests": 1,
+					"prompt_tokens": 40,
+					"completion_tokens": 4
+				}
+			},
+			"completed": 1,
+			"completion_tokens": 4,
+			"date": "2026-11-27",
+			"nodes_avg": 3,
+			"nodes_peak": 3,
+			"prompt_tokens": 47,
+			"requests": 2
+		}
+	],
+	"hours": [
+		{
+			"completed": 1,
+			"completion_tokens": 90,
+			"hour": "2026-11-25T12:00Z",
+			"prompt_tokens": 900,
+			"requests": 1
+		},
+		{
+			"classes": {
+				"chat": {
+					"requests": 1,
+					"prompt_tokens": 100,
+					"completion_tokens": 10
+				},
+				"science": {
+					"requests": 1,
+					"prompt_tokens": 1000,
+					"completion_tokens": 50
+				}
+			},
+			"completed": 2,
+			"completion_tokens": 60,
+			"hour": "2026-11-26T12:00Z",
+			"prompt_tokens": 1100,
+			"requests": 2
+		},
+		{
+			"classes": {
+				"agent": {
+					"requests": 1,
+					"prompt_tokens": 7,
+					"completion_tokens": 0
+				},
+				"chat": {
+					"requests": 1,
+					"prompt_tokens": 40,
+					"completion_tokens": 4
+				}
+			},
+			"completed": 1,
+			"completion_tokens": 4,
+			"hour": "2026-11-27T12:00Z",
+			"prompt_tokens": 47,
+			"requests": 2
+		}
+	],
+	"updated": "2026-11-28T12:00:00Z"
+}
+

@@ -1,0 +1,96 @@
+{
+	"counts": {
+		"accepted": 2,
+		"error": 1,
+		"pending": 1,
+		"rejected": 1
+	},
+	"next": "2026-11-27T09:00:00Z~r-5459cdae788f996e",
+	"project": "prove2me",
+	"results": [
+		{
+			"project": "prove2me",
+			"id": "r-a65a3ef6b5202251",
+			"source": "prove2me",
+			"campaign": null,
+			"item": null,
+			"task": null,
+			"url": null,
+			"state": "pending",
+			"verdict": "",
+			"labels": {
+				"kind": "proof"
+			},
+			"reuse": null,
+			"submitted_at": "2026-11-28T13:00:00Z",
+			"verdict_at": null,
+			"created_at": "2026-11-28T12:00:00Z",
+			"updated_at": "2026-11-28T12:00:00Z"
+		},
+		{
+			"project": "prove2me",
+			"id": "r-73ca78fe1b2f3843",
+			"source": "prove2me",
+			"campaign": "t9",
+			"item": "p2m-a146ce",
+			"task": "t9-p2m-a146ce-s1",
+			"url": "https://prove2.me/theorems/a146ce0b-1111-4a2b-9c3d-000000000001",
+			"state": "accepted",
+			"verdict": "accepted",
+			"labels": {
+				"kind": "proof"
+			},
+			"reuse": null,
+			"submitted_at": "2026-11-28T12:00:00Z",
+			"verdict_at": "2026-11-28T12:30:00Z",
+			"created_at": "2026-11-28T12:00:00Z",
+			"updated_at": "2026-11-28T12:00:00Z"
+		},
+		{
+			"project": "prove2me",
+			"id": "r-23da8945ec9b2c1a",
+			"source": "prove2me",
+			"campaign": "t9",
+			"item": "p2m-0b1c2d",
+			"task": null,
+			"url": null,
+			"state": "accepted",
+			"verdict": "accepted",
+			"labels": {
+				"kind": "reuse"
+			},
+			"reuse": {
+				"name": "CodedSorting.transpose_le",
+				"url": "https://prove2.me/theorems/0b1c2d3e-2222-4a2b-9c3d-000000000002",
+				"author": "ada",
+				"relation": "same"
+			},
+			"submitted_at": "2026-11-28T11:00:00Z",
+			"verdict_at": "2026-11-28T11:05:00Z",
+			"created_at": "2026-11-28T12:00:00Z",
+			"updated_at": "2026-11-28T12:00:00Z"
+		},
+		{
+			"project": "prove2me",
+			"id": "r-5459cdae788f996e",
+			"source": "prove2me",
+			"campaign": "t8",
+			"item": "p2m-a146ce",
+			"task": null,
+			"url": null,
+			"state": "rejected",
+			"verdict": "the proof does not compile",
+			"labels": {
+				"kind": "proof"
+			},
+			"reuse": {
+				"name": "CodedSorting.le_refl"
+			},
+			"submitted_at": "2026-11-27T09:00:00Z",
+			"verdict_at": "2026-11-27T09:01:00Z",
+			"created_at": "2026-11-28T12:00:00Z",
+			"updated_at": "2026-11-28T12:00:00Z"
+		}
+	]
+}
+

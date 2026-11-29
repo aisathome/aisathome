@@ -1,0 +1,536 @@
+{
+	"bucket": "hour",
+	"buckets": [
+		{
+			"busy": {
+				"avg": 2,
+				"peak": 3
+			},
+			"demand": {
+				"avg": 2.5,
+				"peak": 3
+			},
+			"first_token_s": {
+				"chat": {
+					"count": 1,
+					"p50": 3,
+					"p95": 3
+				}
+			},
+			"held": {
+				"avg": 0.5,
+				"peak": 1
+			},
+			"holds": 1,
+			"node": {
+				"cache_hit": 0.9,
+				"decode_tok_s": 25,
+				"engine_timed": 1,
+				"prefill_share": 0.2,
+				"prefill_tok_s": 333.3,
+				"requests": 1
+			},
+			"open_tasks": {
+				"avg": 3.5,
+				"peak": 5
+			},
+			"outcomes": {
+				"ok": 1,
+				"refused": 1
+			},
+			"queue": {
+				"all": {
+					"avg": 1.5,
+					"peak": 6
+				},
+				"people": {
+					"avg": 0.5,
+					"peak": 2
+				},
+				"science": {
+					"avg": 1,
+					"peak": 4
+				}
+			},
+			"runner": {
+				"cpu": {
+					"avg": 0.5,
+					"peak": 0.5
+				},
+				"disk_read_mb_s": {
+					"avg": 2.5,
+					"peak": 2.5
+				},
+				"disk_write_mb_s": {
+					"avg": 0.5,
+					"peak": 0.5
+				},
+				"free_gb_low": 30,
+				"iowait": {
+					"avg": 0.02,
+					"peak": 0.02
+				},
+				"lean": {
+					"busy": {
+						"avg": 0.4,
+						"peak": 1
+					},
+					"run_s": {
+						"count": 3,
+						"p50": 10,
+						"p95": 40
+					},
+					"slots": 1,
+					"wait_s": {
+						"count": 1,
+						"p50": 3,
+						"p95": 3
+					},
+					"waiting": {
+						"avg": 0.2,
+						"peak": 2
+					}
+				},
+				"mem_private_gb": {
+					"avg": 1.2,
+					"peak": 1.9
+				},
+				"mem_total_gb": 7.6,
+				"page_cache_gb": {
+					"avg": 5.6,
+					"low": 5.1
+				},
+				"psi": {
+					"cpu": {
+						"avg": 0.1,
+						"peak": 0.1
+					},
+					"io": {
+						"avg": 0.03,
+						"peak": 0.03
+					},
+					"memory": {
+						"avg": 0.01,
+						"peak": 0.01
+					}
+				},
+				"refaults_s": {
+					"avg": 300,
+					"peak": 300
+				},
+				"reports": 1,
+				"sessions": {
+					"avg": 2,
+					"peak": 3
+				},
+				"spot_notices": 0,
+				"steal": {
+					"avg": 0,
+					"peak": 0
+				}
+			},
+			"runners": {
+				"avg": 1,
+				"peak": 1
+			},
+			"samples": 2,
+			"science_slots": {
+				"avg": 3,
+				"peak": 3
+			},
+			"slots": {
+				"avg": 4,
+				"peak": 4
+			},
+			"start": "2026-11-28T10:00Z",
+			"utilisation": 0.5,
+			"wait_s": {
+				"chat": {
+					"count": 1,
+					"p50": 2,
+					"p95": 2
+				},
+				"science": {
+					"count": 1,
+					"p50": 30,
+					"p95": 30
+				}
+			}
+		},
+		{
+			"busy": {
+				"avg": 0,
+				"peak": 0
+			},
+			"demand": {
+				"avg": 0,
+				"peak": 0
+			},
+			"first_token_s": {},
+			"held": {
+				"avg": 0,
+				"peak": 0
+			},
+			"holds": 0,
+			"open_tasks": {
+				"avg": 0,
+				"peak": 0
+			},
+			"outcomes": {},
+			"queue": {
+				"all": {
+					"avg": 0,
+					"peak": 0
+				},
+				"people": {
+					"avg": 0,
+					"peak": 0
+				},
+				"science": {
+					"avg": 0,
+					"peak": 0
+				}
+			},
+			"runners": {
+				"avg": 0,
+				"peak": 0
+			},
+			"samples": 1,
+			"science_slots": {
+				"avg": 0,
+				"peak": 0
+			},
+			"slots": {
+				"avg": 0,
+				"peak": 0
+			},
+			"start": "2026-11-28T11:00Z",
+			"wait_s": {}
+		}
+	],
+	"last_24h": {
+		"busy": {
+			"avg": 1.33,
+			"peak": 3
+		},
+		"demand": {
+			"avg": 1.67,
+			"peak": 3
+		},
+		"first_token_s": {
+			"chat": {
+				"count": 1,
+				"p50": 3,
+				"p95": 3
+			}
+		},
+		"held": {
+			"avg": 0.33,
+			"peak": 1
+		},
+		"holds": 1,
+		"node": {
+			"cache_hit": 0.9,
+			"decode_tok_s": 25,
+			"engine_timed": 1,
+			"prefill_share": 0.2,
+			"prefill_tok_s": 333.3,
+			"requests": 1
+		},
+		"open_tasks": {
+			"avg": 2.33,
+			"peak": 5
+		},
+		"outcomes": {
+			"ok": 1,
+			"refused": 1
+		},
+		"queue": {
+			"all": {
+				"avg": 1,
+				"peak": 6
+			},
+			"people": {
+				"avg": 0.33,
+				"peak": 2
+			},
+			"science": {
+				"avg": 0.67,
+				"peak": 4
+			}
+		},
+		"runner": {
+			"cpu": {
+				"avg": 0.5,
+				"peak": 0.5
+			},
+			"disk_read_mb_s": {
+				"avg": 2.5,
+				"peak": 2.5
+			},
+			"disk_write_mb_s": {
+				"avg": 0.5,
+				"peak": 0.5
+			},
+			"free_gb_low": 30,
+			"iowait": {
+				"avg": 0.02,
+				"peak": 0.02
+			},
+			"lean": {
+				"busy": {
+					"avg": 0.4,
+					"peak": 1
+				},
+				"run_s": {
+					"count": 3,
+					"p50": 10,
+					"p95": 40
+				},
+				"slots": 1,
+				"wait_s": {
+					"count": 1,
+					"p50": 3,
+					"p95": 3
+				},
+				"waiting": {
+					"avg": 0.2,
+					"peak": 2
+				}
+			},
+			"mem_private_gb": {
+				"avg": 1.2,
+				"peak": 1.9
+			},
+			"mem_total_gb": 7.6,
+			"page_cache_gb": {
+				"avg": 5.6,
+				"low": 5.1
+			},
+			"psi": {
+				"cpu": {
+					"avg": 0.1,
+					"peak": 0.1
+				},
+				"io": {
+					"avg": 0.03,
+					"peak": 0.03
+				},
+				"memory": {
+					"avg": 0.01,
+					"peak": 0.01
+				}
+			},
+			"refaults_s": {
+				"avg": 300,
+				"peak": 300
+			},
+			"reports": 1,
+			"sessions": {
+				"avg": 2,
+				"peak": 3
+			},
+			"spot_notices": 0,
+			"steal": {
+				"avg": 0,
+				"peak": 0
+			}
+		},
+		"runners": {
+			"avg": 0.67,
+			"peak": 1
+		},
+		"samples": 3,
+		"science_slots": {
+			"avg": 2,
+			"peak": 3
+		},
+		"slots": {
+			"avg": 2.67,
+			"peak": 4
+		},
+		"utilisation": 0.5,
+		"wait_s": {
+			"chat": {
+				"count": 1,
+				"p50": 2,
+				"p95": 2
+			},
+			"science": {
+				"count": 1,
+				"p50": 30,
+				"p95": 30
+			}
+		}
+	},
+	"now": {
+		"slots": 1,
+		"busy": 1,
+		"queue_people": 0,
+		"queue_science": 0,
+		"held": 0,
+		"science_slots": 0,
+		"open_tasks": 0,
+		"demand": 0,
+		"runners": 0
+	},
+	"range": "7d",
+	"sample_seconds": 10,
+	"total": {
+		"busy": {
+			"avg": 1.33,
+			"peak": 3
+		},
+		"demand": {
+			"avg": 1.67,
+			"peak": 3
+		},
+		"first_token_s": {
+			"chat": {
+				"count": 1,
+				"p50": 3,
+				"p95": 3
+			}
+		},
+		"held": {
+			"avg": 0.33,
+			"peak": 1
+		},
+		"holds": 1,
+		"node": {
+			"cache_hit": 0.9,
+			"decode_tok_s": 25,
+			"engine_timed": 1,
+			"prefill_share": 0.2,
+			"prefill_tok_s": 333.3,
+			"requests": 1
+		},
+		"open_tasks": {
+			"avg": 2.33,
+			"peak": 5
+		},
+		"outcomes": {
+			"ok": 1,
+			"refused": 1
+		},
+		"queue": {
+			"all": {
+				"avg": 1,
+				"peak": 6
+			},
+			"people": {
+				"avg": 0.33,
+				"peak": 2
+			},
+			"science": {
+				"avg": 0.67,
+				"peak": 4
+			}
+		},
+		"runner": {
+			"cpu": {
+				"avg": 0.5,
+				"peak": 0.5
+			},
+			"disk_read_mb_s": {
+				"avg": 2.5,
+				"peak": 2.5
+			},
+			"disk_write_mb_s": {
+				"avg": 0.5,
+				"peak": 0.5
+			},
+			"free_gb_low": 30,
+			"iowait": {
+				"avg": 0.02,
+				"peak": 0.02
+			},
+			"lean": {
+				"busy": {
+					"avg": 0.4,
+					"peak": 1
+				},
+				"run_s": {
+					"count": 3,
+					"p50": 10,
+					"p95": 40
+				},
+				"slots": 1,
+				"wait_s": {
+					"count": 1,
+					"p50": 3,
+					"p95": 3
+				},
+				"waiting": {
+					"avg": 0.2,
+					"peak": 2
+				}
+			},
+			"mem_private_gb": {
+				"avg": 1.2,
+				"peak": 1.9
+			},
+			"mem_total_gb": 7.6,
+			"page_cache_gb": {
+				"avg": 5.6,
+				"low": 5.1
+			},
+			"psi": {
+				"cpu": {
+					"avg": 0.1,
+					"peak": 0.1
+				},
+				"io": {
+					"avg": 0.03,
+					"peak": 0.03
+				},
+				"memory": {
+					"avg": 0.01,
+					"peak": 0.01
+				}
+			},
+			"refaults_s": {
+				"avg": 300,
+				"peak": 300
+			},
+			"reports": 1,
+			"sessions": {
+				"avg": 2,
+				"peak": 3
+			},
+			"spot_notices": 0,
+			"steal": {
+				"avg": 0,
+				"peak": 0
+			}
+		},
+		"runners": {
+			"avg": 0.67,
+			"peak": 1
+		},
+		"samples": 3,
+		"science_slots": {
+			"avg": 2,
+			"peak": 3
+		},
+		"slots": {
+			"avg": 2.67,
+			"peak": 4
+		},
+		"utilisation": 0.5,
+		"wait_s": {
+			"chat": {
+				"count": 1,
+				"p50": 2,
+				"p95": 2
+			},
+			"science": {
+				"count": 1,
+				"p50": 30,
+				"p95": 30
+			}
+		}
+	},
+	"updated": "2026-11-28T12:00:00Z"
+}
+

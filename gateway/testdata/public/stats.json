@@ -1,0 +1,73 @@
+{
+	"models": [
+		"deep"
+	],
+	"nodes": {
+		"busy": 1,
+		"held": 1,
+		"online": 2,
+		"paused": 1,
+		"slots": 2
+	},
+	"serve": {
+		"chat": 0,
+		"tools": 0,
+		"science": 2
+	},
+	"today": {
+		"classes": {
+			"chat": {
+				"requests": 1,
+				"prompt_tokens": 200,
+				"completion_tokens": 20,
+				"cached_tokens": 50,
+				"uncached_prompt_tokens": 150
+			},
+			"science": {
+				"requests": 2,
+				"prompt_tokens": 24000,
+				"completion_tokens": 645,
+				"preempted": 1,
+				"cached_tokens": 19500,
+				"uncached_prompt_tokens": 4500
+			}
+		},
+		"completed": 2,
+		"completion_tokens": 665,
+		"date": "2026-11-28",
+		"projects": {
+			"prove2me": {
+				"requests": 2,
+				"prompt_tokens": 24000,
+				"completion_tokens": 645,
+				"node_seconds": 43.5,
+				"preempted": 1,
+				"cached_tokens": 19500,
+				"uncached_prompt_tokens": 4500
+			}
+		},
+		"prompt_tokens": 24200,
+		"requests": 3
+	},
+	"total": {
+		"completed": 3,
+		"completion_tokens": 675,
+		"projects": {
+			"prove2me": {
+				"requests": 2,
+				"prompt_tokens": 24000,
+				"completion_tokens": 645,
+				"node_seconds": 43.5,
+				"preempted": 1,
+				"cached_tokens": 19500,
+				"uncached_prompt_tokens": 4500
+			}
+		},
+		"prompt_tokens": 24300,
+		"requests": 4,
+		"since": "2026-10-06",
+		"tokens": 24975
+	},
+	"updated": "2026-11-28T12:00:00Z"
+}
+
