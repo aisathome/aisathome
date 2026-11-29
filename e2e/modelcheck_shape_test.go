@@ -91,13 +91,14 @@ func TestProbeLooksLikeScience(t *testing.T) {
 
 	// 2. The check with a reference in that shape.
 	entry, ref := shapedReference(t, shape)
+	fallback, _ := mcReference(t) // the format-1 set every node the project may not use gets
 	right := &mcEngine{ref: ref}
 	esrv := httptest.NewServer(right)
 	t.Cleanup(esrv.Close)
 	r := newRigCfg(t, func(c *gateway.Config) {
 		withProjects(c)
 		share := 1.0
-		c.ModelCheck = &gateway.ModelCheckConfig{Enabled: true, References: []gateway.ModelCheckReference{entry},
+		c.ModelCheck = &gateway.ModelCheckConfig{Enabled: true, References: []gateway.ModelCheckReference{entry, fallback},
 			Tick: 10 * time.Millisecond, Interval: 20 * time.Millisecond, Recheck: 20 * time.Millisecond, CoverShare: &share}
 	}, esrv)
 	st := waitChecks(t, r, 2, "node-0")

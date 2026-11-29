@@ -330,10 +330,10 @@ func TestModelCheckReserve(t *testing.T) {
 	g := withRoutingForTest(&Gateway{})
 	n := &nodeConn{id: "n-1", models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1}}}
 	g.addNodeForTest(n)
-	if !g.mcReserve(n, "qwen3.8-27b", &mcRef{}) || n.inflight != 1 {
+	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil) == nil || n.inflight != 1 {
 		t.Fatalf("a free node: inflight %d", n.inflight)
 	}
-	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}) {
+	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil) != nil {
 		t.Error("a full node gave a slot")
 	}
 	n.inflight = 0
@@ -348,7 +348,7 @@ func TestModelCheckReserve(t *testing.T) {
 		},
 	} {
 		mod()
-		if g.mcReserve(n, "qwen3.8-27b", &mcRef{}) {
+		if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil) != nil {
 			t.Errorf("%s: a slot was taken", name)
 		}
 		n.paused, n.held, n.registering, n.pilot, n.deadline, n.inflight = false, false, false, "", time.Time{}, 0
@@ -371,6 +371,10 @@ func TestModelCheckCover(t *testing.T) {
 		t.Error("cover on a node that has not passed a check (its engine may refuse logprobs)")
 	}
 	mc.st.Nodes["a"] = &ModelCheckNode{Node: "a", Pass: 1}
+	if mc.coverFor(checked, chat) != nil {
+		t.Error("cover on a node that has had no probe yet (its kind is not known)")
+	}
+	mc.lastSet["a"] = mc.refs["qwen3.8-27b"]
 	if mc.coverFor(checked, chat) == nil {
 		t.Error("no cover on a chat to a checked node at share 1")
 	}
@@ -398,6 +402,7 @@ func TestModelCheckCover(t *testing.T) {
 	// The default share is a fraction: about defaultCoverShare of 2000 requests.
 	def := testChecker(t, ModelCheckConfig{Enabled: true, References: []ModelCheckReference{entry}}, "")
 	def.st.Nodes["a"] = &ModelCheckNode{Node: "a", Pass: 1}
+	def.lastSet["a"] = def.refs["qwen3.8-27b"]
 	n := 0
 	for i := 0; i < 2000; i++ {
 		if def.coverFor(checked, chat) != nil {
