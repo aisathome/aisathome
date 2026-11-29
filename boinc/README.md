@@ -196,6 +196,12 @@ BOINC app and its model:
 ]
 ```
 
+Take each tier's model and context from `node/setup/tiers.json` at the code commit you deploy, the
+node's own tier table: `model.url`, `model.size` (the bridge's `nbytes`) and `model.md5` for the
+bridge's tier, `name` and `ctx` for the connector's `pilot_tiers`. The file's `schema` changes only
+when a field is renamed or removed; a deployment should refuse a schema it does not know, and a tier the
+file does not define.
+
 Each work unit's command line also names the node's tier (`--tier standard` or `--tier big`; a tier's
 `node_tier`, default its name), so the pilot runs the model with that tier's context and model name
 whatever the app version's `job.xml` says.

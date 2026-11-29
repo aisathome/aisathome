@@ -1,8 +1,9 @@
 //go:build !windows
 
-// The drift guard: install.sh (the Linux installer, bash) and the Go tier table must agree.
-// The test cuts install.sh's tier_* functions out of the script, runs them in bash and compares
-// every answer with Tiers, so a tier change in one fails CI until the other follows. It also
+// The drift guard: install.sh (the Linux installer, bash) and the Go tier table (tiers.json, which
+// the node embeds) must agree. The test cuts install.sh's tier_* functions out of the script, runs
+// them in bash and compares every answer with Tiers, so a tier change in one fails CI until the
+// other follows. It also
 // checks the speed test's numbers and prompt. Linux only: it runs the Linux installer's bash.
 //
 // SPDX-License-Identifier: Apache-2.0

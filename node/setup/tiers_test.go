@@ -2,6 +2,7 @@
 package setup
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
@@ -41,6 +42,49 @@ func TestTierTable(t *testing.T) {
 	}
 	if got := Tiers[1].Model.File(); got != "Qwen3.8-27B-UD-IQ4_XS.gguf" {
 		t.Errorf("File() = %q", got)
+	}
+}
+
+// tiers.json is the published tier table: deployments read it as data, so every tier must carry
+// the fields they use (the BOINC model's MD5 among them), and the parser must refuse what it does
+// not know rather than read a zero.
+func TestTiersJSON(t *testing.T) {
+	var f struct {
+		Schema int
+		Tiers  []struct {
+			Name  string
+			Model struct{ MD5 string }
+		}
+	}
+	if err := json.Unmarshal(tiersJSON, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Schema != TiersSchema || len(f.Tiers) != len(Tiers) {
+		t.Fatalf("schema %d with %d tiers; Tiers has %d", f.Schema, len(f.Tiers), len(Tiers))
+	}
+	for i, tr := range f.Tiers {
+		if tr.Name != Tiers[i].Name {
+			t.Errorf("tier %d: %q in the file, %q in Tiers", i, tr.Name, Tiers[i].Name)
+		}
+		if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(tr.Model.MD5) {
+			t.Errorf("%s: model md5 %q", tr.Name, tr.Model.MD5)
+		}
+	}
+	for _, tr := range Tiers {
+		if tr.Ctx <= 0 || tr.MinTotalMiB <= 0 || tr.MinFreeMiB <= 0 || tr.Quant == "" || tr.KV == "" {
+			t.Errorf("%s: a field is missing: %+v", tr.Name, tr)
+		}
+	}
+
+	for _, c := range []struct{ name, doc, want string }{
+		{"unknown field", `{"schema": 1, "tiers": [{"name": "x", "contxt": 1}]}`, "unknown field"},
+		{"other schema", `{"schema": 2, "tiers": [{"name": "x"}]}`, "schema 2"},
+		{"no tiers", `{"schema": 1, "tiers": []}`, "no tiers"},
+		{"not JSON", `schema: 1`, "tiers.json"},
+	} {
+		if _, err := parseTiers([]byte(c.doc)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err %v, want %q", c.name, err, c.want)
+		}
 	}
 }
 
