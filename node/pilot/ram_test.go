@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -95,16 +96,25 @@ func TestBoincCacheRAM(t *testing.T) {
 }
 
 func TestClientDir(t *testing.T) {
-	for in, want := range map[string]string{
+	cases := map[string]string{ // slash-separated; FromSlash makes them this platform's paths
 		"/var/lib/boinc/slots/3":  "/var/lib/boinc",
 		"/var/lib/boinc/slots/12": "/var/lib/boinc",
 		"/var/lib/boinc/projects": "",
 		"/tmp/x":                  "",
-		"":                        "",
-	} {
-		if got := clientDir(in); got != want {
-			t.Errorf("%q: %q, want %q", in, got, want)
+	}
+	if runtime.GOOS == "windows" {
+		// The Windows client's data folder.
+		cases[`C:\ProgramData\BOINC\slots\3`] = `C:\ProgramData\BOINC`
+		cases[`D:\BOINC data\slots\0`] = `D:\BOINC data`
+		cases[`C:\ProgramData\BOINC\projects`] = ""
+	}
+	for in, want := range cases {
+		if got := clientDir(filepath.FromSlash(in)); got != filepath.FromSlash(want) {
+			t.Errorf("%q: %q, want %q", in, got, filepath.FromSlash(want))
 		}
+	}
+	if got := clientDir(""); got != "" {
+		t.Errorf("empty: %q", got)
 	}
 }
 
