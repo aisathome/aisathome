@@ -367,18 +367,18 @@ func TestModelCheckCover(t *testing.T) {
 	other := &nodeConn{id: "c", models: []protocol.ModelInfo{{Name: "qwen3.8-27b-q3", Slots: 1}}}
 	chat := map[string]any{"messages": []any{}}
 	tools := map[string]any{"messages": []any{}, "tools": []any{map[string]any{"type": "function"}}}
-	if mc.coverFor(checked, chat) {
+	if mc.coverFor(checked, chat) != nil {
 		t.Error("cover on a node that has not passed a check (its engine may refuse logprobs)")
 	}
 	mc.st.Nodes["a"] = &ModelCheckNode{Node: "a", Pass: 1}
-	if !mc.coverFor(checked, chat) {
+	if mc.coverFor(checked, chat) == nil {
 		t.Error("no cover on a chat to a checked node at share 1")
 	}
 	for name, c := range map[string]struct {
 		n    *nodeConn
 		body map[string]any
 	}{"tools": {checked, tools}, "model without a reference": {other, chat}} {
-		if mc.coverFor(c.n, c.body) {
+		if mc.coverFor(c.n, c.body) != nil {
 			t.Errorf("%s: cover", name)
 		}
 	}
@@ -388,11 +388,11 @@ func TestModelCheckCover(t *testing.T) {
 	}
 	zero := 0.0
 	off := testChecker(t, ModelCheckConfig{Enabled: true, References: []ModelCheckReference{entry}, CoverShare: &zero}, "")
-	if off.coverFor(checked, chat) {
+	if off.coverFor(checked, chat) != nil {
 		t.Error("cover at share 0")
 	}
 	var none *modelChecker
-	if none.coverFor(checked, chat) || none.checks(checked) {
+	if none.coverFor(checked, chat) != nil || none.checks(checked) {
 		t.Error("cover or checks with the check off")
 	}
 	// The default share is a fraction: about defaultCoverShare of 2000 requests.
@@ -400,7 +400,7 @@ func TestModelCheckCover(t *testing.T) {
 	def.st.Nodes["a"] = &ModelCheckNode{Node: "a", Pass: 1}
 	n := 0
 	for i := 0; i < 2000; i++ {
-		if def.coverFor(checked, chat) {
+		if def.coverFor(checked, chat) != nil {
 			n++
 		}
 	}

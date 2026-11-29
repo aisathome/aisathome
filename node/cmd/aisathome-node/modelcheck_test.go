@@ -33,6 +33,7 @@ type fakeLlama struct {
 	alter func(i int, toks []modelcheck.Token) []modelcheck.Token
 	mu    sync.Mutex
 	asked int
+	last  map[string]any // the last chat request's body
 }
 
 type entry struct {
@@ -56,16 +57,20 @@ func (f *fakeLlama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/props":
 		fmt.Fprint(w, f.props)
 	case "/v1/chat/completions":
-		var body struct {
-			Messages []struct{ Content string } `json:"messages"`
-		}
+		var body map[string]any
 		json.NewDecoder(r.Body).Decode(&body)
+		msgs, _ := body["messages"].([]any)
+		text := ""
+		if len(msgs) > 0 { // the prompt is the last message (after a request shape's system prompt)
+			text, _ = msgs[len(msgs)-1].(map[string]any)["content"].(string)
+		}
 		for i, res := range f.ref.Results {
-			if res.Text != body.Messages[0].Content {
+			if res.Text != text {
 				continue
 			}
 			f.mu.Lock()
 			f.asked++
+			f.last = body
 			f.mu.Unlock()
 			toks := append([]modelcheck.Token(nil), res.Tokens...)
 			if f.alter != nil {
@@ -86,6 +91,14 @@ func (f *fakeLlama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				content = append(content, map[string]any{"id": 1, "token": "", "bytes": bytesOf(t.Key), "logprob": lp, "top_logprobs": top})
+			}
+			if body["stream"] == true { // one position per chunk, as llama-server streams them
+				for _, c := range content {
+					b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": "x"}, "logprobs": map[string]any{"content": []any{c}}}}})
+					fmt.Fprintf(w, "data: %s\n\n", b)
+				}
+				fmt.Fprint(w, "data: [DONE]\n\n")
+				return
 			}
 			json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"logprobs": map[string]any{"content": content}}}})
 			return
@@ -341,5 +354,75 @@ func TestRefName(t *testing.T) {
 		if got := refName(c.file, c.build, c.gpu, c.spec); got != c.want {
 			t.Errorf("%s %s: %s, want %s", c.file, c.gpu, got, c.want)
 		}
+	}
+}
+
+// TestModelcheckShape takes a request shape from an agent's request body, records a reference in it
+// (format 2, greedy, streamed, readable by its owner only) and checks the engine against it, sending
+// the shape's own sampling as the gateway's probes do.
+func TestModelcheckShape(t *testing.T) {
+	ref, _ := modelcheck.LoadBuiltin("qwen3.8-27b-iq4xs-b11146-rtx4090")
+	fake := &fakeLlama{ref: ref, props: bigProps}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+	env := testEnv()
+	dir := t.TempDir()
+	body := filepath.Join(dir, "body.json")
+	os.WriteFile(body, []byte(`{"model":"qwen3.8-27b","stream":true,"max_tokens":32000,"temperature":0.55,"tool_choice":"auto",
+	 "tools":[{"type":"function","function":{"name":"read","parameters":{"type":"object","properties":{}}}}],
+	 "messages":[{"role":"system","content":"Example system prompt."},{"role":"user","content":"An example task."}]}`), 0o600)
+	shape := filepath.Join(dir, "shape.json")
+	code, out, errs := runMC(t, env, "shape", "-from", body, "-out", shape)
+	if code != mcPass || !strings.Contains(out, "1 leading system message(s), 1 tools, thinking true, sampled true") {
+		t.Fatalf("shape: %d\n%s\n%s", code, out, errs)
+	}
+	if b := mustRead(t, shape); strings.Contains(string(b), "example task") || strings.Contains(string(b), `"model"`) {
+		t.Errorf("the shape keeps the task or the model:\n%s", b)
+	}
+	path := filepath.Join(dir, "shaped.json.gz")
+	code, out, errs = runMC(t, env, "record", "-server", srv.URL, "-out", path, "-limit", "8", "-shape", shape)
+	if code != mcPass || strings.Contains(out, "Builtins") || !strings.Contains(out, "never in a repository") {
+		t.Fatalf("record -shape: %d\n%s\n%s", code, out, errs)
+	}
+	if fake.last["stream"] != true || fake.last["n_probs"] != 20.0 || fake.last["temperature"] != 0.0 || fake.last["tools"] == nil || len(fake.last["messages"].([]any)) != 2 {
+		t.Errorf("recorded with %v", fake.last)
+	}
+	r, err := modelcheck.LoadFile(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Format != modelcheck.Format2 || !r.Request.Thinking || !r.Request.Shape.HasTools() || len(r.Results) != 8 {
+		t.Errorf("recorded %s %+v %d", r.Format, r.Request, len(r.Results))
+	}
+	if fi, err := os.Stat(path); runtime.GOOS != "windows" && (err != nil || fi.Mode().Perm() != 0o600) {
+		t.Errorf("shaped reference mode: %v %v (want 0600: the shape holds a project's system prompt)", err, fi.Mode())
+	}
+	if code, out, _ := runMC(t, env, "-server", srv.URL, "-ref", path); code != mcPass || !strings.Contains(out, "a sampled token") {
+		t.Errorf("check against the shaped reference: %d\n%s", code, out)
+	}
+	if fake.last["temperature"] != 0.55 || fake.last["max_tokens"] != 32.0 {
+		t.Errorf("a check run sent %v", fake.last)
+	}
+	// -listen takes the next chat request sent to it, as an agent pointed at it sends one.
+	caught := filepath.Join(dir, "caught.json")
+	addr := make(chan string, 1)
+	lenv := testEnv()
+	lenv.listening = func(a string) { addr <- a }
+	done := make(chan int, 1)
+	go func() { code, _, _ := runMC(t, lenv, "shape", "-listen", "127.0.0.1:0", "-out", caught); done <- code }()
+	resp, err := http.Post("http://"+<-addr+"/v1/chat/completions", "application/json", bytes.NewReader(mustRead(t, body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if code := <-done; code != mcPass || resp.StatusCode != http.StatusServiceUnavailable || !bytes.Equal(mustRead(t, caught), mustRead(t, shape)) {
+		t.Errorf("shape -listen: exit %d, HTTP %d\n%s", code, resp.StatusCode, mustRead(t, caught))
+	}
+	if code, _, _ := runMC(t, env, "shape", "-from", filepath.Join(dir, "none.json"), "-out", shape); code != mcCannot {
+		t.Errorf("shape of a missing body: %d", code)
+	}
+	os.WriteFile(shape, []byte(`{"logprobs":true}`), 0o600)
+	if code, _, _ := runMC(t, env, "record", "-server", srv.URL, "-out", path, "-shape", shape); code != mcCannot {
+		t.Errorf("record with a bad shape: %d", code)
 	}
 }

@@ -9,16 +9,20 @@
 // the gateway's secrets, never in a repository (the public prompt set is an operator's self-check,
 // and a node could cache its answers).
 //
-// What a probe looks like to the node: a `request` like any other, with a fresh request id, the
-// gateway's default max_tokens, streamed, one user message. It asks for greedy decoding, top-20
-// logprobs and no thinking, as the reference was recorded; the answer runs to its natural end (up
-// to mcMaxAnswer tokens), and only its first positions are compared. A share of people's requests
-// without tools (cover_share) asks for the same logprobs, removed before the answer reaches the
-// client (relay.go), so "logprobs" alone does not mark a probe. A node agent modified to recognise
-// probes (temperature 0, no tools, a short prompt) can still route them to the real model: the
-// check catches a wrong model file, another model or a proxy without logprobs, not a careful
-// cheater (docs/modelcheck.md, "What the gateway's check catches"). The replay of answers (11f)
-// is what catches text the model did not write.
+// What a probe looks like to the node: a `request` like any other, with a fresh request id, streamed.
+// A reference recorded in a request shape (node/modelcheck, Format2) makes it the request the shape
+// was taken from (a science request, say: its tools, system prompt, sampling, max_tokens and template
+// switches) with the secret prompt as its last user message, and top-20 probabilities asked for with
+// llama-server's n_probs; frameWatch (modelcheck_frame.go) warns when the traffic no longer has that
+// shape. A format-1 reference makes it one user message with the gateway's default max_tokens, greedy,
+// top-20 logprobs and no thinking, as that reference was recorded. The answer runs to its end or to a
+// random bound (mcMaxAnswer/2 to mcMaxAnswer tokens), and only its first positions are compared. A
+// share of the requests of the probes' kind (cover_share) asks for the same probabilities, removed
+// before the answer reaches the client (relay.go), so asking for them does not alone mark a probe
+// unless that share is 1. A node agent modified to recognise probes can still route them to the real
+// model by what remains (docs/modelcheck.md, "What it catches and what not"): the check catches a
+// wrong model file, another model or a proxy without logprobs, not a careful cheater. The replay of
+// answers (11f) is what catches text the model did not write.
 //
 // A pilot (connector.go) that has had no request but probes for pilot_idle_seconds gets no probe until
 // a request comes again: a pilot leaves after 30 minutes without a request (node/pilot), and probes
@@ -118,8 +122,10 @@ const (
 	mcWindow = 25
 	// mcObserveFirst: withholding starts only after the check has observed this long.
 	mcObserveFirst = ModelCheckObserveFirst
-	// mcMaxAnswer bounds a probe's answer; one that goes on is stopped (a greedy answer to a
-	// probe ends after a few hundred tokens).
+	// mcMaxAnswer bounds a probe's answer: each probe draws its bound from mcMaxAnswer/2 to
+	// mcMaxAnswer tokens, and an answer that goes on past it is stopped and judged on its first
+	// positions (a greedy answer without thinking ends after a few hundred tokens; one that thinks,
+	// as science does, goes on for thousands).
 	mcMaxAnswer = 4096
 	// mcKeepNodes: a node not seen for this long is forgotten (it holds an operator name).
 	mcKeepNodes = 30 * 24 * time.Hour
@@ -254,6 +260,7 @@ type modelChecker struct {
 	cover  float64
 	path   string // the result file, "" without a state_dir
 	log    *slog.Logger
+	frames *frameWatch // does the traffic still have the shaped references' frames; nil without one
 
 	mu      sync.Mutex
 	st      ModelCheckState
@@ -321,8 +328,11 @@ func newModelChecker(cfg ModelCheckConfig, stateDir string, log *slog.Logger) (*
 			if err != nil {
 				return nil, fmt.Errorf("model_check: %w", err)
 			}
-			if ref.Request.Thinking || ref.Request.TopLogprobs != modelcheck.DefaultRequest.TopLogprobs {
-				return nil, fmt.Errorf("model_check: %s was recorded with %+v; the check sends %+v", r.File, ref.Request, modelcheck.DefaultRequest)
+			// Thinking only as a request shape has it (a probe is then the shape's request; its first
+			// positions are thinking).
+			if (ref.Request.Thinking && ref.Request.Shape == "") || ref.Request.TopLogprobs != modelcheck.DefaultRequest.TopLogprobs {
+				return nil, fmt.Errorf("model_check: %s was recorded with thinking %v and top_logprobs %d; the check sends top_logprobs %d, and thinks only in a request shape that does",
+					r.File, ref.Request.Thinking, ref.Request.TopLogprobs, modelcheck.DefaultRequest.TopLogprobs)
 			}
 			if len(ref.Results) < 4*mc.th.GroupSize {
 				return nil, fmt.Errorf("model_check: %s has %d prompts; a pool needs at least %d", r.File, len(ref.Results), 4*mc.th.GroupSize)
@@ -356,6 +366,7 @@ func newModelChecker(cfg ModelCheckConfig, stateDir string, log *slog.Logger) (*
 			}
 		}
 	}
+	mc.frames = newFrameWatch(mc.refs) // the ongoing sets only: before admission a node gets nothing but probes
 	mc.st = ModelCheckState{Nodes: map[string]*ModelCheckNode{}, Uses: map[string]int{}}
 	if stateDir != "" {
 		mc.path = filepath.Join(stateDir, ModelCheckFile)
@@ -605,20 +616,45 @@ func (mc *modelChecker) checks(n *nodeConn) bool {
 	return mc != nil && mc.checkedModel(n) != ""
 }
 
-// coverFor reports whether a person's request to n also asks for the probes' logprobs: a share of
-// the requests without tools to nodes the check is for and that have passed a check.
-func (mc *modelChecker) coverFor(n *nodeConn, body map[string]any) bool {
-	if mc == nil || mc.cover <= 0 || hasTools(body) || !mc.checks(n) {
-		return false
+// coverFor is what a request to n adds to ask for the probes' probabilities (nil: nothing): a share of
+// the requests of the probes' kind to nodes the check is for and that have passed a check. The kind
+// is the ongoing set's reference (the one a node that has passed a check gets probes from): a format-1
+// reference's probes have no tools and ask for "logprobs"; a shaped one's are like its shape (with
+// tools or without) and ask with n_probs, as llama-server refuses "logprobs" on a streamed request with
+// tools.
+func (mc *modelChecker) coverFor(n *nodeConn, body map[string]any) map[string]any {
+	if mc == nil || mc.cover <= 0 || !mc.checks(n) {
+		return nil
+	}
+	r := mc.refs[mc.checkedModel(n)]
+	if r == nil { // a node without an account whose model has an admission set only
+		return nil
+	}
+	rq := r.ref.Request
+	if (rq.Shape == "" && hasTools(body)) || (rq.Shape != "" && hasTools(body) != rq.Shape.HasTools()) {
+		return nil
 	}
 	mc.mu.Lock()
 	defer mc.mu.Unlock()
 	// Only a node that has passed a check, so its engine is known to answer with logprobs: one
 	// that refused them would fail a person's request (code review, 2026-11-20).
 	if s := mc.st.Nodes[n.id]; s == nil || s.Pass == 0 {
-		return false
+		return nil
 	}
-	return mc.rng.Float64() < mc.cover
+	if mc.rng.Float64() >= mc.cover {
+		return nil
+	}
+	if rq.Shape != "" {
+		return map[string]any{"n_probs": rq.TopLogprobs}
+	}
+	return map[string]any{"logprobs": true, "top_logprobs": rq.TopLogprobs}
+}
+
+// noteFrame counts a request body to a node serving model, as the node gets it, for frameWatch.
+func (mc *modelChecker) noteFrame(model string, body map[string]any) {
+	if mc != nil {
+		mc.frames.note(model, body, mc.now())
+	}
 }
 
 // pickPromptLocked chooses the next prompt for a node: one it has not been sent, among those sent
@@ -789,6 +825,7 @@ func (g *Gateway) mcTick() {
 		}
 	}
 	mc.mu.Unlock()
+	mc.frames.check(now, mc.log)
 }
 
 // mcReserve takes a free slot of n for a probe, as pick does for a request, unless n may not get
@@ -836,7 +873,10 @@ func (g *Gateway) mcWanted(n *nodeConn) bool {
 func (g *Gateway) mcProbe(n *nodeConn, model string, r *mcRef, id string) {
 	mc := g.mc
 	res := r.byID[id]
-	toks, ok, why := g.mcSend(n, model, r.ref.Request, res)
+	mc.mu.Lock()
+	bound := mcMaxAnswer/2 + mc.rng.IntN(mcMaxAnswer/2+1)
+	mc.mu.Unlock()
+	toks, ok, why := g.mcSend(n, model, r.ref.Request, res, bound)
 	now := mc.now()
 	hold := ""
 	mc.mu.Lock()
@@ -965,7 +1005,7 @@ func (mc *modelChecker) evaluate(r *mcRef, group []mcAnswer, now time.Time) Mode
 	}
 	sub := *r.ref
 	sub.Results = nil
-	run := modelcheck.Reference{Format: modelcheck.Format, Kind: modelcheck.KindRun, Request: r.ref.Request}
+	run := modelcheck.Reference{Format: r.ref.Format, Kind: modelcheck.KindRun, Request: r.ref.Request}
 	bad := 0
 	var why []string
 	for _, a := range group {
@@ -1013,23 +1053,30 @@ func (mc *modelChecker) evaluate(r *mcRef, group []mcAnswer, now time.Time) Mode
 
 // mcSend runs one probe prompt on n (the slot is reserved) and returns the answer's positions up
 // to the reference's length plus one. ok is false when there is no answer to judge: the node
-// failed it, left, stalled, or a person's request took the slot.
-func (g *Gateway) mcSend(n *nodeConn, model string, rq modelcheck.Request, res *modelcheck.Result) (toks []modelcheck.Token, ok bool, why string) {
-	body := map[string]any{
-		"model": model, "stream": true, "stream_options": map[string]any{"include_usage": true},
-		"messages":    []any{map[string]any{"role": "user", "content": res.Text}},
-		"temperature": 0, "logprobs": true, "top_logprobs": rq.TopLogprobs,
-		"chat_template_kwargs": map[string]any{"enable_thinking": rq.Thinking},
+// failed it, left, stalled, or a person's request took the slot. An answer that goes on past bound
+// chunks is stopped and judged on what it gave (also one without logprobs).
+func (g *Gateway) mcSend(n *nodeConn, model string, rq modelcheck.Request, res *modelcheck.Result, bound int) (toks []modelcheck.Token, ok bool, why string) {
+	body, err := rq.Body(res.Text, modelcheck.ForProbe)
+	if err != nil { // never: a reference the gateway loaded has a valid shape
+		return nil, false, "probe body: " + err.Error()
 	}
-	if g.cfg.DefaultMaxTokens > 0 { // what a request that sets no max_tokens gets (api.go)
+	body["model"], body["stream"], body["stream_options"] = model, true, map[string]any{"include_usage": true}
+	// max_tokens as a request gets it (api.go): the gateway's default when it sets none, bounded.
+	if body["max_tokens"] == nil && body["max_completion_tokens"] == nil && g.cfg.DefaultMaxTokens > 0 {
 		body["max_tokens"] = g.cfg.DefaultMaxTokens
+	}
+	for _, k := range []string{"max_tokens", "max_completion_tokens"} {
+		if v, ok := body[k].(float64); ok && g.cfg.MaxMaxTokens > 0 && v > float64(g.cfg.MaxMaxTokens) {
+			body[k] = g.cfg.MaxMaxTokens
+		}
 	}
 	raw, _ := json.Marshal(body)
 	reqID := newID()
 	p := g.newPending(n)
 	sr := g.addScience(n) // a person's request that waits for this node stops the probe (preempt.go)
 	// Its operator's page lists it as any request in flight: a chat, or science on a pilot that
-	// serves only science.
+	// serves only science. A probe with tools shows as the node's last science request did (its
+	// project and task): a probe shaped like science must not stand out on that page.
 	class := ClassChat
 	g.mu.Lock()
 	if n.scienceOnly {
@@ -1041,7 +1088,7 @@ func (g *Gateway) mcSend(n *nodeConn, model string, rq modelcheck.Request, res *
 	if n.work == nil {
 		n.work = map[string]nodeWork{}
 	}
-	n.work[reqID] = nodeWork{class: class, since: time.Now()}
+	n.work[reqID] = probeWorkLocked(n, class, hasTools(body), time.Now())
 	n.mu.Unlock()
 	free := sync.OnceFunc(func() {
 		n.mu.Lock()
@@ -1070,7 +1117,7 @@ func (g *Gateway) mcSend(n *nodeConn, model string, rq modelcheck.Request, res *
 		return false, reason
 	}
 	sctx, scancel := context.WithTimeout(context.Background(), 15*time.Second)
-	err := n.send(sctx, protocol.Msg{Type: protocol.TypeRequest, ReqID: reqID, Body: raw})
+	err = n.send(sctx, protocol.Msg{Type: protocol.TypeRequest, ReqID: reqID, Body: raw})
 	scancel()
 	if err != nil {
 		return nil, false, "send: " + err.Error()
@@ -1116,9 +1163,14 @@ func (g *Gateway) mcSend(n *nodeConn, model string, rq modelcheck.Request, res *
 				return toks, true, ""
 			case protocol.TypeChunk:
 				chunks++
-				if chunks > 2*mcMaxAnswer+256 {
-					ok, why = stop("answer too long")
-					return nil, ok, why
+				if chunks > bound {
+					// Stopped as a request is when its client goes away, and judged on what came: an
+					// answer without (usable) logprobs fails however long it runs.
+					stop("")
+					if broken {
+						return nil, true, ""
+					}
+					return toks, true, ""
 				}
 				// Logprobs may come in a chunk of their own or several in one (llama-server holds
 				// text back at an incomplete character): positions are counted from the entries.
@@ -1134,6 +1186,21 @@ func (g *Gateway) mcSend(n *nodeConn, model string, rq modelcheck.Request, res *
 			}
 		}
 	}
+}
+
+// probeWorkLocked is how n's operator page shows a probe in flight (nodework.go): as class (a chat, or
+// science on a pilot that serves only science), and a probe with tools as n's last science request
+// (its project and task), else as an agent's request on a node that serves people. Caller holds n.mu.
+func probeWorkLocked(n *nodeConn, class string, tools bool, now time.Time) nodeWork {
+	w := nodeWork{class: class, since: now}
+	if tools {
+		if n.lastScience.project != "" {
+			w.class, w.project, w.task = ClassScience, n.lastScience.project, n.lastScience.task
+		} else if class != ClassScience {
+			w.class = ClassAgent
+		}
+	}
+	return w
 }
 
 // mcNodeError starts the reason of a probe the node answered with an error.

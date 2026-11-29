@@ -22,6 +22,9 @@ type Client struct {
 	BaseURL string       // "http://127.0.0.1:8000"
 	HTTP    *http.Client // nil: a client with a 5-minute timeout per request
 	Retry   time.Duration
+	// Record makes a request in a shape greedy (ForRecord), as a reference is recorded; otherwise
+	// it carries the shape's sampling, as the gateway's probes do (ForRun).
+	Record bool
 }
 
 // IsLocal says whether a base URL points at this computer (a loopback address or localhost).
@@ -101,8 +104,42 @@ func (c *Client) once(ctx context.Context, path string, body any, out any) error
 		}
 		return err
 	}
-	if err := json.Unmarshal(b, out); err != nil {
+	if d, ok := out.(decoder); ok {
+		err = d.decode(b)
+	} else {
+		err = json.Unmarshal(b, out)
+	}
+	if err != nil {
 		return errFinal{fmt.Errorf("%s: %w", path, err)}
+	}
+	return nil
+}
+
+// decoder reads an answer that is not one JSON object (a stream).
+type decoder interface{ decode([]byte) error }
+
+// streamed is a streamed answer's positions, read from its chunks as the gateway reads a probe's
+// (ChunkTokens).
+type streamed struct{ toks []Token }
+
+func (s *streamed) decode(b []byte) error {
+	for _, line := range strings.Split(string(b), "\n") {
+		data, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "data:")
+		data = strings.TrimSpace(data)
+		if !ok || data == "" || data == "[DONE]" {
+			continue
+		}
+		var e struct {
+			Error json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal([]byte(data), &e) == nil && len(e.Error) > 0 && string(e.Error) != "null" {
+			return fmt.Errorf("the stream ended with an error: %.300s", e.Error)
+		}
+		t, err := ChunkTokens([]byte(data), len(s.toks))
+		if err != nil {
+			return err
+		}
+		s.toks = append(s.toks, t...)
 	}
 	return nil
 }
@@ -214,27 +251,41 @@ func ChunkTokens(data []byte, from int) ([]Token, error) {
 	return tokensOf(c.Choices[0].Logprobs.Content, from)
 }
 
-// Answer sends one check prompt and returns the greedy answer's positions.
+// Answer sends one check prompt and returns the answer's positions: greedy, or for a request in a
+// shape that samples (and a client that does not Record), as the shape samples. A request in a
+// shape is streamed, as the gateway's probes are.
 func (c *Client) Answer(ctx context.Context, text string, rq Request) ([]Token, error) {
-	body := map[string]any{
-		"messages":             []map[string]string{{"role": "user", "content": text}},
-		"temperature":          0,
-		"max_tokens":           rq.MaxTokens,
-		"logprobs":             true,
-		"top_logprobs":         rq.TopLogprobs,
-		"stream":               false,
-		"chat_template_kwargs": map[string]bool{"enable_thinking": rq.Thinking},
+	mode := ForRun
+	if c.Record {
+		mode = ForRecord
 	}
-	var r chatResponse
-	if err := c.call(ctx, "/v1/chat/completions", body, &r); err != nil {
-		return nil, err
-	}
-	if len(r.Choices) == 0 || len(r.Choices[0].Logprobs.Content) == 0 {
-		return nil, errors.New("the answer has no logprobs (llama-server answers with them; another engine may not)")
-	}
-	toks, err := tokensOf(r.Choices[0].Logprobs.Content, 0)
+	body, err := rq.Body(text, mode)
 	if err != nil {
-		return nil, err
+		return nil, errFinal{err}
+	}
+	var toks []Token
+	if rq.Shape != "" {
+		var s streamed
+		if err := c.call(ctx, "/v1/chat/completions", body, &s); err != nil {
+			return nil, err
+		}
+		toks = s.toks
+		if len(toks) > rq.MaxTokens { // a server that went on past max_tokens
+			toks = toks[:rq.MaxTokens]
+		}
+	} else {
+		var r chatResponse
+		if err := c.call(ctx, "/v1/chat/completions", body, &r); err != nil {
+			return nil, err
+		}
+		if len(r.Choices) > 0 {
+			if toks, err = tokensOf(r.Choices[0].Logprobs.Content, 0); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if len(toks) == 0 {
+		return nil, errors.New("the answer has no logprobs (llama-server answers with them; another engine may not)")
 	}
 	if err := checkTokens(toks); err != nil {
 		return nil, fmt.Errorf("unusable logprobs: %w", err)

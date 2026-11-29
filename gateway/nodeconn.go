@@ -73,6 +73,9 @@ type nodeConn struct {
 	// (modelcheck.go, pilotIdleLocked). Guarded by mu.
 	realWork int
 	realEnd  time.Time
+	// lastScience: the project and task of its last science request (relay.go), which a model-check
+	// probe shaped like science is shown as on its operator's page (modelcheck.go). Guarded by mu.
+	lastScience nodeWork
 	// Pilots (connector.go): id is the pilot id. Set before the node is registered, never changed.
 	pilot     string    // the pilot id; "" for a node
 	connector string    // its connector

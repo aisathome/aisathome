@@ -215,3 +215,51 @@ func TestChunkTokensRealStream(t *testing.T) {
 		t.Error("a position without alternatives was accepted")
 	}
 }
+
+// A request in a shape is streamed, as the gateway's probes are, and asks with n_probs (llama-server
+// refuses "logprobs" with tools on a stream). A recording is greedy; a run keeps the shape's sampling.
+func TestAnswerInAShape(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body = nil
+		json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"Hi\"},\"logprobs\":{\"content\":[{\"id\":5,\"token\":\"Hi\",\"bytes\":[72,105],\"logprob\":-0.01,\"top_logprobs\":[{\"id\":5,\"token\":\"Hi\",\"bytes\":[72,105],\"logprob\":-0.01},{\"id\":6,\"token\":\"Hey\",\"bytes\":[72,101,121],\"logprob\":-4.7}]}]}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"!\"},\"logprobs\":{\"content\":[{\"id\":7,\"token\":\"!\",\"logprob\":-0.3,\"top_logprobs\":[{\"id\":7,\"token\":\"!\",\"logprob\":-0.3},{\"id\":8,\"token\":\"\",\"logprob\":-1.5}]}]}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"length\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	rq := Request{MaxTokens: 32, TopLogprobs: 20, Thinking: true, Shape: agentShape(t)}
+	c := &Client{BaseURL: srv.URL, Record: true}
+	toks, err := c.Answer(context.Background(), "Say hi", rq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Token{
+		{Key: "4869", Top: []Alt{{"4869", -0.01}, {"486579", -4.7}}},
+		{Key: "21", Top: []Alt{{"21", -0.3}, {"id:8", -1.5}}},
+	}
+	if fmt.Sprint(toks) != fmt.Sprint(want) {
+		t.Errorf("tokens %v, want %v", toks, want)
+	}
+	msgs, _ := json.Marshal(body["messages"])
+	if body["stream"] != true || body["n_probs"] != 20.0 || body["logprobs"] != nil || body["max_tokens"] != 32.0 ||
+		body["temperature"] != 0.0 || body["top_p"] != nil || len(body["tools"].([]any)) != 2 || body["tool_choice"] != "auto" ||
+		string(msgs) != `[{"content":"You are an agent. Example system prompt.","role":"system"},{"content":"Say hi","role":"user"}]` {
+		t.Errorf("recording request %v", body)
+	}
+	c.Record = false
+	if _, err := c.Answer(context.Background(), "Say hi", rq); err != nil || body["temperature"] != 0.55 || body["top_p"] != 1.0 {
+		t.Errorf("run request %v (%v)", body, err)
+	}
+	// A stream that ends with an error event is an error, not a short answer.
+	errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "data: {\"error\":{\"code\":500,\"message\":\"boom\"}}\n\n")
+	}))
+	defer errSrv.Close()
+	if _, err := (&Client{BaseURL: errSrv.URL}).Answer(context.Background(), "x", rq); err == nil || !strings.Contains(err.Error(), "error") {
+		t.Errorf("an error event: %v", err)
+	}
+}

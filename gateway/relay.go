@@ -16,7 +16,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/aisathome/aisathome/node/modelcheck"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -104,11 +103,14 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 	nb["model"] = model
 	nb["stream"] = true
 	nb["stream_options"] = map[string]any{"include_usage": true}
-	// Cover for the model check's probes (modelcheck.go): some requests without tools ask for the
-	// same logprobs, which never reach the client (onChunk drops them). Streaming clients only: a
-	// non-streaming answer is collected whole, and logprobs would swell it.
-	if !req.logprobs && req.clientStream && g.mc.coverFor(n, nb) {
-		nb["logprobs"], nb["top_logprobs"] = true, modelcheck.DefaultRequest.TopLogprobs
+	g.mc.noteFrame(model, nb) // does the model check's probe shape still match the traffic (modelcheck_frame.go)
+	// Cover for the model check's probes (modelcheck.go): some requests of the probes' kind ask for
+	// the same probabilities, which never reach the client (onChunk drops them). Streaming clients
+	// only: a non-streaming answer is collected whole, and logprobs would swell it.
+	if !req.logprobs && req.clientStream {
+		for k, v := range g.mc.coverFor(n, nb) {
+			nb[k] = v
+		}
 	}
 	raw, _ := json.Marshal(nb)
 	rl := &relay{g: g, w: w, ctx: r.Context(), req: req, n: n, model: model, gd: gd, reqID: reqID, raw: raw}
@@ -117,7 +119,7 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 	// A node may not send more than it was asked for: bounds memory (non-streaming answers are
 	// collected) and work. About one token per chunk, with room for role and usage chunks.
 	rl.maxChunks = 2*rl.maxTokens + 256
-	rl.maxBytes = streamBudget(rl.maxChunks, nb["logprobs"] == true)
+	rl.maxBytes = streamBudget(rl.maxChunks, nb["logprobs"] == true || nb["n_probs"] != nil)
 	if req.red.restoring() {
 		rl.rest = newRestorer(req.red)
 	}
@@ -129,6 +131,9 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 		n.work = map[string]nodeWork{}
 	}
 	n.work[reqID] = nodeWork{class: req.class, project: req.project, task: req.task, since: time.Now()} // for its operator (nodework.go)
+	if req.class == ClassScience && req.project != "" {
+		n.lastScience = nodeWork{class: req.class, project: req.project, task: req.task}
+	}
 	n.realWork++
 	n.mu.Unlock()
 	if req.task != "" && g.tasks != nil { // the task's public node_classes (tasks.go)

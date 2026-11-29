@@ -85,11 +85,14 @@ type Server struct {
 }
 
 // Request is the check request: greedy (temperature 0), MaxTokens tokens, the top TopLogprobs
-// logprobs at each position, thinking on or off, no system prompt.
+// logprobs at each position, thinking on or off. Without a Shape (format 1): one user message, no
+// system prompt, no tools. With one (Format2, shape.go): the prompt as the last user message of a
+// request in that shape, and Thinking as the shape says.
 type Request struct {
-	MaxTokens   int  `json:"max_tokens"`
-	TopLogprobs int  `json:"top_logprobs"`
-	Thinking    bool `json:"thinking"`
+	MaxTokens   int   `json:"max_tokens"`
+	TopLogprobs int   `json:"top_logprobs"`
+	Thinking    bool  `json:"thinking"`
+	Shape       Shape `json:"shape,omitempty"`
 }
 
 // DefaultRequest is the request every published reference uses.
@@ -134,8 +137,18 @@ func (a *Alt) UnmarshalJSON(b []byte) error {
 
 // Validate checks what a comparison relies on.
 func (r *Reference) Validate() error {
-	if r.Format != Format {
-		return fmt.Errorf("format %q: this program reads %q (a newer node release may read it)", r.Format, Format)
+	switch {
+	case r.Format != Format && r.Format != Format2:
+		return fmt.Errorf("format %q: this program reads %q and %q (a newer node release may read it)", r.Format, Format, Format2)
+	case r.Format == Format && r.Request.Shape != "":
+		return fmt.Errorf("format %q has no request shape (a shaped reference is %q)", Format, Format2)
+	case r.Format == Format2:
+		if err := r.Request.Shape.Validate(); err != nil {
+			return err
+		}
+		if r.Request.Thinking != r.Request.Shape.Thinking() {
+			return fmt.Errorf("request: thinking %v, but the request shape says %v", r.Request.Thinking, r.Request.Shape.Thinking())
+		}
 	}
 	if r.Request.MaxTokens < 1 || r.Request.MaxTokens > 512 || r.Request.TopLogprobs < 2 || r.Request.TopLogprobs > 20 {
 		return fmt.Errorf("request: max_tokens %d (1-512) and top_logprobs %d (2-20)", r.Request.MaxTokens, r.Request.TopLogprobs)
