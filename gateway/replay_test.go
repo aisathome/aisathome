@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: Apache-2.0
+package gateway
+
+import (
+	"encoding/json"
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aisathome/aisathome/node/modelcheck"
+	"github.com/aisathome/aisathome/protocol"
+)
+
+func testReplay(t *testing.T, cfg ReplayConfig, dir string, now *time.Time) *replayChecker {
+	t.Helper()
+	if cfg.TrustedNodes == nil && cfg.TrustedAccounts == nil {
+		cfg.TrustedNodes = []string{"n-trusted"}
+	}
+	cfg.Enabled = true
+	rp, err := newReplayChecker(cfg, modelcheck.DefaultThresholds, 0.2, dir, quietLog(), func() time.Time { return *now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rp
+}
+
+func replayToks(n int, top float64) []modelcheck.Token {
+	out := make([]modelcheck.Token, n)
+	for i := range out {
+		out[i] = modelcheck.Token{Key: "61", Top: []modelcheck.Alt{{Key: "61", LP: math.Log(top)}, {Key: "62", LP: math.Log((1 - top) / 2)}}}
+	}
+	return out
+}
+
+func TestReplayConfig(t *testing.T) {
+	now := time.Now()
+	ok := func(c ReplayConfig) error {
+		c.Enabled = true
+		_, err := newReplayChecker(c, modelcheck.DefaultThresholds, 0.2, "", quietLog(), func() time.Time { return now })
+		return err
+	}
+	neg := -0.1
+	for name, c := range map[string]ReplayConfig{
+		"no trusted node":          {},
+		"a pilot trusted":          {TrustedNodes: []string{"p-0123456789ab"}},
+		"an anonymous node":        {TrustedNodes: []string{"a-1a2b3c4d"}},
+		"an unclaimed account":     {TrustedAccounts: []string{"cx:0123"}},
+		"quorum (not yet)":         {Source: ReplayQuorum, TrustedNodes: []string{"n-1"}},
+		"quorum for one model":     {TrustedNodes: []string{"n-1"}, Models: map[string]ReplayModel{"m": {Source: ReplayQuorum}}},
+		"an unknown source":        {Source: "vote", TrustedNodes: []string{"n-1"}},
+		"a negative rate":          {TrustedNodes: []string{"n-1"}, PerNodeHour: -1},
+		"a rate above the maximum": {TrustedNodes: []string{"n-1"}, PerNodeHour: maxReplayRate + 1},
+		"a negative cover share":   {TrustedNodes: []string{"n-1"}, CoverShare: &neg},
+		"a negative KL limit":      {TrustedNodes: []string{"n-1"}, MaxCheckKL: &neg},
+	} {
+		if err := ok(c); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	kl := 0.02
+	if err := ok(ReplayConfig{TrustedAccounts: []string{"gh:1"}, MaxCheckKL: &kl, PerNodeHour: 4,
+		Models: map[string]ReplayModel{"qwen3.8-27b-q3": {Source: ReplayTrusted}}}); err != nil {
+		t.Error(err)
+	}
+}
+
+// Only a science request that asked for probabilities as cover, to a node that is not trusted, is kept;
+// a trusted node (configured, never a pilot or an anonymous node) is never checked and gets no cover.
+func TestReplayCaptureQualifies(t *testing.T) {
+	now := time.Now()
+	rp := testReplay(t, ReplayConfig{TrustedNodes: []string{"n-trusted"}, TrustedAccounts: []string{"gh:1"}, MaxContextTokens: 100}, "", &now)
+	vol := &nodeConn{id: "n-vol", account: "gh:2"}
+	nb := map[string]any{"n_probs": 20.0, "temperature": 0.6}
+	raw, _ := json.Marshal(nb)
+	cases := []struct {
+		name    string
+		n       *nodeConn
+		class   string
+		project string
+		nb      map[string]any
+		tokens  int
+		want    bool
+	}{
+		{"science with cover", vol, ClassScience, "lab", nb, 10, true},
+		{"a person's chat", vol, ClassChat, "", nb, 10, false},
+		{"an agent", vol, ClassAgent, "", nb, 10, false},
+		{"science without a project", vol, ClassScience, "", nb, 10, false},
+		{"science without cover", vol, ClassScience, "lab", map[string]any{"temperature": 0.6}, 10, false},
+		{"over max_context_tokens", vol, ClassScience, "lab", nb, 101, false},
+		{"a trusted node", &nodeConn{id: "n-trusted"}, ClassScience, "lab", nb, 10, false},
+		{"a trusted account's node", &nodeConn{id: "n-x", account: "gh:1"}, ClassScience, "lab", nb, 10, false},
+		{"a trusted account's pilot", &nodeConn{id: "p-0123456789ab", account: "gh:1", pilot: "p-0123456789ab"}, ClassScience, "lab", nb, 10, true},
+	}
+	for _, c := range cases {
+		got := rp.capture(c.n, "m", c.class, c.project, "req", c.nb, raw, c.tokens)
+		if (got != nil) != c.want {
+			t.Errorf("%s: kept %v, want %v", c.name, got != nil, c.want)
+		}
+		if got != nil && (!got.sampled || got.maxTokens != 16384) { // no max_tokens: the gateway's ceiling
+			t.Errorf("%s: sampled %v, max_tokens %d", c.name, got.sampled, got.maxTokens)
+		}
+	}
+	if rp.coverFor(&nodeConn{id: "n-trusted"}, true) != nil {
+		t.Error("cover for a trusted node")
+	}
+	if rp.coverFor(vol, false) != nil {
+		t.Error("cover for a node that has not passed a model check")
+	}
+}
+
+// The requests kept are bounded: replayPerNode per node (the newest), replayMaxBytes in all; an answer
+// without usable probabilities is counted, not kept; a request past replayKeep is dropped.
+func TestReplayKeptIsBounded(t *testing.T) {
+	now := time.Now()
+	rp := testReplay(t, ReplayConfig{}, "", &now)
+	n := &nodeConn{id: "n-1"}
+	for i := 0; i < 3*replayPerNode; i++ {
+		c := &replayCapture{n: n, model: "m", reqID: "r", raw: []byte(strings.Repeat("x", 100)), toks: replayToks(5, 0.9)}
+		rp.offer(c)
+	}
+	if k, b := rp.keptNow(); k != replayPerNode || b != replayPerNode*100 {
+		t.Fatalf("kept %d (%d bytes), want %d", k, b, replayPerNode)
+	}
+	rp.offer(&replayCapture{n: n, model: "m", raw: []byte("y")})               // no probabilities
+	rp.offer(&replayCapture{n: n, model: "m", raw: []byte("y"), broken: true}) // a broken entry
+	big := make([]byte, replayMaxBytes/2+1)
+	rp.offer(&replayCapture{n: &nodeConn{id: "n-2"}, model: "m", raw: big, toks: replayToks(5, 0.9)})
+	rp.offer(&replayCapture{n: &nodeConn{id: "n-3"}, model: "m", raw: big, toks: replayToks(5, 0.9)})
+	st := rp.snapshot().Models["m"]
+	if st.NoProbs != 2 || st.Skipped != 1 || st.Kept != replayPerNode*3+1 {
+		t.Errorf("stats: %+v", st)
+	}
+	if k, b := rp.keptNow(); k != replayPerNode+1 || b > replayMaxBytes {
+		t.Errorf("kept %d, %d bytes", k, b)
+	}
+	// Past replayKeep without a free reference: dropped, and counted.
+	g := withRoutingForTest(&Gateway{log: quietLog(), mc: &modelChecker{replay: rp, st: ModelCheckState{Nodes: map[string]*ModelCheckNode{}}}})
+	now = now.Add(replayKeep + time.Second)
+	replayTick(g)
+	if k, b := rp.keptNow(); k != 0 || b != 0 {
+		t.Errorf("after replayKeep: kept %d, %d bytes", k, b)
+	}
+	if st := rp.snapshot().Models["m"]; st.NoReference != replayPerNode+1 {
+		t.Errorf("no reference: %d", st.NoReference)
+	}
+}
+
+// A replay takes only a free slot that no waiting request could use, as a probe does.
+func TestReplaySlot(t *testing.T) {
+	g := withRoutingForTest(&Gateway{log: quietLog()})
+	n := &nodeConn{id: "n-trusted", closed: make(chan struct{}), models: []protocol.ModelInfo{{Name: "m", Slots: 1}}}
+	g.addNodeForTest(n)
+	g.waiting[&route{}] = struct{}{}
+	if reserveCheckSlot(g, n, "m") {
+		t.Fatal("a slot taken while a request waits")
+	}
+	clear(g.waiting)
+	if reserveCheckSlot(g, n, "other") {
+		t.Fatal("a slot for a model the node does not serve")
+	}
+	if !reserveCheckSlot(g, n, "m") || n.inflight != 1 {
+		t.Fatalf("a free slot not taken: inflight %d", n.inflight)
+	}
+	if reserveCheckSlot(g, n, "m") {
+		t.Fatal("a second slot of a one-slot node")
+	}
+	releaseCheckSlot(g, n)
+	g.editRoutingForTest(func(rs *routingView) {})
+	n.mu.Lock()
+	n.paused = true
+	n.mu.Unlock()
+	if n.inflight != 0 || reserveCheckSlot(g, n, "m") {
+		t.Fatal("a paused node's slot")
+	}
+}
+
+// The replay body is the request as the node got it, greedy, 32 tokens, n_probs 20.
+func TestReplayBody(t *testing.T) {
+	raw := []byte(`{"model":"qwen3.8-27b","messages":[{"role":"system","content":"s"},{"role":"user","content":"u"}],"tools":[{"type":"function"}],` +
+		`"temperature":0.6,"top_p":0.95,"top_k":20,"min_p":0,"seed":7,"presence_penalty":1.5,"max_tokens":16384,"n_probs":20,"stream":true,` +
+		`"chat_template_kwargs":{"enable_thinking":true},"logit_bias":{"1":-5}}`)
+	b, err := replayBody(raw, "qwen3.8-27b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	json.Unmarshal(b, &m)
+	for _, k := range []string{"top_p", "top_k", "min_p", "seed", "presence_penalty"} {
+		if _, ok := m[k]; ok {
+			t.Errorf("%s kept", k)
+		}
+	}
+	if m["temperature"] != 0.0 || m["max_tokens"] != 32.0 || m["n_probs"] != 20.0 || m["stream"] != true || m["tools"] == nil ||
+		m["logit_bias"] == nil || len(m["messages"].([]any)) != 2 || m["chat_template_kwargs"] == nil {
+		t.Errorf("replay body: %s", b)
+	}
+}
+
+// replayCompare compares over the positions both answers speak for.
+func TestReplayCompare(t *testing.T) {
+	ref := replayOpinion{toks: replayToks(32, 0.9)} // cut at max_tokens
+	long := replayOpinion{toks: replayToks(33, 0.9), sampled: true}
+	if pr, ok := replayCompare(ref, long, 0.5); !ok || pr.Aligned != 32 || pr.Diverge != -1 {
+		t.Errorf("an answer going on past a reference cut at 32: %+v", pr)
+	}
+	ended := replayOpinion{toks: replayToks(5, 0.9), ended: true}
+	if pr, _ := replayCompare(ended, long, 0.5); pr.Aligned != 5 || pr.Diverge != 5 {
+		t.Errorf("an answer going on past a reference that ended: %+v", pr)
+	}
+	short := replayOpinion{toks: replayToks(5, 0.9)} // cut by its own max_tokens
+	if pr, _ := replayCompare(ref, short, 0.5); pr.Aligned != 5 || pr.Diverge != -1 {
+		t.Errorf("an answer cut before the reference's end: %+v", pr)
+	}
+	stopped := replayOpinion{toks: replayToks(5, 0.9), ended: true}
+	if pr, _ := replayCompare(ref, stopped, 0.5); pr.Diverge != 5 || !pr.Flip {
+		t.Errorf("an answer that stopped where a confident reference went on: %+v", pr)
+	}
+	if _, ok := replayCompare(replayOpinion{}, long, 0.5); ok {
+		t.Error("compared with no reference")
+	}
+}
+
+// The sources: a trusted reference is a trusted node, never the checked one; a quorum takes nodes of
+// other owners, connector users and networks, and its majority judges every participant.
+func TestReplaySources(t *testing.T) {
+	a := candOf(&nodeConn{id: "n-a", account: "gh:1", ip: "203.0.113.5"}, false)
+	tr := candOf(&nodeConn{id: "n-t", account: "gh:9", ip: "198.51.100.1"}, true)
+	if a.net != "203.0.113.0/24" || candOf(&nodeConn{id: "x", ip: "2001:db8:1:2::5"}, false).net != "2001:db8:1::/48" {
+		t.Errorf("nets: %q", a.net)
+	}
+	ts := trustedSource{}
+	if !ts.eligible(a, nil, tr) || ts.eligible(a, nil, a) || ts.eligible(tr, nil, tr) ||
+		ts.eligible(a, nil, candOf(&nodeConn{id: "n-b"}, false)) {
+		t.Error("trusted eligibility")
+	}
+	q := newReplaySource(ReplayQuorum, 0).(quorumSource)
+	if q.need() != 2 {
+		t.Errorf("k %d", q.need())
+	}
+	b := candOf(&nodeConn{id: "n-b", account: "gh:2", ip: "192.0.2.1"}, false)
+	sameNet := candOf(&nodeConn{id: "n-c", account: "gh:3", ip: "203.0.113.200"}, false)
+	sameOwner := candOf(&nodeConn{id: "n-d", account: "gh:1", ip: "192.0.2.200"}, false)
+	sameUser := candOf(&nodeConn{id: "p-0000000000aa", account: "cx:1", extUser: "5", ip: "100.64.0.1"}, false)
+	user5 := candOf(&nodeConn{id: "p-0000000000bb", account: "cx:2", extUser: "5", ip: "100.65.0.1"}, false)
+	if !q.eligible(a, nil, b) || q.eligible(a, nil, sameNet) || q.eligible(a, nil, sameOwner) || q.eligible(a, nil, tr) ||
+		q.eligible(a, []replayCand{b}, candOf(&nodeConn{id: "n-e", account: "gh:2", ip: "100.66.0.1"}, false)) ||
+		q.eligible(user5, nil, sameUser) {
+		t.Error("quorum eligibility")
+	}
+	good, bad := replayToks(10, 0.9), replayToks(10, 0.5)
+	ops := func(t0, t1, t2 []modelcheck.Token) []replayOpinion {
+		return []replayOpinion{{node: "s", toks: t0, sampled: true}, {node: "r1", toks: t1}, {node: "r2", toks: t2}}
+	}
+	th := modelcheck.DefaultThresholds
+	verdict := func(js []replayJudged) map[int]bool {
+		out := map[int]bool{}
+		for _, j := range js {
+			out[j.idx] = replayAgrees(j.pr, th.MaxCheckKL)
+		}
+		return out
+	}
+	if v := verdict(q.judge(ops(bad, good, good), th.Margin, th.MaxCheckKL)); len(v) != 3 || v[0] || !v[1] || !v[2] {
+		t.Errorf("the served answer against two that agree: %v", v)
+	}
+	if v := verdict(q.judge(ops(good, good, bad), th.Margin, th.MaxCheckKL)); len(v) != 3 || !v[0] || !v[1] || v[2] {
+		t.Errorf("a replay against the other two: %v", v)
+	}
+	if v := verdict(q.judge(ops(good, good, good), th.Margin, th.MaxCheckKL)); len(v) != 3 || !v[0] || !v[1] || !v[2] {
+		t.Errorf("all agree: %v", v)
+	}
+	other := replayToks(10, 0.2)
+	if v := verdict(q.judge(ops(good, bad, other), th.Margin, th.MaxCheckKL)); len(v) != 0 {
+		t.Errorf("no two agree: no verdict, got %v", v)
+	}
+	if js := ts.judge([]replayOpinion{{toks: bad, sampled: true}, {toks: good}}, th.Margin, th.MaxCheckKL); len(js) != 1 ||
+		js[0].idx != 0 || replayAgrees(js[0].pr, th.MaxCheckKL) {
+		t.Errorf("trusted judge: %+v", js)
+	}
+}
+
+// Replays are filed in groups of 4 and judged by the model check's rules; the results and the stats
+// survive a restart (state_dir/replay-check.json); withholding holds only after 3 days of observing.
+func TestReplayFilingAndRestart(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	rp := testReplay(t, ReplayConfig{Withhold: true}, dir, &now)
+	n := &nodeConn{id: "n-bad", operator: "acct-x"}
+	file := func(kl float64) string {
+		rp.mu.Lock()
+		defer rp.mu.Unlock()
+		return rp.fileLocked(n, "m", ReplayOne{At: now, Req: "req", Reference: "n-trusted", Positions: 10, KLSum: 10 * kl, Diverge: -1}, now)
+	}
+	for i := 0; i < 8; i++ {
+		if why := file(0.5); why != "" {
+			t.Fatalf("held before 3 days of observing: %s", why)
+		}
+	}
+	st := rp.snapshot()
+	s := st.Nodes["n-bad"]
+	if res, _, _ := s.Status(st.Thresholds); res != MCFail || s.Fail != 2 || s.Replays != 8 || len(s.Checks) != 2 {
+		t.Fatalf("after 8 bad replays: %s %+v", res, s)
+	}
+	if ms := st.Models["m"]; ms.Compared != 8 || ms.Positions != 80 || ms.FailedGroup != 2 || ms.KL[len(ms.KL)-1] != 8 {
+		t.Errorf("stats: %+v", ms)
+	}
+	if err := rp.save(); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(ModelCheckObserveFirst + time.Minute)
+	rp2 := testReplay(t, ReplayConfig{Withhold: true}, dir, &now) // a restart, after a gap: observing starts again
+	if s := rp2.snapshot().Nodes["n-bad"]; s == nil || s.Fail != 2 || len(s.Checks) != 2 {
+		t.Fatalf("after a restart: %+v", s)
+	}
+	if rp2.withholding() {
+		t.Error("withholding right after a gap in the results")
+	}
+	// Saved within the hour, a restart keeps observing; after 3 days a failing node is held.
+	rp2.save()
+	rp3 := testReplay(t, ReplayConfig{Withhold: true}, dir, &now)
+	now = now.Add(ModelCheckObserveFirst + time.Minute)
+	rp3.mu.Lock()
+	rp3.st.LastSaved = now
+	rp3.mu.Unlock()
+	rp = rp3
+	var why string
+	for i := 0; i < 4 && why == ""; i++ {
+		why = file(0.5)
+	}
+	if !strings.Contains(why, "failed the replay check") {
+		t.Fatalf("not held after 3 days: %q", why)
+	}
+}
+
+// The ops page's card shows the mode, the numbers per model (what the replays cost) and each node's
+// result.
+func TestReplayOpsCard(t *testing.T) {
+	now := time.Now()
+	rp := testReplay(t, ReplayConfig{}, "", &now)
+	n := &nodeConn{id: "n-bad", operator: "acct-x"}
+	rp.mu.Lock()
+	for i := 0; i < 4; i++ {
+		rp.fileLocked(n, "qwen3.8-27b", ReplayOne{At: now, Req: "req", Reference: "n-trusted", Positions: 10, KLSum: 5, Diverge: -1}, now)
+	}
+	rp.statsLocked("qwen3.8-27b").ReferenceMs = 65000
+	rp.mu.Unlock()
+	g := withRoutingForTest(&Gateway{log: quietLog(), mc: &modelChecker{replay: rp}})
+	d := opsData{Replay: opsReplayCard(g, map[string]bool{"n-bad": true}, now)}
+	d.shell = shell{Title: "Operations"}
+	var b strings.Builder
+	if err := opsTmpl.Execute(&b, d); err != nil {
+		t.Fatal(err)
+	}
+	page := b.String()
+	for _, want := range []string{`id="replay-check"`, `data-source>trusted`, `data-replay-model="qwen3.8-27b"`, `data-reference-time>1m5s`,
+		`data-replay-node="n-bad"`, "0 pass · 1 fail · 4 replays", "&gt; 0.2"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the card lacks %q", want)
+		}
+	}
+}

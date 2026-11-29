@@ -547,8 +547,11 @@ func (g *Gateway) nodeHeld(id string) bool {
 // and the guard log keep the evidence (guard_evidence.go).
 func (g *Gateway) holdNode(n *nodeConn, hit guardHit, reqID string) {
 	msg := "guard stopped a node's answer; node held"
-	if hit.rule == ruleModelCheck {
+	switch hit.rule {
+	case ruleModelCheck:
 		msg = "model check failed; node held"
+	case ruleReplayCheck:
+		msg = "replay check failed; node held"
 	}
 	g.log.Warn(msg, "node", n.id, "operator", n.operator, "rule", hit.rule,
 		"reason", hit.why, "req", reqID)
@@ -577,8 +580,11 @@ func (g *Gateway) holdNode(n *nodeConn, hit guardHit, reqID string) {
 	}
 	if n.pilot != "" {
 		why := "guard: " + hit.rule
-		if hit.rule == ruleModelCheck {
+		switch hit.rule {
+		case ruleModelCheck:
 			why = "model check"
+		case ruleReplayCheck:
+			why = "replay check"
 		}
 		g.withholdPilotCredit(n.pilot, why)
 	}

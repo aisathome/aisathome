@@ -647,6 +647,54 @@ func TestAccountsModelCheck(t *testing.T) {
 	}
 }
 
+// replay-check prints the replay checks' numbers per model and result per node, and one node's
+// latest replays and groups when asked; it needs the config's state_dir.
+func TestAccountsReplayCheck(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	os.Mkdir(state, 0o700)
+	cfgFile := filepath.Join(dir, "gateway.json")
+	raw, _ := json.Marshal(gateway.Config{StateDir: state})
+	os.WriteFile(cfgFile, raw, 0o600)
+	run := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		err := runAccounts(append([]string{"-config", cfgFile}, args...), &out, &bytes.Buffer{})
+		return out.String(), err
+	}
+	if _, err := run("replay-check"); err == nil || !strings.Contains(err.Error(), "no replay check results") {
+		t.Fatalf("without results: %v", err)
+	}
+	now := time.Now().UTC()
+	fail := gateway.ModelCheckResult{At: now, Verdict: "fail", KL: 0.21, Positions: 40, Prompts: []string{"r1", "r2", "r3", "r4"},
+		Reasons: []string{"KL divergence 0.2100 in a group of 4 replays is above the limit 0.0085"}}
+	kl := make([]int, len(gateway.ReplayKLEdges())+1)
+	kl[0], kl[len(kl)-1] = 6, 2
+	st := gateway.ReplayState{ObservingSince: now.Add(-time.Hour), Thresholds: modelcheck.DefaultThresholds, Source: "trusted",
+		Models: map[string]*gateway.ReplayStats{"qwen3.8-27b": {Kept: 10, Sent: 8, Compared: 8, Positions: 200, KL: kl, KLMax: 0.31, ReferenceMs: 61000}},
+		Nodes: map[string]*gateway.ReplayNode{
+			"p-0123456789ab": {Node: "p-0123456789ab", Operator: "acct-x", Model: "qwen3.8-27b", Replays: 4, Fail: 1, Checks: []gateway.ModelCheckResult{fail},
+				Recent: []gateway.ReplayOne{{At: now, Req: "req-77", Reference: "n-trusted", Positions: 10, KLSum: 2.1, Diverge: 3}}},
+		}}
+	raw, _ = json.Marshal(st)
+	os.WriteFile(filepath.Join(state, gateway.ReplayCheckFile), raw, 0o600)
+	out, err := run("replay-check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"source trusted", "qwen3.8-27b", "≤ 0.001", "> 0.2", "1m1s", "p-0123456789ab", "suspect", "0 pass, 1 fail"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("replay-check lacks %q:\n%s", want, out)
+		}
+	}
+	if out, err := run("replay-check", "p-0123456789ab"); err != nil || !strings.Contains(out, "request req-77  reference n-trusted") ||
+		!strings.Contains(out, "above the limit") {
+		t.Fatalf("replay-check of a node: %v\n%s", err, out)
+	}
+	if _, err := run("replay-check", "n-none"); err == nil {
+		t.Fatal("an unknown node")
+	}
+}
+
 // credit-adjust asks for a correction and lists corrections, pending until the gateway applies them.
 func TestAccountsCreditAdjust(t *testing.T) {
 	dir := t.TempDir()

@@ -101,6 +101,13 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   check"`) once its `withhold` switch is on (off: observe-only; [modelcheck.md](modelcheck.md)). Its
   probe prompts earn nothing.
 - **Idle earns nothing**: credit comes only from metered answers.
+- **Replay checks** ([modelcheck.md](modelcheck.md), "Replay checks") go to the operator's own trusted
+  nodes and earn nothing. The checked node's original answer earns its credit as usual; withholding
+  (off by default) withholds it with `withheld: "replay check"`. The quorum source (designed, not on
+  yet) would replay to volunteers' nodes. Each such replay will be metered like any answer the node
+  serves (the gateway's count of the prompt and the 32 tokens, the rates above) and granted to the
+  replaying node, in the ledger or its pilot's record, against no one's budget, so volunteers are paid
+  for check work.
 
 **The tokenizer file.** Qwen3.8's `tokenizer.json` (12.8 MB, not in the repo):
 

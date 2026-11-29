@@ -70,6 +70,10 @@ const accountsUsage = `usage: aisathome-gateway accounts [-config gateway.json |
   model-check [node]   the model check's result per node (pass, suspect, fail, unknown), with each
                        node's latest checks (KL, confident flips, the secret prompts' ids), as of
                        the gateway's last save (every 5 s; needs -config with state_dir)
+  replay-check [node]  the replay checks of science answers: per model what was replayed and its
+                       cost (kept, sent, compared, positions, KL per replay, reference time),
+                       and per node its result, with a node's latest replays (request ids,
+                       never text), as of the gateway's last save (needs -config with state_dir)
   node-checks [days] [node]
                        answer checks and signals per node over the last days (default 7)
                        from the usage log (needs -config with usage_log): answers, failed
@@ -169,6 +173,27 @@ func runAccounts(args []string, out, msg io.Writer) error {
 			node = a[1]
 		}
 		return printModelCheck(out, st, node, time.Now())
+	}
+	// replay-check reads the state_dir only, like model-check.
+	if a := fs.Args(); len(a) > 0 && a[0] == "replay-check" {
+		if len(a) > 2 {
+			fs.Usage()
+			return errors.New("replay-check takes at most one argument, a node")
+		}
+		if cfg == nil || cfg.StateDir == "" {
+			return errors.New("replay-check needs -config with a state_dir: the gateway keeps its results there")
+		}
+		st, err := gateway.ReadReplayState(cfg.StateDir)
+		if errors.Is(err, os.ErrNotExist) {
+			return errors.New("no replay check results: model_check.replay is off, or the gateway has not saved any yet")
+		} else if err != nil {
+			return err
+		}
+		node := ""
+		if len(a) == 2 {
+			node = a[1]
+		}
+		return printReplayCheck(out, st, node, time.Now())
 	}
 	if a := fs.Args(); len(a) > 0 && a[0] == "credit-adjust" {
 		if cfg == nil || cfg.StateDir == "" {
@@ -518,6 +543,82 @@ func printModelCheck(out io.Writer, st *gateway.ModelCheckState, node string, no
 		for _, c := range st.Nodes[node].Checks {
 			fmt.Fprintf(out, "%s  %s  KL %.4f  flips %d  positions %d  diverged %d  prompts %s", c.At.UTC().Format("2006-01-02 15:04:05"),
 				c.Verdict, c.KL, c.Flips, c.Positions, c.Diverged, strings.Join(c.Prompts, ","))
+			if len(c.Reasons) > 0 {
+				fmt.Fprintf(out, "  (%s)", strings.Join(c.Reasons, "; "))
+			}
+			fmt.Fprintln(out)
+		}
+	}
+	return nil
+}
+
+// printReplayCheck prints the replay checks' numbers per model and result per node (one node's latest
+// replays and groups with node).
+func printReplayCheck(out io.Writer, st *gateway.ReplayState, node string, now time.Time) error {
+	th := st.Thresholds
+	mode := "observe-only"
+	if from := st.ObservingSince.Add(gateway.ModelCheckObserveFirst); st.Withhold && now.Before(from) {
+		mode = "observe-only, withholding from " + from.UTC().Format("2006-01-02 15:04") + " UTC"
+	} else if st.Withhold {
+		mode = "withholding (a failing node is held)"
+	}
+	fmt.Fprintf(out, "replay checks: %s, source %s, observing since %s UTC; limits KL %.4f per group of %d replays, %d confident flips over the window\n\n",
+		mode, st.Source, st.ObservingSince.UTC().Format("2006-01-02 15:04"), th.MaxCheckKL, th.GroupSize, th.MaxFlips)
+	models := make([]string, 0, len(st.Models))
+	for m := range st.Models {
+		models = append(models, m)
+	}
+	sort.Strings(models)
+	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "MODEL\tKEPT\tNOT KEPT\tSENT\tCOMPARED\tUNANSWERED\tNO REFERENCE\tPOSITIONS\tKL MEDIAN\tKL 99%\tKL MAX\tFLIPS\tFAILED GROUPS\tREFERENCE TIME")
+	for _, m := range models {
+		s := st.Models[m]
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%.4f\t%d\t%d\t%s\n", m, s.Kept, s.Skipped+s.NoProbs, s.Sent, s.Compared,
+			s.Unanswered, s.NoReference, s.Positions, gateway.ReplayKLQuantile(s, 0.5), gateway.ReplayKLQuantile(s, 0.99), s.KLMax, s.Flips,
+			s.FailedGroup, (time.Duration(s.ReferenceMs) * time.Millisecond).Round(time.Second))
+	}
+	tw.Flush()
+	ids := make([]string, 0, len(st.Nodes))
+	for id := range st.Nodes {
+		if node == "" || id == node {
+			ids = append(ids, id)
+		}
+	}
+	if node != "" && len(ids) == 0 {
+		return fmt.Errorf("no replay check results for node %s", node)
+	}
+	sort.Strings(ids)
+	fmt.Fprintln(out)
+	tw = tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "NODE\tOPERATOR\tMODEL\tRESULT\tGROUPS\tREPLAYS\tLARGEST KL\tFLIPS\tLAST GROUP")
+	for _, id := range ids {
+		n := st.Nodes[id]
+		r, worst, flips := n.Status(th)
+		if !n.HeldAt.IsZero() {
+			r += " (held)"
+		}
+		last := "-"
+		if len(n.Checks) > 0 {
+			c := n.Checks[len(n.Checks)-1]
+			last = c.Verdict + " " + c.At.UTC().Format("01-02 15:04")
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d pass, %d fail\t%d\t%.4f\t%d\t%s\n", id, n.Operator, n.Model, r, n.Pass, n.Fail, n.Replays, worst, flips, last)
+	}
+	tw.Flush()
+	if node != "" {
+		n := st.Nodes[node]
+		fmt.Fprintf(out, "\nlatest replays of %s, oldest first:\n", node)
+		for _, o := range n.Recent {
+			kl := 0.0
+			if o.Positions > 0 {
+				kl = o.KLSum / float64(o.Positions)
+			}
+			fmt.Fprintf(out, "%s  request %s  reference %s  positions %d  KL %.4f  diverged at %d  flip %v\n", o.At.UTC().Format("2006-01-02 15:04:05"),
+				o.Req, o.Reference, o.Positions, kl, o.Diverge, o.Flip)
+		}
+		fmt.Fprintf(out, "\nlatest groups of %s, oldest first:\n", node)
+		for _, c := range n.Checks {
+			fmt.Fprintf(out, "%s  %s  KL %.4f  flips %d  positions %d", c.At.UTC().Format("2006-01-02 15:04:05"), c.Verdict, c.KL, c.Flips, c.Positions)
 			if len(c.Reasons) > 0 {
 				fmt.Fprintf(out, "  (%s)", strings.Join(c.Reasons, "; "))
 			}

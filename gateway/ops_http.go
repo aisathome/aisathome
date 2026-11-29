@@ -128,6 +128,7 @@ type opsData struct {
 	Error       string // a clear that failed
 	ProjectList []string
 	ModelCheck  *opsModelCheck // nil: the model check is off
+	Replay      *opsReplay     // nil: the replay checks are off (replay_ops.go)
 	Checks      []opsCheck     // answer checks and signals per node since the start (verify.go)
 	CheckMode   string
 	Funnel      *opsFunnel // from a visit to a node connecting, per day (funnel.go)
@@ -389,6 +390,7 @@ func (g *Gateway) opsData(project string, now time.Time) opsData {
 	}
 	g.opsTasks(&d, project, now)
 	d.ModelCheck = g.opsModelCheck(connected, now)
+	d.Replay = opsReplayCard(g, connected, now)
 	d.Funnel = g.opsFunnel(now)
 	return d
 }
@@ -645,6 +647,7 @@ Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release 
 <td data-label="Checks">{{.Checks}}</td><td data-label="Largest KL" class="num">{{.WorstKL}}</td><td data-label="Flips" class="num">{{.Flips}}</td>
 <td data-label="Last check">{{.Last}}</td><td data-label="No answer" class="num">{{.Dropped}}</td></tr>{{end}}</table></div>
 {{else}}<p class="mut">No node checked yet.</p>{{end}}</div>{{end}}
+{{template "replay" .}}
 <div class="card" id="checks"><h2>Answer checks</h2>
 <p class="mut small">Since the gateway started, mode <strong data-mode>{{.CheckMode}}</strong>: answers that failed a check (too fast, reasoning past its budget, output past max_tokens; in enforce mode they earn nothing) and the signals that are compared with our own nodes, never a verdict alone. Over days: <code>aisathome-gateway accounts node-checks</code>.</p>
 {{if .Checks}}<div class="table-wrap"><table><tr><th>Node</th><th class="num">Answers</th><th class="num">Failed</th><th>Rules</th><th class="num">Voided</th><th class="num">At max_tokens</th><th class="num">Bad tool calls</th><th class="num">Discarded</th><th class="num">Degenerate</th></tr>
@@ -660,4 +663,5 @@ Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release 
 {{if .HasGateway}}<td data-label="No account" class="num" data-anon>{{.Anon}}</td><td data-label="To an account" class="num" data-account>{{.AccountNodes}}{{if .OwnNodes}} <span class="mut small">({{.OwnNodes}} own)</span>{{end}}</td>
 <td data-label="By link" class="num" data-links>{{.Links}}{{if .OwnLinks}} <span class="mut small">({{.OwnLinks}} own)</span>{{end}}</td><td data-label="No account linked" class="num" data-anon-linked>{{.AnonLinked}}</td>
 <td data-label="First connect" class="num" data-first>{{.FirstConnect}}{{if .OwnFirst}} <span class="mut small">({{.OwnFirst}} own)</span>{{end}}</td>
-{{else}}<td data-label="No account" class="num mut">–</td><td data-label="To an account" class="num mut">–</td><td data-label="By link" class="num mut">–</td><td data-label="No account linked" class="num mut">–</td><td data-label="First connect" class="num mut">–</td>{{end}}</tr>{{end}}`)
+{{else}}<td data-label="No account" class="num mut">–</td><td data-label="To an account" class="num mut">–</td><td data-label="By link" class="num mut">–</td><td data-label="No account linked" class="num mut">–</td><td data-label="First connect" class="num mut">–</td>{{end}}</tr>{{end}}
+{{define "replay"}}`+opsReplayTmpl+`{{end}}`)

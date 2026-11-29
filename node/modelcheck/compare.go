@@ -188,6 +188,19 @@ func Compare(ref, run *Reference, th Thresholds) Report {
 	return rep
 }
 
+// ComparePair compares one answer (run) with a reference answer to the same request (ref), position by
+// position as Compare does for a prompt: while both agree, plus the first difference, which counts
+// as a confident flip by margin (a greedy run) or, for a sampled run, when the reference gave the
+// run's token less than 0.1%. The gateway's replay checks use it: a science answer a node served,
+// against the same request answered again elsewhere. Both must be valid (ValidTokens).
+func ComparePair(ref, run []Token, margin float64, sampled bool) PromptResult {
+	return comparePrompt(&Result{Tokens: ref}, &Result{Tokens: run}, margin, sampled)
+}
+
+// ValidTokens refuses positions a comparison cannot use: no token, no alternatives, a logprob that is
+// not a log-probability, or alternatives whose probabilities add up to more than 1.
+func ValidTokens(toks []Token) error { return checkTokens(toks) }
+
 // sampledFlipLP: in a sampled run (a request shape that samples), a difference is a confident flip
 // when the reference gives the run's token a probability below e^sampledFlipLP (0.1%). The
 // reference's numbers are the model's before sampling; a temperature up to 1 makes such a token no

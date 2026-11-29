@@ -92,6 +92,8 @@ type relay struct {
 	engineErr             string        // the category of an error event in the engine's stream (failures.go), or ""
 	final                 *usageRecord  // the attempt's committed usage record, or nil (failures.go)
 	reportedOut           int           // the output tokens the node reported at the end, unclamped (failures.go)
+
+	replay *replayCapture // a science request kept for a replay check (replay.go), or nil
 }
 
 // run sends one request to a node and relays the result. started reports whether any
@@ -107,13 +109,20 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 	// Cover for the model check's probes (modelcheck.go): some requests of the probes' kind ask for
 	// the same probabilities, which never reach the client (onChunk drops them). Streaming clients
 	// only: a non-streaming answer is collected whole, and logprobs would swell it.
+	// Science gets it also for the replay checks (replay.go), which replay some such requests to a
+	// reference node and compare the answers.
 	if !req.logprobs && req.clientStream {
-		for k, v := range g.mc.coverFor(n, nb) {
+		cover := g.mc.coverFor(n, nb)
+		if cover == nil && req.class == ClassScience {
+			cover = g.mc.scienceCover(n)
+		}
+		for k, v := range cover {
 			nb[k] = v
 		}
 	}
 	raw, _ := json.Marshal(nb)
 	rl := &relay{g: g, w: w, ctx: r.Context(), req: req, n: n, model: model, gd: gd, reqID: reqID, raw: raw}
+	rl.replay = g.mc.replayCapture(n, model, req, reqID, nb, raw)
 	rl.mt = newMeter(nb, req.conv, g.tok)
 	rl.maxTokens = requestMaxTokens(nb, g.cfg.DefaultMaxTokens)
 	// A node may not send more than it was asked for: bounds memory (non-streaming answers are
@@ -564,6 +573,7 @@ func (rl *relay) onChunk(m protocol.Msg) error {
 		}
 	}
 	rl.mt.chunk(m.Data)
+	rl.replay.chunk(m.Data) // its first positions' probabilities, as the node sent them
 	rl.chunks++
 	rl.collectedBytes += len(m.Data)
 	rl.relayedChars += textLen(m.Data)
@@ -729,6 +739,7 @@ func (rl *relay) onDone(m protocol.Msg) error {
 	if err != nil {
 		return fmt.Errorf("client gone at the end of the answer: %w", err)
 	}
+	rl.g.mc.replayOffer(rl.replay) // the answer reached its client: it may be replayed
 	return nil
 }
 
