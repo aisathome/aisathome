@@ -21,8 +21,8 @@
 // before the answer reaches the client (relay.go), so asking for them does not alone mark a probe
 // unless that share is 1. A node agent modified to recognise probes can still route them to the real
 // model by what remains (docs/modelcheck.md, "What it catches and what not"): the check catches a
-// wrong model file, another model or a proxy without logprobs, not a careful cheater. The replay of
-// answers (11f) is what catches text the model did not write.
+// wrong model file, another model or a proxy without logprobs, not a careful cheater. The replay checks
+// (replay.go) are what catch answers to real requests that the model did not write.
 //
 // A pilot (connector.go) that has had no request but probes for pilot_idle_seconds gets no probe until
 // a request comes again: a pilot leaves after 30 minutes without a request (node/pilot), and probes
@@ -103,6 +103,8 @@ type ModelCheckConfig struct {
 	// CoverShare is the share of people's requests without tools to checked nodes that also ask
 	// for the probes' logprobs (removed before the client sees them). Absent: 0.2; 0 turns it off.
 	CoverShare *float64 `json:"cover_share,omitempty"`
+	// Replay turns on the replay checks of science answers (replay.go).
+	Replay *ReplayConfig `json:"replay,omitempty"`
 
 	// For tests: the scheduler's tick, the intervals, and the clock.
 	Tick      time.Duration    `json:"-"`
@@ -151,6 +153,14 @@ const (
 
 // ModelCheckObserveFirst is how long the check observes before model_check.withhold takes effect.
 const ModelCheckObserveFirst = 72 * time.Hour
+
+// ReplaySnapshot is the replay checks' state now (false: they are off), for tests and tools.
+func (g *Gateway) ReplaySnapshot() (ReplayState, bool) {
+	if g.mc == nil || g.mc.replay == nil {
+		return ReplayState{}, false
+	}
+	return g.mc.replay.snapshot(), true
+}
 
 // ModelCheckSnapshot is the check's state now (false: the check is off), for tests and tools.
 func (g *Gateway) ModelCheckSnapshot() (ModelCheckState, bool) {
@@ -276,7 +286,8 @@ type modelChecker struct {
 	cover  float64
 	path   string // the result file, "" without a state_dir
 	log    *slog.Logger
-	frames *frameWatch // does the traffic still have the shaped references' frames; nil without one
+	frames *frameWatch    // does the traffic still have the shaped references' frames; nil without one
+	replay *replayChecker // the replay checks (replay.go); nil when off
 
 	mu      sync.Mutex
 	st      ModelCheckState
@@ -439,6 +450,12 @@ func newModelChecker(cfg ModelCheckConfig, stateDir string, log *slog.Logger) (*
 	}
 	mc.st.Thresholds, mc.st.Withhold = mc.th, cfg.Withhold
 	mc.dirty = true
+	if r := cfg.Replay; r != nil && r.Enabled {
+		var err error
+		if mc.replay, err = newReplayChecker(*r, mc.th, mc.cover, stateDir, log, mc.now); err != nil {
+			return nil, err
+		}
+	}
 	return mc, nil
 }
 
@@ -454,9 +471,16 @@ func (mc *modelChecker) withholdingLocked() bool {
 	return mc.cfg.Withhold && !mc.now().Before(mc.st.ObservingSince.Add(mcObserveFirst))
 }
 
-// save writes the result file if anything changed.
+// save writes the result files (the replay checks' too) if anything changed.
 func (mc *modelChecker) save() error {
-	if mc == nil || mc.path == "" {
+	if mc == nil {
+		return nil
+	}
+	return errors.Join(mc.saveChecks(), mc.replay.save())
+}
+
+func (mc *modelChecker) saveChecks() error {
+	if mc.path == "" {
 		return nil
 	}
 	mc.mu.Lock()
@@ -693,6 +717,38 @@ func (mc *modelChecker) coverFor(n *nodeConn, body map[string]any) map[string]an
 		return map[string]any{"n_probs": rq.TopLogprobs}
 	}
 	return map[string]any{"logprobs": true, "top_logprobs": rq.TopLogprobs}
+}
+
+// scienceCover is what a science request to n that got no probe cover adds so that it can be replayed
+// (replay.go), nil when nothing: only with the replay checks on, to a node that has passed a check.
+func (mc *modelChecker) scienceCover(n *nodeConn) map[string]any {
+	if mc == nil || mc.replay == nil || !mc.checks(n) {
+		return nil
+	}
+	mc.mu.Lock()
+	s := mc.st.Nodes[n.id]
+	passed := s != nil && s.Pass > 0
+	mc.mu.Unlock()
+	return mc.replay.coverFor(n, passed)
+}
+
+// replayCapture keeps a request to n for a replay check if it qualifies (replay.go), nil otherwise.
+func (mc *modelChecker) replayCapture(n *nodeConn, model string, req *chatReq, reqID string, nb map[string]any, raw []byte) *replayCapture {
+	if mc == nil || mc.replay == nil || req.logprobs {
+		return nil
+	}
+	tokens := 0
+	if req.conv != nil {
+		tokens = len(req.conv.ids)
+	}
+	return mc.replay.capture(n, model, req.class, req.project, reqID, nb, raw, tokens)
+}
+
+// replayOffer keeps a captured request whose answer reached its client (replay.go).
+func (mc *modelChecker) replayOffer(c *replayCapture) {
+	if mc != nil && c != nil {
+		mc.replay.offer(c)
+	}
 }
 
 // noteFrame counts a request body to a node serving model, as the node gets it, for frameWatch.
@@ -1176,6 +1232,14 @@ func (g *Gateway) mcSend(n *nodeConn, model string, rq modelcheck.Request, res *
 		}
 	}
 	raw, _ := json.Marshal(body)
+	return sendForTokens(g, n, raw, hasTools(body), len(res.Tokens)+1, bound, 0)
+}
+
+// sendForTokens sends one check request (a probe, or a replay: replay.go) with body raw to n, on a slot
+// reserved for it, and returns the answer's first limit positions. ok is false when there is no answer
+// to judge: the node failed it, left, stalled, a waiting request took the slot, or the deadline (0: none)
+// passed. An answer that goes on past bound chunks is stopped and judged on what it gave.
+func sendForTokens(g *Gateway, n *nodeConn, raw []byte, tools bool, limit, bound int, deadline time.Duration) (toks []modelcheck.Token, ok bool, why string) {
 	reqID := newID()
 	p := g.newPending(n)
 	sr := g.addScience(n) // a person's request that waits for this node stops the probe (preempt.go)
@@ -1193,7 +1257,7 @@ func (g *Gateway) mcSend(n *nodeConn, model string, rq modelcheck.Request, res *
 	if n.work == nil {
 		n.work = map[string]nodeWork{}
 	}
-	n.work[reqID] = probeWorkLocked(n, class, hasTools(body), time.Now())
+	n.work[reqID] = probeWorkLocked(n, class, tools, time.Now())
 	n.mu.Unlock()
 	free := sync.OnceFunc(func() {
 		n.mu.Lock()
@@ -1222,12 +1286,17 @@ func (g *Gateway) mcSend(n *nodeConn, model string, rq modelcheck.Request, res *
 		return false, reason
 	}
 	sctx, scancel := context.WithTimeout(context.Background(), 15*time.Second)
-	err = n.send(sctx, protocol.Msg{Type: protocol.TypeRequest, ReqID: reqID, Body: raw})
+	err := n.send(sctx, protocol.Msg{Type: protocol.TypeRequest, ReqID: reqID, Body: raw})
 	scancel()
 	if err != nil {
 		return nil, false, "send: " + err.Error()
 	}
-	limit := len(res.Tokens) + 1
+	var late <-chan time.Time // nil, never ready: no deadline
+	if deadline > 0 {
+		t := time.NewTimer(deadline)
+		defer t.Stop()
+		late = t.C
+	}
 	chunks := 0
 	// A waiting request of any class that could use this node stops the probe: preemption covers
 	// people only, and science must not wait behind a probe either (code review, 2026-11-20).
@@ -1240,6 +1309,9 @@ func (g *Gateway) mcSend(n *nodeConn, model string, rq modelcheck.Request, res *
 		select {
 		case <-stall.C:
 			ok, why = stop("stalled")
+			return nil, ok, why
+		case <-late:
+			ok, why = stop("past its deadline")
 			return nil, ok, why
 		case <-sr.stop:
 			ok, why = stop("a person's request took the slot")
@@ -1318,4 +1390,48 @@ func (g *Gateway) mcStart() {
 		tick = 5 * time.Second
 	}
 	g.every(tick, g.mcTick)
+	if rp := g.mc.replay; rp != nil {
+		t := rp.cfg.Tick
+		if t <= 0 {
+			t = defaultReplayTick
+		}
+		g.every(t, func() { replayTick(g) })
+	}
+}
+
+// checkNode is a connected node as the replay checks see it (replay.go): whether it is held.
+type checkNode struct {
+	n    *nodeConn
+	held bool
+}
+
+// checkNodes lists the connected nodes by id, with whether each is held.
+func checkNodes(g *Gateway) []checkNode {
+	g.mu.Lock()
+	out := make([]checkNode, 0, len(g.node))
+	for _, n := range g.node {
+		out = append(out, checkNode{n: n, held: n.held})
+	}
+	g.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].n.id < out[j].n.id })
+	return out
+}
+
+// reserveCheckSlot takes a free slot of n for a check request on model (a replay: replay.go), as
+// mcReserve does for a probe: not when n may not get requests now, or when any request is waiting
+// for a node. sendForTokens frees it.
+func reserveCheckSlot(g *Gateway, n *nodeConn, model string) bool {
+	now := time.Now()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.node[n.id] != n || n.held || n.registering || len(g.waiting) > 0 || (n.pilot != "" && !now.Before(n.deadline)) {
+		return false
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.paused || n.inflight >= n.slots(model) {
+		return false
+	}
+	n.inflight++
+	return true
 }

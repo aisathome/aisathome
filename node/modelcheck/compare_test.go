@@ -322,3 +322,33 @@ func TestSampledFlips(t *testing.T) {
 		t.Errorf("an early end the reference gave under 0.1%%: %d flips", rep.Flips)
 	}
 }
+
+// ComparePair compares one answer with a reference answer as Compare compares a prompt: aligned while
+// they agree plus the first difference; a sampled run's difference is a flip only where the reference
+// found its token unlikely, a greedy run's where the reference's top token led by more than the margin.
+func TestComparePair(t *testing.T) {
+	sure := Token{Key: "61", Top: alts("61", 0.9, "62", 0.05)}
+	other := Token{Key: "62", Top: alts("61", 0.9, "62", 0.05)}
+	ref := []Token{sure, sure, sure}
+	// The reference leaves 0.05% for everything it did not list: a token outside its list is unlikely.
+	confident := Token{Key: "61", Top: alts("61", 0.998, "62", 0.0015)}
+	rare := Token{Key: "63", Top: alts("62", 0.5)}
+	if p := ComparePair(ref, []Token{sure, sure, sure}, 0.5, true); p.Aligned != 3 || p.Diverge != -1 || p.Flip || p.KLSum > 1e-9 {
+		t.Errorf("the same answer: %+v", p)
+	}
+	if p := ComparePair(ref, []Token{sure, other, sure}, 0.5, true); p.Aligned != 2 || p.Diverge != 1 || p.Flip {
+		t.Errorf("a sampled run's likely token (5%%): %+v", p)
+	}
+	if p := ComparePair([]Token{sure, confident}, []Token{sure, rare}, 0.5, true); !p.Flip {
+		t.Errorf("a sampled run's token the reference did not list: %+v", p)
+	}
+	if p := ComparePair(ref, []Token{sure, other}, 0.5, false); !p.Flip {
+		t.Errorf("a greedy run against a confident reference: %+v", p)
+	}
+	if err := ValidTokens([]Token{{Key: "61", Top: alts("61", 0.9, "62", 0.5)}}); err == nil {
+		t.Error("alternatives above 1 in all were accepted")
+	}
+	if err := ValidTokens(ref); err != nil {
+		t.Error(err)
+	}
+}
