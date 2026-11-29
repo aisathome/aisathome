@@ -186,9 +186,11 @@ type Account struct {
 	// Links are the connectors' users this account is (connector.go): a BOINC user id, never an
 	// address. At most one account holds a given connector and user.
 	Links []AccountLink `json:"links,omitempty"`
-	// PilotChatOff: the account's pilots serve science only (the "chat on pilots" switch, on by
-	// default).
-	PilotChatOff bool `json:"pilot_chat_off,omitempty"`
+	// PilotChatOn: the account's pilots also serve chat, agents and API calls, not only science (the
+	// "also serve chat and API" switch: off by default, the person opts in). The opt-out field it
+	// replaced, pilot_chat_off, is ignored when read and dropped at the next write, so every account
+	// starts science only.
+	PilotChatOn bool `json:"pilot_chat_on,omitempty"`
 	// The chat rules (chatrules.go). OperatorTerms: the account accepted the operator terms (its nodes
 	// and pilots may serve people's requests); TermsWithdrawn: when it last withdrew them (a connector's
 	// record of an acceptance from before then does not bring it back).

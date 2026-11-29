@@ -19,11 +19,12 @@
 // pilot_probation_ok, on pilots during it). It is never its account's "own" node, not even for
 // personal data: the connector linked it, and the gateway cannot tell which machine holds a pilot
 // credential (one copied in transit must not receive personal data). On top of that a pilot serves
-// science only, not chat, agents or API calls, when:
-//   - its connector user is in no_chat_users (Science United's account: its hosts cannot reach the
-//     switch), or
-//   - its account turned "chat on pilots" off, or
-//   - pilots_chat_enabled is false for its connector (the default). This keeps the rule that
+// science only, not chat, agents or API calls, by default. It serves them too only when all hold:
+//   - its account opted in ("also serve chat and API" on the account page, off by default: a
+//     volunteer who attached a machine to BOINC agreed to science, not to strangers' prompts), and
+//   - its connector user is not in no_chat_users (Science United's account: its hosts cannot reach
+//     the switch), and
+//   - pilots_chat_enabled is on for its connector (off by default). This keeps the rule that
 //     people's prompts reach strangers' machines only after anti-retention measures and the privacy
 //     notice are in place: the operator turns it on then.
 //
@@ -62,8 +63,8 @@ type Connector struct {
 	MintPerHour int `json:"mint_per_hour,omitempty"`
 	// MaxDeadlineHours: a pilot's deadline at most this far ahead. Default 336 (14 days).
 	MaxDeadlineHours int `json:"max_deadline_hours,omitempty"`
-	// PilotsChatEnabled lets its pilots serve chat, agents and API calls besides science (each
-	// account's switch still applies). Off by default: science only, until the operator turns it on.
+	// PilotsChatEnabled lets the pilots of accounts that opted in serve chat, agents and API calls
+	// besides science. Off by default: science only for all, until the operator turns it on.
 	PilotsChatEnabled bool `json:"pilots_chat_enabled,omitempty"`
 	// NoChatUsers: its users whose pilots serve science only, whatever else says.
 	NoChatUsers []string `json:"no_chat_users,omitempty"`
@@ -80,7 +81,7 @@ type Connector struct {
 	// LegacyTrustedUsers is the removed "trusted_users" (removed.go): accepted and ignored.
 	LegacyTrustedUsers []string `json:"trusted_users,omitempty"`
 	// ChatHeadroom: pilots to keep for chat, agents and API calls (demand), counted only while
-	// PilotsChatEnabled.
+	// PilotsChatEnabled and some account opted in (pilotsMayChat).
 	ChatHeadroom int `json:"chat_headroom,omitempty"`
 	// SessionsPerSlot: science sessions one GPU slot keeps busy (they alternate model calls with
 	// their own tools). Default 2.

@@ -543,7 +543,7 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 		}
 		// Its account, link and switch are read again too: authPilot's answer is from before hello.
 		p, err := g.sci.pilot("", n.pilot)
-		first, chatOff, live := g.accounts.pilotAccountState(n.account, n.connector, n.extUser)
+		first, chatOn, live := g.accounts.pilotAccountState(n.account, n.connector, n.extUser)
 		c := g.connector(n.connector)
 		switch {
 		case err != nil:
@@ -554,7 +554,7 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 			n.conn.Close(websocket.StatusPolicyViolation, "this pilot's account is closed")
 		default:
 			g.mu.Lock()
-			n.probEnd, n.scienceOnly = first.Add(g.acfg.probation), pilotScienceOnly(c, n.extUser, chatOff)
+			n.probEnd, n.scienceOnly = first.Add(g.acfg.probation), pilotScienceOnly(c, n.extUser, chatOn)
 			n.registering = false
 			g.mu.Unlock()
 		}

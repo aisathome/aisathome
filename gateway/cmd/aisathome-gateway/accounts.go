@@ -94,9 +94,9 @@ const accountsUsage = `usage: aisathome-gateway accounts [-config gateway.json |
                        (no stranger's node serves anything, science neither), or back
 
   chat-on-pilots <id> on | off
-                       an account's switch for its connector pilots (BOINC): off = they serve
-                       science only (default on; the connector's pilots_chat_enabled and
-                       no_chat_users still apply)
+                       an account's opt-in for its connector pilots (BOINC): on = they also
+                       serve chat, agents and API calls (default off: science only; the
+                       connector's pilots_chat_enabled and no_chat_users still apply)
   link <id> <connector> <user>
                        link an account to a connector's user (a BOINC user id), so that user's
                        pilots serve as that account's nodes; a user links to one account only

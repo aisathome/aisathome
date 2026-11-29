@@ -599,9 +599,9 @@ func (g *Gateway) pickWait(ctx context.Context, rt *route, deadline time.Time) (
 // rt's model or role in its models, has a pilot tier with the context rt's project asks of a node
 // (min_node_ctx; without tiers, assumed), and whose pilot, once connected, route.allows lets see rt
 // (pilotProbe). allows is the one place that says who may see a request: through it, a pilot is
-// allowed rt's class only while pilots_chat_enabled (or for science), and never personal data, the
-// requester's "own nodes only", the emergency switch, tools without consent for volunteer nodes or a
-// key held to one operator. Otherwise nothing could ever serve rt, and waiting for it would only
+// allowed rt's class only while c's pilots may chat (pilotsMayChat; or for science), and never
+// personal data, the requester's "own nodes only", the emergency switch, tools without consent for
+// volunteer nodes or a key held to one operator. Otherwise nothing could ever serve rt, and waiting for it would only
 // delay the "unknown" answer while holding a queue slot.
 func (g *Gateway) pilotsMayServe(rt *route) bool {
 	t := g.connCfgs.Load()
@@ -610,7 +610,7 @@ func (g *Gateway) pilotsMayServe(rt *route) bool {
 	}
 	now := time.Now()
 	for _, c := range t.byID {
-		if c.MaxPilots > 0 && c.models[rt.want] && c.mayClear(rt.minCtx) && rt.allows(c.pilotProbe(now), now) {
+		if c.MaxPilots > 0 && c.models[rt.want] && c.mayClear(rt.minCtx) && rt.allows(c.pilotProbe(now, c.pilotsMayChat(g.accounts)), now) {
 			return true
 		}
 	}
@@ -624,14 +624,20 @@ func (c *connector) mayClear(floor int) bool {
 }
 
 // pilotProbe is a pilot c may bring, as route.allows sees one that has connected and registered:
-// before its deadline, serving chat only while c's pilots_chat_enabled, its account past probation and
+// before its deadline, serving chat only when chat is true (pilotsMayChat), its account past probation and
 // with the operator terms accepted (some account's may be, so a request is not refused for what one
 // pilot's account has not done). It is nobody's own node, and its operator is its account's pseudonym,
 // which no key's only_operator names ahead: left empty, it matches none. Fresh and unshared, it needs
 // no lock, and no request has excluded it.
-func (c *connector) pilotProbe(now time.Time) *nodeConn {
+func (c *connector) pilotProbe(now time.Time, chat bool) *nodeConn {
 	return &nodeConn{pilot: "pilot-probe", connector: c.ID, deadline: now.Add(time.Hour),
-		scienceOnly: !c.PilotsChatEnabled, rules: nodeRules{terms: true}}
+		scienceOnly: !chat, rules: nodeRules{terms: true}}
+}
+
+// pilotsMayChat reports whether any pilot of c may serve chat, agents and API calls: c's
+// pilots_chat_enabled is on and some account opted in to it for its pilots of c (pilotChatOptIns).
+func (c *connector) pilotsMayChat(accounts *AccountStore) bool {
+	return c.PilotsChatEnabled && accounts != nil && accounts.pilotChatOptIns(c.ID, c.noChat) > 0
 }
 
 // servesNow counts connected nodes offering the model or role (held ones included: they

@@ -22,9 +22,10 @@ type pilotLogin struct {
 	scienceOnly bool
 }
 
-// pilotScienceOnly reports whether a pilot of connector c's user serves science only (connector.go).
-func pilotScienceOnly(c *connector, user string, chatOff bool) bool {
-	return c.noChat[user] || chatOff || !c.PilotsChatEnabled
+// pilotScienceOnly reports whether a pilot of connector c's user serves science only (connector.go):
+// unless its account opted in (chatOn), c lets its pilots serve chat and the user is not in no_chat_users.
+func pilotScienceOnly(c *connector, user string, chatOn bool) bool {
+	return c.noChat[user] || !chatOn || !c.PilotsChatEnabled
 }
 
 // authPilot resolves a pilot credential. A pilot connects only once bound, before its deadline,
@@ -51,7 +52,7 @@ func (g *Gateway) authPilot(cred string) (*pilotLogin, int, string) {
 		// Held until the connector names who runs it: the node agent retries within seconds.
 		return nil, http.StatusConflict, "pilot not bound yet"
 	}
-	first, chatOff, live := g.accounts.pilotAccountState(p.account, p.Connector, p.User)
+	first, chatOn, live := g.accounts.pilotAccountState(p.account, p.Connector, p.User)
 	if !live {
 		return nil, http.StatusForbidden, "this pilot's account is closed"
 	}
@@ -59,7 +60,7 @@ func (g *Gateway) authPilot(cred string) (*pilotLogin, int, string) {
 	// credential, and one copied in transit must not receive personal data.
 	tok := NodeToken{Operator: g.pseudonym(p.account), NodeID: p.ID}
 	return &pilotLogin{tok: tok, account: p.account, pilot: p, conn: c, first: first,
-		scienceOnly: pilotScienceOnly(c, p.User, chatOff)}, 0, ""
+		scienceOnly: pilotScienceOnly(c, p.User, chatOn)}, 0, ""
 }
 
 // pilotReasons are the close reasons a pilot sends (node/pilot) that its record keeps; any other

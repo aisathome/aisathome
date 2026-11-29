@@ -212,7 +212,7 @@ unsent work unit is cancelled after about 6 hours. What remains: whoever learns 
 host it was sent to, the web server's access log, anything between the client and the server) can
 connect with the credential after the bind; if they connect before the pilot does, they hold its one
 connection and receive what the pilot would have (science, and people's chats once chat on pilots
-is on; never personal data), and the pilot's credit goes to the BOINC user it was sent to. A
+is on and the BOINC user opted in to it on the account page; never personal data), and the pilot's credit goes to the BOINC user it was sent to. A
 credential that the first connection redeems for a per-pilot secret only the real pilot keeps would
 close that; it needs the node agent and the gateway, and is not built yet.
 

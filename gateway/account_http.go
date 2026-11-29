@@ -973,17 +973,20 @@ is yours: {{$c.Name}} checks it, and we keep it only until then. Claiming again 
 <div class="field"><label for="claim-key-{{$c.ID}}">{{$c.Name}} account key</label>
 <div class="row"><input id="claim-key-{{$c.ID}}" type="password" name="key" required maxlength="64" autocomplete="off" spellcheck="false"><button class="btn secondary">Claim</button></div></div></form>{{end}}
 </div>{{end}}
-<div class="card" id="pilots"><div class="card-head"><h2>Your pilots</h2>{{if .Account.PilotChatOff}}<span class="badge off">Science only</span>{{else}}<span class="badge on">Chat on</span>{{end}}</div>
-<p>A pilot is a serving session that a connector such as BOINC runs on your machine. It always serves science, which carries no
-personal data. Unless you choose science only, it also serves people's chats, opencode and API requests, like any node
-of yours: once you have accepted the operator terms.</p>
+<div class="card" id="pilots"><div class="card-head"><h2>Your pilots</h2>{{if .Account.PilotChatOn}}<span class="badge on">Chat and API on</span>{{else}}<span class="badge off">Science only</span>{{end}}</div>
+<p>A pilot is a serving session that a connector such as BOINC runs on your machine. By default it serves science only: work for
+research projects, which carries no personal data.</p>
+<h3>Also serve chat and API</h3>
+<p data-pilots-chat-optin>If you turn this on, prompts from people who use the chat and the API are processed on your GPU as well,
+once you have accepted the operator terms. Your BOINC credit is the same: an answer earns the same credit whether it is for science,
+the chat or the API. You can turn it off here at any time, and your running pilots follow within seconds.</p>
 <p>Whoever runs a machine can read what it serves. The network strips who asked and sends no personal data to volunteers' machines,
 but that is <strong>hardened, not confidential</strong>, and the <a href="/about/terms/">node-operator terms</a> apply: do not log or
 look at what passes through.</p>
 {{if not .PilotsChat}}<p class="mut" data-pilots-science-only>For now every pilot serves science only, whatever you choose here: people's chats reach
 volunteers' machines only once the anti-retention measures and the privacy notice for them are in place.</p>{{end}}
-<form method="post" action="/account/pilots/chat">{{if .Account.PilotChatOff}}<input type="hidden" name="chat" value="on"><button class="btn secondary">Allow chat on my pilots</button>
-{{else}}<input type="hidden" name="chat" value="off"><button class="btn secondary">Science only on my pilots</button>{{end}}</form>
+<form method="post" action="/account/pilots/chat">{{if .Account.PilotChatOn}}<input type="hidden" name="chat" value="off"><button class="btn secondary">Science only on my pilots</button>
+{{else}}<input type="hidden" name="chat" value="on"><button class="btn secondary">Also serve chat and API on my pilots</button>{{end}}</form>
 {{if .Pilots}}<div class="table-wrap"><table><tr><th>Pilot</th><th>State</th><th>Host</th><th>Started</th><th class="num">Served</th><th class="num">Answers</th><th class="num">Credit</th></tr>
 {{range .Pilots}}<tr data-pilot-id="{{.ID}}"><td><code>{{.ID}}</code></td><td><span class="badge">{{.State}}</span></td><td class="mut">{{.Host}}</td>
 <td class="mut">{{.Started.Format "2006-01-02 15:04"}}</td><td class="num">{{.Served}}</td><td class="num">{{.Requests}}</td>

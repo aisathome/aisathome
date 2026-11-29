@@ -51,6 +51,20 @@ func testConnectors() []Connector {
 	}
 }
 
+// optIn adds account id, linked to the boinc connector's user, with chat and API on its pilots.
+func (r *pilotRig) optIn(id, user string) {
+	r.t.Helper()
+	if err := r.g.accounts.AddAccount(id, r.clock()); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := r.g.accounts.Link(id, "boinc", user, r.clock()); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := r.g.accounts.SetPilotChat(id, true); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
 func newPilotRig(t *testing.T, mod func(*Config)) *pilotRig {
 	t.Helper()
 	dir := t.TempDir()
@@ -454,7 +468,7 @@ func TestPilotCredentialRules(t *testing.T) {
 }
 
 // What a pilot may serve: science always; chat and agents only with chat enabled for its connector,
-// its account's switch on, and its user not in no_chat_users; personal data never; tools
+// its account opted in, and its user not in no_chat_users; personal data never; tools
 // past probation or for a project with pilot_probation_ok.
 func TestPilotRouting(t *testing.T) {
 	now := time.Now()
@@ -505,53 +519,69 @@ func TestPilotRouting(t *testing.T) {
 	check("pilot without a deadline, science", sci, false)
 	pilot.deadline = now.Add(time.Hour)
 
-	// The switches: no_chat_users wins over all; the account's switch; pilots_chat_enabled.
+	// The switches: science only unless the account opted in, the connector has pilots_chat_enabled
+	// and the user is not in no_chat_users, which wins over the opt-in.
 	c := &connector{Connector: Connector{PilotsChatEnabled: true}, noChat: map[string]bool{"900": true}}
 	for _, tc := range []struct {
 		user          string
-		chatOff       bool
+		chatOn        bool
 		enabled, want bool
 	}{
-		{"5", false, true, false},
-		{"5", true, true, true},
+		{"5", false, true, true}, // the default: not opted in
+		{"5", true, true, false},
+		{"900", true, true, true},
 		{"900", false, true, true},
-		{"5", false, false, true},
 		{"5", true, false, true},
+		{"5", false, false, true},
 	} {
 		c.PilotsChatEnabled = tc.enabled
-		if got := pilotScienceOnly(c, tc.user, tc.chatOff); got != tc.want {
+		if got := pilotScienceOnly(c, tc.user, tc.chatOn); got != tc.want {
 			t.Errorf("%+v: science only %v", tc, got)
 		}
 	}
 }
 
-// sweepNodes applies a change of the account's switch or of the connector's settings to a connected
-// pilot within one sweep (a banned account's pilots: TestPilotCredentialRules and the e2e).
+// A connected pilot is science only until its account opts in; sweepNodes applies the opt-in, its
+// withdrawal and a change of the connector's settings (pilots_chat_enabled, no_chat_users) within
+// one sweep, without a reconnect (a banned account's pilots: TestPilotCredentialRules and the e2e).
 func TestPilotSweep(t *testing.T) {
 	r := newPilotRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled = true })
 	id, cred := r.create()
 	r.bind(id, "5")
 	n := r.pilotNode(cred, 1)
-	if n.scienceOnly {
-		t.Fatal("chat enabled, switch on: science only")
+	scienceOnly := func() bool {
+		r.g.sweepNodes()
+		var so bool
+		r.g.editRoutingForTest(func(*routingView) { so = n.scienceOnly })
+		return so
+	}
+	if !n.scienceOnly {
+		t.Fatal("chat enabled, account not opted in: the pilot serves chat")
 	}
 	p, _ := r.g.sci.pilot("boinc", id)
+	r.g.accounts.SetPilotChat(p.account, true)
+	if scienceOnly() {
+		t.Fatal("opted in: the pilot still serves science only")
+	}
 	r.g.accounts.SetPilotChat(p.account, false)
-	r.g.sweepNodes()
-	var so bool
-	r.g.editRoutingForTest(func(*routingView) { so = n.scienceOnly })
-	if !so {
-		t.Fatal("switch off: the pilot still serves chat")
+	if !scienceOnly() {
+		t.Fatal("opted out again: the pilot still serves chat")
 	}
 	r.g.accounts.SetPilotChat(p.account, true)
 	cfg := r.g.cfg
-	cfg.Connectors = testConnectors() // pilots_chat_enabled false again
+	cfg.Connectors = testConnectors()
+	cfg.Connectors[0].PilotsChatEnabled, cfg.Connectors[0].NoChatUsers = true, []string{"900", "5"}
 	if err := r.g.Reload(cfg); err != nil {
 		t.Fatal(err)
 	}
-	r.g.sweepNodes()
-	r.g.editRoutingForTest(func(*routingView) { so = n.scienceOnly })
-	if !so {
+	if !scienceOnly() {
+		t.Fatal("opted in, user in no_chat_users: the pilot still serves chat")
+	}
+	cfg.Connectors = testConnectors() // pilots_chat_enabled false again, the user out of no_chat_users
+	if err := r.g.Reload(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !scienceOnly() {
 		t.Fatal("pilots_chat_enabled off: the pilot still serves chat")
 	}
 }
@@ -772,7 +802,7 @@ func TestPilotDemand(t *testing.T) {
 	if d = demand(); num(d, "pilots_wanted") != 0 || num(d["pilots"].(map[string]any), "outstanding") != 2 {
 		t.Fatalf("two unsent pilots outstanding: %v", d)
 	}
-	// Chat headroom counts only while chat on pilots is enabled.
+	// Chat headroom counts only while chat on pilots is enabled and some account opted in to it.
 	cfg := r.g.cfg
 	cfg.Connectors = testConnectors()
 	cfg.Connectors[0].MaxPilots, cfg.Connectors[0].MintPerHour, cfg.Connectors[0].UnsentBuffer, cfg.Connectors[0].ChatHeadroom = 6, 10, 3, 2
@@ -782,7 +812,15 @@ func TestPilotDemand(t *testing.T) {
 	}
 	cfg.Connectors[0].PilotsChatEnabled = true
 	r.g.Reload(cfg)
-	if d = demand(); num(d, "target") != 4 || num(d, "pilots_wanted") != 1 {
+	if d = demand(); num(d, "target") != 2 || num(d["chat"].(map[string]any), "opt_ins") != 0 {
+		t.Fatalf("headroom with chat on and no account opted in: %v", d)
+	}
+	r.optIn("gh:900", "900") // in no_chat_users: its pilots cannot chat, whatever it chose
+	if d = demand(); num(d, "target") != 2 {
+		t.Fatalf("headroom with only a no_chat_users account opted in: %v", d)
+	}
+	r.optIn("gh:6", "6")
+	if d = demand(); num(d, "target") != 4 || num(d, "pilots_wanted") != 1 || num(d["chat"].(map[string]any), "opt_ins") != 1 {
 		t.Fatalf("headroom with chat on (target 4, 2 outstanding, buffer 3 - 2 unsent): %v", d)
 	}
 	// Bound pilots no longer count as unsent: the buffer frees.
@@ -869,7 +907,8 @@ func TestPilotDemandUnconnected(t *testing.T) {
 	}
 }
 
-// An account's own API key reads and sets its "chat on pilots" switch; other keys cannot.
+// An account's own API key reads and sets its opt-in to chat and API on its pilots (off by default);
+// other keys cannot.
 func TestAccountSettingsAPI(t *testing.T) {
 	r := newPilotRig(t, nil)
 	r.g.accounts.AddAccount("gh:7", r.clock())
@@ -877,14 +916,17 @@ func TestAccountSettingsAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out := r.want(200, "GET", "/v1/account/settings", key, nil); out["chat_on_pilots"] != true {
+	if out := r.want(200, "GET", "/v1/account/settings", key, nil); out["chat_on_pilots"] != false {
 		t.Fatalf("default: %v", out)
+	}
+	if out := r.want(200, "PATCH", "/v1/account/settings", key, map[string]any{"chat_on_pilots": true}); out["chat_on_pilots"] != true {
+		t.Fatalf("on: %v", out)
+	}
+	if a, _, _ := r.g.accounts.Get("gh:7"); !a.PilotChatOn {
+		t.Error("the switch is not in the accounts file")
 	}
 	if out := r.want(200, "PATCH", "/v1/account/settings", key, map[string]any{"chat_on_pilots": false}); out["chat_on_pilots"] != false {
 		t.Fatalf("off: %v", out)
-	}
-	if a, _, _ := r.g.accounts.Get("gh:7"); !a.PilotChatOff {
-		t.Error("the switch is not in the accounts file")
 	}
 	r.want(400, "PATCH", "/v1/account/settings", key, map[string]any{})
 	for _, k := range []string{"", testProjectKey, testConnectorKey} {

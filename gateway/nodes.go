@@ -699,11 +699,11 @@ func (g *Gateway) sweepNodes() {
 		st[i].live = true
 		switch {
 		case n.pilot != "": // its account and connector as they are now (connector.go)
-			var chatOff bool
-			st[i].first, chatOff, st[i].live = g.accounts.pilotAccountState(n.account, n.connector, n.extUser)
+			var chatOn bool
+			st[i].first, chatOn, st[i].live = g.accounts.pilotAccountState(n.account, n.connector, n.extUser)
 			c := g.connector(n.connector)
 			st[i].live = st[i].live && c != nil
-			st[i].scienceOnly = c == nil || pilotScienceOnly(c, n.extUser, chatOff)
+			st[i].scienceOnly = c == nil || pilotScienceOnly(c, n.extUser, chatOn)
 		case n.account != "":
 			st[i].first, st[i].unconfirmed, st[i].live = g.accounts.nodeLive(keyHash(n.token))
 		}

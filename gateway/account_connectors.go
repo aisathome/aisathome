@@ -285,8 +285,8 @@ func (g *Gateway) handleConnectorClaim(w http.ResponseWriter, r *http.Request) {
 	g.connectorDone(w, r, c)
 }
 
-// handlePilotChatForm is the account page's "chat on my pilots" switch (PATCH /v1/account/settings
-// for API keys sets the same).
+// handlePilotChatForm is the account page's "also serve chat and API" opt-in for the account's pilots
+// (PATCH /v1/account/settings for API keys sets the same).
 func (g *Gateway) handlePilotChatForm(w http.ResponseWriter, r *http.Request) {
 	id, ok := g.session(r)
 	if !ok || !g.sameOrigin(r) {

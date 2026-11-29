@@ -940,12 +940,12 @@ gateway is BOINC-specific beyond the configuration.
 | `key_sha256` | SHA-256 of its keys (make one with `aisathome-gateway project-key <file>`). A connector key opens only that connector's endpoints: no API, project or account call. It must differ from every project key. |
 | `allow_from` | Optional: addresses or prefixes its calls must come from (behind a reverse proxy on loopback or in `trusted_proxies`, the last `X-Forwarded-For` hop). Others get 403. Also restrict the path at the reverse proxy. |
 | `max_pilots` | Its pilots that have not ended, at most (0: none can be created). |
-| `models` | Optional: the model names and roles its pilots serve (at most 64, each listed once). A request for one of them waits for capacity, up to the queue timeout (`queue_timeout_seconds`, a project's own for its science), as for a model a node offered in the last 24 hours, instead of failing at once with 404 "not served on this network": pilots come only when the demand asks for them, so without this the first request after a restart, or after a day with no such node online, could never wait for one. It counts only while `max_pilots` is above 0, and only for requests a pilot could serve: science, and people's requests while `pilots_chat_enabled`; never personal data, a request held to its sender's own nodes, a key held to one operator (`only_operator`: a pilot's operator is its account's pseudonym), or, with `pilot_tiers`, a project whose `min_node_ctx` no tier clears. The stock pilot (`aisathome-node pilot`) announces `qwen3.8-27b` with the roles `deep` and `agent` in the `big` tier, and `qwen3.8-27b-q3` with the same roles in the `standard` tier. A timeout then answers 503 "no node serving … is online". Anything else unknown still gets 404 at once. |
+| `models` | Optional: the model names and roles its pilots serve (at most 64, each listed once). A request for one of them waits for capacity, up to the queue timeout (`queue_timeout_seconds`, a project's own for its science), as for a model a node offered in the last 24 hours, instead of failing at once with 404 "not served on this network": pilots come only when the demand asks for them, so without this the first request after a restart, or after a day with no such node online, could never wait for one. It counts only while `max_pilots` is above 0, and only for requests a pilot could serve: science, and people's requests while `pilots_chat_enabled` and some account has opted in to them on its pilots; never personal data, a request held to its sender's own nodes, a key held to one operator (`only_operator`: a pilot's operator is its account's pseudonym), or, with `pilot_tiers`, a project whose `min_node_ctx` no tier clears. The stock pilot (`aisathome-node pilot`) announces `qwen3.8-27b` with the roles `deep` and `agent` in the `big` tier, and `qwen3.8-27b-q3` with the same roles in the `standard` tier. A timeout then answers 503 "no node serving … is online". Anything else unknown still gets 404 at once. |
 | `mint_per_hour` | Pilots created per hour, at most (default 120). |
 | `max_deadline_hours` | A pilot's deadline at most this far ahead (default 336). |
-| `pilots_chat_enabled` | Off by default: its pilots serve **science only**. See below. |
-| `no_chat_users` | Its users (connector ids) whose pilots serve science only, whatever else says: Science United's account, whose hosts cannot reach a person's switch. |
-| `chat_headroom` | Pilots to keep for people's requests in the demand number, counted only while `pilots_chat_enabled`. |
+| `pilots_chat_enabled` | Off by default: its pilots serve **science only**. On, the pilots of accounts that opted in also serve people's requests. See below. |
+| `no_chat_users` | Its users (connector ids) whose pilots serve science only, whatever else says, an account's opt-in too: Science United's account, whose hosts cannot reach a person's switch. |
+| `chat_headroom` | Pilots to keep for people's requests in the demand number, counted only while `pilots_chat_enabled` and at least one account has opted in. The connector cannot choose which machine takes a pilot, so a headroom pilot that a machine of an account without the opt-in takes serves science only. |
 | `sessions_per_slot` | Science sessions one GPU slot keeps busy (default 2: a session alternates model calls with its own tools). |
 | `unsent_buffer` | Created pilots no machine has taken yet, at most (default 2). |
 | `max_credit_per_pilot`, `max_credit_per_account_day` | Credit caps (default 150,000 and 1,800,000; `-1`: none). See `docs/credit.md`. |
@@ -969,7 +969,7 @@ refused):
 | `GET /v1/connectors/{id}/pilots/{pid}` | One pilot: `tier` (with `pilot_tiers`), state, deadline, user/host/team, `account` (`linked` or `unclaimed`, never which), times, `close_reason`, `end_reason`, `connections`, `served_seconds`, `requests` (answers that went to the client, whole or in part), `failed` (the others), `self_served`, `tokens`, `metered_credit`, `credit`, `withheld`, `agent` |
 | `POST /v1/connectors/{id}/pilots/{pid}/bind` `{"user", "host", "team"}` | Who runs it: the connector's own ids (1-64 letters, digits, `.`, `_`, `:` or `-`; never an address). Binding again with the same ids changes nothing; other ids, or an ended pilot, get 409 |
 | `POST /v1/connectors/{id}/pilots/{pid}/reported` `{"outcome": "success\|error\|cancelled\|expired"}` | Its work item is done (or was cancelled): the pilot ends (`end_reason` `reported: <outcome>`) and its connection, if any, is closed. Idempotent |
-| `POST /v1/connectors/{id}/users/{user}/operator-terms` `{"version", "accepted_at"}` | The connector's user accepted the operator terms (BOINC: the bridge, when BOINC records the user's ENROLL consent to `terms_of_use.txt`, which holds the operator terms). `version` the terms version accepted, `accepted_at` when (RFC 3339; stored as sent; at most a minute ahead of the gateway's clock, more is refused; a withdrawal is recorded after any acceptance it withdraws and never moves back, so a retried record never undoes it). An optional `country` is accepted and ignored. Recorded on the user's account, the linked one or a new unclaimed one; a record older than the account's acceptance or withdrawal changes nothing. Answer: `{"recorded", "current", "current_version", "account_kind"}`: `recorded` whether this call changed the record, `current` whether the account's pilots may serve chat now. The user's connected pilots follow within the call |
+| `POST /v1/connectors/{id}/users/{user}/operator-terms` `{"version", "accepted_at"}` | The connector's user accepted the operator terms (BOINC: the bridge, when BOINC records the user's ENROLL consent to `terms_of_use.txt`, which holds the operator terms). `version` the terms version accepted, `accepted_at` when (RFC 3339; stored as sent; at most a minute ahead of the gateway's clock, more is refused; a withdrawal is recorded after any acceptance it withdraws and never moves back, so a retried record never undoes it). An optional `country` is accepted and ignored. Recorded on the user's account, the linked one or a new unclaimed one; a record older than the account's acceptance or withdrawal changes nothing. Answer: `{"recorded", "current", "current_version", "account_kind"}`: `recorded` whether this call changed the record, `current` whether the account's acceptance is current now (its pilots serve chat only once it has also opted in to chat and API on them, "What a pilot may serve"). The user's connected pilots follow within the call |
 | `GET /v1/connectors/{id}/pilots/{pid}/credit` | `{"pilot", "state", "final", "final_at", "credit", "withheld"}`: `credit` only once `final`; until then `final_at` says when (null while the pilot has not ended) |
 | `GET /v1/connectors/{id}/requests` | People's pending requests, oldest first (at most 50): `{"requests": [{"id", "kind", "created_at", …}]}`, see "Linked accounts" |
 | `POST /v1/connectors/{id}/requests/{rid}` | A request's result: `{"ok": true, "user", "key"}` (`create_link`: the user it made; `claim`: the user the account key belongs to; `key` its attach key, `<user>_<secret>`), `{"ok": true}` (`set_email`) or `{"ok": false, "error": "<short reason>"}` (stored without anything that looks like an address or a key). The same answer again is accepted; another one after the first, also another key for the same user, is 409 |
@@ -1006,11 +1006,16 @@ the account page ("Linked accounts" below); the operator can also link by hand:
 ```bash
 aisathome-gateway accounts link gh:12345 boinc 678      # this account is BOINC user 678
 aisathome-gateway accounts unlink gh:12345 boinc 678
-aisathome-gateway accounts chat-on-pilots gh:12345 off  # this account's pilots: science only
+aisathome-gateway accounts chat-on-pilots gh:12345 on   # this account's pilots: chat and API too
 ```
 
 An account's own API key reads and sets the switch too: `GET` and `PATCH /v1/account/settings`
-with `{"chat_on_pilots": false}`; the account page has it as "Science only on my pilots".
+with `{"chat_on_pilots": true}`; the account page has it as "Also serve chat and API on my pilots"
+(and "Science only on my pilots" to turn it off). It is **off by default**, for unclaimed accounts
+too: a BOINC volunteer attached a machine to compute science and has not agreed to have strangers'
+prompts on it, so only the person can opt in (an unclaimed account's switch only the operator can
+set). The opt-in replaced an opt-out switch (`pilot_chat_off` in the accounts file, ignored since):
+every account starts science only, including those that had chat on.
 
 ### Linked accounts
 
@@ -1037,7 +1042,9 @@ With `accounts` set on a connector, an active account's page offers, per connect
   BOINC's `am_set_info.php` is disabled, so the gateway has no `set_email` form; the request kind
   stays in the schema, and one left from before is still listed to the connector.)
 - The linked users with their **attach command** (`attach_command` with the stored key) and, for a
-  pseudonymous user made here, the Manager login; the **chat switch**; and the account's **pilots**
+  pseudonymous user made here, the Manager login; the **opt-in to chat and API** on its pilots, which
+  says what it means (people's prompts from the chat and the API are processed on the person's GPU,
+  the credit per answer is the same, it can be turned off); and the account's **pilots**
   (the newest 20: state, host, start, serve time, answers, credit and whether it is final).
 
 A request waits for the connector (`GET …/requests`), which carries it out and answers (`POST
@@ -1053,11 +1060,12 @@ When the connector says yes, the user is linked (`create_link` and `claim` alike
 
 - only to an **active or waitlisted** account (a banned one gets no link, also if it was banned while
   the request waited). A waitlisted account may claim, run on BOINC, see its
-  pilots and use the chat switch, and its pilots serve under it as any account's do; the waitlist
+  pilots and use the chat and API opt-in, and its pilots serve under it as any account's do; the waitlist
   still keeps it from the chat, the API and keys until it is let in;
 - a user linked to the same account keeps its link with the new key;
 - a user held by an **unclaimed** account is **merged**: all its links move, the account's probation
-  starts at the earlier first-node time, its chat switch is off if either was off, its operator
+  starts at the earlier first-node time, its chat and API opt-in stays the claiming account's (an
+  unclaimed account cannot opt in), its operator
   terms carry over (the newer acceptance and the later withdrawal, an acceptance older than a
   withdrawal dropped), the pilot
   records and their daily credit move to it, and the unclaimed account is deleted. That user's
@@ -1091,17 +1099,19 @@ it. Unlike a standalone node, a pilot gets no "own node" exemption: the connecto
 made the link, so the account's own personal data does not go to it, and its answers to the
 account are guarded too (they still earn no credit). Past its deadline it gets nothing, before the
 sweep drops it. On top of that it serves **science only** (requests with a project's key), not chat, agents or
-API calls, when any of these holds:
+API calls, **by default**, and whenever any of these holds:
 
 | Rule | Why |
 |---|---|
-| its user is in `no_chat_users` | Science United's hosts: their owners cannot reach a switch |
-| its account's "chat on pilots" is off | the person's choice (on by default, also for unclaimed accounts) |
+| its account has not opted in ("Also serve chat and API on my pilots", off by default, also for unclaimed accounts) | the person's choice: attaching a machine to BOINC is consent to compute science, not to have strangers' prompts processed on it |
+| its user is in `no_chat_users`, opted in or not | Science United's hosts: their owners cannot reach a switch |
 | `pilots_chat_enabled` is false (the default) | **people's prompts reach strangers' machines only after anti-retention measures and the privacy notice and GDPR review are in place** (they are done before outside hosts join). Until the operator turns this on at launch, only science (which carries no user data) reaches pilots, the maintainer's own test pilots too (`trusted_users`, which let those serve chat, is gone) |
 
 And it serves people's requests only under the chat rules above: its account accepted the operator
-terms. Changes to the switch, `no_chat_users` or `pilots_chat_enabled` (on reload) reach connected pilots within
-seconds. Nothing here makes a pilot confidential: whoever runs the machine can read what it serves
+terms. Changes to the opt-in, `no_chat_users` or `pilots_chat_enabled` (on reload) reach connected pilots within
+seconds, without a reconnect (from the account page or the API at once; from the command line at the next read of
+the accounts file). While no account of a connector has opted in, a person's request for a model only its pilots
+serve does not wait for one: it is answered as unknown at once, as while `pilots_chat_enabled` is off. Nothing here makes a pilot confidential: whoever runs the machine can read what it serves
 ("hardened, not confidential"). Public task views name a pilot's class as `pilot`.
 
 ### Pilots wanted
@@ -1114,7 +1124,7 @@ science sessions = Σ over projects with agent_ok:
 have             = sessions_per_slot × GPU slots online that those projects may use
                    (held and paused nodes and this connector's own pilots left out)
 science pilots   = ceil(max(0, science sessions − have) / sessions_per_slot)
-chat pilots      = chat_headroom while pilots_chat_enabled, else 0
+chat pilots      = chat_headroom while pilots_chat_enabled and some account opted in, else 0
 target           = min(science pilots + chat pilots, max_pilots, spend cap if set)
 outstanding      = its pilots not ended (created, bound, connected, disconnected), but unconnected ones
 unconnected      = bound 30 minutes ago or more and never connected
@@ -1160,7 +1170,7 @@ slots count for a project with a floor only as far as its models with that much 
 
 Open tasks are queued or leased; a runner worker counts once it claims (a task or none) or renews a
 lease, and the distinct workers holding leases count after a restart. The answer shows each part
-(`science`, `chat`, `pilots` by state with `unconnected` apart from `bound`, `capped_by`). The spend cap is a hook for the monthly cap on
+(`science`, `chat` with `opt_ins`, the accounts that opted in to chat and API on their pilots, `pilots` by state with `unconnected` apart from `bound`, `capped_by`). The spend cap is a hook for the monthly cap on
 feeding pilots with science; none is set yet. The science part counts the same open
 tasks and slots as runner autoscaling's demand, seen from the other side: there runners are
 bounded by GPU slots, here pilots by runners, so neither grows the other from nothing; the runner
