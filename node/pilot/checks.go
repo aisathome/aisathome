@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -255,13 +256,51 @@ func rememberSlow(dir, key string, p speedPass) error {
 	return rememberSpeed(dir, key, p, "")
 }
 
+// The cache's lock: pilots on other GPUs of the same machine read, change and replace the file at
+// the same time, and without it the last one would drop the others' entries. A lock file made with
+// O_EXCL (any platform); one older than speedLockStale was left by a pilot that died holding it.
+const (
+	speedLockWait  = 5 * time.Second
+	speedLockStale = 30 * time.Second
+	speedLockPoll  = 10 * time.Millisecond
+)
+
+// lockSpeedCache takes the cache's lock in dir; the function it returns lets it go.
+func lockSpeedCache(dir string) (func(), error) {
+	lock := filepath.Join(dir, speedCacheFile+".lock")
+	end := time.Now().Add(speedLockWait)
+	for {
+		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err == nil {
+			f.Close()
+			return func() { os.Remove(lock) }, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return nil, err
+		}
+		if fi, serr := os.Stat(lock); serr == nil && time.Since(fi.ModTime()) > speedLockStale {
+			os.Remove(lock) // left by a pilot that died holding it
+			continue
+		}
+		if time.Now().After(end) {
+			return nil, fmt.Errorf("the speed cache stayed locked for %s", speedLockWait)
+		}
+		time.Sleep(speedLockPoll)
+	}
+}
+
 // rememberSpeed records p for key and deletes forget, dropping expired entries (and the oldest beyond
-// speedCacheMax). The file is replaced whole: pilots on other GPUs of the same machine may write at
-// the same time, and the last one wins (losing another's entry costs one more test).
+// speedCacheMax), under the cache's lock. The file is replaced whole, through a temporary file and a
+// rename, so a reader never sees half of it.
 func rememberSpeed(dir, key string, p speedPass, forget string) error {
 	if dir == "" {
 		return nil
 	}
+	unlock, err := lockSpeedCache(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	m := readSpeedCache(dir)
 	for k, v := range m {
 		if p.At.Sub(v.At) >= speedCacheFor {
