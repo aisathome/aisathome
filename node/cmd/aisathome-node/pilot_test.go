@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -45,7 +46,16 @@ func TestPilotProcessSigterm(t *testing.T) {
 	os.MkdirAll(slot, 0o755)
 	os.MkdirAll(projectDir, 0o755)
 	bundle := "aisathome-node-bundle-linux-amd64_0123456789ab.tar.xz"
-	writeBundle(t, filepath.Join(projectDir, bundle), "#!/bin/sh\nFAKE_LLAMA_SERVER='"+fake+"' exec '"+os.Args[0]+"' \"$@\"\n")
+	// The fake engine is this test binary, inside the bundle: the engine's sandbox lets it run only
+	// what is there (and the system's programs). Serving, it may write only in its scratch folder
+	// (TMPDIR), so it keeps its records there; the card's listing runs outside the sandbox.
+	self, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeBundle(t, filepath.Join(projectDir, bundle), "#!/bin/sh\nd=\"$TMPDIR\"; [ \"$1\" = --list-devices ] && d='"+fake+"'\n"+
+		"FAKE_LLAMA_SERVER=\"$d\" exec \"${0%/*}/../lib/fake-llama-server\" \"$@\"\n", map[string][]byte{"fake-llama-server": self})
+	scratch := filepath.Join(slot, "engine-tmp")
 	for logical, phys := range map[string]string{"model.gguf": "js_0123456789abcdef", "credential": credPhys,
 		"engine.tar.xz": bundle, "summary.json": "p-test-20261117_0_r0_0"} {
 		os.WriteFile(filepath.Join(slot, logical), []byte("<soft_link>../../projects/example.org_aisathome/"+phys+"</soft_link>\n"), 0o644)
@@ -129,7 +139,7 @@ func TestPilotProcessSigterm(t *testing.T) {
 	var stderr bytes.Buffer
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Dir = slot
-	cmd.Env = append(env, "AISATHOME_TEST_PILOT=1")
+	cmd.Env = append(env, "AISATHOME_TEST_PILOT=1", "FAKE_LLAMA_SLOT="+slot)
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -140,7 +150,7 @@ func TestPilotProcessSigterm(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatalf("no streamed answer reached the gateway; pilot log:\n%s", stderr.String())
 	}
-	enginePID, _ := strconv.Atoi(readFile(t, filepath.Join(fake, "pid")))
+	enginePID, _ := strconv.Atoi(readFile(t, filepath.Join(scratch, "pid")))
 	// BOINC's paths are relative to the task folder, and the engine runs in its own folder: it
 	// must get the model as an absolute path.
 	if _, err := os.Stat(filepath.Join(projectDir, "engine", strings.TrimSuffix(bundle, ".tar.xz"),
@@ -159,7 +169,7 @@ func TestPilotProcessSigterm(t *testing.T) {
 		t.Errorf("the model file's check was not remembered in the project folder: %v", err)
 	}
 	model := filepath.Join(projectDir, "js_0123456789abcdef")
-	engineArgs := strings.Split(readFile(t, filepath.Join(fake, "args")), "\n")
+	engineArgs := strings.Split(readFile(t, filepath.Join(scratch, "args")), "\n")
 	if i := slices.Index(engineArgs, "-m"); i < 0 || i+1 >= len(engineArgs) || engineArgs[i+1] != model {
 		t.Errorf("engine arguments %q: want -m %s", engineArgs, model)
 	}
@@ -169,10 +179,21 @@ func TestPilotProcessSigterm(t *testing.T) {
 	if i := slices.Index(engineArgs, "--api-key-file"); i < 0 || i+1 >= len(engineArgs) || engineArgs[i+1] != keyFile {
 		t.Errorf("engine arguments %q: want --api-key-file %s", engineArgs, keyFile)
 	}
-	if m := readFile(t, filepath.Join(fake, "key-mode")); m != "-rw-------" {
+	if m := readFile(t, filepath.Join(scratch, "key-mode")); m != "-rw-------" {
 		t.Errorf("key file mode %s", m)
 	}
 	engineKey := strings.TrimSpace(readFile(t, keyFile))
+	if b, err := os.ReadFile(filepath.Join(scratch, "refused")); err == nil {
+		t.Errorf("requests to the engine without its key: %s", b)
+	}
+	// The engine runs in its sandbox: no_new_privs, and with Landlock it cannot read the task's
+	// folder (the fake tried init_data.xml, which holds the volunteer's account key).
+	if status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", enginePID)); err != nil || !strings.Contains(string(status), "NoNewPrivs:\t1") {
+		t.Errorf("the engine runs without no_new_privs: %v", err)
+	}
+	if landlocked() && readFile(t, filepath.Join(scratch, "read-slot")) != "EACCES" {
+		t.Errorf("the engine read the task's folder: %s", readFile(t, filepath.Join(scratch, "read-slot")))
+	}
 
 	start := time.Now()
 	cmd.Process.Signal(syscall.SIGTERM)
@@ -212,8 +233,8 @@ func TestPilotProcessSigterm(t *testing.T) {
 		}
 	}
 
-	if b, err := os.ReadFile(filepath.Join(fake, "refused")); err == nil {
-		t.Errorf("requests to the engine without its key: %s", b)
+	if strings.Contains(readFile(t, filepath.Join(slot, "engine.log")), "fake llama-server: refused") {
+		t.Errorf("requests to the engine without its key:\n%s", readFile(t, filepath.Join(slot, "engine.log")))
 	}
 	if _, err := os.Stat(keyFile); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the engine's key file outlived the pilot: %v", err)

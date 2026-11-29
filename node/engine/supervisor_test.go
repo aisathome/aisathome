@@ -29,6 +29,10 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 	arg := os.Getenv("ENGINE_TEST_ARG")
+	if f := extraModes[mode]; f != nil {
+		f(arg)
+		os.Exit(0)
+	}
 	switch mode {
 	case "serve", "stubborn":
 		if mode == "stubborn" {
@@ -49,6 +53,9 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(2)
 }
+
+// extraModes are further ENGINE_TEST_MODE helpers, from platform test files (sandbox_linux_test.go).
+var extraModes = map[string]func(arg string){}
 
 func writePID(path string) {
 	tmp := path + ".tmp"

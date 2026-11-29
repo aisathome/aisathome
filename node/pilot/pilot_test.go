@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -850,6 +851,43 @@ func TestEngineKey(t *testing.T) {
 	wait(t, r2.run(context.Background()), 10*time.Second)
 	if r2.eng.key == first || r2.eng.key == "" || (runtime.GOOS != "windows" && r2.eng.keyMode != 0o600) {
 		t.Errorf("second run: key %q (first %q), mode %v", r2.eng.key, first, r2.eng.keyMode)
+	}
+}
+
+// The engine starts in its sandbox (engine.LlamaSandbox): its own program's folder and the system's
+// libraries to run, the model and its key file to read, its own scratch folder (TMPDIR, emptied for
+// each run and removed at the end) to write, and its port.
+func TestEngineSandbox(t *testing.T) {
+	r := newRig(t)
+	r.o.IdleExit = 200 * time.Millisecond
+	var cmd engine.Command
+	var port int
+	newEngine := r.d.NewEngine
+	r.d.NewEngine = func(c engine.Command, s setup.EngineSettings, onExit func(error, time.Duration)) Engine {
+		cmd, port = c, s.Port
+		return newEngine(c, s, onExit)
+	}
+	scratch := filepath.Join(r.slot, engineScratchDir)
+	os.Mkdir(scratch, 0o755)
+	os.WriteFile(filepath.Join(scratch, "left"), []byte("from a run that was killed"), 0o600)
+	if res := wait(t, r.run(context.Background()), 10*time.Second); res.Reason != ReasonIdle {
+		t.Fatalf("%+v", res)
+	}
+	sb := cmd.Sandbox
+	if sb == nil {
+		t.Fatal("the engine runs without a sandbox")
+	}
+	model, _ := filepath.Abs(r.o.Model)
+	if !slices.Contains(sb.Exec, filepath.Dir(r.o.LlamaServer)) || !slices.Contains(sb.Read, model) ||
+		!slices.Contains(sb.Read, filepath.Join(r.slot, engineKeyFile)) || !slices.Equal(sb.Write, []string{scratch}) ||
+		sb.Port != port || port == 0 {
+		t.Errorf("sandbox %+v (port %d)", sb, port)
+	}
+	if !slices.Contains(cmd.Env, "TMPDIR="+scratch) {
+		t.Errorf("engine environment %q", cmd.Env)
+	}
+	if _, err := os.Stat(scratch); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the scratch folder outlived the pilot: %v", err)
 	}
 }
 

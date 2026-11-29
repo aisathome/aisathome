@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: Apache-2.0
+package engine
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aisathome/aisathome/node/setup"
+)
+
+// TestLlamaServerSandboxed runs a real llama-server as the BOINC pilot does: the standard tier's
+// command with a small context, an API key file, and LlamaSandbox (no_new_privs, Landlock where the
+// kernel has it). It loads the model (on the GPU if CUDA_VISIBLE_DEVICES names one), answers a chat
+// with the key and refuses /slots without it. It needs AISATHOME_LLAMA_SERVER and
+// AISATHOME_SMOKE_MODEL, and AISATHOME_LLAMA_LIB for a bundle's lib/ folder; otherwise it is skipped.
+func TestLlamaServerSandboxed(t *testing.T) {
+	exe, model := os.Getenv("AISATHOME_LLAMA_SERVER"), os.Getenv("AISATHOME_SMOKE_MODEL")
+	if exe == "" || model == "" {
+		t.Skip("AISATHOME_LLAMA_SERVER and AISATHOME_SMOKE_MODEL not set")
+	}
+	lib := os.Getenv("AISATHOME_LLAMA_LIB")
+	dir := t.TempDir()
+	key := "sandbox-test-key"
+	keyFile := filepath.Join(dir, "engine.key")
+	os.WriteFile(keyFile, []byte(key+"\n"), 0o600)
+	scratch := filepath.Join(dir, "engine-tmp")
+	os.Mkdir(scratch, 0o700)
+
+	e := setup.Tiers[0].Engine(exe, model)
+	e.Port, e.CtxPerSlot, e.CacheRAMMiB, e.APIKeyFile = freePort(t), 4096, 0, keyFile
+	cmd := Command{Path: exe, Args: e.Args(), Env: append(e.Env(), "TMPDIR="+scratch), Dir: filepath.Dir(exe),
+		Sandbox: LlamaSandbox(exe, lib, []string{model, keyFile}, scratch, e.Port)}
+	if lib != "" {
+		cmd.Env = append(cmd.Env, "LD_LIBRARY_PATH="+lib)
+	}
+	// With a GPU named, the driver works in the sandbox: the engine lists the card.
+	if gpu := os.Getenv("CUDA_VISIBLE_DEVICES"); gpu != "" {
+		lc := cmd
+		lc.Args = []string{"--list-devices"}
+		w := &lockedWriter{}
+		p, err := start(lc, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !p.wait(time.Minute) {
+			p.stop(time.Second)
+		}
+		w.mu.Lock()
+		listed := w.b.String()
+		w.mu.Unlock()
+		if !strings.Contains(listed, "CUDA0:") {
+			t.Fatalf("no CUDA device listed in the sandbox (CUDA_VISIBLE_DEVICES=%s):\n%s", gpu, listed)
+		}
+		t.Logf("in the sandbox: %s", strings.TrimSpace(listed[strings.Index(listed, "CUDA0:"):]))
+	}
+	var logs lockedBuffer
+	out := &lockedWriter{}
+	s := New(cmd, Options{Output: out, Log: newTextLogger(&logs)})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-done
+		if t.Failed() || testing.Verbose() {
+			out.mu.Lock()
+			t.Logf("llama-server's output:\n%s", out.b.String())
+			out.mu.Unlock()
+		}
+	}()
+	base := e.Upstream()
+	deadline := time.Now().Add(3 * time.Minute)
+	for {
+		if st := s.Status(); st.State == StateRestarting {
+			t.Fatalf("llama-server ended in its sandbox: %s", st.LastExit)
+		}
+		if resp, err := http.Get(base + "/health"); err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == 200 {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("llama-server not healthy after 3 minutes in its sandbox")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	status, _ := os.ReadFile("/proc/" + strconv.Itoa(s.Status().PID) + "/status")
+	if !strings.Contains(string(status), "NoNewPrivs:\t1") {
+		t.Error("llama-server runs without no_new_privs")
+	}
+	req, _ := http.NewRequest(http.MethodPost, base+"/v1/chat/completions",
+		strings.NewReader(`{"messages":[{"role":"user","content":"Name three rivers."}],"max_tokens":16,"temperature":0}`))
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(b), `"completion_tokens"`) {
+		t.Errorf("chat with the key: %d %.300s", resp.StatusCode, b)
+	}
+	if resp, err := http.Get(base + "/slots"); err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("/slots without the key: %v %v", resp, err)
+	} else {
+		resp.Body.Close()
+	}
+	out.mu.Lock()
+	o := out.b.String()
+	out.mu.Unlock()
+	if strings.Contains(o, "ermission denied") {
+		t.Errorf("llama-server was denied something in its sandbox:\n%s", o)
+	}
+	t.Logf("%s", strings.TrimSpace(logs.String()))
+}

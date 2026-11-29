@@ -1,8 +1,9 @@
 // Package engine runs llama-server as a child of the node agent and keeps it running: start,
 // restart with back-off when it exits, stop on request (to free the GPU) and start again. The
-// Windows node uses it; on Linux systemd runs the engine as its own unit, and this package is
-// only tested there. On Windows the child runs in a Job object that kills it when the agent's
-// process ends, however it ends; on Linux it gets SIGKILL when the agent dies (proc_unix.go).
+// Windows node and the BOINC pilot use it; the Linux node's installer has systemd run the engine as
+// its own unit instead. On Windows the child runs in a Job object that kills it when the agent's
+// process ends, however it ends; on Linux it gets SIGKILL when the agent dies (proc_linux.go), and
+// a Command may carry a Sandbox (sandbox.go).
 //
 // SPDX-License-Identifier: Apache-2.0
 package engine
@@ -22,6 +23,8 @@ type Command struct {
 	Args []string
 	Env  []string // "KEY=value" entries added to (and overriding) the agent's environment
 	Dir  string   // working directory; "" = the agent's
+	// Sandbox, when set, confines the engine on Linux (no_new_privs and Landlock); nil = none.
+	Sandbox *Sandbox
 }
 
 // Options tunes a Supervisor; the zero value is the real setting.
@@ -102,6 +105,8 @@ type Supervisor struct {
 
 	mu sync.Mutex
 	st Status
+
+	sandboxLogged bool // what the sandbox applied is logged at the first start only
 }
 
 // New returns a supervisor for cmd; Run starts the engine.
@@ -193,6 +198,14 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		} else {
 			s.set(StateRunning, p.pid(), nil)
 			s.o.Log.Info("engine started", "pid", p.pid())
+			if s.cmd.Sandbox != nil && !s.sandboxLogged {
+				s.sandboxLogged = true
+				if p.sandboxErr != nil {
+					s.o.Log.Warn("engine sandbox: only part of it applied", "applied", p.sandbox, "err", p.sandboxErr)
+				} else {
+					s.o.Log.Info("engine sandbox", "applied", p.sandbox)
+				}
+			}
 			exitErr, stopped = s.watch(ctx, p)
 			if ctx.Err() != nil {
 				return ctx.Err()
