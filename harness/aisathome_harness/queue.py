@@ -22,6 +22,8 @@ The endpoints (gateway/tasks.go; all with the project's key, except the public q
     get(task)                             GET  .../tasks/{task}             with its spec and result
     claim(worker, lease_seconds, kinds, task, max_class, hold_seconds)
                                           POST .../tasks/claim              200 {task, lease}, 204 nothing queued
+    waiting(worker)                       POST .../tasks/claim              {worker, waiting}: claims nothing (204); the worker
+                                          waits at its slot gate and counts as active for the gateway's pilot demand
     heartbeat(task, worker, lease)        POST .../tasks/{task}/heartbeat   renews the lease (409: lost)
     complete(task, worker, lease, result) POST .../tasks/{task}/complete
     fail(task, worker, lease, reason, requeue, fix)
@@ -35,7 +37,8 @@ Compatibility: a gateway from before a newer optional result field (`cached_toke
 with 400 `unknown field`; `complete` then sends the same result once more without it. `hold_seconds` at a
 claim is sent only when given; a gateway from before it (2026-11-14) refuses the field, so `claim` sends the
 same claim once more without it and leaves it out from then on (`hold_refused`: the gateway's 10-minute hold
-applies).
+applies). A gateway from before `waiting` (2026-11-29) refuses it with 400 `unknown field` and claims nothing
+(`waiting_refused` tells that answer apart).
 
 A model request may name the task it works for in the `TASK_HEADER` header (the gateway's account pages show
 it when it is one of the project's running tasks); `task_headers(task)` gives that header.
@@ -94,6 +97,11 @@ def error_text(body) -> str:
     """The gateway's error message in a refusal's body, or ""."""
     e = body.get("error") if isinstance(body, dict) else None
     return (e.get("message") if isinstance(e, dict) else "") or ""
+
+
+def waiting_refused(code: int, body) -> bool:
+    """A gateway from before `waiting` claims (2026-11-29): 400, the field unknown."""
+    return code == 400 and 'unknown field "waiting"' in error_text(body)
 
 
 def task_headers(task: str) -> dict:
@@ -255,6 +263,12 @@ class QueueClient:
             self.hold_refused = True
             r = self.call("POST", "/claim", body)
         return r
+
+    def waiting(self, worker: str) -> Reply:
+        """Say that `worker` would claim now but waits at its slot gate for a model slot: a claim with `waiting`,
+        which leases nothing (204), and counts the worker as active for the gateway's pilot demand. A gateway from
+        before it answers 400 (`waiting_refused`), also leasing nothing."""
+        return self.call("POST", "/claim", {"worker": worker, "waiting": True})
 
     def heartbeat(self, task: str, worker: str, lease: str) -> Reply:
         """Renew the lease (its TTL from now)."""

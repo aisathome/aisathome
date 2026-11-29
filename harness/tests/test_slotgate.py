@@ -2,8 +2,8 @@
 """slotgate: the slot count (leased and held model tasks per model slot), no slots online (waits by default;
 bootstrap=1: one model task for the demand), the idle release (start-up, calls in flight, the idle window, the
 ceiling), the memory gate, the pick in the gateway's claim order (held for another
-worker, skipped, not runnable here, tasks without the model while the slots are full), Picking's claim by id, and
-spare_capacity. In process, against a fake task list and fake stats; the clock: 2026-11-14 20:00:00 UTC."""
+worker, skipped, not runnable here, tasks without the model while the slots are full), Picking's claim by id, the
+worker that waits for a slot saying so (and an older gateway that refuses it), and spare_capacity. In process, against a fake task list and fake stats; the clock: 2026-11-14 20:00:00 UTC."""
 from __future__ import annotations
 
 import datetime as dt
@@ -218,6 +218,119 @@ class NoSlots(unittest.TestCase):
             raise OSError("no route")
         g = G.SlotGate(FakeList([task("x", "leased"), task("a", seq=2)]), 1, stats=down, clock=Clock(), log=[].append)
         self.assertEqual((g(), g.pick), (None, "a"))                   # no slot limit, as before
+
+
+class WaitingList(FakeList):
+    """A task list with the client's `waiting`: records each call and answers from `answers` (default 204), or raises
+    one that is an exception."""
+
+    def __init__(self, tasks, answers=()):
+        super().__init__(tasks)
+        self.said: list[str] = []
+        self.answers = list(answers)
+
+    def waiting(self, worker):
+        self.said.append(worker)
+        a = self.answers.pop(0) if self.answers else (204, {})
+        if isinstance(a, BaseException):
+            raise a
+        return a
+
+
+class Waiting(unittest.TestCase):
+    """A worker held back by the slots tells the gateway it waits (a claim with waiting), so the pilot demand counts
+    it; not when it may claim, nor when it waits for anything else."""
+    FULL = "1 task(s) running for 1 model slot(s) online (1 per slot)"
+
+    def gate(self, tasks, answers=(), slots=1, log=None, **kw):
+        kw.setdefault("uses_model", uses_model)
+        c, clock = WaitingList(tasks, answers), Clock()
+        g = G.SlotGate(c, kw.pop("per_slot", 1), stats=lambda: {"nodes": {"slots": slots}}, clock=clock,
+                       worker=kw.pop("worker", "r-1"), log=log if log is not None else (lambda m: None), **kw)
+        return g, c, clock
+
+    def test_waiting_for_a_slot_says_so_at_most_every_waiting_s(self):
+        g, c, clock = self.gate([task("x", "leased"), task("a", seq=2)])
+        self.assertEqual((g(), g.pick, c.said), (self.FULL, None, ["r-1"]))
+        clock.t += 59
+        self.assertEqual((g(), c.said), (self.FULL, ["r-1"]))
+        clock.t += 1
+        self.assertEqual((g(), c.said), (self.FULL, ["r-1", "r-1"]))
+        g, c, clock = self.gate([task("x", "leased"), task("a", seq=2)], waiting_s=0)
+        g(), g()
+        self.assertEqual(c.said, ["r-1", "r-1"])
+
+    def test_the_idle_release_ceiling_and_no_slots_online_are_waits_for_a_slot(self):
+        idle = lambda tid: leased(tid, {"in_flight": 0, "updated_at": ago(600)})
+        g, c, _ = self.gate([idle("x"), idle("y"), task("a", seq=2)], idle_s=20)
+        self.assertEqual((g(), c.said), ("2 model task(s) leased (2 idle) for 1 model slot(s) online (at most 2 per slot)",
+                                         ["r-1"]))
+        g, c, _ = self.gate([task("a")], slots=0)
+        self.assertEqual((g(), c.said), ("no model slots online (1 per slot)", ["r-1"]))
+
+    def test_not_when_it_may_claim(self):
+        g, c, _ = self.gate([task("a")])                                # a slot free
+        self.assertEqual((g(), g.pick, c.said), (None, "a", []))
+        g, c, _ = self.gate([task("a")], slots=0, bootstrap=1)        # bootstrap: the claim is the demand
+        self.assertEqual((g(), g.pick, c.said), (None, "a", []))
+        g, c, _ = self.gate([task("x", "leased"), task("a", seq=1), task("a-check", role="check", seq=2)])
+        self.assertEqual((g(), g.pick, c.said), (None, "a-check", []))  # a task without the model: claimed
+
+    def test_not_when_it_waits_for_anything_else(self):
+        g, c, _ = self.gate([task("x", "leased")])                      # nothing queued
+        self.assertEqual((g(), c.said), (self.FULL, []))
+        g, c, _ = self.gate([task("x", "leased"), task("a", release="r2")], runnable=runnable)
+        self.assertEqual((g(), c.said), (self.FULL, []))                # nothing this release can run
+        g, c, _ = self.gate([task("x", "leased"), task("a", seq=2, prefer_worker="r-2", prefer_until=ago(-300))])
+        self.assertEqual((g(), c.said), ("2 task(s) running for 1 model slot(s) online (1 per slot)", []))  # held for another
+        g, c, _ = self.gate([task("x", "leased"), task("a", seq=2)], memory=lambda: "memory: full")
+        self.assertEqual((g(), c.said), (self.FULL, []))                # no room for a session here either
+        g, c, _ = self.gate([task("a")], memory=lambda: "memory: full")
+        self.assertEqual((g(), c.said), ("memory: full", []))
+
+    def test_never_without_a_worker_name_a_client_method_or_with_waiting_s_none(self):
+        g, c, _ = self.gate([task("x", "leased"), task("a", seq=2)], worker="")
+        self.assertEqual((g(), c.said), (self.FULL, []))
+        g, c, _ = self.gate([task("x", "leased"), task("a", seq=2)], waiting_s=None)
+        self.assertEqual((g(), c.said), (self.FULL, []))
+        g = gate([task("x", "leased"), task("a", seq=2)], worker="r-1")  # FakeList: no `waiting`
+        self.assertEqual(g(), self.FULL)
+        with self.assertRaises(ValueError):
+            G.SlotGate(FakeList([]), 1, waiting_s=-1)
+
+    def test_an_older_gateway_refuses_it_once_an_hour_and_the_gate_is_unchanged(self):
+        said = []
+        old = (400, {"error": {"message": 'not a valid request: json: unknown field "waiting"'}})
+        g, c, clock = self.gate([task("x", "leased"), task("a", seq=2)], answers=[old, old, (204, {})], log=said.append)
+        self.assertEqual((g(), g.pick), (self.FULL, None))
+        self.assertEqual(said, ["gate: the gateway does not count workers waiting for a slot (an older one); its pilot "  # noqa: ISC004  (one line of the log over two)
+                                "demand sees only workers that claim; asking again in 60 min"])
+        for _ in range(5):
+            clock.t += 600
+            self.assertEqual(g(), self.FULL)
+        self.assertEqual(c.said, ["r-1"])
+        clock.t += 600                                                  # an hour on: asked again, still old
+        g()
+        self.assertEqual((c.said, len(said)), (["r-1", "r-1"], 1))     # the same line is not logged again
+        clock.t += G.WAITING_RETRY_S
+        g()
+        self.assertEqual(len(c.said), 3)                                # upgraded meanwhile: counted from now on
+        clock.t += 60
+        g()
+        self.assertEqual(len(c.said), 4)
+
+    def test_another_refusal_or_an_unreachable_gateway_changes_nothing(self):
+        said = []
+        g, c, clock = self.gate([task("x", "leased"), task("a", seq=2)], log=said.append,
+                                answers=[OSError("no route"), (503, {"error": {"message": "queue unavailable"}}), (204, {})])
+        self.assertEqual(g(), self.FULL)
+        clock.t += 60
+        self.assertEqual(g(), self.FULL)
+        clock.t += 60
+        self.assertEqual(g(), self.FULL)
+        self.assertEqual(said, ["gate: could not say this worker waits for a slot (gateway unreachable: OSError)",
+                                "gate: saying this worker waits for a slot: HTTP 503 queue unavailable"])
+        self.assertEqual(c.said, ["r-1"] * 3)
 
 
 class Pick(unittest.TestCase):

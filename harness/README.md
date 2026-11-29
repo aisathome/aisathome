@@ -80,7 +80,8 @@ trial from this repository alone.
   the model slots the gateway reports online (`/v1/stats` `nodes.slots`), with an optional idle release (a
   leased task between model calls for a while frees its slot, under a ceiling per slot) and a memory gate;
   it picks the task to claim, by id, in the gateway's claim order. The project says which tasks use the
-  model and which this release can run.
+  model and which this release can run. A worker waiting for a slot tells the gateway (a claim that leases
+  nothing), so the gateway's pilot demand counts it.
 - **Checkpoints** (`checkpoint.py`, `aws.py`): a task's state, as the project lays it out (named parts),
   packed and uploaded to a store (a directory, or S3 signed with SigV4 from the standard library) after
   every round and at a give-back, restored on another machine with its hash checked and a fall-back to the

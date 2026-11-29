@@ -7,6 +7,26 @@ releases are `v<version>` in the repository's own CHANGELOG.md). The format foll
 
 ## [Unreleased]
 
+## [0.4.2] - unreleased
+
+The slot gate tells the gateway when its worker waits for a model slot, so the gateway's pilot demand counts that
+worker. Needs a gateway that counts waiting workers (2026-11-29); against an older one the gate works as before.
+
+### Fixed
+
+- **A worker waiting at the slot gate counts for the pilot demand.** The gateway asks a connector for pilots (GPU
+  nodes made on demand) for the sessions its project's workers could run, and counted only the workers it saw
+  claim or renew a lease. A worker the gate holds back claims nothing, so the slots online capped the sessions
+  the gateway saw at those they already served, and no pilot was asked for while any GPU was online (46 open
+  tasks, 10 workers and 2 busy slots asked for none). While it waits for a model slot (the slots or the
+  idle-release ceiling full, the memory gate allowing a session, and a model task queued that the worker could
+  claim) the gate now says so with `QueueClient.waiting(worker)`, a claim with `waiting` that leases nothing, at
+  most every `waiting_s` seconds (`SlotGate(waiting_s=60)`; None: never). Not when the worker may claim, nor
+  when it waits for anything else. A gateway from before it refuses the field (400, nothing claimed): the gate
+  logs it once and asks again an hour later; another refusal or an unreachable gateway is logged and changes
+  nothing of the gate's answer. `bootstrap` is no longer needed for a pilot to be asked for with no slots online,
+  and still works.
+
 ## [0.4.1] - unreleased
 
 opencode 2.4 on the session loop's path (checked against 2.4.2 and 2.0.28, both run against a scripted endpoint),
