@@ -27,10 +27,7 @@
 // refused:<reason> under the node "-" and the model asked for (the session's model, when it continues
 // one; "(unknown)" for a name no node offered, so nothing a client typed reaches the file).
 //
-// Counts only: no request, prompt, answer, error text, user, key, account or operator; a node's id and
-// its model's name and context. In memory, saved in the state dir (failures.json) every few seconds and
-// on close, for failuresKeepDays days; at most failuresMaxRows node rows a day, the rest under "(other)".
-// Names are kept to 128 bytes of printable ASCII.
+// The counts themselves, what they keep and their file: internal/failures.
 //
 // SPDX-License-Identifier: Apache-2.0
 package gateway
@@ -39,21 +36,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"log/slog"
-	"os"
-	"sort"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/failures"
 )
 
 const (
-	// FailuresFile is the counts' file in the state dir.
-	FailuresFile     = "failures.json"
-	failuresKeepDays = 35
-	failuresMaxRows  = 1000 // per day: nodes x models; pilots come and go
-	failuresVersion  = 1
-
 	kindOK              = "ok"
 	kindLengthMax       = "length_max_tokens"
 	kindLengthContext   = "length_context"
@@ -67,181 +56,20 @@ const (
 	kindRefusedPrefix   = "refused:"
 	engineToolCallParse = "tool_call_parse"
 	engineErrorEvent    = "engine_error"
-	failuresOther       = "(other)"
-	failuresNoNode      = "-"
 )
 
-// FailureRow is one node's and model's counts on one day, by kind (the list above).
-type FailureRow struct {
-	Node  string         `json:"node"`
-	Model string         `json:"model"`
-	Ctx   int            `json:"ctx,omitempty"` // the context the node announced for the model
-	Kinds map[string]int `json:"kinds"`
-}
+// FailuresFile is the counts' file in the state dir.
+const FailuresFile = failures.File
 
-// FailureDay is one UTC day's rows.
-type FailureDay struct {
-	Day  string        `json:"day"` // 2006-01-02
-	Rows []*FailureRow `json:"rows"`
-}
-
-type failuresState struct {
-	Version int           `json:"version"`
-	Days    []*FailureDay `json:"days"`
-}
-
-// failureCounts are the counts in memory; nil-safe, like the gateway's other optional parts.
-type failureCounts struct {
-	mu     sync.Mutex
-	saveMu sync.Mutex
-	path   string // "" = memory only
-	dirty  bool
-	days   map[string]map[string]*FailureRow // day -> node\x00model -> row
-}
-
-func newFailureCounts() *failureCounts {
-	return &failureCounts{days: map[string]map[string]*FailureRow{}}
-}
-
-// add counts kinds for node's model (with its context) at now.
-func (f *failureCounts) add(node, model string, ctx int, now time.Time, kinds ...string) {
-	if f == nil || len(kinds) == 0 {
-		return
-	}
-	node, model = printable(node), printable(model)
-	day := now.UTC().Format(time.DateOnly)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	rows := f.days[day]
-	if rows == nil {
-		rows = map[string]*FailureRow{}
-		f.days[day] = rows
-		f.pruneLocked(now)
-	}
-	key := node + "\x00" + model
-	r := rows[key]
-	if r == nil {
-		if len(rows) >= failuresMaxRows && node != failuresNoNode {
-			node, model, ctx, key = failuresOther, failuresOther, 0, failuresOther+"\x00"+failuresOther
-			r = rows[key]
-		}
-		if r == nil {
-			r = &FailureRow{Node: node, Model: model, Kinds: map[string]int{}}
-			rows[key] = r
-		}
-	}
-	r.Ctx = max(r.Ctx, ctx)
-	for _, k := range kinds {
-		r.Kinds[k]++
-	}
-	f.dirty = true
-}
-
-// pruneLocked drops the days older than failuresKeepDays. Caller holds f.mu.
-func (f *failureCounts) pruneLocked(now time.Time) {
-	oldest := now.UTC().AddDate(0, 0, -failuresKeepDays+1).Format(time.DateOnly)
-	for d := range f.days {
-		if d < oldest {
-			delete(f.days, d)
-			f.dirty = true
-		}
-	}
-}
-
-// snapshot is a copy of the counts, oldest day first, each day's rows by node and model.
-func (f *failureCounts) snapshot() []*FailureDay {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.snapshotLocked().Days
-}
-
-// snapshotLocked is the counts as saved: days and rows sorted. Caller holds f.mu.
-func (f *failureCounts) snapshotLocked() failuresState {
-	st := failuresState{Version: failuresVersion}
-	for d, rows := range f.days {
-		day := &FailureDay{Day: d}
-		for _, r := range rows {
-			c := *r
-			c.Kinds = make(map[string]int, len(r.Kinds))
-			for k, v := range r.Kinds {
-				c.Kinds[k] = v
-			}
-			day.Rows = append(day.Rows, &c)
-		}
-		sort.Slice(day.Rows, func(i, j int) bool {
-			a, b := day.Rows[i], day.Rows[j]
-			return a.Node < b.Node || (a.Node == b.Node && a.Model < b.Model)
-		})
-		st.Days = append(st.Days, day)
-	}
-	sort.Slice(st.Days, func(i, j int) bool { return st.Days[i].Day < st.Days[j].Day })
-	return st
-}
-
-func (f *failureCounts) save() error {
-	if f == nil {
-		return nil
-	}
-	f.saveMu.Lock()
-	defer f.saveMu.Unlock()
-	f.mu.Lock()
-	f.pruneLocked(time.Now())
-	if f.path == "" || !f.dirty {
-		f.mu.Unlock()
-		return nil
-	}
-	raw, err := json.Marshal(f.snapshotLocked())
-	f.dirty = false
-	f.mu.Unlock()
-	if err == nil {
-		err = writeFileAtomic(f.path, raw)
-	}
-	if err != nil {
-		f.mu.Lock()
-		f.dirty = true
-		f.mu.Unlock()
-	}
-	return err
-}
-
-// load reads the counts saved at path, which later saves write.
-func (f *failureCounts) load(path string, log *slog.Logger, now time.Time) {
-	f.path = path
-	st, err := ReadFailures(f.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return
-	}
-	if err != nil {
-		log.Warn("failure counts unreadable, setting them aside", "file", f.path, "err", err)
-		os.Rename(f.path, f.path+".bad")
-		return
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, d := range st {
-		rows := map[string]*FailureRow{}
-		for _, r := range d.Rows {
-			if r != nil && r.Kinds != nil {
-				rows[r.Node+"\x00"+r.Model] = r
-			}
-		}
-		f.days[d.Day] = rows
-	}
-	f.pruneLocked(now)
-}
+// FailureRow is one node's and model's counts on one day, and FailureDay one UTC day's rows, as the
+// counts' file holds them (internal/failures).
+type (
+	FailureRow = failures.Row
+	FailureDay = failures.Day
+)
 
 // ReadFailures reads the saved counts (the state dir's FailuresFile), oldest day first.
-func ReadFailures(path string) ([]*FailureDay, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var st failuresState
-	if err := json.Unmarshal(raw, &st); err != nil {
-		return nil, err
-	}
-	return st.Days, nil
-}
+func ReadFailures(path string) ([]*FailureDay, error) { return failures.Read(path) }
 
 // engineErrorKind is the category of an error event the engine put in its stream (llama-server sends
 // `{"error": {...}}` and ends the stream), or "" when chunk is none. The message is read here and
@@ -310,7 +138,7 @@ func (rl *relay) attemptKinds(err error) []string {
 
 // countAttempt counts how rl's attempt on its node ended (run, once per attempt).
 func (g *Gateway) countAttempt(rl *relay, err error) {
-	g.fails.add(rl.n.id, rl.model, rl.n.modelCtx(rl.model), time.Now(), rl.attemptKinds(err)...)
+	g.fails.Add(rl.n.id, rl.model, rl.n.modelCtx(rl.model), time.Now(), rl.attemptKinds(err)...)
 }
 
 // modelCtx is the context n announced for model, or 0.
@@ -322,21 +150,6 @@ func (n *nodeConn) modelCtx(model string) int {
 		}
 	}
 	return ctx
-}
-
-// printable keeps a node's or model's name to 128 bytes of printable ASCII ('?' for anything else), so
-// a name cannot carry control characters into the operator's terminal or split a report's rows.
-func printable(s string) string {
-	if len(s) > 128 {
-		s = s[:128]
-	}
-	b := []byte(s)
-	for i, c := range b {
-		if c < 0x20 || c > 0x7e {
-			b[i] = '?'
-		}
-	}
-	return string(b)
 }
 
 // countRefusal counts a request refused before any node, for reason (unavailable).
@@ -352,5 +165,5 @@ func (g *Gateway) countRefusal(rt *route, want, reason string) {
 			model = "(unknown)" // whatever a client typed never reaches the file
 		}
 	}
-	g.fails.add(failuresNoNode, model, 0, time.Now(), kindRefusedPrefix+reason)
+	g.fails.Add(failures.NoNode, model, 0, time.Now(), kindRefusedPrefix+reason)
 }
