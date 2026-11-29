@@ -86,9 +86,14 @@ func ramPrefs(path string) (ramPct, bool, bool, error) {
 		return ramPct{}, false, false, err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, clientPrefsMaxBytes))
+	// One byte past the limit tells a file that is too large from one that just fits: a file cut at
+	// the limit could still parse, and a part of the preferences is not the client's preferences.
+	b, err := io.ReadAll(io.LimitReader(f, clientPrefsMaxBytes+1))
 	if err != nil {
 		return ramPct{}, false, false, err
+	}
+	if len(b) > clientPrefsMaxBytes {
+		return ramPct{}, false, false, fmt.Errorf("%s: larger than %d bytes", filepath.Base(path), clientPrefsMaxBytes)
 	}
 	p := ramPct{busy: 100, idle: 100}
 	gotBusy, gotIdle := false, false
