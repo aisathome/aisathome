@@ -260,7 +260,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 			</li>
 			<li>
 				<strong>These are our own measurements</strong>, from the records of each run, not estimates. The model runs on the AIs@home
-				network, which today is mostly the maintainer’s own GPUs, some of them rented. The recorded history is published as
+				network. The recorded history is published as
 				JSON, as exported on <span data-p2m-json-asof>{day(p2m.generated_at)}</span>, its totals as of that day (the page takes
 				trials 1 to {FROZEN_THROUGH} from it): <a href="/science/prove2me.json" data-p2m-json><code>/science/prove2me.json</code></a>.
 				Everything else comes live from the gateway’s public records, which this page reads every minute:
