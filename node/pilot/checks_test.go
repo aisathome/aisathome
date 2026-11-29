@@ -128,6 +128,16 @@ func sparseModel(t *testing.T, dir string, size int64) string {
 	return p
 }
 
+// pinnedModel gives the rig a file of the tier's size, checked against its real pin before (the
+// sparse file is not the model, and the check comes before the card's).
+func pinnedModel(t *testing.T, r *rig, tier string) {
+	t.Helper()
+	r.o.Model = sparseModel(t, r.slot, tierNamed(t, tier).Model.Size)
+	r.o.EngineDir = filepath.Join(r.slot, "engine")
+	r.d.ModelPin = nil
+	seedModelCheck(t, r.o.EngineDir, r.o.Model, tierNamed(t, tier).Model)
+}
+
 // helloModel is the model entry the pilot announced to the gateway.
 func helloModel(t *testing.T, g *gateway) map[string]any {
 	t.Helper()
@@ -213,14 +223,14 @@ func TestCardRefusals(t *testing.T) {
 	t.Run("big file on 16 GB", func(t *testing.T) {
 		r := newRig(t)
 		r.dev = card4080
-		r.o.Model = sparseModel(t, r.slot, tierNamed(t, "big").Model.Size)
+		pinnedModel(t, r, "big")
 		refused(t, r, ReasonEngine, "needs a card with at least 23000 MiB")
 	})
 	t.Run("not enough free", func(t *testing.T) {
 		r := newRig(t)
 		r.dev = card4080
 		r.dev.FreeMiB = 12000
-		r.o.Model = sparseModel(t, r.slot, tierNamed(t, "standard").Model.Size)
+		pinnedModel(t, r, "standard")
 		refused(t, r, ReasonEngine, "12000 MiB free")
 	})
 	t.Run("no GPU", func(t *testing.T) {
@@ -628,5 +638,37 @@ func TestSpeedCacheStaleLock(t *testing.T) {
 	}
 	if _, ok := cachedPass(dir, "k", time.Now()); !ok {
 		t.Error("not written")
+	}
+}
+
+// A stale lock that cannot be removed (here a folder with a file in it) is waited for until the
+// deadline, sleeping between tries, and then given up: never a spin that blocks the pilot.
+func TestStaleLockNotRemovable(t *testing.T) {
+	dir := t.TempDir()
+	lock := filepath.Join(dir, modelCacheFile+".lock")
+	if err := os.MkdirAll(filepath.Join(lock, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * speedLockStale)
+	os.Chtimes(lock, old, old)
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		unlock, err := lockCacheWait(dir, modelCacheFile, 200*time.Millisecond)
+		if err == nil {
+			unlock()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "stayed locked") {
+			t.Errorf("got %v", err)
+		}
+		if took := time.Since(start); took < 200*time.Millisecond {
+			t.Errorf("gave up after %s, before the deadline", took)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the lock wait did not end at its deadline")
 	}
 }

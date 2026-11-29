@@ -9,10 +9,10 @@
 //     once, so the gateway routes nothing new to it, lets requests in flight finish for all of
 //     StopBudget but a reserve for leaving and stopping the engine, leaves and is gone within
 //     StopBudget;
-//   - when the model file is not its tier's pinned file (SHA-256, checked before the engine starts;
-//     a match is remembered for that file), the card cannot hold its tier or is below the speed
-//     floor (checked before it connects, since no installer ran): exits 1 without connecting, with
-//     the reason "engine" or "slow";
+//   - when the model file is not a tier's pinned file (SHA-256, checked before anything of the
+//     engine runs, even its device listing; a match is remembered for that file), the card cannot
+//     hold its tier or is below the speed floor (checked before it connects, since no installer
+//     ran): exits 1 without connecting, with the reason "engine" or "slow";
 //   - when the engine keeps failing: leaves, exits 1 (BOINC reports an error), unless it has
 //     served an answer, in this run or an earlier run of the same task: then it exits 0, so that
 //     BOINC validates the result and the work served earns its credit (the close reason and the
@@ -147,7 +147,8 @@ type Deps struct {
 	// AgentConfig, when set, adjusts the agent's config (tests: shorter timeouts).
 	AgentConfig func(*node.Config)
 	// Devices lists the card the engine would use (cmd is the engine's command, without
-	// arguments); default: `llama-server --list-devices` in the engine's environment.
+	// arguments); default: `llama-server --list-devices` in the engine's environment. It runs the
+	// engine, so only after the model file's check.
 	Devices func(ctx context.Context, cmd engine.Command) (Device, error)
 	// SpeedTest measures the running engine at its base URL; default: setup.SpeedTest.
 	SpeedTest func(ctx context.Context, base string) (setup.Speed, error)
@@ -201,6 +202,38 @@ const (
 // stopReserve, and at least half (a small budget, in tests).
 func sigtermDrain(budget time.Duration) time.Duration {
 	return max(budget-stopReserve, budget/2)
+}
+
+// errWrapperGone ends a model check whose wrapper went away (checkModelWatched).
+var errWrapperGone = errors.New("the wrapper is gone")
+
+// checkModelWatched is checkModel, ended early when the wrapper (parent) goes away: a wrapper
+// killed without sending SIGTERM leaves the pilot an orphan, which must not keep reading 13-14 GB
+// for minutes.
+func checkModelWatched(ctx context.Context, dir, path string, pins []tierPin, parent int, d Deps, log *slog.Logger) (string, error) {
+	hctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	go func() {
+		t := time.NewTicker(d.Tick)
+		defer t.Stop()
+		for {
+			select {
+			case <-hctx.Done():
+				return
+			case <-t.C:
+				if d.Parent() != parent {
+					cancel(errWrapperGone)
+					return
+				}
+			}
+		}
+	}()
+	sum, err := checkModel(hctx, dir, path, pins, d.Now, log)
+	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(hctx), errWrapperGone) {
+		log.Warn("the wrapper is gone; stopping")
+		return "", errWrapperGone
+	}
+	return sum, err
 }
 
 // Run runs one pilot until it ends by one of its rules or ctx ends (SIGTERM). It returns why.
@@ -276,7 +309,27 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	}
 	mi, err := os.Stat(o.Model)
 	if err != nil {
-		return fail(fmt.Errorf("model: %w", err))
+		return fail(fmt.Errorf("model: %w", pathless(err)))
+	}
+	// The model file BOINC brought, against the pinned SHA-256 of a tier it may serve (or a match
+	// remembered for this very file): the work unit's MD5 comes from the project's server, not the
+	// signed app. This comes first, before anything of the engine runs (even --list-devices), and
+	// before the card's checks, which need the engine: on a card it then refuses, the first task
+	// spends a hash it did not need, which later tasks on the same file find remembered.
+	pins, err := modelPins(o.Tier, d.ModelPin)
+	if err != nil {
+		return fail(err)
+	}
+	modelSum, err := checkModelWatched(ctx, o.EngineDir, o.Model, pins, parent, d, log)
+	if err != nil {
+		if errors.Is(err, errWrapperGone) || ctx.Err() != nil {
+			return stopped(start)
+		}
+		return fail(err)
+	}
+	if d.Parent() != parent { // gone while the file was hashed
+		log.Warn("the wrapper is gone; stopping")
+		return stopped(start)
 	}
 	// The card as the engine will see it: the same program, libraries and CUDA_VISIBLE_DEVICES.
 	devCmd := engine.Command{Path: exe, Env: []string{"GGML_NO_BACKTRACE=1"}, Dir: filepath.Dir(exe)}
@@ -296,6 +349,10 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	}
 	log.Info("pilot tier", "tier", tier.Name, "chosen_by", how, "model", tier.Alias, "ctx", tier.Ctx,
 		"gpu", dev.Desc, "total_mib", dev.TotalMiB, "free_mib", dev.FreeMiB)
+	if p := d.ModelPin(tier); p.SHA256 != modelSum || p.Size != mi.Size() {
+		// --tier auto on a card whose tier is not the file's (only with pins of the same size).
+		return fail(fmt.Errorf("the model file is not the %s tier's pinned file (%s)", tier.Name, p.SHA256))
+	}
 	if err := checkCard(tier, dev); err != nil {
 		return fail(err)
 	}
@@ -310,18 +367,6 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 		code := engineExitCode(servedBefore(o))
 		log.Info("pilot ended", "reason", ReasonSlow, "requests", 0, "code", code)
 		return Result{Reason: ReasonSlow, Code: code}
-	}
-	// The model file BOINC brought, against the tier's pinned SHA-256 (or a match remembered for
-	// this very file): the work unit's MD5 comes from the project's server, not the signed app.
-	if err := checkModel(ctx, o.EngineDir, o.Model, tier.Name, d.ModelPin(tier), d.Now, log); err != nil {
-		if ctx.Err() != nil {
-			return stopped(start)
-		}
-		return fail(err)
-	}
-	if d.Parent() != parent { // gone while the file was hashed
-		log.Warn("the wrapper is gone; stopping")
-		return stopped(start)
 	}
 	s := tier.Engine(exe, o.Model)
 	var cacheFrom string

@@ -1,7 +1,7 @@
 <job_desc>
     <task>
         <application>dummy-task</application>
-        <command_line>pilot --model boinc_resolve(model.gguf) --credential-file credential --summary boinc_resolve(summary.json)</command_line>
+        <command_line>pilot --model boinc_resolve(model.gguf) --credential-file credential --summary boinc_resolve(summary.json) --work-unit</command_line>
         <setenv>CUDA_VISIBLE_DEVICES=$GPU_DEVICE_NUM</setenv>
         <setenv>PATH=/usr/local/bin:/usr/bin:/bin</setenv>
         <append_cmdline_args/>
