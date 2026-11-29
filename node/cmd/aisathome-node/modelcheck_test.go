@@ -380,6 +380,7 @@ func TestModelcheckShape(t *testing.T) {
 		t.Errorf("the shape keeps the task or the model:\n%s", b)
 	}
 	path := filepath.Join(dir, "shaped.json.gz")
+	os.WriteFile(path, nil, 0o644) // an existing file: written 0600 all the same
 	code, out, errs = runMC(t, env, "record", "-server", srv.URL, "-out", path, "-limit", "8", "-shape", shape)
 	if code != mcPass || strings.Contains(out, "Builtins") || !strings.Contains(out, "never in a repository") {
 		t.Fatalf("record -shape: %d\n%s\n%s", code, out, errs)
@@ -397,8 +398,19 @@ func TestModelcheckShape(t *testing.T) {
 	if fi, err := os.Stat(path); runtime.GOOS != "windows" && (err != nil || fi.Mode().Perm() != 0o600) {
 		t.Errorf("shaped reference mode: %v %v (want 0600: the shape holds a project's system prompt)", err, fi.Mode())
 	}
-	if code, out, _ := runMC(t, env, "-server", srv.URL, "-ref", path); code != mcPass || !strings.Contains(out, "a sampled token") {
+	run := filepath.Join(dir, "run.json.gz")
+	os.WriteFile(run, nil, 0o644) // an existing file: written 0600 all the same
+	if code, out, _ := runMC(t, env, "-server", srv.URL, "-ref", path, "-out", run); code != mcPass || !strings.Contains(out, "a sampled token") {
 		t.Errorf("check against the shaped reference: %d\n%s", code, out)
+	}
+	if r, err := modelcheck.LoadFile(run, ""); err != nil || r.Format != modelcheck.Format2 || r.Request.Shape == "" {
+		t.Errorf("a shaped run: %v %+v", err, r)
+	}
+	if fi, err := os.Stat(run); runtime.GOOS != "windows" && (err != nil || fi.Mode().Perm() != 0o600) {
+		t.Errorf("shaped run mode: %v %v", err, fi.Mode())
+	}
+	if code, out, _ := runMC(t, env, "compare", "-ref", path, "-run", run); code != mcPass {
+		t.Errorf("compare a shaped run: %d\n%s", code, out)
 	}
 	if fake.last["temperature"] != 0.55 || fake.last["max_tokens"] != 32.0 {
 		t.Errorf("a check run sent %v", fake.last)

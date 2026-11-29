@@ -100,6 +100,14 @@ func TestShapeBody(t *testing.T) {
 	if again, _ := rq.Body("other", ForProbe); len(again["messages"].([]any)) != 2 {
 		t.Errorf("the shape grew: %v", again["messages"])
 	}
+	// A shape's own lower limit and its n are kept.
+	small := Request{MaxTokens: 32, TopLogprobs: 20, Thinking: true, Shape: `{"max_tokens":8,"n":1,"temperature":0.6}`}
+	if rec, _ := small.Body("x", ForRecord); rec["max_tokens"] != 8 || rec["n"] != 1.0 {
+		t.Errorf("record in a shape with max_tokens 8: %v", rec)
+	}
+	if s, _ := ShapeOf([]byte(`{"n":1,"messages":[]}`)); s != `{"n":1}` {
+		t.Errorf("n dropped: %s", s)
+	}
 	legacy, _ := DefaultRequest.Body("hi", ForProbe)
 	b, _ := json.Marshal(legacy)
 	if string(b) != `{"chat_template_kwargs":{"enable_thinking":false},"logprobs":true,"messages":[{"content":"hi","role":"user"}],"temperature":0,"top_logprobs":20}` {

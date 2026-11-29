@@ -330,10 +330,10 @@ func TestModelCheckReserve(t *testing.T) {
 	g := withRoutingForTest(&Gateway{})
 	n := &nodeConn{id: "n-1", models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1}}}
 	g.addNodeForTest(n)
-	if !g.mcReserve(n, "qwen3.8-27b") || n.inflight != 1 {
+	if !g.mcReserve(n, "qwen3.8-27b", &mcRef{}) || n.inflight != 1 {
 		t.Fatalf("a free node: inflight %d", n.inflight)
 	}
-	if g.mcReserve(n, "qwen3.8-27b") {
+	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}) {
 		t.Error("a full node gave a slot")
 	}
 	n.inflight = 0
@@ -348,7 +348,7 @@ func TestModelCheckReserve(t *testing.T) {
 		},
 	} {
 		mod()
-		if g.mcReserve(n, "qwen3.8-27b") {
+		if g.mcReserve(n, "qwen3.8-27b", &mcRef{}) {
 			t.Errorf("%s: a slot was taken", name)
 		}
 		n.paused, n.held, n.registering, n.pilot, n.deadline, n.inflight = false, false, false, "", time.Time{}, 0

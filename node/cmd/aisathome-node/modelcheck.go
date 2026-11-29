@@ -166,8 +166,12 @@ func builtins() ([]*modelcheck.Reference, error) {
 // runOf is a run's file: the results with what the server says about itself.
 func runOf(p modelcheck.Props, gpu modelcheck.GPU, rq modelcheck.Request, now time.Time, results []modelcheck.Result) *modelcheck.Reference {
 	tag, commit := p.Build()
+	format := modelcheck.Format
+	if rq.Shape != "" { // a run in a request shape is format 2, as its reference
+		format = modelcheck.Format2
+	}
 	return &modelcheck.Reference{
-		Format: modelcheck.Format, Kind: modelcheck.KindRun, Name: "run", Created: now.UTC().Format("2006-01-02"),
+		Format: format, Kind: modelcheck.KindRun, Name: "run", Created: now.UTC().Format("2006-01-02"),
 		Engine:  modelcheck.Engine{Name: "llama.cpp", Build: tag, Commit: commit, BuildInfo: p.BuildInfo},
 		Model:   modelcheck.Model{File: p.ModelFile(), Ftype: p.ModelFtype},
 		GPU:     gpu,
@@ -189,10 +193,19 @@ func writeRef(path string, r *modelcheck.Reference, mode os.FileMode) (string, e
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(path, b, mode); err != nil {
+	if err := writePrivate(path, b, mode); err != nil {
 		return "", err
 	}
 	return modelcheck.SHA256(b), nil
+}
+
+// writePrivate writes b to path with mode, also when the file exists with another mode (WriteFile
+// keeps an existing file's mode: a secret file must not stay readable by others).
+func writePrivate(path string, b []byte, mode os.FileMode) error {
+	if err := os.WriteFile(path, b, mode); err != nil {
+		return err
+	}
+	return os.Chmod(path, mode)
 }
 
 // verdictCode prints the report and returns the exit code.
@@ -275,7 +288,11 @@ func (e mcEnv) check(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 	run := runOf(p, gpu, ref.Request, e.now(), results)
 	if *out != "" {
-		if _, err := writeRef(*out, run, 0o644); err != nil {
+		mode := os.FileMode(0o644)
+		if run.Request.Shape != "" { // a project's system prompt and the probes' texts: its owner's only
+			mode = 0o600
+		}
+		if _, err := writeRef(*out, run, mode); err != nil {
 			fmt.Fprintln(stderr, "modelcheck:", err)
 		} else {
 			fmt.Fprintf(stderr, "Saved this run to %s\n", *out)
@@ -557,7 +574,7 @@ func (e mcEnv) shape(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 	fields, _ := shape.Fields()
 	b, _ := json.MarshalIndent(fields, "", " ")
-	if err := os.WriteFile(*out, append(b, '\n'), 0o600); err != nil { // a project's system prompt: its owner's only
+	if err := writePrivate(*out, append(b, '\n'), 0o600); err != nil { // a project's system prompt: its owner's only
 		fmt.Fprintln(stderr, "modelcheck shape:", err)
 		return mcCannot
 	}
@@ -586,13 +603,14 @@ func (e mcEnv) catch(ctx context.Context, addr string, stderr io.Writer) ([]byte
 			http.Error(w, "unreadable body", http.StatusBadRequest)
 			return
 		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		fmt.Fprint(w, `{"error":{"message":"captured for a model-check request shape; no answer","type":"unavailable"}}`)
+		w.(http.Flusher).Flush() // answered before the server closes
 		select {
 		case got <- b:
 		default:
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		fmt.Fprint(w, `{"error":{"message":"captured for a model-check request shape; no answer","type":"unavailable"}}`)
 	})}
 	go srv.Serve(ln)
 	defer srv.Close()
