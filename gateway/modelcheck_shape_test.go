@@ -43,35 +43,98 @@ func testShapedRef(t *testing.T, n int) (ModelCheckReference, *modelcheck.Refere
 	return entry, ref
 }
 
-// A shaped reference may think (its shape does); its cover goes on requests of the shape's kind
-// (with tools) and asks with n_probs, since llama-server refuses "logprobs" with tools on a stream.
+// withFallback is a shaped reference with the format-1 reference of the same model it needs.
+func withFallback(t *testing.T, shaped ModelCheckReference) []ModelCheckReference {
+	t.Helper()
+	legacy, _ := testMCRef(t, 20)
+	return []ModelCheckReference{shaped, legacy}
+}
+
+// A shaped reference may think (its shape does) and needs a format-1 reference of the same model
+// beside it. A node's cover follows the kind of probe it gets: on requests of the shape's kind (with
+// tools), asking with n_probs (llama-server refuses "logprobs" with tools on a stream), where its
+// probes are shaped; without tools, with "logprobs", where they are format 1.
 func TestModelCheckShapedReference(t *testing.T) {
 	entry, _ := testShapedRef(t, 20)
 	one := 1.0
-	mc := testChecker(t, ModelCheckConfig{Enabled: true, References: []ModelCheckReference{entry}, CoverShare: &one}, "")
-	if r := mc.refs["qwen3.8-27b"]; !r.ref.Request.Thinking || r.ref.Request.Shape == "" {
-		t.Fatalf("loaded %+v", r.ref.Request)
+	if _, err := newModelChecker(ModelCheckConfig{Enabled: true, References: []ModelCheckReference{entry}}, "", quietLog()); err == nil ||
+		!strings.Contains(err.Error(), "no format-1 one") {
+		t.Errorf("a shaped reference alone: %v (the nodes its project may not use would go unchecked)", err)
+	}
+	mc := testChecker(t, ModelCheckConfig{Enabled: true, References: withFallback(t, entry), CoverShare: &one}, "")
+	sh, legacy := mc.shaped["qwen3.8-27b"], mc.refs["qwen3.8-27b"]
+	if sh == nil || !sh.ref.Request.Thinking || sh.ref.Request.Shape == "" || legacy == nil || legacy.ref.Request.Shape != "" {
+		t.Fatalf("loaded %+v %+v", sh, legacy)
+	}
+	if !strings.HasPrefix(sh.ids[0], shapedPrefix) || strings.HasPrefix(legacy.ids[0], shapedPrefix) {
+		t.Errorf("prompt ids %s %s: the shaped set's carry its prefix", sh.ids[0], legacy.ids[0])
+	}
+	if _, err := newModelChecker(ModelCheckConfig{Enabled: true, References: append(withFallback(t, entry), entry)}, "", quietLog()); err == nil {
+		t.Error("two shaped references for one model")
 	}
 	n := &nodeConn{id: "a", models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1}}}
 	mc.st.Nodes["a"] = &ModelCheckNode{Node: "a", Pass: 1}
 	var agent map[string]any
 	json.Unmarshal([]byte(testAgentBody), &agent)
 	chat := map[string]any{"messages": []any{}}
+	mc.lastSet["a"] = sh
 	if c := mc.coverFor(n, agent); len(c) != 1 || c["n_probs"] != 20 {
 		t.Errorf("cover on an agent's request: %v", c)
 	}
 	if c := mc.coverFor(n, chat); c != nil {
 		t.Errorf("cover on a chat (the probes have tools): %v", c)
 	}
-	// A format-1 reference: cover only without tools, with "logprobs".
-	legacy, _ := testMCRef(t, 20)
-	lc := testChecker(t, ModelCheckConfig{Enabled: true, References: []ModelCheckReference{legacy}, CoverShare: &one}, "")
-	lc.st.Nodes["a"] = &ModelCheckNode{Node: "a", Pass: 1}
-	if c := lc.coverFor(n, chat); c["logprobs"] != true || c["top_logprobs"] != 20 || lc.coverFor(n, agent) != nil {
-		t.Errorf("format-1 cover: %v %v", c, lc.coverFor(n, agent))
+	mc.lastSet["a"] = legacy // a node the project may not use: format-1 probes, format-1 cover
+	if c := mc.coverFor(n, chat); c["logprobs"] != true || c["top_logprobs"] != 20 || mc.coverFor(n, agent) != nil {
+		t.Errorf("format-1 cover: %v %v", c, mc.coverFor(n, agent))
 	}
+	only, _ := testMCRef(t, 20)
+	lc := testChecker(t, ModelCheckConfig{Enabled: true, References: []ModelCheckReference{only}}, "")
 	if lc.frames != nil {
 		t.Error("a frame watch without a shaped reference")
+	}
+}
+
+// Every node is probed: one its project's requests reach gets the shaped set, any other (a chat-only
+// node in probation, a project that does not allow agents on volunteers) the format-1 set, so no node
+// goes unchecked while the ongoing set is shaped.
+func TestModelCheckShapedFallback(t *testing.T) {
+	entry, _ := testShapedRef(t, 20)
+	mc := testChecker(t, ModelCheckConfig{Enabled: true, References: withFallback(t, entry)}, "")
+	g := withRoutingForTest(&Gateway{mc: mc, log: quietLog()})
+	pt := &projectTable{byID: map[string]*Project{"sciproj": {ID: "sciproj", AgentOK: true}}}
+	g.projects.Store(pt)
+	now := time.Now()
+	past, inProbation := &nodeConn{id: "n-1", probEnd: now.Add(-time.Hour), models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1}}},
+		&nodeConn{id: "n-2", probEnd: now.Add(time.Hour), models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1}}}
+	g.addNodeForTest(past)
+	g.addNodeForTest(inProbation)
+	mc.mu.Lock()
+	first, fallback := mc.probeRefLocked(past, &ModelCheckNode{}, "qwen3.8-27b")
+	mc.mu.Unlock()
+	if first != mc.shaped["qwen3.8-27b"] || fallback != mc.refs["qwen3.8-27b"] {
+		t.Fatalf("probe sets %p %p", first, fallback)
+	}
+	if r := g.mcReserve(past, "qwen3.8-27b", first, fallback); r != first {
+		t.Errorf("a node the project may use: %+v, want the shaped set", r)
+	}
+	if r := g.mcReserve(inProbation, "qwen3.8-27b", first, fallback); r != fallback {
+		t.Errorf("a chat-only node in probation: %+v, want the format-1 set (probed, not left unchecked)", r)
+	}
+	pt.byID["sciproj"].AgentOK = false
+	past.inflight = 0
+	if r := g.mcReserve(past, "qwen3.8-27b", first, fallback); r != fallback {
+		t.Errorf("a project without agents on volunteers: %+v, want the format-1 set", r)
+	}
+	// A group never mixes the two sets: the answers of one set are dropped when the other's come.
+	n := &nodeConn{id: "n-3"}
+	s := &ModelCheckNode{Node: "n-3"}
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	g.mcAnswerLocked(n, s, first, mcAnswer{id: first.ids[0], model: "qwen3.8-27b", set: first, toks: first.byID[first.ids[0]].Tokens}, true, "", now)
+	g.mcAnswerLocked(n, s, fallback, mcAnswer{id: fallback.ids[0], model: "qwen3.8-27b", set: fallback, toks: fallback.byID[fallback.ids[0]].Tokens}, true, "", now)
+	if p := mc.pending["n-3"]; len(p) != 1 || p[0].set != fallback {
+		t.Errorf("a mixed group: %+v", p)
 	}
 }
 
@@ -79,7 +142,7 @@ func TestModelCheckShapedReference(t *testing.T) {
 // traffic changed: the reference needs recording again), and not while some did or too few came.
 func TestModelCheckFrameWatch(t *testing.T) {
 	entry, _ := testShapedRef(t, 20)
-	mc := testChecker(t, ModelCheckConfig{Enabled: true, References: []ModelCheckReference{entry}}, "")
+	mc := testChecker(t, ModelCheckConfig{Enabled: true, References: withFallback(t, entry)}, "")
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
 	var agent, changed map[string]any
@@ -155,16 +218,16 @@ func TestModelCheckShapePrivacy(t *testing.T) {
 		_, err := newModelChecker(ModelCheckConfig{Enabled: true, References: refs, AdmitReferences: admits}, "", quietLog())
 		return err
 	}
-	if err := load([]ModelCheckReference{entry}, nil); err != nil {
+	if err := load(withFallback(t, entry), nil); err != nil {
 		t.Fatal(err)
 	}
 	noProject := entry
 	noProject.Project = ""
-	if err := load([]ModelCheckReference{noProject}, nil); err == nil || !strings.Contains(err.Error(), "project") {
+	if err := load(withFallback(t, noProject), nil); err == nil || !strings.Contains(err.Error(), "project") {
 		t.Errorf("a shaped reference without a project: %v", err)
 	}
 	legacy, _ := testMCRef(t, 20)
-	if err := load([]ModelCheckReference{entry}, []ModelCheckReference{entry}); err == nil || !strings.Contains(err.Error(), "admission") {
+	if err := load(withFallback(t, entry), []ModelCheckReference{entry}); err == nil || !strings.Contains(err.Error(), "admission") {
 		t.Errorf("a shaped admission set: %v", err)
 	}
 	legacy.Project = "sciproj"
@@ -190,7 +253,7 @@ func TestModelCheckShapePrivacy(t *testing.T) {
 		e.File = filepath.Join(t.TempDir(), "bad.json.gz")
 		e.SHA256 = modelcheck.SHA256(b)
 		os.WriteFile(e.File, b, 0o600)
-		if err := load([]ModelCheckReference{e}, nil); err == nil || !strings.Contains(err.Error(), c.why) {
+		if err := load(withFallback(t, e), nil); err == nil || !strings.Contains(err.Error(), c.why) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -201,8 +264,8 @@ func TestModelCheckShapePrivacy(t *testing.T) {
 // says so), its min_node_ctx.
 func TestModelCheckShapedProbeRoute(t *testing.T) {
 	entry, _ := testShapedRef(t, 20)
-	mc := testChecker(t, ModelCheckConfig{Enabled: true, References: []ModelCheckReference{entry}}, "")
-	r := mc.refs["qwen3.8-27b"]
+	mc := testChecker(t, ModelCheckConfig{Enabled: true, References: withFallback(t, entry)}, "")
+	r := mc.shaped["qwen3.8-27b"]
 	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 	table := func(ps ...Project) *projectTable {
 		pt := &projectTable{byID: map[string]*Project{}}

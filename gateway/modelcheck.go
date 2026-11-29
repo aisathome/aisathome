@@ -62,8 +62,11 @@ import (
 // ModelCheckConfig turns the gateway's model check on (model_check in the config).
 type ModelCheckConfig struct {
 	Enabled bool `json:"enabled"`
-	// References are the secret prompt sets with their recorded answers, one per model name nodes
-	// announce ("qwen3.8-27b"): files in the aisathome-modelcheck/1 format, pinned by SHA-256.
+	// References are the secret prompt sets with their recorded answers, per model name nodes
+	// announce ("qwen3.8-27b"): files in the aisathome-modelcheck format, pinned by SHA-256. A model has
+	// a format-1 reference, and may have one in a request shape (format 2) besides: the nodes its
+	// project's requests reach get probes from that one, every other node from the format-1 one, so
+	// that no node goes unchecked (a shaped reference without a format-1 one is refused).
 	References []ModelCheckReference `json:"references"`
 	// AdmitReferences are the admission sets, one per model: other prompts, recorded like References,
 	// sent only to nodes without an account that are not admitted yet (anon.go), so that registering
@@ -246,14 +249,19 @@ type mcRef struct {
 	project string // a shaped reference's project (ModelCheckReference.Project), "" for format 1
 }
 
-// admitPrefix starts the ids of the admission sets' prompts.
-const admitPrefix = "admit:"
+// admitPrefix starts the ids of the admission sets' prompts; shapedPrefix those of the sets in a
+// request shape.
+const (
+	admitPrefix  = "admit:"
+	shapedPrefix = "shape:"
+)
 
 // mcAnswer is one probe prompt's answer, waiting for the rest of its group.
 type mcAnswer struct {
 	id    string
 	model string // the reference it answers: a group never mixes two (a node may come back with another model)
 	admit bool   // an admission set's prompt: a group never mixes the admission set and the secret set
+	set   *mcRef // the set it is from: a group never mixes two (a shaped and a format-1 one, say)
 	toks  []modelcheck.Token
 	bad   string // why the answer cannot be compared (no logprobs, an error), "" if it can
 }
@@ -262,7 +270,8 @@ type mcAnswer struct {
 type modelChecker struct {
 	cfg    ModelCheckConfig
 	th     modelcheck.Thresholds
-	refs   map[string]*mcRef // by model name
+	refs   map[string]*mcRef // the format-1 ongoing sets, by model name
+	shaped map[string]*mcRef // the ongoing sets in a request shape, by model name; prompt ids carry shapedPrefix
 	admits map[string]*mcRef // the admission sets, by model name; prompt ids carry admitPrefix
 	cover  float64
 	path   string // the result file, "" without a state_dir
@@ -277,8 +286,10 @@ type modelChecker struct {
 	// pilotLast: pilot id: its last request that is no probe (or its first connection), also while
 	// it is away (pilotIdleLocked); forgotten mcPilotKeep after that.
 	pilotLast map[string]time.Time
-	dirty     bool
-	rng       *rand.Rand
+	// lastSet: node id: the set its last probe came from, whose kind its cover follows (coverFor).
+	lastSet map[string]*mcRef
+	dirty   bool
+	rng     *rand.Rand
 }
 
 func (mc *modelChecker) now() time.Time {
@@ -309,8 +320,9 @@ func newModelChecker(cfg ModelCheckConfig, stateDir string, log *slog.Logger) (*
 		return nil, fmt.Errorf("model_check: interval_seconds %d (at least 60), recheck_seconds %d (at least 30), admit_seconds %d (at least 5) and pilot_idle_seconds %d (at least 60)",
 			cfg.IntervalSec, cfg.RecheckSec, cfg.AdmitSec, cfg.PilotIdleSec)
 	}
-	mc := &modelChecker{cfg: cfg, th: modelcheck.DefaultThresholds, refs: map[string]*mcRef{}, admits: map[string]*mcRef{},
-		cover: defaultCoverShare, log: log,
+	mc := &modelChecker{cfg: cfg, th: modelcheck.DefaultThresholds, refs: map[string]*mcRef{}, shaped: map[string]*mcRef{}, admits: map[string]*mcRef{},
+		lastSet: map[string]*mcRef{},
+		cover:   defaultCoverShare, log: log,
 		next: map[string]time.Time{}, pending: map[string][]mcAnswer{}, running: map[string]bool{}, pilotLast: map[string]time.Time{},
 		rng: rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))}
 	if cfg.CoverShare != nil {
@@ -328,12 +340,16 @@ func newModelChecker(cfg ModelCheckConfig, stateDir string, log *slog.Logger) (*
 			if r.Model == "" || r.File == "" || len(r.SHA256) != 64 {
 				return nil, fmt.Errorf("model_check: a reference needs model, file and its sha256 (64 hex digits): %+v", r)
 			}
-			if set.into[r.Model] != nil {
-				return nil, fmt.Errorf("model_check: two references for model %s", r.Model)
-			}
 			ref, err := modelcheck.LoadFile(r.File, r.SHA256)
 			if err != nil {
 				return nil, fmt.Errorf("model_check: %w", err)
+			}
+			into, prefix := set.into, set.prefix
+			if ref.Request.Shape != "" && set.prefix == "" {
+				into, prefix = mc.shaped, shapedPrefix
+			}
+			if into[r.Model] != nil {
+				return nil, fmt.Errorf("model_check: two references of one kind for model %s (a model has a format-1 one, and may have one in a request shape besides)", r.Model)
 			}
 			// Thinking only as a request shape has it (a probe is then the shape's request; its first
 			// positions are thinking).
@@ -361,13 +377,20 @@ func newModelChecker(cfg ModelCheckConfig, stateDir string, log *slog.Logger) (*
 			}
 			m := &mcRef{ref: ref, byID: map[string]*modelcheck.Result{}, admit: set.prefix != "", project: r.Project}
 			for i := range ref.Results {
-				// The admission set's ids carry admitPrefix everywhere (records, uses, groups): never
-				// mistaken for the secret set's.
-				ref.Results[i].ID = set.prefix + ref.Results[i].ID
+				// The admission and shaped sets' ids carry their prefix everywhere (records, uses,
+				// groups): never mistaken for another set's.
+				ref.Results[i].ID = prefix + ref.Results[i].ID
 				m.byID[ref.Results[i].ID] = &ref.Results[i]
 				m.ids = append(m.ids, ref.Results[i].ID)
 			}
-			set.into[r.Model] = m
+			into[r.Model] = m
+		}
+	}
+	for model := range mc.shaped {
+		if mc.refs[model] == nil {
+			// Only the shaped reference's project's nodes would be probed: every other node serving
+			// the model (one in probation serving chat, say) would go unchecked.
+			return nil, fmt.Errorf("model_check: model %s has a reference in a request shape but no format-1 one: the nodes its project may not use would go unchecked", model)
 		}
 	}
 	for model, a := range mc.admits {
@@ -388,7 +411,7 @@ func newModelChecker(cfg ModelCheckConfig, stateDir string, log *slog.Logger) (*
 			}
 		}
 	}
-	mc.frames = newFrameWatch(mc.refs) // the ongoing sets only: before admission a node gets nothing but probes
+	mc.frames = newFrameWatch(mc.shaped)
 	mc.st = ModelCheckState{Nodes: map[string]*ModelCheckNode{}, Uses: map[string]int{}}
 	if stateDir != "" {
 		mc.path = filepath.Join(stateDir, ModelCheckFile)
@@ -639,25 +662,25 @@ func (mc *modelChecker) checks(n *nodeConn) bool {
 }
 
 // coverFor is what a request to n adds to ask for the probes' probabilities (nil: nothing): a share of
-// the requests of the probes' kind to nodes the check is for and that have passed a check. The kind
-// is the ongoing set's reference (the one a node that has passed a check gets probes from): a format-1
-// reference's probes have no tools and ask for "logprobs"; a shaped one's are like its shape (with
-// tools or without) and ask with n_probs, as llama-server refuses "logprobs" on a streamed request with
-// tools.
+// the requests of the probes' kind to nodes the check is for and that have passed a check. The kind is
+// that of the ongoing set n's last probe came from (a shaped set where its project's requests go, the
+// format-1 set elsewhere): a format-1 reference's probes have no tools and ask for "logprobs"; a
+// shaped one's are like its shape (with tools or without) and ask with n_probs, as llama-server refuses
+// "logprobs" on a streamed request with tools.
 func (mc *modelChecker) coverFor(n *nodeConn, body map[string]any) map[string]any {
 	if mc == nil || mc.cover <= 0 || !mc.checks(n) {
 		return nil
 	}
-	r := mc.refs[mc.checkedModel(n)]
-	if r == nil { // a node without an account whose model has an admission set only
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	r := mc.lastSet[n.id] // the kind of probe n gets: a shaped one only where its project's requests go
+	if r == nil || r.admit {
 		return nil
 	}
 	rq := r.ref.Request
 	if (rq.Shape == "" && hasTools(body)) || (rq.Shape != "" && hasTools(body) != rq.Shape.HasTools()) {
 		return nil
 	}
-	mc.mu.Lock()
-	defer mc.mu.Unlock()
 	// Only a node that has passed a check, so its engine is known to answer with logprobs: one
 	// that refused them would fail a person's request (code review, 2026-11-20).
 	if s := mc.st.Nodes[n.id]; s == nil || s.Pass == 0 {
@@ -737,15 +760,20 @@ func (mc *modelChecker) nodeLocked(n *nodeConn, model string, now time.Time) *Mo
 	return s
 }
 
-// probeRefLocked is the reference n's next probe prompt comes from: for a node without an account not
-// admitted yet (by its record s), the admission set, never the secret set; otherwise the ongoing (secret)
-// set, as for any node. nil: none for its model (an admitted node without an account whose model has no
-// ongoing reference gets no more probes). Caller holds mc.mu.
-func (mc *modelChecker) probeRefLocked(n *nodeConn, s *ModelCheckNode, model string) *mcRef {
+// probeRefLocked is the reference n's next probe prompt comes from, and the one to use instead where the
+// first's project may not send its requests (mcReserve): for a node without an account not admitted yet
+// (by its record s), the admission set, never the secret set; otherwise the ongoing (secret) set, as for
+// any node: the model's set in a request shape, with its format-1 set as the fallback, or the format-1
+// set alone. nil: none for its model (an admitted node without an account whose model has no ongoing
+// reference gets no more probes). Caller holds mc.mu.
+func (mc *modelChecker) probeRefLocked(n *nodeConn, s *ModelCheckNode, model string) (r, fallback *mcRef) {
 	if n.anon && !anonAdmitted(s, mc.th) {
-		return mc.admits[model]
+		return mc.admits[model], nil
 	}
-	return mc.refs[model]
+	if sh := mc.shaped[model]; sh != nil {
+		return sh, mc.refs[model]
+	}
+	return mc.refs[model], nil
 }
 
 // tick starts the probes that are due, one per node at most.
@@ -808,20 +836,21 @@ func (g *Gateway) mcTick() {
 			mc.mu.Unlock()
 			continue
 		}
-		r := mc.probeRefLocked(n, s, model)
+		first, fallback := mc.probeRefLocked(n, s, model)
 		mc.mu.Unlock()
-		if r == nil {
+		if first == nil {
 			continue
 		}
-		// Busy, paused, held, wanted by a waiting request, or not a node the shaped reference's
-		// project may use: soon again.
-		if !g.mcReserve(n, model, r) {
+		// The shaped set where its project's requests may go, else the format-1 one.
+		r := g.mcReserve(n, model, first, fallback)
+		if r == nil { // busy, paused, held or wanted by a waiting request: soon again
 			mc.mu.Lock()
 			mc.next[n.id] = now.Add(30*time.Second + time.Duration(mc.rng.Int64N(int64(60*time.Second))))
 			mc.mu.Unlock()
 			continue
 		}
 		mc.mu.Lock()
+		mc.lastSet[n.id] = r
 		id := mc.pickPromptLocked(s, r)
 		mc.running[n.id] = true
 		mc.dirty = true
@@ -839,6 +868,7 @@ func (g *Gateway) mcTick() {
 		if !live[id] && !mc.running[id] {
 			delete(mc.next, id)
 			delete(mc.pending, id)
+			delete(mc.lastSet, id)
 		}
 	}
 	for id, last := range mc.pilotLast {
@@ -850,17 +880,18 @@ func (g *Gateway) mcTick() {
 	mc.frames.check(now, mc.log)
 }
 
-// mcReserve takes a free slot of n for a probe from r, as pick does for a request, unless n may not get
-// requests now or a request is waiting for a node: probes never make a person (or science) wait. A node
-// without an account not admitted yet serves no waiting request, so they do not hold its probes back. A
-// shaped reference's probe goes only where its project's request could (probeRouteLocked).
-func (g *Gateway) mcReserve(n *nodeConn, model string, r *mcRef) bool {
+// mcReserve takes a free slot of n for a probe, as pick does for a request, unless n may not get requests
+// now or a request is waiting for a node: probes never make a person (or science) wait. A node without an
+// account not admitted yet serves no waiting request, so they do not hold its probes back. It returns the
+// set the probe comes from: r, or fallback when r is a shaped set whose project's requests may not go to
+// n (probeRouteLocked); nil when no slot was taken.
+func (g *Gateway) mcReserve(n *nodeConn, model string, r, fallback *mcRef) *mcRef {
 	now := time.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.node[n.id] != n || n.held || n.registering || (len(g.waiting) > 0 && (!n.anon || n.admitted)) ||
 		(n.pilot != "" && !now.Before(n.deadline)) {
-		return false
+		return nil
 	}
 	if r.project != "" {
 		var own *atomic.Bool
@@ -868,16 +899,19 @@ func (g *Gateway) mcReserve(n *nodeConn, model string, r *mcRef) bool {
 			own = &g.ownOnlyNow
 		}
 		if !probeRouteLocked(n, model, r, g.projects.Load(), g.chatRulesOn(), own, now) {
-			return false
+			r = fallback
 		}
+	}
+	if r == nil {
+		return nil
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.paused || n.inflight >= n.slots(model) {
-		return false
+		return nil
 	}
 	n.inflight++
-	return true
+	return r
 }
 
 // probeRouteLocked reports whether a probe of the shaped reference r may go to n: whether a request of
@@ -960,7 +994,7 @@ func (g *Gateway) mcProbe(n *nodeConn, model string, r *mcRef, id string) {
 	hold := ""
 	mc.mu.Lock()
 	if s := mc.st.Nodes[n.id]; s != nil { // nil: forgotten meanwhile (not seen for mcKeepNodes)
-		hold = g.mcAnswerLocked(n, s, r, mcAnswer{id: id, model: model, admit: r.admit, toks: toks}, ok, why, now)
+		hold = g.mcAnswerLocked(n, s, r, mcAnswer{id: id, model: model, admit: r.admit, set: r, toks: toks}, ok, why, now)
 	}
 	if hold == "" {
 		mc.running[n.id] = false
@@ -998,7 +1032,7 @@ func (g *Gateway) mcAnswerLocked(n *nodeConn, s *ModelCheckNode, r *mcRef, a mcA
 	// another model) are dropped.
 	kept := mc.pending[n.id][:0]
 	for _, p := range mc.pending[n.id] {
-		if p.model == a.model && p.admit == a.admit {
+		if p.model == a.model && p.admit == a.admit && p.set == a.set {
 			kept = append(kept, p)
 		}
 	}

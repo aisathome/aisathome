@@ -127,15 +127,17 @@ gateway's secrets and pinned):
 ```json
 "model_check": {
   "enabled": true,
-  "references": [{"model": "qwen3.8-27b", "file": "/etc/aisathome/gateway/modelcheck-iq4xs.json.gz", "sha256": "<64 hex>", "project": "prove2me"}],
+  "references": [{"model": "qwen3.8-27b", "file": "/etc/aisathome/gateway/modelcheck-iq4xs.json.gz", "sha256": "<64 hex>"},
+                 {"model": "qwen3.8-27b", "file": "/etc/aisathome/gateway/modelcheck-iq4xs-shaped.json.gz", "sha256": "<64 hex>", "project": "prove2me"}],
   "admit_references": [{"model": "qwen3.8-27b", "file": "/etc/aisathome/gateway/modelcheck-admit-iq4xs.json.gz", "sha256": "<64 hex>"}],
   "interval_seconds": 1800, "recheck_seconds": 300, "admit_seconds": 20, "pilot_idle_seconds": 600,
   "withhold": false, "cover_share": 0.2
 }
 ```
 
-`project` only for a reference in a request shape (the project it was taken from). One reference per
-model name nodes announce (the big tier's `qwen3.8-27b`; the standard tier's
+`project` only for a reference in a request shape (the project it was taken from); such a reference
+comes in addition to the model's format-1 one, never instead. One format-1 reference per model name
+nodes announce (the big tier's `qwen3.8-27b`; the standard tier's
 `qwen3.8-27b-q3` needs its own). The gateway refuses to start with a missing file, a wrong pin, a
 reference recorded with thinking or other logprobs, or a pool under 16 prompts.
 
@@ -146,9 +148,14 @@ nodes serve ("Request shapes" below), then, on a maintainer's own card of the re
 the release's engine, exactly as for a published reference:
 
 ```bash
-aisathome-node modelcheck record -prompts pool.json -shape shape.json -out modelcheck-iq4xs.json.gz \
+aisathome-node modelcheck record -prompts pool.json -out modelcheck-iq4xs.json.gz \
   -name qwen3.8-27b-iq4xs-b12774-rtx4090-secret -note "Gateway model check, secret pool."
+aisathome-node modelcheck record -prompts pool-shaped.json -shape shape.json -out modelcheck-iq4xs-shaped.json.gz \
+  -name qwen3.8-27b-iq4xs-b12774-rtx4090-secret-shaped -note "Gateway model check, secret pool, request shape."
 ```
+
+The first is the format-1 set every node may get; the second, in the shape, goes to the nodes the
+shape's project uses. Two pools keep a prompt from being seen in both kinds of request.
 
 In a shape whose requests think (science's do), the compared positions are the start of the
 thinking, and the prompts need no longer answers. Without `-shape` the reference is format 1 and its
@@ -218,9 +225,10 @@ prompt text.
   reference's config entry names that project (`"project"`; the gateway refuses a shaped reference
   without one), and its probes go only to nodes a request of that project could reach: the
   project's `agent_ok`, account probation (or `pilot_probation_ok` for pilots), `min_node_ctx`, the
-  emergency own-only switch. A node the project may not use gets no probe from that reference: with
-  one reference per model, such nodes (an account's node in probation serving chat, say) go
-  unchecked while the ongoing set is shaped.
+  emergency own-only switch. Every other node serving the model (an account's node in probation
+  serving chat, say) gets probes from the model's format-1 ongoing reference, as before, and its
+  cover follows that kind. A model with a shaped reference therefore needs a format-1 one beside it:
+  the gateway refuses to start without, so that no node goes unchecked.
 - **What a shape may hold.** The gateway refuses to start with a shape that holds what it keeps from
   nodes: a field, message field or template switch a node never sees, a credential its redaction
   would replace, or personal data. A shape taken with `-listen` comes from the client's request,
