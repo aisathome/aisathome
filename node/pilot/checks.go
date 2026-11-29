@@ -265,6 +265,15 @@ const (
 	speedLockPoll  = 10 * time.Millisecond
 )
 
+// lockBusy reports whether err, from creating the lock file, means another pilot holds the lock (or
+// is just letting it go) rather than a real failure. On Windows creating a file that another pilot
+// is deleting fails with "access denied" (it is pending deletion), and one it still has open can fail
+// with a sharing violation; both pass within milliseconds. A real permission problem then ends as the
+// wait's timeout, an error the caller only logs.
+func lockBusy(err error) bool {
+	return errors.Is(err, fs.ErrExist) || errors.Is(err, fs.ErrPermission) || lockBusyOS(err)
+}
+
 // lockSpeedCache takes the cache's lock in dir; the function it returns lets it go.
 func lockSpeedCache(dir string) (func(), error) {
 	lock := filepath.Join(dir, speedCacheFile+".lock")
@@ -275,7 +284,7 @@ func lockSpeedCache(dir string) (func(), error) {
 			f.Close()
 			return func() { os.Remove(lock) }, nil
 		}
-		if !errors.Is(err, fs.ErrExist) {
+		if !lockBusy(err) {
 			return nil, err
 		}
 		if fi, serr := os.Stat(lock); serr == nil && time.Since(fi.ModTime()) > speedLockStale {
