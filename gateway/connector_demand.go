@@ -2,6 +2,7 @@
 //
 //	science  = Σ over projects whose agents may use pilots (agent_ok):
 //	           min(open tasks, runner workers active now)        the sessions runners can feed now
+//	           (active: claimed, renewed a lease, or said it waits at its slot gate for a model slot)
 //	have     = sessions_per_slot × the GPU slots online that those projects may use, pilots of this
 //	           connector left out (held and paused nodes too)
 //	science pilots = ceil(max(0, science − have) / sessions_per_slot)    (a pilot is one slot)
@@ -21,9 +22,18 @@
 // BOINC bridge after unconnected_minutes), which ends it.
 //
 // "Unsent" are created pilots no machine has taken yet (not bound). The science number is the one
-// runner autoscaling (planned) starts from, seen from the other side: there, demand is open tasks
-// bounded by GPU slots; here, pilots are bounded by what runners can feed. Neither grows the other
-// from nothing: the runner pool's minimum size seeds both.
+// runner autoscaling starts from, seen from the other side: there, demand is open tasks bounded by
+// GPU slots; here, pilots are bounded by what runners can feed. Neither grows the other from
+// nothing: the runner pool's minimum size seeds both.
+//
+// A worker waiting at its runner's slot gate (harness slotgate.py: the project's leased model tasks
+// fill per_slot × the slots online) claims nothing, so without a word it would not count, and no
+// pilot could be asked for while any GPU is online: the slots would cap the sessions that count at
+// what they already serve. The gate says it waits (a claim with waiting, tasks_http.go), and such a
+// worker counts as active. It does not feed runner autoscaling, whose demand (pressure.go) counts
+// no workers: a waiting worker asks for GPUs, never for more runners. The sessions need no cap of
+// their own by the tasks not yet leased: a leased task beyond the slots online waits for one too,
+// and the sessions the slots serve are taken off as "have".
 //
 // A project's min_node_ctx (project.go) narrows "have" to the slots of nodes with that much context.
 //
@@ -92,8 +102,9 @@ type demandTier struct {
 type demandScience struct {
 	OpenTasks       int `json:"open_tasks"`
 	Workers         int `json:"runner_workers"`
-	Sessions        int `json:"sessions"`     // Σ min(open tasks, workers)
-	SlotsOnline     int `json:"slots_online"` // GPU slots science may use now, this connector's pilots left out
+	Waiting         int `json:"runner_workers_waiting"` // of Workers: waiting at their slot gate for a model slot
+	Sessions        int `json:"sessions"`               // Σ min(open tasks, workers)
+	SlotsOnline     int `json:"slots_online"`           // GPU slots science may use now, this connector's pilots left out
 	SessionsPerSlot int `json:"sessions_per_slot"`
 	Pilots          int `json:"pilots"`
 }
@@ -137,9 +148,10 @@ func (g *Gateway) scienceDemand(c *connector, now time.Time) (demandScience, []i
 			if !p.AgentOK {
 				continue // its agents never reach a pilot
 			}
-			open, workers := g.tasks.scienceLoad(p.ID)
+			open, workers, waiting := g.tasks.scienceLoad(p.ID)
 			d.OpenTasks += open
 			d.Workers += workers
+			d.Waiting += waiting
 			d.Sessions += min(open, workers)
 			projs = append(projs, proj{scienceRoute(p, ownOnly), min(open, workers)})
 		}

@@ -647,7 +647,7 @@ func nodeSlots(n *nodeConn) int {
 // openCount is the number of a project's tasks queued or running; its queue is read from the disk
 // if no call loaded it yet, so a project with no worker running still shows its demand.
 func (s *taskStore) openCount(project string) int {
-	open, _ := s.scienceLoad(project) // the same count as connector demand's (tasks_store.go)
+	open, _, _ := s.scienceLoad(project) // the same count as connector demand's (tasks_store.go)
 	return open
 }
 
