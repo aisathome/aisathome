@@ -146,10 +146,14 @@ func helloModel(t *testing.T, g *gateway) map[string]any {
 }
 
 // A 16 GB card with the Q3 task serves the standard tier, under its own model name and context.
+// Its file's check against the real pin was remembered (the sparse file is not the model).
 func TestStandardTierFromModelFile(t *testing.T) {
 	r := newRig(t)
 	r.dev = card4080
 	r.o.Model = sparseModel(t, r.slot, tierNamed(t, "standard").Model.Size)
+	r.o.EngineDir = filepath.Join(r.slot, "engine")
+	r.d.ModelPin = nil
+	seedModelCheck(t, r.o.EngineDir, r.o.Model, tierNamed(t, "standard").Model)
 	r.o.IdleExit = 300 * time.Millisecond
 	ch := r.run(context.Background())
 	connected(t, r.gw)
@@ -165,6 +169,9 @@ func TestStandardTierFromModelFile(t *testing.T) {
 	}
 	if !strings.Contains(r.logs(), "chosen_by=file") {
 		t.Errorf("log does not say how the tier was chosen:\n%s", r.logs())
+	}
+	if !strings.Contains(r.logs(), "model file checked before") {
+		t.Errorf("the remembered model check was not used:\n%s", r.logs())
 	}
 }
 

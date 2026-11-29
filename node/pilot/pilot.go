@@ -9,8 +9,10 @@
 //     once, so the gateway routes nothing new to it, lets requests in flight finish for all of
 //     StopBudget but a reserve for leaving and stopping the engine, leaves and is gone within
 //     StopBudget;
-//   - when the card cannot hold its tier or is below the speed floor (checked before it connects,
-//     since no installer ran): exits 1 without connecting, with the reason "engine" or "slow";
+//   - when the model file is not its tier's pinned file (SHA-256, checked before the engine starts;
+//     a match is remembered for that file), the card cannot hold its tier or is below the speed
+//     floor (checked before it connects, since no installer ran): exits 1 without connecting, with
+//     the reason "engine" or "slow";
 //   - when the engine keeps failing: leaves, exits 1 (BOINC reports an error), unless it has
 //     served an answer, in this run or an earlier run of the same task: then it exits 0, so that
 //     BOINC validates the result and the work served earns its credit (the close reason and the
@@ -149,6 +151,9 @@ type Deps struct {
 	Devices func(ctx context.Context, cmd engine.Command) (Device, error)
 	// SpeedTest measures the running engine at its base URL; default: setup.SpeedTest.
 	SpeedTest func(ctx context.Context, base string) (setup.Speed, error)
+	// ModelPin is the model file the tier must have (size and SHA-256); default: the tier's own,
+	// from node/setup/tiers.json. Tests pin their small files.
+	ModelPin func(t setup.Tier) setup.Model
 }
 
 // Result is how a pilot ended.
@@ -219,6 +224,9 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	}
 	if d.SpeedTest == nil {
 		d.SpeedTest = speedTest
+	}
+	if d.ModelPin == nil {
+		d.ModelPin = func(t setup.Tier) setup.Model { return t.Model }
 	}
 	log := d.Log
 	start := d.Now()
@@ -302,6 +310,18 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 		code := engineExitCode(servedBefore(o))
 		log.Info("pilot ended", "reason", ReasonSlow, "requests", 0, "code", code)
 		return Result{Reason: ReasonSlow, Code: code}
+	}
+	// The model file BOINC brought, against the tier's pinned SHA-256 (or a match remembered for
+	// this very file): the work unit's MD5 comes from the project's server, not the signed app.
+	if err := checkModel(ctx, o.EngineDir, o.Model, tier.Name, d.ModelPin(tier), d.Now, log); err != nil {
+		if ctx.Err() != nil {
+			return stopped(start)
+		}
+		return fail(err)
+	}
+	if d.Parent() != parent { // gone while the file was hashed
+		log.Warn("the wrapper is gone; stopping")
+		return stopped(start)
 	}
 	s := tier.Engine(exe, o.Model)
 	var cacheFrom string

@@ -355,6 +355,11 @@ func newRig(t *testing.T) *rig {
 			}
 			return setup.Speed{TPS: 40, PromptTokens: setup.SpeedPromptTokens, PromptSeconds: 17}, nil
 		},
+		// Every tier's file is the rig's small model.gguf.
+		ModelPin: func(t setup.Tier) setup.Model {
+			t.Model.Size, t.Model.SHA256 = int64(len("GGUF")), sha256Hex("GGUF")
+			return t.Model
+		},
 	}
 	return r
 }
