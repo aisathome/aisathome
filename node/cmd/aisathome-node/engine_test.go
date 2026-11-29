@@ -4,6 +4,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/http"
@@ -31,6 +33,11 @@ func TestMain(m *testing.M) {
 		args := os.Args[1:]
 		if len(args) > 0 && args[0] == "pilot" { // as main does
 			args = args[1:]
+		}
+		pilotModelPin = func(t setup.Tier) setup.Model { // the model file pilot_test.go writes
+			sum := sha256.Sum256([]byte("GGUF"))
+			t.Model.Size, t.Model.SHA256 = 4, hex.EncodeToString(sum[:])
+			return t.Model
 		}
 		os.Exit(runPilot(args, os.Stderr))
 	}

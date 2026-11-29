@@ -152,6 +152,9 @@ func TestPilotProcessSigterm(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(projectDir, "engine", "speed-checks.json")); err != nil {
 		t.Errorf("the passed speed test was not remembered in the project folder: %v", err)
 	}
+	if _, err := os.Stat(filepath.Join(projectDir, "engine", "model-checks.json")); err != nil {
+		t.Errorf("the model file's check was not remembered in the project folder: %v", err)
+	}
 	model := filepath.Join(projectDir, "js_0123456789abcdef")
 	engineArgs := strings.Split(readFile(t, filepath.Join(fake, "args")), "\n")
 	if i := slices.Index(engineArgs, "-m"); i < 0 || i+1 >= len(engineArgs) || engineArgs[i+1] != model {
@@ -171,7 +174,8 @@ func TestPilotProcessSigterm(t *testing.T) {
 		t.Fatalf("still running 10 s after SIGTERM (the wrapper would kill it); log:\n%s", stderr.String())
 	}
 	t.Logf("stop took %s", time.Since(start))
-	if log := stderr.String(); !strings.Contains(log, "chosen_by=card") || !strings.Contains(log, "tps=40") {
+	if log := stderr.String(); !strings.Contains(log, "chosen_by=card") || !strings.Contains(log, "tps=40") ||
+		!strings.Contains(log, `msg="model file checked"`) {
 		t.Errorf("no tier or speed test in the log:\n%s", log)
 	}
 	if took := time.Since(start); took > 9*time.Second {

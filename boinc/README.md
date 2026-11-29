@@ -14,12 +14,20 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
   folder, in Go (no `tar` or `xz` program needed);
 - picks its tier (`--tier auto` in `job.xml`): the tier whose model file the task brought (each
   tier has its own file, `node/setup` Tiers: UD-Q3_K_XL for the standard tier, UD-IQ4_XS for the
-  big one), or for any other file the tier of the card;
+  big one), or for any other file the tier of the card (and the file's check below refuses it);
 - checks the card as the engine sees it: `llama-server --list-devices` with the task's
   environment, so on the GPU the client assigned (`CUDA_VISIBLE_DEVICES=$GPU_DEVICE_NUM`). It
   refuses a card smaller than the tier (the big tier's file on a 16 GB card) or one with less free
   memory than the tier needs (the installer's numbers: 14,300 MiB for the standard tier, 18,500 for
   the big one), and exits 1 without connecting;
+- checks the model file against the tier's SHA-256 in `node/setup/tiers.json` before it starts
+  the engine: the client checks the sticky file only against the work unit's MD5, which comes from
+  the project's server, not from the signed app version. A file of another size or SHA-256 ends the
+  task with the reason `engine` and exit 1, without connecting. Hashing 13-14 GB takes about half a
+  minute (a few times that from a hard disk), so a match is remembered in `model-checks.json` in
+  the engine folder for that file (its path, size, modification time and inode, or volume and file
+  index on Windows) and that SHA-256: later tasks on the same sticky file skip the hash, and a file
+  that changed in any of these is hashed again;
 - starts llama-server itself with the node's settings for that tier, on a free local port, and
   answers under the tier's model name and context (`qwen3.8-27b-q3` with 81,920 tokens on the
   standard tier, `qwen3.8-27b` with 196,608 on the big one);

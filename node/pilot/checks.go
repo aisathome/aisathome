@@ -274,9 +274,13 @@ func lockBusy(err error) bool {
 	return errors.Is(err, fs.ErrExist) || errors.Is(err, fs.ErrPermission) || lockBusyOS(err)
 }
 
-// lockSpeedCache takes the cache's lock in dir; the function it returns lets it go.
-func lockSpeedCache(dir string) (func(), error) {
-	lock := filepath.Join(dir, speedCacheFile+".lock")
+// lockSpeedCache takes the speed cache's lock in dir; the function it returns lets it go.
+func lockSpeedCache(dir string) (func(), error) { return lockCache(dir, speedCacheFile) }
+
+// lockCache takes the lock of the cache file name in dir (the speed cache, the model checks); the
+// function it returns lets it go.
+func lockCache(dir, name string) (func(), error) {
+	lock := filepath.Join(dir, name+".lock")
 	end := time.Now().Add(speedLockWait)
 	for {
 		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
@@ -292,15 +296,43 @@ func lockSpeedCache(dir string) (func(), error) {
 			continue
 		}
 		if time.Now().After(end) {
-			return nil, fmt.Errorf("the speed cache stayed locked for %s", speedLockWait)
+			return nil, fmt.Errorf("%s stayed locked for %s", name, speedLockWait)
 		}
 		time.Sleep(speedLockPoll)
 	}
 }
 
+// writeCache replaces the cache file name in dir with b, through a temporary file and a rename, so
+// that a reader never sees half of it. The caller holds its lock. On Windows the rename fails
+// while a pilot that does not take the lock (a reader) has the file open; that passes within
+// milliseconds, so a busy rename is tried again for a while.
+func writeCache(dir, name string, b []byte) error {
+	f, err := os.CreateTemp(dir, "."+strings.TrimSuffix(name, ".json")+"-*")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(b, '\n'))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		end := time.Now().Add(speedLockWait)
+		for {
+			err = os.Rename(f.Name(), filepath.Join(dir, name))
+			if err == nil || !lockBusy(err) || time.Now().After(end) {
+				break
+			}
+			time.Sleep(speedLockPoll)
+		}
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+	return err
+}
+
 // rememberSpeed records p for key and deletes forget, dropping expired entries (and the oldest beyond
-// speedCacheMax), under the cache's lock. The file is replaced whole, through a temporary file and a
-// rename, so a reader never sees half of it.
+// speedCacheMax), under the cache's lock. The file is replaced whole (writeCache).
 func rememberSpeed(dir, key string, p speedPass, forget string) error {
 	if dir == "" {
 		return nil
@@ -333,21 +365,7 @@ func rememberSpeed(dir, key string, p speedPass, forget string) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".speed-*")
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(append(b, '\n'))
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(f.Name(), filepath.Join(dir, speedCacheFile))
-	}
-	if err != nil {
-		os.Remove(f.Name())
-	}
-	return err
+	return writeCache(dir, speedCacheFile, b)
 }
 
 // slowError is the refusal of a card below the speed floor.

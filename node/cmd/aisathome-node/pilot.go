@@ -85,5 +85,9 @@ func runPilot(args []string, stderr io.Writer) int {
 	// BOINC's wrapper asks the task to end with SIGTERM and kills it 10 s later (--stop-budget).
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return pilot.Run(ctx, o, pilot.Deps{Log: log, EngineOutput: engineOut}).Code
+	return pilot.Run(ctx, o, pilot.Deps{Log: log, EngineOutput: engineOut, ModelPin: pilotModelPin}).Code
 }
+
+// pilotModelPin is nil (the tiers' own pins) but in this package's tests, whose pilot runs with a
+// small fake model file.
+var pilotModelPin func(setup.Tier) setup.Model
