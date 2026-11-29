@@ -96,7 +96,8 @@ def safe_text(text, limit: int) -> str:
 def error_text(body) -> str:
     """The gateway's error message in a refusal's body, or ""."""
     e = body.get("error") if isinstance(body, dict) else None
-    return (e.get("message") if isinstance(e, dict) else "") or ""
+    m = e.get("message") if isinstance(e, dict) else None
+    return m if isinstance(m, str) else ""
 
 
 def waiting_refused(code: int, body) -> bool:

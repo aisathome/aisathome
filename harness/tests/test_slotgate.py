@@ -288,6 +288,13 @@ class Waiting(unittest.TestCase):
         g, c, _ = self.gate([task("a")], memory=lambda: "memory: full")
         self.assertEqual((g(), c.said), ("memory: full", []))
 
+    def test_an_odd_refusal_or_an_unexpected_error_changes_nothing(self):
+        # A 400 whose message is not text, and an error of any kind: logged, and the gate still waits.
+        for answer in [(400, {"error": {"message": 400}}), (400, {"error": "x"}), (500, None), RuntimeError("boom"),
+                       TypeError("bad")]:
+            g, c, _ = self.gate([task("x", "leased"), task("a", seq=2)], answers=[answer])
+            self.assertEqual((g(), g.pick, c.said), (self.FULL, None, ["r-1"]), answer)
+
     def test_never_without_a_worker_name_a_client_method_or_with_waiting_s_none(self):
         g, c, _ = self.gate([task("x", "leased"), task("a", seq=2)], worker="")
         self.assertEqual((g(), c.said), (self.FULL, []))

@@ -304,12 +304,16 @@ class SlotGate:
         self.waited_at = now
         try:
             code, body = say(self.worker)
+            refused = waiting_refused(code, body)
         except (OSError, ValueError, http.client.HTTPException) as e:
             self._waiting_log(f"gate: could not say this worker waits for a slot (gateway unreachable: {type(e).__name__})")
             return
+        except Exception as e:  # noqa: BLE001 - saying it waits never changes the gate's answer
+            self._waiting_log(f"gate: could not say this worker waits for a slot ({type(e).__name__})")
+            return
         if code in (200, 204):
             self._waiting_said = ""
-        elif waiting_refused(code, body):
+        elif refused:
             self.waiting_off_until = now + WAITING_RETRY_S
             self._waiting_log("gate: the gateway does not count workers waiting for a slot (an older one); its pilot "
                               f"demand sees only workers that claim; asking again in {WAITING_RETRY_S / 60:.0f} min")
