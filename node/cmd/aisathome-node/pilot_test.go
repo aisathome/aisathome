@@ -232,6 +232,9 @@ func TestPilotUsage(t *testing.T) {
 	if code := runPilot([]string{"--gateway", "wss://x/v1/node/connect", "--min-tps", "-1"}, &out); code != 2 {
 		t.Errorf("negative speed floor: %d", code)
 	}
+	if code := runPilot([]string{"--gateway", "wss://x/v1/node/connect", "--cache-ram", "-2"}, &out); code != 2 {
+		t.Errorf("negative prompt cache: %d", code)
+	}
 	// BOINC's client kills a task 60 s after asking it to quit: a stop budget past that is refused.
 	for _, b := range []string{"1s", "55s"} {
 		if code := runPilot([]string{"--gateway", "wss://x/v1/node/connect", "--stop-budget", b}, &out); code != 2 {

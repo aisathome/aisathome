@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: Apache-2.0
+package pilot
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aisathome/aisathome/node/engine"
+	"github.com/aisathome/aisathome/node/setup"
+)
+
+func writePrefs(t *testing.T, dir, name, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The client's limit: its defaults, the account's preferences (any venue), the volunteer's override
+// on top, 0 as no limit, the lower of the in-use and not-in-use limits.
+func TestClientRAMPct(t *testing.T) {
+	for _, c := range []struct {
+		name             string
+		global, override string
+		want             float64
+		from             string
+	}{
+		{name: "no files", want: 50, from: "the client's defaults"},
+		{name: "account prefs", global: `<global_preferences>
+   <source_project>https://example.org/</source_project>
+   <ram_max_used_busy_pct>40.000000</ram_max_used_busy_pct>
+   <ram_max_used_idle_pct>80.000000</ram_max_used_idle_pct>
+</global_preferences>`, want: 40, from: "global_prefs.xml"},
+		{name: "a venue's lower limit counts", global: `<global_preferences>
+   <ram_max_used_busy_pct>60</ram_max_used_busy_pct>
+   <venue name="work"><ram_max_used_busy_pct>25</ram_max_used_busy_pct></venue>
+</global_preferences>`, want: 25, from: "global_prefs.xml"},
+		{name: "override on top", global: `<global_preferences><ram_max_used_busy_pct>30</ram_max_used_busy_pct></global_preferences>`,
+			override: `<global_preferences><ram_max_used_busy_pct>70</ram_max_used_busy_pct></global_preferences>`,
+			want:     70, from: "global_prefs.xml and global_prefs_override.xml"},
+		{name: "idle lower than busy", override: `<global_preferences>
+<ram_max_used_busy_pct>90</ram_max_used_busy_pct><ram_max_used_idle_pct>35</ram_max_used_idle_pct>
+</global_preferences>`, want: 35, from: "global_prefs_override.xml"},
+		{name: "0 is no limit", override: `<global_preferences><ram_max_used_busy_pct>0</ram_max_used_busy_pct><ram_max_used_idle_pct>0</ram_max_used_idle_pct></global_preferences>`,
+			want: 100, from: "global_prefs_override.xml"},
+		{name: "junk values ignored", override: `<global_preferences><ram_max_used_busy_pct>lots</ram_max_used_busy_pct><ram_max_used_idle_pct>-5</ram_max_used_idle_pct></global_preferences>`,
+			want: 50, from: "global_prefs_override.xml"},
+		{name: "a broken file is skipped", global: `<global_preferences><ram_max_used_busy_pct>20</ram_max_used_busy_pct></global_preferences>`,
+			override: `<global_preferences><ram_max_used_busy_pct>80`, want: 20, from: "global_prefs.xml"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if c.global != "" {
+				writePrefs(t, dir, clientPrefsFile, c.global)
+			}
+			if c.override != "" {
+				writePrefs(t, dir, clientPrefsOverride, c.override)
+			}
+			got, from := clientRAMPct(dir)
+			if got != c.want || from != c.from {
+				t.Errorf("got %g from %q, want %g from %q", got, from, c.want, c.from)
+			}
+		})
+	}
+	if got, from := clientRAMPct(""); got != 50 || !strings.Contains(from, "no BOINC folder") {
+		t.Errorf("no folder: %g %q", got, from)
+	}
+}
+
+// The cache: the whole pilot within half the client's limit, capped, none when too small.
+func TestBoincCacheRAM(t *testing.T) {
+	for _, c := range []struct {
+		ramMiB int
+		pct    float64
+		want   int
+	}{
+		{31850, 50, 4890},                   // the 32 GB host of 2026-11-28 (the client saw 33.4 GB), defaults
+		{31850, 90, 11260},                  // the same, with a 90 % limit
+		{65536, 50, 13312},                  // 64 GB
+		{262144, 100, setup.CacheRAMMaxMiB}, // capped
+		{16384, 50, 1024},                   // 16 GB
+		{16384, 40, 0},                      // too little for a useful cache
+		{0, 50, setup.CacheRAMUnknownMiB},   // RAM unknown
+		{8192, 100, minCacheRAMMiB + 512},   // 8 GB, no limit: 4096 - 3072
+		{12288, 50, 0},                      // below the base
+	} {
+		if got := boincCacheRAM(c.ramMiB, c.pct); got != c.want {
+			t.Errorf("%d MiB at %g%%: %d, want %d", c.ramMiB, c.pct, got, c.want)
+		}
+	}
+}
+
+func TestClientDir(t *testing.T) {
+	for in, want := range map[string]string{
+		"/var/lib/boinc/slots/3":  "/var/lib/boinc",
+		"/var/lib/boinc/slots/12": "/var/lib/boinc",
+		"/var/lib/boinc/projects": "",
+		"/tmp/x":                  "",
+		"":                        "",
+	} {
+		if got := clientDir(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestCacheRAMOption(t *testing.T) {
+	dir := t.TempDir()
+	writePrefs(t, dir, clientPrefsOverride, `<global_preferences><ram_max_used_busy_pct>50</ram_max_used_busy_pct></global_preferences>`)
+	if c, from := cacheRAM(Options{CacheRAMMiB: -1, BOINCDir: dir}, 32768); c != 0 || from != "--cache-ram 0" {
+		t.Errorf("none: %d %q", c, from)
+	}
+	if c, from := cacheRAM(Options{CacheRAMMiB: 6000, BOINCDir: dir}, 32768); c != 6000 || from != "--cache-ram" {
+		t.Errorf("given: %d %q", c, from)
+	}
+	c, from := cacheRAM(Options{BOINCDir: dir}, 32768)
+	if c != 5120 || !strings.Contains(from, "50% of 32768 MiB") || !strings.Contains(from, "global_prefs_override.xml") ||
+		strings.Contains(from, dir) {
+		t.Errorf("by the client's limit: %d %q", c, from)
+	}
+}
+
+// A pilot hands the engine the cache its BOINC client's limit allows, and logs it without a path.
+func TestPilotCacheFromClientPrefs(t *testing.T) {
+	r := newRig(t)
+	boinc := t.TempDir()
+	writePrefs(t, boinc, clientPrefsOverride, `<global_preferences><ram_max_used_busy_pct>50</ram_max_used_busy_pct></global_preferences>`)
+	r.o.BOINCDir = boinc
+	r.o.IdleExit = 200 * time.Millisecond
+	got := -1
+	newEngine := r.d.NewEngine
+	r.d.NewEngine = func(cmd engine.Command, s setup.EngineSettings, onExit func(error, time.Duration)) Engine {
+		got = s.CacheRAMMiB
+		return newEngine(cmd, s, onExit)
+	}
+	if res := wait(t, r.run(context.Background()), 10*time.Second); res.Reason != ReasonIdle {
+		t.Fatalf("%+v", res)
+	}
+	if want := boincCacheRAM(setup.SystemRAMMiB(), 50); got != want {
+		t.Errorf("engine's cache %d MiB, want %d", got, want)
+	}
+	logs := r.logs()
+	if !strings.Contains(logs, "msg=\"prompt cache\"") || strings.Contains(logs, boinc) {
+		t.Errorf("log should name the cache and no folder:\n%s", logs)
+	}
+}

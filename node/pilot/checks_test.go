@@ -246,8 +246,11 @@ func TestSpeedFloor(t *testing.T) {
 	if !r.eng.stopped.Load() {
 		t.Error("the engine still runs")
 	}
-	if _, err := os.Stat(filepath.Join(r.o.EngineDir, speedCacheFile)); err == nil {
-		t.Error("a failed speed test was remembered")
+	if _, ok := cachedSlow(r.o.EngineDir, slowKey(r.dev, "big", engineID(r.o, r.o.LlamaServer), ""), time.Now()); !ok {
+		t.Error("the refusal was not remembered")
+	}
+	if _, ok := cachedPass(r.o.EngineDir, speedKey(r.dev, "big", engineID(r.o, r.o.LlamaServer)), time.Now()); ok {
+		t.Error("a failed speed test was remembered as a pass")
 	}
 
 	// A negative floor measures and never refuses.
@@ -296,11 +299,80 @@ func TestSpeedCache(t *testing.T) {
 	}
 }
 
+// A refusal below the floor is remembered for that card for slowCacheFor: the next pilots on it
+// refuse at once, without loading the model or testing, and say until when; another card of the
+// same model, a lower floor or the end of slowCacheFor tests again, and a pass then forgets it.
+func TestSlowRefusalRemembered(t *testing.T) {
+	t.Setenv("CUDA_VISIBLE_DEVICES", "0")
+	r := newRig(t)
+	r.o.EngineDir = filepath.Join(r.slot, "engine")
+	os.MkdirAll(r.o.EngineDir, 0o755)
+	tps := 3.1
+	r.speedHook = func(context.Context, string) (setup.Speed, error) {
+		return setup.Speed{TPS: tps, PromptTokens: 32000}, nil
+	}
+	engines := 0
+	newEngine := r.d.NewEngine
+	r.d.NewEngine = func(cmd engine.Command, s setup.EngineSettings, onExit func(error, time.Duration)) Engine {
+		engines++
+		return newEngine(cmd, s, onExit)
+	}
+	again := func(what string, wantTests int32, wantEngines int, says string) {
+		t.Helper()
+		r.gw = newGateway(t)
+		r.o.Gateway = r.gw.url()
+		refused(t, r, ReasonSlow, says)
+		if n := r.speedRuns.Load(); n != wantTests {
+			t.Errorf("%s: %d speed tests, want %d", what, n, wantTests)
+		}
+		if engines != wantEngines {
+			t.Errorf("%s: %d engines started, want %d", what, engines, wantEngines)
+		}
+	}
+	again("first", 1, 1, "writes 3.1 tokens/s")
+	again("next pilot", 1, 1, "wrote 3.1 tokens/s at its speed test")
+	if s := r.summary(); !strings.Contains(s.Error, "tested again from") || s.Tier != "big" {
+		t.Errorf("summary %+v", s)
+	}
+	t.Setenv("CUDA_VISIBLE_DEVICES", "1")
+	again("the machine's other card", 2, 2, "writes 3.1 tokens/s")
+	t.Setenv("CUDA_VISIBLE_DEVICES", "0")
+	again("the first card again", 2, 2, "wrote 3.1 tokens/s")
+	r.jump(slowCacheFor + time.Minute)
+	again("after the hold", 3, 3, "writes 3.1 tokens/s")
+
+	// A lower floor than the speed remembered tests again.
+	r.o.MinTPS = 3
+	r.o.IdleExit = 200 * time.Millisecond
+	r.gw = newGateway(t)
+	r.o.Gateway = r.gw.url()
+	if res := wait(t, r.run(context.Background()), 10*time.Second); res.Reason != ReasonIdle {
+		t.Fatalf("under a floor of 3: %+v", res)
+	}
+	if n := r.speedRuns.Load(); n != 4 {
+		t.Errorf("under a floor of 3: %d speed tests, want 4", n)
+	}
+	// That pass forgot the refusal: back under the usual floor the card is tested again.
+	if _, ok := cachedSlow(r.o.EngineDir, slowKey(r.dev, "big", engineID(r.o, r.o.LlamaServer), "0"), r.d.Now()); ok {
+		t.Error("a pass kept the refusal")
+	}
+	r.o.MinTPS = 0
+	tps = 40
+	r.gw = newGateway(t)
+	r.o.Gateway = r.gw.url()
+	if res := wait(t, r.run(context.Background()), 10*time.Second); res.Reason != ReasonIdle {
+		t.Fatalf("a fixed card: %+v", res)
+	}
+	if n := r.speedRuns.Load(); n != 5 {
+		t.Errorf("a fixed card: %d speed tests, want 5", n)
+	}
+}
+
 func TestSpeedCacheBounded(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now()
 	for i := range speedCacheMax + 5 {
-		if err := rememberPass(dir, strings.Repeat("k", i+1), speedPass{TPS: 30, At: now.Add(time.Duration(i) * time.Second)}); err != nil {
+		if err := rememberPass(dir, strings.Repeat("k", i+1), "", speedPass{TPS: 30, At: now.Add(time.Duration(i) * time.Second)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -443,7 +515,7 @@ func TestParentGoneDuringChecks(t *testing.T) {
 func TestSpeedCacheNull(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, speedCacheFile), []byte("null\n"), 0o644)
-	if err := rememberPass(dir, "k", speedPass{TPS: 30, At: time.Now()}); err != nil {
+	if err := rememberPass(dir, "k", "", speedPass{TPS: 30, At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := cachedPass(dir, "k", time.Now()); !ok {

@@ -18,8 +18,10 @@
 //
 // The connection closes with the reason ("pilot: idle", "pilot: time", "pilot: sigterm",
 // "pilot: engine"). The pilot never opens BOINC's init_data.xml, which holds the volunteer's
-// account key: nothing it needs is there, and nothing it reads can leak it. It has no settings
-// of its own; what a volunteer chooses lives on aisathome.org.
+// account key: nothing it needs is there, and nothing it reads can leak it. Of the client's files it
+// reads only the two memory preference files (global_prefs.xml, global_prefs_override.xml), which
+// hold no key, to keep its prompt cache within the client's memory limit (ram.go). It has no
+// settings of its own; what a volunteer chooses lives on aisathome.org.
 //
 // SPDX-License-Identifier: Apache-2.0
 package pilot
@@ -82,6 +84,12 @@ type Options struct {
 	// EngineWait bounds the wait for the engine to load the model before the speed test;
 	// default 15 min.
 	EngineWait time.Duration
+	// CacheRAMMiB is the engine's prompt cache in RAM (llama-server --cache-ram). 0 = by the BOINC
+	// client's memory limit (boincCacheRAM); negative = none; positive = that many MiB.
+	CacheRAMMiB int
+	// BOINCDir is the BOINC client's data folder, whose memory preferences size the cache; "" =
+	// the folder the task's slot is in (the working folder is <data>/slots/<n>).
+	BOINCDir string
 
 	MaxServe  time.Duration // default 4 h
 	IdleExit  time.Duration // default 30 min
@@ -283,7 +291,22 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	if err := checkCard(tier, dev); err != nil {
 		return fail(err)
 	}
+	// A refusal below the speed floor on this card, recently: refuse again before loading the model.
+	eid := engineID(o, exe)
+	slow := slowKey(dev, tier.Name, eid, os.Getenv("CUDA_VISIBLE_DEVICES"))
+	if p, ok := cachedSlow(o.EngineDir, slow, d.Now()); ok && o.MinTPS > 0 && p.TPS < o.MinTPS {
+		err := slowAgainError(dev, p, o.MinTPS)
+		log.Error("pilot cannot serve", "reason", ReasonSlow, "err", err)
+		writeSummary(o.Summary, Summary{Agent: node.AgentVersion(), Reason: ReasonSlow,
+			ServedSeconds: int64(d.Now().Sub(start) / time.Second), Tier: tier.Name, Error: err.Error()}, log)
+		code := engineExitCode(servedBefore(o))
+		log.Info("pilot ended", "reason", ReasonSlow, "requests", 0, "code", code)
+		return Result{Reason: ReasonSlow, Code: code}
+	}
 	s := tier.Engine(exe, o.Model)
+	var cacheFrom string
+	s.CacheRAMMiB, cacheFrom = cacheRAM(o, setup.SystemRAMMiB())
+	log.Info("prompt cache", "cache_ram_mib", s.CacheRAMMiB, "from", cacheFrom)
 	// Several pilots (one per GPU) and the volunteer's own programs share 127.0.0.1: take a
 	// free port rather than the node's fixed 8000.
 	if s.Port, err = freePort(); err != nil {
@@ -342,7 +365,7 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 
 	// Before it connects: the engine loads the model, then the speed floor (or a recent pass on
 	// this card, tier and engine). The engine is stopped again on a refusal or SIGTERM.
-	speed, why, err := ready(ctx, o, d, s, tier, dev, engineID(o, exe), engineDown, parent, log)
+	speed, why, err := ready(ctx, o, d, s, tier, dev, eid, slow, engineDown, parent, log)
 	if why == "" && d.Parent() != parent { // gone between ready's own checks
 		log.Warn("the wrapper is gone; stopping")
 		why = ReasonSigterm
@@ -464,9 +487,10 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 
 // ready waits for the engine to load the model and applies the speed floor, unless this card, tier
 // and engine passed it within speedCacheFor. It returns the speed measured (0 when none ran) and,
-// when the pilot must not serve, the reason (ReasonSigterm, ReasonEngine or ReasonSlow) and why.
-// SIGTERM, the engine failing for good and the wrapper going away end it at once.
-func ready(ctx context.Context, o Options, d Deps, s setup.EngineSettings, tier setup.Tier, dev Device, engine string,
+// when the pilot must not serve, the reason (ReasonSigterm, ReasonEngine or ReasonSlow) and why. A
+// refusal below the floor is remembered under slow (a slowKey), a pass forgets it. SIGTERM, the
+// engine failing for good and the wrapper going away end it at once.
+func ready(ctx context.Context, o Options, d Deps, s setup.EngineSettings, tier setup.Tier, dev Device, engine, slow string,
 	engineDown <-chan struct{}, parent int, log *slog.Logger) (float64, string, error) {
 	pctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -540,14 +564,38 @@ func ready(ctx context.Context, o Options, d Deps, s setup.EngineSettings, tier 
 	}
 	log.Info("speed test done", "tps", sp.TPS, "prompt_tokens", sp.PromptTokens, "prompt_s", sp.PromptSeconds)
 	if o.MinTPS > 0 && sp.TPS < o.MinTPS {
+		if sp.TPS > 0 {
+			if err := rememberSlow(o.EngineDir, slow, speedPass{TPS: sp.TPS, At: d.Now()}); err != nil {
+				log.Warn("cannot remember the speed test", "err", err)
+			}
+		}
 		return sp.TPS, ReasonSlow, slowError(dev, sp, o.MinTPS)
 	}
 	if o.MinTPS > 0 {
-		if err := rememberPass(o.EngineDir, key, speedPass{TPS: sp.TPS, At: d.Now()}); err != nil {
+		if err := rememberPass(o.EngineDir, key, slow, speedPass{TPS: sp.TPS, At: d.Now()}); err != nil {
 			log.Warn("cannot remember the speed test", "err", err)
 		}
 	}
 	return sp.TPS, "", nil
+}
+
+// cacheRAM is the engine's prompt cache in MiB for a machine with ramMiB of RAM, and what decided
+// it: the option, or the BOINC client's memory limit (clientRAMPct, boincCacheRAM).
+func cacheRAM(o Options, ramMiB int) (int, string) {
+	switch {
+	case o.CacheRAMMiB < 0:
+		return 0, "--cache-ram 0"
+	case o.CacheRAMMiB > 0:
+		return o.CacheRAMMiB, "--cache-ram"
+	}
+	dir := o.BOINCDir
+	if dir == "" {
+		if wd, err := os.Getwd(); err == nil {
+			dir = clientDir(wd)
+		}
+	}
+	pct, from := clientRAMPct(dir)
+	return boincCacheRAM(ramMiB, pct), fmt.Sprintf("%g%% of %d MiB, the BOINC client's limit (%s)", pct, ramMiB, from)
 }
 
 // servedMarker is a file in the task's folder, next to the checkpoint, that says an earlier run of
