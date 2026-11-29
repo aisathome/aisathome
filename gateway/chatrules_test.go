@@ -90,14 +90,14 @@ func TestChatRulesAllow(t *testing.T) {
 		{"personal data: the requester's own node only", route{rules: true, pii: piiEmail, class: ClassChat, self: "op-own"}, []string{"own"}},
 		{"personal data without an account: none", route{pii: piiEmail, class: ClassChat}, nil},
 	} {
-		s.g.mu.Lock()
 		var got []string
-		for _, id := range order {
-			if c.rt.allows(nodes[id], now) {
-				got = append(got, id)
+		s.g.editRoutingForTest(func(*routingView) {
+			for _, id := range order {
+				if c.rt.allows(nodes[id], now) {
+					got = append(got, id)
+				}
 			}
-		}
-		s.g.mu.Unlock()
+		})
 		if strings.Join(got, ",") != strings.Join(c.allowed, ",") {
 			t.Errorf("%s: allowed %v, want %v", c.name, got, c.allowed)
 		}
@@ -110,15 +110,15 @@ func TestChatRulesPilotNotOwn(t *testing.T) {
 	n := s.node("p-000000000001", "op-me", 0)
 	n.pilot, n.deadline = "p-000000000001", time.Now().Add(time.Hour)
 	rt := route{rules: true, class: ClassChat, self: "op-me"}
-	s.g.mu.Lock()
-	defer s.g.mu.Unlock()
-	if rt.allows(n, time.Now()) {
-		t.Fatal("a pilot without the operator terms served the account's own chat")
-	}
-	n.rules = nodeRules{terms: true}
-	if !rt.allows(n, time.Now()) {
-		t.Fatal("an accepted pilot refused chat")
-	}
+	s.g.editRoutingForTest(func(*routingView) {
+		if rt.allows(n, time.Now()) {
+			t.Fatal("a pilot without the operator terms served the account's own chat")
+		}
+		n.rules = nodeRules{terms: true}
+		if !rt.allows(n, time.Now()) {
+			t.Fatal("an accepted pilot refused chat")
+		}
+	})
 }
 
 func TestOperatorTermsPersist(t *testing.T) {

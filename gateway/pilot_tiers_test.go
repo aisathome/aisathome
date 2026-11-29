@@ -67,10 +67,8 @@ func TestConnectorPilotTiersChecked(t *testing.T) {
 func TestMinNodeCtxRouting(t *testing.T) {
 	s := newStickyRig(t)
 	add := func(id string, m protocol.ModelInfo) {
-		s.g.mu.Lock()
-		s.g.node[id] = &nodeConn{id: id, operator: "op-" + id, pending: map[string]*pendingReq{}, closed: make(chan struct{}),
-			models: []protocol.ModelInfo{m}}
-		s.g.mu.Unlock()
+		s.g.addNodeForTest(&nodeConn{id: id, operator: "op-" + id, pending: map[string]*pendingReq{}, closed: make(chan struct{}),
+			models: []protocol.ModelInfo{m}})
 	}
 	add("small", protocol.ModelInfo{Name: "qwen3.8-27b-q3", Roles: []string{"agent"}, Slots: 1, Ctx: 81920})
 	lab := &Project{ID: "lab", MinNodeCtx: 131072}
@@ -103,9 +101,9 @@ func TestMinNodeCtxRouting(t *testing.T) {
 	if got := pick(sciRoute("agent").forProject(lab)); got != "big" {
 		t.Fatalf("under the floor with a 196,608 node: %q", got)
 	}
-	s.g.mu.Lock()
-	delete(s.g.node, "big")
-	s.g.mu.Unlock()
+	s.g.editRoutingForTest(func(rs *routingView) {
+		delete(rs.node, "big")
+	})
 	add("unknown", protocol.ModelInfo{Name: "x", Roles: []string{"agent"}, Slots: 1})
 	if got := pick(sciRoute("agent").forProject(lab)); got != "unknown" {
 		t.Fatalf("a model with no context announced is not assumed to fit: %q", got)
@@ -205,10 +203,8 @@ func TestPilotDemandTiers(t *testing.T) {
 		})
 		r.sessions("lab", testProjectKey, "p2m-v7", 4)
 		// A small node online is no slot for lab.
-		r.g.mu.Lock()
-		r.g.node["home-small"] = &nodeConn{id: "home-small", token: "home-token", operator: "owner",
-			models: []protocol.ModelInfo{{Name: "qwen3.8-27b-q3", Roles: []string{"agent"}, Slots: 1, Ctx: 81920}}}
-		r.g.mu.Unlock()
+		r.g.addNodeForTest(&nodeConn{id: "home-small", token: "home-token", operator: "owner",
+			models: []protocol.ModelInfo{{Name: "qwen3.8-27b-q3", Roles: []string{"agent"}, Slots: 1, Ctx: 81920}}})
 		d := r.demandNow()
 		if dnum(d["science"].(map[string]any), "slots_online") != 0 {
 			t.Fatalf("a small node counted as a slot for a project with a floor: %v", d)
@@ -246,10 +242,8 @@ func TestPilotDemandTiers(t *testing.T) {
 	})
 	t.Run("slots: the highest floor first, on the least context", func(t *testing.T) {
 		r := pilotTierRig(t, func(c *Config) { c.NodeTokens = map[string]NodeToken{"home-token": {Operator: "owner"}} })
-		r.g.mu.Lock()
-		r.g.node["home-big"] = &nodeConn{id: "home-big", token: "home-token", operator: "owner",
-			models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Roles: []string{"agent"}, Slots: 1, Ctx: 196608}}}
-		r.g.mu.Unlock()
+		r.g.addNodeForTest(&nodeConn{id: "home-big", token: "home-token", operator: "owner",
+			models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Roles: []string{"agent"}, Slots: 1, Ctx: 196608}}})
 		r.sessions("short", shortProjectKey, "other", 2)
 		r.sessions("lab", testProjectKey, "p2m-v7", 2)
 		// lab (floor) takes the big node's two sessions; short needs one standard pilot.
@@ -258,17 +252,15 @@ func TestPilotDemandTiers(t *testing.T) {
 			t.Fatalf("one big node: %v", d)
 		}
 		// A small node: short goes there, lab keeps the big one.
-		r.g.mu.Lock()
-		r.g.node["home-small"] = &nodeConn{id: "home-small", token: "home-token", operator: "owner",
-			models: []protocol.ModelInfo{{Name: "qwen3.8-27b-q3", Roles: []string{"agent"}, Slots: 1, Ctx: 81920}}}
-		r.g.mu.Unlock()
+		r.g.addNodeForTest(&nodeConn{id: "home-small", token: "home-token", operator: "owner",
+			models: []protocol.ModelInfo{{Name: "qwen3.8-27b-q3", Roles: []string{"agent"}, Slots: 1, Ctx: 81920}}})
 		if d = r.demandNow(); dnum(d, "target") != 0 || dnum(d["science"].(map[string]any), "slots_online") != 2 {
 			t.Fatalf("a big and a small node: %v", d)
 		}
 		// The small node alone: it is no slot for lab (floor) and serves short; lab needs a big pilot.
-		r.g.mu.Lock()
-		delete(r.g.node, "home-big")
-		r.g.mu.Unlock()
+		r.g.editRoutingForTest(func(rs *routingView) {
+			delete(rs.node, "home-big")
+		})
 		if d = r.demandNow(); tierNum(t, d, "big", "target") != 1 || tierNum(t, d, "standard", "target") != 0 {
 			t.Fatalf("one small node: %v", d)
 		}
@@ -421,18 +413,16 @@ func TestPressureNowMinNodeCtx(t *testing.T) {
 	}})
 	defer g.Close()
 	for id, ctx := range map[string]int{"small": 81920, "big": 196608} {
-		g.mu.Lock()
-		g.node[id] = &nodeConn{id: id, operator: "op-" + id, pending: map[string]*pendingReq{}, closed: make(chan struct{}),
-			models: []protocol.ModelInfo{{Name: "m-" + id, Roles: []string{"agent"}, Slots: 1, Ctx: ctx}}}
-		g.mu.Unlock()
+		g.addNodeForTest(&nodeConn{id: id, operator: "op-" + id, pending: map[string]*pendingReq{}, closed: make(chan struct{}),
+			models: []protocol.ModelInfo{{Name: "m-" + id, Roles: []string{"agent"}, Slots: 1, Ctx: ctx}}})
 	}
 	if s := g.pressureNow(); s.Slots != 2 || s.ScienceSlots != 1 {
 		t.Fatalf("slots %d, science slots %d: want 2 and 1", s.Slots, s.ScienceSlots)
 	}
 	// A node's slots count only as far as its model with the context has them.
-	g.mu.Lock()
-	g.node["big"].models = append(g.node["big"].models, protocol.ModelInfo{Name: "m-q3", Roles: []string{"agent"}, Slots: 8, Ctx: 81920})
-	g.mu.Unlock()
+	g.editRoutingForTest(func(rs *routingView) {
+		rs.node["big"].models = append(rs.node["big"].models, protocol.ModelInfo{Name: "m-q3", Roles: []string{"agent"}, Slots: 8, Ctx: 81920})
+	})
 	if s := g.pressureNow(); s.Slots != 9 || s.ScienceSlots != 1 {
 		t.Fatalf("with an 8-slot small model beside: slots %d, science slots %d: want 9 and 1", s.Slots, s.ScienceSlots)
 	}
@@ -445,11 +435,9 @@ func TestPilotDemandFloorSlotsPerModel(t *testing.T) {
 		c.NodeTokens = map[string]NodeToken{"home-token": {Operator: "owner"}}
 		c.Projects[0].AgentOK = false // short off: lab alone
 	})
-	r.g.mu.Lock()
-	r.g.node["home"] = &nodeConn{id: "home", token: "home-token", operator: "owner", models: []protocol.ModelInfo{
+	r.g.addNodeForTest(&nodeConn{id: "home", token: "home-token", operator: "owner", models: []protocol.ModelInfo{
 		{Name: "qwen3.8-27b", Roles: []string{"agent"}, Slots: 1, Ctx: 196608},
-		{Name: "qwen3.8-27b-q3", Roles: []string{"agent"}, Slots: 8, Ctx: 81920}}}
-	r.g.mu.Unlock()
+		{Name: "qwen3.8-27b-q3", Roles: []string{"agent"}, Slots: 8, Ctx: 81920}}})
 	r.sessions("lab", testProjectKey, "p2m-v7", 6) // the node's one big slot holds 2; 4 left: 2 big pilots
 	d := r.demandNow()
 	if dnum(d["science"].(map[string]any), "slots_online") != 1 || tierNum(t, d, "big", "target") != 2 {

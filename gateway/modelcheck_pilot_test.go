@@ -17,8 +17,7 @@ func probeRig(t *testing.T) (*Gateway, *time.Time) {
 	*now = time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 	mc := testChecker(t, ModelCheckConfig{Enabled: true, References: []ModelCheckReference{entry},
 		Interval: time.Minute, Recheck: time.Minute, Now: func() time.Time { return *now }}, "")
-	g := &Gateway{mc: mc, log: quietLog(), node: map[string]*nodeConn{}, waiting: map[*route]struct{}{},
-		science: map[*sciRun]struct{}{}, wake: make(chan struct{})}
+	g := withRoutingForTest(&Gateway{mc: mc, log: quietLog()})
 	return g, now
 }
 
@@ -34,7 +33,7 @@ func probeNode(t *testing.T, g *Gateway, id, pilot string, since time.Time) *nod
 	if pilot != "" {
 		n.deadline = time.Now().Add(time.Hour) // mcReserve reads the wall clock
 	}
-	g.node[id] = n
+	g.addNodeForTest(n)
 	return n
 }
 
@@ -77,13 +76,19 @@ func TestModelCheckLeavesIdlePilots(t *testing.T) {
 			later.realWork, later.inflight, later.realEnd = 0, 0, *now
 			later.mu.Unlock()
 		}
+		var ids []string
+		g.editRoutingForTest(func(rs *routingView) {
+			for id := range rs.node {
+				ids = append(ids, id)
+			}
+		})
 		before := map[string]int{}
-		for id := range g.node {
+		for _, id := range ids {
 			before[id] = probesStarted(g, id)
 		}
 		g.mcTick()
 		g.bg.Wait()
-		for id := range g.node {
+		for _, id := range ids {
 			if probesStarted(g, id) > before[id] {
 				starts[id] = append(starts[id], at)
 			}

@@ -122,9 +122,7 @@ func TestHistoryBounded(t *testing.T) {
 func TestHistorySamplesNodes(t *testing.T) {
 	g := newTestGateway(t, Config{HistorySample: 10 * time.Millisecond})
 	defer g.Close()
-	g.mu.Lock()
-	g.node["x"] = &nodeConn{id: "x", pending: map[string]*pendingReq{}, closed: make(chan struct{})}
-	g.mu.Unlock()
+	g.addNodeForTest(&nodeConn{id: "x", pending: map[string]*pendingReq{}, closed: make(chan struct{})})
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if d := g.hist.public(); len(d) > 0 && d[len(d)-1]["nodes_peak"] == 1 {
 			return

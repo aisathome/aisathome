@@ -228,9 +228,7 @@ func rawNode(t *testing.T, g *Gateway, srv *httptest.Server, id string) (c *webs
 		if time.Now().After(deadline) {
 			t.Fatal("node did not connect")
 		}
-		g.mu.Lock()
-		n = g.node[id]
-		g.mu.Unlock()
+		g.editRoutingForTest(func(rs *routingView) { n = rs.node[id] })
 	}
 	return c, write, n
 }
@@ -426,9 +424,7 @@ func TestQueueBudgetEndsStreamWithError(t *testing.T) {
 				if time.Now().After(deadline) {
 					t.Fatal("node did not connect")
 				}
-				g.mu.Lock()
-				n = g.node["q"]
-				g.mu.Unlock()
+				g.editRoutingForTest(func(rs *routingView) { n = rs.node["q"] })
 			}
 			req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"deep","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
 			req.Header.Set("Authorization", "Bearer user-key")

@@ -173,10 +173,10 @@ func tierRig(t *testing.T) (*stickyRig, *nodeConn, *nodeConn) {
 	add := func(id string, m protocol.ModelInfo) *nodeConn {
 		n := &nodeConn{id: id, operator: "op", pending: map[string]*pendingReq{},
 			closed: make(chan struct{}), models: []protocol.ModelInfo{m}}
-		s.g.mu.Lock()
-		s.g.node[id] = n
-		s.g.rememberLocked(n.models, time.Now())
-		s.g.mu.Unlock()
+		s.g.editRoutingForTest(func(rs *routingView) {
+			rs.node[id] = n
+			s.g.rememberLocked(n.models, time.Now())
+		})
 		return n
 	}
 	return s, add("big", modelIQ4), add("std", modelQ3)
@@ -223,9 +223,9 @@ func TestPickHeldToSessionModel(t *testing.T) {
 func TestSessionModelOffline(t *testing.T) {
 	t.Run("fails after the wait", func(t *testing.T) {
 		s, big, std := tierRig(t)
-		s.g.mu.Lock()
-		delete(s.g.node, std.id) // the 16 GB node left
-		s.g.mu.Unlock()
+		s.g.editRoutingForTest(func(rs *routingView) {
+			delete(rs.node, std.id) // the 16 GB node left
+		})
 		rt := &route{want: "deep", model: modelQ3.Name, exclude: map[string]bool{}}
 		start := time.Now()
 		n, _, why := s.g.pickWait(context.Background(), rt, start.Add(200*time.Millisecond))
@@ -247,9 +247,7 @@ func TestSessionModelOffline(t *testing.T) {
 			t.Fatalf("refusal log: %q", l)
 		}
 		// Its node online but busy: the busy answer names the model it waits for.
-		s.g.mu.Lock()
-		s.g.node[std.id] = std
-		s.g.mu.Unlock()
+		s.g.addNodeForTest(std)
 		std.inflight = 1
 		w = httptest.NewRecorder()
 		s.g.unavailable(w, rt, timedOut)
@@ -259,9 +257,9 @@ func TestSessionModelOffline(t *testing.T) {
 	})
 	t.Run("its node comes back", func(t *testing.T) {
 		s, big, std := tierRig(t)
-		s.g.mu.Lock()
-		delete(s.g.node, std.id)
-		s.g.mu.Unlock()
+		s.g.editRoutingForTest(func(rs *routingView) {
+			delete(rs.node, std.id)
+		})
 		got := make(chan *nodeConn, 1)
 		go func() {
 			n, _, _ := s.g.pickWait(context.Background(), &route{want: "deep", model: modelQ3.Name, exclude: map[string]bool{}},
@@ -269,9 +267,7 @@ func TestSessionModelOffline(t *testing.T) {
 			got <- n
 		}()
 		time.Sleep(100 * time.Millisecond)
-		s.g.mu.Lock()
-		s.g.node[std.id] = std
-		s.g.mu.Unlock()
+		s.g.addNodeForTest(std)
 		s.g.signal()
 		if n := <-got; n != std {
 			t.Fatalf("got %v, want the 16 GB node that came back", n)

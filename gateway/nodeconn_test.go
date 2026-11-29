@@ -38,7 +38,7 @@ func TestNodeProtocolRange(t *testing.T) {
 
 // Only connections replaced soon after connecting count towards the warning, in a row.
 func TestNoteReplace(t *testing.T) {
-	g := &Gateway{flaps: map[string]*flapState{}}
+	g := withRoutingForTest(&Gateway{})
 	now := time.Now()
 	quick, lasted := now.Add(-time.Second), now.Add(-flapWindow)
 	for i, c := range []struct {
@@ -54,9 +54,11 @@ func TestNoteReplace(t *testing.T) {
 			t.Fatalf("replacement %d: got %d, want %d", i+1, got, c.want)
 		}
 	}
-	if _, ok := g.flaps["n2"]; ok || len(g.flaps) != 1 {
-		t.Fatal("state for other ids")
-	}
+	g.editRoutingForTest(func(rs *routingView) {
+		if _, ok := rs.flaps["n2"]; ok || len(rs.flaps) != 1 {
+			t.Fatal("state for other ids")
+		}
+	})
 }
 
 func TestCleanAgent(t *testing.T) {

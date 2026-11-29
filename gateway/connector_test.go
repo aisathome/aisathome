@@ -379,9 +379,7 @@ func (r *pilotRig) pilotNode(cred string, slots int) *nodeConn {
 		probEnd: pl.first.Add(r.g.acfg.probation), pilot: pl.pilot.ID, connector: pl.conn.ID, extUser: pl.pilot.User,
 		deadline: pl.pilot.Deadline, scienceOnly: pl.scienceOnly, closed: make(chan struct{}),
 		models: []protocol.ModelInfo{{Name: "m", Roles: []string{"deep"}, Slots: slots}}}
-	r.g.mu.Lock()
-	r.g.node[n.id] = n
-	r.g.mu.Unlock()
+	r.g.addNodeForTest(n)
 	return n
 }
 
@@ -540,9 +538,8 @@ func TestPilotSweep(t *testing.T) {
 	p, _ := r.g.sci.pilot("boinc", id)
 	r.g.accounts.SetPilotChat(p.account, false)
 	r.g.sweepNodes()
-	r.g.mu.Lock()
-	so := n.scienceOnly
-	r.g.mu.Unlock()
+	var so bool
+	r.g.editRoutingForTest(func(*routingView) { so = n.scienceOnly })
 	if !so {
 		t.Fatal("switch off: the pilot still serves chat")
 	}
@@ -553,9 +550,7 @@ func TestPilotSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.g.sweepNodes()
-	r.g.mu.Lock()
-	so = n.scienceOnly
-	r.g.mu.Unlock()
+	r.g.editRoutingForTest(func(*routingView) { so = n.scienceOnly })
 	if !so {
 		t.Fatal("pilots_chat_enabled off: the pilot still serves chat")
 	}
@@ -632,10 +627,10 @@ func TestPilotCredit(t *testing.T) {
 	}
 	// Withheld (a guard held the pilot): final 0, with the reason.
 	r.g.holdNode(n2, guardHit{rule: "download-and-execute", why: "x"}, "req")
-	r.g.mu.Lock()
-	delete(r.g.node, n.id) // test nodes have no connection to close
-	delete(r.g.node, n2.id)
-	r.g.mu.Unlock()
+	r.g.editRoutingForTest(func(rs *routingView) {
+		delete(rs.node, n.id) // test nodes have no connection to close
+		delete(rs.node, n2.id)
+	})
 	r.want(200, "POST", pilotsPath+"/"+id2+"/reported", testConnectorKey, map[string]any{"outcome": "success"})
 	r.advance(24 * time.Hour)
 	if c := credit(id2); c["final"] != true || c["credit"] != 0.0 || c["withheld"] != "guard: download-and-execute" {
@@ -766,9 +761,7 @@ func TestPilotDemand(t *testing.T) {
 		t.Fatalf("science: %v", sci)
 	}
 	// One node with one slot online: 5 sessions - 2 = 3 → 2 pilots; buffer 3, none unsent.
-	r.g.mu.Lock()
-	r.g.node["home"] = &nodeConn{id: "home", token: "home-token", operator: "owner", models: []protocol.ModelInfo{{Name: "m", Slots: 1}}}
-	r.g.mu.Unlock()
+	r.g.addNodeForTest(&nodeConn{id: "home", token: "home-token", operator: "owner", models: []protocol.ModelInfo{{Name: "m", Slots: 1}}})
 	d = demand()
 	if num(d, "target") != 2 || num(d, "pilots_wanted") != 2 || num(d["science"].(map[string]any), "slots_online") != 1 {
 		t.Fatalf("with one slot online: %v", d)
@@ -810,9 +803,7 @@ func TestPilotDemand(t *testing.T) {
 	}
 	r.g.spendCap = nil
 	// This connector's own pilots online are not counted as slots (they are outstanding already).
-	r.g.mu.Lock()
-	r.g.node[ps[0].ID] = &nodeConn{id: ps[0].ID, pilot: ps[0].ID, connector: "boinc", models: []protocol.ModelInfo{{Name: "m", Slots: 1}}}
-	r.g.mu.Unlock()
+	r.g.addNodeForTest(&nodeConn{id: ps[0].ID, pilot: ps[0].ID, connector: "boinc", models: []protocol.ModelInfo{{Name: "m", Slots: 1}}})
 	if d = demand(); num(d["science"].(map[string]any), "slots_online") != 1 {
 		t.Fatalf("own pilot counted as a slot: %v", d)
 	}
@@ -935,10 +926,10 @@ func TestPilotNotOwnForPlacement(t *testing.T) {
 	if got != n {
 		t.Fatalf("picked %v", got)
 	}
-	r.g.mu.Lock()
-	defer r.g.mu.Unlock()
-	if len(r.g.shares) != 1 || r.g.shares[0].op != n.operator {
-		t.Fatalf("the own pilot's placement was not counted toward its share: %+v", r.g.shares)
+	var shares []shareEntry
+	r.g.editRoutingForTest(func(rs *routingView) { shares = append([]shareEntry(nil), rs.shares...) })
+	if len(shares) != 1 || shares[0].op != n.operator {
+		t.Fatalf("the own pilot's placement was not counted toward its share: %+v", shares)
 	}
 }
 
@@ -960,10 +951,10 @@ func reportedDuringRegistration(t *testing.T, drop bool) {
 	r.bind(id, "5")
 	var hooked, routable atomic.Bool
 	r.g.pilotRegistered = func(pid string) {
-		r.g.mu.Lock()
-		n := r.g.node[pid]
-		routable.Store(n != nil && (&route{class: ClassScience, project: "lab"}).allows(n, r.clock()))
-		r.g.mu.Unlock()
+		r.g.editRoutingForTest(func(rs *routingView) {
+			n := rs.node[pid]
+			routable.Store(n != nil && (&route{class: ClassScience, project: "lab"}).allows(n, r.clock()))
+		})
 		hooked.Store(true) // before the close below reaches the client
 		r.g.sci.endPilot("boinc", pid, "reported: success", r.clock())
 		if drop {
@@ -994,13 +985,13 @@ func reportedDuringRegistration(t *testing.T, drop bool) {
 	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
 		t.Fatalf("not closed as ended: %v", err)
 	}
-	r.g.mu.Lock()
-	for _, n := range r.g.node {
-		if (&route{class: ClassScience, project: "lab"}).allows(n, r.clock()) {
-			t.Error("the ended pilot is routable")
+	r.g.editRoutingForTest(func(rs *routingView) {
+		for _, n := range rs.node {
+			if (&route{class: ClassScience, project: "lab"}).allows(n, r.clock()) {
+				t.Error("the ended pilot is routable")
+			}
 		}
-	}
-	r.g.mu.Unlock()
+	})
 	for deadline := time.Now().Add(5 * time.Second); r.g.NodeCount() != 0; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the reported pilot stayed registered")
@@ -1063,10 +1054,11 @@ func TestPilotRechecksAccountWhenRegistered(t *testing.T) {
 			go readClose(ctx, c)
 			var n *nodeConn
 			for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-				r.g.mu.Lock()
-				n = r.g.node[id]
-				ready := n != nil && !n.registering
-				r.g.mu.Unlock()
+				var ready bool
+				r.g.editRoutingForTest(func(rs *routingView) {
+					n = rs.node[id]
+					ready = n != nil && !n.registering
+				})
 				if ready {
 					break
 				}
@@ -1074,9 +1066,8 @@ func TestPilotRechecksAccountWhenRegistered(t *testing.T) {
 					t.Fatal("the pilot never became routable")
 				}
 			}
-			r.g.mu.Lock()
-			chat := (&route{class: ClassChat}).allows(n, r.clock())
-			r.g.mu.Unlock()
+			var chat bool
+			r.g.editRoutingForTest(func(*routingView) { chat = (&route{class: ClassChat}).allows(n, r.clock()) })
 			if chat {
 				t.Error("a pilot whose account turned chat off while it registered serves chat")
 			}
@@ -1098,10 +1089,11 @@ func TestPilotReportedDropsOnDatabaseError(t *testing.T) {
 	closed := make(chan error, 1)
 	go func() { closed <- readClose(ctx, c) }()
 	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		r.g.mu.Lock()
-		n := r.g.node[id]
-		ready := n != nil && !n.registering
-		r.g.mu.Unlock()
+		var ready bool
+		r.g.editRoutingForTest(func(rs *routingView) {
+			n := rs.node[id]
+			ready = n != nil && !n.registering
+		})
 		if ready {
 			break
 		}

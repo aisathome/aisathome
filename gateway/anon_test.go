@@ -398,9 +398,10 @@ func TestAnonAdmission(t *testing.T) {
 // Requests waiting elsewhere do not hold back the probes of a node without an account that no request
 // may use yet; once admitted, its probes yield like any node's.
 func TestAnonReserve(t *testing.T) {
-	g := &Gateway{node: map[string]*nodeConn{}, waiting: map[*route]struct{}{{class: ClassScience}: {}}}
+	g := withRoutingForTest(&Gateway{})
+	g.editRoutingForTest(func(rs *routingView) { rs.waiting[&route{class: ClassScience}] = struct{}{} })
 	n := &nodeConn{id: "a-1", anon: true, models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1}}}
-	g.node[n.id] = n
+	g.addNodeForTest(n)
 	if !g.mcReserve(n, "qwen3.8-27b") {
 		t.Fatal("a node in admission gave no slot for a probe while a request waits elsewhere")
 	}
@@ -527,9 +528,7 @@ func TestAnonExpiryNeverUnholdsALiveNode(t *testing.T) {
 	}
 	n := &nodeConn{id: id, account: acct, anon: true, admitted: true, token: token, held: true, conn: wsPair(t),
 		operator: "op", models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Roles: []string{"deep"}, Slots: 1}}}
-	g.mu.Lock()
-	g.node[id] = n
-	g.mu.Unlock()
+	g.addNodeForTest(n)
 	mu.Lock()
 	now = t0.Add(anonHeldKeep + time.Minute)
 	mu.Unlock()
@@ -548,18 +547,19 @@ func TestAnonExpiryNeverUnholdsALiveNode(t *testing.T) {
 	}
 	g.sweepHook.Store(&hook)
 	g.sweepNodes()
-	g.mu.Lock()
-	held, there := n.held, g.node[id] == n
-	usable := (&route{class: ClassScience, exclude: map[string]bool{}}).allows(n, time.Now())
-	g.mu.Unlock()
+	var held, there, usable bool
+	g.editRoutingForTest(func(rs *routingView) {
+		held, there = n.held, rs.node[id] == n
+		usable = (&route{class: ClassScience, exclude: map[string]bool{}}).allows(n, time.Now())
+	})
 	if there && (!held || usable) {
 		t.Fatalf("a guard-held node is usable again during its deletion (held %v, science allowed %v)", held, usable)
 	}
 	<-expired
 	g.sweepHook.Store(nil)
-	g.mu.Lock()
-	held = n.held
-	g.mu.Unlock()
+	g.editRoutingForTest(func(*routingView) {
+		held = n.held
+	})
 	if !held {
 		t.Fatal("the deleted node is not marked held")
 	}

@@ -33,9 +33,7 @@ func newStickyRig(t *testing.T) *stickyRig {
 func (s *stickyRig) node(id, operator string, ctx int) *nodeConn {
 	n := &nodeConn{id: id, operator: operator, pending: map[string]*pendingReq{},
 		closed: make(chan struct{}), models: []protocol.ModelInfo{{Name: "m", Roles: []string{"deep"}, Slots: 1, Ctx: ctx}}}
-	s.g.mu.Lock()
-	s.g.node[id] = n
-	s.g.mu.Unlock()
+	s.g.addNodeForTest(n)
 	return n
 }
 
@@ -106,7 +104,8 @@ func TestPickStickyBusyGoesElsewhere(t *testing.T) {
 	s.node("a", "op", 0)
 	s.node("b", "op", 0)
 	home := s.serve(s.route("alice", turn("p", 1)), turn("p", 1))
-	busy := s.g.node[home]
+	var busy *nodeConn
+	s.g.editRoutingForTest(func(rs *routingView) { busy = rs.node[home] })
 	busy.inflight = 1 // its one slot is taken
 	away := s.serve(s.route("alice", turn("p", 2)), turn("p", 2))
 	if away == "" || away == home {
@@ -138,7 +137,7 @@ func TestPickStickyLongestAndShort(t *testing.T) {
 	a.inflight = 0
 	short := strings.Repeat("s", stickyMin*cacheBlock-1)
 	s.g.pcache.served("b", "alice", short, "", now, true)
-	s.g.rr = 0 // round-robin starts at a
+	s.g.editRoutingForTest(func(rs *routingView) { rs.rr = 0 }) // round-robin starts at a
 	if n, _ := s.g.pick(s.route("alice", short+"more")); n != a {
 		t.Fatalf("a %d-byte prefix made the pick sticky (%s)", len(short), n.id)
 	}
@@ -170,7 +169,7 @@ func TestPickStickyPolicyFirst(t *testing.T) {
 			vol := s.node("vol", "volunteer", 16384) // holds the conversation
 			own := s.node("own", "me", 32768)        // the requester's own node, free
 			for i := 0; i < 6; i++ {                 // others served lately: vol is under its share
-				s.g.shares = append(s.g.shares, shareEntry{time.Now(), "someone", 0})
+				s.g.editRoutingForTest(func(rs *routingView) { rs.shares = append(rs.shares, shareEntry{time.Now(), "someone", 0}) })
 			}
 			s.g.pcache.served("vol", "alice", prompt, "", time.Now(), true)
 			rt := s.route("alice", prompt+"next")
@@ -179,7 +178,7 @@ func TestPickStickyPolicyFirst(t *testing.T) {
 				t.Fatalf("control: picked %v", n)
 			}
 			vol.inflight = 0
-			s.g.rr = 0 // round-robin starts at own: only a sticky pick that ignores the policy picks vol
+			s.g.editRoutingForTest(func(rs *routingView) { rs.rr = 0 }) // round-robin starts at own: only a sticky pick that ignores the policy picks vol
 			c.set(s, rt, vol)
 			if n, _ := s.g.pick(rt); n != own {
 				t.Fatalf("picked %v, want the requester's own node", n)
@@ -196,7 +195,7 @@ func TestPickStickyShareCap(t *testing.T) {
 	free := s.node("free", "otherop", 0)
 	now := time.Now()
 	for i := 0; i < 5; i++ {
-		s.g.shares = append(s.g.shares, shareEntry{now, "busyop", 0})
+		s.g.editRoutingForTest(func(rs *routingView) { rs.shares = append(rs.shares, shareEntry{now, "busyop", 0}) })
 	}
 	s.g.pcache.served("full", "alice", turn("p", 2), "", now, true)
 	if n, _ := s.g.pick(s.route("alice", turn("p", 3))); n != free {
@@ -226,14 +225,14 @@ func TestShareCapCountsConversations(t *testing.T) {
 		}
 		for _, who := range []string{"bob", "carol"} {
 			topic := fmt.Sprintf("%s-%d", who, k)
-			s.g.mu.Lock()
-			over, _ := s.g.overShareLocked(time.Now(), 0)
 			under, any := map[string]bool{}, false
-			for _, op := range []string{"a", "b", "c"} {
-				under[op] = !over(op)
-				any = any || under[op]
-			}
-			s.g.mu.Unlock()
+			s.g.editRoutingForTest(func(*routingView) {
+				over, _ := s.g.overShareLocked(time.Now(), 0)
+				for _, op := range []string{"a", "b", "c"} {
+					under[op] = !over(op)
+					any = any || under[op]
+				}
+			})
 			n := s.serve(s.route(who, turn(topic, 0)), turn(topic, 0))
 			if any && !under[n] {
 				t.Fatalf("%s's new conversation went to %s, over its share (under: %v)", who, n, under)
@@ -274,16 +273,19 @@ func TestShareCapNewConversations(t *testing.T) {
 func TestShareCapOncePerWindow(t *testing.T) {
 	s := newStickyRig(t)
 	s.node("a", "a", 0)
-	shares := func() int { s.g.mu.Lock(); defer s.g.mu.Unlock(); return len(s.g.shares) }
+	shares := func() (n int) {
+		s.g.editRoutingForTest(func(rs *routingView) { n = len(rs.shares) })
+		return n
+	}
 	for k := 0; k <= 3; k++ {
 		s.serve(s.route("alice", turn("session", k)), turn("session", k))
 	}
 	if n := shares(); n != 1 {
 		t.Fatalf("4 turns of one conversation counted %d times", n)
 	}
-	s.g.mu.Lock()
-	s.g.shares[0].at = time.Now().Add(-shareWindow - time.Second)
-	s.g.mu.Unlock()
+	s.g.editRoutingForTest(func(rs *routingView) {
+		rs.shares[0].at = time.Now().Add(-shareWindow - time.Second)
+	})
 	for k := 4; k <= 5; k++ {
 		s.serve(s.route("alice", turn("session", k)), turn("session", k))
 	}
@@ -437,7 +439,7 @@ func TestPersonalDataRefusedAtOnce(t *testing.T) {
 			s := newOwnRig(t)
 			s.g.start = time.Now().Add(-2 * startupGrace)
 			tc.set(s)
-			s.g.known["deep"] = time.Now()
+			s.g.editRoutingForTest(func(rs *routingView) { rs.known["deep"] = time.Now() })
 			rt := s.piiRoute(tc.acct)
 			start := time.Now()
 			n, _, why := s.g.pickWait(context.Background(), rt, start.Add(time.Minute))
@@ -466,7 +468,9 @@ func TestPersonalDataRefusedAtOnce(t *testing.T) {
 				!strings.Contains(l, `personal_data="an email address"`) || strings.Contains(l, "ola.nordmann") {
 				t.Fatalf("refusal log: %q", l)
 			}
-			if v := s.g.node["v"]; v.inflight != 0 {
+			var v *nodeConn
+			s.g.editRoutingForTest(func(rs *routingView) { v = rs.node["v"] })
+			if v.inflight != 0 {
 				t.Fatalf("another node got personal data: %d in flight", v.inflight)
 			}
 		})
@@ -566,9 +570,9 @@ func TestOwnOnlyReachesWaitingRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.g.sweepNodes()
-	s.g.mu.Lock()
-	vol.inflight = 0
-	s.g.mu.Unlock()
+	s.g.editRoutingForTest(func(*routingView) {
+		vol.inflight = 0
+	})
 	s.g.signal()
 	if n := <-got; n != nil {
 		t.Fatalf("a waiting request went to %v after the switch was turned on", n.id)

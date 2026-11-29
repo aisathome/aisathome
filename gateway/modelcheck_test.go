@@ -327,9 +327,9 @@ func TestModelCheckSaved(t *testing.T) {
 // A probe takes only a free slot of a node that may get requests, and never one a waiting request
 // could have.
 func TestModelCheckReserve(t *testing.T) {
-	g := &Gateway{node: map[string]*nodeConn{}, waiting: map[*route]struct{}{}}
+	g := withRoutingForTest(&Gateway{})
 	n := &nodeConn{id: "n-1", models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1}}}
-	g.node[n.id] = n
+	g.addNodeForTest(n)
 	if !g.mcReserve(n, "qwen3.8-27b") || n.inflight != 1 {
 		t.Fatalf("a free node: inflight %d", n.inflight)
 	}
@@ -341,8 +341,8 @@ func TestModelCheckReserve(t *testing.T) {
 		"paused":      func() { n.paused = true },
 		"held":        func() { n.held = true },
 		"registering": func() { n.registering = true },
-		"waiting":     func() { g.waiting[&route{}] = struct{}{} },
-		"replaced":    func() { g.node[n.id] = &nodeConn{id: n.id} },
+		"waiting":     func() { g.editRoutingForTest(func(rs *routingView) { rs.waiting[&route{}] = struct{}{} }) },
+		"replaced":    func() { g.addNodeForTest(&nodeConn{id: n.id}) },
 		"past its deadline": func() {
 			n.pilot, n.deadline = "p-1", time.Now().Add(-time.Minute)
 		},
@@ -352,8 +352,8 @@ func TestModelCheckReserve(t *testing.T) {
 			t.Errorf("%s: a slot was taken", name)
 		}
 		n.paused, n.held, n.registering, n.pilot, n.deadline, n.inflight = false, false, false, "", time.Time{}, 0
-		g.waiting = map[*route]struct{}{}
-		g.node[n.id] = n
+		g.editRoutingForTest(func(rs *routingView) { rs.waiting = map[*route]struct{}{} })
+		g.addNodeForTest(n)
 	}
 }
 
@@ -473,15 +473,16 @@ func TestModelCheckNoRepeatInAGroup(t *testing.T) {
 // A request waiting for a node that could use this one stops a probe on it.
 func TestModelCheckYields(t *testing.T) {
 	n := &nodeConn{id: "n-1", models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Roles: []string{"deep"}, Slots: 1, Ctx: 8192}}}
-	g := &Gateway{node: map[string]*nodeConn{"n-1": n}, waiting: map[*route]struct{}{}}
+	g := withRoutingForTest(&Gateway{})
+	g.addNodeForTest(n)
 	if g.mcWanted(n) {
 		t.Error("wanted with nothing waiting")
 	}
-	g.waiting[&route{want: "deep", class: ClassScience}] = struct{}{}
+	g.editRoutingForTest(func(rs *routingView) { rs.waiting[&route{want: "deep", class: ClassScience}] = struct{}{} })
 	if !g.mcWanted(n) {
 		t.Error("a waiting science request that could use the node does not stop the probe")
 	}
-	g.waiting = map[*route]struct{}{{want: "other-model", class: ClassChat}: {}}
+	g.editRoutingForTest(func(rs *routingView) { rs.waiting = map[*route]struct{}{{want: "other-model", class: ClassChat}: {}} })
 	if g.mcWanted(n) {
 		t.Error("a request for another model stops the probe")
 	}

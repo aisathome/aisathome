@@ -131,9 +131,8 @@ func (r *redoRig) node(id, token string, paused bool, models ...protocol.ModelIn
 		}
 	}()
 	waitFor(r.t, func() bool {
-		r.g.mu.Lock()
-		cn := r.g.node[id]
-		r.g.mu.Unlock()
+		var cn *nodeConn
+		r.g.editRoutingForTest(func(rs *routingView) { cn = rs.node[id] })
 		if cn == nil {
 			return false
 		}
@@ -725,12 +724,12 @@ func TestRedoNotForASlowClient(t *testing.T) {
 	}()
 	var p *pendingReq
 	waitFor(t, func() bool {
-		r.g.mu.Lock()
 		var nodes []*nodeConn
-		for _, n := range r.g.node {
-			nodes = append(nodes, n)
-		}
-		r.g.mu.Unlock()
+		r.g.editRoutingForTest(func(rs *routingView) {
+			for _, n := range rs.node {
+				nodes = append(nodes, n)
+			}
+		})
 		for _, n := range nodes {
 			n.mu.Lock()
 			for _, q := range n.pending {
