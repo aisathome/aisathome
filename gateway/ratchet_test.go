@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0
+package gateway
+
+import (
+	"errors"
+	"go/ast"
+	"go/build"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"os"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// The most the Gateway struct may have of each. Lower is welcome: lower the number here in the change
+// that lowers it. Raising one needs a sentence in the pull request saying why the new state or method
+// cannot live in its own type (CONTRIBUTING.md, "Gateway code").
+const (
+	maxGatewayFields  = 83  // fields of Gateway
+	maxGatewayMethods = 272 // methods declared on Gateway or *Gateway
+	maxFilesGatewayMu = 17  // non-test files that use the field Gateway.mu (lock, unlock or any other use)
+	maxFilesNodeMap   = 15  // non-test files that use the field Gateway.node (index, range, len, delete, ...)
+)
+
+// TestGatewayRatchets keeps the Gateway struct from growing: its fields, its methods, and the files that
+// reach its routing lock (mu) and its node map (node) directly.
+//
+// It parses the package's non-test files as the Linux build sees them and type-checks them with go/types,
+// so a use counts by the field it resolves to, whatever the variable is called (g.mu, gw.mu, rl.g.mu) and
+// however the line is written; a field named mu or node of another type does not count. Imports are not
+// loaded (only this package's own types matter, and the test stays fast and needs no toolchain), so a
+// selector named mu or node whose operand's type comes from an import cannot be resolved: it counts too,
+// and a gap in the typing can only raise a count, never hide a use.
+func TestGatewayRatchets(t *testing.T) {
+	pkg, info, files := typeCheckGateway(t)
+	obj, _ := pkg.Scope().Lookup("Gateway").(*types.TypeName)
+	if obj == nil {
+		t.Fatal("type Gateway not found")
+	}
+	named := obj.Type().(*types.Named)
+	st := named.Underlying().(*types.Struct)
+	fields := map[*types.Var]string{}
+	for i := range st.NumFields() {
+		if f := st.Field(i); f.Name() == "mu" || f.Name() == "node" {
+			fields[f] = f.Name()
+		}
+	}
+
+	uses := map[string]map[string]bool{"mu": {}, "node": {}} // field -> files that use it
+	for name, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			s := info.Selections[sel]
+			switch {
+			case s != nil && s.Kind() == types.FieldVal:
+				if field, ok := fields[s.Obj().(*types.Var)]; ok {
+					uses[field][name] = true
+				}
+			case s == nil && uses[sel.Sel.Name] != nil:
+				// Not resolved: a qualified name (pkg.mu), or an operand whose type comes from an import.
+				if id, ok := sel.X.(*ast.Ident); ok {
+					if _, isPkg := info.Uses[id].(*types.PkgName); isPkg {
+						return true
+					}
+				}
+				uses[sel.Sel.Name][name] = true
+			}
+			return true
+		})
+	}
+
+	check := func(what string, got, limit int, files map[string]bool) {
+		t.Helper()
+		switch {
+		case got > limit:
+			list := ""
+			if files != nil {
+				list = " (" + strings.Join(sortedKeys(files), ", ") + ")"
+			}
+			t.Errorf("%s: %d, more than the %d this test allows%s.\n"+
+				"Lower numbers are welcome, and the number should then be lowered in this test. Raising one\n"+
+				"needs a sentence in the pull request saying why the new state or method cannot live in its own\n"+
+				"type (CONTRIBUTING.md, \"Gateway code\").", what, got, limit, list)
+		case got < limit:
+			t.Logf("%s: %d, below the %d allowed: lower the number in this test", what, got, limit)
+		}
+	}
+	check("fields of Gateway", st.NumFields(), maxGatewayFields, nil)
+	check("methods of Gateway", named.NumMethods(), maxGatewayMethods, nil)
+	check("non-test files using Gateway.mu", len(uses["mu"]), maxFilesGatewayMu, uses["mu"])
+	check("non-test files using Gateway.node", len(uses["node"]), maxFilesNodeMap, uses["node"])
+}
+
+// typeCheckGateway parses this package's non-test files for linux/amd64 and type-checks them without
+// loading their imports. The errors that follow from the missing imports are expected and ignored.
+func typeCheckGateway(t *testing.T) (*types.Package, *types.Info, map[string]*ast.File) {
+	t.Helper()
+	ctxt := build.Default
+	ctxt.GOOS, ctxt.GOARCH = "linux", "amd64"
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	files := map[string]*ast.File{}
+	var list []*ast.File
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		if ok, err := ctxt.MatchFile(".", name); err != nil {
+			t.Fatal(err)
+		} else if !ok {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = f
+		list = append(list, f)
+	}
+	conf := types.Config{Importer: noImports{}, Error: func(error) {}}
+	info := &types.Info{Selections: map[*ast.SelectorExpr]*types.Selection{}, Uses: map[*ast.Ident]types.Object{}}
+	pkg, _ := conf.Check("gateway", fset, list, info)
+	return pkg, info, files
+}
+
+// noImports loads no package; go/types then stands in a placeholder for each import.
+type noImports struct{}
+
+func (noImports) Import(string) (*types.Package, error) {
+	return nil, errors.New("imports are not loaded")
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
