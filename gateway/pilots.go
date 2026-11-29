@@ -21,7 +21,8 @@
 // docs/credit.md: nothing for self-served, failed or undelivered answers) into the pilot's record,
 // capped per pilot and per account and UTC day, and never into the public ledger: pilot credit is
 // granted through the connector (BOINC's own statistics), not the gateway's /stats/ exports. It
-// becomes final pilotCreditHold after the pilot's last disconnect, once it has ended; it is withheld
+// becomes final its connector's credit hold (credit_hold_minutes, a day by default) after the pilot's
+// last disconnect, once it has ended; it is withheld
 // (final 0) if a guard held the pilot, and the gateway's model check (modelcheck.go), when it withholds, the same way
 // (withholdPilotCredit).
 //
@@ -56,8 +57,6 @@ const (
 var pilotStates = []string{PilotCreated, PilotBound, PilotConnected, PilotDisconnected, PilotEnded}
 
 const (
-	// pilotCreditHold: a pilot's credit becomes final this long after its last disconnect.
-	pilotCreditHold = 24 * time.Hour
 	// pilotSeenEvery: how often connected pilots record that they are still connected, so that a
 	// gateway restart counts their serve time up to then.
 	pilotSeenEvery = time.Minute
@@ -580,8 +579,9 @@ type pilotCredit struct {
 	Withheld string     `json:"withheld,omitempty"`
 }
 
-// creditView is p's credit as of now.
-func (p *Pilot) creditView(now time.Time) pilotCredit {
+// creditView is p's credit as of now, final hold after its last disconnect (its connector's
+// creditHold).
+func (p *Pilot) creditView(now time.Time, hold time.Duration) pilotCredit {
 	v := pilotCredit{Pilot: p.ID, State: p.State, Withheld: p.Withheld}
 	if p.State != PilotEnded {
 		return v
@@ -593,7 +593,7 @@ func (p *Pilot) creditView(now time.Time) pilotCredit {
 	if last == nil {
 		last = &p.Created
 	}
-	at := last.Add(pilotCreditHold)
+	at := last.Add(hold)
 	v.FinalAt = &at
 	if now.Before(at) {
 		return v

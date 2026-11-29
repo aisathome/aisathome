@@ -93,7 +93,9 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   hour, 2026-11-18, one measurement); they are to be tuned once the first pilots are measured.
 - **Final after a hold.** A pilot's credit becomes final 24 hours after its last disconnect, once
   it has ended (`GET /v1/connectors/{id}/pilots/{pid}/credit` says `final` and `final_at`; the
-  connector passes the final number on). Until then it can still be withheld.
+  connector passes the final number on). Until then it can still be withheld. A connector's
+  `credit_hold_minutes` changes the 24 hours ([gateway.md](gateway.md)); only a test gateway whose
+  connector grants no credit shortens it.
 - **Withheld.** If a guard holds the pilot, its credit is withheld (`withheld: "guard: <rule>"`)
   and its final credit is 0. The gateway's model check withholds it the same way (`withheld: "model
   check"`) once its `withhold` switch is on (off: observe-only; [modelcheck.md](modelcheck.md)). Its
