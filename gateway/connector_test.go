@@ -1117,6 +1117,60 @@ func TestPilotRechecksAccountWhenRegistered(t *testing.T) {
 	}
 }
 
+// An opt-out saved while a pilot registers wins, also when it lands between registration reading the
+// account (still opted in) and applying what it read, and its sweep runs right away: that sweep waits
+// for the registration and applies the opt-out after it, rather than being overwritten by it.
+func TestPilotOptOutWhileRegisteringWins(t *testing.T) {
+	r := newPilotRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled = true })
+	srv := httptest.NewServer(r.g.Handler())
+	defer srv.Close()
+	id, cred := r.create()
+	r.bind(id, "5")
+	p, _ := r.g.sci.pilot("boinc", id)
+	if err := r.g.accounts.SetPilotChat(p.account, true); err != nil {
+		t.Fatal(err)
+	}
+	var armed atomic.Bool
+	swept := make(chan struct{})
+	hook := func() {
+		r.g.mu.Lock()
+		n := r.g.node[id]
+		registering := n != nil && n.registering
+		r.g.mu.Unlock()
+		if !registering || !armed.CompareAndSwap(true, false) {
+			return
+		}
+		// The volunteer opts out (the account page saves it, then sweeps).
+		if err := r.g.accounts.SetPilotChat(p.account, false); err != nil {
+			t.Error(err)
+		}
+		go func() { r.g.sweepNodes(); close(swept) }()
+		select { // the sweep may finish now only if it does not wait for the registration
+		case <-swept:
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	r.g.sweepHook.Store(&hook)
+	defer r.g.sweepHook.Store(nil)
+	armed.Store(true)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c := dialPilot(t, ctx, srv, id, cred)
+	go readClose(ctx, c)
+	select {
+	case <-swept:
+	case <-ctx.Done():
+		t.Fatal("the opt-out's sweep never ran")
+	}
+	r.g.mu.Lock()
+	n := r.g.node[id]
+	ok := n != nil && !n.registering && n.scienceOnly
+	r.g.mu.Unlock()
+	if !ok {
+		t.Fatal("a pilot whose account opted out while it registered still serves chat")
+	}
+}
+
 // A report ends the pilot's connection even when the record cannot be written or read back: a
 // reported pilot never keeps serving until its deadline.
 func TestPilotReportedDropsOnDatabaseError(t *testing.T) {

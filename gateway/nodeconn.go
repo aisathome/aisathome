@@ -542,21 +542,33 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 			g.pilotRegistered(n.pilot)
 		}
 		// Its account, link and switch are read again too: authPilot's answer is from before hello.
+		// The read and the write that applies it hold sweepMu, as sweepNodes does: a change saved
+		// meanwhile (an opt-out of chat, a ban) is either read here or applied by the sweep that
+		// follows it, which waits for this one; never overwritten by an older read.
 		p, err := g.sci.pilot("", n.pilot)
+		g.sweepMu.Lock()
 		first, chatOn, live := g.accounts.pilotAccountState(n.account, n.connector, n.extUser)
 		c := g.connector(n.connector)
+		if h := g.sweepHook.Load(); h != nil { // tests: something happens between the read and the write
+			(*h)()
+		}
+		code, why := websocket.StatusPolicyViolation, ""
 		switch {
 		case err != nil:
-			n.conn.Close(websocket.StatusTryAgainLater, "pilot records unavailable, try again")
+			code, why = websocket.StatusTryAgainLater, "pilot records unavailable, try again"
 		case p.State != PilotConnected:
-			n.conn.Close(websocket.StatusPolicyViolation, "this pilot has ended")
+			why = "this pilot has ended"
 		case !live || c == nil:
-			n.conn.Close(websocket.StatusPolicyViolation, "this pilot's account is closed")
+			why = "this pilot's account is closed"
 		default:
 			g.mu.Lock()
 			n.probEnd, n.scienceOnly = first.Add(g.acfg.probation), pilotScienceOnly(c, n.extUser, chatOn)
 			n.registering = false
 			g.mu.Unlock()
+		}
+		g.sweepMu.Unlock()
+		if why != "" { // not under sweepMu: a close handshake may take seconds
+			n.conn.Close(code, why)
 		}
 	}
 	if old != nil { // reconnect replaces the stale connection; its close handshake may stall
