@@ -230,6 +230,12 @@ type fakeEngine struct {
 	stopped    atomic.Bool
 	stuck      chan struct{} // when set, Run returns only once it is closed: an engine slow to stop
 	loading    atomic.Bool   // /health answers 503, as llama-server does while it loads the model
+	// keyFile is the engine's --api-key-file: as llama-server, every request but /health must
+	// carry its key, or gets 401 (counted in refused). keyMode is the file's mode when Run read it.
+	keyFile string
+	keyMode os.FileMode
+	key     string
+	refused atomic.Int64
 }
 
 func (f *fakeEngine) Stop()    {}
@@ -243,11 +249,27 @@ func (f *fakeEngine) Run(ctx context.Context) error {
 	for i := 0; i < f.failRuns; i++ {
 		f.onExit(errors.New("exit status 1"), time.Millisecond)
 	}
+	if f.keyFile != "" {
+		fi, err := os.Stat(f.keyFile)
+		if err != nil {
+			return err
+		}
+		b, err := os.ReadFile(f.keyFile)
+		if err != nil {
+			return err
+		}
+		f.keyMode, f.key = fi.Mode().Perm(), strings.TrimSpace(string(b))
+	}
 	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(f.port)))
 	if err != nil {
 		return err
 	}
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.key != "" && r.URL.Path != "/health" && r.Header.Get("Authorization") != "Bearer "+f.key {
+			f.refused.Add(1)
+			http.Error(w, `{"error":{"code":401,"message":"Invalid API Key","type":"authentication_error"}}`, http.StatusUnauthorized)
+			return
+		}
 		switch r.URL.Path {
 		case "/health":
 			if f.loading.Load() {
@@ -334,11 +356,12 @@ func newRig(t *testing.T) *rig {
 		Summary:      filepath.Join(r.slot, "summary.json"),
 	}
 	r.d = Deps{
-		Log:  slog.New(slog.NewTextHandler(lockedWriter{&r.logm, r.log}, nil)),
-		Tick: 10 * time.Millisecond,
-		Now:  func() time.Time { return time.Now().Add(time.Duration(r.skew.Load())) },
+		WorkDir: r.slot,
+		Log:     slog.New(slog.NewTextHandler(lockedWriter{&r.logm, r.log}, nil)),
+		Tick:    10 * time.Millisecond,
+		Now:     func() time.Time { return time.Now().Add(time.Duration(r.skew.Load())) },
 		NewEngine: func(cmd engine.Command, s setup.EngineSettings, onExit func(error, time.Duration)) Engine {
-			r.eng.port, r.eng.onExit = s.Port, onExit
+			r.eng.port, r.eng.onExit, r.eng.keyFile = s.Port, onExit, s.APIKeyFile
 			return r.eng
 		},
 		AgentConfig: func(c *node.Config) {
@@ -777,6 +800,56 @@ func TestAccountKeyNeverLeaves(t *testing.T) {
 	}
 	if !strings.Contains(r.gw.wire(), "Authorization: Bearer "+testCred) {
 		t.Error("the pilot did not authenticate with its credential")
+	}
+}
+
+// The engine runs with an API key of the pilot's own, new for each run, in a file only its owner
+// can read in the pilot's folder, removed when the pilot ends. Every request the pilot and its agent
+// make to the engine carries it (the fake engine refuses any other but /health, as llama-server
+// does), and it appears neither in the log nor in the summary nor on the gateway's wire.
+func TestEngineKey(t *testing.T) {
+	r := newRig(t)
+	r.o.IdleExit = 500 * time.Millisecond
+	ch := r.run(context.Background())
+	connected(t, r.gw)
+	r.gw.request(t, "r1")
+	r.gw.until(t, "request r1 done", func() bool { return r.gw.done["r1"] != "" })
+	if res := wait(t, ch, 10*time.Second); res.Code != 0 {
+		t.Fatalf("result %+v", res)
+	}
+	r.gw.mu.Lock()
+	done := r.gw.done["r1"]
+	r.gw.mu.Unlock()
+	if done != protocol.TypeDone {
+		t.Errorf("request r1 ended with %q, want done", done)
+	}
+	if n := r.eng.refused.Load(); n != 0 {
+		t.Errorf("%d requests to the engine without its key", n)
+	}
+	first := r.eng.key
+	if len(first) != 64 || r.eng.keyFile != filepath.Join(r.slot, engineKeyFile) {
+		t.Errorf("key %q in %q", first, r.eng.keyFile)
+	}
+	if runtime.GOOS != "windows" && r.eng.keyMode != 0o600 {
+		t.Errorf("key file mode %v, want 0600", r.eng.keyMode)
+	}
+	if _, err := os.Stat(r.eng.keyFile); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the key file outlived the pilot: %v", err)
+	}
+	summary, _ := os.ReadFile(r.o.Summary)
+	for what, s := range map[string]string{"gateway": r.gw.wire(), "log": r.logs(), "summary": string(summary)} {
+		if strings.Contains(s, first) {
+			t.Errorf("the engine's key appears in the %s", what)
+		}
+	}
+	// A file left in its place (a run that was killed) is replaced, and the next run's key differs.
+	os.WriteFile(r.eng.keyFile, []byte(first+"\n"), 0o644)
+	r2 := newRig(t)
+	r2.slot, r2.d.WorkDir = r.slot, r.slot
+	r2.o.IdleExit = 300 * time.Millisecond
+	wait(t, r2.run(context.Background()), 10*time.Second)
+	if r2.eng.key == first || r2.eng.key == "" || (runtime.GOOS != "windows" && r2.eng.keyMode != 0o600) {
+		t.Errorf("second run: key %q (first %q), mode %v", r2.eng.key, first, r2.eng.keyMode)
 	}
 }
 

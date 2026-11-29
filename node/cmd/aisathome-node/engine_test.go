@@ -60,23 +60,46 @@ func fakeLlamaServer(dir string, args []string) {
 	os.WriteFile(filepath.Join(dir, "pid.tmp"), []byte(strconv.Itoa(os.Getpid())), 0o600)
 	os.Rename(filepath.Join(dir, "pid.tmp"), filepath.Join(dir, "pid"))
 	fmt.Fprintln(os.Stderr, "fake llama-server: GGML_NO_BACKTRACE="+os.Getenv("GGML_NO_BACKTRACE"))
-	host, port := "", ""
+	host, port, key := "", "", ""
 	for i := 0; i+1 < len(args); i++ {
 		switch args[i] {
 		case "--host":
 			host = args[i+1]
 		case "--port":
 			port = args[i+1]
+		case "--api-key-file": // as llama-server: read at the start, one key per line
+			b, err := os.ReadFile(args[i+1])
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "fake llama-server: --api-key-file:", err)
+				os.Exit(1)
+			}
+			key = strings.TrimSpace(string(b))
+			if fi, err := os.Stat(args[i+1]); err == nil {
+				os.WriteFile(filepath.Join(dir, "key-mode"), []byte(fi.Mode().Perm().String()), 0o600)
+			}
 		}
 	}
-	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"status":"ok"}`) })
+	// With a key, every request but /health needs it (llama-server's public endpoints); a refused
+	// request is recorded in "refused".
+	mux := http.NewServeMux()
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if key != "" && r.URL.Path != "/health" && r.Header.Get("Authorization") != "Bearer "+key {
+			f, _ := os.OpenFile(filepath.Join(dir, "refused"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+			fmt.Fprintln(f, r.URL.Path)
+			f.Close()
+			http.Error(w, `{"error":{"code":401,"message":"Invalid API Key"}}`, http.StatusUnauthorized)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"status":"ok"}`) })
 	// The speed test's two calls (node/setup SpeedTest), answered at once with 40 tokens/s.
-	http.HandleFunc("/tokenize", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"tokens":[1,2,3,4]}`) })
-	http.HandleFunc("/completion", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/tokenize", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"tokens":[1,2,3,4]}`) })
+	mux.HandleFunc("/completion", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"timings":{"prompt_n":32000,"prompt_ms":17000,"predicted_n":256,"predicted_per_second":40}}`)
 	})
 	// A completion that streams until the client goes (the pilot's stop test).
-	http.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		for {
 			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\"},\"finish_reason\":null}]}\n\n")
@@ -88,7 +111,7 @@ func fakeLlamaServer(dir string, args []string) {
 			}
 		}
 	})
-	http.ListenAndServe(net.JoinHostPort(host, port), nil)
+	(&http.Server{Addr: net.JoinHostPort(host, port), Handler: handler}).ListenAndServe()
 }
 
 func freePort(t *testing.T) int {

@@ -130,3 +130,30 @@ func TestSpeedTestFailures(t *testing.T) {
 		t.Error("engine down: no error")
 	}
 }
+
+// With a key, both of the speed test's requests carry it as a bearer token (llama-server
+// --api-key-file refuses /tokenize and /completion without it).
+func TestSpeedTestKey(t *testing.T) {
+	var body map[string]any
+	inner := fakeEngine(t, 30, &body)
+	var auth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = append(auth, r.URL.Path+" "+r.Header.Get("Authorization"))
+		if r.Header.Get("Authorization") != "Bearer k" {
+			http.Error(w, "Invalid API Key", http.StatusUnauthorized)
+			return
+		}
+		inner.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	if _, err := SpeedTest(context.Background(), HTTPEngine{BaseURL: srv.URL}, 10, 8); err == nil {
+		t.Error("no key, yet the test passed")
+	}
+	auth = nil
+	if _, err := SpeedTest(context.Background(), HTTPEngine{BaseURL: srv.URL, Key: "k"}, 10, 8); err != nil {
+		t.Fatal(err)
+	}
+	if len(auth) != 2 || auth[0] != "/tokenize Bearer k" || auth[1] != "/completion Bearer k" {
+		t.Errorf("requests %q", auth)
+	}
+}

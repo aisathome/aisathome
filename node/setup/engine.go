@@ -68,6 +68,11 @@ type EngineSettings struct {
 	// --spec-draft-n-max. Spec empty: none.
 	Spec, SpecType, Draft string
 	DraftMax              int
+	// APIKeyFile, when set, is a file holding the key llama-server requires on every request but
+	// /health (--api-key-file; Authorization: Bearer <key>): the BOINC pilot's, a key of its own
+	// for each run, so that other programs of the machine's users cannot use the engine or read its
+	// /slots and /metrics. Empty: no key (the installer's engine).
+	APIKeyFile string
 }
 
 // WithSpec is e with drafter d, whose model file is at draft.
@@ -134,6 +139,9 @@ func (e EngineSettings) Args() []string {
 	}
 	if e.Spec != "" {
 		args = append(args, "--spec-type", e.SpecType, "-md", e.Draft, "--spec-draft-n-max", strconv.Itoa(e.DraftMax))
+	}
+	if e.APIKeyFile != "" {
+		args = append(args, "--api-key-file", e.APIKeyFile)
 	}
 	return args
 }
