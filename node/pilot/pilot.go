@@ -93,7 +93,8 @@ type Options struct {
 	// default 15 min.
 	EngineWait time.Duration
 	// CacheRAMMiB is the engine's prompt cache in RAM (llama-server --cache-ram). 0 = by the BOINC
-	// client's memory limit (boincCacheRAM); negative = none; positive = that many MiB.
+	// client's memory limit (boincCacheRAM); negative = none; positive = that many MiB, at most
+	// maxCacheRAMMiB.
 	CacheRAMMiB int
 	// BOINCDir is the BOINC client's data folder, whose memory preferences size the cache; "" =
 	// the folder the task's slot is in (the working folder is <data>/slots/<n>).
@@ -667,6 +668,9 @@ func cacheRAM(o Options, ramMiB int) (int, string) {
 	switch {
 	case o.CacheRAMMiB < 0:
 		return 0, "--cache-ram 0"
+	case o.CacheRAMMiB > maxCacheRAMMiB:
+		return maxCacheRAMMiB, fmt.Sprintf("--cache-ram %d, capped at %d MiB: the task declares %d MiB to BOINC",
+			o.CacheRAMMiB, maxCacheRAMMiB, pilotMemoryBoundMiB)
 	case o.CacheRAMMiB > 0:
 		return o.CacheRAMMiB, "--cache-ram"
 	}

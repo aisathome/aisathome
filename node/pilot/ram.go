@@ -39,6 +39,20 @@ const (
 // big-tier pilot started serving, before its cache filled (RTX 3090, 32 GB host, 2026-11-28).
 const pilotBaseRAMMiB = 3072
 
+// pilotMemoryBoundMiB is the memory a pilot declares to BOINC: the work unit's rsc_memory_bound in
+// boinc/templates/pilot_in.xml (6 GiB, 6442450944 bytes; a test keeps the two the same). The project's
+// scheduler sends a work unit only to a host whose usable RAM (the RAM times the client's higher
+// limit, 90 % by default) is at least this, and the client, before it has seen this app version run,
+// starts a task only while this much is left under its current limit. The pilot keeps itself under it
+// (maxCacheRAMMiB), so the bound is what it really uses at most, and a 16 GB machine (about 7.8 GiB
+// under the default 50 % while in use) can start one.
+const pilotMemoryBoundMiB = 6144
+
+// maxCacheRAMMiB is the largest prompt cache the pilot gives the engine, whatever the client's limit
+// or --cache-ram (which a work unit may set too) says: with pilotBaseRAMMiB it stays within
+// pilotMemoryBoundMiB. 3 GiB holds two or three agent conversations (1-1.5 GiB each).
+const maxCacheRAMMiB = pilotMemoryBoundMiB - pilotBaseRAMMiB
+
 // minCacheRAMMiB: a smaller cache holds no agent conversation (one is 1-1.5 GiB, and llama-server
 // drops an entry larger than its cache), so the pilot runs without one rather than keep RAM for
 // nothing.
@@ -154,16 +168,17 @@ func ramPrefs(path string) (ramPct, bool, bool, error) {
 
 // boincCacheRAM is the prompt cache for a pilot on a machine with ramMiB of RAM whose BOINC client
 // lets its tasks use pct per cent of it: the whole pilot (pilotBaseRAMMiB and the cache) within half
-// of that, so the volunteer's other projects keep the other half; at most setup.CacheRAMMaxMiB; none
-// below minCacheRAMMiB. With the RAM unknown, the installer's fallback (setup.CacheRAMUnknownMiB).
-// On a 32 GB machine with the client's defaults (50 % while in use): about 4.8 GiB, against the
-// installer's 16 GiB.
+// of that, so the volunteer's other projects keep the other half; at most maxCacheRAMMiB, so the
+// pilot stays within the memory it declares (pilotMemoryBoundMiB); none below minCacheRAMMiB. With
+// the RAM unknown, the installer's fallback (setup.CacheRAMUnknownMiB, below the cap). On a 16 GB
+// machine with the client's defaults (50 % while in use): about 0.9 GiB; from about 24 GB on, the
+// cap, against the installer's 16 GiB.
 func boincCacheRAM(ramMiB int, pct float64) int {
 	if ramMiB <= 0 {
-		return setup.CacheRAMUnknownMiB
+		return min(setup.CacheRAMUnknownMiB, maxCacheRAMMiB)
 	}
 	limit := float64(ramMiB) * pct / 100
-	c := min(int(limit/2)-pilotBaseRAMMiB, setup.CacheRAMMaxMiB)
+	c := min(int(limit/2)-pilotBaseRAMMiB, maxCacheRAMMiB)
 	if c < minCacheRAMMiB {
 		return 0
 	}

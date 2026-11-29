@@ -19,7 +19,7 @@
         </file_ref>
         <rsc_fpops_est>5e17</rsc_fpops_est>
         <rsc_fpops_bound>1e19</rsc_fpops_bound>
-        <rsc_memory_bound>4e9</rsc_memory_bound>
+        <rsc_memory_bound>6442450944</rsc_memory_bound>
         <rsc_disk_bound>17.5e9</rsc_disk_bound>
         <delay_bound>172800</delay_bound>
         <min_quorum>1</min_quorum>
