@@ -51,8 +51,9 @@ func testConnectors() []Connector {
 	}
 }
 
-// optIn adds account id, linked to the boinc connector's user, with chat and API on its pilots.
-func (r *pilotRig) optIn(id, user string) {
+// optIn adds account id, linked to the boinc connector's user, with chat and API on its pilots and,
+// with terms, the current operator terms accepted.
+func (r *pilotRig) optIn(id, user string, terms bool) {
 	r.t.Helper()
 	if err := r.g.accounts.AddAccount(id, r.clock()); err != nil {
 		r.t.Fatal(err)
@@ -62,6 +63,11 @@ func (r *pilotRig) optIn(id, user string) {
 	}
 	if err := r.g.accounts.SetPilotChat(id, true); err != nil {
 		r.t.Fatal(err)
+	}
+	if terms {
+		if err := r.g.accounts.AcceptOperatorTerms(id, OperatorTermsVersion, ViaAccountPage, r.clock()); err != nil {
+			r.t.Fatal(err)
+		}
 	}
 }
 
@@ -815,11 +821,18 @@ func TestPilotDemand(t *testing.T) {
 	if d = demand(); num(d, "target") != 2 || num(d["chat"].(map[string]any), "opt_ins") != 0 {
 		t.Fatalf("headroom with chat on and no account opted in: %v", d)
 	}
-	r.optIn("gh:900", "900") // in no_chat_users: its pilots cannot chat, whatever it chose
+	r.optIn("gh:900", "900", true) // in no_chat_users: its pilots cannot chat, whatever it chose
 	if d = demand(); num(d, "target") != 2 {
 		t.Fatalf("headroom with only a no_chat_users account opted in: %v", d)
 	}
-	r.optIn("gh:6", "6")
+	// Opted in without the operator terms (the chat rules apply here): its pilots cannot chat either.
+	r.optIn("gh:6", "6", false)
+	if d = demand(); num(d, "target") != 2 || num(d["chat"].(map[string]any), "opt_ins") != 0 {
+		t.Fatalf("headroom with only an account without the operator terms opted in: %v", d)
+	}
+	if err := r.g.accounts.AcceptOperatorTerms("gh:6", OperatorTermsVersion, ViaAccountPage, r.clock()); err != nil {
+		t.Fatal(err)
+	}
 	if d = demand(); num(d, "target") != 4 || num(d, "pilots_wanted") != 1 || num(d["chat"].(map[string]any), "opt_ins") != 1 {
 		t.Fatalf("headroom with chat on (target 4, 2 outstanding, buffer 3 - 2 unsent): %v", d)
 	}

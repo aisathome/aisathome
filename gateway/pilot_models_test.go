@@ -38,8 +38,9 @@ func setConnector(t *testing.T, g *Gateway, mod func(*Connector)) {
 }
 
 // optInStore gives g an accounts file in which one account, linked to the boinc connector's user 6,
-// opted in to chat and API on its pilots (pilotsMayChat).
-func optInStore(t *testing.T, g *Gateway) {
+// opted in to chat and API on its pilots (pilotsMayChat) and, with terms, accepted the current
+// operator terms.
+func optInStore(t *testing.T, g *Gateway, terms bool) {
 	t.Helper()
 	s, err := OpenAccountStore(filepath.Join(t.TempDir(), "accounts.json"))
 	if err != nil {
@@ -48,6 +49,11 @@ func optInStore(t *testing.T, g *Gateway) {
 	now := time.Now()
 	for _, err := range []error{s.AddAccount("gh:6", now), s.Link("gh:6", "boinc", "6", now), s.SetPilotChat("gh:6", true)} {
 		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if terms {
+		if err := s.AcceptOperatorTerms("gh:6", OperatorTermsVersion, ViaAccountPage, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -170,12 +176,24 @@ func TestPilotModelsOnlyWhenAPilotCouldServe(t *testing.T) {
 	})
 	t.Run("chat, an account opted in, pilots science only", func(t *testing.T) {
 		s := pilotModelsRig(t, nil)
-		optInStore(t, s.g)
+		optInStore(t, s.g, true)
 		unknownAtOnce(t, s, chat())
+	})
+	t.Run("chat under the chat rules, the only opted-in account without the operator terms", func(t *testing.T) {
+		s := pilotModelsRig(t, func(c *Connector) { c.PilotsChatEnabled = true })
+		optInStore(t, s.g, false)
+		rt := chat()
+		rt.rules = true
+		unknownAtOnce(t, s, rt)
+		rt.rules = false // without the chat rules its opt-in is enough
+		start := time.Now()
+		if n, _, why := s.g.pickWait(context.Background(), rt, start.Add(200*time.Millisecond)); n != nil || why != timedOut {
+			t.Fatalf("chat rules off: node %v, why %q, want a wait until the timeout", n, why)
+		}
 	})
 	t.Run("chat, pilots_chat_enabled, an account opted in", func(t *testing.T) {
 		s := pilotModelsRig(t, func(c *Connector) { c.PilotsChatEnabled = true })
-		optInStore(t, s.g)
+		optInStore(t, s.g, true)
 		start, d := time.Now(), 200*time.Millisecond
 		if n, _, why := s.g.pickWait(context.Background(), chat(), start.Add(d)); n != nil || why != timedOut {
 			t.Fatalf("node %v, why %q, want a wait until the timeout", n, why)
@@ -282,7 +300,7 @@ func TestPilotCheckMatchesAllows(t *testing.T) {
 	for _, chat := range []bool{false, true} {
 		g := newStickyRig(t).g
 		setConnector(t, g, func(c *Connector) { c.PilotsChatEnabled = chat })
-		optInStore(t, g)
+		optInStore(t, g, true)
 		now := time.Now()
 		// A pilot of that connector as it is once connected and registered, its account past probation
 		// and with the operator terms accepted.
