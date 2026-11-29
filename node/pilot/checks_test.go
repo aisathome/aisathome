@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -559,5 +561,48 @@ printf 'Available devices:\n  CUDA0: NVIDIA GeForce RTX 4080 (16375 MiB, 15800 M
 	none := script("none", "echo 'Available devices:'\n")
 	if _, err := listDevices(context.Background(), none, nil); err == nil {
 		t.Error("no device listed, no error")
+	}
+}
+
+// Pilots on several GPUs of one machine write the cache at the same time: no entry is lost.
+func TestSpeedCacheConcurrentWriters(t *testing.T) {
+	const writers = 12 // under speedCacheMax
+	for round := 0; round < 5; round++ {
+		dir := t.TempDir()
+		now := time.Now()
+		var wg sync.WaitGroup
+		for i := 0; i < writers; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				if err := rememberPass(dir, "card-"+strconv.Itoa(i), "", speedPass{TPS: 30, At: now}); err != nil {
+					t.Error(err)
+				}
+			}(i)
+		}
+		wg.Wait()
+		if m := readSpeedCache(dir); len(m) != writers {
+			t.Fatalf("round %d: %d of %d entries kept", round, len(m), writers)
+		}
+		if left, _ := filepath.Glob(filepath.Join(dir, "*.lock")); len(left) != 0 {
+			t.Fatalf("lock left behind: %v", left)
+		}
+	}
+}
+
+// A lock left by a pilot that died while it held it does not stop the next one for long.
+func TestSpeedCacheStaleLock(t *testing.T) {
+	dir := t.TempDir()
+	lock := filepath.Join(dir, speedCacheFile+".lock")
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * speedLockStale)
+	os.Chtimes(lock, old, old)
+	if err := rememberPass(dir, "k", "", speedPass{TPS: 30, At: time.Now()}); err != nil {
+		t.Fatalf("with a stale lock: %v", err)
+	}
+	if _, ok := cachedPass(dir, "k", time.Now()); !ok {
+		t.Error("not written")
 	}
 }
