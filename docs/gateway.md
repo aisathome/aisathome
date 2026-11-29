@@ -940,12 +940,12 @@ gateway is BOINC-specific beyond the configuration.
 | `key_sha256` | SHA-256 of its keys (make one with `aisathome-gateway project-key <file>`). A connector key opens only that connector's endpoints: no API, project or account call. It must differ from every project key. |
 | `allow_from` | Optional: addresses or prefixes its calls must come from (behind a reverse proxy on loopback or in `trusted_proxies`, the last `X-Forwarded-For` hop). Others get 403. Also restrict the path at the reverse proxy. |
 | `max_pilots` | Its pilots that have not ended, at most (0: none can be created). |
-| `models` | Optional: the model names and roles its pilots serve (at most 64, each listed once). A request for one of them waits for capacity, up to the queue timeout (`queue_timeout_seconds`, a project's own for its science), as for a model a node offered in the last 24 hours, instead of failing at once with 404 "not served on this network": pilots come only when the demand asks for them, so without this the first request after a restart, or after a day with no such node online, could never wait for one. It counts only while `max_pilots` is above 0, and only for requests a pilot could serve: science, and people's requests while `pilots_chat_enabled` and some account has opted in to them on its pilots; never personal data, a request held to its sender's own nodes, a key held to one operator (`only_operator`: a pilot's operator is its account's pseudonym), or, with `pilot_tiers`, a project whose `min_node_ctx` no tier clears. The stock pilot (`aisathome-node pilot`) announces `qwen3.8-27b` with the roles `deep` and `agent` in the `big` tier, and `qwen3.8-27b-q3` with the same roles in the `standard` tier. A timeout then answers 503 "no node serving … is online". Anything else unknown still gets 404 at once. |
+| `models` | Optional: the model names and roles its pilots serve (at most 64, each listed once). A request for one of them waits for capacity, up to the queue timeout (`queue_timeout_seconds`, a project's own for its science), as for a model a node offered in the last 24 hours, instead of failing at once with 404 "not served on this network": pilots come only when the demand asks for them, so without this the first request after a restart, or after a day with no such node online, could never wait for one. It counts only while `max_pilots` is above 0, and only for requests a pilot could serve: science, and people's requests while `pilots_chat_enabled` and some account has opted in to them on its pilots (and, under the chat rules, accepted the operator terms); never personal data, a request held to its sender's own nodes, a key held to one operator (`only_operator`: a pilot's operator is its account's pseudonym), or, with `pilot_tiers`, a project whose `min_node_ctx` no tier clears. The stock pilot (`aisathome-node pilot`) announces `qwen3.8-27b` with the roles `deep` and `agent` in the `big` tier, and `qwen3.8-27b-q3` with the same roles in the `standard` tier. A timeout then answers 503 "no node serving … is online". Anything else unknown still gets 404 at once. |
 | `mint_per_hour` | Pilots created per hour, at most (default 120). |
 | `max_deadline_hours` | A pilot's deadline at most this far ahead (default 336). |
 | `pilots_chat_enabled` | Off by default: its pilots serve **science only**. On, the pilots of accounts that opted in also serve people's requests. See below. |
 | `no_chat_users` | Its users (connector ids) whose pilots serve science only, whatever else says, an account's opt-in too: Science United's account, whose hosts cannot reach a person's switch. |
-| `chat_headroom` | Pilots to keep for people's requests in the demand number, counted only while `pilots_chat_enabled` and at least one account has opted in. The connector cannot choose which machine takes a pilot, so a headroom pilot that a machine of an account without the opt-in takes serves science only. |
+| `chat_headroom` | Pilots to keep for people's requests in the demand number, counted only while `pilots_chat_enabled` and at least one account has opted in (with the operator terms accepted, while the chat rules apply). The connector cannot choose which machine takes a pilot, so a headroom pilot that a machine of an account without the opt-in takes serves science only. |
 | `sessions_per_slot` | Science sessions one GPU slot keeps busy (default 2: a session alternates model calls with its own tools). |
 | `unsent_buffer` | Created pilots no machine has taken yet, at most (default 2). |
 | `max_credit_per_pilot`, `max_credit_per_account_day` | Credit caps (default 150,000 and 1,800,000; `-1`: none). See `docs/credit.md`. |
@@ -1110,7 +1110,8 @@ API calls, **by default**, and whenever any of these holds:
 And it serves people's requests only under the chat rules above: its account accepted the operator
 terms. Changes to the opt-in, `no_chat_users` or `pilots_chat_enabled` (on reload) reach connected pilots within
 seconds, without a reconnect (from the account page or the API at once; from the command line at the next read of
-the accounts file). While no account of a connector has opted in, a person's request for a model only its pilots
+the accounts file). While no account of a connector has opted in (with the operator terms accepted, while the chat
+rules apply), a person's request for a model only its pilots
 serve does not wait for one: it is answered as unknown at once, as while `pilots_chat_enabled` is off. Nothing here makes a pilot confidential: whoever runs the machine can read what it serves
 ("hardened, not confidential"). Public task views name a pilot's class as `pilot`.
 
@@ -1124,7 +1125,8 @@ science sessions = Σ over projects with agent_ok:
 have             = sessions_per_slot × GPU slots online that those projects may use
                    (held and paused nodes and this connector's own pilots left out)
 science pilots   = ceil(max(0, science sessions − have) / sessions_per_slot)
-chat pilots      = chat_headroom while pilots_chat_enabled and some account opted in, else 0
+chat pilots      = chat_headroom while pilots_chat_enabled and some account opted in
+                   (and accepted the operator terms, under the chat rules), else 0
 target           = min(science pilots + chat pilots, max_pilots, spend cap if set)
 outstanding      = its pilots not ended (created, bound, connected, disconnected), but unconnected ones
 unconnected      = bound 30 minutes ago or more and never connected
@@ -1170,7 +1172,7 @@ slots count for a project with a floor only as far as its models with that much 
 
 Open tasks are queued or leased; a runner worker counts once it claims (a task or none) or renews a
 lease, and the distinct workers holding leases count after a restart. The answer shows each part
-(`science`, `chat` with `opt_ins`, the accounts that opted in to chat and API on their pilots, `pilots` by state with `unconnected` apart from `bound`, `capped_by`). The spend cap is a hook for the monthly cap on
+(`science`, `chat` with `opt_ins`, the accounts that opted in to chat and API on their pilots and, under the chat rules, accepted the operator terms, `pilots` by state with `unconnected` apart from `bound`, `capped_by`). The spend cap is a hook for the monthly cap on
 feeding pilots with science; none is set yet. The science part counts the same open
 tasks and slots as runner autoscaling's demand, seen from the other side: there runners are
 bounded by GPU slots, here pilots by runners, so neither grows the other from nothing; the runner

@@ -610,7 +610,7 @@ func (g *Gateway) pilotsMayServe(rt *route) bool {
 	}
 	now := time.Now()
 	for _, c := range t.byID {
-		if c.MaxPilots > 0 && c.models[rt.want] && c.mayClear(rt.minCtx) && rt.allows(c.pilotProbe(now, c.pilotsMayChat(g.accounts)), now) {
+		if c.MaxPilots > 0 && c.models[rt.want] && c.mayClear(rt.minCtx) && rt.allows(c.pilotProbe(now, c.pilotsMayChat(g.accounts, rt.rules)), now) {
 			return true
 		}
 	}
@@ -635,9 +635,10 @@ func (c *connector) pilotProbe(now time.Time, chat bool) *nodeConn {
 }
 
 // pilotsMayChat reports whether any pilot of c may serve chat, agents and API calls: c's
-// pilots_chat_enabled is on and some account opted in to it for its pilots of c (pilotChatOptIns).
-func (c *connector) pilotsMayChat(accounts *AccountStore) bool {
-	return c.PilotsChatEnabled && accounts != nil && accounts.pilotChatOptIns(c.ID, c.noChat) > 0
+// pilots_chat_enabled is on and some account opted in to it for its pilots of c, with the current
+// operator terms accepted when terms is set (the chat rules apply; pilotChatOptIns).
+func (c *connector) pilotsMayChat(accounts *AccountStore, terms bool) bool {
+	return c.PilotsChatEnabled && accounts != nil && accounts.pilotChatOptIns(c.ID, c.noChat, terms) > 0
 }
 
 // servesNow counts connected nodes offering the model or role (held ones included: they

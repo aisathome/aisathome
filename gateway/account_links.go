@@ -92,15 +92,16 @@ func (s *AccountStore) pilotAccountState(id, connector, user string) (first time
 }
 
 // pilotChatOptIns counts the accounts that opted in to chat and API on their pilots of connector and
-// may run them (runsPilots), with a linked user of connector outside noChat (no_chat_users). While
-// there is none, no pilot of connector can serve chat: the demand keeps no chat headroom and a request
-// does not wait for one (connector.pilotsMayChat).
-func (s *AccountStore) pilotChatOptIns(connector string, noChat map[string]bool) int {
+// may run them (runsPilots), with a linked user of connector outside noChat (no_chat_users) and, when
+// terms is set (the chat rules apply), the current operator terms accepted, as routing asks of a pilot
+// (route.gatedBy). While there is none, no pilot of connector can serve chat: the demand keeps no chat
+// headroom and a request does not wait for one (connector.pilotsMayChat).
+func (s *AccountStore) pilotChatOptIns(connector string, noChat map[string]bool, terms bool) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
 	for _, a := range s.f.Accounts {
-		if !a.PilotChatOn || !runsPilots(a.Status) {
+		if !a.PilotChatOn || !runsPilots(a.Status) || (terms && !termsCurrent(a.OperatorTerms)) {
 			continue
 		}
 		if slices.ContainsFunc(a.Links, func(l AccountLink) bool { return l.Connector == connector && !noChat[l.User] }) {

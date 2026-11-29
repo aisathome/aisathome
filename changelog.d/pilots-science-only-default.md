@@ -11,4 +11,5 @@ section: Changed
   a reconnect. Unclaimed accounts stay science only; `no_chat_users` still keeps a user's pilots on
   science whatever the account chose. The old opt-out (`pilot_chat_off` in the accounts file) is
   ignored, so every account starts science only. The demand keeps `chat_headroom` only while some
-  account has opted in, and shows how many have (`chat.opt_ins`). (gateway)
+  account has opted in (with the operator terms accepted, under the chat rules), and shows how many
+  have (`chat.opt_ins`). (gateway)

@@ -6,7 +6,8 @@
 //	           connector left out (held and paused nodes too)
 //	science pilots = ceil(max(0, science − have) / sessions_per_slot)    (a pilot is one slot)
 //	chat pilots    = chat_headroom while pilots_chat_enabled and some account opted in to chat and
-//	                 API on its pilots of this connector (opt_ins), else 0
+//	                 API on its pilots of this connector, with the operator terms accepted under the
+//	                 chat rules (opt_ins), else 0
 //	target   = min(science pilots + chat pilots, max_pilots, the spend cap if one is set)
 //	outstanding = this connector's pilots that have not ended (created, bound, connected, disconnected),
 //	              but those bound pilotConnectWindow ago that never connected ("unconnected")
@@ -99,7 +100,7 @@ type demandScience struct {
 
 type demandChat struct {
 	Enabled  bool `json:"enabled"`
-	OptIns   int  `json:"opt_ins"` // accounts that opted in to chat and API on their pilots (pilotChatOptIns)
+	OptIns   int  `json:"opt_ins"` // accounts whose pilots may serve chat by their opt-in and terms (pilotChatOptIns)
 	Headroom int  `json:"headroom"`
 	Pilots   int  `json:"pilots"`
 }
@@ -262,7 +263,7 @@ func (g *Gateway) demand(c *connector, now time.Time) (*pilotDemand, error) {
 	d.Science, sci = g.scienceDemand(c, now)
 	d.Chat = demandChat{Enabled: c.PilotsChatEnabled, Headroom: c.ChatHeadroom}
 	if c.PilotsChatEnabled && g.accounts != nil {
-		d.Chat.OptIns = g.accounts.pilotChatOptIns(c.ID, c.noChat)
+		d.Chat.OptIns = g.accounts.pilotChatOptIns(c.ID, c.noChat, g.chatRulesOn())
 	}
 	if d.Chat.OptIns > 0 { // without one no pilot of c could serve chat (pilotsMayChat)
 		d.Chat.Pilots = c.ChatHeadroom
