@@ -70,8 +70,11 @@ The agent is the same code on both; packaging differs.
 
 Every node runs one request at a time. The model and context are fixed per tier, not tuned per
 machine: 24 GB cards and up run the 4-bit file with 192k context, 16 GB cards the 3-bit file
-with 80k. The installer measures the card and refuses one that does not fit a tier. The pins
-(model file, SHA-256, llama.cpp release) live in the installer and `node/setup`.
+with 80k. The installer measures the card and refuses one that does not fit a tier. The tiers
+(model file, SHA-256, size, context, model name) are data, `node/setup/tiers.json`: the node
+embeds it, the installer's copy is checked against it, and deployments (a gateway's pilot tiers,
+a BOINC project's work units) read it at the code commit they deploy. The llama.cpp release is
+pinned in the installer and `node/setup`.
 
 ### Anyone can run a gateway
 

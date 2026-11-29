@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "about": "The node's tiers: one class of card each, with the model file, context and model name its nodes serve. The node embeds this file (node/setup/tiers.go); the Linux installer's tier_* functions are checked against it (node/setup/drift_test.go). Deployments (a gateway's pilot tiers, a BOINC project's work units) read it at the code commit they deploy. Smallest cards first. Units: min_total_mib and min_free_mib in MiB as nvidia-smi reports them, ctx in tokens per request, model.size in bytes. model.md5 is for BOINC's remote files (create_work --remote_file needs an MD5; the node checks only the SHA-256): the file streamed once through md5sum and sha256sum, with the SHA-256 matching. schema changes only when a field is renamed or removed or its meaning changes; new fields may be added without it.",
+  "tiers": [
+    {
+      "name": "standard",
+      "min_total_mib": 15500,
+      "quant": "UD-Q3_K_XL",
+      "ctx": 81920,
+      "kv": "q4_0",
+      "min_free_mib": 14300,
+      "alias": "qwen3.8-27b-q3",
+      "model": {
+        "url": "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/4ca720788d1e01f1bff70c033e0d0028fd02e502/Qwen3.8-27B-UD-Q3_K_XL.gguf",
+        "sha256": "8c2a45ff85e7674ca185ec8eb6cdeab0e617ed9d8018caed0b64380eb2a67a5e",
+        "size": 13146393504,
+        "md5": "94b7722b2439cb2ada0211ac56bc67f8"
+      }
+    },
+    {
+      "name": "big",
+      "min_total_mib": 23000,
+      "quant": "UD-IQ4_XS",
+      "ctx": 196608,
+      "kv": "q4_0",
+      "min_free_mib": 18500,
+      "alias": "qwen3.8-27b",
+      "model": {
+        "url": "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/4ca720788d1e01f1bff70c033e0d0028fd02e502/Qwen3.8-27B-UD-IQ4_XS.gguf",
+        "sha256": "40fac4050e940397dbf13087afd50f4734a11805bf9d65ef8ddd7483470e6199",
+        "size": 14252845984,
+        "md5": "54db94b16b77e3fe024faa893cc4b80d"
+      }
+    }
+  ]
+}

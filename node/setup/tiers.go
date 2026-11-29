@@ -1,13 +1,17 @@
 // Package setup is the node's setup logic in Go: the tier table, the card choice from
 // nvidia-smi, the free-memory and driver checks, the model download and the speed test. It
 // is pure or HTTP-only, so it is tested without a GPU on Linux and Windows. The Windows node
-// uses it; the Linux installer (node/packaging/linux/install.sh) has its own copy in bash, and
-// drift_test.go fails when the two tier tables disagree.
+// uses it; the tier table itself is data, tiers.json. The Linux installer
+// (node/packaging/linux/install.sh) has its own copy in bash, and drift_test.go fails when it
+// disagrees with tiers.json.
 //
 // SPDX-License-Identifier: Apache-2.0
 package setup
 
 import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -45,31 +49,79 @@ type Tier struct {
 // "UD-Q3_K_XL, 80k context".
 func (t Tier) Text() string { return fmt.Sprintf("%s, %dk context", t.Quant, t.Ctx/1024) }
 
-// hfBase is the Hugging Face repository of the network's models, pinned to a commit.
+// hfBase is the Hugging Face repository of the network's models, pinned to a commit (the tiers'
+// files in tiers.json and the MTP draft model; TestTierTable checks the tiers').
 const hfBase = "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/4ca720788d1e01f1bff70c033e0d0028fd02e502/"
 
-// Tiers is the tier table, smallest cards first. It must match install.sh's tier_* functions
-// (drift_test.go); see install.sh for the measurements behind each number. One model file per
-// tier: the model check cannot tell close quants apart, so a tier never mixes files.
-var Tiers = []Tier{
-	{
-		Name: "standard", MinTotalMiB: 15500, Quant: "UD-Q3_K_XL",
-		Ctx: 81920, KV: "q4_0", MinFreeMiB: 14300, Alias: "qwen3.8-27b-q3",
-		Model: Model{
-			URL:    hfBase + "Qwen3.8-27B-UD-Q3_K_XL.gguf",
-			SHA256: "8c2a45ff85e7674ca185ec8eb6cdeab0e617ed9d8018caed0b64380eb2a67a5e",
-			Size:   13146393504,
-		},
-	},
-	{
-		Name: "big", MinTotalMiB: 23000, Quant: "UD-IQ4_XS",
-		Ctx: 196608, KV: "q4_0", MinFreeMiB: 18500, Alias: "qwen3.8-27b",
-		Model: Model{
-			URL:    hfBase + "Qwen3.8-27B-UD-IQ4_XS.gguf",
-			SHA256: "40fac4050e940397dbf13087afd50f4734a11805bf9d65ef8ddd7483470e6199",
-			Size:   14252845984,
-		},
-	},
+// Tiers is the tier table, smallest cards first, as tiers.json defines it. The file is the one
+// source of these facts: the node embeds it, install.sh's tier_* functions must match it
+// (drift_test.go; see install.sh for the measurements behind each number), and deployments read it
+// at the code commit they deploy. One model file per tier: the model check cannot tell close quants
+// apart, so a tier never mixes files.
+var Tiers = mustTiers(tiersJSON)
+
+// tiersJSON is tiers.json, the tier table as data.
+//
+//go:embed tiers.json
+var tiersJSON []byte
+
+// TiersSchema is the tiers.json schema this code reads. It changes only when a field is renamed or
+// removed or its meaning changes; new fields may be added without it.
+const TiersSchema = 1
+
+// tierFile is tiers.json. model.md5 is for BOINC's remote files; the node checks only the SHA-256.
+type tierFile struct {
+	Schema int    `json:"schema"`
+	About  string `json:"about"`
+	Tiers  []struct {
+		Name        string `json:"name"`
+		MinTotalMiB int    `json:"min_total_mib"`
+		Quant       string `json:"quant"`
+		Ctx         int    `json:"ctx"`
+		KV          string `json:"kv"`
+		MinFreeMiB  int    `json:"min_free_mib"`
+		Alias       string `json:"alias"`
+		Model       struct {
+			URL    string `json:"url"`
+			SHA256 string `json:"sha256"`
+			Size   int64  `json:"size"`
+			MD5    string `json:"md5"`
+		} `json:"model"`
+	} `json:"tiers"`
+}
+
+// parseTiers reads a tier table in the tiers.json format. Unknown fields are refused, so a
+// misspelt one cannot leave a tier with a zero value.
+func parseTiers(b []byte) ([]Tier, error) {
+	var f tierFile
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&f); err != nil {
+		return nil, fmt.Errorf("tiers.json: %w", err)
+	}
+	if f.Schema != TiersSchema {
+		return nil, fmt.Errorf("tiers.json: schema %d, this code reads %d", f.Schema, TiersSchema)
+	}
+	if len(f.Tiers) == 0 {
+		return nil, fmt.Errorf("tiers.json: no tiers")
+	}
+	var ts []Tier
+	for _, t := range f.Tiers {
+		ts = append(ts, Tier{
+			Name: t.Name, MinTotalMiB: t.MinTotalMiB, Quant: t.Quant, Ctx: t.Ctx, KV: t.KV,
+			MinFreeMiB: t.MinFreeMiB, Alias: t.Alias,
+			Model: Model{URL: t.Model.URL, SHA256: t.Model.SHA256, Size: t.Model.Size},
+		})
+	}
+	return ts, nil
+}
+
+func mustTiers(b []byte) []Tier {
+	ts, err := parseTiers(b)
+	if err != nil {
+		panic(err)
+	}
+	return ts
 }
 
 // The speed test (install.sh's speed_probe and min_tps): decode speed after a long prompt,
