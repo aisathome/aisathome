@@ -169,6 +169,11 @@ func TestModelCheckChangedWhileHashed(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if name == "replaced" && runtime.GOOS == "windows" {
+				// The pilot opens the file without FILE_SHARE_DELETE (os.Open): Windows refuses to
+				// rename over it while the check holds it, so it cannot be replaced mid-hash there.
+				t.Skip("Windows does not let a file the check holds open be replaced")
+			}
 			m := newModelRig(t, "GGUF model bytes")
 			time.Sleep(20 * time.Millisecond) // so the write gets a later ctime than the file's
 			modelHashed = func(path string) { change(t, path) }

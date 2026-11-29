@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/aisathome/aisathome/node/engine"
@@ -268,10 +269,12 @@ const (
 // lockBusy reports whether err, from creating the lock file, means another pilot holds the lock (or
 // is just letting it go) rather than a real failure. On Windows creating a file that another pilot
 // is deleting fails with "access denied" (it is pending deletion), and one it still has open can fail
-// with a sharing violation; both pass within milliseconds. A real permission problem then ends as the
-// wait's timeout, an error the caller only logs.
+// with a sharing violation; both pass within milliseconds. Something else in the lock's place (a
+// folder: Linux says "exists", Windows "is a directory") holds it too, and is stale like a lock file
+// left behind. A real permission problem then ends as the wait's timeout, an error the caller only
+// logs.
 func lockBusy(err error) bool {
-	return errors.Is(err, fs.ErrExist) || errors.Is(err, fs.ErrPermission) || lockBusyOS(err)
+	return errors.Is(err, fs.ErrExist) || errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EISDIR) || lockBusyOS(err)
 }
 
 // lockSpeedCache takes the speed cache's lock in dir; the function it returns lets it go.
