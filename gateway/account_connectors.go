@@ -80,7 +80,7 @@ func heldHostRows(holds []HostHold, a Account, t *connectorTable) []heldHostRow 
 			r.Until = "until " + h.Until.UTC().Format("2006-01-02 15:04") + " UTC"
 		}
 		if h.Rule == ruleModelCheck {
-			r.Why = "a check found that one of its pilots answered with a different model from the one its tasks bring"
+			r.Why = "one of its pilots failed a check of the model it runs"
 		} else {
 			r.Why = "a safety check stopped one of its pilots' answers"
 		}

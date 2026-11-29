@@ -15,6 +15,11 @@
 //   - the hold also ends the host's (or user's) other open pilots, with their credit withheld: they
 //     run on the same machine, from the same model file.
 //
+// The host and user holds are written with the pilot's own hold, in one change of the accounts file
+// (NodeHold.hosts), and retried with it while the file cannot be written; so a clear never meets a
+// half-written hold. While a host is held its pilots are also refused at their connect (authPilot),
+// and the credit endpoint withholds the credit of a pilot a hold covers whatever its record says.
+//
 // `accounts node-clear <pilot>` (or the ops page's "Clear hold") lifts the pilot's hold and the
 // host and user holds it made; `accounts host-clear <connector> host|user <id>` lifts one. A hold
 // past its time is ignored and dropped at the next change of the file.
@@ -73,18 +78,7 @@ func (c *connector) holdDuration() time.Duration {
 // and drops the holds that have run out.
 func (s *AccountStore) HoldHost(h HostHold) error {
 	return s.update(func(f *AccountsFile) error {
-		f.HostHolds = slices.DeleteFunc(f.HostHolds, func(q HostHold) bool { return !q.active(h.At) })
-		for i := range f.HostHolds {
-			q := &f.HostHolds[i]
-			if !q.same(h) {
-				continue
-			}
-			if q.Until != nil && (h.Until == nil || h.Until.After(*q.Until)) {
-				q.Until = h.Until
-			}
-			return nil
-		}
-		f.HostHolds = append(f.HostHolds, h)
+		f.mergeHostHolds([]HostHold{h}, h.At)
 		return nil
 	})
 }
@@ -142,26 +136,47 @@ func (s *AccountStore) ClearHostHold(connector, kind, id string) error {
 	})
 }
 
-// holdPilotHost holds the host (and, with the connector's hold_users, the user) that pilot ran on,
-// after the pilot itself was held for rule, and ends their other open pilots with their credit
-// withheld. A pilot not bound yet, or of a connector no longer configured, holds nothing more.
-func holdPilotHost(g *Gateway, pilot, rule string) {
+// mergeHostHolds adds holds to the file's (the first hold of a host stands; a later one may only make
+// it last longer) and drops the holds that have run out by at.
+func (f *AccountsFile) mergeHostHolds(holds []HostHold, at time.Time) {
+	f.HostHolds = slices.DeleteFunc(f.HostHolds, func(q HostHold) bool { return !q.active(at) })
+	for _, h := range holds {
+		found := false
+		for i := range f.HostHolds {
+			q := &f.HostHolds[i]
+			if !q.same(h) {
+				continue
+			}
+			found = true
+			if q.Until != nil && (h.Until == nil || h.Until.After(*q.Until)) {
+				q.Until = h.Until
+			}
+		}
+		if !found {
+			f.HostHolds = append(f.HostHolds, h)
+		}
+	}
+}
+
+// pilotHostHolds are the holds a hold of pilot for rule makes: its connector host and, with the
+// connector's hold_users, its user. None for a pilot not bound yet, or of a connector no longer
+// configured. c and p are the pilot's connector and record (nil then).
+func pilotHostHolds(g *Gateway, pilot, rule string, now time.Time) ([]HostHold, *connector, *Pilot) {
 	if g.sci == nil || g.accounts == nil {
-		return
+		return nil, nil, nil
 	}
 	p, err := g.sci.pilot("", pilot)
 	if err != nil {
 		g.log.Error("host hold: pilot not read; its host is not held", "pilot", pilot, "err", err)
-		return
+		return nil, nil, nil
 	}
 	c := g.connector(p.Connector)
 	if c == nil || p.Host == "" {
-		return
+		return nil, nil, nil
 	}
-	now := g.pilotNow().UTC()
-	h := HostHold{Connector: c.ID, Kind: HoldHost, ID: p.Host, User: p.User, Rule: rule, Pilot: pilot, At: now}
+	h := HostHold{Connector: c.ID, Kind: HoldHost, ID: p.Host, User: p.User, Rule: rule, Pilot: pilot, At: now.UTC()}
 	if d := c.holdDuration(); d > 0 {
-		t := now.Add(d)
+		t := now.UTC().Add(d)
 		h.Until = &t
 	}
 	holds := []HostHold{h}
@@ -170,57 +185,155 @@ func holdPilotHost(g *Gateway, pilot, rule string) {
 		u.Kind, u.ID = HoldUser, p.User
 		holds = append(holds, u)
 	}
-	for _, h := range holds {
-		if err := g.accounts.HoldHost(h); err != nil {
-			// The pilot's own hold stands (and withholds its credit); only later pilots of this machine
-			// are not stopped at their bind.
-			g.log.Error("HOST HOLD NOT RECORDED: writing it to the accounts file failed", "connector", c.ID,
-				"kind", h.Kind, "id", h.ID, "pilot", pilot, "err", err)
-			continue
-		}
-		g.log.Warn("connector "+h.Kind+" held", "connector", c.ID, "kind", h.Kind, "id", h.ID, "rule", rule,
-			"pilot", pilot, "until", h.Until)
-	}
+	return holds, c, p
+}
+
+// endHostPilots ends the other open pilots of the host (and, with hold_users, the user) that p ran on,
+// after p's hold held them for rule.
+func endHostPilots(g *Gateway, c *connector, p *Pilot, rule string, now time.Time) {
 	user := ""
 	if c.HoldUsers {
 		user = p.User
 	}
 	others, err := g.sci.openPilotsOn(c.ID, p.Host, user)
 	if err != nil {
-		g.log.Error("host hold: the host's other pilots not read; they serve on", "connector", c.ID, "pilot", pilot, "err", err)
+		// They are refused at their next connect (authPilot), and their credit at the credit endpoint.
+		g.log.Error("host hold: the host's other pilots not read; they are stopped when they connect again", "connector", c.ID,
+			"pilot", p.ID, "err", err)
 		return
 	}
 	for _, o := range others {
-		if o.ID == pilot {
-			continue
+		if o.ID != p.ID {
+			endHeldPilot(g, c, o.ID, "host held: "+rule, now)
 		}
-		endHeldPilot(g, c, o.ID, "host held: "+rule, now)
 	}
 }
 
-// endHeldPilot ends a pilot of a held host or user: its credit withheld, its record ended, its
-// connection dropped.
+// endHeldPilot ends a pilot of a held host or user, in one write that also withholds its credit, and
+// drops its connection. Should the write fail, the pilot is still refused at its next connect and its
+// credit at the credit endpoint (hostHoldCovers).
 func endHeldPilot(g *Gateway, c *connector, pilot, why string, now time.Time) {
-	g.withholdPilotCredit(pilot, why)
-	if _, err := g.sci.endPilot(c.ID, pilot, why, now); err != nil {
-		g.log.Error("pilot of a held host not ended in its record", "pilot", pilot, "err", err)
+	if err := g.sci.endWithheld(c.ID, pilot, why, now); err != nil {
+		g.log.Error("PILOT OF A HELD HOST NOT ENDED in its record; refused at its connect and its credit withheld when read",
+			"pilot", pilot, "err", err)
 	}
 	g.dropPilot(c.ID, pilot, why)
 	g.log.Warn("pilot of a held host ended", "connector", c.ID, "pilot", pilot, "why", why)
 }
 
-// bindHeld ends a pilot just bound to a held host or user (its credential refused from now on, its
-// credit withheld) and returns its record; p itself when nothing holds them.
-func bindHeld(g *Gateway, c *connector, p *Pilot, now time.Time) *Pilot {
-	h, held := g.accounts.hostHeld(c.ID, p.User, p.Host, now)
-	if !held {
-		return p
+// heldHost returns the hold in force at now on connector's host or user: in the accounts file, or with
+// a pilot's hold the file has not recorded yet (nodes.go, unrecordedHolds).
+func heldHost(g *Gateway, connector, user, host string, now time.Time) (HostHold, bool) {
+	if g.accounts == nil {
+		return HostHold{}, false
 	}
-	endHeldPilot(g, c, p.ID, h.Kind+" held: "+h.Rule, now)
-	if q, err := g.sci.pilot(c.ID, p.ID); err == nil {
-		return q
+	if h, ok := g.accounts.hostHeld(connector, user, host, now); ok {
+		return h, true
 	}
-	return p
+	for _, p := range g.unrec.list() {
+		for _, h := range p.hosts {
+			if h.Connector == connector && h.active(now) &&
+				((h.Kind == HoldHost && h.ID == host && host != "") || (h.Kind == HoldUser && h.ID == user && user != "")) {
+				return h, true
+			}
+		}
+	}
+	return HostHold{}, false
+}
+
+// heldWhy is the end reason and withheld reason of a pilot of host hold h.
+func heldWhy(h HostHold) string { return h.Kind + " held: " + h.Rule }
+
+// hostHoldCovers reports whether a hold of p's host or user (in force now, or made while p was bound)
+// covers p, for the credit endpoint: the reason, or "".
+func hostHoldCovers(g *Gateway, p *Pilot, now time.Time) string {
+	if g.accounts == nil || p.Host == "" || p.Bound == nil {
+		return ""
+	}
+	if h, ok := heldHost(g, p.Connector, p.User, p.Host, now); ok {
+		return heldWhy(h)
+	}
+	end := now
+	if p.Ended != nil {
+		end = *p.Ended
+	}
+	g.accounts.mu.Lock()
+	defer g.accounts.mu.Unlock()
+	for _, h := range g.accounts.f.HostHolds {
+		if h.Connector == p.Connector && ((h.Kind == HoldHost && h.ID == p.Host) || (h.Kind == HoldUser && h.ID == p.User)) &&
+			!h.At.Before(*p.Bound) && !h.At.After(end) {
+			return heldWhy(h)
+		}
+	}
+	return ""
+}
+
+// bindPilotHeld binds pilot pid as bindPilot does, but when its host or user is held it is bound and
+// ended in one write, its credit withheld, so its credential is never usable: no connect can come
+// between the bind and the hold. A hold made while the bind ran is caught after it (the pilot ended
+// then, and refused at its connect by authPilot).
+func bindPilotHeld(g *Gateway, c *connector, pid, user, host, team, account string, now time.Time) (*Pilot, error) {
+	if h, held := heldHost(g, c.ID, user, host, now); held {
+		p, ok, err := g.sci.bindEnded(c.ID, pid, user, host, team, account, heldWhy(h), now)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			g.log.Warn("pilot bound to a held host; ended", "connector", c.ID, "pilot", pid, "why", heldWhy(h))
+			return p, nil
+		}
+		// Not created any more (bound before, ended, past its deadline): as bindPilot answers.
+	}
+	p, err := g.sci.bindPilot(c.ID, pid, user, host, team, account, now)
+	if err != nil {
+		return nil, err
+	}
+	if p.State != PilotEnded {
+		if h, held := heldHost(g, c.ID, p.User, p.Host, now); held {
+			endHeldPilot(g, c, p.ID, heldWhy(h), now)
+			if q, err := g.sci.pilot(c.ID, p.ID); err == nil {
+				p = q
+			}
+		}
+	}
+	return p, nil
+}
+
+// endWithheld ends connector's pilot id (if it has not ended) and withholds its credit (the first
+// reason stands), in one write.
+func (s *scienceDB) endWithheld(connector, id, why string, now time.Time) error {
+	ctx, cancel := pilotCtx()
+	defer cancel()
+	t := ptime(now)
+	if _, err := s.db.ExecContext(ctx, `UPDATE pilots SET withheld = CASE WHEN withheld = '' THEN ? ELSE withheld END,
+		ended_at = CASE WHEN state != 'ended' THEN ? ELSE ended_at END,
+		end_reason = CASE WHEN state != 'ended' THEN ? ELSE end_reason END,
+		disconnected_at = CASE WHEN state = 'connected' THEN ? ELSE disconnected_at END,
+		state = 'ended' WHERE id = ? AND connector = ?`, why, t, why, t, id, connector); err != nil {
+		return s.fail("pilot end", connector, err)
+	}
+	return nil
+}
+
+// bindEnded records which machine runs a created pilot, ends it and withholds its credit, in one
+// write (a pilot of a held host). ok is false when the pilot was not created (or is past its deadline):
+// nothing was written.
+func (s *scienceDB) bindEnded(connector, id, user, host, team, account, why string, now time.Time) (*Pilot, bool, error) {
+	ctx, cancel := pilotCtx()
+	defer cancel()
+	t := ptime(now)
+	res, err := s.db.ExecContext(ctx, `UPDATE pilots SET state = 'ended', ext_user = ?, ext_host = ?, ext_team = ?, account = ?,
+		bound_at = ?, ended_at = ?, end_reason = ?, withheld = CASE WHEN withheld = '' THEN ? ELSE withheld END
+		WHERE id = ? AND connector = ? AND state = 'created' AND deadline > ?`,
+		user, host, team, account, t, t, why, why, id, connector, t)
+	if err != nil {
+		return nil, false, s.fail("pilot bind", connector, err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return nil, false, nil
+	}
+	p, err := s.pilot(connector, id)
+	return p, err == nil, err
 }
 
 // openPilotsOn lists connector's pilots that have not ended and are bound to host, or (user not "")

@@ -86,6 +86,7 @@ type Bridge struct {
 	lastDemand   time.Time
 	lastCleanup  time.Time
 	creditNext   map[string]time.Time // pilot → when to ask for its credit again
+	recheckedOld map[string]bool      // pilot → its existing credit file was checked against the gateway's withheld
 	validateNext map[string]time.Time // pilot → when to run the validator on it again
 	// validateBudget: validator runs in one credit pass start only within this much wall-clock time,
 	// so that binds, reports and requests are not held up; the rest wait for the next pass.
@@ -114,7 +115,7 @@ func New(cfg Config, key string, store Store, tools Tools, rpc RPC, log *slog.Lo
 		return nil, errors.New("no connector key")
 	}
 	return &Bridge{cfg: cfg, gw: NewGateway(cfg.Gateway, cfg.Connector, key), store: store, tools: tools, rpc: rpc,
-		log: log, key: []byte(key), Now: time.Now, creditNext: map[string]time.Time{}, validateNext: map[string]time.Time{}, validateBudget: 2 * time.Minute,
+		log: log, key: []byte(key), Now: time.Now, creditNext: map[string]time.Time{}, recheckedOld: map[string]bool{}, validateNext: map[string]time.Time{}, validateBudget: 2 * time.Minute,
 		reqNext: map[string]time.Time{}}, nil
 }
 
@@ -454,9 +455,26 @@ func (b *Bridge) Credit(ctx context.Context) error {
 		}
 		waiting[name] = true
 		path := filepath.Join(b.cfg.CreditDir, name)
-		if _, err := os.Stat(path); err == nil {
+		if raw, err := os.ReadFile(path); err == nil {
 			// Written on an earlier pass, and the result still waits: the validator has not run on it
-			// yet (the bridge stopped in between) or failed.
+			// yet (the bridge stopped in between) or failed. A number written by a bridge from before
+			// "withheld" may be withheld credit: asked once per run, and rewritten if so.
+			if !strings.HasPrefix(string(raw), "withheld") && !b.recheckedOld[name] {
+				c, err := b.gw.Credit(ctx, name)
+				if err != nil {
+					errs = append(errs, fmt.Errorf("credit %s: %w", name, err))
+					continue // not validated before the gateway says whether it is withheld
+				}
+				b.recheckedOld[name] = true
+				if c.Withheld != "" {
+					if err := writeCredit(b.cfg.CreditDir, name, withheldLine(c.Withheld)); err != nil {
+						errs = append(errs, err)
+						continue
+					}
+					b.st.withheld++
+					b.log.Warn("an earlier credit file of withheld credit rewritten as withheld", "pilot", name, "why", c.Withheld)
+				}
+			}
 			errs = append(errs, b.validate(ctx, row, now))
 			continue
 		}
@@ -504,6 +522,7 @@ func (b *Bridge) Credit(ctx context.Context) error {
 			continue
 		}
 		delete(b.creditNext, name)
+		b.recheckedOld[name] = true // written from the gateway's answer just now
 		b.st.credited++
 		if c.Withheld != "" {
 			b.st.withheld++
@@ -521,6 +540,11 @@ func (b *Bridge) Credit(ctx context.Context) error {
 	for name := range b.validateNext {
 		if !waiting[name] {
 			delete(b.validateNext, name)
+		}
+	}
+	for name := range b.recheckedOld {
+		if !waiting[name] {
+			delete(b.recheckedOld, name)
 		}
 	}
 	return errors.Join(errs...)

@@ -155,9 +155,13 @@ func TestModelCheckHoldsTheBOINCHostEndToEnd(t *testing.T) {
 		t.Fatalf("a pilot sent to the held host: %v", p)
 	}
 	ag2 := runPilot(cred2)
-	time.Sleep(300 * time.Millisecond)
-	if n := a.g.NodeCount(); n != 0 {
-		t.Fatalf("%d nodes: the held host's pilot connected", n)
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if n := a.g.NodeCount(); n != 0 {
+			t.Fatalf("%d nodes: the held host's pilot connected", n)
+		}
+	}
+	if p := a.pilotRecord(t, second); p["connections"] != 0.0 {
+		t.Fatalf("the held host's pilot connected %v times", p["connections"])
 	}
 	ag2.Leave("pilot: idle", time.Second)
 
@@ -171,7 +175,7 @@ func TestModelCheckHoldsTheBOINCHostEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, page := a.get(t, "/account", s)
-	if !strings.Contains(page, "Your BOINC host 11 gets no new pilots") || !strings.Contains(page, "different model") ||
+	if !strings.Contains(page, "Your BOINC host 11 gets no new pilots") || !strings.Contains(page, "failed a check") ||
 		!strings.Contains(page, "data-withheld") || strings.Contains(page, "model-check") {
 		t.Errorf("the account page does not say that host 11 is held, in plain words")
 	}

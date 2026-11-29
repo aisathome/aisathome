@@ -1127,15 +1127,18 @@ check failed it while withholding) would last only until BOINC sends the same ma
 unit. So the hold also holds the **connector host** the pilot ran on (BOINC's host id, from the bind)
 and, with `hold_users`, its connector user, for the connector's `hold_hours` (default 72; 0: until
 cleared). The holds are kept in the accounts file (`host_holds`), beside the node holds, so they
-survive a restart (`gateway/hostholds.go`).
+survive a restart (`gateway/hostholds.go`). They are written in the same change of the file as the
+pilot's own hold, and retried with it while the file cannot be written (holding meanwhile from
+memory), so a clear never meets half of a hold.
 
 - **When it starts**, the host's other open pilots end at once (`end_reason` `host held: <rule>`),
   their credit withheld: they run on the same machine from the same model file. The held pilot itself
   stays held (it gets no requests, its credit withheld) until it leaves by its idle rule.
 - **While it lasts**, a pilot bound to the host is ended at its bind, its credit withheld (`withheld`
   `host held: <rule>`, or `user held: <rule>`). The gateway cannot refuse the bind: BOINC has already
-  sent the work unit, and the bind only tells the gateway where. Ending it there refuses the
-  pilot's credential, so it never serves; it never counts as supply, so the demand makes a pilot for
+  sent the work unit, and the bind only tells the gateway where. It binds and ends the pilot in one
+  write, so the credential is never usable, not even by a connect that races the bind; a pilot whose
+  host is held after its bind is refused at its next connect and ended there. It never serves; it never counts as supply, so the demand makes a pilot for
   another machine instead of waiting on this one. The task on the held host cannot connect and ends
   idle; its result is then validated as invalid (`boinc/README.md`, "The validator"). The bridge does
   not cancel the work unit: a task the project aborts does not lower the host's quota in BOINC, and the
@@ -1143,8 +1146,11 @@ survive a restart (`gateway/hostholds.go`).
   quota for the host); each costs the project nothing but a pilot record.
 - **Where it shows**: `accounts nodes` ("Held connector hosts and users"), the ops page's card "Held
   connector hosts", and the account page of the account linked to the pilot's connector user, which
-  says in plain words which host is held, until when, and whether a check found another model or a
-  safety check stopped an answer (no rule names, no numbers).
+  says in plain words which host is held, until when, and whether one of its pilots failed a check of
+  the model it runs or a safety check stopped an answer (no rule names, no numbers).
+- **Credit fails closed**: ending a pilot and withholding its credit are one write. Should it fail,
+  the credit endpoint still withholds the credit of a pilot that a host hold covers (one in force, or
+  one made while the pilot was bound).
 - **Clearing**: `accounts node-clear <pilot>` (or "Clear hold" on the ops page) lifts the pilot's hold
   and the host and user holds it made; `accounts host-clear <connector> host|user <id>` lifts one. The
   gateway applies a change from the command line within seconds. A hold past its time is ignored and

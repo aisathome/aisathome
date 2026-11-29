@@ -538,14 +538,12 @@ func (g *Gateway) handlePilotBind(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if p, err = g.sci.bindPilot(c.ID, pid, body.User, body.Host, body.Team, account, now); err != nil {
+	// Its host or user held (hostholds.go): bound and ended in one write, so its credential is never usable.
+	if p, err = bindPilotHeld(g, c, pid, body.User, body.Host, body.Team, account, now); err != nil {
 		taskError(w, err)
 		return
 	}
 	g.log.Info("pilot bound", "connector", c.ID, "pilot", pid)
-	if p.State == PilotBound {
-		p = bindHeld(g, c, p, now) // its host or user held: ended at once
-	}
 	writeJSON(w, http.StatusOK, map[string]any{"pilot": g.pilotView(p)})
 }
 
@@ -595,6 +593,9 @@ func (g *Gateway) handlePilotCredit(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.Withheld == "" && g.nodeHeld(p.ID) { // a hold whose withholding write failed
 		p.Withheld = "guard hold"
+	}
+	if p.Withheld == "" { // a host hold whose withholding write failed (hostholds.go)
+		p.Withheld = hostHoldCovers(g, p, g.pilotNow())
 	}
 	writeJSON(w, http.StatusOK, p.creditView(g.pilotNow(), c.creditHold()))
 }

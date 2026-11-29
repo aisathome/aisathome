@@ -52,6 +52,10 @@ func (g *Gateway) authPilot(cred string) (*pilotLogin, int, string) {
 		// Held until the connector names who runs it: the node agent retries within seconds.
 		return nil, http.StatusConflict, "pilot not bound yet"
 	}
+	if h, held := heldHost(g, c.ID, p.User, p.Host, now); held { // hostholds.go
+		endHeldPilot(g, c, p.ID, heldWhy(h), now)
+		return nil, http.StatusUnauthorized, "this pilot has ended"
+	}
 	first, chatOn, live := g.accounts.pilotAccountState(p.account, p.Connector, p.User)
 	if !live {
 		return nil, http.StatusForbidden, "this pilot's account is closed"
