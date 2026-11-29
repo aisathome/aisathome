@@ -35,6 +35,12 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
 - starts llama-server itself with the node's settings for that tier, on a free local port, and
   answers under the tier's model name and context (`qwen3.8-27b-q3` with 81,920 tokens on the
   standard tier, `qwen3.8-27b` with 196,608 on the big one);
+- gives llama-server an API key of its own, new for each run (`--api-key-file`, a file
+  `engine.key` in the task's folder that only its owner may read, removed when the pilot ends) and
+  sends it on every request to the engine. llama-server then answers only `/health` without it
+  (checked against the pinned build, b12774): `/slots`, `/metrics`, `/props`, the model list and
+  the completions need the key, so the machine's other users and programs, which can reach
+  127.0.0.1 too, can neither use the engine nor read what it is working on;
 - runs the installer's speed test before it connects, since no installer ran on the machine: at
   least 20 tokens/s after a 32,000-token prompt (`--min-tps`; 0 measures and never refuses). Below
   that it ends with the reason `slow` and exits 1 without connecting. A pass is remembered for 7

@@ -163,6 +163,16 @@ func TestPilotProcessSigterm(t *testing.T) {
 	if i := slices.Index(engineArgs, "-m"); i < 0 || i+1 >= len(engineArgs) || engineArgs[i+1] != model {
 		t.Errorf("engine arguments %q: want -m %s", engineArgs, model)
 	}
+	// The engine's API key: a file of the pilot's own in the task's folder, readable by its owner
+	// only; every request to the engine but /health carried it (the fake refuses others).
+	keyFile := filepath.Join(slot, "engine.key")
+	if i := slices.Index(engineArgs, "--api-key-file"); i < 0 || i+1 >= len(engineArgs) || engineArgs[i+1] != keyFile {
+		t.Errorf("engine arguments %q: want --api-key-file %s", engineArgs, keyFile)
+	}
+	if m := readFile(t, filepath.Join(fake, "key-mode")); m != "-rw-------" {
+		t.Errorf("key file mode %s", m)
+	}
+	engineKey := strings.TrimSpace(readFile(t, keyFile))
 
 	start := time.Now()
 	cmd.Process.Signal(syscall.SIGTERM)
@@ -202,6 +212,12 @@ func TestPilotProcessSigterm(t *testing.T) {
 		}
 	}
 
+	if b, err := os.ReadFile(filepath.Join(fake, "refused")); err == nil {
+		t.Errorf("requests to the engine without its key: %s", b)
+	}
+	if _, err := os.Stat(keyFile); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the engine's key file outlived the pilot: %v", err)
+	}
 	summary := readFile(t, filepath.Join(projectDir, "p-test-20261117_0_r0_0"))
 	if !strings.Contains(summary, `"reason":"sigterm"`) {
 		t.Errorf("summary %s", summary)
@@ -212,6 +228,9 @@ func TestPilotProcessSigterm(t *testing.T) {
 		}
 		if what != "gateway" && (strings.Contains(s, "pilotsecretvalue") || strings.Contains(s, credPhys)) {
 			t.Errorf("the credential or its file name appears in the %s", what)
+		}
+		if len(engineKey) != 64 || strings.Contains(s, engineKey) {
+			t.Errorf("the engine's key %q appears in the %s", engineKey, what)
 		}
 	}
 	if !strings.Contains(gotWire, "Authorization: Bearer "+cred) {

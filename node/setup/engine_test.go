@@ -55,6 +55,20 @@ func TestEngineFromTier(t *testing.T) {
 	}
 }
 
+// The pilot's key file goes last, as --api-key-file; without one the command is the installer's.
+func TestEngineAPIKeyFile(t *testing.T) {
+	tier, _ := TierByName("standard")
+	e := tier.Engine("/x/llama-server", "/m.gguf")
+	plain := e.Args()
+	if slices.Contains(plain, "--api-key-file") {
+		t.Errorf("an API key without a key file: %q", plain)
+	}
+	e.APIKeyFile = "/slot/engine.key"
+	if got := e.Args(); !slices.Equal(got, append(plain, "--api-key-file", "/slot/engine.key")) {
+		t.Errorf("args %q", got)
+	}
+}
+
 func TestEngineValidate(t *testing.T) {
 	tr, _ := TierByName("big")
 	for name, change := range map[string]func(*EngineSettings){

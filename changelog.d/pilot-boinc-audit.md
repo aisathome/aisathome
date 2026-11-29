@@ -13,3 +13,7 @@ section: Security
   exactly a credential in the gateway's pilot form (`pc-<12 hex digits>.<43 characters>`) or the
   task ends with `engine` before it dials. A hand-made test work unit needs a pilot credential.
   (node, boinc)
+- **A BOINC pilot's engine answers only its own pilot.** The pilot starts llama-server with a new
+  random API key for each run (`--api-key-file`, a file in the task's folder only its owner can
+  read, removed at the end) and sends it on every request; other programs on the machine now get
+  401 from everything but `/health`, including `/slots` and `/metrics`. (node)

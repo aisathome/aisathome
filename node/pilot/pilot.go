@@ -33,6 +33,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -159,6 +161,9 @@ type Deps struct {
 	// ModelPin is the model file the tier must have (size and SHA-256); default: the tier's own,
 	// from node/setup/tiers.json. Tests pin their small files.
 	ModelPin func(t setup.Tier) setup.Model
+	// WorkDir is the pilot's own folder, where the engine's API key file lives while the pilot runs
+	// (engineKeyFile); default: the working folder, the task's slot.
+	WorkDir string
 }
 
 // Result is how a pilot ended.
@@ -259,8 +264,10 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 		out := d.EngineOutput
 		d.Devices = func(ctx context.Context, cmd engine.Command) (Device, error) { return listDevices(ctx, cmd, out) }
 	}
+	// The engine's API key: a new one for each run, which only this pilot and the engine know.
+	key := newEngineKey()
 	if d.SpeedTest == nil {
-		d.SpeedTest = speedTest
+		d.SpeedTest = func(ctx context.Context, base string) (setup.Speed, error) { return speedTest(ctx, base, key) }
 	}
 	if d.ModelPin == nil {
 		d.ModelPin = func(t setup.Tier) setup.Model { return t.Model }
@@ -381,6 +388,12 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	if s.Port, err = freePort(); err != nil {
 		return fail(err)
 	}
+	// Every request but /health needs the key: other programs of the machine's users, which can
+	// reach 127.0.0.1 too, cannot use the engine or read its /slots and /metrics.
+	if s.APIKeyFile, err = writeEngineKey(d.WorkDir, key); err != nil {
+		return fail(fmt.Errorf("engine key file: %w", err))
+	}
+	defer os.Remove(s.APIKeyFile)
 	if err := s.Validate(); err != nil {
 		return fail(fmt.Errorf("engine: %w", err))
 	}
@@ -417,7 +430,7 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	}
 	eng := newEngine(cmd, s, onExit)
 
-	cfg := node.Config{GatewayURL: o.Gateway, Token: cred, Upstream: s.Upstream(),
+	cfg := node.Config{GatewayURL: o.Gateway, Token: cred, Upstream: s.Upstream(), UpstreamKey: key,
 		Models: []protocol.ModelInfo{s.ModelInfo()}, Preset: s.Preset(tier.Name), EngineControl: eng,
 		Watchdog: -1} // a dead gateway ends the pilot by the idle rule, not by a restart
 	if d.AgentConfig != nil {
@@ -434,7 +447,7 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 
 	// Before it connects: the engine loads the model, then the speed floor (or a recent pass on
 	// this card, tier and engine). The engine is stopped again on a refusal or SIGTERM.
-	speed, why, err := ready(ctx, o, d, s, tier, dev, eid, slow, engineDown, parent, log)
+	speed, why, err := ready(ctx, o, d, s, key, tier, dev, eid, slow, engineDown, parent, log)
 	if why == "" && d.Parent() != parent { // gone between ready's own checks
 		log.Warn("the wrapper is gone; stopping")
 		why = ReasonSigterm
@@ -559,7 +572,7 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 // when the pilot must not serve, the reason (ReasonSigterm, ReasonEngine or ReasonSlow) and why. A
 // refusal below the floor is remembered under slow (a slowKey), a pass forgets it. SIGTERM, the
 // engine failing for good and the wrapper going away end it at once.
-func ready(ctx context.Context, o Options, d Deps, s setup.EngineSettings, tier setup.Tier, dev Device, engine, slow string,
+func ready(ctx context.Context, o Options, d Deps, s setup.EngineSettings, apiKey string, tier setup.Tier, dev Device, engine, slow string,
 	engineDown <-chan struct{}, parent int, log *slog.Logger) (float64, string, error) {
 	pctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -596,7 +609,7 @@ func ready(ctx context.Context, o Options, d Deps, s setup.EngineSettings, tier 
 		}
 		return 0, ReasonSigterm, nil
 	}
-	if err := waitHealthy(pctx, s.Upstream(), o.EngineWait, min(250*time.Millisecond, d.Tick*25)); err != nil {
+	if err := waitHealthy(pctx, s.Upstream(), apiKey, o.EngineWait, min(250*time.Millisecond, d.Tick*25)); err != nil {
 		if pctx.Err() == nil {
 			return 0, ReasonEngine, fmt.Errorf("the engine did not load the model within %s", o.EngineWait)
 		}
@@ -624,7 +637,7 @@ func ready(ctx context.Context, o Options, d Deps, s setup.EngineSettings, tier 
 			return 0, ReasonEngine, fmt.Errorf("speed test: %w", err)
 		}
 		log.Warn("speed test failed; trying again once the engine answers", "err", err, "try", try)
-		if err := waitHealthy(pctx, s.Upstream(), o.EngineWait, min(250*time.Millisecond, d.Tick*25)); err != nil {
+		if err := waitHealthy(pctx, s.Upstream(), apiKey, o.EngineWait, min(250*time.Millisecond, d.Tick*25)); err != nil {
 			if pctx.Err() == nil {
 				return 0, ReasonEngine, fmt.Errorf("the engine did not come back within %s", o.EngineWait)
 			}
@@ -665,6 +678,48 @@ func cacheRAM(o Options, ramMiB int) (int, string) {
 	}
 	pct, from := clientRAMPct(dir)
 	return boincCacheRAM(ramMiB, pct), fmt.Sprintf("%g%% of %d MiB, the BOINC client's limit (%s)", pct, ramMiB, from)
+}
+
+// engineKeyFile is the engine's API key file (llama-server --api-key-file), in the pilot's own
+// folder (Deps.WorkDir), readable by its owner only, and removed when the pilot ends.
+const engineKeyFile = "engine.key"
+
+// newEngineKey is a new random API key for the engine: 32 bytes, hex.
+func newEngineKey() string {
+	b := make([]byte, 32)
+	rand.Read(b) // never fails (crypto/rand)
+	return hex.EncodeToString(b)
+}
+
+// writeEngineKey writes key into engineKeyFile in dir ("" = the working folder), a new file only its
+// owner may read, and returns its absolute path (the engine runs in its own folder).
+func writeEngineKey(dir, key string) (string, error) {
+	if dir == "" {
+		dir = "."
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	p := filepath.Join(dir, engineKeyFile)
+	// A file left by a run that was killed, or anything else in its place, goes first: the new
+	// file must be this run's, with this mode.
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", pathless(err)
+	}
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", pathless(err)
+	}
+	_, err = f.WriteString(key + "\n")
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(p)
+		return "", pathless(err)
+	}
+	return p, nil
 }
 
 // servedMarker is a file in the task's folder, next to the checkpoint, that says an earlier run of

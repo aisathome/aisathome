@@ -50,6 +50,9 @@ type Config struct {
 	TokenGateway string               `json:"token_gateway,omitempty"`
 	Upstream     string               `json:"upstream"` // local engine, e.g. http://127.0.0.1:8000
 	Models       []protocol.ModelInfo `json:"models"`
+	// UpstreamKey is the engine's API key, sent as a bearer token on every request to it (the BOINC
+	// pilot starts llama-server with a key of its own for each run). "" = none. Never written out.
+	UpstreamKey string `json:"-"`
 	// Heartbeat interval; defaults to 10 s.
 	Heartbeat time.Duration `json:"-"`
 	// HealthInterval is how often the engine's /health is checked; after 3 failures in a
@@ -385,7 +388,7 @@ func (a *Agent) healthy(ctx context.Context) bool {
 	}
 	hctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(hctx, http.MethodGet, strings.TrimRight(a.cfg.Upstream, "/")+"/health", nil)
+	req, err := a.engineRequest(hctx, http.MethodGet, "/health", nil)
 	if err != nil {
 		return false
 	}
@@ -737,8 +740,7 @@ func (a *Agent) handle(session, ctx context.Context, m protocol.Msg, send func(p
 			return false
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		strings.TrimRight(a.cfg.Upstream, "/")+"/v1/chat/completions", bytes.NewReader(m.Body))
+	req, err := a.engineRequest(ctx, http.MethodPost, "/v1/chat/completions", bytes.NewReader(m.Body))
 	if err != nil {
 		fail(err)
 		return
@@ -850,7 +852,7 @@ var errNoSlots = errors.New("engine reports no slots")
 func (a *Agent) engineBusy(ctx context.Context) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(a.cfg.Upstream, "/")+"/slots", nil)
+	req, err := a.engineRequest(ctx, http.MethodGet, "/slots", nil)
 	if err != nil {
 		return 0, errNoSlots
 	}
@@ -878,6 +880,15 @@ func (a *Agent) engineBusy(ctx context.Context) (int, error) {
 		}
 	}
 	return busy, nil
+}
+
+// engineRequest is a request to the engine at path, with its API key when it has one.
+func (a *Agent) engineRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(a.cfg.Upstream, "/")+path, body)
+	if err == nil && a.cfg.UpstreamKey != "" {
+		req.Header.Set("Authorization", "Bearer "+a.cfg.UpstreamKey)
+	}
+	return req, err
 }
 
 // errText is an error's message, or "" for nil.

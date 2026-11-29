@@ -33,6 +33,7 @@ type Timings struct {
 type HTTPEngine struct {
 	BaseURL string
 	Client  *http.Client // default: http.DefaultClient; requests carry the caller's context
+	Key     string       // the engine's API key (EngineSettings.APIKeyFile), sent as a bearer token; "" = none
 }
 
 func (e HTTPEngine) post(ctx context.Context, path string, body, out any) error {
@@ -45,6 +46,9 @@ func (e HTTPEngine) post(ctx context.Context, path string, body, out any) error 
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if e.Key != "" {
+		req.Header.Set("Authorization", "Bearer "+e.Key)
+	}
 	c := e.Client
 	if c == nil {
 		c = http.DefaultClient
