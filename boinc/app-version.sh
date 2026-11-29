@@ -12,9 +12,11 @@
 # SHA-256, because BOINC never lets a physical name change content, and the pilot unpacks the
 # bundle into a folder named after it. The apps pilot (24 GB cards) and pilot_std (16 GB cards)
 # take the same four files: the pilot picks its tier from the model file its task brings.
+# The wrapper is the one boinc/wrapper/build.sh builds; the script says on stderr whether the
+# given file matches that build's pinned SHA-256 (boinc/wrapper/expected.sha256).
 set -euo pipefail
 
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 version="" wrapper="" node="" bundle="" out="" app=pilot plan=cuda_big beta=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -38,6 +40,8 @@ done
 for f in "$wrapper" "$node" "$bundle"; do [[ -f "$f" ]] || { echo "no such file: $f" >&2; exit 1; }; done
 [[ "$bundle" == *.tar.xz ]] || { echo "--bundle must be the node's .tar.xz bundle" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
+"$here/wrapper/build.sh" --verify "$wrapper" >&2 \
+  || echo "note: --wrapper is not the pinned build of boinc/wrapper/build.sh" >&2
 
 dir="$out/$app/$version/x86_64-pc-linux-gnu__$plan"
 [[ ! -e "$dir" ]] || { echo "$dir exists; a published app version never changes" >&2; exit 1; }

@@ -1,0 +1,6 @@
+#!/bin/sh
+[ "$(cat result_1.txt)" = "first result" ] || exit 3
+[ "$(wc -c < result_2.txt)" -eq 200000 ] || exit 3
+[ -z "$(tr -d 'a' < result_2.txt)" ] || exit 3
+echo "unzipped ok" > task.txt
+exit 0

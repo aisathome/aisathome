@@ -333,11 +333,29 @@ jobs:
           MYSQL_PASSWORD: ci
         run: boinc/validator/integration_test.sh
 
+  wrapper:
+    # boinc/wrapper: BOINC's wrapper built from its pinned sources in Docker; build.sh fails when the
+    # binary is not bit for bit the one expected.sha256 pins. Then the binary in clean distro
+    # images (test/run-tests.sh: Ubuntu, Debian, Fedora, Arch), standalone, without network.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build the wrapper and compare it with expected.sha256
+        run: boinc/wrapper/build.sh "$RUNNER_TEMP/wrapper"
+      - name: the wrapper in clean distro images
+        run: LOGDIR="$RUNNER_TEMP/wrapper-tests" boinc/wrapper/test/run-tests.sh "$RUNNER_TEMP/wrapper/wrapper_26019_x86_64-pc-linux-gnu"
+      - name: the tests' logs (when they failed)
+        if: ${{ failure() }}
+        run: tail -n +1 "$RUNNER_TEMP"/wrapper-tests/*.log || true
+
   check:
     # The required status check: green only when every Linux check above is green (a failed
     # or skipped job counts as a failure here).
     if: ${{ always() }}
-    needs: [lint, test, scripts, e2e, browser, validator]
+    needs: [lint, test, scripts, e2e, browser, validator, wrapper]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -345,7 +363,7 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "lint, test, scripts, e2e, browser, validator: $RESULTS"
+          echo "lint, test, scripts, e2e, browser, validator, wrapper: $RESULTS"
           for r in $RESULTS; do [ "$r" = success ] || exit 1; done
 
   windows:

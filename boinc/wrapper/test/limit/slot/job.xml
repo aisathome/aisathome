@@ -1,0 +1,7 @@
+<job_desc>
+    <task>
+        <application>dummy-task</application>
+        <setenv>PATH=/usr/local/bin:/usr/bin:/bin</setenv>
+        <time_limit>2</time_limit>
+    </task>
+</job_desc>
