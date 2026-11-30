@@ -1,0 +1,35 @@
+# The pull request's description follows .github/pull_request_template.md (scripts/pr_body.py,
+# CONTRIBUTING.md "Pull requests"). Its own workflow, so that editing a description runs this check
+# alone and not the whole of CI. The description is read from the event as data (an environment
+# variable), never put into the script.
+name: pr-body
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-body-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  description:
+    # Dependabot writes its own descriptions.
+    if: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/pr_body.py
+            scripts/pr_body_test.py
+            .github/pull_request_template.md
+      - name: The description has the template's sections, filled in, and is short
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: printf '%s' "$BODY" | python3 scripts/pr_body.py
