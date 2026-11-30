@@ -128,7 +128,8 @@ jobs:
             pids+=("$!")
           done
           fail=0
-          go test -race -count=1 $(go list ./... | grep -v -E '/e2e(/|$)|/gateway$') || fail=1
+          set -o pipefail
+          go test -race -count=1 $(go list ./... | grep -v -E '/e2e(/|$)|/gateway$') 2>&1 | tee "$RUNNER_TEMP/pkgs.log" || fail=1
           for i in 0 1 2; do
             if wait "${pids[$i]}"; then echo "gateway shard $i: $(tail -1 "$RUNNER_TEMP/gw-$i.log")"
             else echo "gateway shard $i failed:"; cat "$RUNNER_TEMP/gw-$i.log"; fail=1; fi
@@ -139,9 +140,18 @@ jobs:
         # about 15 times slower under -race, with no goroutines for it to check, so the race run
         # skips them (raceEnabled, race_on_test.go) and they run here, once, by name.
         run: |
-          go test -count=1 -run '^(TestGuardInstallSourceIsLinear|TestPipedInterpreterLinear|TestGuardAddressCheckIsLinear|TestCountingIsBounded)$' ./gateway
-          go test -count=1 -run '^(TestModelcheckEndToEnd|TestModelcheckCannotCheck)$' ./node/cmd/aisathome-node
-          go test -count=1 -run '^TestBuiltins$' ./node/modelcheck
+          set -o pipefail
+          {
+            go test -count=1 -run '^(TestGuardInstallSourceIsLinear|TestPipedInterpreterLinear|TestGuardAddressCheckIsLinear|TestCountingIsBounded)$' ./gateway
+            go test -count=1 -run '^(TestModelcheckEndToEnd|TestModelcheckCannotCheck)$' ./node/cmd/aisathome-node
+            go test -count=1 -run '^TestBuiltins$' ./node/modelcheck
+          } 2>&1 | tee "$RUNNER_TEMP/cpu.log"
+      - name: the failures, in the job's summary
+        # Each failing test with what it logged, each data race and timeout, and the shuffle seed when
+        # one was used (scripts/go_test_summary.py): readable on the run's page, and searchable later
+        # (scripts/flake_report.py) without opening the whole log.
+        if: ${{ failure() }}
+        run: python3 scripts/go_test_summary.py "test (Linux, -race)" "$RUNNER_TEMP"/gw-*.log "$RUNNER_TEMP/pkgs.log" "$RUNNER_TEMP/cpu.log" >> "$GITHUB_STEP_SUMMARY"
       - name: MariaDB's start (when the tests failed)
         if: ${{ failure() }}
         run: |
@@ -180,6 +190,10 @@ jobs:
         run: python3 scripts/prove2me_reuse_backfill_test.py
       - name: the pull request description check's tests
         run: python3 scripts/pr_body_test.py
+      - name: the CI failure summary's and the flake report's tests
+        run: |
+          python3 scripts/go_test_summary_test.py
+          python3 scripts/flake_report_test.py
       - name: node.sh tests (the one-line install without an account)
         run: ./scripts/node_sh_test.sh
       - name: prebuilt bundle packaging (fake llama-server)
@@ -244,6 +258,9 @@ jobs:
           else
             cat "$RUNNER_TEMP/e2e.log"; exit 1
           fi
+      - name: the failures, in the job's summary
+        if: ${{ failure() }}
+        run: python3 scripts/go_test_summary.py "e2e shard $SHARD" "$RUNNER_TEMP/e2e.log" >> "$GITHUB_STEP_SUMMARY"
       - name: save the Go caches (main only)
         if: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && matrix.shard == 0 }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -413,7 +430,12 @@ jobs:
       - name: go test (node)
         # No -race: on Windows it needs cgo and a C toolchain. The test job runs the same
         # tests with it on Linux.
-        run: go test -count=1 ./node/... ./protocol/...
+        shell: bash
+        run: go test -count=1 ./node/... ./protocol/... 2>&1 | tee "$RUNNER_TEMP/node.log"
+      - name: the failures, in the job's summary
+        if: ${{ failure() }}
+        shell: bash
+        run: python scripts/go_test_summary.py "windows (node)" "$RUNNER_TEMP/node.log" >> "$GITHUB_STEP_SUMMARY"
       - name: the small test model's pin
         # fetch-llama pins it (smokeModel: URL, SHA-256, size); its SHA-256 names the cache.
         id: smoke
