@@ -84,6 +84,9 @@ type route struct {
 	pilotProbationOK bool
 	// rules: the chat rules apply to this gateway (chatrules.go).
 	rules bool
+	// afterPick, in tests only, runs after each pick of pickWait that found no node: a test makes
+	// something happen exactly between that pick and pickWait's decisions after it.
+	afterPick func()
 	// minCtx: the project's min_node_ctx. A request for a role reaches only models with at least this
 	// context (or none announced); one that names the model itself is not held to it. 0 = no floor.
 	minCtx int
@@ -496,7 +499,7 @@ const claimGrace = 5 * time.Second
 // another only once the slot of the first is free and someone else took it. While the slot of the
 // one it stopped is not free yet, it waits past deadline: the node frees the slot once its engine
 // has let go (a long prompt's prefill goes on for up to a minute), at the latest after
-// CancelAckTimeoutSec. Giving up at deadline answered 503 "busy" for a slot about to be its own,
+// CancelAckTimeoutSec from when the node was told to stop. Giving up at deadline answered 503 "busy" for a slot about to be its own,
 // and handed that slot back to science (the preempted request's retry), for the client's retry to
 // preempt again (2026-11-29/30: agent requests failed on a network whose slots all ran science).
 func (g *Gateway) pickWait(ctx context.Context, rt *route, deadline time.Time) (*nodeConn, string, string) {
@@ -513,7 +516,7 @@ func (g *Gateway) pickWait(ctx context.Context, rt *route, deadline time.Time) (
 		preemptAt = time.Now().Add(after)
 	}
 	var claim *sciRun      // the science request this one preempted, until its slot is free
-	var claimEnd time.Time // when claim's slot is free at the latest (the gateway frees it then)
+	var claimEnd time.Time // when claim's slot is free at the latest, unless its relay says later (sciRun.freeBy)
 	why := ""
 	defer func() {
 		if waiting {
@@ -535,8 +538,12 @@ func (g *Gateway) pickWait(ctx context.Context, rt *route, deadline time.Time) (
 		wake := g.wake // taken before pick, so a signal in between is not lost
 		last, seen := g.known[rt.want]
 		g.mu.Unlock()
+		freedBefore := claim == nil || claim.isFreed() // before pick looks: see pending below
 		if n, model := g.pick(rt); n != nil {
 			return n, model, ""
+		}
+		if rt.afterPick != nil {
+			rt.afterPick()
 		}
 		if rt.need > 0 && g.servesFor(rt) == 0 { // allowed nodes are here, but none is large enough
 			loose := *rt
@@ -572,20 +579,28 @@ func (g *Gateway) pickWait(ctx context.Context, rt *route, deadline time.Time) (
 			waiting = true
 			g.press.queuePeak(int(g.queued.Load()), int(g.queuedSc.Load()), time.Now())
 		}
+		// One look at the claim decides both the wait and whether to preempt again. Freed since pick
+		// looked: look again first, the slot may be this request's (preempting another science
+		// request, or giving up past the deadline, would be wrong).
+		pending := claim != nil && !claim.isFreed()
+		if claim != nil && !pending && !freedBefore {
+			continue
+		}
 		d := time.Until(deadline)
-		if claim != nil && !claim.isFreed() {
-			d = max(d, time.Until(claimEnd)) // the slot it stopped science for is about to be its own
+		if pending {
+			d = max(d, time.Until(claim.freeBy(claimEnd))) // the slot it stopped science for is about to be its own
 		}
 		if d <= 0 {
 			return nil, "", timedOut
 		}
 		var preemptC <-chan time.Time
 		pt := (*time.Timer)(nil)
-		if !preemptAt.IsZero() && (claim == nil || claim.isFreed()) {
+		if !preemptAt.IsZero() && !pending {
 			if wait := time.Until(preemptAt); wait > 0 {
 				pt = time.NewTimer(wait)
 				preemptC = pt.C
-			} else if claim = g.preemptFor(rt); claim != nil {
+			} else if next := g.preemptFor(rt, claim); next != nil {
+				claim = next
 				claimEnd = time.Now().Add(time.Duration(g.cfg.CancelAckTimeoutSec)*time.Second + claimGrace)
 				continue // its slot frees once the node has stopped it, and the signal wakes us
 			}
@@ -596,8 +611,7 @@ func (g *Gateway) pickWait(ctx context.Context, rt *route, deadline time.Time) (
 		case <-preemptC:
 		case <-ctx.Done():
 			why = clientGone
-		case <-t.C:
-			why = timedOut
+		case <-t.C: // the deadline, or the claim's: looked at again above (the claim's may have moved)
 		}
 		t.Stop()
 		if pt != nil {

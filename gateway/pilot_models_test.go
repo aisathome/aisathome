@@ -281,6 +281,7 @@ func TestPilotCheckMatchesAllows(t *testing.T) {
 		"pilotProbationOK": {func(rt *route) { rt.pilotProbationOK = true }},
 		"rules":            {func(rt *route) { rt.rules = true }},
 		"minCtx":           nil, // the connector's pilot tiers decide (connector.mayClear, TestPilotTiersMayServe)
+		"afterPick":        nil, // a test hook of pickWait: no part of placement
 	}
 	var missing []string
 	rtType := reflect.TypeFor[route]()
