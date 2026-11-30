@@ -49,8 +49,12 @@ type ruleset struct {
 	abi        int
 	handledFS  uint64
 	handledNet uint64
+	scoped     uint64 // LANDLOCK_SCOPE_* (ABI 6)
 	paths      []pathRule
 	bindPorts  []uint64
+	// truncateGuard: ABI 1 and 2 do not control truncation (LANDLOCK_ACCESS_FS_TRUNCATE is ABI 3), so
+	// a seccomp filter refuses what Landlock cannot see (truncateGuardFilter).
+	truncateGuard bool
 }
 
 // fsHandled is every file system right the ABI knows: all of them are denied but where a rule
@@ -70,7 +74,8 @@ func fsHandled(abi int) uint64 {
 }
 
 // buildRuleset turns s into the rules for Landlock ABI abi (0: none). Network rules come with ABI 4:
-// TCP binds only on s.Port, TCP connects nowhere.
+// TCP binds only on s.Port, TCP connects nowhere. Signal scoping comes with ABI 6: the engine can
+// signal no process outside its sandbox (the BOINC client, the pilot, other tasks).
 func buildRuleset(abi int, s Sandbox) ruleset {
 	r := ruleset{abi: abi, handledFS: fsHandled(abi)}
 	if r.handledFS == 0 {
@@ -90,23 +95,31 @@ func buildRuleset(abi int, s Sandbox) ruleset {
 		r.handledNet = unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP
 		r.bindPorts = []uint64{uint64(s.Port)}
 	}
+	if abi >= 6 {
+		r.scoped = unix.LANDLOCK_SCOPE_SIGNAL
+	}
+	r.truncateGuard = abi < 3
 	return r
 }
 
-// landlockABI is the kernel's Landlock ABI version, 0 when it has none (not built in, or not
-// enabled at boot).
-func landlockABI() int {
+// landlockABI is the kernel's Landlock ABI version: 0 when it has none (not built in, ENOSYS, or
+// not enabled at boot, EOPNOTSUPP). Any other answer is an error: the sandbox fails closed.
+func landlockABI() (int, error) {
 	v, _, e := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
-	if e != 0 {
-		return 0
+	switch e {
+	case 0:
+		return int(v), nil
+	case unix.ENOSYS, unix.EOPNOTSUPP:
+		return 0, nil
 	}
-	return int(v)
+	return 0, fmt.Errorf("landlock ABI version: %w", e)
 }
 
 // restrictThread confines the calling thread, which must be locked to its goroutine and never run
-// another: no_new_privs, then r's Landlock rules, if any. A process it starts inherits both. It
-// returns what applied, for the log. A path that does not exist is left out; any other failure
-// before the rules take effect leaves the thread with no_new_privs only and returns the error.
+// another: no_new_privs, then r's Landlock rules and, on ABI 1 and 2, the truncate guard. A process
+// it starts inherits all of it. It returns what applied, for the log. A path that does not exist is
+// left out. Any other failure returns an error, and the thread must then start nothing: the engine
+// never runs with less than the kernel supports.
 func restrictThread(r ruleset) (string, error) {
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return "", fmt.Errorf("no_new_privs: %w", err)
@@ -114,15 +127,18 @@ func restrictThread(r ruleset) (string, error) {
 	if r.handledFS == 0 {
 		return "no_new_privs; no Landlock in this kernel", nil
 	}
-	attr := unix.LandlockRulesetAttr{Handled_access_fs: r.handledFS, Handled_access_net: r.handledNet}
+	attr := unix.LandlockRulesetAttr{Handled_access_fs: r.handledFS, Handled_access_net: r.handledNet, Scoped: r.scoped}
 	size := unsafe.Sizeof(attr.Handled_access_fs)
-	if r.handledNet != 0 {
+	if r.handledNet != 0 || r.scoped != 0 {
 		size += unsafe.Sizeof(attr.Handled_access_net)
+	}
+	if r.scoped != 0 {
+		size += unsafe.Sizeof(attr.Scoped)
 	}
 	fd, _, e := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), size, 0)
 	runtime.KeepAlive(&attr)
 	if e != 0 {
-		return "no_new_privs", fmt.Errorf("landlock_create_ruleset: %w", e)
+		return "", fmt.Errorf("landlock_create_ruleset: %w", e)
 	}
 	defer unix.Close(int(fd))
 	for _, p := range r.paths {
@@ -130,7 +146,7 @@ func restrictThread(r ruleset) (string, error) {
 			if errors.Is(err, unix.ENOENT) {
 				continue
 			}
-			return "no_new_privs", fmt.Errorf("landlock rule for %s: %w", p.path, err)
+			return "", fmt.Errorf("landlock rule for %s: %w", p.path, err)
 		}
 	}
 	for _, port := range r.bindPorts {
@@ -138,17 +154,28 @@ func restrictThread(r ruleset) (string, error) {
 		_, _, e := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, fd, landlockRuleNetPort, uintptr(unsafe.Pointer(&a)), 0, 0, 0)
 		runtime.KeepAlive(&a)
 		if e != 0 {
-			return "no_new_privs", fmt.Errorf("landlock rule for port %d: %w", port, e)
+			return "", fmt.Errorf("landlock rule for port %d: %w", port, e)
+		}
+	}
+	if r.truncateGuard {
+		if err := installTruncateGuard(); err != nil {
+			return "", fmt.Errorf("truncate guard (seccomp): %w", err)
 		}
 	}
 	if _, _, e := unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, fd, 0, 0); e != 0 {
-		return "no_new_privs", fmt.Errorf("landlock_restrict_self: %w", e)
+		return "", fmt.Errorf("landlock_restrict_self: %w", e)
 	}
 	what := fmt.Sprintf("no_new_privs; Landlock ABI %d: files", r.abi)
+	if r.truncateGuard {
+		what += " (truncation by seccomp before ABI 3)"
+	}
 	if r.handledNet != 0 {
-		what += " and TCP"
+		what += ", TCP"
 	} else {
 		what += " (no network rules before ABI 4)"
+	}
+	if r.scoped != 0 {
+		what += ", signals"
 	}
 	return what, nil
 }

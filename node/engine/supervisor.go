@@ -200,11 +200,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			s.o.Log.Info("engine started", "pid", p.pid())
 			if s.cmd.Sandbox != nil && !s.sandboxLogged {
 				s.sandboxLogged = true
-				if p.sandboxErr != nil {
-					s.o.Log.Warn("engine sandbox: only part of it applied", "applied", p.sandbox, "err", p.sandboxErr)
-				} else {
-					s.o.Log.Info("engine sandbox", "applied", p.sandbox)
-				}
+				s.o.Log.Info("engine sandbox", "applied", p.sandbox)
 			}
 			exitErr, stopped = s.watch(ctx, p)
 			if ctx.Err() != nil {

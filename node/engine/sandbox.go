@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 package engine
 
-import "path/filepath"
+import (
+	"os"
+	"path/filepath"
+)
 
 // Sandbox confines the engine process on Linux; other platforms ignore it. The engine starts with
 // no_new_privs (no setuid or file capability can raise what it may do) and, where the kernel has
 // Landlock, may touch the file system only below the paths listed, each with only the rights
-// listed, and, where Landlock has network rules (ABI 4 and later, Linux 6.7), bind no TCP port but
-// Port and connect over TCP nowhere (plain TCP sockets: Landlock's TCP rules do not cover MPTCP or
-// UDP). A kernel without Landlock, or without its network rules, runs the engine with what it has:
-// the supervisor logs once what applied.
+// listed. On Landlock ABI 1 and 2, which do not control truncation, a seccomp filter refuses
+// truncate(2) and read-only opens with O_TRUNC. Where Landlock has network rules (ABI 4 and later,
+// Linux 6.7), the engine binds no TCP port but Port and connects over TCP nowhere (plain TCP
+// sockets: Landlock's TCP rules do not cover MPTCP or UDP); where it has signal scoping (ABI 6,
+// Linux 6.12), it signals no process outside its sandbox. The sandbox fails closed: on a kernel
+// with Landlock, an engine whose sandbox cannot be applied in full does not start. A kernel without
+// Landlock runs the engine with no_new_privs only; the supervisor logs once what applied.
 //
 // A path that does not exist is left out (the system's library folders differ between
 // distributions). The rights apply to everything below a folder.
@@ -21,34 +27,50 @@ type Sandbox struct {
 	Read []string
 	// Write: read, create, write and remove files and folders below these: its own scratch folder.
 	Write []string
-	// Devices: read, write and ioctl device files below these: /dev, for the GPU's (and /dev/null).
+	// Devices: read, write and ioctl these device files (or below these folders): the GPU's.
 	Devices []string
 	// Port is the only TCP port the engine may bind (its 127.0.0.1 port); 0: no network rules.
 	Port int
 }
 
-// LlamaSandbox is the sandbox for llama-server at exe, with its own libraries in libDir ("" =
-// none): it may run what is in its own folder (with a bin/ folder, the folder above it, as in the
-// node's bundle: bin/ and lib/), libDir and the system's libraries; read the files in read (the
-// model, its key file) and what the loader and the GPU's driver read (/proc, /sys, the loader's
-// cache); write below scratch (its temporary folder); use the device files in /dev (the GPU's);
-// and bind port.
+// LlamaSandbox is the sandbox for llama-server at exe. With libDir (the node's bundle, as the pilot
+// unpacks it: bin/llama-server and lib/), it may run what is in the program's folder and libDir;
+// without (a llama-server given by hand), only the program itself and a lib/ folder beside its
+// folder, if there is one, never the rest of the tree it is in. It may also run the system's
+// libraries; read the files in read (the model, its key file) and what the loader and the GPU's
+// driver read (/proc, /sys, the loader's cache); write below scratch (its temporary folder); use the
+// GPU's device files and a few harmless ones (engineDevices); and bind port.
 func LlamaSandbox(exe, libDir string, read []string, scratch string, port int) *Sandbox {
-	own := filepath.Dir(exe)
-	if filepath.Base(own) == "bin" && filepath.Dir(own) != filepath.Dir(filepath.Dir(own)) {
-		own = filepath.Dir(own)
-	}
-	exec := []string{own}
+	var exec []string
 	if libDir != "" {
-		exec = append(exec, libDir)
+		exec = []string{filepath.Dir(exe), libDir}
+	} else {
+		exec = []string{exe}
+		if lib := filepath.Join(filepath.Dir(filepath.Dir(exe)), "lib"); isDir(lib) && filepath.Base(filepath.Dir(exe)) == "bin" {
+			exec = append(exec, lib)
+		}
 	}
 	return &Sandbox{
 		Exec:    append(exec, systemLibraries...),
 		Read:    append(append([]string(nil), read...), systemFiles...),
 		Write:   []string{scratch},
-		Devices: []string{"/dev"},
+		Devices: engineDevices(),
 		Port:    port,
 	}
+}
+
+// engineDevices are the device files the engine may use: the NVIDIA driver's (/dev/nvidia0 and the
+// other cards, nvidiactl, nvidia-uvm, nvidia-modeset and the nvidia-caps folder; what CUDA opened in
+// a trace of llama-server) and /dev/null, /dev/zero, /dev/full, /dev/random and /dev/urandom. Not
+// the rest of /dev: /dev/shm holds other programs' shared memory as plain files.
+func engineDevices() []string {
+	devs, _ := filepath.Glob("/dev/nvidia*")
+	return append(devs, "/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom")
+}
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
 }
 
 // systemLibraries hold the program loader, the C and C++ libraries and the GPU driver's libraries
