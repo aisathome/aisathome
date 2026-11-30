@@ -119,8 +119,9 @@ or more files use its lock `mu` or its node map `node` directly.
 3. Open the pull request with the template's description (`.github/pull_request_template.md`):
    **Why**, **What changed** and **How it was tested**, plus **Compatibility** and **Follow-ups**
    when they apply, and nothing else. Keep it short (at most 3,000 characters outside the
-   template's comments): the details belong in the commits, the docs and the tests. The
-   `pr-body` check (`scripts/pr_body.py`) enforces this.
+   template's comments): the details belong in the commits, the docs and the tests, and a
+   security change's threat model goes in `docs/` with a link from the description. The
+   `pr-body` check (`scripts/pr_body.py`) enforces the sections and the length.
 4. **CI must pass.** The required checks are `check` (gofmt, vet, staticcheck, govulncheck, the
    internal-references lint, `go test -race`, the installer and bundle tests, the e2e tests and
    the browser test), `site` (tests, `astro check`, build and `npm run check`) and `pr-body` (the
