@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -735,9 +736,79 @@ func TestReplayPendingHold(t *testing.T) {
 		why = rp.offer(c)
 	}
 	rp.mu.Lock()
-	running := rp.running["n-liar"]
+	running := rp.busy("n-liar")
 	rp.mu.Unlock()
 	if why == "" || !running {
 		t.Fatalf("hold %q, running %v", why, running)
 	}
+}
+
+// A replay hold being applied is never taken for one the operator cleared. replayRun (or offer) files
+// the hold (HeldAt) under rp.mu, holds the node (holdNode) off it, and only then is the node no longer
+// busy; a tick whose snapshot of the nodes predates the hold, and that reached rp.mu after it, saw a
+// held record, no hold and nothing running, and reset the record of a node that stays held. Here the
+// tick waits on rp.mu while the hold is applied.
+func TestReplayTickDuringAHold(t *testing.T) {
+	now := time.Now()
+	rp := testReplay(t, ReplayConfig{}, "", &now)
+	g := withRoutingForTest(&Gateway{log: quietLog(), mc: &modelChecker{replay: rp, st: ModelCheckState{Nodes: map[string]*ModelCheckNode{}}}})
+	n := &nodeConn{id: "n-1", closed: make(chan struct{})}
+	g.addNodeForTest(n)
+	rp.mu.Lock()
+	s := rp.nodeLocked(n, "m", now)
+	s.Checks = []ModelCheckResult{{At: now, Verdict: modelcheck.Fail}}
+	s.HeldAt = now       // fileLocked marked it held
+	rp.busyLocked("n-1") // and the hold has yet to be applied
+	done := make(chan struct{})
+	go func() { replayTick(g); close(done) }()
+	waitBlockedOnLock(t, "replayTick(") // its snapshot taken: the node is not held yet
+	g.mu.Lock()
+	n.held = true // holdNode
+	g.mu.Unlock()
+	rp.doneLocked("n-1") // then the hold's mark ends
+	rp.mu.Unlock()
+	<-done
+	rp.mu.Lock()
+	defer rp.mu.Unlock()
+	if s.HeldAt.IsZero() || len(s.Checks) != 1 {
+		t.Fatalf("the hold being applied was taken as cleared: held at %v, %d checks", s.HeldAt, len(s.Checks))
+	}
+}
+
+// A replay that ends while a hold of the same node is being applied leaves the node busy: each mark
+// ends only its own, so the end of the replay does not let the scheduler take the hold as cleared.
+func TestReplayRunEndKeepsAHoldBusy(t *testing.T) {
+	now := time.Now()
+	rp := testReplay(t, ReplayConfig{}, "", &now)
+	g := withRoutingForTest(&Gateway{log: quietLog(), mc: &modelChecker{replay: rp, st: ModelCheckState{Nodes: map[string]*ModelCheckNode{}}}})
+	n := &nodeConn{id: "n-1", closed: make(chan struct{})}
+	g.addNodeForTest(n)
+	rp.mu.Lock()
+	s := rp.nodeLocked(n, "m", now)
+	rp.busyLocked("n-1") // a replay of it in flight (replayTick)
+	s.HeldAt = now
+	rp.holdingLocked(n, "failed") // offer files a hold of it meanwhile
+	rp.doneLocked("n-1")          // the replay ends (replayRun) before the hold is applied
+	rp.mu.Unlock()
+	replayTick(g)
+	rp.mu.Lock()
+	defer rp.mu.Unlock()
+	if s.HeldAt.IsZero() || !rp.busy("n-1") {
+		t.Fatalf("the end of a replay ended the hold's mark: held at %v, busy %v", s.HeldAt, rp.busy("n-1"))
+	}
+}
+
+// waitBlockedOnLock waits until a goroutine running fn (a frame such as "replayTick(") is blocked on a
+// mutex the test holds.
+func waitBlockedOnLock(t *testing.T, fn string) {
+	t.Helper()
+	buf := make([]byte, 1<<20)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); runtime.Gosched() {
+		for _, gr := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+			if strings.Contains(gr, "[sync.Mutex.Lock") && strings.Contains(gr, "."+fn) {
+				return
+			}
+		}
+	}
+	t.Fatalf("no goroutine in %s reached the lock", fn)
 }
