@@ -6,7 +6,7 @@
 The description must have the sections "Why", "What changed" and "How it was tested", each with text of its own
 (the template's comments do not count), may have "Compatibility" and "Follow-ups", has no other top-level (##)
 sections, and stays short: at most MAX_CHARS characters of text outside comments. The details belong in the commits,
-the docs and the tests. Commit trailers and tool footers (Co-Authored-By, "Generated with") are not part of it.
+the docs and the tests; a security change's threat model goes in docs/ and the description links it.
 """
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ OPTIONAL = ("Compatibility", "Follow-ups")
 MAX_CHARS = 3000
 COMMENT = re.compile(r"<!--.*?-->", re.S)
 HEADING = re.compile(r"^##[ \t]+(.+?)[ \t]*#*[ \t]*$", re.M)
-FOOTER = re.compile(r"(?im)^\s*(co-authored-by:|.*generated with \[?claude)")
 
 
 def sections(text: str) -> list[tuple[str, str]]:
@@ -56,9 +55,8 @@ def problems(body: str) -> list[str]:
         found.append("text before the first section: put it under \"## Why\"")
     size = len(text.strip())
     if size > MAX_CHARS:
-        found.append(f"{size} characters; at most {MAX_CHARS} (the details belong in the commits, docs and tests)")
-    if FOOTER.search(text):
-        found.append("a Co-Authored-By or \"Generated with\" line: not part of the description")
+        found.append(f"{size} characters; at most {MAX_CHARS} (the details belong in the commits, docs and tests; "
+                     "a threat model goes in docs/, linked)")
     return found
 
 

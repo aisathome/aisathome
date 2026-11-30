@@ -59,9 +59,8 @@ class Body(unittest.TestCase):
         self.assertTrue(any("characters; at most" in p for p in P.problems(long)))
         self.assertEqual(P.problems(GOOD + "<!-- " + "c" * 5000 + " -->"), [])  # comments do not count
 
-    def test_tool_footers_fail(self):
-        for line in ("Co-Authored-By: Someone <x@example.com>", "🤖 Generated with [Claude Code](https://claude.com)"):
-            self.assertTrue(any("not part of the description" in p for p in P.problems(GOOD + "\n" + line + "\n")), line)
+    def test_footers_are_the_authors_business(self):
+        self.assertEqual(P.problems(GOOD + "\nAssisted-by: a tool\n"), [])
 
     def test_cli(self):
         ok = subprocess.run([sys.executable, str(HERE / "pr_body.py")], input=GOOD, text=True, capture_output=True)

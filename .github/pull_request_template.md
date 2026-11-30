@@ -4,7 +4,7 @@
 
 ## What changed
 
-<!-- At most about eight bullets: what a reviewer needs to know. The details belong in the commits, the docs and the tests. -->
+<!-- At most about eight bullets: what a reviewer needs to know. The details belong in the commits, the docs and the tests. A security change's threat model goes in docs/; link it here. -->
 
 ## How it was tested
 
