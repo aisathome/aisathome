@@ -185,6 +185,9 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 		close(p.done)
 		p.finish() // what its queue still holds no longer counts
 		if rl.stopping {
+			if sr != nil { // the slot is free by then at the latest (awaitStopped); its waiter waits as long
+				sr.ackBy.Store(time.Now().Add(time.Duration(g.cfg.CancelAckTimeoutSec) * time.Second).UnixNano())
+			}
 			g.awaitStopped(n, reqID, p, rl.free)
 			return
 		}

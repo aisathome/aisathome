@@ -25,6 +25,7 @@ package gateway
 import (
 	"errors"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/aisathome/aisathome/protocol"
@@ -52,6 +53,22 @@ type sciRun struct {
 	stop  chan struct{} // closed to preempt it
 	freed chan struct{} // closed once its slot is free again
 	taken bool          // a waiting request has preempted it
+	// ackBy (unix nanoseconds, 0 = not yet) is when the gateway frees the slot at the latest once
+	// the node was told to stop (CancelAckTimeoutSec from then): set by the relay as its wait for
+	// the node's confirmation starts, which may be after the preemption (its error event goes out
+	// first). Atomic: the relay sets it, the waiting request reads it, neither under g.mu.
+	ackBy atomic.Int64
+}
+
+// freeBy is when sr's slot is free at the latest, as the waiting request that preempted it can
+// know: the relay's ackBy (and a little), or fallback while the relay has not set it.
+func (sr *sciRun) freeBy(fallback time.Time) time.Time {
+	if ns := sr.ackBy.Load(); ns != 0 {
+		if by := time.Unix(0, ns).Add(claimGrace); by.After(fallback) {
+			return by
+		}
+	}
+	return fallback
 }
 
 // addScience registers a science request that holds a slot on n.
@@ -81,11 +98,15 @@ func (g *Gateway) preempts(class string) (time.Duration, bool) {
 
 // preemptFor stops the science request that started last on a node rt could use, judged at
 // rt's own placement threshold, and returns it (nil: none runs there). A request already
-// preempted for another waiter is not chosen again.
-func (g *Gateway) preemptFor(rt *route) *sciRun {
+// preempted for another waiter is not chosen again. prev is the one rt preempted before (nil:
+// none): while its slot is not free (it is still registered), rt preempts no other.
+func (g *Gateway) preemptFor(rt *route, prev *sciRun) *sciRun {
 	now := time.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if _, held := g.science[prev]; prev != nil && held {
+		return nil
+	}
 	threshold := g.thresholdLocked(rt, now)
 	var last *sciRun
 	for sr := range g.science {

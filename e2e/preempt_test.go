@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 )
 
 // sizedEngine streams as many chunks as the prompt asks for ("chunks=N"), one every 20 ms, and
@@ -328,37 +329,61 @@ func TestNoPreemption(t *testing.T) {
 // all ran science: agent requests (a code review, a batch of readings, streamed, large
 // max_tokens, an account's key) failed instead of preempting.
 func TestPreemptingRequestWaitsForItsSlotPastItsQueueTime(t *testing.T) {
-	const linger = 3 * time.Second // the engine's prefill goes on this long after the cancel
-	r := newRigCfg(t, func(c *gateway.Config) {
-		withProjects(c)
-		c.QueueTimeoutSec = 2 // over before the engine lets go
-		c.PreemptAfterSec = 1
-	})
-	eng := newBusyEngine(t, linger)
-	r.startNode(t.Context(), "solo", "node-token", eng.Server, 1)
-	r.waitNodes(t, 1)
-	sci := start(t, r, "science", sizedBody(1500, true)) // 30 s of output
-	busyWith(t, r)
-	// The shape of the tools' requests: a streamed request for the model by name, with room for a
-	// long answer, on a person's key.
-	t0 := time.Now()
-	a := send(t, r, "agent", `{"model":"qwen3.8-27b-q4","stream":true,"max_tokens":16384,"temperature":0.2,`+
-		`"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"chunks=5"}]}`)
-	if a.status != 200 || !a.done || a.errEvt != nil {
-		t.Fatalf("agent after %v: %d done=%v err=%v %s", time.Since(t0), a.status, a.done, a.errEvt, a.body)
-	}
-	if took := time.Since(t0); took < linger {
-		t.Fatalf("the agent was served after %v, before the engine had let go of the science request", took)
-	}
-	if n := eng.overlaps.Load(); n != 0 {
-		t.Fatalf("%d requests reached the engine while it still worked on the preempted one", n)
-	}
-	select {
-	case s := <-sci:
-		if s.done || s.errEvt["reason"] != "preempted" {
-			t.Fatalf("science stream: done=%v err=%v; want ended as preempted", s.done, s.errEvt)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the science stream did not end when it was preempted")
+	const linger = 3 * time.Second // the engine goes on this long after the cancel
+	for _, c := range []struct {
+		name string
+		sci  string
+	}{
+		// Streamed, output already sent: the science stream ends with the preempted error event.
+		{"science streaming", sizedBody(1500, true)},
+		// Not streamed: nothing of it reached its client yet (as during a prefill), so the gateway
+		// sends it again itself, behind the person, and its client gets the whole answer later.
+		{"science without output yet", sizedBody(300, false)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRigCfg(t, func(c *gateway.Config) {
+				withProjects(c)
+				c.QueueTimeoutSec = 2 // over before the engine lets go
+				c.PreemptAfterSec = 1
+			})
+			eng := newBusyEngine(t, linger)
+			r.startNode(t.Context(), "solo", "node-token", eng.Server, 1)
+			r.waitNodes(t, 1)
+			sci := start(t, r, "science", c.sci)
+			busyWith(t, r)
+			// The shape of the tools' requests: a streamed request for the model by name, with room
+			// for a long answer, on a person's key.
+			t0 := time.Now()
+			a := send(t, r, "agent", `{"model":"qwen3.8-27b-q4","stream":true,"max_tokens":16384,"temperature":0.2,`+
+				`"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"chunks=5"}]}`)
+			if a.status != 200 || !a.done || a.errEvt != nil {
+				t.Fatalf("agent after %v: %d done=%v err=%v %s", time.Since(t0), a.status, a.done, a.errEvt, a.body)
+			}
+			if took := time.Since(t0); took < linger {
+				t.Fatalf("the agent was served after %v, before the engine had let go of the science request", took)
+			}
+			if n := eng.overlaps.Load(); n != 0 {
+				t.Fatalf("%d requests reached the engine while it still worked on the preempted one", n)
+			}
+			var s answer
+			select {
+			case s = <-sci:
+			case <-time.After(testkit.D(20 * time.Second)):
+				t.Fatal("the science request did not end")
+			}
+			if strings.Contains(c.sci, `"stream":true`) {
+				if s.done || s.errEvt["reason"] != "preempted" {
+					t.Fatalf("science stream: done=%v err=%v; want ended as preempted", s.done, s.errEvt)
+				}
+				return
+			}
+			if s.status != 200 || strings.Count(s.body, "t299 ") != 1 {
+				t.Fatalf("science, sent again after the person: %d %.200s", s.status, s.body)
+			}
+			waitUsage(t, r, 3)
+			if got := strings.Join(outcomes(t, r, "project:sciproj"), ","); got != "preempted,ok" {
+				t.Fatalf("science attempts: %s", got)
+			}
+		})
 	}
 }

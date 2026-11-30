@@ -3,8 +3,11 @@ package gateway
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/aisathome/aisathome/internal/testkit"
 )
 
 // runScience marks one of n's slots as held by a science request that started at start, as
@@ -161,24 +164,17 @@ func TestPreemptingRequestWaitsForItsClaimPastItsDeadline(t *testing.T) {
 			s.g.cfg.PreemptAfterSec = 1
 			a := s.node("a", "op", 0)
 			sr := s.runScience(a, time.Now())
-			type res struct {
-				n   *nodeConn
-				why string
-			}
-			got := make(chan res, 1)
+			got := make(chan picked, 1)
+			deadline := time.Now().Add(1500 * time.Millisecond)
 			go func() {
-				n, _, why := s.g.pickWait(t.Context(), classRoute(ClassAgent, "", 0), time.Now().Add(1500*time.Millisecond))
-				got <- res{n, why}
+				n, _, why := s.g.pickWait(t.Context(), classRoute(ClassAgent, "", 0), deadline)
+				got <- picked{n, why}
 			}()
 			if s.waitStopped(sr) != sr {
 				t.Fatal("not preempted")
 			}
-			time.Sleep(time.Second) // past the deadline: the node has not let go yet
-			select {
-			case r := <-got:
-				t.Fatalf("gave up while the slot it preempted was being freed: %v %s", r.n, r.why)
-			default:
-			}
+			testkit.Never(t, time.Until(deadline)+500*time.Millisecond, "giving up while the slot it preempted was being freed",
+				func() bool { return len(got) > 0 })
 			if takenByOther {
 				a.mu.Lock()
 				a.inflight++ // another request takes the slot as it frees
@@ -193,9 +189,82 @@ func TestPreemptingRequestWaitsForItsClaimPastItsDeadline(t *testing.T) {
 				if !takenByOther && r.n != a {
 					t.Fatalf("got %v %s, want the freed slot", r.n, r.why)
 				}
-			case <-time.After(5 * time.Second):
+			case <-time.After(testkit.D(5 * time.Second)):
 				t.Fatal("still waiting after the slot was freed")
 			}
 		})
+	}
+}
+
+type picked struct {
+	n   *nodeConn
+	why string
+}
+
+// The claimed slot frees just after pick saw it busy, before pickWait decides what to do next: the
+// request looks again and takes it. It neither preempts a second science request (the freed slot is
+// its own) nor gives up because its deadline has passed. afterPick runs exactly in that window.
+func TestPreemptClaimFreedRightAfterPickIsTaken(t *testing.T) {
+	for _, pastDeadline := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no second preemption", true: "past the deadline: no 503"}[pastDeadline], func(t *testing.T) {
+			s := newStickyRig(t)
+			s.g.cfg.PreemptAfterSec = 1
+			a, b := s.node("a", "op", 0), s.node("b", "op", 0)
+			older := s.runScience(a, time.Now().Add(-time.Hour))
+			newer := s.runScience(b, time.Now()) // preempted first: it started last
+			deadline := time.Now().Add(10 * time.Second)
+			if pastDeadline {
+				deadline = time.Now().Add(1500 * time.Millisecond)
+			}
+			var once sync.Once
+			rt := classRoute(ClassAgent, "", 0)
+			rt.afterPick = func() {
+				if stopped(newer) && (!pastDeadline || time.Now().After(deadline)) {
+					once.Do(func() { s.endScience(newer) }) // between this pick and the decisions after it
+				}
+			}
+			got := make(chan picked, 1)
+			go func() {
+				n, _, why := s.g.pickWait(t.Context(), rt, deadline)
+				got <- picked{n, why}
+			}()
+			if s.waitStopped(older, newer) != newer {
+				t.Fatal("preempted the older science request first")
+			}
+			if pastDeadline { // a wake past the deadline, so that a pick runs then
+				testkit.Eventually(t, "the deadline to pass", func() bool { return time.Now().After(deadline) })
+				s.g.signal()
+			}
+			select {
+			case r := <-got:
+				if r.n != b {
+					t.Fatalf("got %v %s, want b, the slot it freed", r.n, r.why)
+				}
+			case <-time.After(testkit.D(5 * time.Second)):
+				t.Fatal("no node")
+			}
+			if stopped(older) {
+				t.Fatal("a second science request was preempted although the first one's slot was free")
+			}
+		})
+	}
+}
+
+// The waiting request waits for the claimed slot as long as the relay says the gateway may keep it:
+// the time the relay set when its wait for the node's confirmation started, not the preemption's.
+func TestPreemptClaimFreeByFollowsTheRelay(t *testing.T) {
+	sr := &sciRun{}
+	fallback := time.Now().Add(time.Minute)
+	if got := sr.freeBy(fallback); !got.Equal(fallback) {
+		t.Fatalf("before the relay set it: %v, want the fallback", got)
+	}
+	later := time.Now().Add(3 * time.Minute)
+	sr.ackBy.Store(later.UnixNano())
+	if got := sr.freeBy(fallback); !got.Equal(time.Unix(0, later.UnixNano()).Add(claimGrace)) {
+		t.Fatalf("after: %v, want the relay's time and the grace", got)
+	}
+	sr.ackBy.Store(time.Now().UnixNano())
+	if got := sr.freeBy(fallback); !got.Equal(fallback) {
+		t.Fatalf("an earlier relay time: %v, want the fallback", got)
 	}
 }
