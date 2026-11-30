@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -209,6 +210,8 @@ func sandboxProbe(base string) {
 		try("ftruncate-rw", err)
 	}
 	try("signal-parent", unix.Kill(os.Getppid(), 0))
+	other, _ := strconv.Atoi(os.Getenv("ENGINE_TEST_SIGNAL_PID"))
+	try("signal-other", unix.Kill(other, 0))
 	os.WriteFile(filepath.Join(base, "rw", "result"), out.Bytes(), 0o600)
 }
 
@@ -241,9 +244,17 @@ func TestSandboxedEngine(t *testing.T) {
 	for other == port {
 		other = freePort(t)
 	}
+	// A process outside the sandbox, standing in for the BOINC client: from ABI 6 the engine may not
+	// signal it, nor the agent (its parent).
+	client := exec.Command(os.Args[0], "-test.run=^$")
+	client.Env = append(os.Environ(), "ENGINE_TEST_MODE=serve", "ENGINE_TEST_ARG="+filepath.Join(base, "client.pid"))
+	if err := client.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { client.Process.Kill(); client.Wait() }()
 	cmd := helper("probe", base)
 	cmd.Env = append(cmd.Env, "ENGINE_TEST_PORT="+strconv.Itoa(port), "ENGINE_TEST_OTHER="+strconv.Itoa(other),
-		"ENGINE_TEST_DIAL="+ln.Addr().String())
+		"ENGINE_TEST_DIAL="+ln.Addr().String(), "ENGINE_TEST_SIGNAL_PID="+strconv.Itoa(client.Process.Pid))
 	cmd.Sandbox = LlamaSandbox(cmd.Path, "", []string{filepath.Join(base, "allowed")}, filepath.Join(base, "rw"), port)
 
 	var logs lockedBuffer
@@ -292,7 +303,7 @@ func TestSandboxedEngine(t *testing.T) {
 	abi, _ := landlockABI()
 	want := map[string]string{"proc": "ok", "nnp": "1", "read-allowed": "ok", "write-rw": "ok", "bind-own": "ok",
 		"read-denied": "ok", "write-ro": "ok", "list-base": "ok", "bind-other": "ok", "connect": "ok",
-		"truncate-denied": "ok", "trunc-open-allowed": "ok", "ftruncate-rw": "ok", "signal-parent": "ok"}
+		"truncate-denied": "ok", "trunc-open-allowed": "ok", "ftruncate-rw": "ok", "signal-parent": "ok", "signal-other": "ok"}
 	if abi >= 1 {
 		want["read-denied"], want["write-ro"], want["list-base"] = "EACCES", "EACCES", "EACCES"
 		// Truncation: Landlock from ABI 3, the seccomp guard before.
@@ -310,7 +321,7 @@ func TestSandboxedEngine(t *testing.T) {
 		want["bind-other"], want["connect"] = "EACCES", "EACCES"
 	}
 	if abi >= 6 {
-		want["signal-parent"] = "EPERM"
+		want["signal-parent"], want["signal-other"] = "EPERM", "EPERM"
 	}
 	for k, v := range want {
 		if got[k] != v {
@@ -353,6 +364,29 @@ func TestSandboxFailsClosed(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if _, err := os.Stat(pidFile); err == nil {
 		t.Error("the engine ran")
+	}
+}
+
+// The sandbox is never applied to the main thread, the thread group leader whose domain decides
+// who may signal the whole process. The case is forced here on the real main thread (the test
+// binary's main goroutine is locked to it, mainthread_linux_test.go): the work runs on another
+// thread. And many starts from goroutines never run it on the main thread.
+func TestGoOffMainThread(t *testing.T) {
+	got := make(chan int, 1)
+	onMain(func() {
+		if !onMainThread() {
+			t.Error("onMain did not run on the main thread")
+		}
+		offMainThread(func() { got <- unix.Gettid() })
+	})
+	if tid := <-got; tid == unix.Getpid() {
+		t.Fatal("the work ran on the main thread")
+	}
+	for range 2000 {
+		goOffMainThread(func() { got <- unix.Gettid() })
+		if <-got == unix.Getpid() {
+			t.Fatal("the work ran on the main thread")
+		}
 	}
 }
 

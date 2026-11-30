@@ -2,6 +2,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"syscall"
@@ -16,9 +17,10 @@ type sysProc struct{}
 // follows the thread that started it; Go ends a thread only when a goroutine locked to it
 // returns, which this package does only once the engine has exited, below.)
 //
-// With a sandbox, the engine starts from a thread of its own: locked to one goroutine, given
-// no_new_privs and the Landlock rules (restrictThread), which the engine inherits, and kept until
-// the engine has exited, for the parent-death signal. The thread is never unlocked, so no other
+// With a sandbox, the engine starts from a thread of its own, never the main thread
+// (goOffMainThread): locked to one goroutine, given no_new_privs and the Landlock rules
+// (restrictThread), which the engine inherits, and kept until the engine has exited, for the
+// parent-death signal. The thread is never unlocked, so no other
 // goroutine runs on it with the restrictions; the Go runtime creates new threads from a template
 // thread, never from a locked one. The sandbox fails closed: if the kernel has Landlock and any of
 // it cannot be applied, the engine does not start, and the start fails with why (the supervisor
@@ -35,8 +37,12 @@ func (p *proc) startSys(sb *Sandbox) error {
 	}
 	rules := buildRuleset(abi, *sb)
 	started := make(chan error, 1)
-	go func() {
-		runtime.LockOSThread() // never unlocked: the thread ends with this goroutine
+	goOffMainThread(func() {
+		// Never unlocked: the thread ends with this goroutine.
+		if onMainThread() {
+			started <- errors.New("engine sandbox: on the main thread") // goOffMainThread prevents it
+			return
+		}
 		applied, err := restrictThread(rules)
 		if err != nil {
 			started <- fmt.Errorf("engine sandbox: %w", err) // nothing started; the thread ends
@@ -48,8 +54,44 @@ func (p *proc) startSys(sb *Sandbox) error {
 		if err == nil {
 			<-p.exited
 		}
-	}()
+	})
 	return <-started
+}
+
+// onMainThread reports whether the calling goroutine runs on the process's main thread, the thread
+// group leader.
+func onMainThread() bool { return syscall.Gettid() == syscall.Getpid() }
+
+// goOffMainThread runs work in a new goroutine locked to an OS thread that is not the main thread,
+// and leaves it locked: the thread ends when work returns. The sandbox must never be applied to the
+// main thread. It is the thread group leader, whose Landlock domain decides who may signal the
+// whole process (a process-directed signal is checked against the leader), so the engine could
+// then signal the agent; and Go never ends that thread, so it would stay restricted. A goroutine
+// that locks itself can land on the main thread (once in 300 starts, measured): offMainThread.
+func goOffMainThread(work func()) {
+	go func() {
+		runtime.LockOSThread()
+		offMainThread(work)
+	}()
+}
+
+// offMainThread runs work on the calling goroutine, which is locked to its thread, unless that is the
+// main thread: then it keeps the main thread locked, so no other goroutine can run on it, while a
+// second goroutine locks another thread and runs work there; once that one is locked, it unlocks
+// the main thread (nothing was applied to it) and returns.
+func offMainThread(work func()) {
+	if !onMainThread() {
+		work()
+		return
+	}
+	locked := make(chan struct{})
+	go func() {
+		runtime.LockOSThread()
+		close(locked)
+		work()
+	}()
+	<-locked
+	runtime.UnlockOSThread()
 }
 
 // stop asks the engine's process group to end (SIGTERM), kills it after wait, and waits for
