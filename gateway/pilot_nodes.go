@@ -84,6 +84,19 @@ func pilotClose(err error) string {
 	return "closed"
 }
 
+// connectedPilotsOn lists the connected pilots of connector bound to host or (user not "") to user.
+func connectedPilotsOn(g *Gateway, connector, host, user string) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []string
+	for _, n := range g.node {
+		if n.pilot != "" && n.connector == connector && ((host != "" && n.extHost == host) || (user != "" && n.extUser == user)) {
+			out = append(out, n.pilot)
+		}
+	}
+	return out
+}
+
 // dropPilot closes connector's pilot id's connection, if it has one.
 func (g *Gateway) dropPilot(connector, id, why string) {
 	g.mu.Lock()

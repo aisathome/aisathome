@@ -571,9 +571,8 @@ func (g *Gateway) holdNode(n *nodeConn, hit guardHit, reqID string) {
 	evidence := ev.GuardEvidence
 	p := NodeHold{Node: n.id, Operator: n.operator, Rule: hit.rule, Reason: hit.why, At: ev.At, Req: reqID, Evidence: &evidence}
 	var hc *connector
-	var hp *Pilot
 	if n.pilot != "" { // and the machine it ran on, in the same write (hostholds.go)
-		p.hosts, hc, hp = pilotHostHolds(g, n.pilot, hit.rule, g.pilotNow())
+		p.hosts, hc = pilotHostHolds(g, n, hit.rule, g.pilotNow())
 	}
 	if g.accounts != nil {
 		if err := g.accounts.HoldNode(p); err != nil {
@@ -604,7 +603,7 @@ func (g *Gateway) holdNode(n *nodeConn, hit guardHit, reqID string) {
 			for _, h := range p.hosts {
 				g.log.Warn("connector "+h.Kind+" held", "connector", h.Connector, "id", h.ID, "rule", h.Rule, "pilot", h.Pilot, "until", h.Until)
 			}
-			endHostPilots(g, hc, hp, hit.rule, g.pilotNow())
+			endHostPilots(g, hc, n, hit.rule, g.pilotNow())
 		}
 	}
 }

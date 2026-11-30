@@ -39,6 +39,10 @@ const (
 	HoldUser = "user"
 )
 
+// hostHoldKeep: a hold that ran out stays in the file this long (for hostHoldCovers): past the longest
+// credit hold, with a margin.
+const hostHoldKeep = maxCreditHoldMinutes*time.Minute + 24*time.Hour
+
 // defaultHoldHours: how long a pilot's hold holds its host when the connector does not say.
 const (
 	defaultHoldHours = 72
@@ -139,7 +143,9 @@ func (s *AccountStore) ClearHostHold(connector, kind, id string) error {
 // mergeHostHolds adds holds to the file's (the first hold of a host stands; a later one may only make
 // it last longer) and drops the holds that have run out by at.
 func (f *AccountsFile) mergeHostHolds(holds []HostHold, at time.Time) {
-	f.HostHolds = slices.DeleteFunc(f.HostHolds, func(q HostHold) bool { return !q.active(at) })
+	// A hold that ran out is kept a while longer: the credit endpoint still reads it for pilots that ran
+	// during it, until their credit is final (at most the longest credit hold after they end).
+	f.HostHolds = slices.DeleteFunc(f.HostHolds, func(q HostHold) bool { return !q.active(at.Add(-hostHoldKeep)) })
 	for _, h := range holds {
 		found := false
 		for i := range f.HostHolds {
@@ -158,53 +164,60 @@ func (f *AccountsFile) mergeHostHolds(holds []HostHold, at time.Time) {
 	}
 }
 
-// pilotHostHolds are the holds a hold of pilot for rule makes: its connector host and, with the
-// connector's hold_users, its user. None for a pilot not bound yet, or of a connector no longer
-// configured. c and p are the pilot's connector and record (nil then).
-func pilotHostHolds(g *Gateway, pilot, rule string, now time.Time) ([]HostHold, *connector, *Pilot) {
-	if g.sci == nil || g.accounts == nil {
-		return nil, nil, nil
+// pilotHostHolds are the holds a hold of pilot n for rule makes: its connector host and, with the
+// connector's hold_users, its user, from what n connected with (no read that could fail). None for a
+// connector no longer configured (c nil then).
+func pilotHostHolds(g *Gateway, n *nodeConn, rule string, now time.Time) ([]HostHold, *connector) {
+	if g.accounts == nil || n.pilot == "" {
+		return nil, nil
 	}
-	p, err := g.sci.pilot("", pilot)
-	if err != nil {
-		g.log.Error("host hold: pilot not read; its host is not held", "pilot", pilot, "err", err)
-		return nil, nil, nil
+	c := g.connector(n.connector)
+	if c == nil || n.extHost == "" {
+		return nil, nil
 	}
-	c := g.connector(p.Connector)
-	if c == nil || p.Host == "" {
-		return nil, nil, nil
-	}
-	h := HostHold{Connector: c.ID, Kind: HoldHost, ID: p.Host, User: p.User, Rule: rule, Pilot: pilot, At: now.UTC()}
+	h := HostHold{Connector: c.ID, Kind: HoldHost, ID: n.extHost, User: n.extUser, Rule: rule, Pilot: n.pilot, At: now.UTC()}
 	if d := c.holdDuration(); d > 0 {
 		t := now.UTC().Add(d)
 		h.Until = &t
 	}
 	holds := []HostHold{h}
-	if c.HoldUsers && p.User != "" {
+	if c.HoldUsers && n.extUser != "" {
 		u := h
-		u.Kind, u.ID = HoldUser, p.User
+		u.Kind, u.ID = HoldUser, n.extUser
 		holds = append(holds, u)
 	}
-	return holds, c, p
+	return holds, c
 }
 
-// endHostPilots ends the other open pilots of the host (and, with hold_users, the user) that p ran on,
-// after p's hold held them for rule.
-func endHostPilots(g *Gateway, c *connector, p *Pilot, rule string, now time.Time) {
+// endHostPilots ends the other pilots of the host (and, with hold_users, the user) that pilot n ran on,
+// after n's hold held them for rule. The connected ones first, from memory (no read that could fail):
+// they stop serving at once. Then the open ones the records list; should that read fail, they are
+// refused at their next connect (authPilot) and their credit at the credit endpoint (hostHoldCovers).
+func endHostPilots(g *Gateway, c *connector, n *nodeConn, rule string, now time.Time) {
 	user := ""
 	if c.HoldUsers {
-		user = p.User
+		user = n.extUser
 	}
-	others, err := g.sci.openPilotsOn(c.ID, p.Host, user)
+	why := "host held: " + rule
+	done := map[string]bool{n.pilot: true}
+	for _, id := range connectedPilotsOn(g, c.ID, n.extHost, user) {
+		if !done[id] {
+			done[id] = true
+			endHeldPilot(g, c, id, why, now)
+		}
+	}
+	if g.sci == nil {
+		return
+	}
+	others, err := g.sci.openPilotsOn(c.ID, n.extHost, user)
 	if err != nil {
-		// They are refused at their next connect (authPilot), and their credit at the credit endpoint.
-		g.log.Error("host hold: the host's other pilots not read; they are stopped when they connect again", "connector", c.ID,
-			"pilot", p.ID, "err", err)
+		g.log.Error("host hold: the host's other pilots not read; those not connected are refused when they connect",
+			"connector", c.ID, "pilot", n.pilot, "err", err)
 		return
 	}
 	for _, o := range others {
-		if o.ID != p.ID {
-			endHeldPilot(g, c, o.ID, "host held: "+rule, now)
+		if !done[o.ID] {
+			endHeldPilot(g, c, o.ID, why, now)
 		}
 	}
 }
@@ -244,24 +257,33 @@ func heldHost(g *Gateway, connector, user, host string, now time.Time) (HostHold
 // heldWhy is the end reason and withheld reason of a pilot of host hold h.
 func heldWhy(h HostHold) string { return h.Kind + " held: " + h.Rule }
 
-// hostHoldCovers reports whether a hold of p's host or user (in force now, or made while p was bound)
-// covers p, for the credit endpoint: the reason, or "".
+// hostHoldCovers reports whether a hold of p's host or user covers p, for the credit endpoint: one
+// that held while p ran (it began before p ended, or p has not, and it had not run out when p was
+// bound). Never a hold that began after p ended: an earlier pilot's result is not its business.
+// The reason, or "".
 func hostHoldCovers(g *Gateway, p *Pilot, now time.Time) string {
 	if g.accounts == nil || p.Host == "" || p.Bound == nil {
 		return ""
-	}
-	if h, ok := heldHost(g, p.Connector, p.User, p.Host, now); ok {
-		return heldWhy(h)
 	}
 	end := now
 	if p.Ended != nil {
 		end = *p.Ended
 	}
+	covers := func(h HostHold) bool {
+		return h.Connector == p.Connector && ((h.Kind == HoldHost && h.ID == p.Host) || (h.Kind == HoldUser && h.ID == p.User && p.User != "")) &&
+			!h.At.After(end) && (h.Until == nil || h.Until.After(*p.Bound))
+	}
+	for _, u := range g.unrec.list() {
+		for _, h := range u.hosts {
+			if covers(h) {
+				return heldWhy(h)
+			}
+		}
+	}
 	g.accounts.mu.Lock()
 	defer g.accounts.mu.Unlock()
 	for _, h := range g.accounts.f.HostHolds {
-		if h.Connector == p.Connector && ((h.Kind == HoldHost && h.ID == p.Host) || (h.Kind == HoldUser && h.ID == p.User)) &&
-			!h.At.Before(*p.Bound) && !h.At.After(end) {
+		if covers(h) {
 			return heldWhy(h)
 		}
 	}

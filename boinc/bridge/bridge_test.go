@@ -429,12 +429,35 @@ func TestCreditFileFromAnOlderBridge(t *testing.T) {
 	if got, _ := readCredit(t, r, ids[1]); got != "12\n" || r.boinc.jobs[ids[1]].ValidateState != ValidateStateValid {
 		t.Errorf("an older bridge's number: %q, state %d", got, r.boinc.jobs[ids[1]].ValidateState)
 	}
-	// The gateway unreachable: an old file waits rather than being validated unchecked.
+	// No answer from the gateway (here a missing record): an old file waits rather than being validated
+	// unchecked, and is not asked about again before the back-off.
 	id := r.created(t, 1)[0]
 	r.boinc.setJob(id, Job{HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeSuccess, User: 1, Host: 2})
 	writeCredit(r.cfg.CreditDir, id, "0")
 	if err := r.b.Credit(ctx); err == nil || r.boinc.jobs[id].ValidateState != ValidateStateInit {
 		t.Errorf("validated without the gateway's answer: %v, state %d", err, r.boinc.jobs[id].ValidateState)
+	}
+	if err := r.b.Credit(ctx); err != nil {
+		t.Errorf("asked again before the back-off: %v", err)
+	}
+	// The rewrite fails (the directory is read-only): not marked checked, so the next pass asks again
+	// instead of validating the number.
+	if os.Geteuid() != 0 {
+		id2 := r.created(t, 1)[0]
+		r.boinc.setJob(id2, Job{HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeSuccess, User: 1, Host: 2})
+		writeCredit(r.cfg.CreditDir, id2, "0")
+		r.gw.credits[id2] = Credit{Final: true, Credit: &zero, Withheld: "model check"}
+		os.Chmod(r.cfg.CreditDir, 0o500)
+		r.b.Credit(ctx)
+		os.Chmod(r.cfg.CreditDir, 0o755)
+		if r.boinc.jobs[id2].ValidateState != ValidateStateInit || r.b.recheckedOld[id2] {
+			t.Fatalf("validated or marked checked after a failed rewrite: state %d", r.boinc.jobs[id2].ValidateState)
+		}
+		r.clk.add(time.Hour)
+		r.b.Credit(ctx)
+		if got, _ := readCredit(t, r, id2); got != "withheld model check\n" || r.boinc.jobs[id2].ValidateState != ValidateStateInvalid {
+			t.Errorf("after the rewrite works: %q, state %d", got, r.boinc.jobs[id2].ValidateState)
+		}
 	}
 }
 

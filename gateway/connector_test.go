@@ -398,7 +398,7 @@ func (r *pilotRig) pilotNode(cred string, slots int) *nodeConn {
 		r.t.Fatalf("authPilot: %d %s", status, why)
 	}
 	n := &nodeConn{id: pl.pilot.ID, operator: pl.tok.Operator, token: cred, account: pl.account,
-		probEnd: pl.first.Add(r.g.acfg.probation), pilot: pl.pilot.ID, connector: pl.conn.ID, extUser: pl.pilot.User,
+		probEnd: pl.first.Add(r.g.acfg.probation), pilot: pl.pilot.ID, connector: pl.conn.ID, extUser: pl.pilot.User, extHost: pl.pilot.Host,
 		deadline: pl.pilot.Deadline, scienceOnly: pl.scienceOnly, closed: make(chan struct{}),
 		models: []protocol.ModelInfo{{Name: "m", Roles: []string{"deep"}, Slots: slots}}}
 	r.g.addNodeForTest(n)
@@ -664,11 +664,9 @@ func TestPilotCredit(t *testing.T) {
 		t.Fatalf("final: %v", c)
 	}
 	// Withheld (a guard held the pilot): final 0, with the reason.
+	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, n.id) }) // test nodes have no connection to close
 	r.g.holdNode(n2, guardHit{rule: "download-and-execute", why: "x"}, "req")
-	r.g.editRoutingForTest(func(rs *routingView) {
-		delete(rs.node, n.id) // test nodes have no connection to close
-		delete(rs.node, n2.id)
-	})
+	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, n2.id) })
 	r.want(200, "POST", pilotsPath+"/"+id2+"/reported", testConnectorKey, map[string]any{"outcome": "success"})
 	r.advance(24 * time.Hour)
 	if c := credit(id2); c["final"] != true || c["credit"] != 0.0 || c["withheld"] != "guard: download-and-execute" {
