@@ -79,6 +79,11 @@ What we expect of tests:
   in `e2e/`.
 - No test needs a GPU, a network or a real model: the e2e tests use a mock engine, and the
   harness tests use a fake opencode.
+- **A test that fails now and then is a bug report**, not something to re-run past: most such
+  failures so far were races in the product, not in the test. A failed Go test job lists its
+  failures, data races and shuffle seed in the run's summary; `python3 scripts/flake_report.py
+  --days 7` lists the tests that failed in CI and which of them look intermittent. Each gets an
+  issue labelled `flake` (test, package, message, CI links) until its cause is fixed.
 
 ## Rules the code keeps
 
