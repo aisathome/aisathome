@@ -2,6 +2,7 @@
 package gateway
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -310,5 +311,43 @@ func TestHostHoldRetriedWithThePilotsHold(t *testing.T) {
 	hs := r.g.accounts.HostHolds(r.clock())
 	if len(hs) != 1 || hs[0].ID != "11" || hs[0].Pilot != a || !r.g.accounts.isHeld(a) {
 		t.Fatalf("after the retry: %+v, pilot held %v", hs, r.g.accounts.isHeld(a))
+	}
+}
+
+// A hold never withholds the credit of a pilot of that host that ended before the hold began.
+func TestHostHoldSparesEarlierPilots(t *testing.T) {
+	r := newPilotRig(t, nil)
+	id, _ := r.create()
+	r.bindOn(id, "5", "11")
+	r.want(200, "POST", pilotsPath+"/"+id+"/reported", testConnectorKey, map[string]any{"outcome": "success"})
+	r.advance(time.Hour)
+	now := r.clock().UTC()
+	r.g.accounts.HoldHost(HostHold{Connector: "boinc", Kind: HoldHost, ID: "11", Rule: ruleModelCheck, Pilot: "p-000000000001", At: now})
+	r.advance(25 * time.Hour)
+	if c := r.want(200, "GET", pilotsPath+"/"+id+"/credit", testConnectorKey, nil); c["final"] != true || c["withheld"] != nil {
+		t.Errorf("a pilot that ended before the hold: %v", c)
+	}
+}
+
+// When the records cannot be read, the held host's connected pilots are still dropped at once, from
+// what the gateway holds in memory, and the others are refused at their connect.
+func TestHostHoldDropsConnectedPilotsWithoutTheRecords(t *testing.T) {
+	r := newPilotRig(t, nil)
+	a, credA := r.create()
+	b, credB := r.create()
+	r.bindOn(a, "5", "11")
+	r.bindOn(b, "6", "11")
+	nA, nB := r.pilotNode(credA, 1), r.pilotNode(credB, 1)
+	nB.conn = wsPair(t)
+	r.g.sci.db.Close() // every read and write of the records fails from here
+	r.g.holdNode(nA, guardHit{rule: ruleModelCheck, why: "failed"}, "")
+	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, nA.id) })
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := nB.conn.Ping(ctx); err == nil {
+		t.Error("the held host's connected pilot was not dropped")
+	}
+	if hs := r.g.accounts.HostHolds(r.clock()); len(hs) != 1 || hs[0].ID != "11" {
+		t.Errorf("host holds: %+v", hs)
 	}
 }

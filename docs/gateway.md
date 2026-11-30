@@ -1132,7 +1132,9 @@ pilot's own hold, and retried with it while the file cannot be written (holding 
 memory), so a clear never meets half of a hold.
 
 - **When it starts**, the host's other open pilots end at once (`end_reason` `host held: <rule>`),
-  their credit withheld: they run on the same machine from the same model file. The held pilot itself
+  their credit withheld: they run on the same machine from the same model file. The connected ones are
+  found from the gateway's memory, so they stop serving even when the records cannot be read just then;
+  the others are refused when they connect. The held pilot itself
   stays held (it gets no requests, its credit withheld) until it leaves by its idle rule.
 - **While it lasts**, a pilot bound to the host is ended at its bind, its credit withheld (`withheld`
   `host held: <rule>`, or `user held: <rule>`). The gateway cannot refuse the bind: BOINC has already
@@ -1149,8 +1151,9 @@ memory), so a clear never meets half of a hold.
   says in plain words which host is held, until when, and whether one of its pilots failed a check of
   the model it runs or a safety check stopped an answer (no rule names, no numbers).
 - **Credit fails closed**: ending a pilot and withholding its credit are one write. Should it fail,
-  the credit endpoint still withholds the credit of a pilot that a host hold covers (one in force, or
-  one made while the pilot was bound).
+  the credit endpoint still withholds the credit of a pilot that a host hold covers: one that held while
+  the pilot ran. A hold never touches a pilot that ended before it began. A hold that ran out stays in
+  the file for the longest credit hold and a day more, for that check.
 - **Clearing**: `accounts node-clear <pilot>` (or "Clear hold" on the ops page) lifts the pilot's hold
   and the host and user holds it made; `accounts host-clear <connector> host|user <id>` lifts one. The
   gateway applies a change from the command line within seconds. A hold past its time is ignored and

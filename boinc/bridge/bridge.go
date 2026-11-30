@@ -459,13 +459,22 @@ func (b *Bridge) Credit(ctx context.Context) error {
 			// Written on an earlier pass, and the result still waits: the validator has not run on it
 			// yet (the bridge stopped in between) or failed. A number written by a bridge from before
 			// "withheld" may be withheld credit: asked once per run, and rewritten if so.
+			// The check waits as asking for credit does (creditNext) and only within the pass's budget, so
+			// a gateway outage costs no more than it does for new files; the file is marked checked only
+			// once it is known not to be withheld, or rewritten.
 			if !strings.HasPrefix(string(raw), "withheld") && !b.recheckedOld[name] {
+				if t, ok := b.creditNext[name]; ok && now.Before(t) {
+					continue
+				}
+				if !b.passStart.IsZero() && time.Since(b.passStart) > b.validateBudget {
+					continue // the next pass
+				}
 				c, err := b.gw.Credit(ctx, name)
 				if err != nil {
+					b.creditNext[name] = now.Add(5 * time.Minute)
 					errs = append(errs, fmt.Errorf("credit %s: %w", name, err))
 					continue // not validated before the gateway says whether it is withheld
 				}
-				b.recheckedOld[name] = true
 				if c.Withheld != "" {
 					if err := writeCredit(b.cfg.CreditDir, name, withheldLine(c.Withheld)); err != nil {
 						errs = append(errs, err)
@@ -474,6 +483,8 @@ func (b *Bridge) Credit(ctx context.Context) error {
 					b.st.withheld++
 					b.log.Warn("an earlier credit file of withheld credit rewritten as withheld", "pilot", name, "why", c.Withheld)
 				}
+				b.recheckedOld[name] = true
+				delete(b.creditNext, name)
 			}
 			errs = append(errs, b.validate(ctx, row, now))
 			continue

@@ -80,6 +80,7 @@ type nodeConn struct {
 	pilot     string    // the pilot id; "" for a node
 	connector string    // its connector
 	extUser   string    // its connector user (no_chat_users)
+	extHost   string    // its connector host (host holds: hostholds.go)
 	deadline  time.Time // its credential's end
 	// scienceOnly: the pilot serves only science requests (connector.go); guarded by g.mu, updated
 	// by sweepNodes when its account's switch or the connector's settings change.
@@ -429,6 +430,7 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 		agent: cleanAgent(hello.Agent), proto: proto, since: time.Now(), models: hello.Models, conn: c, pending: map[string]*pendingReq{}, lastSeen: time.Now(), closed: make(chan struct{})}
 	if pl != nil {
 		n.pilot, n.connector, n.extUser, n.deadline, n.scienceOnly = pl.pilot.ID, pl.conn.ID, pl.pilot.User, pl.pilot.Deadline, pl.scienceOnly
+		n.extHost = pl.pilot.Host
 	}
 	if err := n.send(ctx, protocol.Msg{Type: protocol.TypeWelcome, GatewayID: g.cfg.GatewayID, Protocol: protocol.LegacyVersion,
 		ProtocolVersion: proto, ProtocolMin: g.cfg.NodeProtocolMin, ProtocolMax: g.cfg.NodeProtocolMax}); err != nil {
