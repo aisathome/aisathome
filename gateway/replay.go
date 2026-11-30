@@ -139,6 +139,8 @@ type ReplayOne struct {
 	Flip      bool      `json:"flip"`
 	// Mismatch: the node's probabilities did not spell the text its client got (no replay needed).
 	Mismatch bool `json:"mismatch,omitempty"`
+	// NoProbs: replayNoProbs of the node's answers came without the probabilities they asked for.
+	NoProbs bool `json:"no_probs,omitempty"`
 }
 
 // ReplayNode is what the replay checks know about one node.
@@ -155,6 +157,7 @@ type ReplayNode struct {
 	Recent    []ReplayOne        `json:"recent,omitempty"` // the latest, oldest first
 	Checks    []ModelCheckResult `json:"checks"`           // judged groups, oldest first, at most mcWindow
 	HeldAt    time.Time          `json:"held_at,omitzero"`
+	NoProbs   int                `json:"no_probs,omitempty"` // answers without the probabilities asked for, since the last filed
 }
 
 // Status is the node's result over its window, as the model check judges its checks.
@@ -290,12 +293,13 @@ func (c *replayCapture) chunk(data []byte) {
 // an engine may stream differently from its tokens (a reasoning parser trims and drops them).
 func replayNorm(b []byte) []byte {
 	b = bytes.ReplaceAll(bytes.ReplaceAll(b, []byte("</think>"), nil), []byte("<think>"), nil)
-	return bytes.Map(func(r rune) rune {
-		if r == ' ' || r == '\t' || r == '\n' || r == '\r' {
-			return -1
+	out := make([]byte, 0, len(b))
+	for _, x := range b { // bytes, not runes: a token may hold part of a character
+		if x != ' ' && x != '\t' && x != '\n' && x != '\r' {
+			out = append(out, x)
 		}
-		return r
-	}, b)
+	}
+	return out
 }
 
 // Outcomes of bind.
@@ -305,42 +309,46 @@ const (
 	bindNone            // nothing to compare (the answer begins with a tool call)
 )
 
-// bind checks that the captured positions are the answer the client got: their tokens' bytes, in
-// order, spell its streamed text. A node that sent the probabilities of one answer and the text of
-// another fails here, without a replay. Positions after the first tool call are not compared (the
-// engine streams a tool call as parsed arguments, not as its tokens), nor a few just before it that
-// the engine's parser held back; past the end of the kept text, the rest are not compared either.
+// bind checks that the captured positions are the answer the client got: their tokens' bytes, joined in
+// order (a character may span tokens), spell its streamed text, and account for all of it up to where
+// the comparison stops. A node that sent the probabilities of one answer and the text of another, or of
+// the first few tokens and then other text, fails here, without a replay.
+//   - Once replayTokens+1 positions came, the text past them is not compared (it is not in the window).
+//   - Otherwise (the answer ended, or turned to a tool call) every byte of its text must be covered.
+//   - Positions after the first tool call are not compared (the engine streams a tool call as parsed
+//     arguments, not as its tokens), nor up to replayHeldBack just before it that the engine's parser
+//     held back.
 func (c *replayCapture) bind() int {
 	toks := c.toks
+	window := c.toolAt < 0 && len(toks) > replayTokens // the positions filled the window
 	if c.toolAt >= 0 && c.toolAt < len(toks) {
 		toks = toks[:c.toolAt]
 	}
-	off := 0
+	var raw, spelled []byte
+	good := 0
 	for i, t := range toks {
-		raw, err := hex.DecodeString(t.Key)
+		b, err := hex.DecodeString(t.Key)
 		if err != nil {
 			return bindMismatch
 		}
-		b := replayNorm(raw)
-		switch {
-		case len(b) == 0:
+		raw = append(raw, b...)
+		n := replayNorm(raw)
+		if bytes.HasPrefix(c.text, n) {
+			good, spelled = i+1, n
 			continue
-		case off+len(b) <= len(c.text) && bytes.Equal(c.text[off:off+len(b)], b):
-			off += len(b)
-			continue
-		case c.toolAt >= 0 && len(toks)-i <= replayHeldBack && bytes.HasPrefix(b, c.text[min(off, len(c.text)):]):
-			toks = toks[:i] // held back by the parser at the start of a tool call
-		case off >= len(c.text) && len(c.text) >= replayTextMax:
-			toks = toks[:i] // past the kept text
-		default:
-			return bindMismatch
 		}
-		break
+		if bytes.HasPrefix(n, c.text) && ((c.toolAt >= 0 && len(toks)-i <= replayHeldBack) || len(c.text) >= replayTextMax) {
+			break // held back before a tool call, or past the kept text
+		}
+		return bindMismatch
 	}
-	if len(toks) == 0 {
+	if !window && len(c.text) < replayTextMax && !bytes.Equal(spelled, c.text) {
+		return bindMismatch // text the positions do not account for
+	}
+	if good == 0 {
 		return bindNone
 	}
-	c.toks = toks
+	c.toks = toks[:good]
 	return bindOK
 }
 
@@ -508,12 +516,17 @@ func (rp *replayChecker) sourceFor(model string) replaySource {
 	return rp.def
 }
 
+// nodeTrust is what decides whether a node may be trusted, as of now (nodeTrustNow).
+type nodeTrust struct {
+	bound       bool // its id is its token's: never an id a node only claims
+	unconfirmed bool // a linked node its account has not confirmed as its own
+}
+
 // trusted reports whether n may give a trusted reference (and is never checked): configured, its id
-// bound to its token (an account node's, or a config token's node_id: never an id a node only claims),
-// a node its account has confirmed as its own (unconfirmed, read under g.mu by the caller), and never
-// a pilot or a node without an account.
-func (rp *replayChecker) trusted(n *nodeConn, unconfirmed bool) bool {
-	if rp == nil || n.pilot != "" || n.anon || !n.boundID || unconfirmed {
+// bound to its token (an account node's, or a config token's node_id in the current config), a node its
+// account has confirmed as its own, and never a pilot or a node without an account.
+func (rp *replayChecker) trusted(n *nodeConn, t nodeTrust) bool {
+	if rp == nil || n.pilot != "" || n.anon || !t.bound || t.unconfirmed {
 		return false
 	}
 	return rp.trustedN[n.id] || (n.account != "" && rp.trustedA[n.account])
@@ -556,8 +569,8 @@ func (rp *replayChecker) nodeLocked(n *nodeConn, model string, now time.Time) *R
 // replayed (nil: nothing): a share (CoverShare) of the science requests to nodes that have passed a
 // model check (passed), so their engine is known to answer with probabilities. Never to a trusted node,
 // which is never checked.
-func (rp *replayChecker) coverFor(n *nodeConn, passed, unconfirmed bool) map[string]any {
-	if rp == nil || rp.cover <= 0 || !passed || rp.trusted(n, unconfirmed) {
+func (rp *replayChecker) coverFor(n *nodeConn, passed bool, t nodeTrust) map[string]any {
+	if rp == nil || rp.cover <= 0 || !passed || rp.trusted(n, t) {
 		return nil
 	}
 	rp.mu.Lock()
@@ -572,8 +585,8 @@ func (rp *replayChecker) coverFor(n *nodeConn, passed, unconfirmed bool) map[str
 // probabilities (as cover: the client did not ask for them), to a node that is not trusted, for a model
 // with a source, with a prompt of at most max_context_tokens (promptTokens; 0: estimated from its size).
 // nil when it does not.
-func (rp *replayChecker) capture(n *nodeConn, unconfirmed bool, model, class, project, reqID string, nb map[string]any, raw []byte, promptTokens int) *replayCapture {
-	if rp == nil || class != ClassScience || project == "" || rp.trusted(n, unconfirmed) || rp.sourceFor(model) == nil {
+func (rp *replayChecker) capture(n *nodeConn, trust nodeTrust, model, class, project, reqID string, nb map[string]any, raw []byte, promptTokens int) *replayCapture {
+	if rp == nil || class != ClassScience || project == "" || rp.trusted(n, trust) || rp.sourceFor(model) == nil {
 		return nil
 	}
 	if (nb["n_probs"] == nil && nb["logprobs"] != true) || prefillOf(nb) != nil {
@@ -607,11 +620,20 @@ func (rp *replayChecker) offer(c *replayCapture) string {
 	defer rp.mu.Unlock()
 	st := rp.statsLocked(c.model)
 	rp.dirty = true
-	if c.broken || len(c.toks) == 0 || modelcheck.ValidTokens(c.toks) != nil {
-		// Asked for probabilities, none usable came: counted for the operator, not judged (an engine
-		// may give none for some answers); the model check judges answers without.
-		st.NoProbs++
+	if c.toolAt == 0 {
+		st.NoProbs++ // the answer begins with a tool call: nothing to compare
 		return ""
+	}
+	if c.broken || len(c.toks) == 0 || modelcheck.ValidTokens(c.toks) != nil {
+		// Asked for probabilities, none usable came. An honest engine gives them whenever asked; one
+		// such answer is counted, and every replayNoProbs of a node's are filed as a failed replay.
+		st.NoProbs++
+		s := rp.nodeLocked(c.n, c.model, now)
+		if s.NoProbs++; s.NoProbs < replayNoProbs {
+			return ""
+		}
+		s.NoProbs = 0
+		return rp.holdingLocked(c.n, rp.fileLocked(c.n, c.model, ReplayOne{At: now.UTC(), Req: c.reqID, Diverge: -1, Flip: true, NoProbs: true}, now))
 	}
 	switch c.bind() {
 	case bindNone:
@@ -619,7 +641,7 @@ func (rp *replayChecker) offer(c *replayCapture) string {
 		return ""
 	case bindMismatch:
 		st.Mismatched++
-		return rp.fileLocked(c.n, c.model, ReplayOne{At: now.UTC(), Req: c.reqID, Diverge: -1, Flip: true, Mismatch: true}, now)
+		return rp.holdingLocked(c.n, rp.fileLocked(c.n, c.model, ReplayOne{At: now.UTC(), Req: c.reqID, Diverge: -1, Flip: true, Mismatch: true}, now))
 	}
 	size := c.size()
 	if rp.bytes+size > replayMaxBytes {
@@ -641,16 +663,33 @@ func (rp *replayChecker) offer(c *replayCapture) string {
 	return ""
 }
 
+// holdingLocked marks n running while a hold for why ("": none) is being applied, so that the scheduler
+// does not take the record's HeldAt for a hold the operator cleared meanwhile. Caller holds rp.mu.
+func (rp *replayChecker) holdingLocked(n *nodeConn, why string) string {
+	if why != "" {
+		rp.running[n.id] = true
+	}
+	return why
+}
+
 // replayOffer keeps a captured request whose answer reached its client (offer) and holds its node if
 // that failed it.
 func replayOffer(g *Gateway, c *replayCapture) {
 	if g.mc == nil || g.mc.replay == nil || c == nil {
 		return
 	}
-	if why := g.mc.replay.offer(c); why != "" {
+	rp := g.mc.replay
+	if why := rp.offer(c); why != "" {
 		g.holdNode(c.n, guardHit{rule: ruleReplayCheck, why: why}, c.reqID)
+		rp.mu.Lock()
+		rp.running[c.n.id] = false
+		rp.mu.Unlock()
 	}
 }
+
+// replayNoProbs: this many of a node's answers without the probabilities they asked for are filed as
+// one failed replay.
+const replayNoProbs = 3
 
 // meanLocked is the mean time between two replays of node s: an hour over the rate, weighted by risk
 // (mcBad: the model check's result for it is suspect or fail). A pilot bound to a connector host (host,
@@ -815,16 +854,17 @@ func replayTick(g *Gateway) {
 	}
 	rp.mu.Unlock()
 
-	if g.accounts != nil && g.ownOnlyNow.Load() {
-		return // the emergency switch: no stranger's node serves science, no replay goes anywhere either
-	}
+	ownOnly := func() bool { return g.accounts != nil && g.ownOnlyNow.Load() }
 	for _, j := range jobs {
+		if ownOnly() {
+			return // the emergency switch: no stranger's node serves science, no replay goes anywhere either
+		}
 		var cands []replayCand
 		for _, c := range nodes {
 			if c.held || c.n == j.c.n || c.n.slots(j.c.model) == 0 {
 				continue // a reference serves the same model name (its tier), never across
 			}
-			cands = append(cands, candOf(c.n, rp.trusted(c.n, c.unconfirmed)))
+			cands = append(cands, candOf(c.n, rp.trusted(c.n, c.trust)))
 		}
 		rp.mu.Lock()
 		rp.rng.Shuffle(len(cands), func(a, b int) { cands[a], cands[b] = cands[b], cands[a] })
@@ -838,7 +878,7 @@ func replayTick(g *Gateway) {
 				chosen = append(chosen, c)
 			}
 		}
-		if len(chosen) < j.src.need() {
+		if len(chosen) < j.src.need() || ownOnly() { // the switch, checked again with the slots taken
 			for _, c := range chosen {
 				releaseCheckSlot(g, c.n)
 			}
@@ -1049,7 +1089,7 @@ func (rp *replayChecker) fileLocked(n *nodeConn, model string, one ReplayOne, no
 func replayGroup(group []ReplayOne, th modelcheck.Thresholds, now time.Time) ModelCheckResult {
 	c := ModelCheckResult{At: now.UTC(), Verdict: modelcheck.Pass}
 	var sum float64
-	mismatched := 0
+	mismatched, noProbs := 0, 0
 	for _, o := range group {
 		c.Prompts = append(c.Prompts, o.Req)
 		c.Positions += o.Positions
@@ -1063,6 +1103,9 @@ func replayGroup(group []ReplayOne, th modelcheck.Thresholds, now time.Time) Mod
 		if o.Mismatch {
 			mismatched++
 		}
+		if o.NoProbs {
+			noProbs++
+		}
 	}
 	if c.Positions > 0 {
 		c.KL = sum / float64(c.Positions)
@@ -1070,6 +1113,10 @@ func replayGroup(group []ReplayOne, th modelcheck.Thresholds, now time.Time) Mod
 	if mismatched > 0 {
 		c.Verdict = modelcheck.Fail
 		c.Reasons = append(c.Reasons, fmt.Sprintf("%d of %d answers' probabilities do not spell the text the client got", mismatched, len(group)))
+	}
+	if noProbs > 0 {
+		c.Verdict = modelcheck.Fail
+		c.Reasons = append(c.Reasons, fmt.Sprintf("%d of %d replays: answers without the probabilities they asked for", noProbs, len(group)))
 	}
 	if c.KL > th.MaxCheckKL {
 		c.Verdict = modelcheck.Fail
@@ -1088,7 +1135,7 @@ func replayGroup(group []ReplayOne, th modelcheck.Thresholds, now time.Time) Mod
 func rejudge(c ModelCheckResult, th modelcheck.Thresholds) ModelCheckResult {
 	var keep []string
 	for _, r := range c.Reasons {
-		if strings.Contains(r, "do not spell") {
+		if strings.Contains(r, "do not spell") || strings.Contains(r, "without the probabilities") {
 			keep = append(keep, r)
 		}
 	}

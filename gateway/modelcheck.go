@@ -729,18 +729,30 @@ func (mc *modelChecker) scienceCover(g *Gateway, n *nodeConn) map[string]any {
 	s := mc.st.Nodes[n.id]
 	passed := s != nil && s.Pass > 0
 	mc.mu.Unlock()
-	return mc.replay.coverFor(n, passed, nodeUnconfirmed(g, n))
+	return mc.replay.coverFor(n, passed, nodeTrustNow(g, n))
 }
 
-// nodeUnconfirmed reads n.unconfirmed (guarded by g.mu): a linked node its account has not confirmed
-// as its own, never a trusted reference (replay.go).
-func nodeUnconfirmed(g *Gateway, n *nodeConn) bool {
+// nodeTrustNow is what decides now whether n may be a trusted replay reference (replay.go), read
+// under g.mu, so that a reload or an accounts change takes effect at once for open connections.
+func nodeTrustNow(g *Gateway, n *nodeConn) nodeTrust {
 	if g == nil {
-		return true
+		return nodeTrust{}
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return n.unconfirmed
+	return nodeTrustLocked(g, n)
+}
+
+// nodeTrustLocked: n's id is bound to its token (an account node's id is its token's; a config
+// token's node only with that token's node_id in the current config), and its account has not left it
+// unconfirmed. Caller holds g.mu.
+func nodeTrustLocked(g *Gateway, n *nodeConn) nodeTrust {
+	bound := n.account != ""
+	if !bound {
+		tok, ok := g.tokens[n.token]
+		bound = ok && tok.NodeID != "" && tok.NodeID == n.id
+	}
+	return nodeTrust{bound: bound, unconfirmed: n.unconfirmed}
 }
 
 // replayCapture keeps a request to n for a replay check if it qualifies (replay.go), nil otherwise.
@@ -752,7 +764,7 @@ func (mc *modelChecker) replayCapture(g *Gateway, n *nodeConn, model string, req
 	if req.conv != nil {
 		tokens = len(req.conv.ids)
 	}
-	return mc.replay.capture(n, nodeUnconfirmed(g, n), model, req.class, req.project, reqID, nb, raw, tokens)
+	return mc.replay.capture(n, nodeTrustNow(g, n), model, req.class, req.project, reqID, nb, raw, tokens)
 }
 
 // noteFrame counts a request body to a node serving model, as the node gets it, for frameWatch.
@@ -1405,8 +1417,9 @@ func (g *Gateway) mcStart() {
 
 // checkNode is a connected node as the replay checks see it (replay.go): whether it is held.
 type checkNode struct {
-	n                 *nodeConn
-	held, unconfirmed bool
+	n     *nodeConn
+	held  bool
+	trust nodeTrust
 }
 
 // checkNodes lists the connected nodes by id, with whether each is held.
@@ -1414,7 +1427,7 @@ func checkNodes(g *Gateway) []checkNode {
 	g.mu.Lock()
 	out := make([]checkNode, 0, len(g.node))
 	for _, n := range g.node {
-		out = append(out, checkNode{n: n, held: n.held, unconfirmed: n.unconfirmed})
+		out = append(out, checkNode{n: n, held: n.held, trust: nodeTrustLocked(g, n)})
 	}
 	g.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].n.id < out[j].n.id })
