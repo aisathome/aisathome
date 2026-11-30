@@ -413,8 +413,10 @@ func TestRoutingByContext(t *testing.T) {
 	}
 	start, before := time.Now(), small.Load()+big.Load()
 	code, out := req(60000, 100) // about 20k tokens: no node has the context
+	// No queue wait: a wait lasts the queue timeout (30 s); counting the prompt alone takes seconds
+	// under -race on a busy machine, so the budget is half the timeout, not a guess at the counting.
 	if code != 400 || !strings.Contains(out, "context_length_exceeded") || !strings.Contains(out, "16384") ||
-		time.Since(start) > 5*time.Second || small.Load()+big.Load() != before { // no queue wait
+		time.Since(start) > 15*time.Second || small.Load()+big.Load() != before {
 		t.Fatalf("too long for every node: %d %s (%v)", code, out, time.Since(start))
 	}
 }

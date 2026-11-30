@@ -29,6 +29,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/ulikunitz/xz"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/node/engine"
 	"github.com/aisathome/aisathome/node/setup"
@@ -139,7 +140,7 @@ const waitFor = 10 * time.Second
 // until waits until cond, called with g.mu held, holds; at most waitFor.
 func (g *gateway) until(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.After(waitFor)
+	deadline := time.After(testkit.D(waitFor))
 	for {
 		g.mu.Lock()
 		ok, wake := cond(), g.wake
@@ -150,7 +151,7 @@ func (g *gateway) until(t *testing.T, what string, cond func() bool) {
 		select {
 		case <-wake:
 		case <-deadline:
-			t.Fatalf("waited %s for %s", waitFor, what)
+			t.Fatalf("waited %s for %s", testkit.D(waitFor), what)
 		}
 	}
 }
@@ -418,13 +419,14 @@ func (r *rig) summary() Summary {
 	return s
 }
 
+// wait waits for the pilot's result, for at most d (scaled: testkit.D).
 func wait(t *testing.T, ch <-chan Result, d time.Duration) Result {
 	t.Helper()
 	select {
 	case res := <-ch:
 		return res
-	case <-time.After(d):
-		t.Fatalf("the pilot did not end within %s", d)
+	case <-time.After(testkit.D(d)):
+		t.Fatalf("the pilot did not end within %s", testkit.D(d))
 	}
 	return Result{}
 }
@@ -433,7 +435,7 @@ func connected(t *testing.T, g *gateway) {
 	t.Helper()
 	select {
 	case <-g.ready:
-	case <-time.After(10 * time.Second):
+	case <-time.After(testkit.D(waitFor)):
 		t.Fatal("the pilot did not connect")
 	}
 }
@@ -442,7 +444,9 @@ func connected(t *testing.T, g *gateway) {
 // and says so in its summary.
 func TestIdleExit(t *testing.T) {
 	r := newRig(t)
-	r.o.IdleExit = 400 * time.Millisecond
+	// The idle time counts from the start: it must outlast connecting, or the pilot ends before it
+	// connected (400 ms did not, once, on a slow Windows runner).
+	r.o.IdleExit = testkit.D(time.Second)
 	res := wait(t, r.run(context.Background()), 10*time.Second)
 	if res.Reason != ReasonIdle || res.Code != 0 {
 		t.Fatalf("result %+v, want idle, 0", res)
@@ -464,7 +468,8 @@ func TestIdleExit(t *testing.T) {
 // Requests keep a pilot alive: it ends only once they stop for the idle time.
 func TestRequestsDeferIdleExit(t *testing.T) {
 	r := newRig(t)
-	r.o.IdleExit = 300 * time.Millisecond
+	// Well above the 100 ms between the requests below, so that one slow gap under load is not idle.
+	r.o.IdleExit = testkit.D(time.Second)
 	start := time.Now()
 	ch := r.run(context.Background())
 	connected(t, r.gw)
@@ -623,7 +628,7 @@ func TestSigtermDuringDrain(t *testing.T) {
 // any SIGTERM: one that finishes within it is not cut off.
 func TestSigtermDuringDrainLetsAnswersFinish(t *testing.T) {
 	r := newRig(t)
-	r.eng.chunks, r.eng.chunkDelay = 40, 100*time.Millisecond // about 4 s
+	r.eng.chunks, r.eng.chunkDelay = 20, 100*time.Millisecond // about 2 s, well within the 5.5 s drain
 	r.o.DrainWait = time.Minute
 	ctx, sigterm := context.WithCancel(context.Background())
 	ch := r.run(ctx)

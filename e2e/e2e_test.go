@@ -22,6 +22,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -175,12 +176,9 @@ func (r *rig) startNodeCfg(ctx context.Context, cfg node.Config) {
 
 func (r *rig) waitNodes(t *testing.T, n int) {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if r.g.NodeCount() == n {
-			return
-		}
+	if !testkit.Within(5*time.Second, 10*time.Millisecond, func() bool { return r.g.NodeCount() == n }) {
+		t.Fatalf("expected %d connected nodes, have %d", n, r.g.NodeCount())
 	}
-	t.Fatalf("expected %d connected nodes, have %d", n, r.g.NodeCount())
 }
 
 func (r *rig) do(t *testing.T, method, path, key, body string) *http.Response {
@@ -314,16 +312,15 @@ func TestErrors(t *testing.T) {
 	}
 }
 
+// waitUsage waits for n usage records: the usage log is written as the answer's handler returns,
+// after the answer went out.
 func waitUsage(t *testing.T, r *rig, n int) []map[string]any {
 	t.Helper()
-	for i := 0; i < 100; i++ {
-		if u := r.usage(t); len(u) >= n {
-			return u
-		}
-		time.Sleep(10 * time.Millisecond)
+	var u []map[string]any
+	if !testkit.Within(2*time.Second, 10*time.Millisecond, func() bool { u = r.usage(t); return len(u) >= n }) {
+		t.Fatalf("expected %d usage records, got %d", n, len(u))
 	}
-	t.Fatalf("expected %d usage records, got %d", n, len(r.usage(t)))
-	return nil
+	return u
 }
 
 func TestRateLimit(t *testing.T) {

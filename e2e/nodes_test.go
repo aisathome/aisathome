@@ -434,7 +434,12 @@ func TestRoutingOwnOnly(t *testing.T) {
 			a.startTokenNode(ctx, token, countEngine(t, &own), 4, 32768)
 			a.waitNodes(t, 3)
 			a.store.SetRouting(mode)
-			time.Sleep(2500 * time.Millisecond) // the gateway rereads the file every 2 s
+			// The gateway rereads the file every 2 s: until it has, a request may still go to any node.
+			waitFor(t, func() bool {
+				code, body := ask(t, a.rig, "user-key", chatBody)
+				return code == 503 && strings.Contains(body, "only on its sender's own nodes")
+			})
+			own0, others0 := own.Load(), home.Load()+stranger.Load()
 			for i := 0; i < 6; i++ {
 				if code, body := ask(t, a.rig, "user-key", chatBody); code != 503 || !strings.Contains(body, "only on its sender's own nodes") {
 					t.Fatalf("own-only, a key without nodes: %d %s", code, body)
@@ -443,8 +448,8 @@ func TestRoutingOwnOnly(t *testing.T) {
 					t.Fatalf("own-only, the account's own node: %d %s", code, body)
 				}
 			}
-			if home.Load()+stranger.Load() != 0 || own.Load() != 6 {
-				t.Fatalf("own-only: own %d, home %d, stranger %d", own.Load(), home.Load(), stranger.Load())
+			if home.Load()+stranger.Load() != others0 || own.Load() != own0+6 {
+				t.Fatalf("own-only: own %d, home %d, stranger %d (before: own %d, others %d)", own.Load(), home.Load(), stranger.Load(), own0, others0)
 			}
 			a.store.SetRouting("")
 			waitFor(t, func() bool { ask(t, a.rig, "user-key", chatBody); return stranger.Load() > 0 })

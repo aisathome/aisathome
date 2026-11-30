@@ -154,13 +154,14 @@ func TestRequestBodyBudget(t *testing.T) {
 	for i := 0; i < 8; i++ { // 8 users × 8 MiB fill the 64 MiB budget
 		conns = append(conns, slowUpload(t, r.gw.URL, fmt.Sprintf("up-%d", i), 8<<20))
 	}
-	time.Sleep(300 * time.Millisecond)
-	resp := r.do(t, "POST", "/v1/chat/completions", "user-key", chatBody)
-	io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("with the body budget reserved: %d, want 503", resp.StatusCode)
-	}
+	// Once the uploads have reserved the budget, a request is refused (503). Before, a request may
+	// still get its share and be served.
+	waitFor(t, func() bool {
+		resp := r.do(t, "POST", "/v1/chat/completions", "user-key", chatBody)
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode == http.StatusServiceUnavailable
+	})
 	for _, c := range conns {
 		c.Close()
 	}

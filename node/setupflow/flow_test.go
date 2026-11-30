@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node/nodeconf"
 	"github.com/aisathome/aisathome/node/setup"
 	"github.com/aisathome/aisathome/protocol"
@@ -68,14 +69,8 @@ func (e fakeEngine) Run(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func freePort(t *testing.T) int {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
-}
+// freePort is a port free now that no listener on port 0 is handed before the test uses it (testkit).
+func freePort(t *testing.T) int { return testkit.FreePort(t) }
 
 type env struct {
 	f      *Flow
