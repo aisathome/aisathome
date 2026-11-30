@@ -384,13 +384,13 @@ type replayChecker struct {
 	log      *slog.Logger
 	now      func() time.Time
 
-	mu      sync.Mutex
+	mu      sync.Mutex // never taken under g.mu (g.mu may be taken inside it)
 	st      ReplayState
 	kept    map[string][]*replayCapture // node id: its recent qualifying requests, oldest first
 	bytes   int                         // of kept
 	due     map[string]time.Time        // node id: when its next replay falls due
 	hostOf  map[string]string           // pilot id: its connector host, "<connector>/<host>" ("": not bound)
-	running map[string]bool             // node id: a replay of it in flight
+	running map[string]int              // node id: its replays in flight and holds being applied (busyLocked)
 	dirty   bool
 	rng     *rand.Rand
 }
@@ -400,7 +400,7 @@ type replayChecker struct {
 func newReplayChecker(cfg ReplayConfig, th modelcheck.Thresholds, mcCover float64, stateDir string, log *slog.Logger, now func() time.Time) (*replayChecker, error) {
 	rp := &replayChecker{cfg: cfg, th: th, byModel: map[string]replaySource{}, trustedN: map[string]bool{}, trustedA: map[string]bool{},
 		cover: mcCover, rate: defaultReplayRate, maxCtx: defaultReplayMaxCtx, log: log, now: now,
-		kept: map[string][]*replayCapture{}, due: map[string]time.Time{}, running: map[string]bool{}, hostOf: map[string]string{},
+		kept: map[string][]*replayCapture{}, due: map[string]time.Time{}, running: map[string]int{}, hostOf: map[string]string{},
 		rng: rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))}
 	source := func(name string) (replaySource, error) {
 		if name == "" {
@@ -667,10 +667,25 @@ func (rp *replayChecker) offer(c *replayCapture) string {
 // does not take the record's HeldAt for a hold the operator cleared meanwhile. Caller holds rp.mu.
 func (rp *replayChecker) holdingLocked(n *nodeConn, why string) string {
 	if why != "" {
-		rp.running[n.id] = true
+		rp.busyLocked(n.id)
 	}
 	return why
 }
+
+// busyLocked marks node id running: a replay of it in flight, or a hold of it being applied. Each
+// mark ends with its own doneLocked; the two can overlap (a hold filed on an answer while a replay of
+// an earlier one runs), and the end of one must not end the other. Caller holds rp.mu.
+func (rp *replayChecker) busyLocked(id string) { rp.running[id]++ }
+
+// doneLocked ends one busyLocked mark of node id. Caller holds rp.mu.
+func (rp *replayChecker) doneLocked(id string) {
+	if rp.running[id]--; rp.running[id] <= 0 {
+		delete(rp.running, id)
+	}
+}
+
+// busy reports whether node id has a replay in flight or a hold being applied. Caller holds rp.mu.
+func (rp *replayChecker) busy(id string) bool { return rp.running[id] > 0 }
 
 // replayOffer keeps a captured request whose answer reached its client (offer) and holds its node if
 // that failed it.
@@ -682,7 +697,7 @@ func replayOffer(g *Gateway, c *replayCapture) {
 	if why := rp.offer(c); why != "" {
 		g.holdNode(c.n, guardHit{rule: ruleReplayCheck, why: why}, c.reqID)
 		rp.mu.Lock()
-		rp.running[c.n.id] = false
+		rp.doneLocked(c.n.id)
 		rp.mu.Unlock()
 	}
 }
@@ -802,7 +817,7 @@ func replayTick(g *Gateway) {
 			continue
 		}
 		if _, live := byID[id]; !live {
-			if _, kept := rp.kept[id]; !kept && !rp.running[id] {
+			if _, kept := rp.kept[id]; !kept && !rp.busy(id) {
 				delete(rp.hostOf, id) // the pilot has left: nothing more to file for it
 			}
 			continue
@@ -813,7 +828,10 @@ func replayTick(g *Gateway) {
 		}
 	}
 	for id, s := range rp.st.Nodes {
-		if c, ok := byID[id]; ok && !s.HeldAt.IsZero() && !c.held && !rp.running[id] {
+		// Whether it is held is read only now, under rp.mu: a hold is filed (HeldAt) under rp.mu, applied
+		// (holdNode) off it, and only then is the node no longer busy; the snapshot above may predate
+		// the hold, and a hold being applied looked cleared (its record reset, the node held all the same).
+		if c, ok := byID[id]; ok && !s.HeldAt.IsZero() && !rp.busy(id) && !heldNow(g, c.n) {
 			rp.log.Info("replay checks: a held node was cleared; its checks start afresh", "node", id)
 			s.HeldAt, s.Checks, s.Group = time.Time{}, nil, nil
 			rp.dirty = true
@@ -841,7 +859,7 @@ func replayTick(g *Gateway) {
 			rp.due[id] = now.Add(rp.expDelayLocked(rp.meanLocked(s, mcBad[id], rp.hostOf[id], now)))
 			continue
 		}
-		if rp.running[id] || now.Before(next) || (s != nil && !s.HeldAt.IsZero()) {
+		if rp.busy(id) || now.Before(next) || (s != nil && !s.HeldAt.IsZero()) {
 			continue
 		}
 		c := fresh[rp.rng.IntN(len(fresh))]
@@ -894,7 +912,7 @@ func replayTick(g *Gateway) {
 				delete(rp.kept, id)
 			}
 		}
-		rp.running[id] = true
+		rp.busyLocked(id)
 		rp.due[id] = now.Add(rp.expDelayLocked(rp.meanLocked(rp.st.Nodes[id], mcBad[id], rp.hostOf[id], now)))
 		rp.statsLocked(j.c.model).Sent += len(chosen)
 		rp.dirty = true
@@ -975,7 +993,7 @@ func replayRun(g *Gateway, c *replayCapture, src replaySource, chosen []replayCa
 	st := rp.statsLocked(c.model)
 	st.ReferenceMs += spent.Milliseconds()
 	st.Unanswered += len(chosen) - answered
-	rp.running[c.n.id] = false
+	rp.doneLocked(c.n.id)
 	rp.dirty = true
 	if answered == len(chosen) {
 		nodes := map[string]*nodeConn{c.n.id: c.n}
@@ -992,7 +1010,7 @@ func replayRun(g *Gateway, c *replayCapture, src replaySource, chosen []replayCa
 			if why := rp.fileLocked(n, c.model, ReplayOne{At: now.UTC(), Req: c.reqID, Reference: ops[j.ref].node,
 				Positions: j.pr.Aligned, KLSum: j.pr.KLSum, Diverge: j.pr.Diverge, Flip: j.pr.Flip}, now); why != "" {
 				holds = append(holds, holdOrder{n: n, why: why})
-				rp.running[n.id] = true // until held, so the scheduler does not take the hold as cleared
+				rp.busyLocked(n.id) // until held, so the scheduler does not take the hold as cleared
 			}
 		}
 	}
@@ -1000,7 +1018,7 @@ func replayRun(g *Gateway, c *replayCapture, src replaySource, chosen []replayCa
 	for _, h := range holds {
 		g.holdNode(h.n, guardHit{rule: ruleReplayCheck, why: h.why}, c.reqID)
 		rp.mu.Lock()
-		rp.running[h.n.id] = false
+		rp.doneLocked(h.n.id)
 		rp.mu.Unlock()
 	}
 }
@@ -1162,7 +1180,7 @@ func (rp *replayChecker) save() error {
 	rp.mu.Lock()
 	now := rp.now()
 	for id, s := range rp.st.Nodes {
-		if now.Sub(s.LastSeen) > replayKeepNodes && !rp.running[id] {
+		if now.Sub(s.LastSeen) > replayKeepNodes && !rp.busy(id) {
 			delete(rp.st.Nodes, id)
 			rp.dirty = true
 		}

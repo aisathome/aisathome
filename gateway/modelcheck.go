@@ -1437,6 +1437,14 @@ func checkNodes(g *Gateway) []checkNode {
 	return out
 }
 
+// heldNow reports whether n is held now, read under g.mu: for a decision made under a checker's own
+// lock (replay.go), where a snapshot from checkNodes may predate a hold.
+func heldNow(g *Gateway, n *nodeConn) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return n.held
+}
+
 // reserveCheckSlot takes a free slot of n for a check request on model (a replay: replay.go), as
 // mcReserve does for a probe: not when n may not get requests now, or when any request is waiting
 // for a node. sendForTokens frees it.
