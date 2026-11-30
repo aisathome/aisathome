@@ -3,8 +3,13 @@
 package gateway
 
 import (
+	"context"
 	"io"
 	"log/slog"
+	"net/http/httptest"
+	"runtime"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -70,5 +75,58 @@ func TestCleanAgent(t *testing.T) {
 		if got := cleanAgent(in); got != want {
 			t.Errorf("cleanAgent(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A linked node its owner confirms while it registers is the owner's own node at once, not only at the
+// next periodic sweep: its registration reads whether it is confirmed again once it is in g.node, under
+// sweepMu, and the confirmation's sweep either finds it registered or waits for that read.
+func TestConfirmWhileRegistering(t *testing.T) {
+	r := newPilotRig(t, nil)
+	srv := httptest.NewServer(r.g.Handler())
+	defer srv.Close()
+	now := time.Now()
+	r.g.accounts.SignIn("gh:7", now)
+	r.g.accounts.SetStatus("gh:7", StatusActive)
+	tok, id, _, err := r.g.accounts.addNodeVia("gh:7", "", now, nil, false, ViaNodeLink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var armed atomic.Bool
+	swept := make(chan struct{})
+	hook := func() {
+		buf := make([]byte, 1<<16)
+		if !strings.Contains(string(buf[:runtime.Stack(buf, false)]), "handleNodeConnect") || !armed.CompareAndSwap(true, false) {
+			return // only during the node's registration (the periodic sweep runs this hook too)
+		}
+		// The owner confirms the node (the account page saves it, then sweeps).
+		if err := r.g.accounts.ConfirmNode("gh:7", id, time.Now()); err != nil {
+			t.Error(err)
+		}
+		go func() { r.g.sweepNodes(); close(swept) }()
+		select { // the sweep may finish now only if it does not wait for the registration
+		case <-swept:
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	r.g.sweepHook.Store(&hook)
+	defer r.g.sweepHook.Store(nil)
+	armed.Store(true)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c := dialPilot(t, ctx, srv, id, tok)
+	go readClose(ctx, c)
+	select {
+	case <-swept:
+	case <-ctx.Done():
+		t.Fatal("the node registered without reading its confirmation again")
+	}
+	var unconfirmed, there bool
+	r.g.editRoutingForTest(func(rs *routingView) {
+		n := rs.node[id]
+		there, unconfirmed = n != nil, n != nil && n.unconfirmed
+	})
+	if !there || unconfirmed {
+		t.Fatalf("connected %v, still unconfirmed %v after its owner confirmed it", there, unconfirmed)
 	}
 }

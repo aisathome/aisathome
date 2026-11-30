@@ -595,3 +595,73 @@ func TestWriteConfigCanonicalAndLocked(t *testing.T) {
 		t.Fatalf("not canonical: %s", b)
 	}
 }
+
+// A cancel never races an approval that is being applied: a cancel decided before the approval is taken
+// up writes no token, and one after it leaves the link to end as linked. Before, the link's goroutine
+// checked for a cancel without the flow's lock: a cancel right after that check let the cancelled
+// link's token be written while the page showed no link.
+func TestLinkCancelWhileApplying(t *testing.T) {
+	e := newEnv(t, card4080)
+	e.step(t, e.f.CheckCard)
+	e.step(t, e.f.Download)
+	e.step(t, e.f.SpeedTest)
+
+	// 1. The approval arrives while a cancel holds the flow's lock: it is not applied.
+	l := e.linker()
+	if err := e.f.Link(""); err != nil {
+		t.Fatal(err)
+	}
+	e.f.mu.Lock()
+	l.release <- protocol.LinkPoll{Status: protocol.LinkApproved, Token: "nt-n-0000000f.cancelled", NodeID: "n-0000000f"}
+	waitLinkGoroutine(t, true) // it waits for the lock (to check for a cancel, or to apply the token)
+	e.f.linkCancel()           // what LinkCancel does, while the goroutine waits
+	e.f.linkCancel, e.f.st.Link = nil, nil
+	e.f.mu.Unlock()
+	waitLinkGoroutine(t, false)
+	if b, _ := os.ReadFile(e.cfg); strings.Contains(string(b), "cancelled") {
+		t.Fatalf("a cancelled link's token was written: %s", b)
+	}
+	if e.f.State().Link != nil {
+		t.Fatalf("link state %+v after the cancel", e.f.State().Link)
+	}
+
+	// 2. A cancel while the approved token is being applied changes nothing: the link ends linked.
+	entered, release := make(chan struct{}), make(chan struct{})
+	e.f.d.Reload = func(bool) { close(entered); <-release } // Start's restart, after node.json is written
+	l = e.linker()
+	if err := e.f.Link(""); err != nil {
+		t.Fatal(err)
+	}
+	l.release <- protocol.LinkPoll{Status: protocol.LinkApproved, Token: "nt-n-00000010.applied", NodeID: "n-00000010"}
+	<-entered
+	e.f.LinkCancel()
+	if err := e.f.Link(""); err == nil || !strings.Contains(err.Error(), "being applied") {
+		t.Errorf("a new link while one is applied: %v", err)
+	}
+	close(release)
+	if got := e.waitLink(t, LinkLinked); got.NodeID != "n-00000010" {
+		t.Fatalf("linked state %+v", got)
+	}
+	if b, _ := os.ReadFile(e.cfg); !strings.Contains(string(b), "nt-n-00000010.applied") {
+		t.Fatalf("node.json %s", b)
+	}
+}
+
+// waitLinkGoroutine waits until Link's goroutine is blocked on a lock (blocked) or has ended (!blocked).
+func waitLinkGoroutine(t *testing.T, blocked bool) {
+	t.Helper()
+	buf := make([]byte, 1<<20)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		found, waiting := false, false
+		for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+			if strings.Contains(g, "setupflow.(*Flow).Link.func") {
+				found = true
+				waiting = waiting || strings.Contains(g, "[sync.Mutex.Lock")
+			}
+		}
+		if (blocked && waiting) || (!blocked && !found) {
+			return
+		}
+	}
+	t.Fatalf("Link's goroutine never %s", map[bool]string{true: "waited for the lock", false: "ended"}[blocked])
+}
