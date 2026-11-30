@@ -186,7 +186,11 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 	}()
 
 	rl.t0 = time.Now()
-	sctx, scancel := context.WithTimeout(r.Context(), 15*time.Second)
+	// Not bounded by the client: the websocket library closes the node's connection when the
+	// context of a write ends before the write has returned, so a client leaving just as its
+	// request went out dropped the node and every other request on it. A client gone by now is
+	// noticed below, and the node told to stop.
+	sctx, scancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
 	err = n.send(sctx, protocol.Msg{Type: protocol.TypeRequest, ReqID: reqID, Body: raw})
 	scancel()
 	if err != nil {

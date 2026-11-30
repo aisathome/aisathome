@@ -752,6 +752,27 @@ func TestRedoNotForASlowClient(t *testing.T) {
 	}
 }
 
+// A client that goes away while its request is being sent to the node leaves the node connected:
+// the websocket library closes a connection whose write context ends mid-write, so the send must
+// not end with the client. Here the client has gone before the request is even sent (pick does
+// not look at the client), the widest form of that window.
+func TestClientGoneLeavesTheNodeConnected(t *testing.T) {
+	r := newRedoRig(t, answer)
+	r.node("a", "node-token", false)
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(redoBody)).WithContext(gone)
+	req.Header.Set("Authorization", "Bearer user-key")
+	r.g.Handler().ServeHTTP(httptest.NewRecorder(), req)
+	waitFor(t, func() bool { return r.requests("a") == 1 }) // it was sent: the client's leaving did not stop that
+	if code, body := r.post(redoBody); code != http.StatusOK || r.requests("a") != 2 {
+		t.Fatalf("the next request: HTTP %d, %d sent to the node: %s", code, r.requests("a"), body)
+	}
+	if n := r.g.NodeCount(); n != 1 {
+		t.Fatalf("%d nodes connected, want 1", n)
+	}
+}
+
 // A redo is counted on the day its attempt failed, not the day the next node took it.
 func TestCountRedoneOnTheDayOfTheFailure(t *testing.T) {
 	g := newTestGateway(t, Config{})
