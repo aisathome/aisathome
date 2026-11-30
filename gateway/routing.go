@@ -480,6 +480,11 @@ const (
 	personal     = "personal" // personal data, and none of the requester's own nodes is online to take it
 )
 
+// claimGrace is how long past the gateway's own limit on a cancelled request's slot
+// (CancelAckTimeoutSec) a request waits for the slot of the science request it preempted: room for
+// the release and the signal.
+const claimGrace = 5 * time.Second
+
 // pickWait is pick, but waits until deadline for capacity: a free slot, or a node serving a
 // recently seen model, or one a connector's pilots serve (pilotsMayServe), (re)connecting.
 // Unknown models fail at once.
@@ -488,7 +493,12 @@ const (
 // classes leave it every node it could use (yieldsLocked). Science waits in its own queue, so
 // it never fills the queue of people's requests. A chat or agent request that has waited
 // PreemptAfterSec stops a science request on a node it could use (preempt.go), one at a time:
-// another only once the slot of the first is free and someone else took it.
+// another only once the slot of the first is free and someone else took it. While the slot of the
+// one it stopped is not free yet, it waits past deadline: the node frees the slot once its engine
+// has let go (a long prompt's prefill goes on for up to a minute), at the latest after
+// CancelAckTimeoutSec. Giving up at deadline answered 503 "busy" for a slot about to be its own,
+// and handed that slot back to science (the preempted request's retry), for the client's retry to
+// preempt again (2026-11-29/30: agent requests failed on a network whose slots all ran science).
 func (g *Gateway) pickWait(ctx context.Context, rt *route, deadline time.Time) (*nodeConn, string, string) {
 	queue := &g.queued
 	if rt.class == ClassScience {
@@ -502,7 +512,8 @@ func (g *Gateway) pickWait(ctx context.Context, rt *route, deadline time.Time) (
 	if after, ok := g.preempts(rt.class); ok {
 		preemptAt = time.Now().Add(after)
 	}
-	var claim *sciRun // the science request this one preempted, until its slot is free
+	var claim *sciRun      // the science request this one preempted, until its slot is free
+	var claimEnd time.Time // when claim's slot is free at the latest (the gateway frees it then)
 	why := ""
 	defer func() {
 		if waiting {
@@ -562,6 +573,9 @@ func (g *Gateway) pickWait(ctx context.Context, rt *route, deadline time.Time) (
 			g.press.queuePeak(int(g.queued.Load()), int(g.queuedSc.Load()), time.Now())
 		}
 		d := time.Until(deadline)
+		if claim != nil && !claim.isFreed() {
+			d = max(d, time.Until(claimEnd)) // the slot it stopped science for is about to be its own
+		}
 		if d <= 0 {
 			return nil, "", timedOut
 		}
@@ -572,6 +586,7 @@ func (g *Gateway) pickWait(ctx context.Context, rt *route, deadline time.Time) (
 				pt = time.NewTimer(wait)
 				preemptC = pt.C
 			} else if claim = g.preemptFor(rt); claim != nil {
+				claimEnd = time.Now().Add(time.Duration(g.cfg.CancelAckTimeoutSec)*time.Second + claimGrace)
 				continue // its slot frees once the node has stopped it, and the signal wakes us
 			}
 		}

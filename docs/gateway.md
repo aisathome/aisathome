@@ -119,11 +119,13 @@ class the order is as before. Science requests wait in their own queue, so they 
 queue of people's requests (`max_queued` applies to each). The usage log records `class` (and
 `project`) for each request.
 
-**Preemption.** A chat or agent request that has waited `preempt_after_seconds` (default 8;
+**Preemption.** A chat or agent request that has waited `preempt_after_seconds` (default 1;
 `-1` = off) for a node stops a running science request on a node it could use (judged as for
 placement, with its own context threshold): the one that started last, so the least work is
 lost. The node is told to cancel it, as when a client leaves; once the node confirms, the
-waiting request gets the slot. A request preempts one science request at a time (another only
+waiting request gets the slot. It waits for that slot past its own queue timeout: an engine
+still reading a long prompt lets go only after up to a minute, and the gateway frees the slot
+after `cancel_ack_timeout_seconds` at the latest. A request preempts one science request at a time (another only
 if someone else took the freed slot), and people's requests are never preempted. The science
 request:
 
