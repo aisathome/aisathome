@@ -289,7 +289,7 @@ type modelChecker struct {
 	frames *frameWatch    // does the traffic still have the shaped references' frames; nil without one
 	replay *replayChecker // the replay checks (replay.go); nil when off
 
-	mu      sync.Mutex
+	mu      sync.Mutex // never taken under g.mu (g.mu may be taken inside it)
 	st      ModelCheckState
 	next    map[string]time.Time  // node id: when its next probe prompt is due
 	pending map[string][]mcAnswer // node id: answers of its check in progress
@@ -859,7 +859,13 @@ func (g *Gateway) mcTick() {
 	}
 	g.mu.Unlock()
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].id < nodes[j].id })
-	for _, n := range nodes { // nodes without an account: admitted, or no longer (a hold, a failing result)
+	// Nodes without an account: admitted, or no longer (a hold, a failing result). Admission is read
+	// under mc.mu and written under g.mu, not both at once, so a check filed in between can make this
+	// write stale. That is safe as it stands: this tick (one goroutine) is the only writer of admitted
+	// once the node is registered, so the next tick overwrites a stale value; and the results that
+	// must stop a node at once (a failed check before admission, a failing result after it) also hold
+	// it (mcFileLocked), which route.allows checks before admitted. A stale value is at most one tick late.
+	for _, n := range nodes {
 		if n.anon {
 			g.setAdmitted(n, mc.admitted(n))
 		}

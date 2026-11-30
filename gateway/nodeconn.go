@@ -575,6 +575,23 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 		if why != "" { // not under sweepMu: a close handshake may take seconds
 			n.conn.Close(code, why)
 		}
+	} else if account != "" {
+		// An account's node: its first connection and whether its owner confirmed it (a linked node)
+		// were read before it was in g.node. A confirmation saved since then, whose sweep ran before
+		// the node was here, would wait for the next periodic sweep. They are read again now, with
+		// the write under sweepMu as sweepNodes does: a later change is applied by the sweep that
+		// follows it. A token revoked meanwhile is left to that sweep (it drops the node).
+		g.sweepMu.Lock()
+		first, unconfirmed, live := g.accounts.nodeLive(keyHash(token))
+		if h := g.sweepHook.Load(); h != nil { // tests: something happens between the read and the write
+			(*h)()
+		}
+		if live {
+			g.mu.Lock()
+			n.probEnd, n.unconfirmed = first.Add(g.acfg.probation), unconfirmed
+			g.mu.Unlock()
+		}
+		g.sweepMu.Unlock()
 	}
 	if old != nil { // reconnect replaces the stale connection; its close handshake may stall
 		old.conn.Close(websocket.StatusGoingAway, "replaced by new connection")

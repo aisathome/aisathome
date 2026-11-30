@@ -182,6 +182,9 @@ type Flow struct {
 	tier       setup.Tier
 	cancel     context.CancelFunc // the running step's
 	linkCancel context.CancelFunc // the waiting link's
+	// linkApplying: an approved link's token is being written (Link's goroutine, Start or ChangeToken).
+	// LinkCancel leaves it be and Link refuses until it is done, so the page ends showing what happened.
+	linkApplying bool
 }
 
 // New returns the flow; ctx bounds every step (the agent's life). mode is "setup" or "run".
@@ -745,6 +748,12 @@ func (f *Flow) Link(gateway string) error {
 	if err != nil {
 		return err
 	}
+	f.mu.Lock()
+	applying := f.linkApplying
+	f.mu.Unlock()
+	if applying {
+		return errors.New("a link to an account is being applied; try again in a moment")
+	}
 	f.LinkCancel()
 	ctx, cancel := context.WithCancel(f.ctx)
 	sctx, scancel := context.WithTimeout(ctx, 30*time.Second)
@@ -771,9 +780,17 @@ func (f *Flow) Link(gateway string) error {
 	go func() {
 		defer cancel()
 		p, err := l.Wait(ctx, st)
-		if ctx.Err() != nil {
+		// Whether this link still counts is decided under mu, with marking it as being applied: a
+		// cancel decided before this point stops it, one after finds it applying (LinkCancel leaves it,
+		// Link refuses). Checked without mu, a cancel in between let a cancelled link's token be written
+		// while the page showed it cancelled.
+		f.mu.Lock()
+		if ctx.Err() != nil || f.st.Link == nil || f.st.Link.Code != st.UserCode {
+			f.mu.Unlock()
 			return // cancelled, or replaced by another link
 		}
+		f.linkApplying = true
+		f.mu.Unlock()
 		if err == nil {
 			if configured {
 				err = f.ChangeToken(p.Token, gw)
@@ -783,9 +800,7 @@ func (f *Flow) Link(gateway string) error {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if f.st.Link == nil || f.st.Link.Code != st.UserCode {
-			return
-		}
+		f.linkApplying = false
 		if err != nil {
 			f.d.Log.Warn("setup: link to an account", "err", err)
 			f.st.Link = &Link{Status: LinkFailed, Error: err.Error()}
@@ -848,6 +863,9 @@ func (f *Flow) Anonymous(gateway string, accepted bool) error {
 func (f *Flow) LinkCancel() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.linkApplying {
+		return // approved and being applied: it ends linked or failed, not cancelled
+	}
 	if f.linkCancel != nil {
 		f.linkCancel()
 		f.linkCancel = nil

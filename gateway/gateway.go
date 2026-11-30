@@ -22,8 +22,10 @@ import (
 
 // Gateway routes user requests to connected nodes.
 type Gateway struct {
-	cfg      Config
-	log      *slog.Logger
+	cfg Config
+	log *slog.Logger
+	// mu, the routing lock, guards the node map and the nodes' routing state (nodeConn). Lock order:
+	// sweepMu and the model check's mu (modelcheck.go) are taken before it, never under it.
 	mu       sync.Mutex
 	node     map[string]*nodeConn  // by node id
 	rr       int                   // round-robin cursor
@@ -110,10 +112,11 @@ type Gateway struct {
 	// pilotRegistered, if set, runs when a pilot's connection is registered, before its record is
 	// checked once more (tests: a report racing the handshake).
 	pilotRegistered func(pilot string)
-	// sweepMu serialises sweepNodes (and sweepAnon, which deletes nodes and their holds).
+	// sweepMu serialises sweepNodes (and sweepAnon, which deletes nodes and their holds), and a node's
+	// registration re-reads its account state under it. Taken before mu, never under it.
 	sweepMu sync.Mutex
 	// sweepHook, tests only: runs inside sweepNodes between reading the tokens and reading the holds,
-	// and when a pilot registers between reading its account and applying it.
+	// and when a pilot or an account's node registers between reading its account and applying it.
 	sweepHook atomic.Pointer[func()]
 	// ownOnlyNow: the operator's emergency switch (RoutingOwnOnly) as last read from the accounts file,
 	// which requests that wait for a node check on every try (route.ownOnly).

@@ -93,6 +93,14 @@ What we expect of tests:
   projects only from its configuration.
 - **Compatibility.** The gateway keeps accepting nodes of the previous release. A change to
   the messages bumps the protocol version and updates `protocol/PROTOCOL.md`.
+- **A snapshot is advisory.** State copied out from under a lock (a list of nodes, a node's
+  `held`, a record read from the accounts file) may be stale by the time it is used. A decision
+  that writes or acts on guarded state re-reads the guarded field under its own lock, where the
+  decision is made; checking it earlier and acting later ("check, unlock, act") is the bug behind
+  most of our races so far (a hold taken for cleared, a cancelled link applied). Each mutex field
+  says what it guards and its lock order (for example `// never taken under g.mu`); a field
+  guarded by a lock says which (`// guarded by g.mu`). When something is deliberately read and
+  written under different locks, a comment says why that is safe.
 - **Public sources.** Code comments and docs cite public sources; a CI lint step checks this.
 - Each source file starts with an `SPDX-License-Identifier: Apache-2.0` line.
 - A change users or node operators would notice adds a changelog entry, tagged (node),
