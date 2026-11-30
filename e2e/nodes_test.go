@@ -451,8 +451,13 @@ func TestRoutingOwnOnly(t *testing.T) {
 			if home.Load()+stranger.Load() != others0 || own.Load() != own0+6 {
 				t.Fatalf("own-only: own %d, home %d, stranger %d (before: own %d, others %d)", own.Load(), home.Load(), stranger.Load(), own0, others0)
 			}
+			// Cleared: a key without nodes is served by strangers again (counted from now: a request
+			// before the switch applied may have gone to one already).
 			a.store.SetRouting("")
-			waitFor(t, func() bool { ask(t, a.rig, "user-key", chatBody); return stranger.Load() > 0 })
+			waitFor(t, func() bool {
+				code, _ := ask(t, a.rig, "user-key", chatBody)
+				return code == 200 && home.Load()+stranger.Load() > others0
+			})
 		})
 	}
 }

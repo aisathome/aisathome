@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -381,4 +382,18 @@ func rawNodeAll(t *testing.T, r *rig, id, token string, onMsg func(write func(pr
 func chunkMsg(id, text string) protocol.Msg {
 	b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": text}}}})
 	return protocol.Msg{Type: protocol.TypeChunk, ReqID: id, Data: b}
+}
+
+// goroutines counts the goroutines whose stack has frame and, if state is not "", whose state is it
+// (as runtime.Stack prints it: "select", "IO wait", ...). The gateway runs in this process, so a test
+// can wait for requests to reach a point in it (waiting for a slot, reading a body) without a sleep.
+func goroutines(frame, state string) int {
+	buf := make([]byte, 8<<20)
+	n := 0
+	for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+		if strings.Contains(g, frame) && (state == "" || strings.Contains(strings.SplitN(g, "\n", 2)[0], "["+state)) {
+			n++
+		}
+	}
+	return n
 }

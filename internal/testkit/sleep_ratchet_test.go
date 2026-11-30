@@ -19,7 +19,7 @@ import (
 // for an event. Lower is welcome: lower the number here in the change that lowers it. Raising it
 // needs a sentence in the pull request saying why the sleep paces the test itself and waits for
 // nothing.
-const maxTestSleeps = 147
+const maxTestSleeps = 146
 
 // TestSleepRatchet counts the calls to time.Sleep (by the package they resolve to, whatever the import
 // is named) in the module's _test.go files.

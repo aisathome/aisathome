@@ -18,8 +18,12 @@ func TestEventually(t *testing.T) {
 		}
 	}()
 	Eventually(t, "three steps", func() bool { return n.Load() == 3 })
-	if !poll(0, Poll, func() bool { return true }) || poll(20*time.Millisecond, Poll, func() bool { return false }) {
+	if !poll(time.Second, Poll, func() bool { return true }) || poll(20*time.Millisecond, Poll, func() bool { return false }) {
 		t.Fatal("poll")
+	}
+	// A true that comes back after the budget does not count.
+	if poll(10*time.Millisecond, Poll, func() bool { time.Sleep(30 * time.Millisecond); return true }) {
+		t.Fatal("a late true counted")
 	}
 }
 

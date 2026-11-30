@@ -34,7 +34,7 @@ const Poll = 10 * time.Millisecond
 
 var scale = sync.OnceValue(func() float64 {
 	f, err := strconv.ParseFloat(os.Getenv(ScaleEnv), 64)
-	if err != nil || math.IsNaN(f) || f < 1 {
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 1 {
 		return 1
 	}
 	return f
@@ -81,15 +81,17 @@ func Never(t testing.TB, d time.Duration, what string, cond func() bool) {
 	}
 }
 
-// poll reports whether cond held within d, looking every every; it looks at least twice (at once and
-// at the end).
+// poll reports whether cond held within d, looking every every. A true that comes back after the
+// deadline does not count (a slow cond must not stretch the budget); it looks at least once.
 func poll(d, every time.Duration, cond func() bool) bool {
 	deadline := time.Now().Add(d)
 	for {
-		if cond() {
+		ok := cond()
+		late := time.Now().After(deadline)
+		if ok && !late {
 			return true
 		}
-		if !time.Now().Before(deadline) {
+		if late {
 			return false
 		}
 		time.Sleep(max(min(every, time.Until(deadline)), 0))

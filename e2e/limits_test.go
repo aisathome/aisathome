@@ -15,9 +15,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 )
 
 // longToolEngine answers with one long tool call only, and reports that output honestly.
@@ -133,7 +133,7 @@ func TestSlowUploadHoldsNoSlot(t *testing.T) {
 		c.Keys["one-key"] = gateway.KeyInfo{User: "dave", MaxConcurrent: 1}
 	}, mockEngine(t, false))
 	slowUpload(t, r.gw.URL, "one-key", 1000)
-	time.Sleep(200 * time.Millisecond)
+	testkit.Eventually(t, "the upload to trickle in", func() bool { return goroutines("gateway.readChatBody(", "") == 1 })
 	resp := r.do(t, "POST", "/v1/chat/completions", "one-key", chatBody)
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
@@ -154,14 +154,18 @@ func TestRequestBodyBudget(t *testing.T) {
 	for i := 0; i < 8; i++ { // 8 users × 8 MiB fill the 64 MiB budget
 		conns = append(conns, slowUpload(t, r.gw.URL, fmt.Sprintf("up-%d", i), 8<<20))
 	}
-	// Once the uploads have reserved the budget, a request is refused (503). Before, a request may
-	// still get its share and be served.
-	waitFor(t, func() bool {
-		resp := r.do(t, "POST", "/v1/chat/completions", "user-key", chatBody)
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-		return resp.StatusCode == http.StatusServiceUnavailable
+	// The uploads have reserved the budget once all 8 read their bodies (readChatBody comes after the
+	// reservation). Not probed with requests: a probe reserves body memory itself, and one before the
+	// last upload's reservation could leave that upload without its share.
+	testkit.Eventually(t, "the 8 uploads to reserve the body budget", func() bool {
+		return goroutines("gateway.readChatBody(", "") == 8
 	})
+	resp := r.do(t, "POST", "/v1/chat/completions", "user-key", chatBody)
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("with the body budget reserved: %d, want 503", resp.StatusCode)
+	}
 	for _, c := range conns {
 		c.Close()
 	}
@@ -182,7 +186,9 @@ func TestOneUserCannotFillBodyBudget(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		slowUpload(t, r.gw.URL, "tight-key", 8<<20)
 	}
-	time.Sleep(300 * time.Millisecond)
+	// One of them is admitted and trickles in; the user's others are refused (one maximum-size body
+	// in flight per user), whenever they arrive.
+	testkit.Eventually(t, "one upload to trickle in", func() bool { return goroutines("gateway.readChatBody(", "") == 1 })
 	resp := r.do(t, "POST", "/v1/chat/completions", "user-key", chatBody)
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
