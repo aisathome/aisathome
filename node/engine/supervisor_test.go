@@ -26,7 +26,7 @@ import (
 func TestMain(m *testing.M) {
 	mode := os.Getenv("ENGINE_TEST_MODE")
 	if mode == "" {
-		os.Exit(m.Run())
+		os.Exit(runTests(m))
 	}
 	arg := os.Getenv("ENGINE_TEST_ARG")
 	if f := extraModes[mode]; f != nil {
