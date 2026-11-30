@@ -680,6 +680,11 @@ func TestEngineFailure(t *testing.T) {
 	if _, err := os.Stat(r.o.Checkpoint + ".served"); err == nil {
 		t.Error("a task that served nothing recorded that it served")
 	}
+	// The summary says why the engine last failed (an engine sandbox that could not be applied,
+	// say), not only that it did.
+	if s := r.summary(); !strings.Contains(s.Error, "(last: exit status 1)") {
+		t.Errorf("summary error %q", s.Error)
+	}
 }
 
 // An engine that keeps failing after the pilot served an answer: exit 0, so that BOINC validates
@@ -863,11 +868,14 @@ func TestEngineSandbox(t *testing.T) {
 	var cmd engine.Command
 	var port int
 	newEngine := r.d.NewEngine
+	scratch := filepath.Join(r.slot, engineScratchDir)
+	stale := true
 	r.d.NewEngine = func(c engine.Command, s setup.EngineSettings, onExit func(error, time.Duration)) Engine {
 		cmd, port = c, s.Port
+		_, err := os.Stat(filepath.Join(scratch, "left"))
+		stale = err == nil
 		return newEngine(c, s, onExit)
 	}
-	scratch := filepath.Join(r.slot, engineScratchDir)
 	os.Mkdir(scratch, 0o755)
 	os.WriteFile(filepath.Join(scratch, "left"), []byte("from a run that was killed"), 0o600)
 	if res := wait(t, r.run(context.Background()), 10*time.Second); res.Reason != ReasonIdle {
@@ -878,10 +886,13 @@ func TestEngineSandbox(t *testing.T) {
 		t.Fatal("the engine runs without a sandbox")
 	}
 	model, _ := filepath.Abs(r.o.Model)
-	if !slices.Contains(sb.Exec, filepath.Dir(r.o.LlamaServer)) || !slices.Contains(sb.Read, model) ||
+	if !slices.Contains(sb.Exec, r.o.LlamaServer) || slices.Contains(sb.Exec, r.slot) || !slices.Contains(sb.Read, model) ||
 		!slices.Contains(sb.Read, filepath.Join(r.slot, engineKeyFile)) || !slices.Equal(sb.Write, []string{scratch}) ||
 		sb.Port != port || port == 0 {
 		t.Errorf("sandbox %+v (port %d)", sb, port)
+	}
+	if stale {
+		t.Error("the engine got the scratch folder with a file a killed run left in it")
 	}
 	if !slices.Contains(cmd.Env, "TMPDIR="+scratch) {
 		t.Errorf("engine environment %q", cmd.Env)
