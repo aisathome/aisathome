@@ -158,7 +158,7 @@ func TestPickStickyPolicyFirst(t *testing.T) {
 		{"prefers own nodes", func(s *stickyRig, rt *route, h *nodeConn) { rt.preferSelf = true }},
 		{"only operator", func(s *stickyRig, rt *route, h *nodeConn) { rt.operator = "me" }},
 		{"excluded after a failure", func(s *stickyRig, rt *route, h *nodeConn) { rt.exclude[h.id] = true }},
-		{"held by a guard", func(s *stickyRig, rt *route, h *nodeConn) { h.held = true }},
+		{"held by a guard", func(s *stickyRig, rt *route, h *nodeConn) { h.routing.held = true }},
 		{"agent without consent", func(s *stickyRig, rt *route, h *nodeConn) { rt.tools = true }},
 		{"context too small", func(s *stickyRig, rt *route, h *nodeConn) { rt.need, rt.needMin = 30000, 9000 }},
 		{"paused", func(s *stickyRig, rt *route, h *nodeConn) { h.paused = true }},
@@ -427,7 +427,7 @@ func TestPersonalDataRefusedAtOnce(t *testing.T) {
 		{"the own node is offline", "gh:1", func(s *stickyRig) { s.node("v", "vol", 0) }},
 		{"the own node is held", "gh:1", func(s *stickyRig) {
 			s.node("v", "vol", 0)
-			s.node("own", "me", 0).held = true
+			s.node("own", "me", 0).routing.held = true
 		}},
 		{"a key without an account", "", func(s *stickyRig) { s.node("v", "vol", 0) }},
 		{"right after a start, no own node registered", "gh:2", func(s *stickyRig) {
@@ -557,7 +557,7 @@ func TestOwnOnlyReachesWaitingRequests(t *testing.T) {
 	s := newOwnRig(t)
 	s.g.start = time.Now().Add(-2 * startupGrace)
 	vol := s.node("vol", "volunteer", 0)
-	vol.rules = nodeRules{terms: true}
+	vol.routing.rules = nodeRules{terms: true}
 	vol.inflight = 1 // busy: the request waits
 	body := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "hi"}}}
 	got := make(chan *nodeConn, 1)

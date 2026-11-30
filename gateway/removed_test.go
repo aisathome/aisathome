@@ -64,7 +64,7 @@ func TestRemovedTrustFieldsStart(t *testing.T) {
 		t.Error("a former trusted user's pilots serve chat before pilots_chat_enabled")
 	}
 	rt := g.routeFor("deep", map[string]any{"messages": []any{}}, KeyInfo{User: "bob", LegacyMinTrust: "trusted"}, "", false)
-	vol := &nodeConn{id: "vol", operator: "volunteer", rules: nodeRules{terms: true}}
+	vol := &nodeConn{id: "vol", operator: "volunteer", routing: nodeRouting{rules: nodeRules{terms: true}}}
 	if !rt.allows(vol, g.start) {
 		t.Error("a key's removed min_trust still keeps it off a volunteer's node")
 	}

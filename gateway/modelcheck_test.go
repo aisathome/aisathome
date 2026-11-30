@@ -340,8 +340,8 @@ func TestModelCheckReserve(t *testing.T) {
 	n.inflight = 0
 	for name, mod := range map[string]func(){
 		"paused":      func() { n.paused = true },
-		"held":        func() { n.held = true },
-		"registering": func() { n.registering = true },
+		"held":        func() { n.routing.held = true },
+		"registering": func() { n.routing.registering = true },
 		"waiting":     func() { g.editRoutingForTest(func(rs *routingView) { rs.waiting[&route{}] = struct{}{} }) },
 		"replaced":    func() { g.addNodeForTest(&nodeConn{id: n.id}) },
 		"past its deadline": func() {
@@ -352,7 +352,7 @@ func TestModelCheckReserve(t *testing.T) {
 		if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil) != nil {
 			t.Errorf("%s: a slot was taken", name)
 		}
-		n.paused, n.held, n.registering, n.pilot, n.deadline, n.inflight = false, false, false, "", time.Time{}, 0
+		n.paused, n.routing.held, n.routing.registering, n.pilot, n.deadline, n.inflight = false, false, false, "", time.Time{}, 0
 		g.editRoutingForTest(func(rs *routingView) { rs.waiting = map[*route]struct{}{} })
 		g.addNodeForTest(n)
 	}
@@ -512,7 +512,7 @@ func TestModelCheckTickDuringAHold(t *testing.T) {
 	go func() { g.mcTick(); close(done) }()
 	waitTickOnLock(t)
 	g.mu.Lock()
-	n.held = true // holdNode
+	n.routing.held = true // holdNode
 	g.mu.Unlock()
 	mc.running["n-1"] = false // then mcProbe clears running
 	mc.mu.Unlock()

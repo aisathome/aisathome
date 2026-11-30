@@ -752,7 +752,7 @@ func nodeTrustLocked(g *Gateway, n *nodeConn) nodeTrust {
 		tok, ok := g.tokens[n.token]
 		bound = ok && tok.NodeID != "" && tok.NodeID == n.id
 	}
-	return nodeTrust{bound: bound, unconfirmed: n.unconfirmed}
+	return nodeTrust{bound: bound, unconfirmed: n.routing.unconfirmed}
 }
 
 // replayCapture keeps a request to n for a replay check if it qualifies (replay.go), nil otherwise.
@@ -893,7 +893,7 @@ func (g *Gateway) mcTick() {
 			// held the node, so a hold read before mc.mu may predate it, and the hold being applied
 			// looked cleared (its record reset, the node held all the same).
 			g.mu.Lock()
-			held := n.held
+			held := n.routing.held
 			g.mu.Unlock()
 			if held || mc.running[n.id] { // held, or its hold is being applied
 				mc.mu.Unlock()
@@ -970,7 +970,7 @@ func (g *Gateway) mcReserve(n *nodeConn, model string, r, fallback *mcRef) *mcRe
 	now := time.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.node[n.id] != n || n.held || n.registering || (len(g.waiting) > 0 && (!n.anon || n.admitted)) ||
+	if g.node[n.id] != n || n.routing.held || n.routing.registering || (len(g.waiting) > 0 && (!n.anon || n.routing.admitted)) ||
 		(n.pilot != "" && !now.Before(n.deadline)) {
 		return nil
 	}
@@ -1273,7 +1273,7 @@ func sendForTokens(g *Gateway, n *nodeConn, raw []byte, tools bool, limit, bound
 	// project and task): a probe shaped like science must not stand out on that page.
 	class := ClassChat
 	g.mu.Lock()
-	if n.scienceOnly {
+	if n.routing.scienceOnly {
 		class = ClassScience
 	}
 	g.mu.Unlock()
@@ -1436,7 +1436,7 @@ func checkNodes(g *Gateway) []checkNode {
 	g.mu.Lock()
 	out := make([]checkNode, 0, len(g.node))
 	for _, n := range g.node {
-		out = append(out, checkNode{n: n, held: n.held, trust: nodeTrustLocked(g, n)})
+		out = append(out, checkNode{n: n, held: n.routing.held, trust: nodeTrustLocked(g, n)})
 	}
 	g.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].n.id < out[j].n.id })
@@ -1448,7 +1448,7 @@ func checkNodes(g *Gateway) []checkNode {
 func heldNow(g *Gateway, n *nodeConn) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return n.held
+	return n.routing.held
 }
 
 // reserveCheckSlot takes a free slot of n for a check request on model (a replay: replay.go), as
@@ -1458,7 +1458,7 @@ func reserveCheckSlot(g *Gateway, n *nodeConn, model string) bool {
 	now := time.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.node[n.id] != n || n.held || n.registering || len(g.waiting) > 0 || (n.pilot != "" && !now.Before(n.deadline)) {
+	if g.node[n.id] != n || n.routing.held || n.routing.registering || len(g.waiting) > 0 || (n.pilot != "" && !now.Before(n.deadline)) {
 		return false
 	}
 	n.mu.Lock()

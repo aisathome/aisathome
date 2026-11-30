@@ -191,7 +191,7 @@ func (g *Gateway) handleStats(w http.ResponseWriter, _ *http.Request) {
 	models := map[string]bool{}
 	g.mu.Lock()
 	for _, n := range g.node {
-		if n.held {
+		if n.routing.held {
 			held++
 			continue
 		}

@@ -590,8 +590,8 @@ func (g *Gateway) holdNode(n *nodeConn, hit guardHit, reqID string) {
 		g.held.LoadOrStore(n.id, p) // the first hold stands, as in the accounts file
 	}
 	g.mu.Lock()
-	was := n.held
-	n.held = true
+	was := n.routing.held
+	n.routing.held = true
 	g.mu.Unlock()
 	if !was {
 		g.press.hold(time.Now())
@@ -753,23 +753,23 @@ func (g *Gateway) sweepNodes() {
 			continue
 		}
 		p := g.nodeHeld(n.id) // read under g.mu: a pause set meanwhile is not undone
-		cleared = cleared || (n.held && !p)
-		n.held = p
+		cleared = cleared || (n.routing.held && !p)
+		n.routing.held = p
 		if n.account != "" {
-			n.probEnd = st[i].first.Add(g.acfg.probation)
+			n.routing.probEnd = st[i].first.Add(g.acfg.probation)
 		}
 		if n.account != "" && n.pilot == "" {
-			cleared = cleared || (n.unconfirmed && !st[i].unconfirmed) // confirmed: its owner's waiting requests may go to it
-			n.unconfirmed = st[i].unconfirmed
+			cleared = cleared || (n.routing.unconfirmed && !st[i].unconfirmed) // confirmed: its owner's waiting requests may go to it
+			n.routing.unconfirmed = st[i].unconfirmed
 		}
 		if n.pilot != "" {
-			cleared = cleared || (n.scienceOnly && !st[i].scienceOnly)
-			n.scienceOnly = st[i].scienceOnly
+			cleared = cleared || (n.routing.scienceOnly && !st[i].scienceOnly)
+			n.routing.scienceOnly = st[i].scienceOnly
 		}
 		if n.account != "" {
 			r := st[i].rules
-			cleared = cleared || (r.terms && !n.rules.terms)
-			n.rules = r
+			cleared = cleared || (r.terms && !n.routing.rules.terms)
+			n.routing.rules = r
 		}
 	}
 	g.mu.Unlock()
@@ -912,7 +912,7 @@ func (g *Gateway) nodeStatus(account, id string) string {
 	if paused {
 		return nodePaused
 	}
-	if time.Now().Before(n.probEnd) {
+	if time.Now().Before(n.routing.probEnd) {
 		return nodeProbation
 	}
 	if busy {

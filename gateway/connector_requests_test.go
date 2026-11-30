@@ -876,7 +876,7 @@ func TestPilotAccountChangeDuringRegistration(t *testing.T) {
 						default:
 						}
 						r.g.editRoutingForTest(func(rs *routingView) {
-							if x := rs.node[id]; x != nil && !x.registering {
+							if x := rs.node[id]; x != nil && !x.routing.registering {
 								routable.Store(true)
 							}
 						})
@@ -901,10 +901,10 @@ func TestPilotAccountChangeDuringRegistration(t *testing.T) {
 			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 				var so bool
 				r.g.editRoutingForTest(func(rs *routingView) {
-					if x := rs.node[id]; x != nil && !x.registering {
+					if x := rs.node[id]; x != nil && !x.routing.registering {
 						n = x
 					}
-					so = n != nil && n.scienceOnly
+					so = n != nil && n.routing.scienceOnly
 				})
 				if n != nil {
 					if !so {

@@ -34,7 +34,7 @@ func (g *Gateway) nodesOnline() int {
 	defer g.mu.Unlock()
 	c := 0
 	for _, n := range g.node {
-		if !n.held {
+		if !n.routing.held {
 			c++
 		}
 	}
@@ -47,27 +47,24 @@ type nodeConn struct {
 	token    string // to disconnect the node if its token is revoked
 	account  string // the account that registered it; "" for a token from the config
 	ip       string // client address it connected from (account nodes: maxNodesPerIP)
-	// unconfirmed: a linked node its owner has not confirmed as their machine yet (AccountNode.unconfirmed):
-	// not its account's own node; guarded by g.mu, updated by sweepNodes.
-	unconfirmed bool
-	held        bool      // stopped by a guard until the operator clears it; guarded by g.mu
-	probEnd     time.Time // account nodes: no agents (requests with tools) before; guarded by g.mu
-	agent       string    // the node software's version from its hello ("aisathome-node/0.2.0"), "" if none or invalid
-	proto       int       // the protocol version it speaks (hello's protocol_version; 1 if none)
-	since       time.Time // when it connected
-	models      []protocol.ModelInfo
-	conn        *websocket.Conn
-	wmu         sync.Mutex // serialises writes
-	mu          sync.Mutex
-	pending     map[string]*pendingReq
-	queued      atomic.Int64        // bytes of its messages queued for its requests (pendingReq.take)
-	inflight    int                 // slots reserved by pick, freed once the node is finished with the request (relay.free); guarded by mu
-	projects    map[string]int      // of inflight, the science projects' requests (share cap); guarded by mu
-	work        map[string]nodeWork // the requests in flight, by id, for the operator's page (nodework.go); guarded by mu
-	active      int
-	paused      bool // from the last heartbeat: take no new requests; guarded by mu
-	lastSeen    time.Time
-	closed      chan struct{}
+	// routing: its routing flags (nodeRouting); guarded by g.mu, not by its own mu.
+	routing  nodeRouting
+	agent    string    // the node software's version from its hello ("aisathome-node/0.2.0"), "" if none or invalid
+	proto    int       // the protocol version it speaks (hello's protocol_version; 1 if none)
+	since    time.Time // when it connected
+	models   []protocol.ModelInfo
+	conn     *websocket.Conn
+	wmu      sync.Mutex // serialises writes
+	mu       sync.Mutex
+	pending  map[string]*pendingReq
+	queued   atomic.Int64        // bytes of its messages queued for its requests (pendingReq.take)
+	inflight int                 // slots reserved by pick, freed once the node is finished with the request (relay.free); guarded by mu
+	projects map[string]int      // of inflight, the science projects' requests (share cap); guarded by mu
+	work     map[string]nodeWork // the requests in flight, by id, for the operator's page (nodework.go); guarded by mu
+	active   int
+	paused   bool // from the last heartbeat: take no new requests; guarded by mu
+	lastSeen time.Time
+	closed   chan struct{}
 	// realWork and realEnd: of the requests in flight, those that are not model-check probes, and when
 	// the last of them ended (relay.go). The model check leaves an idle pilot alone by them
 	// (modelcheck.go, pilotIdleLocked). Guarded by mu.
@@ -82,18 +79,30 @@ type nodeConn struct {
 	extUser   string    // its connector user (no_chat_users)
 	extHost   string    // its connector host (host holds: hostholds.go)
 	deadline  time.Time // its credential's end
-	// scienceOnly: the pilot serves only science requests (connector.go); guarded by g.mu, updated
-	// by sweepNodes when its account's switch or the connector's settings change.
-	scienceOnly bool
-	// registering: a pilot registered but not yet routable, until its record is checked once more
-	// (a report during its handshake ends it); guarded by g.mu.
-	registering bool
-	// rules: what the chat rules know of it (chatrules.go); guarded by g.mu, updated by sweepNodes and
-	// Reload.
-	rules nodeRules
 	// anon: a node without an account (anon.go): science only, once admitted. Set at connect, never changed.
 	anon bool
-	// admitted: a node without an account passed the model check's admission (modelcheck.go); guarded by g.mu.
+}
+
+// nodeRouting holds the per-node flags that routing reads and the sweep, the guards, the model check
+// and Reload update. All of it is guarded by Gateway.mu, as the rest of the routing state is; a
+// nodeConn's own mu does not cover it. It is a named field of nodeConn (routing), not embedded, so
+// that each use shows it. The next step of the routing split moves it behind the routing type, whose
+// methods alone take Gateway.mu.
+type nodeRouting struct {
+	// unconfirmed: a linked node its owner has not confirmed as their machine yet (AccountNode.unconfirmed):
+	// not its account's own node; updated by sweepNodes.
+	unconfirmed bool
+	held        bool      // stopped by a guard until the operator clears it
+	probEnd     time.Time // account nodes: no agents (requests with tools) before
+	// scienceOnly: the pilot serves only science requests (connector.go); updated by sweepNodes when
+	// its account's switch or the connector's settings change.
+	scienceOnly bool
+	// registering: a pilot registered but not yet routable, until its record is checked once more
+	// (a report during its handshake ends it).
+	registering bool
+	// rules: what the chat rules know of it (chatrules.go); updated by sweepNodes and Reload.
+	rules nodeRules
+	// admitted: a node without an account passed the model check's admission (modelcheck.go).
 	admitted bool
 }
 
@@ -429,7 +438,7 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 	n := &nodeConn{id: hello.NodeID, operator: operator, token: token, account: account, ip: ip, anon: isAnon(account),
 		agent: cleanAgent(hello.Agent), proto: proto, since: time.Now(), models: hello.Models, conn: c, pending: map[string]*pendingReq{}, lastSeen: time.Now(), closed: make(chan struct{})}
 	if pl != nil {
-		n.pilot, n.connector, n.extUser, n.deadline, n.scienceOnly = pl.pilot.ID, pl.conn.ID, pl.pilot.User, pl.pilot.Deadline, pl.scienceOnly
+		n.pilot, n.connector, n.extUser, n.deadline, n.routing.scienceOnly = pl.pilot.ID, pl.conn.ID, pl.pilot.User, pl.pilot.Deadline, pl.scienceOnly
 		n.extHost = pl.pilot.Host
 	}
 	if err := n.send(ctx, protocol.Msg{Type: protocol.TypeWelcome, GatewayID: g.cfg.GatewayID, Protocol: protocol.LegacyVersion,
@@ -441,10 +450,10 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 	case pl != nil:
 		first = pl.first
 	case account != "":
-		first, n.unconfirmed, _ = g.accounts.nodeLive(keyHash(token))
+		first, n.routing.unconfirmed, _ = g.accounts.nodeLive(keyHash(token))
 	}
 	if n.anon && g.mc != nil { // admitted before (the model check keeps its record across reconnects)
-		n.admitted = g.mc.admitted(n)
+		n.routing.admitted = g.mc.admitted(n)
 	}
 	if pl != nil {
 		// The record decides before the pilot is routable: one reported, ended or past its deadline
@@ -482,7 +491,7 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case pl != nil: // its record was checked when it was marked connected, above
 		still = true
-		n.probEnd = first.Add(g.acfg.probation)
+		n.routing.probEnd = first.Add(g.acfg.probation)
 	case account == "":
 		var cur NodeToken
 		cur, still = g.tokens[token]
@@ -490,14 +499,14 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 		n.operator = cur.Operator
 	default:
 		_, _, still = g.accounts.nodeToken(token)
-		n.probEnd = first.Add(g.acfg.probation)
+		n.routing.probEnd = first.Add(g.acfg.probation)
 	}
 	if !still || g.idReservedLocked(token, hello.NodeID) {
 		g.mu.Unlock()
 		refuse("node token revoked or changed", true)
 		return
 	}
-	n.rules = g.rulesFor(account, g.tokens[token])
+	n.routing.rules = g.rulesFor(account, g.tokens[token])
 	old := g.node[n.id]
 	if old != nil && old.token != token { // only the node's own token may replace it
 		g.mu.Unlock()
@@ -524,8 +533,8 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 		refuse(fmt.Sprintf("at most %d nodes without an account per address; sign in to add more", maxAnonPerIP), true)
 		return
 	}
-	n.held = g.nodeHeld(n.id)
-	n.registering = pl != nil
+	n.routing.held = g.nodeHeld(n.id)
+	n.routing.registering = pl != nil
 	g.node[n.id] = n
 	now := time.Now()
 	flaps := 0
@@ -567,8 +576,8 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 			why = "this pilot's account is closed"
 		default:
 			g.mu.Lock()
-			n.probEnd, n.scienceOnly = first.Add(g.acfg.probation), pilotScienceOnly(c, n.extUser, chatOn)
-			n.registering = false
+			n.routing.probEnd, n.routing.scienceOnly = first.Add(g.acfg.probation), pilotScienceOnly(c, n.extUser, chatOn)
+			n.routing.registering = false
 			g.mu.Unlock()
 		}
 		g.sweepMu.Unlock()
@@ -588,7 +597,7 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 		}
 		if live {
 			g.mu.Lock()
-			n.probEnd, n.unconfirmed = first.Add(g.acfg.probation), unconfirmed
+			n.routing.probEnd, n.routing.unconfirmed = first.Add(g.acfg.probation), unconfirmed
 			g.mu.Unlock()
 		}
 		g.sweepMu.Unlock()
