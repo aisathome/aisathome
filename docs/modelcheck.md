@@ -274,10 +274,14 @@ serving the same model, then compares the two answers (`gateway/replay.go`).
   (requests and positions together), for at most 10 minutes. It is never written to disk or logged. A prompt over `max_context_tokens` (default
   32,768; the gateway's own count, else the body's size over 3) is not kept. An answer that asked for
   probabilities and gave none it can use is counted and not judged; the probes judge answers without
-  probabilities. A request that ends with an assistant message the engine continues is not kept.
+  probabilities: one answer without them is counted, and every third of a node's is filed as a failed
+  replay, since an honest engine gives them whenever asked. A request that ends with an assistant
+  message the engine continues is not kept.
 - **The positions are the answer the client got.** Before a request is kept, the tokens of its
-  positions, in order, must spell the text the node streamed to the client (its content and reasoning;
-  white space and the thinking tags aside, which a reasoning parser trims). A node that sends the
+  positions, joined in order (a character may span tokens), must spell the text the node streamed to the
+  client (its content and reasoning; white space and the thinking tags aside, which a reasoning parser
+  trims), and account for all of it up to where the comparison stops: the end of the window of 33
+  positions, or else the answer's end or its first tool call. A node that sends the
   probabilities of one answer and the text of another fails there, as a failed replay, without a
   reference. Positions after the answer's first tool call are not compared, since the engine streams a
   tool call as parsed arguments rather than as its tokens, and neither are the few positions just
@@ -301,8 +305,10 @@ serving the same model, then compares the two answers (`gateway/replay.go`).
   `trusted_nodes` or the nodes of `trusted_accounts`: the operator's own machines, never a pilot, a node
   without an account, or a volunteer's node. A trusted node is identified by its token, never by the id
   it announces: an account node (whose id is its token's), or a config token's node with `node_id`. A
-  linked node its account has not confirmed as its own ("This is my machine") is never trusted. The
-  emergency own-only switch stops replays as it stops science on strangers' nodes. It must serve the same model name, which means the same
+  linked node its account has not confirmed as its own ("This is my machine") is never trusted. Trust is
+  read each time it is used, so a reload that removes a `node_id`, or a node becoming unconfirmed, ends
+  it for open connections at once. The emergency own-only switch stops replays as it stops science on
+  strangers' nodes, checked for each replay as its slot is taken. It must serve the same model name, which means the same
   tier: a reference never crosses tiers, and a model with no trusted node is never replayed. A replay
   takes only a free slot that no waiting request could use. It yields to any request that then waits,
   has a 2-minute deadline, and is dropped when no reference of the model is free within 10 minutes.

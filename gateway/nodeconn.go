@@ -92,10 +92,6 @@ type nodeConn struct {
 	rules nodeRules
 	// anon: a node without an account (anon.go): science only, once admitted. Set at connect, never changed.
 	anon bool
-	// boundID: its id is its token's (an account node's, a pilot's, or a config token's node_id), not
-	// only what it announced; only such a node can be a trusted replay reference (replay.go). Set at
-	// connect, never changed.
-	boundID bool
 	// admitted: a node without an account passed the model check's admission (modelcheck.go); guarded by g.mu.
 	admitted bool
 }
@@ -429,7 +425,7 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 		c.Close(websocket.StatusPolicyViolation, "node id is reserved")
 		return
 	}
-	n := &nodeConn{id: hello.NodeID, boundID: tok.NodeID != "", operator: operator, token: token, account: account, ip: ip, anon: isAnon(account),
+	n := &nodeConn{id: hello.NodeID, operator: operator, token: token, account: account, ip: ip, anon: isAnon(account),
 		agent: cleanAgent(hello.Agent), proto: proto, since: time.Now(), models: hello.Models, conn: c, pending: map[string]*pendingReq{}, lastSeen: time.Now(), closed: make(chan struct{})}
 	if pl != nil {
 		n.pilot, n.connector, n.extUser, n.deadline, n.scienceOnly = pl.pilot.ID, pl.conn.ID, pl.pilot.User, pl.pilot.Deadline, pl.scienceOnly

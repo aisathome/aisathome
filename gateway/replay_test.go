@@ -75,33 +75,33 @@ func TestReplayCaptureQualifies(t *testing.T) {
 	nb := map[string]any{"n_probs": 20.0, "temperature": 0.6}
 	raw, _ := json.Marshal(nb)
 	cases := []struct {
-		name        string
-		n           *nodeConn
-		class       string
-		project     string
-		nb          map[string]any
-		tokens      int
-		want        bool
-		unconfirmed bool
+		name    string
+		n       *nodeConn
+		class   string
+		project string
+		nb      map[string]any
+		tokens  int
+		want    bool
+		trust   nodeTrust
 	}{
-		{"science with cover", vol, ClassScience, "lab", nb, 10, true, false},
-		{"a person's chat", vol, ClassChat, "", nb, 10, false, false},
-		{"an agent", vol, ClassAgent, "", nb, 10, false, false},
-		{"science without a project", vol, ClassScience, "", nb, 10, false, false},
-		{"science without cover", vol, ClassScience, "lab", map[string]any{"temperature": 0.6}, 10, false, false},
-		{"over max_context_tokens", vol, ClassScience, "lab", nb, 101, false, false},
-		{"a trusted node", &nodeConn{id: "n-trusted", boundID: true}, ClassScience, "lab", nb, 10, false, false},
-		{"a trusted account's node", &nodeConn{id: "n-x", account: "gh:1", boundID: true}, ClassScience, "lab", nb, 10, false, false},
+		{"science with cover", vol, ClassScience, "lab", nb, 10, true, nodeTrust{}},
+		{"a person's chat", vol, ClassChat, "", nb, 10, false, nodeTrust{}},
+		{"an agent", vol, ClassAgent, "", nb, 10, false, nodeTrust{}},
+		{"science without a project", vol, ClassScience, "", nb, 10, false, nodeTrust{}},
+		{"science without cover", vol, ClassScience, "lab", map[string]any{"temperature": 0.6}, 10, false, nodeTrust{}},
+		{"over max_context_tokens", vol, ClassScience, "lab", nb, 101, false, nodeTrust{}},
+		{"a trusted node", &nodeConn{id: "n-trusted"}, ClassScience, "lab", nb, 10, false, nodeTrust{bound: true}},
+		{"a trusted account's node", &nodeConn{id: "n-x", account: "gh:1"}, ClassScience, "lab", nb, 10, false, nodeTrust{bound: true}},
 		// An id a node only announces (a config token without node_id) is no trusted node: it is checked.
-		{"a trusted id, not its token's", &nodeConn{id: "n-trusted"}, ClassScience, "lab", nb, 10, true, false},
+		{"a trusted id, not its token's", &nodeConn{id: "n-trusted"}, ClassScience, "lab", nb, 10, true, nodeTrust{}},
 		// A linked node its account has not confirmed as its own is no trusted node either.
-		{"a trusted account's unconfirmed node", &nodeConn{id: "n-y", account: "gh:1", boundID: true}, ClassScience, "lab", nb, 10, true, true},
+		{"a trusted account's unconfirmed node", &nodeConn{id: "n-y", account: "gh:1"}, ClassScience, "lab", nb, 10, true, nodeTrust{bound: true, unconfirmed: true}},
 		{"an assistant message continued", vol, ClassScience, "lab", map[string]any{"n_probs": 20.0,
-			"messages": []any{map[string]any{"role": "user", "content": "u"}, map[string]any{"role": "assistant", "content": "a"}}}, 10, false, false},
-		{"a trusted account's pilot", &nodeConn{id: "p-0123456789ab", account: "gh:1", pilot: "p-0123456789ab"}, ClassScience, "lab", nb, 10, true, false},
+			"messages": []any{map[string]any{"role": "user", "content": "u"}, map[string]any{"role": "assistant", "content": "a"}}}, 10, false, nodeTrust{}},
+		{"a trusted account's pilot", &nodeConn{id: "p-0123456789ab", account: "gh:1", pilot: "p-0123456789ab"}, ClassScience, "lab", nb, 10, true, nodeTrust{}},
 	}
 	for _, c := range cases {
-		got := rp.capture(c.n, c.unconfirmed, "m", c.class, c.project, "req", c.nb, raw, c.tokens)
+		got := rp.capture(c.n, c.trust, "m", c.class, c.project, "req", c.nb, raw, c.tokens)
 		if (got != nil) != c.want {
 			t.Errorf("%s: kept %v, want %v", c.name, got != nil, c.want)
 		}
@@ -109,10 +109,10 @@ func TestReplayCaptureQualifies(t *testing.T) {
 			t.Errorf("%s: sampled %v, max_tokens %d", c.name, got.sampled, got.maxTokens)
 		}
 	}
-	if rp.coverFor(&nodeConn{id: "n-trusted", boundID: true}, true, false) != nil {
+	if rp.coverFor(&nodeConn{id: "n-trusted"}, true, nodeTrust{bound: true}) != nil {
 		t.Error("cover for a trusted node")
 	}
-	if rp.coverFor(vol, false, false) != nil {
+	if rp.coverFor(vol, false, nodeTrust{}) != nil {
 		t.Error("cover for a node that has not passed a model check")
 	}
 }
@@ -566,7 +566,7 @@ func TestReplayRespectsOwnOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := withRoutingForTest(&Gateway{log: quietLog(), accounts: store, mc: &modelChecker{replay: rp, st: ModelCheckState{Nodes: map[string]*ModelCheckNode{}}}})
-	ref := &nodeConn{id: "n-trusted", boundID: true, closed: make(chan struct{}), models: []protocol.ModelInfo{{Name: "m", Slots: 1}}}
+	ref := &nodeConn{id: "n-trusted", account: "gh:1", closed: make(chan struct{}), models: []protocol.ModelInfo{{Name: "m", Slots: 1}}}
 	g.addNodeForTest(ref)
 	n := &nodeConn{id: "n-1"}
 	rp.offer(keptCap(n, []byte("{}"), 5))
@@ -637,5 +637,107 @@ func TestReplayHostFromTheStart(t *testing.T) {
 	h := rp.snapshot().Hosts["boinc/11"]
 	if h == nil || h.LastFail.IsZero() {
 		t.Fatalf("the host of a pilot the model check failed, before any replay: %+v", h)
+	}
+}
+
+// The positions must account for all the text up to where the comparison stops: a few true positions
+// followed by other text fail; a character split over two tokens is joined before it is compared; once
+// the window is full, the text past it is not compared.
+func TestReplayBindCoversTheText(t *testing.T) {
+	run := func(chunks ...[]byte) *replayCapture {
+		c := &replayCapture{n: &nodeConn{id: "n-1"}, model: "m", toolAt: -1}
+		for _, ch := range chunks {
+			c.chunk(ch)
+		}
+		return c
+	}
+	prefixOnly := run(chunkJSON("The", "", false, "", "The"), chunkJSON(" cheap model's own words", "", false, "stop"))
+	if r := prefixOnly.bind(); r != bindMismatch {
+		t.Errorf("true positions for the first token, other text after: %d", r)
+	}
+	euro := "€" // three bytes, split over two tokens
+	split := run(chunkJSON("", "", false, "", euro[:1]), chunkJSON(euro+" ok", "", false, "", euro[1:], " ok"), chunkJSON("", "", false, "stop"))
+	if r := split.bind(); r != bindOK || len(split.toks) != 3 {
+		t.Errorf("a character over two tokens: %d, %d positions", r, len(split.toks))
+	}
+	var chunks [][]byte
+	for i := 0; i <= replayTokens; i++ {
+		chunks = append(chunks, chunkJSON("a", "", false, "", "a"))
+	}
+	chunks = append(chunks, chunkJSON("whatever comes after the window", "", false, "stop"))
+	full := run(chunks...)
+	if r := full.bind(); r != bindOK || len(full.toks) != replayTokens+1 {
+		t.Errorf("a full window: %d, %d positions", r, len(full.toks))
+	}
+}
+
+// Answers that keep coming without the probabilities they asked for fail the node: every replayNoProbs
+// of them are filed as a failed replay. One that begins with a tool call is not judged.
+func TestReplayNoProbsPerNode(t *testing.T) {
+	now := time.Now()
+	rp := testReplay(t, ReplayConfig{}, "", &now)
+	n := &nodeConn{id: "n-quiet"}
+	rp.offer(&replayCapture{n: n, model: "m", raw: []byte("{}"), toolAt: 0}) // a tool call first
+	for i := 0; i < 4*replayNoProbs; i++ {
+		rp.offer(&replayCapture{n: n, model: "m", raw: []byte("{}"), toolAt: -1})
+	}
+	st := rp.snapshot()
+	s := st.Nodes["n-quiet"]
+	if s == nil || s.Fail != 1 || s.Replays != 4 || !strings.Contains(strings.Join(s.Checks[0].Reasons, ";"), "without the probabilities") {
+		t.Fatalf("a node without probabilities: %+v", s)
+	}
+	if st.Models["m"].NoProbs != 4*replayNoProbs+1 {
+		t.Errorf("counted %d", st.Models["m"].NoProbs)
+	}
+}
+
+// Trust is read at the time it is used: a config token's node is trusted only while its token has that
+// node_id in the current config, and an account node not while it is unconfirmed.
+func TestReplayTrustFollowsTheConfig(t *testing.T) {
+	now := time.Now()
+	rp := testReplay(t, ReplayConfig{TrustedNodes: []string{"node-0"}, TrustedAccounts: []string{"gh:1"}}, "", &now)
+	g := withRoutingForTest(&Gateway{log: quietLog()})
+	n := &nodeConn{id: "node-0", token: "tok"}
+	g.tokens["tok"] = NodeToken{Operator: "own", NodeID: "node-0"}
+	if !rp.trusted(n, nodeTrustNow(g, n)) {
+		t.Fatal("a config token's bound node not trusted")
+	}
+	g.mu.Lock()
+	g.tokens["tok"] = NodeToken{Operator: "own"} // a reload removed node_id
+	g.mu.Unlock()
+	if rp.trusted(n, nodeTrustNow(g, n)) {
+		t.Error("still trusted after node_id was removed")
+	}
+	a := &nodeConn{id: "n-1a2b3c4d", account: "gh:1"}
+	if !rp.trusted(a, nodeTrustNow(g, a)) {
+		t.Error("a confirmed node of a trusted account")
+	}
+	g.mu.Lock()
+	a.unconfirmed = true
+	g.mu.Unlock()
+	if rp.trusted(a, nodeTrustNow(g, a)) {
+		t.Error("an unconfirmed node of a trusted account")
+	}
+}
+
+// A hold that offer starts is marked running until it is applied, so the scheduler does not take its
+// HeldAt for an operator's clear in between.
+func TestReplayPendingHold(t *testing.T) {
+	now := time.Now()
+	rp := testReplay(t, ReplayConfig{Withhold: true}, "", &now)
+	rp.mu.Lock()
+	rp.st.ObservingSince = now.Add(-ModelCheckObserveFirst - time.Hour)
+	rp.mu.Unlock()
+	n := &nodeConn{id: "n-liar"}
+	var why string
+	for i := 0; i < 8 && why == ""; i++ {
+		c := &replayCapture{n: n, model: "m", raw: []byte("{}"), toolAt: -1, toks: replayToks(1, 0.9), text: []byte("b")}
+		why = rp.offer(c)
+	}
+	rp.mu.Lock()
+	running := rp.running["n-liar"]
+	rp.mu.Unlock()
+	if why == "" || !running {
+		t.Fatalf("hold %q, running %v", why, running)
 	}
 }
