@@ -382,11 +382,11 @@ func TestLinkedNodeConfirmation(t *testing.T) {
 
 	// The route: an unconfirmed linked node of the requester is not its own, so personal data never goes there.
 	rt := &route{self: "op-1", pii: "an email address", exclude: map[string]bool{}}
-	n := &nodeConn{operator: "op-1", unconfirmed: true}
+	n := &nodeConn{operator: "op-1", routing: nodeRouting{unconfirmed: true}}
 	if rt.own(n) || rt.allows(n, time.Now()) {
 		t.Fatal("an unconfirmed linked node took the requester's personal data")
 	}
-	n.unconfirmed = false
+	n.routing.unconfirmed = false
 	if !rt.own(n) || !rt.allows(n, time.Now()) {
 		t.Fatal("a confirmed own node refused")
 	}

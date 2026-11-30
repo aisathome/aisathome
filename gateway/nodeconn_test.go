@@ -124,7 +124,7 @@ func TestConfirmWhileRegistering(t *testing.T) {
 	var unconfirmed, there bool
 	r.g.editRoutingForTest(func(rs *routingView) {
 		n := rs.node[id]
-		there, unconfirmed = n != nil, n != nil && n.unconfirmed
+		there, unconfirmed = n != nil, n != nil && n.routing.unconfirmed
 	})
 	if !there || unconfirmed {
 		t.Fatalf("connected %v, still unconfirmed %v after its owner confirmed it", there, unconfirmed)

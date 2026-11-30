@@ -219,7 +219,7 @@ func (g *Gateway) chatRulesOn() bool { return !g.cfg.ChatRulesOff }
 // gatedBy reports whether the chat rules keep rt from n. Only for people's requests on nodes that are not
 // the requester's own (route.allows checks those first). Caller holds g.mu.
 func (rt *route) gatedBy(n *nodeConn) bool {
-	return rt.rules && rt.class != ClassScience && !n.rules.terms
+	return rt.rules && rt.class != ClassScience && !n.routing.rules.terms
 }
 
 // chatView says, for an account's node row, whether the node serves people's requests and why not.
@@ -234,7 +234,7 @@ func (g *Gateway) chatView(account, id string) string {
 		return ""
 	}
 	switch {
-	case n.rules.terms:
+	case n.routing.rules.terms:
 		return "chat and science"
 	case !termsFinal():
 		return "science only: the operator terms are not final yet"

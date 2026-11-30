@@ -271,7 +271,7 @@ func TestPublicJSONStats(t *testing.T) {
 	s := newStickyRig(t)
 	s.node("n-a", "op", 0).inflight = 1
 	s.node("n-b", "op", 0).paused = true
-	s.node("n-c", "op", 0).held = true
+	s.node("n-c", "op", 0).routing.held = true
 	now := time.Now()
 	for _, r := range []usageRecord{
 		{Time: time.Date(2026, 10, 6, 12, 0, 0, 0, time.UTC), Outcome: "ok", Class: ClassChat, Usage: protocol.Usage{PromptTokens: 100, CompletionTokens: 10}},

@@ -224,7 +224,7 @@ func TestPressureNowDemand(t *testing.T) {
 		n := &nodeConn{id: id, operator: "op-" + id, pending: map[string]*pendingReq{}, closed: make(chan struct{}),
 			inflight: inflight, models: []protocol.ModelInfo{{Name: "m", Roles: []string{"deep"}, Slots: slots}, {Name: "small", Slots: 1}}}
 		if probation {
-			n.probEnd = time.Now().Add(time.Hour)
+			n.routing.probEnd = time.Now().Add(time.Hour)
 		}
 		g.addNodeForTest(n)
 		return n
@@ -234,7 +234,7 @@ func TestPressureNowDemand(t *testing.T) {
 	add("t3", false, 1, 0)
 	add("v1", true, 4, 4) // in probation: no agents yet
 	add("p1", false, 8, 0).paused = true
-	add("h1", false, 8, 0).held = true
+	add("h1", false, 8, 0).routing.held = true
 
 	s := g.pressureNow()
 	if s.Slots != 10 || s.Busy != 7 || s.Held != 1 {
@@ -294,9 +294,9 @@ func TestPressureNowScienceNodes(t *testing.T) {
 	}
 	add("n1", 1, func(*nodeConn) {})
 	add("p-000000000001", 2, func(n *nodeConn) {
-		n.pilot, n.connector, n.deadline, n.scienceOnly = "p-000000000001", "boinc", time.Now().Add(time.Hour), true
+		n.pilot, n.connector, n.deadline, n.routing.scienceOnly = "p-000000000001", "boinc", time.Now().Add(time.Hour), true
 	})
-	add("a1", 4, func(n *nodeConn) { n.anon, n.admitted = true, true })
+	add("a1", 4, func(n *nodeConn) { n.anon, n.routing.admitted = true, true })
 	add("a2", 8, func(n *nodeConn) { n.anon = true }) // not admitted yet
 	if s := g.pressureNow(); s.Slots != 15 || s.ScienceSlots != 7 {
 		t.Fatalf("slots %d, science slots %d, want 15 and 7 (the node, the pilot and the admitted node)", s.Slots, s.ScienceSlots)
@@ -494,7 +494,7 @@ func TestPressureDemandSharedSlots(t *testing.T) {
 		n := &nodeConn{id: id, operator: "op-" + id, pending: map[string]*pendingReq{}, closed: make(chan struct{}),
 			models: []protocol.ModelInfo{{Name: "m", Roles: []string{"deep"}, Slots: slots}}}
 		if pilotInProbation {
-			n.pilot, n.deadline, n.probEnd = "p-"+id, time.Now().Add(time.Hour), time.Now().Add(time.Hour)
+			n.pilot, n.deadline, n.routing.probEnd = "p-"+id, time.Now().Add(time.Hour), time.Now().Add(time.Hour)
 		}
 		g.addNodeForTest(n)
 	}

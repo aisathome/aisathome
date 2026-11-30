@@ -105,8 +105,8 @@ func TestModelCheckShapedFallback(t *testing.T) {
 	pt := &projectTable{byID: map[string]*Project{"sciproj": {ID: "sciproj", AgentOK: true}}}
 	g.projects.Store(pt)
 	now := time.Now()
-	past, inProbation := &nodeConn{id: "n-1", probEnd: now.Add(-time.Hour), models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1}}},
-		&nodeConn{id: "n-2", probEnd: now.Add(time.Hour), models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1}}}
+	past, inProbation := &nodeConn{id: "n-1", routing: nodeRouting{probEnd: now.Add(-time.Hour)}, models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1}}},
+		&nodeConn{id: "n-2", routing: nodeRouting{probEnd: now.Add(time.Hour)}, models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1}}}
 	g.addNodeForTest(past)
 	g.addNodeForTest(inProbation)
 	mc.mu.Lock()
@@ -275,7 +275,7 @@ func TestModelCheckShapedProbeRoute(t *testing.T) {
 		return pt
 	}
 	node := func(probEnd time.Time, pilot string, ctx int) *nodeConn {
-		return &nodeConn{id: "n", pilot: pilot, deadline: now.Add(time.Hour), probEnd: probEnd,
+		return &nodeConn{id: "n", pilot: pilot, deadline: now.Add(time.Hour), routing: nodeRouting{probEnd: probEnd},
 			models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1, Ctx: ctx}}}
 	}
 	past, future := now.Add(-time.Hour), now.Add(time.Hour)

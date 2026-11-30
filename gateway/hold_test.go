@@ -142,7 +142,7 @@ func TestHistoryLeavesHeldNodesOut(t *testing.T) {
 	g := newTestGateway(t, Config{HistorySample: 5 * time.Millisecond})
 	defer g.Close()
 	s := &stickyRig{t, g}
-	g.addNodeForTest(&nodeConn{id: "n-heldnode", held: true, closed: make(chan struct{})})
+	g.addNodeForTest(&nodeConn{id: "n-heldnode", routing: nodeRouting{held: true}, closed: make(chan struct{})})
 	s.node("a", "op", 0)
 	deadline := time.Now().Add(5 * time.Second)
 	for {

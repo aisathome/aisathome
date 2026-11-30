@@ -64,7 +64,7 @@ func optInStore(t *testing.T, g *Gateway, terms bool) {
 func (s *stickyRig) connectPilot() *nodeConn {
 	n := s.node("p-000000000001", "acct-x", 0)
 	s.g.editRoutingForTest(func(*routingView) {
-		n.pilot, n.connector, n.deadline, n.scienceOnly = "p-000000000001", "boinc", time.Now().Add(time.Hour), true
+		n.pilot, n.connector, n.deadline, n.routing.scienceOnly = "p-000000000001", "boinc", time.Now().Add(time.Hour), true
 	})
 	s.g.signal()
 	return n
@@ -306,8 +306,8 @@ func TestPilotCheckMatchesAllows(t *testing.T) {
 		// A pilot of that connector as it is once connected and registered, its account past probation
 		// and with the operator terms accepted.
 		pilot := &nodeConn{id: "p-000000000001", pilot: "p-000000000001", connector: "boinc", operator: "pseud-x",
-			account: "acct-x", deadline: now.Add(time.Hour), probEnd: now.Add(-time.Hour), scienceOnly: !chat,
-			rules: nodeRules{terms: true}}
+			account: "acct-x", deadline: now.Add(time.Hour), routing: nodeRouting{probEnd: now.Add(-time.Hour), scienceOnly: !chat,
+				rules: nodeRules{terms: true}}}
 		for _, class := range []string{ClassChat, ClassAgent, ClassScience} {
 			base := func() *route { return &route{want: "deep", class: class, exclude: map[string]bool{}} }
 			check := func(name string, rt *route) {

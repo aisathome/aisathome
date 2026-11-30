@@ -143,7 +143,7 @@ func (g *Gateway) handleModels(w http.ResponseWriter, r *http.Request) {
 	small, all := map[string]int{}, map[string]int{} // smallest ≥ minAdvertisedCtx; smallest of any
 	g.mu.Lock()
 	for _, n := range g.node {
-		if n.held {
+		if n.routing.held {
 			continue
 		}
 		for _, m := range n.models {

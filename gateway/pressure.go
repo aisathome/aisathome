@@ -576,7 +576,7 @@ func (g *Gateway) pressureNow() pressSample {
 	}
 	var ups []up
 	for _, n := range g.node {
-		if n.held {
+		if n.routing.held {
 			s.Held++
 			continue
 		}

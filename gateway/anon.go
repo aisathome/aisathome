@@ -360,7 +360,7 @@ func (g *Gateway) sweepAnon() {
 	g.mu.Lock()
 	for _, id := range gone {
 		if n := g.node[id]; n != nil && n.anon {
-			n.held = true // takes nothing more, until its connection is gone
+			n.routing.held = true // takes nothing more, until its connection is gone
 			drop = append(drop, n)
 		}
 	}
@@ -434,7 +434,7 @@ func (g *Gateway) handleNodeSelf(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	n := g.node[id]
 	connected := n != nil && n.account == account
-	admitted := connected && n.admitted
+	admitted := connected && n.routing.admitted
 	g.mu.Unlock()
 	if g.mc != nil {
 		s.ChecksPassed = g.mc.passedInWindow(id)
@@ -464,8 +464,8 @@ func (g *Gateway) handleNodeSelf(w http.ResponseWriter, r *http.Request) {
 // waiting for science may go to it now.
 func (g *Gateway) setAdmitted(n *nodeConn, ok bool) {
 	g.mu.Lock()
-	was := n.admitted
-	n.admitted = ok
+	was := n.routing.admitted
+	n.routing.admitted = ok
 	g.mu.Unlock()
 	if ok && !was {
 		g.log.Info("node without an account admitted: it gets science now", "node", n.id)

@@ -398,8 +398,8 @@ func (r *pilotRig) pilotNode(cred string, slots int) *nodeConn {
 		r.t.Fatalf("authPilot: %d %s", status, why)
 	}
 	n := &nodeConn{id: pl.pilot.ID, operator: pl.tok.Operator, token: cred, account: pl.account,
-		probEnd: pl.first.Add(r.g.acfg.probation), pilot: pl.pilot.ID, connector: pl.conn.ID, extUser: pl.pilot.User, extHost: pl.pilot.Host,
-		deadline: pl.pilot.Deadline, scienceOnly: pl.scienceOnly, closed: make(chan struct{}),
+		routing: nodeRouting{probEnd: pl.first.Add(r.g.acfg.probation), scienceOnly: pl.scienceOnly}, pilot: pl.pilot.ID, connector: pl.conn.ID, extUser: pl.pilot.User, extHost: pl.pilot.Host,
+		deadline: pl.pilot.Deadline, closed: make(chan struct{}),
 		models: []protocol.ModelInfo{{Name: "m", Roles: []string{"deep"}, Slots: slots}}}
 	r.g.addNodeForTest(n)
 	return n
@@ -480,7 +480,7 @@ func TestPilotCredentialRules(t *testing.T) {
 // past probation or for a project with pilot_probation_ok.
 func TestPilotRouting(t *testing.T) {
 	now := time.Now()
-	pilot := &nodeConn{id: "p-000000000001", operator: "acct-x", account: "cx:1", pilot: "p-000000000001", probEnd: now.Add(time.Hour),
+	pilot := &nodeConn{id: "p-000000000001", operator: "acct-x", account: "cx:1", pilot: "p-000000000001", routing: nodeRouting{probEnd: now.Add(time.Hour)},
 		deadline: now.Add(time.Hour)}
 	sci := &route{class: ClassScience, project: "lab"}
 	chat := &route{class: ClassChat}
@@ -494,29 +494,29 @@ func TestPilotRouting(t *testing.T) {
 			t.Errorf("%s: allows %v, want %v", what, got, want)
 		}
 	}
-	pilot.scienceOnly = true
+	pilot.routing.scienceOnly = true
 	check("science-only pilot, science", sci, true)
 	check("science-only pilot, chat", chat, false)
 	check("science-only pilot, agent", agent, false)
 	check("science-only pilot, personal data", pii, false)
-	pilot.scienceOnly = false
+	pilot.routing.scienceOnly = false
 	check("chat pilot, chat", chat, true)
 	check("chat pilot, personal data", pii, false)
 	check("pilot in probation, agent", agent, false)
 	check("pilot in probation, science tools", sciTools, false)
 	check("pilot in probation, science tools with pilot_probation_ok", sciToolsOK, true)
-	node := &nodeConn{id: "n-00000001", operator: "acct-y", account: "gh:1", probEnd: now.Add(time.Hour)}
+	node := &nodeConn{id: "n-00000001", operator: "acct-y", account: "gh:1", routing: nodeRouting{probEnd: now.Add(time.Hour)}}
 	if sciToolsOK.allows(node, now) {
 		t.Error("pilot_probation_ok let a standalone node in probation run tools")
 	}
-	pilot.probEnd = now.Add(-time.Second)
+	pilot.routing.probEnd = now.Add(-time.Second)
 	check("pilot past probation, agent with consent", agent, true)
 	check("pilot past probation, agent without consent", &route{class: ClassAgent, tools: true}, false)
 	// The own-node exemption is not for pilots: the connector made the link, not the person.
 	own := &route{class: ClassChat, pii: piiEmail, self: pilot.operator}
 	check("own-account pilot, personal data", own, false)
 	check("own-account pilot, only my own nodes", &route{class: ClassChat, self: pilot.operator, onlySelf: true}, false)
-	ownNode := &nodeConn{id: "n-00000002", operator: pilot.operator, account: "cx:1", probEnd: now}
+	ownNode := &nodeConn{id: "n-00000002", operator: pilot.operator, account: "cx:1", routing: nodeRouting{probEnd: now}}
 	if !own.allows(ownNode, now) {
 		t.Error("an account's own standalone node lost its exemption")
 	}
@@ -560,10 +560,10 @@ func TestPilotSweep(t *testing.T) {
 	scienceOnly := func() bool {
 		r.g.sweepNodes()
 		var so bool
-		r.g.editRoutingForTest(func(*routingView) { so = n.scienceOnly })
+		r.g.editRoutingForTest(func(*routingView) { so = n.routing.scienceOnly })
 		return so
 	}
-	if !n.scienceOnly {
+	if !n.routing.scienceOnly {
 		t.Fatal("chat enabled, account not opted in: the pilot serves chat")
 	}
 	p, _ := r.g.sci.pilot("boinc", id)
@@ -1112,7 +1112,7 @@ func TestPilotRechecksAccountWhenRegistered(t *testing.T) {
 				var ready bool
 				r.g.editRoutingForTest(func(rs *routingView) {
 					n = rs.node[id]
-					ready = n != nil && !n.registering
+					ready = n != nil && !n.routing.registering
 				})
 				if ready {
 					break
@@ -1148,7 +1148,7 @@ func TestPilotOptOutWhileRegisteringWins(t *testing.T) {
 	hook := func() {
 		r.g.mu.Lock()
 		n := r.g.node[id]
-		registering := n != nil && n.registering
+		registering := n != nil && n.routing.registering
 		r.g.mu.Unlock()
 		if !registering || !armed.CompareAndSwap(true, false) {
 			return
@@ -1177,7 +1177,7 @@ func TestPilotOptOutWhileRegisteringWins(t *testing.T) {
 	}
 	r.g.mu.Lock()
 	n := r.g.node[id]
-	ok := n != nil && !n.registering && n.scienceOnly
+	ok := n != nil && !n.routing.registering && n.routing.scienceOnly
 	r.g.mu.Unlock()
 	if !ok {
 		t.Fatal("a pilot whose account opted out while it registered still serves chat")
@@ -1201,7 +1201,7 @@ func TestPilotReportedDropsOnDatabaseError(t *testing.T) {
 		var ready bool
 		r.g.editRoutingForTest(func(rs *routingView) {
 			n := rs.node[id]
-			ready = n != nil && !n.registering
+			ready = n != nil && !n.routing.registering
 		})
 		if ready {
 			break

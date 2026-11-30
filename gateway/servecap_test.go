@@ -53,7 +53,7 @@ func TestServeCapacityOperatorTerms(t *testing.T) {
 	a, b := s.node("a", "op-a", 0), s.node("b", "op-b", 0) // connected, operator terms not accepted
 	held := s.node("h", "op-h", 0)
 	g.editRoutingForTest(func(*routingView) {
-		held.held = true // a held node is not online and counts nowhere
+		held.routing.held = true // a held node is not online and counts nowhere
 	})
 
 	if got := statsServe(t, g); got != (serveCapacity{Chat: 0, Tools: 0, Science: 2}) {
@@ -100,7 +100,7 @@ func TestServeCapacityOperatorTerms(t *testing.T) {
 
 	// a's operator accepts (the sweep sets this from the accounts file).
 	g.editRoutingForTest(func(*routingView) {
-		a.rules = nodeRules{terms: true}
+		a.routing.rules = nodeRules{terms: true}
 	})
 	if got := statsServe(t, g); got != (serveCapacity{Chat: 1, Tools: 1, Science: 2}) {
 		t.Fatalf("serve after acceptance: %+v", got)
@@ -132,7 +132,7 @@ func TestServeCapacityReasons(t *testing.T) {
 	g := s.g
 	n := s.node("n", "op-n", 0)
 	g.editRoutingForTest(func(*routingView) {
-		n.rules = nodeRules{terms: true}
+		n.routing.rules = nodeRules{terms: true}
 	})
 	check := func(name string, chat, science int, reason string) {
 		t.Helper()
@@ -146,27 +146,27 @@ func TestServeCapacityReasons(t *testing.T) {
 	old := OperatorTermsVersion
 	OperatorTermsVersion = "draft-x"
 	g.editRoutingForTest(func(*routingView) {
-		n.rules = nodeRules{terms: false} // a draft is accepted by nobody (rulesFor)
+		n.routing.rules = nodeRules{terms: false} // a draft is accepted by nobody (rulesFor)
 	})
 	check("draft terms", 0, 1, whyTermsDraft)
 	OperatorTermsVersion = old
 
 	g.editRoutingForTest(func(*routingView) {
-		n.rules = nodeRules{terms: true}
-		n.pilot, n.deadline, n.scienceOnly = "p-1", time.Now().Add(time.Hour), true
+		n.routing.rules = nodeRules{terms: true}
+		n.pilot, n.deadline, n.routing.scienceOnly = "p-1", time.Now().Add(time.Hour), true
 	})
 	check("pilot science only", 0, 1, whyPilotScience)
 	g.editRoutingForTest(func(*routingView) {
-		n.scienceOnly, n.registering = false, true
+		n.routing.scienceOnly, n.routing.registering = false, true
 	})
 	check("pilot registering", 0, 0, whyPilotNotYet)
 	g.editRoutingForTest(func(*routingView) {
-		n.pilot, n.registering = "", false
+		n.pilot, n.routing.registering = "", false
 	})
 
 	g.cfg.ChatRulesOff = true
 	g.editRoutingForTest(func(*routingView) {
-		n.rules = nodeRules{}
+		n.routing.rules = nodeRules{}
 	})
 	check("rules off", 1, 1, "")
 	g.cfg.ChatRulesOff = false

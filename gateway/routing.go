@@ -214,7 +214,7 @@ func (n *nodeConn) projectLoad(project string) int {
 // a stranger's machine. Not a linked node its owner has not confirmed yet: a code someone else sent may
 // have linked a stranger's machine (nodelink.go). Caller holds g.mu (n.unconfirmed).
 func (rt *route) own(n *nodeConn) bool {
-	return rt.self != "" && n.operator == rt.self && n.pilot == "" && !n.unconfirmed
+	return rt.self != "" && n.operator == rt.self && n.pilot == "" && !n.routing.unconfirmed
 }
 
 // allows reports whether n may see the request, ignoring context and free slots. Every node is
@@ -223,11 +223,11 @@ func (rt *route) own(n *nodeConn) bool {
 // own data on one's own machine. Caller holds g.mu (n.held, n.probEnd).
 func (rt *route) allows(n *nodeConn, now time.Time) bool {
 	switch {
-	case rt.exclude[n.id] || n.held:
+	case rt.exclude[n.id] || n.routing.held:
 		return false
-	case n.anon && (rt.class != ClassScience || !n.admitted):
+	case n.anon && (rt.class != ClassScience || !n.routing.admitted):
 		return false // a node without an account: science only, and only once the model check admitted it (anon.go)
-	case n.pilot != "" && (n.registering || !now.Before(n.deadline) || (n.scienceOnly && rt.class != ClassScience)):
+	case n.pilot != "" && (n.routing.registering || !now.Before(n.deadline) || (n.routing.scienceOnly && rt.class != ClassScience)):
 		return false // a pilot still registering, past its deadline, or without chat (connector.go)
 	case rt.operator != "" && n.operator != rt.operator:
 		return false
@@ -238,7 +238,7 @@ func (rt *route) allows(n *nodeConn, now time.Time) bool {
 	case rt.gatedBy(n):
 		return false // the chat rules (chatrules.go): its operator has not accepted the operator terms
 	case rt.tools: // agents on volunteer nodes: consent, and the node's account past probation
-		return rt.consent && (!now.Before(n.probEnd) || ((n.pilot != "" || n.anon) && rt.pilotProbationOK))
+		return rt.consent && (!now.Before(n.routing.probEnd) || ((n.pilot != "" || n.anon) && rt.pilotProbationOK))
 	}
 	return true
 }
@@ -660,7 +660,7 @@ func (c *connector) mayClear(floor int) bool {
 // no lock, and no request has excluded it.
 func (c *connector) pilotProbe(now time.Time, chat bool) *nodeConn {
 	return &nodeConn{pilot: "pilot-probe", connector: c.ID, deadline: now.Add(time.Hour),
-		scienceOnly: !chat, rules: nodeRules{terms: true}}
+		routing: nodeRouting{scienceOnly: !chat, rules: nodeRules{terms: true}}}
 }
 
 // pilotsMayChat reports whether any pilot of c may serve chat, agents and API calls: c's
@@ -875,7 +875,7 @@ func (g *Gateway) ownNodesOffline(rt *route) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, n := range g.node {
-		if n.operator == rt.self && !n.unconfirmed {
+		if n.operator == rt.self && !n.routing.unconfirmed {
 			return false
 		}
 	}

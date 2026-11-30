@@ -166,7 +166,7 @@ func (g *Gateway) scienceDemand(c *connector, now time.Time) (demandScience, []i
 	var slots []slot
 	g.mu.Lock()
 	for _, n := range g.node {
-		if n.held || (n.pilot != "" && n.connector == c.ID) {
+		if n.routing.held || (n.pilot != "" && n.connector == c.ID) {
 			continue
 		}
 		n.mu.Lock()

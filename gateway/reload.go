@@ -137,7 +137,7 @@ func (g *Gateway) Reload(cfg Config) error {
 				break
 			}
 		}
-		n.rules = g.rulesFor("", g.tokens[n.token]) // its operator terms may have changed
+		n.routing.rules = g.rulesFor("", g.tokens[n.token]) // its operator terms may have changed
 	}
 	g.mu.Unlock()
 	g.signal() // a node may serve more requests now

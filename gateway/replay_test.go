@@ -714,7 +714,7 @@ func TestReplayTrustFollowsTheConfig(t *testing.T) {
 		t.Error("a confirmed node of a trusted account")
 	}
 	g.mu.Lock()
-	a.unconfirmed = true
+	a.routing.unconfirmed = true
 	g.mu.Unlock()
 	if rp.trusted(a, nodeTrustNow(g, a)) {
 		t.Error("an unconfirmed node of a trusted account")
@@ -763,7 +763,7 @@ func TestReplayTickDuringAHold(t *testing.T) {
 	go func() { replayTick(g); close(done) }()
 	waitBlockedOnLock(t, "replayTick(") // its snapshot taken: the node is not held yet
 	g.mu.Lock()
-	n.held = true // holdNode
+	n.routing.held = true // holdNode
 	g.mu.Unlock()
 	rp.doneLocked("n-1") // then the hold's mark ends
 	rp.mu.Unlock()

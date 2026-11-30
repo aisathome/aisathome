@@ -243,12 +243,12 @@ func TestAnonRoutes(t *testing.T) {
 	if sci.allows(n, now) {
 		t.Fatal("science on a node without an account before its admission")
 	}
-	n.admitted = true
+	n.routing.admitted = true
 	if !sci.allows(n, now) {
 		t.Fatal("no science on an admitted node without an account")
 	}
 	for _, rules := range []bool{true, false} {
-		n.rules.terms = true // even if something set it
+		n.routing.rules.terms = true // even if something set it
 		for _, rt := range []*route{
 			{class: ClassChat, rules: rules},
 			{class: ClassAgent, rules: rules, tools: true, consent: true},
@@ -262,7 +262,7 @@ func TestAnonRoutes(t *testing.T) {
 		}
 	}
 	// Agent calls of a science project (prove2me) during probation, as for pilots.
-	n.probEnd = now.Add(time.Hour)
+	n.routing.probEnd = now.Add(time.Hour)
 	agents := &route{class: ClassScience, tools: true, consent: true, exclude: map[string]bool{}}
 	if agents.allows(n, now) {
 		t.Error("science agents in probation without the project's exception")
@@ -405,7 +405,7 @@ func TestAnonReserve(t *testing.T) {
 	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil) == nil {
 		t.Fatal("a node in admission gave no slot for a probe while a request waits elsewhere")
 	}
-	n.inflight, n.admitted = 0, true
+	n.inflight, n.routing.admitted = 0, true
 	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil) != nil {
 		t.Fatal("an admitted node took a probe while a request waits")
 	}
@@ -526,7 +526,7 @@ func TestAnonExpiryNeverUnholdsALiveNode(t *testing.T) {
 	if err := g.accounts.HoldNode(NodeHold{Node: id, Rule: "download-and-execute", At: t0}); err != nil {
 		t.Fatal(err)
 	}
-	n := &nodeConn{id: id, account: acct, anon: true, admitted: true, token: token, held: true, conn: wsPair(t),
+	n := &nodeConn{id: id, account: acct, anon: true, routing: nodeRouting{admitted: true, held: true}, token: token, conn: wsPair(t),
 		operator: "op", models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Roles: []string{"deep"}, Slots: 1}}}
 	g.addNodeForTest(n)
 	mu.Lock()
@@ -549,7 +549,7 @@ func TestAnonExpiryNeverUnholdsALiveNode(t *testing.T) {
 	g.sweepNodes()
 	var held, there, usable bool
 	g.editRoutingForTest(func(rs *routingView) {
-		held, there = n.held, rs.node[id] == n
+		held, there = n.routing.held, rs.node[id] == n
 		usable = (&route{class: ClassScience, exclude: map[string]bool{}}).allows(n, time.Now())
 	})
 	if there && (!held || usable) {
@@ -558,7 +558,7 @@ func TestAnonExpiryNeverUnholdsALiveNode(t *testing.T) {
 	<-expired
 	g.sweepHook.Store(nil)
 	g.editRoutingForTest(func(*routingView) {
-		held = n.held
+		held = n.routing.held
 	})
 	if !held {
 		t.Fatal("the deleted node is not marked held")

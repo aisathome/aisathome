@@ -69,7 +69,7 @@ func TestChatRulesAllow(t *testing.T) {
 	now := time.Now()
 	mk := func(id string, terms bool) *nodeConn {
 		n := s.node(id, "op-"+id, 0)
-		n.rules = nodeRules{terms: terms}
+		n.routing.rules = nodeRules{terms: terms}
 		return n
 	}
 	nodes := map[string]*nodeConn{
@@ -114,7 +114,7 @@ func TestChatRulesPilotNotOwn(t *testing.T) {
 		if rt.allows(n, time.Now()) {
 			t.Fatal("a pilot without the operator terms served the account's own chat")
 		}
-		n.rules = nodeRules{terms: true}
+		n.routing.rules = nodeRules{terms: true}
 		if !rt.allows(n, time.Now()) {
 			t.Fatal("an accepted pilot refused chat")
 		}

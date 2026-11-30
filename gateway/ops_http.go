@@ -292,7 +292,7 @@ func (g *Gateway) opsNodes(contracts map[string]*time.Time) []opsNode {
 		n.mu.Unlock()
 		row := opsNode{ID: n.id, Version: strings.TrimPrefix(n.agent, "aisathome-node/"), Protocol: n.proto,
 			Operator: n.operator, Since: n.since.UTC().Format("01-02 15:04"), Load: fmt.Sprintf("%d of %d", busy, slots),
-			Science: sci, Paused: paused, Held: n.held}
+			Science: sci, Paused: paused, Held: n.routing.held}
 		if c := contracts[n.id]; c != nil {
 			row.Contract = c.UTC().Format("2006-01-02 15:04")
 		}

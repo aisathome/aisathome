@@ -64,7 +64,7 @@ func (g *Gateway) serveCapacity(now time.Time) (c serveCapacity, online int, why
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, n := range g.node {
-		if n.held {
+		if n.routing.held {
 			continue
 		}
 		online++
@@ -94,9 +94,9 @@ func noChatWhy(rt *route, n *nodeConn, now time.Time) string {
 	switch {
 	case rt.ownOnly():
 		return whyOwnOnly
-	case n.pilot != "" && (n.registering || !now.Before(n.deadline)):
+	case n.pilot != "" && (n.routing.registering || !now.Before(n.deadline)):
 		return whyPilotNotYet
-	case n.pilot != "" && n.scienceOnly:
+	case n.pilot != "" && n.routing.scienceOnly:
 		return whyPilotScience
 	case n.anon:
 		return whyAnon
