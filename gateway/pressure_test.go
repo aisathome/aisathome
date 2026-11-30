@@ -4,6 +4,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -401,6 +402,10 @@ func TestPressureCountsRequests(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Read to its end: the outcome is counted as the request's handler returns, after the answer
+		// went out (and was flushed), and the end of the body comes only once the handler returned.
+		// The status alone can arrive before the outcome is counted.
+		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 		return resp.StatusCode
 	}
