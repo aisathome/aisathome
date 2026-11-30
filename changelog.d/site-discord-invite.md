@@ -1,0 +1,1 @@
+- **(site)** The Discord link on the home page and in the header goes to the project's Discord server.

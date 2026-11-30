@@ -4,7 +4,7 @@
 // link (one that never expires) and the page sends visitors on to it, still counted the same way.
 // SPDX-License-Identifier: Apache-2.0
 
-export const invite = '';
+export const invite = 'https://discord.gg/b77Wn9RMVT';
 
 export const discordPath = '/discord/';
 
