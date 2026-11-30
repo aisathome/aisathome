@@ -1,0 +1,100 @@
+# The race-prone Go packages under load, to find the tests that fail now and then before CI meets
+# them: the gateway, e2e and node/pilot, each split across parallel processes on one runner, with
+# -race, -shuffle=on, -cpu 1 and 4, and -count 3 (each test runs 6 times, in a random order whose
+# seed the log and the summary give). Nightly and by hand; on a pull request that touches those
+# packages, once (-count 1). Not a required check: a red run is a lead to follow (a race in the
+# product as often as in a test), with each failure in the run's summary and the logs attached.
+# SPDX-License-Identifier: Apache-2.0
+name: stress
+
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+    inputs:
+      count:
+        description: "-count: how often each test runs per process and -cpu value"
+        default: "3"
+  pull_request:
+    paths:
+      - "gateway/**"
+      - "e2e/**"
+      - "node/pilot/**"
+      - "internal/testkit/**"
+      - ".github/workflows/stress.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stress-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  stress:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [gateway, e2e, node/pilot]
+    env:
+      PKG: ${{ matrix.package }}
+      PROCS: 5
+      COUNT: ${{ github.event_name == 'pull_request' && '1' || inputs.count || '3' }}
+      # Every test's time budget (internal/testkit) is multiplied by this: the processes share the
+      # runner's cores, which is the point, and a budget that holds in CI should not fail here only
+      # because of that.
+      AISATHOME_TEST_TIMEOUT_SCALE: "3"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: go
+        # The test job's caches (its -race build of these packages), restored only.
+        uses: ./.github/actions/go
+        with:
+          cache: test
+      - name: the package's tests, as parallel processes, under -race and shuffled
+        # Process i runs every PROCS-th test (by -test.list order); all of them at once load the
+        # runner. TestReleasedNodesChat builds older releases (it needs the tags) and fails only when
+        # a release changes what they need: CI's e2e job covers it.
+        run: |
+          set -o pipefail
+          go test -race -c -o "$RUNNER_TEMP/pkg.test" "./$PKG"
+          cd "$PKG"
+          tests="$("$RUNNER_TEMP/pkg.test" -test.list '.*' | grep -E '^(Test|Example|Fuzz)' | grep -v -x 'TestReleasedNodesChat' || true)"
+          pids=()
+          for i in $(seq 0 $((PROCS - 1))); do
+            part="$(awk -v n="$PROCS" -v i="$i" 'NR % n == i' <<<"$tests" | paste -sd'|')"
+            [ -n "$part" ] || continue
+            "$RUNNER_TEMP/pkg.test" -test.run "^($part)\$" -test.count="$COUNT" -test.cpu=1,4 -test.shuffle=on \
+              -test.timeout=75m -test.v > "$RUNNER_TEMP/stress-$i.log" 2>&1 &
+            pids+=("$!")
+          done
+          fail=0
+          for pid in "${pids[@]}"; do wait "$pid" || fail=1; done
+          for f in "$RUNNER_TEMP"/stress-*.log; do
+            echo "$(basename "$f"): $(grep -m1 -o -- '-test.shuffle [0-9]*' "$f"), $(grep -c -- '^--- PASS' "$f") passed, $(grep -c -- '--- FAIL' "$f") failed"
+          done
+          exit "$fail"
+      - name: the failures, in the run's summary
+        if: ${{ failure() }}
+        run: |
+          if [ -f scripts/go_test_summary.py ]; then
+            python3 scripts/go_test_summary.py "stress: $PKG" "$RUNNER_TEMP"/stress-*.log >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### Go test failures: stress: $PKG"
+              echo '```'
+              grep -h -E -A8 -- '-test\.shuffle [0-9]|--- FAIL|WARNING: DATA RACE|^panic: test timed out' "$RUNNER_TEMP"/stress-*.log | head -400
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: the logs (when it failed)
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stress-logs-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/stress-*.log
+          retention-days: 14
