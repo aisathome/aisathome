@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -491,4 +492,49 @@ func TestModelCheckYields(t *testing.T) {
 	if g.mcWanted(n) {
 		t.Error("a request for another model stops the probe")
 	}
+}
+
+// A hold being applied is never taken for one the operator cleared. mcProbe marks the node held in
+// its record, holds it (holdNode) and only then clears running; a tick that read whether the node was
+// held before that, and took mc.mu after it, saw a held record, no hold and nothing running, and reset
+// the record of a node that stays held. Here the tick waits on mc.mu while the hold is applied.
+func TestModelCheckTickDuringAHold(t *testing.T) {
+	g, now := probeRig(t)
+	n := probeNode(t, g, "n-1", "", now.Add(-time.Hour))
+	mc := g.mc
+	mc.mu.Lock()
+	s := mc.nodeLocked(n, "qwen3.8-27b", *now)
+	s.Checks = []ModelCheckResult{{At: *now, Verdict: modelcheck.Fail}}
+	s.HeldAt = *now          // mcFileLocked marked it held
+	mc.running["n-1"] = true // and mcProbe has yet to hold it
+	mc.next["n-1"] = *now
+	done := make(chan struct{})
+	go func() { g.mcTick(); close(done) }()
+	waitTickOnLock(t)
+	g.mu.Lock()
+	n.held = true // holdNode
+	g.mu.Unlock()
+	mc.running["n-1"] = false // then mcProbe clears running
+	mc.mu.Unlock()
+	<-done
+	g.bg.Wait()
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	if s.HeldAt.IsZero() || len(s.Checks) != 1 {
+		t.Fatalf("the hold being applied was taken as cleared: held at %v, %d checks", s.HeldAt, len(s.Checks))
+	}
+}
+
+// waitTickOnLock waits until a goroutine in mcTick is blocked on a mutex (the test holds mc.mu).
+func waitTickOnLock(t *testing.T) {
+	t.Helper()
+	buf := make([]byte, 1<<20)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); runtime.Gosched() {
+		for _, gr := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+			if strings.Contains(gr, "[sync.Mutex.Lock") && strings.Contains(gr, ").mcTick(") {
+				return
+			}
+		}
+	}
+	t.Fatal("the tick did not reach the model check's lock")
 }

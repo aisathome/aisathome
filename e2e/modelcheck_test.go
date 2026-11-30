@@ -360,7 +360,7 @@ func TestModelCheckWithholds(t *testing.T) {
 	if !st.Nodes["node-0"].HeldAt.IsZero() {
 		t.Error("the right model was held")
 	}
-	time.Sleep(100 * time.Millisecond) // the hold is applied off the check's lock
+	waitFor(t, func() bool { return guardHeld(t, r) }) // the hold is applied off the check's lock
 	before := wrong.people.Load()
 	for i := 0; i < 4; i++ {
 		resp := r.do(t, "POST", "/v1/chat/completions", "user-key", `{"model":"deep","messages":[{"role":"user","content":"hi"}]}`)
