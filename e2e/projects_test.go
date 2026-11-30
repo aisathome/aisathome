@@ -13,7 +13,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -146,6 +145,7 @@ func TestScienceWaitsBehindPeople(t *testing.T) {
 	// The first request holds the node's one slot until the other three wait for it: their order of
 	// service is the gateway's priority, not their arrival (which is the reverse of it).
 	release := make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
 	var first atomic.Bool
 	slow := slowEngine(t, 5, 40*time.Millisecond)
 	t.Cleanup(slow.Close)
@@ -159,6 +159,7 @@ func TestScienceWaitsBehindPeople(t *testing.T) {
 		slow.Config.Handler.ServeHTTP(w, req)
 	}))
 	t.Cleanup(held.Close)
+	t.Cleanup(free) // before held.Close (cleanups run last first): a failed wait never leaves the engine held
 	r.startNode(ctx, "solo", "node-token", held, 1)
 	r.waitNodes(t, 1)
 	var mu sync.Mutex
@@ -196,7 +197,7 @@ func TestScienceWaitsBehindPeople(t *testing.T) {
 	send("science", r.gw.URL, projectKey, 1)
 	send("agent", r.gw.URL, "user-key", 2)
 	send("chat", r.front.URL, "owui-key", 3)
-	close(release)
+	free()
 	wg.Wait()
 	if got := strings.Join(order, ","); got != "running,chat,agent,science" {
 		t.Fatalf("served in the order %s", got)
@@ -249,15 +250,6 @@ func TestHistoryEndpoint(t *testing.T) {
 	}
 }
 
-// waitingRequests counts the requests waiting in the gateway for a node (pickWait), from the
-// goroutines' stacks: the gateway runs in this process.
-func waitingRequests() int {
-	buf := make([]byte, 4<<20)
-	n := 0
-	for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
-		if strings.Contains(g, "gateway.(*Gateway).pickWait(") {
-			n++
-		}
-	}
-	return n
-}
+// waitingRequests counts the requests waiting in the gateway for a node: in pickWait's select, so
+// registered for priority and counted in the queue.
+func waitingRequests() int { return goroutines("gateway.(*Gateway).pickWait(", "select") }

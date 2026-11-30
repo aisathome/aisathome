@@ -646,7 +646,7 @@ func TestLinkCancelWhileApplying(t *testing.T) {
 func waitLinkGoroutine(t *testing.T, blocked bool) {
 	t.Helper()
 	buf := make([]byte, 1<<20)
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+	if !testkit.Within(5*time.Second, time.Millisecond, func() bool {
 		found, waiting := false, false
 		for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
 			if strings.Contains(g, "setupflow.(*Flow).Link.func") {
@@ -654,9 +654,8 @@ func waitLinkGoroutine(t *testing.T, blocked bool) {
 				waiting = waiting || strings.Contains(g, "[sync.Mutex.Lock")
 			}
 		}
-		if (blocked && waiting) || (!blocked && !found) {
-			return
-		}
+		return (blocked && waiting) || (!blocked && !found)
+	}) {
+		t.Fatalf("Link's goroutine never %s", map[bool]string{true: "waited for the lock", false: "ended"}[blocked])
 	}
-	t.Fatalf("Link's goroutine never %s", map[bool]string{true: "waited for the lock", false: "ended"}[blocked])
 }
