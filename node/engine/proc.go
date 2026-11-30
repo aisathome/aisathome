@@ -16,9 +16,8 @@ type proc struct {
 	exited chan struct{} // closed once the process has exited and been waited for
 	sys    sysProc       // the platform's part (proc_*.go)
 	once   sync.Once
-	// What the Command's Sandbox applied (Linux), for the log, and why not all of it.
-	sandbox    string
-	sandboxErr error
+	// What the Command's Sandbox applied (Linux), for the log.
+	sandbox string
 }
 
 // start starts c with its output to out.

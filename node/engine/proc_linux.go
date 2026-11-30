@@ -2,6 +2,7 @@
 package engine
 
 import (
+	"fmt"
 	"runtime"
 	"syscall"
 	"time"
@@ -19,19 +20,30 @@ type sysProc struct{}
 // no_new_privs and the Landlock rules (restrictThread), which the engine inherits, and kept until
 // the engine has exited, for the parent-death signal. The thread is never unlocked, so no other
 // goroutine runs on it with the restrictions; the Go runtime creates new threads from a template
-// thread, never from a locked one. A sandbox the kernel cannot fully apply is logged, and the
-// engine starts with what applied.
+// thread, never from a locked one. The sandbox fails closed: if the kernel has Landlock and any of
+// it cannot be applied, the engine does not start, and the start fails with why (the supervisor
+// retries, and the pilot ends with the reason). Only a kernel without Landlock runs the engine with
+// no_new_privs alone.
 func (p *proc) startSys(sb *Sandbox) error {
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	if sb == nil {
 		return p.cmd.Start()
 	}
-	rules := buildRuleset(landlockABI(), *sb)
+	abi, err := landlockABI()
+	if err != nil {
+		return fmt.Errorf("engine sandbox: %w", err)
+	}
+	rules := buildRuleset(abi, *sb)
 	started := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread() // never unlocked: the thread ends with this goroutine
-		p.sandbox, p.sandboxErr = restrictThread(rules)
-		err := p.cmd.Start()
+		applied, err := restrictThread(rules)
+		if err != nil {
+			started <- fmt.Errorf("engine sandbox: %w", err) // nothing started; the thread ends
+			return
+		}
+		p.sandbox = applied
+		err = p.cmd.Start()
 		started <- err
 		if err == nil {
 			<-p.exited

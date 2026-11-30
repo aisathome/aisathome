@@ -78,24 +78,31 @@ func TestBuildRuleset(t *testing.T) {
 		if r.handledNet != netWant || (abi >= 4) != slices.Equal(r.bindPorts, []uint64{8123}) {
 			t.Errorf("ABI %d: net %#x, ports %v", abi, r.handledNet, r.bindPorts)
 		}
+		if got, want := r.scoped == unix.LANDLOCK_SCOPE_SIGNAL, abi >= 6; got != want {
+			t.Errorf("ABI %d: scoped %#x", abi, r.scoped)
+		}
+		if r.truncateGuard != (abi < 3) {
+			t.Errorf("ABI %d: truncate guard %v", abi, r.truncateGuard)
+		}
 	}
 	if r := buildRuleset(4, Sandbox{Exec: []string{"/x"}}); r.handledNet != 0 || len(r.bindPorts) != 0 {
 		t.Errorf("no port, yet network rules: %+v", r)
 	}
 }
 
-// llama-server's sandbox: its own folders and the system's libraries to run, the model and key
-// files and what the loader and driver read, its scratch folder to write, /dev, its port.
+// llama-server's sandbox: its bundle's bin/ and lib/ and the system's libraries to run, the model
+// and key files and what the loader and driver read, its scratch folder to write, the GPU's device
+// files and a few harmless ones (never all of /dev, nor /dev/shm), its port.
 func TestLlamaSandbox(t *testing.T) {
 	sb := LlamaSandbox("/p/engine/b/bin/llama-server", "/p/engine/b/lib", []string{"/p/model.gguf", "/slot/engine.key"}, "/slot/engine-tmp", 41234)
 	for _, c := range []struct {
 		list []string
 		want []string
 	}{
-		{sb.Exec, []string{"/p/engine/b", "/p/engine/b/lib", "/usr", "/lib", "/lib64"}},
+		{sb.Exec, []string{"/p/engine/b/bin", "/p/engine/b/lib", "/usr", "/lib", "/lib64"}},
 		{sb.Read, []string{"/p/model.gguf", "/slot/engine.key", "/etc/ld.so.cache", "/proc", "/sys"}},
 		{sb.Write, []string{"/slot/engine-tmp"}},
-		{sb.Devices, []string{"/dev"}},
+		{sb.Devices, []string{"/dev/null", "/dev/urandom"}},
 	} {
 		for _, w := range c.want {
 			if !slices.Contains(c.list, w) {
@@ -113,10 +120,24 @@ func TestLlamaSandbox(t *testing.T) {
 	if sb.Port != 41234 {
 		t.Errorf("port %d", sb.Port)
 	}
-	// A program in no bin/ folder, or in /bin, opens only its own folder.
-	for exe, want := range map[string]string{"/opt/llama/llama-server": "/opt/llama", "/bin/llama-server": "/bin", "/usr/local/bin/llama-server": "/usr/local"} {
-		if got := LlamaSandbox(exe, "", nil, "/s", 1).Exec[0]; got != want {
-			t.Errorf("%s: runs from %s, want %s", exe, got, want)
+	for _, d := range sb.Devices {
+		if !strings.HasPrefix(d, "/dev/") || d == "/dev/shm" || strings.HasPrefix(d, "/dev/shm/") {
+			t.Errorf("the sandbox opens device path %s", d)
+		}
+	}
+	// A llama-server given by hand runs alone, with a lib/ beside its bin/ if there is one; never its
+	// whole folder or the tree above it.
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, "bin"), 0o755)
+	os.MkdirAll(filepath.Join(home, "build", "bin"), 0o755)
+	os.MkdirAll(filepath.Join(home, "build", "lib"), 0o755)
+	for exe, want := range map[string][]string{
+		filepath.Join(home, "bin", "llama-server"):          {filepath.Join(home, "bin", "llama-server")},
+		filepath.Join(home, "llama-server"):                 {filepath.Join(home, "llama-server")},
+		filepath.Join(home, "build", "bin", "llama-server"): {filepath.Join(home, "build", "bin", "llama-server"), filepath.Join(home, "build", "lib")},
+	} {
+		if got := LlamaSandbox(exe, "", nil, "/s", 1).Exec; !slices.Equal(got[:len(want)], want) || got[len(want)] != systemLibraries[0] {
+			t.Errorf("%s: runs %q, want %q", exe, got, want)
 		}
 	}
 }
@@ -175,6 +196,19 @@ func sandboxProbe(base string) {
 	} else {
 		try("connect", err)
 	}
+	try("truncate-denied", unix.Truncate(filepath.Join(base, "denied"), 0))
+	fd, err := unix.Open(filepath.Join(base, "allowed"), unix.O_RDONLY|unix.O_TRUNC|unix.O_CLOEXEC, 0)
+	if err == nil {
+		unix.Close(fd)
+	}
+	try("trunc-open-allowed", err)
+	if f, err := os.OpenFile(filepath.Join(base, "rw", "x"), os.O_RDWR, 0); err == nil {
+		try("ftruncate-rw", f.Truncate(0))
+		f.Close()
+	} else {
+		try("ftruncate-rw", err)
+	}
+	try("signal-parent", unix.Kill(os.Getppid(), 0))
 	os.WriteFile(filepath.Join(base, "rw", "result"), out.Bytes(), 0o600)
 }
 
@@ -255,14 +289,28 @@ func TestSandboxedEngine(t *testing.T) {
 		k, v, _ := strings.Cut(l, " ")
 		got[k] = v
 	}
-	abi := landlockABI()
+	abi, _ := landlockABI()
 	want := map[string]string{"proc": "ok", "nnp": "1", "read-allowed": "ok", "write-rw": "ok", "bind-own": "ok",
-		"read-denied": "ok", "write-ro": "ok", "list-base": "ok", "bind-other": "ok", "connect": "ok"}
+		"read-denied": "ok", "write-ro": "ok", "list-base": "ok", "bind-other": "ok", "connect": "ok",
+		"truncate-denied": "ok", "trunc-open-allowed": "ok", "ftruncate-rw": "ok", "signal-parent": "ok"}
 	if abi >= 1 {
 		want["read-denied"], want["write-ro"], want["list-base"] = "EACCES", "EACCES", "EACCES"
+		// Truncation: Landlock from ABI 3, the seccomp guard before.
+		want["truncate-denied"], want["trunc-open-allowed"] = "EACCES", "EACCES"
+		if abi < 3 {
+			want["truncate-denied"], want["trunc-open-allowed"] = "EPERM", "EPERM"
+		}
+		for _, f := range []string{"allowed", "denied"} {
+			if b, _ := os.ReadFile(filepath.Join(base, f)); len(b) == 0 {
+				t.Errorf("the engine truncated %s", f)
+			}
+		}
 	}
 	if abi >= 4 {
 		want["bind-other"], want["connect"] = "EACCES", "EACCES"
+	}
+	if abi >= 6 {
+		want["signal-parent"] = "EPERM"
 	}
 	for k, v := range want {
 		if got[k] != v {
@@ -274,6 +322,38 @@ func TestSandboxedEngine(t *testing.T) {
 		t.Errorf("sandbox log (ABI %d):\n%s", abi, l)
 	}
 	t.Logf("Landlock ABI %d: %v", abi, got)
+}
+
+// The sandbox fails closed: on a kernel with Landlock, a ruleset that cannot be applied (here a
+// path the engine may read that the agent cannot open) means no engine, and the start says why.
+func TestSandboxFailsClosed(t *testing.T) {
+	if abi, _ := landlockABI(); abi == 0 {
+		t.Skip("no Landlock in this kernel: the engine runs with no_new_privs only")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root opens anything")
+	}
+	base := t.TempDir()
+	locked := filepath.Join(base, "locked")
+	os.Mkdir(locked, 0o755)
+	os.WriteFile(filepath.Join(locked, "f"), []byte("x"), 0o600)
+	os.Chmod(locked, 0)
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	pidFile := filepath.Join(base, "pid")
+	cmd := helper("serve", pidFile)
+	cmd.Sandbox = LlamaSandbox(cmd.Path, "", []string{filepath.Join(locked, "f")}, base, freePort(t))
+	p, err := start(cmd, io.Discard)
+	if err == nil {
+		p.stop(time.Second)
+		t.Fatal("the engine started without its sandbox")
+	}
+	if !strings.Contains(err.Error(), "engine sandbox") || !strings.Contains(err.Error(), "EACCES") && !strings.Contains(err.Error(), "permission denied") {
+		t.Errorf("error %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if _, err := os.Stat(pidFile); err == nil {
+		t.Error("the engine ran")
+	}
 }
 
 func newTextLogger(w io.Writer) *slog.Logger { return slog.New(slog.NewTextHandler(w, nil)) }

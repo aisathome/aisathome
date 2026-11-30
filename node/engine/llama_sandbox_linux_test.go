@@ -3,6 +3,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -120,4 +121,7 @@ func TestLlamaServerSandboxed(t *testing.T) {
 		t.Errorf("llama-server was denied something in its sandbox:\n%s", o)
 	}
 	t.Logf("%s", strings.TrimSpace(logs.String()))
+	if abi, _ := landlockABI(); abi > 0 && !strings.Contains(logs.String(), fmt.Sprintf("Landlock ABI %d", abi)) {
+		t.Errorf("the kernel has Landlock ABI %d, but the engine's sandbox did not apply it", abi)
+	}
 }

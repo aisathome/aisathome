@@ -43,20 +43,34 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
   127.0.0.1 too, can neither use the engine nor read what it is working on;
 - runs llama-server confined (`engine.LlamaSandbox`): with `no_new_privs` (no setuid program or
   file capability raises what it may do) and, where the kernel has Landlock (Linux 5.13 and later,
-  when enabled), reaching only its own bundle and the system's libraries (to run), the model file,
-  its key file, `/proc`, `/sys` and the loader's cache (to read), `/dev` (the GPU's devices) and a
-  scratch folder `engine-tmp` in the task's folder (`TMPDIR`, the only place it may write). From
-  Landlock ABI 4 (Linux 6.7) it may also bind no TCP port but its own and open no TCP connection
-  (Landlock checks ports, not addresses; `--host 127.0.0.1` keeps it on loopback). Those rules
-  cover plain TCP sockets, which llama-server uses, but not MPTCP or UDP sockets.
-  llama-server holds the model's output and parses what people send; a flaw in it then reaches
-  neither the volunteer's files nor the BOINC client's folder (account keys) nor the project folder
-  (other tasks' credentials). A kernel without Landlock, or without its network rules, runs the
-  engine with what it has, and the pilot's log says once what applied (`engine sandbox`). The card's
-  listing (`--list-devices`, above) runs outside it: the first CUDA program after a boot may have
-  the driver load its modules through `nvidia-modprobe`, a setuid program that `no_new_privs`
-  would stop. Tested with the pinned build (b12774) on an RTX 4090 under Landlock ABI 1 (Linux
-  5.15): the card is listed and the model served from it;
+  when enabled), reaching only its bundle's `bin/` and `lib/` and the system's libraries (to run),
+  the model file, its key file, `/proc`, `/sys` and the loader's cache (to read), the NVIDIA
+  driver's device files (`/dev/nvidia*`, `/dev/nvidia-caps`; what CUDA opened in a trace) with
+  `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random` and `/dev/urandom` (not the rest of `/dev`,
+  nor `/dev/shm`), and a scratch folder `engine-tmp` in the task's folder (`TMPDIR`, emptied for
+  each run, the only place it may write).
+  - **Truncation:** Landlock controls it only from ABI 3 (Linux 6.2). Before that, a seccomp filter
+    refuses `truncate(2)` and read-only opens with `O_TRUNC` (which would let it empty the model
+    file), and with them `openat2` and `io_uring_setup`.
+  - **Network:** from ABI 4 (Linux 6.7) it may bind no TCP port but its own and open no TCP
+    connection (Landlock checks ports, not addresses; `--host 127.0.0.1` keeps it on loopback).
+    Those rules cover plain TCP sockets, which llama-server uses, but not MPTCP or UDP sockets.
+  - **Signals:** from ABI 6 (Linux 6.12) it can signal no process outside its sandbox (the BOINC
+    client, the pilot, other tasks).
+  - **Why:** llama-server holds the model's output and parses what people send; a flaw in it then
+    reaches neither the volunteer's files nor the BOINC client's folder (account keys) nor the
+    project folder (other tasks' credentials).
+  - **Failure:** the sandbox fails closed. On a kernel with Landlock, an engine whose sandbox
+    cannot be applied in full does not start, and after three tries the task ends with `engine`
+    and the reason. Only a kernel without Landlock runs the engine with `no_new_privs` alone. The
+    pilot's log says once what applied (`engine sandbox`).
+  - **Outside the sandbox:** the card's listing (`--list-devices`, above). The first CUDA program
+    after a boot may have the driver load its modules through `nvidia-modprobe`, a setuid program
+    that `no_new_privs` would stop.
+  - **By hand:** a `--llama-server` given by hand (not the bundle) may run only that program and a
+    `lib/` beside its `bin/`.
+  - **Tested** with the pinned build (b12774) on an RTX 4090 under Landlock ABI 1 (Linux 5.15),
+    with the seccomp guard: the card is listed and the model served from it at GPU speed;
 - runs the installer's speed test before it connects, since no installer ran on the machine: at
   least 20 tokens/s after a 32,000-token prompt (`--min-tps`; 0 measures and never refuses). Below
   that it ends with the reason `slow` and exits 1 without connecting. A pass is remembered for 7
