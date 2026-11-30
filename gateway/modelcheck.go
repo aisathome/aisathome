@@ -871,11 +871,8 @@ func (g *Gateway) mcTick() {
 			continue
 		}
 		model := mc.checkedModel(n)
-		g.mu.Lock()
-		held := n.held
-		g.mu.Unlock()
 		real := n.lastRealWork(now)
-		mc.mu.Lock() // never under g.mu: mc.mu is not taken inside g.mu anywhere
+		mc.mu.Lock() // never under g.mu: mc.mu is not taken inside g.mu anywhere (g.mu may be inside mc.mu)
 		s := mc.nodeLocked(n, model, now)
 		idle := mc.pilotIdleLocked(n, real, now) // every tick: it notes the pilot's requests
 		next, ok := mc.next[n.id]
@@ -886,6 +883,12 @@ func (g *Gateway) mcTick() {
 			continue
 		}
 		if !s.HeldAt.IsZero() {
+			// Whether it is held is read only now, under mc.mu: mcProbe clears running once holdNode has
+			// held the node, so a hold read before mc.mu may predate it, and the hold being applied
+			// looked cleared (its record reset, the node held all the same).
+			g.mu.Lock()
+			held := n.held
+			g.mu.Unlock()
 			if held || mc.running[n.id] { // held, or its hold is being applied
 				mc.mu.Unlock()
 				continue
