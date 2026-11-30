@@ -72,6 +72,11 @@ The Windows jobs (node tests, the agent as a real service with `llama-server` on
 installer's install, update and uninstall) run in CI on Windows runners;
 `.github/workflows/ci.yml` shows how to run them by hand.
 
+A `stress` workflow runs the gateway, e2e and node/pilot tests nightly under load: parallel
+processes, `-race`, `-shuffle=on`, `-cpu 1,4`, `-count 3` (once, on a pull request that touches
+them). It is not a required check; its failures, with their shuffle seeds, are in the run's summary.
+`.github/workflows/stress.yml` shows how to run it by hand.
+
 What we expect of tests:
 
 - **A bug fix comes with a test that fails without the fix.**
