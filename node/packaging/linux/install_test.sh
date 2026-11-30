@@ -1077,13 +1077,19 @@ sed -n "/^cat > \/usr\/local\/libexec\/aisathome-node-sleep <<'SL'\$/,/^SL\$/p" 
 grep -q '^#!/bin/sh' "$s/hook" || fail "sleep hook: not found in install.sh"
 procs="$s/sys/fs/cgroup/system.slice/aisathome-llama.service/cgroup.procs"
 mkdir -p "${procs%/*}"
-# systemctl: logs its arguments; is-active from FAKE_ACTIVE; stop sends SIGTERM to the PIDs
-# in the fake cgroup, as systemd would. kill does nothing, so the hook's own kill is tested.
+# systemctl: logs its arguments; is-active prints FAKE_LLAMA's and FAKE_NODE's state (active
+# by default) and succeeds only for active, as systemd's does; list-jobs prints FAKE_JOBS; stop
+# sends SIGTERM to the PIDs in the fake cgroup, as systemd would. kill does nothing, so the
+# hook's own kill is tested.
 cat > "$s/bin/systemctl" <<'FAKE'
 #!/bin/sh
 echo "systemctl $*" >> "$AISATHOME_SLEEP_ROOT/systemctl.log"
 case "$1" in
-  is-active) [ "${FAKE_ACTIVE:-1}" = 1 ]; exit ;;
+  is-active)
+    for u; do :; done  # the unit, after any option
+    case "$u" in aisathome-llama*) st="${FAKE_LLAMA:-active}" ;; *) st="${FAKE_NODE:-active}" ;; esac
+    echo "$st"; [ "$st" = active ]; exit ;;
+  list-jobs) [ -z "${FAKE_JOBS:-}" ] || printf '%s\n' "$FAKE_JOBS" ;;
   stop) for p in $(cat "$AISATHOME_SLEEP_ROOT"/sys/fs/cgroup/system.slice/*/cgroup.procs); do kill -TERM "$p" 2>/dev/null; done ;;
 esac
 exit 0
@@ -1126,12 +1132,55 @@ hook post
 lacks "sleep post, nothing stopped" "systemctl start"
 # A node stopped by hand stays stopped after resume; the hook still stops and checks.
 : > "$procs"
-hook pre FAKE_ACTIVE=0
+hook pre FAKE_LLAMA=inactive FAKE_NODE=inactive
 ok "sleep pre, node stopped"; has "sleep pre, node stopped" "systemctl stop --no-block"
 [[ $secs -le 2 ]] || fail "sleep pre, node stopped: took $secs s"
 [[ ! -e "$s/run/aisathome-node-was-running" ]] || fail "sleep pre, node stopped: marked for resume"
 hook post
 lacks "sleep post, node stopped by hand" "systemctl start"
+# sleep_cycle <name> <VAR=value...>: pre with the units in that state, then post; sets
+# restarted to 1 if post started the node again, else 0.
+sleep_cycle() {
+  local name="$1"; shift
+  rm -f "$s/run/aisathome-node-was-running"
+  hook pre "$@"; ok "sleep pre, $name"
+  hook post; ok "sleep post, $name"
+  restarted=0; [[ "$out" == *"systemctl start aisathome-llama aisathome-node"* ]] && restarted=1
+  [[ ! -e "$s/run/aisathome-node-was-running" ]] || fail "sleep post, $name: mark left behind"
+}
+# Up, or on its way up: resume starts it again. llama-server starting (2026-11-29: a suspend
+# 50 s after a resume, while it started, left the node down after the next resume), restarting
+# after a crash, the agent alone up, a restart still stopping llama-server, or a start of the
+# agent waiting for llama-server.
+for c in "llama starting|FAKE_LLAMA=activating FAKE_NODE=inactive" \
+         "llama reloading|FAKE_LLAMA=reloading FAKE_NODE=inactive" \
+         "agent alone up|FAKE_LLAMA=failed FAKE_NODE=active" \
+         "agent starting|FAKE_LLAMA=inactive FAKE_NODE=activating" \
+         "restart in progress|FAKE_LLAMA=deactivating FAKE_NODE=inactive|FAKE_JOBS=7 aisathome-llama.service restart running" \
+         "start queued|FAKE_LLAMA=inactive FAKE_NODE=inactive|FAKE_JOBS=8 aisathome-node.service start waiting"; do
+  IFS='|' read -r name states job <<<"$c"
+  # shellcheck disable=SC2086 # $states is a list of VAR=value words
+  sleep_cycle "$name" $states ${job:+"$job"}
+  [[ $restarted -eq 1 ]] || fail "sleep, $name: node not started again after resume"
+done
+# Stopped by hand: inactive or failed, or still stopping with no job to start it again.
+for c in "failed|FAKE_LLAMA=failed FAKE_NODE=inactive" \
+         "stop by hand in progress|FAKE_LLAMA=deactivating FAKE_NODE=deactivating|FAKE_JOBS=9 aisathome-llama.service stop running" \
+         "stopped, unknown job|FAKE_LLAMA=inactive FAKE_NODE=inactive|FAKE_JOBS=No jobs running."; do
+  IFS='|' read -r name states job <<<"$c"
+  # shellcheck disable=SC2086 # $states is a list of VAR=value words
+  sleep_cycle "$name" $states ${job:+"$job"}
+  [[ $restarted -eq 0 ]] || fail "sleep, $name: node stopped by hand started after resume"
+done
+# Two pre's before one post (a second suspend attempt finds the units stopped by the first):
+# the mark stays, and resume starts the node once.
+rm -f "$s/run/aisathome-node-was-running"
+hook pre; ok "sleep pre, first of two"
+hook pre FAKE_LLAMA=inactive FAKE_NODE=inactive; ok "sleep pre, second of two"
+[[ -e "$s/run/aisathome-node-was-running" ]] || fail "sleep pre, second of two: mark lost"
+hook post; has "sleep post, after two pre's" "systemctl start aisathome-llama aisathome-node"
+[[ "$(grep -c 'systemctl start' "$s/systemctl.log")" -eq 1 ]] || fail "sleep post, after two pre's: started more than once"
+hook post; lacks "sleep post, after two pre's, again" "systemctl start"
 # A process that ignores SIGTERM is killed after AISATHOME_SLEEP_TERM_WAIT seconds.
 stubborn="$(spawn "trap '' TERM; exec sleep 1000")"
 spawned+=("$stubborn")

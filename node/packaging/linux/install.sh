@@ -1393,6 +1393,7 @@ UNIT
 # TimeoutStartSec=90 is only a backstop. "pre" always exits 0, so "post" runs on resume.
 cat > /usr/local/libexec/aisathome-node-sleep <<'SL'
 #!/bin/sh
+# shellcheck disable=SC2086 # $units is a list of unit names, split on purpose
 # pre:  stop the node and return only when none of its processes is left (bounded).
 # post: start it again, if pre stopped it (a node stopped by hand stays stopped).
 # AISATHOME_SLEEP_ROOT and the *_WAIT variables exist for install_test.sh only.
@@ -1409,6 +1410,21 @@ node_pids() {
     done
   done | sort -un | while read -r p; do [ -d "/proc/$p" ] && echo "$p"; done
 }
+# was_running: the node is up or on its way up, so resume should start it again: either unit
+# active, starting (also a crash's automatic restart), reloading, or with a start or restart
+# job queued (a restart still stopping it, a start waiting for llama-server). A suspend while
+# it starts must not count as stopped by hand (2026-11-29: suspended again 50 s after a resume
+# while llama-server started, and the node stayed down after the next resume). Stopped by hand
+# is inactive or failed, or deactivating with no job to start it again.
+was_running() {
+  for u in $units; do
+    case "$(systemctl is-active "$u" 2>/dev/null)" in
+      active|activating|reloading|refreshing) return 0 ;;
+    esac
+  done
+  systemctl list-jobs --no-legend $units 2>/dev/null |
+    awk '$3 ~ /^(start|verify-active|restart|try-restart|reload|try-reload|reload-or-start)$/ { f = 1 } END { exit !f }'
+}
 # wait_gone <seconds>: succeeds once no node process is left; fails after <seconds>.
 wait_gone() {
   end=$(( $(date +%s) + $1 ))
@@ -1419,7 +1435,9 @@ wait_gone() {
 }
 case "$1" in
   pre)
-    if systemctl is-active -q aisathome-llama; then touch "$mark"; fi
+    # Only ever set here and cleared by post: a second pre before post (the units are already
+    # stopped) keeps the first one's answer.
+    if was_running; then touch "$mark"; fi
     # Also when inactive: a failed stop can leave processes behind.
     systemctl stop --no-block $units
     wait_gone "$term_wait" && exit 0
