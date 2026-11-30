@@ -425,11 +425,13 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 
 	var mu sync.Mutex
 	exits := 0
+	var lastExit error // why the engine last ended or could not start (its sandbox, say)
 	engineDown := make(chan struct{})
 	onExit := func(err error, in time.Duration) {
 		mu.Lock()
 		defer mu.Unlock()
 		exits++
+		lastExit = err
 		log.Warn("engine ended", "err", err, "restart_in", in, "count", exits)
 		if exits == engineFailures {
 			close(engineDown)
@@ -477,6 +479,11 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 			Tier: tier.Name, SpeedTPS: speed}
 		code := 0
 		if why != ReasonSigterm {
+			mu.Lock()
+			if why == ReasonEngine && lastExit != nil {
+				err = fmt.Errorf("%w (last: %v)", err, lastExit)
+			}
+			mu.Unlock()
 			sum.Error = err.Error()
 			code = engineExitCode(servedBefore(o))
 			log.Error("pilot cannot serve", "reason", why, "err", err)
