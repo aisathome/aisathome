@@ -22,10 +22,11 @@ const (
 	maxGatewayMethods = 272 // methods declared on Gateway or *Gateway
 	maxFilesGatewayMu = 17  // non-test files that use the field Gateway.mu (lock, unlock or any other use)
 	maxFilesNodeMap   = 15  // non-test files that use the field Gateway.node (index, range, len, delete, ...)
+	maxUsesGatewayMu  = 114 // uses of the field Gateway.mu in non-test files (Lock, Unlock, TryLock, any other use)
 )
 
-// TestGatewayRatchets keeps the Gateway struct from growing: its fields, its methods, and the files that
-// reach its routing lock (mu) and its node map (node) directly.
+// TestGatewayRatchets keeps the Gateway struct from growing: its fields, its methods, the files that
+// reach its routing lock (mu) and its node map (node) directly, and the uses of that lock.
 //
 // It parses the package's non-test files as the Linux build sees them and type-checks them with go/types,
 // so a use counts by the field it resolves to, whatever the variable is called (g.mu, gw.mu, rl.g.mu) and
@@ -49,6 +50,7 @@ func TestGatewayRatchets(t *testing.T) {
 	}
 
 	uses := map[string]map[string]bool{"mu": {}, "node": {}} // field -> files that use it
+	count := map[string]int{}                                // field -> uses, across all files
 	for name, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
 			sel, ok := n.(*ast.SelectorExpr)
@@ -60,6 +62,7 @@ func TestGatewayRatchets(t *testing.T) {
 			case s != nil && s.Kind() == types.FieldVal:
 				if field, ok := fields[s.Obj().(*types.Var)]; ok {
 					uses[field][name] = true
+					count[field]++
 				}
 			case s == nil && uses[sel.Sel.Name] != nil:
 				// Not resolved: a qualified name (pkg.mu), or an operand whose type comes from an import.
@@ -69,12 +72,21 @@ func TestGatewayRatchets(t *testing.T) {
 					}
 				}
 				uses[sel.Sel.Name][name] = true
+				count[sel.Sel.Name]++
 			}
 			return true
 		})
 	}
 
-	check := func(what string, got, limit int, files map[string]bool) {
+	const (
+		growHint = "Raising one needs a sentence in the pull request saying why the new state or method cannot\n" +
+			"live in its own type (CONTRIBUTING.md, \"Gateway code\")."
+		lockHint = "The routing state is moving behind one type whose own methods alone take this lock: new code\n" +
+			"goes through that type's operations instead of locking g.mu itself, and a decision on guarded\n" +
+			"state re-reads it under the lock where the decision is made (CONTRIBUTING.md, \"A snapshot is\n" +
+			"advisory\")."
+	)
+	check := func(what string, got, limit int, files map[string]bool, hint string) {
 		t.Helper()
 		switch {
 		case got > limit:
@@ -83,17 +95,17 @@ func TestGatewayRatchets(t *testing.T) {
 				list = " (" + strings.Join(sortedKeys(files), ", ") + ")"
 			}
 			t.Errorf("%s: %d, more than the %d this test allows%s.\n"+
-				"Lower numbers are welcome, and the number should then be lowered in this test. Raising one\n"+
-				"needs a sentence in the pull request saying why the new state or method cannot live in its own\n"+
-				"type (CONTRIBUTING.md, \"Gateway code\").", what, got, limit, list)
+				"Lower numbers are welcome, and the number should then be lowered in this test.\n%s",
+				what, got, limit, list, hint)
 		case got < limit:
 			t.Logf("%s: %d, below the %d allowed: lower the number in this test", what, got, limit)
 		}
 	}
-	check("fields of Gateway", st.NumFields(), maxGatewayFields, nil)
-	check("methods of Gateway", named.NumMethods(), maxGatewayMethods, nil)
-	check("non-test files using Gateway.mu", len(uses["mu"]), maxFilesGatewayMu, uses["mu"])
-	check("non-test files using Gateway.node", len(uses["node"]), maxFilesNodeMap, uses["node"])
+	check("fields of Gateway", st.NumFields(), maxGatewayFields, nil, growHint)
+	check("methods of Gateway", named.NumMethods(), maxGatewayMethods, nil, growHint)
+	check("non-test files using Gateway.mu", len(uses["mu"]), maxFilesGatewayMu, uses["mu"], growHint)
+	check("non-test files using Gateway.node", len(uses["node"]), maxFilesNodeMap, uses["node"], growHint)
+	check("uses of Gateway.mu in non-test files", count["mu"], maxUsesGatewayMu, nil, lockHint)
 }
 
 // typeCheckGateway parses this package's non-test files for linux/amd64 and type-checks them without
