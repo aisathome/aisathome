@@ -150,3 +150,52 @@ func TestPreemptAfterDefaultsToOneSecond(t *testing.T) {
 		t.Fatalf("-1 (off) became %d", g.cfg.PreemptAfterSec)
 	}
 }
+
+// A request that preempted a science request waits for that slot past its own deadline, until the
+// node has let go of it; once the slot is free and someone else took it, a request past its
+// deadline gives up (it does not wait on).
+func TestPreemptingRequestWaitsForItsClaimPastItsDeadline(t *testing.T) {
+	for _, takenByOther := range []bool{false, true} {
+		t.Run(map[bool]string{false: "gets the slot", true: "slot taken: gives up"}[takenByOther], func(t *testing.T) {
+			s := newStickyRig(t)
+			s.g.cfg.PreemptAfterSec = 1
+			a := s.node("a", "op", 0)
+			sr := s.runScience(a, time.Now())
+			type res struct {
+				n   *nodeConn
+				why string
+			}
+			got := make(chan res, 1)
+			go func() {
+				n, _, why := s.g.pickWait(t.Context(), classRoute(ClassAgent, "", 0), time.Now().Add(1500*time.Millisecond))
+				got <- res{n, why}
+			}()
+			if s.waitStopped(sr) != sr {
+				t.Fatal("not preempted")
+			}
+			time.Sleep(time.Second) // past the deadline: the node has not let go yet
+			select {
+			case r := <-got:
+				t.Fatalf("gave up while the slot it preempted was being freed: %v %s", r.n, r.why)
+			default:
+			}
+			if takenByOther {
+				a.mu.Lock()
+				a.inflight++ // another request takes the slot as it frees
+				a.mu.Unlock()
+			}
+			s.endScience(sr)
+			select {
+			case r := <-got:
+				if takenByOther && (r.n != nil || r.why != timedOut) {
+					t.Fatalf("slot taken by another: got %v %s, want a timeout", r.n, r.why)
+				}
+				if !takenByOther && r.n != a {
+					t.Fatalf("got %v %s, want the freed slot", r.n, r.why)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("still waiting after the slot was freed")
+			}
+		})
+	}
+}

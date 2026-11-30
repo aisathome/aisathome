@@ -318,3 +318,47 @@ func TestNoPreemption(t *testing.T) {
 		})
 	}
 }
+
+// A person's request that preempted a science request waits for that slot past its own queue
+// time. The node frees the slot only once its engine has let go of the science request, which
+// for a long prompt's prefill takes up to a minute (the node's CancelWait, the gateway's
+// cancel_ack_timeout_seconds); a waiting request that gave up at its queue time before that got
+// 503 "all nodes serving ... are busy", and the slot it had freed went back to science (the
+// gateway's own retry of the preempted request). Seen 2026-11-29/30 on a network whose few slots
+// all ran science: agent requests (a code review, a batch of readings, streamed, large
+// max_tokens, an account's key) failed instead of preempting.
+func TestPreemptingRequestWaitsForItsSlotPastItsQueueTime(t *testing.T) {
+	const linger = 3 * time.Second // the engine's prefill goes on this long after the cancel
+	r := newRigCfg(t, func(c *gateway.Config) {
+		withProjects(c)
+		c.QueueTimeoutSec = 2 // over before the engine lets go
+		c.PreemptAfterSec = 1
+	})
+	eng := newBusyEngine(t, linger)
+	r.startNode(t.Context(), "solo", "node-token", eng.Server, 1)
+	r.waitNodes(t, 1)
+	sci := start(t, r, "science", sizedBody(1500, true)) // 30 s of output
+	busyWith(t, r)
+	// The shape of the tools' requests: a streamed request for the model by name, with room for a
+	// long answer, on a person's key.
+	t0 := time.Now()
+	a := send(t, r, "agent", `{"model":"qwen3.8-27b-q4","stream":true,"max_tokens":16384,"temperature":0.2,`+
+		`"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"chunks=5"}]}`)
+	if a.status != 200 || !a.done || a.errEvt != nil {
+		t.Fatalf("agent after %v: %d done=%v err=%v %s", time.Since(t0), a.status, a.done, a.errEvt, a.body)
+	}
+	if took := time.Since(t0); took < linger {
+		t.Fatalf("the agent was served after %v, before the engine had let go of the science request", took)
+	}
+	if n := eng.overlaps.Load(); n != 0 {
+		t.Fatalf("%d requests reached the engine while it still worked on the preempted one", n)
+	}
+	select {
+	case s := <-sci:
+		if s.done || s.errEvt["reason"] != "preempted" {
+			t.Fatalf("science stream: done=%v err=%v; want ended as preempted", s.done, s.errEvt)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the science stream did not end when it was preempted")
+	}
+}

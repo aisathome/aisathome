@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -145,14 +147,17 @@ func TestSlotFreedOnceOnEveryExit(t *testing.T) {
 }
 
 // busyEngine is a one-slot llama-server (-np 1) that, like the real one, goes on working on a
-// request for linger after its client went away. It answers /slots, and counts requests that
-// reached it while it was still busy with another (they would wait behind it).
+// request for linger after its client went away (a long prompt's prefill). It answers /slots, and
+// counts requests that reached it while it was still busy with another (they would wait behind it).
+// It streams 50 chunks, or as many as the prompt asks for ("chunks=N"), one every 20 ms.
 type busyEngine struct {
 	*httptest.Server
 	mu         sync.Mutex
 	processing int
 	overlaps   atomic.Int32
 }
+
+var chunksRe = regexp.MustCompile(`chunks=(\d+)`)
 
 func newBusyEngine(t *testing.T, linger time.Duration) *busyEngine {
 	e := &busyEngine{}
@@ -167,6 +172,11 @@ func newBusyEngine(t *testing.T, linger time.Duration) *busyEngine {
 			fmt.Fprintf(w, `[{"id":0,"is_processing":%v}]`, busy)
 			return
 		}
+		b, _ := io.ReadAll(r.Body)
+		chunks := 50
+		if m := chunksRe.FindSubmatch(b); m != nil {
+			chunks, _ = strconv.Atoi(string(m[1]))
+		}
 		e.mu.Lock()
 		if e.processing > 0 {
 			e.overlaps.Add(1)
@@ -175,7 +185,7 @@ func newBusyEngine(t *testing.T, linger time.Duration) *busyEngine {
 		e.mu.Unlock()
 		defer func() { e.mu.Lock(); e.processing--; e.mu.Unlock() }()
 		w.Header().Set("Content-Type", "text/event-stream")
-		for i := 0; i < 50; i++ {
+		for i := 0; i < chunks; i++ {
 			select {
 			case <-r.Context().Done():
 				time.Sleep(linger) // the engine notices the closed connection only later
