@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 )
 
 // fakeGitHub accepts code "c<id>" and answers /user with that numeric id.
@@ -359,13 +360,7 @@ func oneBudget(t *testing.T, a *acctRig, s, email string) {
 // waitFor polls cond for a few seconds (the gateway rereads the accounts file every 2 s).
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	for i := 0; i < 40; i++ {
-		if cond() {
-			return
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	t.Fatal("condition not reached")
+	testkit.EventuallyEvery(t, 8*time.Second, 200*time.Millisecond, "the condition", cond)
 }
 
 // Our own form posts carry "Origin: null" (Referrer-Policy: no-referrer) but Sec-Fetch-Site:

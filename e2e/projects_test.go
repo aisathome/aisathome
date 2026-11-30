@@ -9,14 +9,19 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 )
 
 const (
@@ -138,12 +143,28 @@ func TestScienceWaitsBehindPeople(t *testing.T) {
 		c.Keys["owui-key"] = gateway.KeyInfo{User: "owui", ForwardUsers: true}
 	})
 	ctx := t.Context()
-	r.startNode(ctx, "solo", "node-token", slowEngine(t, 5, 40*time.Millisecond), 1)
+	// The first request holds the node's one slot until the other three wait for it: their order of
+	// service is the gateway's priority, not their arrival (which is the reverse of it).
+	release := make(chan struct{})
+	var first atomic.Bool
+	slow := slowEngine(t, 5, 40*time.Millisecond)
+	t.Cleanup(slow.Close)
+	held := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if health(w, req) {
+			return
+		}
+		if first.CompareAndSwap(false, true) {
+			<-release
+		}
+		slow.Config.Handler.ServeHTTP(w, req)
+	}))
+	t.Cleanup(held.Close)
+	r.startNode(ctx, "solo", "node-token", held, 1)
 	r.waitNodes(t, 1)
 	var mu sync.Mutex
 	var order []string
 	var wg sync.WaitGroup
-	send := func(name, base, key string) {
+	send := func(name, base, key string, waiting int) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -166,12 +187,16 @@ func TestScienceWaitsBehindPeople(t *testing.T) {
 			order = append(order, name)
 			mu.Unlock()
 		}()
-		time.Sleep(40 * time.Millisecond) // arrive in this order, all while the first runs
+		// Each arrives in turn: the next is sent once this one waits for the slot (the first, once it holds it).
+		testkit.Eventually(t, fmt.Sprintf("%s to wait (%d waiting)", name, waiting), func() bool {
+			return waitingRequests() == waiting && (waiting > 0 || first.Load())
+		})
 	}
-	send("running", r.gw.URL, "user-key")
-	send("science", r.gw.URL, projectKey)
-	send("agent", r.gw.URL, "user-key")
-	send("chat", r.front.URL, "owui-key")
+	send("running", r.gw.URL, "user-key", 0)
+	send("science", r.gw.URL, projectKey, 1)
+	send("agent", r.gw.URL, "user-key", 2)
+	send("chat", r.front.URL, "owui-key", 3)
+	close(release)
 	wg.Wait()
 	if got := strings.Join(order, ","); got != "running,chat,agent,science" {
 		t.Fatalf("served in the order %s", got)
@@ -222,4 +247,17 @@ func TestHistoryEndpoint(t *testing.T) {
 		d.Classes["agent"]["requests"] != 1 || d.Classes["science"]["requests"] != 1 {
 		t.Fatalf("today: %+v", d)
 	}
+}
+
+// waitingRequests counts the requests waiting in the gateway for a node (pickWait), from the
+// goroutines' stacks: the gateway runs in this process.
+func waitingRequests() int {
+	buf := make([]byte, 4<<20)
+	n := 0
+	for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+		if strings.Contains(g, "gateway.(*Gateway).pickWait(") {
+			n++
+		}
+	}
+	return n
 }

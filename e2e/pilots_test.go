@@ -16,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -83,12 +84,7 @@ const deepBody = `{"model":"deep","messages":[{"role":"user","content":"hi"}]}`
 
 func waitUntil(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if cond() {
-			return
-		}
-	}
-	t.Fatalf("timed out waiting for %s", what)
+	testkit.EventuallyEvery(t, 8*time.Second, 20*time.Millisecond, what, cond)
 }
 
 // A pilot is held until bound, then serves science; chat and agents stay off it until the

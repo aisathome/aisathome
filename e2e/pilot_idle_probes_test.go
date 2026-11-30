@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -17,7 +18,9 @@ import (
 // new pilot is probed for pilot_idle after it connects, then no more, so that it can leave by its own
 // idle rule; a request to it brings the probes back for pilot_idle after it ends.
 func TestModelCheckLeavesAnIdlePilot(t *testing.T) {
-	const idle = 600 * time.Millisecond
+	// pilot_idle must outlast the pilot's connection, registration and first probe: under load those
+	// took longer than the 600 ms this was, and the pilot was idle before it was ever probed.
+	idle := testkit.D(time.Second)
 	entry, ref := mcReference(t)
 	eng := &mcEngine{ref: ref}
 	srv := httptest.NewServer(eng)
@@ -45,12 +48,9 @@ func TestModelCheckLeavesAnIdlePilot(t *testing.T) {
 	// comes for a while.
 	stopsAfter := func(what string, since time.Time) {
 		t.Helper()
-		time.Sleep(time.Until(since.Add(idle + 300*time.Millisecond)))
+		time.Sleep(time.Until(since.Add(idle + testkit.D(300*time.Millisecond)))) // pilot_idle passes
 		before := probes()
-		time.Sleep(3 * idle / 2)
-		if got := probes(); got != before {
-			t.Fatalf("%s: %d probes more after pilot_idle", what, got-before)
-		}
+		testkit.Never(t, 3*idle/2, what+": a probe after pilot_idle", func() bool { return probes() != before })
 	}
 
 	waitUntil(t, "a probe of the new pilot", func() bool { return probes() > 0 })

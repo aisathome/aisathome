@@ -75,6 +75,11 @@ installer's install, update and uninstall) run in CI on Windows runners;
 What we expect of tests:
 
 - **A bug fix comes with a test that fails without the fix.**
+- **Tests wait for conditions, not for time.** `internal/testkit` has `Eventually` (wait until a
+  condition holds), `Never` (check that one stays false for a while) and `FreePort`. Every budget
+  goes through `testkit.D`, which `AISATHOME_TEST_TIMEOUT_SCALE` multiplies (a stress run on a busy
+  machine sets it to 4, say). A `time.Sleep` paces what the test itself does, never waits for the
+  code under test; `TestSleepRatchet` fails when the module's tests have more of them than before.
 - Logic in the gateway or node gets Go tests; a flow across gateway and node gets an e2e test
   in `e2e/`.
 - No test needs a GPU, a network or a real model: the e2e tests use a mock engine, and the

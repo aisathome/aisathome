@@ -136,7 +136,7 @@ func TestPilotProcessSigterm(t *testing.T) {
 	if strings.Contains(logged, credPhys) {
 		t.Errorf("the wrapper's log line names the credential's physical file: %s", logged)
 	}
-	var stderr bytes.Buffer
+	var stderr syncBuffer // read on a timeout while the pilot still writes to it
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Dir = slot
 	cmd.Env = append(env, "AISATHOME_TEST_PILOT=1", "FAKE_LLAMA_SLOT="+slot)

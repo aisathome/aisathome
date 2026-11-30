@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/node/setup"
 )
@@ -127,15 +128,8 @@ func fakeLlamaServer(dir string, args []string) {
 	(&http.Server{Addr: net.JoinHostPort(host, port), Handler: handler}).ListenAndServe()
 }
 
-func freePort(t *testing.T) int {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
-}
+// freePort is a port free now that no listener on port 0 is handed before the test uses it (testkit).
+func freePort(t *testing.T) int { return testkit.FreePort(t) }
 
 // Without "engine" (the Linux node) nothing changes; with it, the tier's command, and the
 // node's upstream, model entry and preset follow from it.

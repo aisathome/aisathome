@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 )
 
 // A restart must not hand a key a fresh daily budget.
@@ -68,14 +69,14 @@ func TestBudgetSurvivesRestart(t *testing.T) {
 func eventually(t *testing.T, r *rig, key string, want int) {
 	t.Helper()
 	got := 0
-	for deadline := time.Now().Add(6 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+	if !testkit.Within(6*time.Second, 100*time.Millisecond, func() bool {
 		resp := r.do(t, "GET", "/v1/models", key, "")
 		resp.Body.Close()
-		if got = resp.StatusCode; got == want {
-			return
-		}
+		got = resp.StatusCode
+		return got == want
+	}) {
+		t.Fatalf("key got %d, want %d", got, want)
 	}
-	t.Fatalf("key got %d, want %d", got, want)
 }
 
 // Keys added to and revoked from the keys file apply without a restart or reload.

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node/modelcheck"
 )
 
@@ -226,19 +227,21 @@ func mcRig(t *testing.T, mod func(*gateway.ModelCheckConfig), engines ...*mcEngi
 func waitChecks(t *testing.T, r *rig, n int, nodes ...string) gateway.ModelCheckState {
 	t.Helper()
 	var st gateway.ModelCheckState
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	have := map[string]int{}
+	if !testkit.Within(20*time.Second, 20*time.Millisecond, func() bool {
 		st, _ = r.g.ModelCheckSnapshot()
 		ok := true
 		for _, id := range nodes {
-			if s := st.Nodes[id]; s == nil || len(s.Checks) < n {
-				ok = false
+			s := st.Nodes[id]
+			if have[id] = 0; s != nil {
+				have[id] = len(s.Checks)
 			}
+			ok = ok && have[id] >= n
 		}
-		if ok {
-			return st
-		}
+		return ok
+	}) {
+		t.Fatalf("fewer than %d checks per node in time: %v", n, have)
 	}
-	t.Fatalf("fewer than %d checks per node in time: %+v", n, st.Nodes)
 	return st
 }
 
