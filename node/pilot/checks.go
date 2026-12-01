@@ -77,21 +77,16 @@ func parseDevices(out []byte) (Device, error) {
 // listDevicesWait bounds `llama-server --list-devices` (it initialises CUDA, a few seconds).
 const listDevicesWait = time.Minute
 
-// listDevices runs the engine with --list-devices in the engine's own environment. Its own
-// messages go to out (the engine's log, which stays on the machine), never into the error: the
-// pilot's log is shown on the project's public result page, and a loader error names local paths.
+// listDevices runs the engine with --list-devices in the engine's own environment, and in cmd's
+// Sandbox when it has one. Its own messages go to out (the engine's log, which stays on the
+// machine), never into the error: the pilot's log is shown on the project's public result page,
+// and a loader error names local paths.
 func listDevices(ctx context.Context, cmd engine.Command, out io.Writer) (Device, error) {
 	ctx, cancel := context.WithTimeout(ctx, listDevicesWait)
 	defer cancel()
-	c := exec.CommandContext(ctx, cmd.Path, "--list-devices")
-	c.Env = append(os.Environ(), cmd.Env...)
-	c.Dir = cmd.Dir
+	c := engine.Command{Path: cmd.Path, Args: []string{"--list-devices"}, Env: cmd.Env, Dir: cmd.Dir, Sandbox: cmd.Sandbox}
 	var stdout bytes.Buffer
-	c.Stdout, c.Stderr = &stdout, io.Discard
-	if out != nil {
-		c.Stderr = out
-	}
-	err := c.Run()
+	err := engine.Run(ctx, c, &stdout, out)
 	if out != nil {
 		out.Write(stdout.Bytes())
 	}
@@ -107,7 +102,10 @@ func listDevices(ctx context.Context, cmd engine.Command, out io.Writer) (Device
 	if ctx.Err() != nil {
 		return Device{}, fmt.Errorf("the engine could not list the GPUs within %s", listDevicesWait)
 	}
-	return Device{}, errors.New("the engine could not be started to list the GPUs")
+	if out != nil {
+		fmt.Fprintf(out, "the engine could not be started to list the GPUs: %v\n", err)
+	}
+	return Device{}, errors.New("the engine could not be started to list the GPUs (why is in engine.log)")
 }
 
 // pickTier chooses the tier: the one named, or with TierAuto the tier whose model file has the

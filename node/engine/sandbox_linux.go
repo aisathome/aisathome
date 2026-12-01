@@ -4,7 +4,9 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -36,6 +38,9 @@ const (
 		unix.LANDLOCK_ACCESS_FS_MAKE_REG
 	deviceRights = readRights | unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_TRUNCATE |
 		unix.LANDLOCK_ACCESS_FS_IOCTL_DEV
+	// ownTaskRights, on the engine's own /proc/<pid>/task (Sandbox.OwnThreads): write and truncate
+	// (the driver opens with O_TRUNC; without TRUNCATE, ABI 3 and later refuse it), nothing more.
+	ownTaskRights = unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_TRUNCATE
 )
 
 // pathRule allows access below path.
@@ -55,6 +60,8 @@ type ruleset struct {
 	// truncateGuard: ABI 1 and 2 do not control truncation (LANDLOCK_ACCESS_FS_TRUNCATE is ABI 3), so
 	// a seccomp filter refuses what Landlock cannot see (truncateGuardFilter).
 	truncateGuard bool
+	// ownTask: restrictThread adds ownTaskRights on /proc/<the caller's pid>/task (Sandbox.OwnThreads).
+	ownTask bool
 }
 
 // fsHandled is every file system right the ABI knows: all of them are denied but where a rule
@@ -99,7 +106,27 @@ func buildRuleset(abi int, s Sandbox) ruleset {
 		r.scoped = unix.LANDLOCK_SCOPE_SIGNAL
 	}
 	r.truncateGuard = abi < 3
+	r.ownTask = s.OwnThreads
 	return r
+}
+
+// checkSandbox refuses a Sandbox that would let the engine write, run or use as a device anything
+// in /proc: there it may only read, and write its own threads' files (OwnThreads).
+func checkSandbox(s Sandbox) error {
+	for _, l := range [][]string{s.Exec, s.Write, s.Devices} {
+		for _, p := range l {
+			if p == "" {
+				continue
+			}
+			if !filepath.IsAbs(p) {
+				return fmt.Errorf("sandbox path %q is not absolute", p)
+			}
+			if c := filepath.Clean(p); c == "/" || c == "/proc" || strings.HasPrefix(c, "/proc/") {
+				return fmt.Errorf("sandbox path %q would open /proc beyond reading", p)
+			}
+		}
+	}
+	return nil
 }
 
 // landlockABI is the kernel's Landlock ABI version: 0 when it has none (not built in, ENOSYS, or
@@ -116,10 +143,15 @@ func landlockABI() (int, error) {
 }
 
 // restrictThread confines the calling thread, which must be locked to its goroutine and never run
-// another: no_new_privs, then r's Landlock rules and, on ABI 1 and 2, the truncate guard. A process
-// it starts inherits all of it. It returns what applied, for the log. A path that does not exist is
-// left out. Any other failure returns an error, and the thread must then start nothing: the engine
-// never runs with less than the kernel supports.
+// another: no_new_privs, then r's Landlock rules and, on ABI 1 and 2, the truncate guard. A program
+// it executes inherits all of it (the launcher, launcher_linux.go). It returns what applied, for the
+// log. A path that does not exist is left out. Any other failure returns an error, and the thread
+// must then start nothing: the engine never runs with less than the kernel supports.
+//
+// With r.ownTask it also allows writing below /proc/<pid>/task, the process's own threads, and
+// leaves that folder open (O_PATH, without close-on-exec) for the program it executes: the rule
+// holds the folder's inode, and procfs makes a new inode for a folder whose entry the kernel
+// dropped from its cache, which an open file prevents.
 func restrictThread(r ruleset) (string, error) {
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return "", fmt.Errorf("no_new_privs: %w", err)
@@ -135,23 +167,34 @@ func restrictThread(r ruleset) (string, error) {
 	if r.scoped != 0 {
 		size += unsafe.Sizeof(attr.Scoped)
 	}
-	fd, _, e := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), size, 0)
+	rfd, _, e := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), size, 0)
 	runtime.KeepAlive(&attr)
 	if e != 0 {
 		return "", fmt.Errorf("landlock_create_ruleset: %w", e)
 	}
-	defer unix.Close(int(fd))
+	defer unix.Close(int(rfd))
 	for _, p := range r.paths {
-		if err := addPathRule(int(fd), p); err != nil {
+		if err := addPathRule(int(rfd), p); err != nil {
 			if errors.Is(err, unix.ENOENT) {
 				continue
 			}
 			return "", fmt.Errorf("landlock rule for %s: %w", p.path, err)
 		}
 	}
+	if r.ownTask {
+		task := fmt.Sprintf("/proc/%d/task", unix.Getpid())
+		fd, err := unix.Open(task, unix.O_PATH|unix.O_DIRECTORY, 0) // kept open across exec, above
+		if err != nil {
+			return "", fmt.Errorf("own threads (%s): %w", task, err)
+		}
+		if err := addFDRule(int(rfd), fd, ownTaskRights&r.handledFS); err != nil {
+			unix.Close(fd)
+			return "", fmt.Errorf("landlock rule for %s: %w", task, err)
+		}
+	}
 	for _, port := range r.bindPorts {
 		a := struct{ access, port uint64 }{unix.LANDLOCK_ACCESS_NET_BIND_TCP, port}
-		_, _, e := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, fd, landlockRuleNetPort, uintptr(unsafe.Pointer(&a)), 0, 0, 0)
+		_, _, e := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, rfd, landlockRuleNetPort, uintptr(unsafe.Pointer(&a)), 0, 0, 0)
 		runtime.KeepAlive(&a)
 		if e != 0 {
 			return "", fmt.Errorf("landlock rule for port %d: %w", port, e)
@@ -162,10 +205,13 @@ func restrictThread(r ruleset) (string, error) {
 			return "", fmt.Errorf("truncate guard (seccomp): %w", err)
 		}
 	}
-	if _, _, e := unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, fd, 0, 0); e != 0 {
+	if _, _, e := unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, rfd, 0, 0); e != 0 {
 		return "", fmt.Errorf("landlock_restrict_self: %w", e)
 	}
 	what := fmt.Sprintf("no_new_privs; Landlock ABI %d: files", r.abi)
+	if r.ownTask {
+		what += " (own threads)"
+	}
 	if r.truncateGuard {
 		what += " (truncation by seccomp before ABI 3)"
 	}
@@ -195,6 +241,11 @@ func addPathRule(ruleset int, p pathRule) error {
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
 		access &= fileRights
 	}
+	return addFDRule(ruleset, fd, access)
+}
+
+// addFDRule adds one path_beneath rule for the open file fd; no rights, no rule.
+func addFDRule(ruleset, fd int, access uint64) error {
 	if access == 0 {
 		return nil
 	}

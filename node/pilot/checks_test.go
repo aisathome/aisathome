@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -249,6 +250,63 @@ func TestCardRefusals(t *testing.T) {
 			t.Errorf("result %+v, want code 0", res)
 		}
 	})
+}
+
+// The engine lists the card outside its sandbox but not in it (a driver that needs what the
+// sandbox does not allow): the pilot ends at once with no_gpu and ExitNoGPU, before the engine
+// starts, the speed test runs or it connects; 0 for a task that served before.
+func TestNoGPUInSandbox(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the sandbox is Linux-only")
+	}
+	for _, servedBefore := range []bool{false, true} {
+		r := newRig(t)
+		var calls []bool // whether each listing had a sandbox
+		var mu sync.Mutex
+		r.d.Devices = func(_ context.Context, c engine.Command) (Device, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			calls = append(calls, c.Sandbox != nil)
+			if c.Sandbox != nil {
+				return Device{}, errors.New("the engine lists no GPU")
+			}
+			return r.dev, nil
+		}
+		if servedBefore {
+			os.WriteFile(r.o.Checkpoint+".served", nil, 0o644)
+		}
+		started := time.Now()
+		res := wait(t, r.run(context.Background()), 15*time.Second)
+		want := ExitNoGPU
+		if servedBefore {
+			want = 0
+		}
+		if res.Reason != ReasonNoGPU || res.Code != want {
+			t.Fatalf("result %+v, want %s, %d; log:\n%s", res, ReasonNoGPU, want, r.logs())
+		}
+		if time.Since(started) > 10*time.Second {
+			t.Errorf("took %s", time.Since(started))
+		}
+		mu.Lock()
+		if !slices.Equal(calls, []bool{false, true}) {
+			t.Errorf("listings (sandboxed or not) %v, want outside then inside", calls)
+		}
+		mu.Unlock()
+		select {
+		case <-r.gw.ready:
+			t.Error("the pilot connected")
+		default:
+		}
+		if r.eng.port != 0 || r.speedRuns.Load() != 0 {
+			t.Errorf("the engine started (port %d) or the speed test ran (%d)", r.eng.port, r.speedRuns.Load())
+		}
+		if s := r.summary(); s.Reason != ReasonNoGPU || !strings.Contains(s.Error, "CUDA does not start in the engine's sandbox") {
+			t.Errorf("summary %+v", s)
+		}
+		if l := r.logs(); !strings.Contains(l, "reason="+ReasonNoGPU) {
+			t.Errorf("log:\n%s", l)
+		}
+	}
 }
 
 // Below the speed floor: reason slow, exit 1, the speed in the summary, never connected, and the

@@ -27,7 +27,7 @@ import (
 // only: TCP binds on the engine's port, TCP connects nowhere.
 func TestBuildRuleset(t *testing.T) {
 	sb := Sandbox{Exec: []string{"/opt/bundle/bin", ""}, Read: []string{"/m.gguf"}, Write: []string{"/slot/tmp"},
-		Devices: []string{"/dev"}, Port: 8123}
+		Devices: []string{"/dev"}, OwnThreads: true, Port: 8123}
 	if r := buildRuleset(0, sb); r.handledFS != 0 || r.handledNet != 0 || len(r.paths) != 0 {
 		t.Errorf("no Landlock: %+v", r)
 	}
@@ -85,6 +85,9 @@ func TestBuildRuleset(t *testing.T) {
 		if r.truncateGuard != (abi < 3) {
 			t.Errorf("ABI %d: truncate guard %v", abi, r.truncateGuard)
 		}
+		if !r.ownTask || buildRuleset(abi, Sandbox{}).ownTask {
+			t.Errorf("ABI %d: own threads %v", abi, r.ownTask)
+		}
 	}
 	if r := buildRuleset(4, Sandbox{Exec: []string{"/x"}}); r.handledNet != 0 || len(r.bindPorts) != 0 {
 		t.Errorf("no port, yet network rules: %+v", r)
@@ -139,6 +142,64 @@ func TestLlamaSandbox(t *testing.T) {
 	} {
 		if got := LlamaSandbox(exe, "", nil, "/s", 1).Exec; !slices.Equal(got[:len(want)], want) || got[len(want)] != systemLibraries[0] {
 			t.Errorf("%s: runs %q, want %q", exe, got, want)
+		}
+	}
+}
+
+// llama-server's rules keep /proc read-only: no rule lets it write, create or remove anything in
+// /proc. Its own threads' files (/proc/<pid>/task) are the launcher's one rule (ownTask), and
+// Sandbox paths that would open /proc further are refused.
+func TestLlamaSandboxProcReadOnly(t *testing.T) {
+	sb := LlamaSandbox("/p/engine/b/bin/llama-server", "/p/engine/b/lib", []string{"/p/model.gguf"}, "/slot/engine-tmp", 41234)
+	const read = unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_READ_DIR
+	for abi := 1; abi <= 6; abi++ {
+		r := buildRuleset(abi, *sb)
+		found := false
+		for _, p := range r.paths {
+			if p.path == "/proc" {
+				found = true
+				if p.access != read {
+					t.Errorf("ABI %d: /proc gets %#x, want read only", abi, p.access)
+				}
+			} else if strings.HasPrefix(p.path, "/proc/") || p.path == "/" {
+				t.Errorf("ABI %d: a rule for %s", abi, p.path)
+			}
+		}
+		if !found || !r.ownTask {
+			t.Errorf("ABI %d: /proc rule %v, own threads %v", abi, found, r.ownTask)
+		}
+	}
+	if ownTaskRights != unix.LANDLOCK_ACCESS_FS_WRITE_FILE|unix.LANDLOCK_ACCESS_FS_TRUNCATE {
+		t.Errorf("own threads get %#x", ownTaskRights)
+	}
+	if err := checkSandbox(*sb); err != nil {
+		t.Error(err)
+	}
+	for _, bad := range []Sandbox{{Write: []string{"/proc/self"}}, {Devices: []string{"/proc"}}, {Exec: []string{"/proc/1/root"}},
+		{Write: []string{"/"}}, {Write: []string{"/proc/../proc/sys"}}, {Exec: []string{"usr"}}} {
+		if checkSandbox(bad) == nil {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+}
+
+// The launcher's status: what applied once it started the engine, else why not.
+func TestLaunchStatus(t *testing.T) {
+	if a, err := launchStatus([]byte("applied no_new_privs; Landlock ABI 4: files\n"), nil); err != nil || a != "no_new_privs; Landlock ABI 4: files" {
+		t.Errorf("%q, %v", a, err)
+	}
+	for _, c := range []struct {
+		out  string
+		err  error
+		want string
+	}{
+		{"error landlock rule for /m: permission denied\n", nil, "permission denied"},
+		{"applied x\nerror starting llama-server: no such file or directory\n", nil, "no such file"},
+		{"", nil, "ended before"},
+		{"applied x\n", os.ErrDeadlineExceeded, "did not start"},
+	} {
+		if _, err := launchStatus([]byte(c.out), c.err); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q: %v, want %q", c.out, err, c.want)
 		}
 	}
 }
@@ -209,15 +270,54 @@ func sandboxProbe(base string) {
 	} else {
 		try("ftruncate-rw", err)
 	}
-	try("signal-parent", unix.Kill(os.Getppid(), 0))
+	try("name-thread", nameThread())
+	// Never written: opened for writing and closed at once.
 	other, _ := strconv.Atoi(os.Getenv("ENGINE_TEST_SIGNAL_PID"))
+	try("write-other-comm", openWrite(fmt.Sprintf("/proc/%d/comm", other)))
+	try("write-own-comm", openWrite("/proc/self/comm")) // the process's, not a thread's: not needed
+	try("write-proc-sys", openWrite("/proc/sys/kernel/core_pattern"))
+	try("signal-parent", unix.Kill(os.Getppid(), 0))
 	try("signal-other", unix.Kill(other, 0))
 	os.WriteFile(filepath.Join(base, "rw", "result"), out.Bytes(), 0o600)
 }
 
+// nameThread names another of the process's threads as the GPU's driver does in cuInit
+// (ownThreads): it opens /proc/self/task/<tid>/comm for writing, with O_CREAT and O_TRUNC.
+func nameThread() error {
+	tasks, err := os.ReadDir("/proc/self/task")
+	if err != nil {
+		return err
+	}
+	for _, e := range tasks {
+		if e.Name() == strconv.Itoa(unix.Gettid()) {
+			continue
+		}
+		f, err := os.OpenFile("/proc/self/task/"+e.Name()+"/comm", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o666)
+		if err != nil {
+			return err
+		}
+		_, err = f.WriteString("probe-thread")
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		return err
+	}
+	return errors.New("no other thread")
+}
+
+// openWrite opens path for writing, without truncating, and closes it again: it writes nothing.
+func openWrite(path string) error {
+	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_CLOEXEC, 0)
+	if err == nil {
+		unix.Close(fd)
+	}
+	return err
+}
+
 // The engine started with a sandbox has no_new_privs and, where the kernel has Landlock, reaches only
 // what the sandbox lists (and, with ABI 4, binds only its port and connects nowhere); the agent's
-// own threads keep their access, before and after the start and while the engine runs. On a kernel
+// own threads keep their access, before and after the start and while the engine runs. It may name
+// its own threads in /proc, as the GPU's driver does, and write nothing else there. On a kernel
 // without Landlock the engine still starts, with no_new_privs, and the log says so once.
 func TestSandboxedEngine(t *testing.T) {
 	base := t.TempDir()
@@ -303,9 +403,16 @@ func TestSandboxedEngine(t *testing.T) {
 	abi, _ := landlockABI()
 	want := map[string]string{"proc": "ok", "nnp": "1", "read-allowed": "ok", "write-rw": "ok", "bind-own": "ok",
 		"read-denied": "ok", "write-ro": "ok", "list-base": "ok", "bind-other": "ok", "connect": "ok",
-		"truncate-denied": "ok", "trunc-open-allowed": "ok", "ftruncate-rw": "ok", "signal-parent": "ok", "signal-other": "ok"}
+		"truncate-denied": "ok", "trunc-open-allowed": "ok", "ftruncate-rw": "ok", "name-thread": "ok", "signal-parent": "ok", "signal-other": "ok"}
 	if abi >= 1 {
 		want["read-denied"], want["write-ro"], want["list-base"] = "EACCES", "EACCES", "EACCES"
+		// In /proc only its own threads' files: not another process's (the agent's user may write
+		// it), nor its process's own, nor /proc/sys (root may write it, outside a container; where
+		// /proc/sys is mounted read-only, as in a container, the mount refuses first: EROFS).
+		want["write-other-comm"], want["write-own-comm"], want["write-proc-sys"] = "EACCES", "EACCES", "EACCES"
+		if got["write-proc-sys"] == "EROFS" {
+			want["write-proc-sys"] = "EROFS"
+		}
 		// Truncation: Landlock from ABI 3, the seccomp guard before.
 		want["truncate-denied"], want["trunc-open-allowed"] = "EACCES", "EACCES"
 		if abi < 3 {
@@ -364,29 +471,6 @@ func TestSandboxFailsClosed(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if _, err := os.Stat(pidFile); err == nil {
 		t.Error("the engine ran")
-	}
-}
-
-// The sandbox is never applied to the main thread, the thread group leader whose domain decides
-// who may signal the whole process. The case is forced here on the real main thread (the test
-// binary's main goroutine is locked to it, mainthread_linux_test.go): the work runs on another
-// thread. And many starts from goroutines never run it on the main thread.
-func TestGoOffMainThread(t *testing.T) {
-	got := make(chan int, 1)
-	onMain(func() {
-		if !onMainThread() {
-			t.Error("onMain did not run on the main thread")
-		}
-		offMainThread(func() { got <- unix.Gettid() })
-	})
-	if tid := <-got; tid == unix.Getpid() {
-		t.Fatal("the work ran on the main thread")
-	}
-	for range 2000 {
-		goOffMainThread(func() { got <- unix.Gettid() })
-		if <-got == unix.Getpid() {
-			t.Fatal("the work ran on the main thread")
-		}
 	}
 }
 

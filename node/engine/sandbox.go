@@ -29,6 +29,9 @@ type Sandbox struct {
 	Write []string
 	// Devices: read, write and ioctl these device files (or below these folders): the GPU's.
 	Devices []string
+	// OwnThreads: the engine may also write and truncate (never create or remove) the files of its
+	// own threads, /proc/<its pid>/task (ownThreads); the rest of /proc stays as listed above.
+	OwnThreads bool
 	// Port is the only TCP port the engine may bind (its 127.0.0.1 port); 0: no network rules.
 	Port int
 }
@@ -38,8 +41,9 @@ type Sandbox struct {
 // without (a llama-server given by hand), only the program itself and a lib/ folder beside its
 // folder, if there is one, never the rest of the tree it is in. It may also run the system's
 // libraries; read the files in read (the model, its key file) and what the loader and the GPU's
-// driver read (/proc, /sys, the loader's cache); write below scratch (its temporary folder); use the
-// GPU's device files and a few harmless ones (engineDevices); and bind port.
+// driver read (/proc, /sys, the loader's cache); write its own threads' files in /proc (ownThreads);
+// write below scratch (its temporary folder); use the GPU's device files and a few harmless ones
+// (engineDevices); and bind port.
 func LlamaSandbox(exe, libDir string, read []string, scratch string, port int) *Sandbox {
 	var exec []string
 	if libDir != "" {
@@ -51,11 +55,12 @@ func LlamaSandbox(exe, libDir string, read []string, scratch string, port int) *
 		}
 	}
 	return &Sandbox{
-		Exec:    append(exec, systemLibraries...),
-		Read:    append(append([]string(nil), read...), systemFiles...),
-		Write:   []string{scratch},
-		Devices: engineDevices(),
-		Port:    port,
+		Exec:       append(exec, systemLibraries...),
+		Read:       append(append([]string(nil), read...), systemFiles...),
+		Write:      []string{scratch},
+		Devices:    engineDevices(),
+		OwnThreads: true,
+		Port:       port,
 	}
 }
 
@@ -81,3 +86,12 @@ var (
 	systemLibraries = []string{"/usr", "/lib", "/lib64", "/lib32", "/libx32"}
 	systemFiles     = []string{"/etc/ld.so.cache", "/etc/ld.so.preload", "/proc", "/sys"}
 )
+
+// ownThreads: NVIDIA's driver (580; 530 does not) names its helper threads in cuInit by opening
+// /proc/self/task/<tid>/comm for writing, with O_TRUNC, and fails when it cannot, with
+// CUDA_ERROR_OPERATING_SYSTEM ("OS call failed or operation not supported on this OS"):
+// llama-server then finds no GPU and runs on the CPU. Those files are below the engine's own
+// /proc/<pid>/task, which does not exist before the engine does, and a Landlock rule names a file
+// that exists: the engine starts through a launcher (launcher.go), the agent's own program, which
+// adds that rule in the engine's process (the same pid after exec) before it starts llama-server.
+// All of /proc writable would let an engine running as root write /proc/sys (core_pattern).

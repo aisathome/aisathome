@@ -2,6 +2,7 @@
 package engine
 
 import (
+	"context"
 	"io"
 	"os"
 	"os/exec"
@@ -21,12 +22,15 @@ type proc struct {
 }
 
 // start starts c with its output to out.
-func start(c Command, out io.Writer) (*proc, error) {
+func start(c Command, out io.Writer) (*proc, error) { return startOut(c, out, out) }
+
+// startOut starts c with its stdout and stderr to those writers (nil: discarded).
+func startOut(c Command, stdout, stderr io.Writer) (*proc, error) {
 	cmd := exec.Command(c.Path, c.Args...)
 	// Later entries win, so c.Env overrides the agent's own environment.
 	cmd.Env = append(os.Environ(), c.Env...)
 	cmd.Dir = c.Dir
-	cmd.Stdout, cmd.Stderr = out, out
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	// The output is copied through a pipe; do not wait for it long after the process ended
 	// (a process the engine started could hold the pipe open).
 	cmd.WaitDelay = 5 * time.Second
@@ -39,6 +43,25 @@ func start(c Command, out io.Writer) (*proc, error) {
 		close(p.exited)
 	}()
 	return p, nil
+}
+
+// Run runs c once, as the supervisor starts the engine (in its Sandbox, if it has one), until it
+// ends, with its stdout and stderr to those writers (nil: discarded). When ctx ends first, the
+// process is stopped and ctx's error returned. A failed start is the start's error; an exit other
+// than 0 is an *exec.ExitError.
+func Run(ctx context.Context, c Command, stdout, stderr io.Writer) error {
+	p, err := startOut(c, stdout, stderr)
+	if err != nil {
+		return err
+	}
+	defer p.release()
+	select {
+	case err := <-p.done:
+		return err
+	case <-ctx.Done():
+		p.stop(time.Second)
+		return ctx.Err()
+	}
 }
 
 func (p *proc) pid() int { return p.cmd.Process.Pid }
