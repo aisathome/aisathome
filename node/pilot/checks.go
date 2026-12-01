@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -71,8 +72,11 @@ func parseDevices(out []byte) (Device, error) {
 		}
 		return Device{Name: m[1], Desc: strings.TrimSpace(m[2]), TotalMiB: total, FreeMiB: free}, nil
 	}
-	return Device{}, errors.New("the engine lists no GPU (is the NVIDIA driver installed, and did the BOINC client assign a GPU?)")
+	return Device{}, errNoGPU
 }
+
+// errNoGPU: the engine ran and listed no GPU.
+var errNoGPU = errors.New("the engine lists no GPU (is the NVIDIA driver installed, and did the BOINC client assign a GPU?)")
 
 // listDevicesWait bounds `llama-server --list-devices` (it initialises CUDA, a few seconds).
 const listDevicesWait = time.Minute
@@ -80,17 +84,19 @@ const listDevicesWait = time.Minute
 // listDevices runs the engine with --list-devices in the engine's own environment, and in cmd's
 // Sandbox when it has one. Its own messages go to out (the engine's log, which stays on the
 // machine), never into the error: the pilot's log is shown on the project's public result page,
-// and a loader error names local paths.
+// and a loader error names local paths (a failed start's error keeps only their last elements).
+// errNoGPU when the engine ran and listed none.
 func listDevices(ctx context.Context, cmd engine.Command, out io.Writer) (Device, error) {
 	ctx, cancel := context.WithTimeout(ctx, listDevicesWait)
 	defer cancel()
 	c := engine.Command{Path: cmd.Path, Args: []string{"--list-devices"}, Env: cmd.Env, Dir: cmd.Dir, Sandbox: cmd.Sandbox}
-	var stdout bytes.Buffer
+	var stdout syncBuffer // a process that cannot be stopped may still write after Run
 	err := engine.Run(ctx, c, &stdout, out)
+	listed := stdout.Bytes()
 	if out != nil {
-		out.Write(stdout.Bytes())
+		out.Write(listed)
 	}
-	if d, perr := parseDevices(stdout.Bytes()); perr == nil {
+	if d, perr := parseDevices(listed); perr == nil {
 		return d, nil
 	} else if err == nil {
 		return Device{}, perr
@@ -105,8 +111,15 @@ func listDevices(ctx context.Context, cmd engine.Command, out io.Writer) (Device
 	if out != nil {
 		fmt.Fprintf(out, "the engine could not be started to list the GPUs: %v\n", err)
 	}
-	return Device{}, errors.New("the engine could not be started to list the GPUs (why is in engine.log)")
+	return Device{}, fmt.Errorf("the engine could not be started to list the GPUs: %s", basePaths(err.Error()))
 }
+
+// localPath is an absolute path in an error message.
+var localPath = regexp.MustCompile(`(/[^/\s:'"]+)+/([^/\s:'"]*)`)
+
+// basePaths keeps only the last element of each absolute path in s, for the pilot's log, which is
+// public: the folders above can name the volunteer.
+func basePaths(s string) string { return localPath.ReplaceAllString(s, ".../$2") }
 
 // pickTier chooses the tier: the one named, or with TierAuto the tier whose model file has the
 // model's size, else the card's tier. It says how it chose ("flag", "file" or "card").
@@ -394,4 +407,23 @@ func slowAgainError(d Device, p speedPass, minTPS float64) error {
 		"It is tested again from %s. If other programs used the GPU during the test, or its clocks or power "+
 		"limit are lowered, undo that", d.Desc, p.TPS, p.At.UTC().Format(time.RFC3339), minTPS,
 		p.At.Add(slowCacheFor).UTC().Format(time.RFC3339))
+}
+
+// syncBuffer is a bytes.Buffer that one goroutine may write while another reads a copy.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+// Bytes is a copy of what was written so far.
+func (s *syncBuffer) Bytes() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return bytes.Clone(s.b.Bytes())
 }

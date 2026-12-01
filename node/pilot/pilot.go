@@ -13,8 +13,9 @@
 //     engine runs, even its device listing; a match is remembered for that file), the card cannot
 //     hold its tier or is below the speed floor (checked before it connects, since no installer
 //     ran): exits 1 without connecting, with the reason "engine" or "slow";
-//   - when the engine finds no GPU in its sandbox (Linux), though it does outside it: exits
-//     ExitNoGPU (3) without connecting, with the reason "no_gpu", before the model loads;
+//   - when the engine lists no GPU in its sandbox (Linux), though it does outside it: exits
+//     ExitNoGPU (3) without connecting, with the reason "no_gpu", before the model loads; when it
+//     cannot list the GPUs there at all: exits 1 with the reason "sandbox";
 //   - when the engine keeps failing: leaves, exits 1 (BOINC reports an error), unless it has
 //     served an answer, in this run or an earlier run of the same task: then it exits 0, so that
 //     BOINC validates the result and the work served earns its credit (the close reason and the
@@ -66,13 +67,17 @@ const (
 	ReasonTime    = "time"
 	ReasonEngine  = "engine"
 	ReasonSlow    = "slow" // below the speed floor: it never connected
-	// ReasonNoGPU: the engine finds no GPU in its sandbox, though it does outside it (CUDA cannot
-	// start there): it never connected, and exits with ExitNoGPU.
+	// ReasonNoGPU: the engine, run in its sandbox, lists no GPU, though it does outside it (CUDA
+	// cannot start there): it never connected, and exits with ExitNoGPU.
 	ReasonNoGPU = "no_gpu"
+	// ReasonSandbox: the engine could not list the GPUs in its sandbox at all (the sandbox could
+	// not be applied, the engine failed or did not answer in time): it never connected.
+	ReasonSandbox = "sandbox"
 )
 
-// ExitNoGPU is the exit code with ReasonNoGPU (unless the task served before: then 0, as with
-// "engine"), which BOINC keeps as the result's exit status, apart from the other refusals' 1.
+// ExitNoGPU is the pilot's exit code with ReasonNoGPU (unless the task served before: then 0, as
+// with "engine"). BOINC's stock wrapper reports any other exit than 0 as its own failure (195),
+// so the reason is told apart by the pilot's log and summary, not the result's exit status.
 const ExitNoGPU = 3
 
 // Options is one pilot's command line.
@@ -442,17 +447,22 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 			if ctx.Err() != nil {
 				return stopped(start)
 			}
-			err = fmt.Errorf("CUDA does not start in the engine's sandbox: the engine lists the GPU outside "+
-				"it but not in it (its messages are in engine.log): %w", err)
-			log.Error("pilot cannot serve", "reason", ReasonNoGPU, "err", err)
-			writeSummary(o.Summary, Summary{Agent: node.AgentVersion(), Reason: ReasonNoGPU,
-				ServedSeconds: int64(d.Now().Sub(start) / time.Second), Tier: tier.Name, Error: err.Error()}, log)
-			code := engineExitCode(servedBefore(o))
-			if code != 0 {
-				code = ExitNoGPU
+			reason, code := ReasonSandbox, engineExitCode(servedBefore(o))
+			if errors.Is(err, errNoGPU) {
+				reason = ReasonNoGPU
+				err = fmt.Errorf("CUDA does not start in the engine's sandbox: the engine lists the GPU outside "+
+					"it but not in it (its messages are in engine.log): %w", err)
+				if code != 0 {
+					code = ExitNoGPU
+				}
+			} else {
+				err = fmt.Errorf("the engine could not list the GPUs in its sandbox: %w", err)
 			}
-			log.Info("pilot ended", "reason", ReasonNoGPU, "requests", 0, "code", code)
-			return Result{Reason: ReasonNoGPU, Code: code}
+			log.Error("pilot cannot serve", "reason", reason, "err", err)
+			writeSummary(o.Summary, Summary{Agent: node.AgentVersion(), Reason: reason,
+				ServedSeconds: int64(d.Now().Sub(start) / time.Second), Tier: tier.Name, Error: err.Error()}, log)
+			log.Info("pilot ended", "reason", reason, "requests", 0, "code", code)
+			return Result{Reason: reason, Code: code}
 		}
 	}
 

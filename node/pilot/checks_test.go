@@ -253,58 +253,83 @@ func TestCardRefusals(t *testing.T) {
 }
 
 // The engine lists the card outside its sandbox but not in it (a driver that needs what the
-// sandbox does not allow): the pilot ends at once with no_gpu and ExitNoGPU, before the engine
-// starts, the speed test runs or it connects; 0 for a task that served before.
+// sandbox does not allow): the pilot ends at once with no_gpu and ExitNoGPU (0 for a task that
+// served before), before the engine starts, the speed test runs or it connects. A listing that
+// fails in the sandbox for another reason (the sandbox, a timeout) ends it with "sandbox", exit 1,
+// and that error.
 func TestNoGPUInSandbox(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the sandbox is Linux-only")
 	}
-	for _, servedBefore := range []bool{false, true} {
-		r := newRig(t)
-		var calls []bool // whether each listing had a sandbox
-		var mu sync.Mutex
-		r.d.Devices = func(_ context.Context, c engine.Command) (Device, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			calls = append(calls, c.Sandbox != nil)
-			if c.Sandbox != nil {
-				return Device{}, errors.New("the engine lists no GPU")
+	for _, c := range []struct {
+		name         string
+		err          error
+		servedBefore bool
+		reason       string
+		code         int
+		says         string
+	}{
+		{"no GPU", errNoGPU, false, ReasonNoGPU, ExitNoGPU, "CUDA does not start in the engine's sandbox"},
+		{"no GPU, served before", errNoGPU, true, ReasonNoGPU, 0, "CUDA does not start in the engine's sandbox"},
+		{"sandbox failed", errors.New("the engine could not be started to list the GPUs: engine sandbox: landlock rule for .../m: permission denied"),
+			false, ReasonSandbox, 1, "could not list the GPUs in its sandbox: the engine could not be started to list the GPUs: engine sandbox: landlock rule"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			var calls []bool // whether each listing had a sandbox
+			var mu sync.Mutex
+			r.d.Devices = func(_ context.Context, cmd engine.Command) (Device, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				calls = append(calls, cmd.Sandbox != nil)
+				if cmd.Sandbox != nil {
+					return Device{}, c.err
+				}
+				return r.dev, nil
 			}
-			return r.dev, nil
-		}
-		if servedBefore {
-			os.WriteFile(r.o.Checkpoint+".served", nil, 0o644)
-		}
-		started := time.Now()
-		res := wait(t, r.run(context.Background()), 15*time.Second)
-		want := ExitNoGPU
-		if servedBefore {
-			want = 0
-		}
-		if res.Reason != ReasonNoGPU || res.Code != want {
-			t.Fatalf("result %+v, want %s, %d; log:\n%s", res, ReasonNoGPU, want, r.logs())
-		}
-		if time.Since(started) > 10*time.Second {
-			t.Errorf("took %s", time.Since(started))
-		}
-		mu.Lock()
-		if !slices.Equal(calls, []bool{false, true}) {
-			t.Errorf("listings (sandboxed or not) %v, want outside then inside", calls)
-		}
-		mu.Unlock()
-		select {
-		case <-r.gw.ready:
-			t.Error("the pilot connected")
-		default:
-		}
-		if r.eng.port != 0 || r.speedRuns.Load() != 0 {
-			t.Errorf("the engine started (port %d) or the speed test ran (%d)", r.eng.port, r.speedRuns.Load())
-		}
-		if s := r.summary(); s.Reason != ReasonNoGPU || !strings.Contains(s.Error, "CUDA does not start in the engine's sandbox") {
-			t.Errorf("summary %+v", s)
-		}
-		if l := r.logs(); !strings.Contains(l, "reason="+ReasonNoGPU) {
-			t.Errorf("log:\n%s", l)
+			if c.servedBefore {
+				os.WriteFile(r.o.Checkpoint+".served", nil, 0o644)
+			}
+			started := time.Now()
+			res := wait(t, r.run(context.Background()), 15*time.Second)
+			if res.Reason != c.reason || res.Code != c.code {
+				t.Fatalf("result %+v, want %s, %d; log:\n%s", res, c.reason, c.code, r.logs())
+			}
+			if time.Since(started) > 10*time.Second {
+				t.Errorf("took %s", time.Since(started))
+			}
+			mu.Lock()
+			if !slices.Equal(calls, []bool{false, true}) {
+				t.Errorf("listings (sandboxed or not) %v, want outside then inside", calls)
+			}
+			mu.Unlock()
+			select {
+			case <-r.gw.ready:
+				t.Error("the pilot connected")
+			default:
+			}
+			if r.eng.port != 0 || r.speedRuns.Load() != 0 {
+				t.Errorf("the engine started (port %d) or the speed test ran (%d)", r.eng.port, r.speedRuns.Load())
+			}
+			if s := r.summary(); s.Reason != c.reason || !strings.Contains(s.Error, c.says) {
+				t.Errorf("summary %+v, want %q", s, c.says)
+			}
+			if l := r.logs(); !strings.Contains(l, "reason="+c.reason) {
+				t.Errorf("log:\n%s", l)
+			}
+		})
+	}
+}
+
+func TestBasePaths(t *testing.T) {
+	for in, want := range map[string]string{
+		"engine sandbox: landlock rule for /home/alice/boinc/slots/0/model.gguf: permission denied": "engine sandbox: landlock rule for .../model.gguf: permission denied",
+		"fork/exec /tmp/x/none: no such file or directory":                                          "fork/exec .../none: no such file or directory",
+		"no path here":    "no path here",
+		"/proc/self/task": ".../task",
+	} {
+		if got := basePaths(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
 		}
 	}
 }
@@ -636,8 +661,11 @@ printf 'Available devices:\n  CUDA0: NVIDIA GeForce RTX 4080 (16375 MiB, 15800 M
 		t.Errorf("missing program: %v", err)
 	}
 	none := script("none", "echo 'Available devices:'\n")
-	if _, err := listDevices(context.Background(), none, nil); err == nil {
-		t.Error("no device listed, no error")
+	if _, err := listDevices(context.Background(), none, nil); !errors.Is(err, errNoGPU) {
+		t.Errorf("no device listed: %v", err)
+	}
+	if _, err := listDevices(context.Background(), bad, nil); errors.Is(err, errNoGPU) {
+		t.Errorf("a failing engine is not one that lists no GPU: %v", err)
 	}
 }
 

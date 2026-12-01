@@ -38,10 +38,13 @@ const (
 		unix.LANDLOCK_ACCESS_FS_MAKE_REG
 	deviceRights = readRights | unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_TRUNCATE |
 		unix.LANDLOCK_ACCESS_FS_IOCTL_DEV
-	// ownTaskRights, on the engine's own /proc/<pid>/task (Sandbox.OwnThreads): write and truncate
+	// ownTaskRights, on the engine's own /proc/self/task (Sandbox.OwnThreads): write and truncate
 	// (the driver opens with O_TRUNC; without TRUNCATE, ABI 3 and later refuse it), nothing more.
 	ownTaskRights = unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_TRUNCATE
 )
+
+// ownTaskDir is the calling process's threads' folder, as procfs resolves "self".
+const ownTaskDir = "/proc/self/task"
 
 // pathRule allows access below path.
 type pathRule struct {
@@ -60,7 +63,7 @@ type ruleset struct {
 	// truncateGuard: ABI 1 and 2 do not control truncation (LANDLOCK_ACCESS_FS_TRUNCATE is ABI 3), so
 	// a seccomp filter refuses what Landlock cannot see (truncateGuardFilter).
 	truncateGuard bool
-	// ownTask: restrictThread adds ownTaskRights on /proc/<the caller's pid>/task (Sandbox.OwnThreads).
+	// ownTask: restrictThread adds ownTaskRights on the caller's ownTaskDir (Sandbox.OwnThreads).
 	ownTask bool
 }
 
@@ -148,7 +151,7 @@ func landlockABI() (int, error) {
 // log. A path that does not exist is left out. Any other failure returns an error, and the thread
 // must then start nothing: the engine never runs with less than the kernel supports.
 //
-// With r.ownTask it also allows writing below /proc/<pid>/task, the process's own threads, and
+// With r.ownTask it also allows writing below /proc/self/task, the process's own threads, and
 // leaves that folder open (O_PATH, without close-on-exec) for the program it executes: the rule
 // holds the folder's inode, and procfs makes a new inode for a folder whose entry the kernel
 // dropped from its cache, which an open file prevents.
@@ -182,14 +185,15 @@ func restrictThread(r ruleset) (string, error) {
 		}
 	}
 	if r.ownTask {
-		task := fmt.Sprintf("/proc/%d/task", unix.Getpid())
-		fd, err := unix.Open(task, unix.O_PATH|unix.O_DIRECTORY, 0) // kept open across exec, above
+		// /proc/self as procfs resolves it, in the pid namespace /proc was mounted for (a pid
+		// from getpid could name another process there). Kept open across exec, above.
+		fd, err := unix.Open(ownTaskDir, unix.O_PATH|unix.O_DIRECTORY, 0)
 		if err != nil {
-			return "", fmt.Errorf("own threads (%s): %w", task, err)
+			return "", fmt.Errorf("own threads (%s): %w", ownTaskDir, err)
 		}
 		if err := addFDRule(int(rfd), fd, ownTaskRights&r.handledFS); err != nil {
 			unix.Close(fd)
-			return "", fmt.Errorf("landlock rule for %s: %w", task, err)
+			return "", fmt.Errorf("landlock rule for %s: %w", ownTaskDir, err)
 		}
 	}
 	for _, port := range r.bindPorts {

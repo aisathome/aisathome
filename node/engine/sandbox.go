@@ -30,7 +30,7 @@ type Sandbox struct {
 	// Devices: read, write and ioctl these device files (or below these folders): the GPU's.
 	Devices []string
 	// OwnThreads: the engine may also write and truncate (never create or remove) the files of its
-	// own threads, /proc/<its pid>/task (ownThreads); the rest of /proc stays as listed above.
+	// own threads, /proc/self/task in its process (ownThreads); the rest of /proc stays as listed.
 	OwnThreads bool
 	// Port is the only TCP port the engine may bind (its 127.0.0.1 port); 0: no network rules.
 	Port int
@@ -93,5 +93,6 @@ var (
 // llama-server then finds no GPU and runs on the CPU. Those files are below the engine's own
 // /proc/<pid>/task, which does not exist before the engine does, and a Landlock rule names a file
 // that exists: the engine starts through a launcher (launcher.go), the agent's own program, which
-// adds that rule in the engine's process (the same pid after exec) before it starts llama-server.
+// adds that rule in the engine's process (the same process after exec; the folder opened as
+// /proc/self/task, as procfs resolves it) before it starts llama-server.
 // All of /proc writable would let an engine running as root write /proc/sys (core_pattern).

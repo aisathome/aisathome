@@ -48,7 +48,8 @@ func startOut(c Command, stdout, stderr io.Writer) (*proc, error) {
 // Run runs c once, as the supervisor starts the engine (in its Sandbox, if it has one), until it
 // ends, with its stdout and stderr to those writers (nil: discarded). When ctx ends first, the
 // process is stopped and ctx's error returned. A failed start is the start's error; an exit other
-// than 0 is an *exec.ExitError.
+// than 0 is an *exec.ExitError. Run returns once the output is copied, except when the process
+// could not be stopped: the writers must then allow writes from another goroutine.
 func Run(ctx context.Context, c Command, stdout, stderr io.Writer) error {
 	p, err := startOut(c, stdout, stderr)
 	if err != nil {
@@ -56,10 +57,17 @@ func Run(ctx context.Context, c Command, stdout, stderr io.Writer) error {
 	}
 	defer p.release()
 	select {
-	case err := <-p.done:
+	case <-p.exited: // Wait returned: the output is copied
+		err := <-p.done
 		return err
 	case <-ctx.Done():
 		p.stop(time.Second)
+		t := time.NewTimer(2 * p.cmd.WaitDelay)
+		defer t.Stop()
+		select {
+		case <-p.exited:
+		case <-t.C:
+		}
 		return ctx.Err()
 	}
 }

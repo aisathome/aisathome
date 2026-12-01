@@ -26,9 +26,19 @@ const (
 	launcherWait = 30 * time.Second
 )
 
+// The launcher runs on the main thread, the thread group leader (init below; Go runs main on the
+// thread an init locked): the agent's parent-death signal is set on that thread, a thread Go
+// creates has none, and exec keeps the signal only when the leader executes.
+func init() {
+	if len(os.Args) > 1 && os.Args[1] == LauncherCommand {
+		runtime.LockOSThread()
+	}
+}
+
 // RunLauncher is LauncherCommand: args are "--", the engine's program and its arguments. It returns
 // only on failure, with the exit code, after writing why to the status pipe.
 func RunLauncher(args []string) int {
+	agent := os.Getppid()
 	if _, err := unix.FcntlInt(launcherStatusFD, unix.F_GETFD, 0); err != nil {
 		fmt.Fprintln(os.Stderr, LauncherCommand+" is the agent's own: it starts the engine in its sandbox")
 		return 2
@@ -63,11 +73,22 @@ func RunLauncher(args []string) int {
 		return fail(err)
 	}
 	// The rules apply to this thread, which then executes the engine: the engine is this process,
-	// with this pid, and has only this thread's rights.
+	// with this pid, and has only this thread's rights. It must be the leader (init, above).
 	runtime.LockOSThread()
+	if unix.Gettid() != unix.Getpid() {
+		return fail(errors.New("the launcher is not on its main thread"))
+	}
 	applied, err := restrictThread(buildRuleset(abi, sb))
 	if err != nil {
 		return fail(err)
+	}
+	// The agent's parent-death signal, once more on this thread (as Go's own fork does), and the
+	// agent still there: else the engine would outlive it.
+	if err := unix.Prctl(unix.PR_SET_PDEATHSIG, uintptr(unix.SIGKILL), 0, 0, 0); err != nil {
+		return fail(fmt.Errorf("parent-death signal: %w", err))
+	}
+	if os.Getppid() != agent {
+		return fail(errors.New("the agent is gone"))
 	}
 	fmt.Fprintf(status, "applied %s\n", applied)
 	err = unix.Exec(args[1], args[1:], os.Environ())
@@ -94,27 +115,31 @@ func launch(start func(self string, files []*os.File) error, sb *Sandbox) (strin
 		return "", err
 	}
 	defer specR.Close()
+	defer specW.Close()
 	statusR, statusW, err := os.Pipe()
 	if err != nil {
-		specW.Close()
 		return "", err
 	}
 	defer statusR.Close()
-	// A few kB: within the pipe's buffer, so it is written before the launcher runs.
-	_, err = specW.Write(spec)
-	specW.Close()
-	if err != nil {
-		statusW.Close()
-		return "", err
-	}
 	err = start(self, []*os.File{specR, statusW}) // fds 3 and 4 in the launcher
+	specR.Close()
 	statusW.Close()
 	if err != nil {
 		return "", err
 	}
-	statusR.SetReadDeadline(time.Now().Add(launcherWait))
+	// Written once the launcher, its reader, runs, within the same bound as its start: a spec
+	// larger than the pipe's buffer cannot block the agent.
+	deadline := time.Now().Add(launcherWait)
+	specW.SetWriteDeadline(deadline)
+	_, werr := specW.Write(spec)
+	specW.Close()
+	statusR.SetReadDeadline(deadline)
 	out, err := io.ReadAll(io.LimitReader(statusR, 64<<10))
-	return launchStatus(out, err)
+	applied, err := launchStatus(out, err)
+	if err == nil && werr != nil { // cannot be: it read the whole spec
+		err = fmt.Errorf("the launcher did not take its sandbox: %w", werr)
+	}
+	return applied, err
 }
 
 // launchStatus reads the launcher's status lines: what applied, or why it failed.
