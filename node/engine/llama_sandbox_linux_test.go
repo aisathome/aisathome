@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,13 +19,23 @@ import (
 
 // TestLlamaServerSandboxed runs a real llama-server as the BOINC pilot does: the standard tier's
 // command with a small context, an API key file, and LlamaSandbox (no_new_privs, Landlock where the
-// kernel has it). It loads the model (on the GPU if CUDA_VISIBLE_DEVICES names one), answers a chat
-// with the key and refuses /slots without it. It needs AISATHOME_LLAMA_SERVER and
+// kernel has it). It loads the model, answers a chat with the key and refuses /slots without it.
+// With a GPU named in CUDA_VISIBLE_DEVICES (the GPU check before an app version ships), the card
+// must be listed in the sandbox and the serving engine itself must hold at least half the model's
+// size in GPU memory (nvidia-smi), so a CPU fallback fails it. It needs AISATHOME_LLAMA_SERVER and
 // AISATHOME_SMOKE_MODEL, and AISATHOME_LLAMA_LIB for a bundle's lib/ folder; otherwise it is skipped.
 func TestLlamaServerSandboxed(t *testing.T) {
 	exe, model := os.Getenv("AISATHOME_LLAMA_SERVER"), os.Getenv("AISATHOME_SMOKE_MODEL")
 	if exe == "" || model == "" {
 		t.Skip("AISATHOME_LLAMA_SERVER and AISATHOME_SMOKE_MODEL not set")
+	}
+	// llama-server reads LLAMA_ARG_* as arguments (LLAMA_ARG_DEVICE=none would keep it off the
+	// GPU): none from the caller's environment.
+	for _, kv := range os.Environ() {
+		if k, v, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "LLAMA_ARG_") {
+			os.Unsetenv(k)
+			t.Cleanup(func() { os.Setenv(k, v) })
+		}
 	}
 	lib := os.Getenv("AISATHOME_LLAMA_LIB")
 	dir := t.TempDir()
@@ -97,6 +108,17 @@ func TestLlamaServerSandboxed(t *testing.T) {
 	if !strings.Contains(string(status), "NoNewPrivs:\t1") {
 		t.Error("llama-server runs without no_new_privs")
 	}
+	if os.Getenv("CUDA_VISIBLE_DEVICES") != "" {
+		fi, _ := os.Stat(model)
+		used, err := gpuMiB(s.Status().PID)
+		if err != nil {
+			t.Fatalf("GPU memory of the engine: %v", err)
+		}
+		if want := int(fi.Size() >> 21); used < want { // half the model, in MiB
+			t.Errorf("the serving engine holds %d MiB on the GPU, want at least %d: it runs on the CPU", used, want)
+		}
+		t.Logf("the serving engine holds %d MiB on the GPU", used)
+	}
 	req, _ := http.NewRequest(http.MethodPost, base+"/v1/chat/completions",
 		strings.NewReader(`{"messages":[{"role":"user","content":"Name three rivers."}],"max_tokens":16,"temperature":0}`))
 	req.Header.Set("Authorization", "Bearer "+key)
@@ -124,4 +146,21 @@ func TestLlamaServerSandboxed(t *testing.T) {
 	if abi, _ := landlockABI(); abi > 0 && !strings.Contains(logs.String(), fmt.Sprintf("Landlock ABI %d", abi)) {
 		t.Errorf("the kernel has Landlock ABI %d, but the engine's sandbox did not apply it", abi)
 	}
+}
+
+// gpuMiB is the GPU memory process pid holds, by nvidia-smi.
+func gpuMiB(pid int) (int, error) {
+	out, err := exec.Command("nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits").Output()
+	if err != nil {
+		return 0, fmt.Errorf("nvidia-smi: %w", err)
+	}
+	total := 0
+	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		p, m, _ := strings.Cut(l, ",")
+		if strings.TrimSpace(p) == strconv.Itoa(pid) {
+			n, _ := strconv.Atoi(strings.TrimSpace(m))
+			total += n
+		}
+	}
+	return total, nil
 }

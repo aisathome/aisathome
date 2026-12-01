@@ -78,8 +78,11 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
   - **Outside the sandbox:** the card's listing (`--list-devices`, above). The first CUDA program
     after a boot may have the driver load its modules through `nvidia-modprobe`, a setuid program
     that `no_new_privs` would stop. The listing then runs again in the sandbox: when the card is
-    not listed there, the task ends at once with the reason `no_gpu` and exit code 3 (0 if the
-    task served before), rather than after an hour of a failed speed test on the CPU.
+    not listed there, the task ends at once with the reason `no_gpu` (the pilot exits 3, or 0 if
+    the task served before), rather than after an hour of a failed speed test on the CPU; when the
+    listing cannot run there at all (the sandbox, a timeout), with the reason `sandbox` and the
+    error. The stock wrapper reports any failing exit as its own (195), so the reason is told
+    apart in the pilot's log (stderr) and `summary.json`, not by the result's exit status.
   - **By hand:** a `--llama-server` given by hand (not the bundle) may run only that program and a
     `lib/` beside its `bin/`.
   - **Tested** with the pinned build (b12774) on an RTX 4090 under Landlock ABI 1 (Linux 5.15),
@@ -90,7 +93,8 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
     pilot does: `CUDA_VISIBLE_DEVICES=0 AISATHOME_LLAMA_SERVER=<bundle>/bin/llama-server
     AISATHOME_LLAMA_LIB=<bundle>/lib AISATHOME_SMOKE_MODEL=<model.gguf> go test -count=1 -v -run
     '^TestLlamaServerSandboxed$' ./node/engine/` (or the test binary, `go test -c`, copied to the
-    host). The card must be listed in the sandbox and the model served;
+    host). The card must be listed in the sandbox, and the serving engine must hold the model in
+    GPU memory (`nvidia-smi`); `LLAMA_ARG_*` variables are cleared for it;
 - runs the installer's speed test before it connects, since no installer ran on the machine: at
   least 20 tokens/s after a 32,000-token prompt (`--min-tps`; 0 measures and never refuses). Below
   that it ends with the reason `slow` and exits 1 without connecting. A pass is remembered for 7

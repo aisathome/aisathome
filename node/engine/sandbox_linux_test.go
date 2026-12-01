@@ -204,7 +204,15 @@ func TestLaunchStatus(t *testing.T) {
 	}
 }
 
-func init() { extraModes["probe"] = sandboxProbe }
+func init() {
+	extraModes["probe"] = sandboxProbe
+	// An agent whose sandboxed engine is "serve <pidfile>" (through the launcher), until killed.
+	extraModes["sandboxed-agent"] = func(arg string) {
+		c := helper("serve", arg)
+		c.Sandbox = LlamaSandbox(c.Path, "", nil, filepath.Dir(arg), 0)
+		New(c, Options{}).Run(context.Background())
+	}
+}
 
 // sandboxProbe runs as the sandboxed engine: it tries what the sandbox allows and denies, and writes
 // one line per try into <base>/rw/result ("name ok" or "name <errno>").
@@ -271,6 +279,7 @@ func sandboxProbe(base string) {
 		try("ftruncate-rw", err)
 	}
 	try("name-thread", nameThread())
+	fmt.Fprintf(&out, "own-task-fd %s\n", ownTaskFD())
 	// Never written: opened for writing and closed at once.
 	other, _ := strconv.Atoi(os.Getenv("ENGINE_TEST_SIGNAL_PID"))
 	try("write-other-comm", openWrite(fmt.Sprintf("/proc/%d/comm", other)))
@@ -303,6 +312,27 @@ func nameThread() error {
 		return err
 	}
 	return errors.New("no other thread")
+}
+
+// ownTaskFD says whether the process holds the folder its own-threads rule is on open (the
+// launcher's, across exec), and that it is /proc/self/task as procfs resolves it: "ok", "none".
+func ownTaskFD() string {
+	var want unix.Stat_t
+	if err := unix.Stat("/proc/self/task", &want); err != nil {
+		return err.Error()
+	}
+	fds, _ := os.ReadDir("/proc/self/fd")
+	for _, e := range fds {
+		fd, err := strconv.Atoi(e.Name())
+		if err != nil || fd <= 2 {
+			continue
+		}
+		var st unix.Stat_t
+		if unix.Fstat(fd, &st) == nil && st.Dev == want.Dev && st.Ino == want.Ino {
+			return "ok"
+		}
+	}
+	return "none"
 }
 
 // openWrite opens path for writing, without truncating, and closes it again: it writes nothing.
@@ -401,10 +431,11 @@ func TestSandboxedEngine(t *testing.T) {
 		got[k] = v
 	}
 	abi, _ := landlockABI()
-	want := map[string]string{"proc": "ok", "nnp": "1", "read-allowed": "ok", "write-rw": "ok", "bind-own": "ok",
+	want := map[string]string{"proc": "ok", "nnp": "1", "own-task-fd": "none", "read-allowed": "ok", "write-rw": "ok", "bind-own": "ok",
 		"read-denied": "ok", "write-ro": "ok", "list-base": "ok", "bind-other": "ok", "connect": "ok",
 		"truncate-denied": "ok", "trunc-open-allowed": "ok", "ftruncate-rw": "ok", "name-thread": "ok", "signal-parent": "ok", "signal-other": "ok"}
 	if abi >= 1 {
+		want["own-task-fd"] = "ok" // the rule's folder, kept open, is the engine's own
 		want["read-denied"], want["write-ro"], want["list-base"] = "EACCES", "EACCES", "EACCES"
 		// In /proc only its own threads' files: not another process's (the agent's user may write
 		// it), nor its process's own, nor /proc/sys (root may write it, outside a container; where
@@ -440,6 +471,33 @@ func TestSandboxedEngine(t *testing.T) {
 		t.Errorf("sandbox log (ABI %d):\n%s", abi, l)
 	}
 	t.Logf("Landlock ABI %d: %v", abi, got)
+}
+
+// A sandboxed engine, started through the launcher, dies with its agent: the launcher executes it
+// from its main thread, which holds the parent-death signal (a thread Go makes has none).
+func TestSandboxedEngineDiesWithAgent(t *testing.T) {
+	for range 5 {
+		dir := t.TempDir()
+		pidf := filepath.Join(dir, "pid")
+		c := helper("sandboxed-agent", pidf)
+		agent := exec.Command(c.Path, c.Args...)
+		agent.Env = append(os.Environ(), c.Env...)
+		if err := agent.Start(); err != nil {
+			t.Fatal(err)
+		}
+		enginePID := readPID(t, pidf)
+		if status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", enginePID)); err != nil || !strings.Contains(string(status), "NoNewPrivs:\t1") {
+			t.Errorf("the engine runs outside its sandbox: %v", err)
+		}
+		if err := agent.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		agent.Wait()
+		if !processGone(enginePID, 10*time.Second) {
+			killPID(enginePID)
+			t.Fatal("the sandboxed engine outlived its agent")
+		}
+	}
 }
 
 // The sandbox fails closed: on a kernel with Landlock, a ruleset that cannot be applied (here a
