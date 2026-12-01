@@ -24,9 +24,13 @@ import (
 //	crash <logfile>    append the time to logfile and exit with status 3
 //	agent <pidfile>    run a Supervisor whose engine is "serve <pidfile>", until killed
 func TestMain(m *testing.M) {
+	// The test binary is the agent here: sandboxed engines start through it (launcher.go).
+	if len(os.Args) > 1 && os.Args[1] == LauncherCommand {
+		os.Exit(RunLauncher(os.Args[2:]))
+	}
 	mode := os.Getenv("ENGINE_TEST_MODE")
 	if mode == "" {
-		os.Exit(runTests(m))
+		os.Exit(m.Run())
 	}
 	arg := os.Getenv("ENGINE_TEST_ARG")
 	if f := extraModes[mode]; f != nil {

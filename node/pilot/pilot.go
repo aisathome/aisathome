@@ -13,6 +13,8 @@
 //     engine runs, even its device listing; a match is remembered for that file), the card cannot
 //     hold its tier or is below the speed floor (checked before it connects, since no installer
 //     ran): exits 1 without connecting, with the reason "engine" or "slow";
+//   - when the engine finds no GPU in its sandbox (Linux), though it does outside it: exits
+//     ExitNoGPU (3) without connecting, with the reason "no_gpu", before the model loads;
 //   - when the engine keeps failing: leaves, exits 1 (BOINC reports an error), unless it has
 //     served an answer, in this run or an earlier run of the same task: then it exits 0, so that
 //     BOINC validates the result and the work served earns its credit (the close reason and the
@@ -44,6 +46,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -63,7 +66,14 @@ const (
 	ReasonTime    = "time"
 	ReasonEngine  = "engine"
 	ReasonSlow    = "slow" // below the speed floor: it never connected
+	// ReasonNoGPU: the engine finds no GPU in its sandbox, though it does outside it (CUDA cannot
+	// start there): it never connected, and exits with ExitNoGPU.
+	ReasonNoGPU = "no_gpu"
 )
+
+// ExitNoGPU is the exit code with ReasonNoGPU (unless the task served before: then 0, as with
+// "engine"), which BOINC keeps as the result's exit status, apart from the other refusals' 1.
+const ExitNoGPU = 3
 
 // Options is one pilot's command line.
 type Options struct {
@@ -412,7 +422,9 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	// engine inherits it with the rest of the environment.
 	// On Linux the engine runs confined (engine.LlamaSandbox): no_new_privs, and where the kernel
 	// has Landlock, only its own program and libraries, the system's, the model and its key file,
-	// /proc, /sys and /dev, a scratch folder to write in, and its port. It holds the model's
+	// /proc and /sys to read (and its own threads' files in /proc to write), the GPU's device
+	// files, a scratch folder to write in, and its port. It starts through the launcher, this
+	// program (engine.LauncherCommand). It holds the model's
 	// output and parses what people send; whatever goes wrong in it stays out of the volunteer's
 	// files, the BOINC client's folder (account keys) and the project folder (other tasks'
 	// credentials). The card's listing above runs without it: the driver may need to load its
@@ -421,6 +433,27 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 		Dir: filepath.Dir(exe), Sandbox: engine.LlamaSandbox(exe, libDir, []string{o.Model, s.APIKeyFile}, scratch, s.Port)}
 	if libDir != "" {
 		cmd.Env = append(cmd.Env, "LD_LIBRARY_PATH="+libDir)
+	}
+	// The card once more, in the engine's sandbox: a driver that needs something the sandbox does
+	// not allow fails CUDA there, and llama-server would serve from the CPU, fail the speed test
+	// after the long prompt and end the task an hour later with the GPU idle. A few seconds now.
+	if runtime.GOOS == "linux" {
+		if _, err := d.Devices(ctx, engine.Command{Path: cmd.Path, Env: cmd.Env, Dir: cmd.Dir, Sandbox: cmd.Sandbox}); err != nil {
+			if ctx.Err() != nil {
+				return stopped(start)
+			}
+			err = fmt.Errorf("CUDA does not start in the engine's sandbox: the engine lists the GPU outside "+
+				"it but not in it (its messages are in engine.log): %w", err)
+			log.Error("pilot cannot serve", "reason", ReasonNoGPU, "err", err)
+			writeSummary(o.Summary, Summary{Agent: node.AgentVersion(), Reason: ReasonNoGPU,
+				ServedSeconds: int64(d.Now().Sub(start) / time.Second), Tier: tier.Name, Error: err.Error()}, log)
+			code := engineExitCode(servedBefore(o))
+			if code != 0 {
+				code = ExitNoGPU
+			}
+			log.Info("pilot ended", "reason", ReasonNoGPU, "requests", 0, "code", code)
+			return Result{Reason: ReasonNoGPU, Code: code}
+		}
 	}
 
 	var mu sync.Mutex

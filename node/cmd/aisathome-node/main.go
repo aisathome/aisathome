@@ -37,6 +37,11 @@ import (
 const maxLogBytes = 8 << 20
 
 func main() {
+	// The pilot's sandboxed engine starts through this program (engine.LauncherCommand), before
+	// anything else of the agent runs.
+	if len(os.Args) > 1 && os.Args[1] == engine.LauncherCommand {
+		os.Exit(engine.RunLauncher(os.Args[2:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "status" {
 		os.Exit(localui.RunStatus(os.Args[2:], os.Stdout, os.Stderr))
 	}

@@ -44,11 +44,22 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
 - runs llama-server confined (`engine.LlamaSandbox`): with `no_new_privs` (no setuid program or
   file capability raises what it may do) and, where the kernel has Landlock (Linux 5.13 and later,
   when enabled), reaching only its bundle's `bin/` and `lib/` and the system's libraries (to run),
-  the model file, its key file, `/proc`, `/sys` and the loader's cache (to read), the NVIDIA
-  driver's device files (`/dev/nvidia*`, `/dev/nvidia-caps`; what CUDA opened in a trace) with
-  `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random` and `/dev/urandom` (not the rest of `/dev`,
-  nor `/dev/shm`), and a scratch folder `engine-tmp` in the task's folder (`TMPDIR`, emptied for
-  each run, the only place it may write).
+  the model file, its key file, `/proc`, `/sys` and the loader's cache (to read), its own threads'
+  files in `/proc` (to write: below), the NVIDIA driver's device files (`/dev/nvidia*`,
+  `/dev/nvidia-caps`; what CUDA opened in a trace) with `/dev/null`, `/dev/zero`, `/dev/full`,
+  `/dev/random` and `/dev/urandom` (not the rest of `/dev`, nor `/dev/shm`), and a scratch folder
+  `engine-tmp` in the task's folder (`TMPDIR`, emptied for each run, the only place it may create
+  files).
+  - **Launcher:** the pilot starts the engine through itself (`aisathome-node engine-exec`, its
+    own executable): that process confines itself and then executes llama-server in place, so the
+    engine keeps its pid. The pilot itself is never confined.
+  - **Own threads:** NVIDIA's driver (580; 530 does not) names its helper threads in `cuInit` by
+    writing `/proc/self/task/<tid>/comm`, opened with `O_TRUNC`; refused, CUDA does not start
+    (`ggml_cuda_init: failed to initialize CUDA: OS call failed or operation not supported on this
+    OS`) and llama-server runs on the CPU. The launcher allows writing and truncating (not creating
+    or removing) below its own `/proc/<pid>/task` only, which exists only once the engine's
+    process does. The rest of `/proc` stays read-only: not another process's files, not
+    `/proc/sys` (which an engine running as root could otherwise write).
   - **Truncation:** Landlock controls it only from ABI 3 (Linux 6.2). Before that, a seccomp filter
     refuses `truncate(2)` and read-only opens with `O_TRUNC` (which would let it empty the model
     file), and with them `openat2` and `io_uring_setup`.
@@ -66,11 +77,20 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
     pilot's log says once what applied (`engine sandbox`).
   - **Outside the sandbox:** the card's listing (`--list-devices`, above). The first CUDA program
     after a boot may have the driver load its modules through `nvidia-modprobe`, a setuid program
-    that `no_new_privs` would stop.
+    that `no_new_privs` would stop. The listing then runs again in the sandbox: when the card is
+    not listed there, the task ends at once with the reason `no_gpu` and exit code 3 (0 if the
+    task served before), rather than after an hour of a failed speed test on the CPU.
   - **By hand:** a `--llama-server` given by hand (not the bundle) may run only that program and a
     `lib/` beside its `bin/`.
   - **Tested** with the pinned build (b12774) on an RTX 4090 under Landlock ABI 1 (Linux 5.15),
-    with the seccomp guard: the card is listed and the model served from it at GPU speed;
+    with the seccomp guard: the card is listed and the model served from it at GPU speed; and on
+    an RTX 4080 SUPER with driver 580 in a container under Landlock ABI 4 (Linux 6.8);
+  - **GPU check:** a new driver can need something new from the sandbox. Before an app version
+    ships, and on a new driver branch, run the real engine in its sandbox on a GPU host as the
+    pilot does: `CUDA_VISIBLE_DEVICES=0 AISATHOME_LLAMA_SERVER=<bundle>/bin/llama-server
+    AISATHOME_LLAMA_LIB=<bundle>/lib AISATHOME_SMOKE_MODEL=<model.gguf> go test -count=1 -v -run
+    '^TestLlamaServerSandboxed$' ./node/engine/` (or the test binary, `go test -c`, copied to the
+    host). The card must be listed in the sandbox and the model served;
 - runs the installer's speed test before it connects, since no installer ran on the machine: at
   least 20 tokens/s after a 32,000-token prompt (`--min-tps`; 0 measures and never refuses). Below
   that it ends with the reason `slow` and exits 1 without connecting. A pass is remembered for 7

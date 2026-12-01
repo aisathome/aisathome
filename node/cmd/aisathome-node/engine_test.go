@@ -22,6 +22,7 @@ import (
 
 	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node"
+	"github.com/aisathome/aisathome/node/engine"
 	"github.com/aisathome/aisathome/node/setup"
 )
 
@@ -29,6 +30,10 @@ import (
 // writes its arguments and pid there, says hello on stderr and answers /health on the
 // --host and --port it was given, until it is stopped.
 func TestMain(m *testing.M) {
+	// The pilot's sandboxed engine starts through this binary, as through main.
+	if len(os.Args) > 1 && os.Args[1] == engine.LauncherCommand {
+		os.Exit(engine.RunLauncher(os.Args[2:]))
+	}
 	// With AISATHOME_TEST_PILOT=1 it runs `aisathome-node pilot` (pilot_test.go); the engine
 	// that pilot starts inherits the variable, and is told apart by llama-server's "-m".
 	if os.Getenv("AISATHOME_TEST_PILOT") == "1" && (len(os.Args) < 2 || (os.Args[1] != "-m" && os.Args[1] != "--list-devices")) {
