@@ -2,7 +2,7 @@
 # requests"): Dependabot cannot open drafts itself. A maintainer marks it ready after reading its CI
 # and its changes. pull_request_target runs this repository's own copy of this file with a token that
 # may edit pull requests; it never checks out or runs the pull request's code, and reads nothing from
-# the event but the pull request's number.
+# the event but the pull request's node id.
 name: dependabot-draft
 
 on:
@@ -21,6 +21,9 @@ jobs:
       - name: Convert to draft
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-        run: gh pr ready --undo "$PR" --repo "$REPO"
+          NODE_ID: ${{ github.event.pull_request.node_id }}
+        run: |
+          gh api graphql -f id="$NODE_ID" -f query='
+            mutation($id: ID!) {
+              convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { number isDraft } }
+            }'
