@@ -1,0 +1,26 @@
+# A Dependabot pull request starts as a draft, as every other change here does (CONTRIBUTING.md "Pull
+# requests"): Dependabot cannot open drafts itself. A maintainer marks it ready after reading its CI
+# and its changes. pull_request_target runs this repository's own copy of this file with a token that
+# may edit pull requests; it never checks out or runs the pull request's code, and reads nothing from
+# the event but the pull request's number.
+name: dependabot-draft
+
+on:
+  pull_request_target:
+    types: [opened, reopened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  draft:
+    if: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Convert to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: gh pr ready --undo "$PR" --repo "$REPO"
