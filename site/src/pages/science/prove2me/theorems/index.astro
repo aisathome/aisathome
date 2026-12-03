@@ -2,8 +2,8 @@
 // The proved theorems (/science/prove2me/theorems/): every leaf of prove2me that prove2me accepted a proof of, newest
 // first, with the denominator, the selection from trial 11 on and three costs, all computed from the same records as
 // the prove2me page (prove2me-theorems.ts). The build fetches the records (prove2me-build.ts; its committed copy when
-// the gateway does not answer), and the browser reads them again every minute (scripts/theorems-live.ts). Statements in
-// plain English are not written yet: each row links to the theorem's statement on prove2me.
+// the gateway does not answer), and the browser reads them again every minute (scripts/theorems-live.ts). Each row links
+// the theorem's page here (its statement as prove2me gives it: prove2me-statements.ts) and its page on prove2me.
 // SPDX-License-Identifier: Apache-2.0
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { p2m } from '../../../../data/prove2me';
@@ -98,8 +98,8 @@ const imageAlt = `${view.counts.proofs} Lean proofs by ${p2m.model} accepted by 
 
 	<h2 id="theorems">Every accepted leaf</h2>
 	<p>
-		<span data-th-count>{listCountText(view)}</span> Each statement is on prove2me for now; plain-English statements
-		are not written yet. A leaf accepted since the site’s last build appears here at once, and gets its own page at the next build.
+		<span data-th-count>{listCountText(view)}</span> Each theorem’s page has its statement as prove2me gives it, in words and in
+		Lean 4. A leaf accepted since the site’s last build appears here at once, and gets its own page at the next build.
 	</p>
 	<div class="th-wrap not-content">
 		<table class="th-table">
