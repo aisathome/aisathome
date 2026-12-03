@@ -159,3 +159,10 @@ main .th-note { font-size: 0.85rem; }
 	:root:not([data-p2m-read]) .th-pending { display: block; }
 	:root:not([data-p2m-read]) [data-th-updated][data-source='build'] { display: none; }
 }
+
+/* A proved theorem's statement as prove2me gives it: in words, then in Lean 4. */
+.th-lead { margin: 0.5rem 0 0; font-size: 1.1rem; line-height: 1.45; color: var(--sl-color-white); }
+.th-words ul { padding-inline-start: 1.25rem; }
+pre.th-lean { margin: 0.5rem 0; padding: 0.75rem 1rem; overflow-x: auto; border: 1px solid var(--sl-color-gray-5); border-radius: 0.4rem; background: var(--sl-color-gray-6); font-size: 0.85rem; line-height: 1.5; white-space: pre; }
+.th-preamble summary { cursor: pointer; font-size: 0.9rem; color: var(--sl-color-gray-2); }
+.th-source { font-size: 0.9rem; color: var(--sl-color-gray-2); overflow-wrap: anywhere; }
