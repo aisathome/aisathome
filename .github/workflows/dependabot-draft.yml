@@ -1,29 +1,45 @@
-# A Dependabot pull request starts as a draft, as every other change here does (CONTRIBUTING.md "Pull
-# requests"): Dependabot cannot open drafts itself. A maintainer marks it ready after reading its CI
-# and its changes. pull_request_target runs this repository's own copy of this file with a token that
-# may edit pull requests; it never checks out or runs the pull request's code, and reads nothing from
-# the event but the pull request's node id.
+# A Dependabot pull request waits as a draft until a maintainer has read it, as every other change here
+# does (CONTRIBUTING.md "Pull requests"): Dependabot cannot open drafts itself. Every 15 minutes this
+# turns each open, non-draft Dependabot pull request that carries no triage label into a draft. A
+# maintainer adds `merge-when-green` or `checked` when marking one ready, so a triaged pull request is
+# left alone; `needs-a-fix` ones stay drafts.
+#
+# A schedule, not Dependabot's own pull request event: GitHub does not start a workflow that Dependabot
+# triggers with the write permission this needs (the event-triggered version ended in a startup
+# failure). This never checks out or runs any pull request's code; it reads only pull request
+# metadata through the API.
 name: dependabot-draft
 
 on:
-  pull_request_target:
-    types: [opened, reopened]
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
 
 permissions:
   pull-requests: write
 
+concurrency:
+  group: dependabot-draft
+  cancel-in-progress: false
+
 jobs:
   draft:
-    if: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Convert to draft
+      - name: Convert untriaged Dependabot pull requests to drafts
         env:
           GH_TOKEN: ${{ github.token }}
-          NODE_ID: ${{ github.event.pull_request.node_id }}
+          REPO: ${{ github.repository }}
         run: |
-          gh api graphql -f id="$NODE_ID" -f query='
-            mutation($id: ID!) {
-              convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { number isDraft } }
-            }'
+          set -euo pipefail
+          ids=$(gh api "repos/$REPO/pulls?state=open&per_page=100" --jq '
+            .[] | select(.user.login == "dependabot[bot]" and (.draft | not))
+                | select([.labels[].name] | any(. == "merge-when-green" or . == "checked") | not)
+                | .node_id')
+          for id in $ids; do
+            gh api graphql -f id="$id" -f query='
+              mutation($id: ID!) {
+                convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { number isDraft } }
+              }'
+          done
