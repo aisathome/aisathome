@@ -18,8 +18,10 @@ export const alternateName = 'aisathome';
 // The home page's <title> (others are "<page> | AIs@home", Starlight's own).
 export const homeTitle = `AIs@home: open-weight AI on volunteers’ GPUs`;
 
-// Served by the gateway, not the static site: kept out of search results.
-export const privatePaths = ['/account', '/v1/', '/stats/', '/__login'];
+// Served by the gateway, not the static site: kept out of search results. /account is not here: it says noindex
+// itself (<meta name="robots" content="noindex">), and a crawler blocked by robots.txt never reads that, so Google
+// listed the bare URL (Search Console, 2026-12-03). /__login is gone (404).
+export const privatePaths = ['/v1/', '/stats/'];
 
 /** The home page's schema.org graph: the project and its website. The node software is described on /node/
  * (nodeJsonLd), the page about it, once. */
@@ -106,7 +108,7 @@ export function robotsTxt(base = origin) {
 	return [
 		'# aisathome.org: every crawler is welcome, search engines and AI crawlers alike. Search and AI answer engines',
 		'# are named so they are allowed explicitly; every other crawler (GPTBot, Google-Extended, CCBot, ...) has the',
-		'# same rules under "*". Only the account pages and the gateway (API, statistics) are left out.',
+		'# same rules under "*". Only the gateway (API, statistics) is left out; the account page says noindex itself.',
 		'# A summary for language models: /llms.txt',
 		...searchCrawlers.map((a) => `User-agent: ${a}`),
 		...rules,

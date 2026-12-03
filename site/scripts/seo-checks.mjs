@@ -62,7 +62,8 @@ export function nodeJsonLdProblems(data, origin) {
 
 // robots.txt (seo.ts): the crawlers named explicitly, and the training crawlers, which stay under "*": changing their
 // policy is a decision of its own.
-const PRIVATE = ['/account', '/v1/', '/stats/', '/__login'];
+// Not /account: it says noindex itself, which a crawler blocked by robots.txt never reads.
+const PRIVATE = ['/v1/', '/stats/'];
 const SEARCH_CRAWLERS = ['Googlebot', 'Bingbot', 'OAI-SearchBot', 'ChatGPT-User', 'PerplexityBot', 'Perplexity-User', 'Claude-SearchBot', 'Claude-User', 'ClaudeBot'];
 const TRAINING_CRAWLERS = ['GPTBot', 'Google-Extended', 'CCBot'];
 

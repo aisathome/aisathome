@@ -60,9 +60,11 @@ test('robots.txt names the search and AI answer crawlers, with the same rules as
 		assert.ok(searchCrawlers.includes(a), a);
 		assert.ok(robotsProblems(robotsTxt().replace(`User-agent: ${a}\n`, ''), origin).includes(`${a} is not named in exactly one group`), a);
 	}
-	// a named group that forgot the private paths would let those crawlers into the account pages
-	const loose = robotsTxt().replace(/^(User-agent: ClaudeBot\n)Disallow: \/account\n/m, '$1');
-	assert.ok(robotsProblems(loose, origin).some((p) => p.startsWith('does not disallow /account for Googlebot')));
+	// a named group that forgot the private paths would let those crawlers into the gateway's pages
+	const loose = robotsTxt().replace(/^(User-agent: ClaudeBot\n)Disallow: \/v1\/\n/m, '$1');
+	assert.ok(robotsProblems(loose, origin).some((p) => p.startsWith('does not disallow /v1/ for Googlebot')));
+	// /account says noindex itself: robots.txt must not hide that from crawlers (Search Console, 2026-12-03)
+	assert.ok(robotsProblems(`${robotsTxt()}`.replace('Disallow: /stats/', 'Disallow: /stats/\nDisallow: /account'), origin).some((p) => p.startsWith('disallows /account')));
 });
 
 test('robots.txt leaves the training crawlers under "*": changing their policy is a decision of its own', () => {

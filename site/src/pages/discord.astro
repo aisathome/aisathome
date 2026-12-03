@@ -16,7 +16,11 @@ const target = inviteTarget(invite);
 		description: target
 			? 'The AIs@home Discord server: talk with volunteers running nodes and people using the chat and the API.'
 			: 'The AIs@home Discord server is coming soon. Until then, ask and discuss on GitHub Discussions or r/aisathome.',
-		head: target ? [{ tag: 'meta', attrs: { 'http-equiv': 'refresh', content: `0; url=${target}` } }] : [],
+		// Not for search results (and so not in the sitemap, astro.config.mjs): a redirect, or a "coming soon" note.
+		head: [
+			{ tag: 'meta', attrs: { name: 'robots', content: 'noindex' } },
+			...(target ? [{ tag: 'meta', attrs: { 'http-equiv': 'refresh', content: `0; url=${target}` } }] : []),
+		],
 	}}
 >
 	{target ? (
