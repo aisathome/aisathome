@@ -18,7 +18,8 @@ import (
 // that lowers it. Raising one needs a sentence in the pull request saying why the new state or method
 // cannot live in its own type (CONTRIBUTING.md, "Gateway code").
 const (
-	maxGatewayFields  = 83  // fields of Gateway
+	maxGatewayFields  = 74  // fields of Gateway (an embedded struct counts as one)
+	maxRoutingFields  = 10  // fields of routingState, embedded in Gateway: its fields are not counted above
 	maxGatewayMethods = 272 // methods declared on Gateway or *Gateway
 	maxFilesGatewayMu = 17  // non-test files that use the field Gateway.mu (lock, unlock or any other use)
 	maxFilesNodeMap   = 15  // non-test files that use the field Gateway.node (index, range, len, delete, ...)
@@ -42,12 +43,24 @@ func TestGatewayRatchets(t *testing.T) {
 	}
 	named := obj.Type().(*types.Named)
 	st := named.Underlying().(*types.Struct)
+	// mu and node are Gateway's own fields or promoted from an embedded struct (routingState): a use
+	// counts by the field it resolves to either way.
 	fields := map[*types.Var]string{}
-	for i := range st.NumFields() {
-		if f := st.Field(i); f.Name() == "mu" || f.Name() == "node" {
-			fields[f] = f.Name()
+	for _, name := range []string{"mu", "node"} {
+		if f, _, _ := types.LookupFieldOrMethod(named, true, pkg, name); f != nil {
+			if v, ok := f.(*types.Var); ok && v.IsField() {
+				fields[v] = name
+			}
 		}
 	}
+	if len(fields) != 2 {
+		t.Fatal("Gateway's fields mu and node not found")
+	}
+	rsObj, _ := pkg.Scope().Lookup("routingState").(*types.TypeName)
+	if rsObj == nil {
+		t.Fatal("type routingState not found")
+	}
+	rs := rsObj.Type().Underlying().(*types.Struct)
 
 	uses := map[string]map[string]bool{"mu": {}, "node": {}} // field -> files that use it
 	count := map[string]int{}                                // field -> uses, across all files
@@ -102,6 +115,7 @@ func TestGatewayRatchets(t *testing.T) {
 		}
 	}
 	check("fields of Gateway", st.NumFields(), maxGatewayFields, nil, growHint)
+	check("fields of routingState", rs.NumFields(), maxRoutingFields, nil, growHint)
 	check("methods of Gateway", named.NumMethods(), maxGatewayMethods, nil, growHint)
 	check("non-test files using Gateway.mu", len(uses["mu"]), maxFilesGatewayMu, uses["mu"], growHint)
 	check("non-test files using Gateway.node", len(uses["node"]), maxFilesNodeMap, uses["node"], growHint)

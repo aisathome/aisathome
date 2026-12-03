@@ -47,7 +47,7 @@ type nodeConn struct {
 	token    string // to disconnect the node if its token is revoked
 	account  string // the account that registered it; "" for a token from the config
 	ip       string // client address it connected from (account nodes: maxNodesPerIP)
-	// routing: its routing flags (nodeRouting); guarded by g.mu, not by its own mu.
+	// routing: its routing flags (nodeRouting), part of the routing state; guarded by g.mu, not by its own mu.
 	routing  nodeRouting
 	agent    string    // the node software's version from its hello ("aisathome-node/0.2.0"), "" if none or invalid
 	proto    int       // the protocol version it speaks (hello's protocol_version; 1 if none)
@@ -81,29 +81,6 @@ type nodeConn struct {
 	deadline  time.Time // its credential's end
 	// anon: a node without an account (anon.go): science only, once admitted. Set at connect, never changed.
 	anon bool
-}
-
-// nodeRouting holds the per-node flags that routing reads and the sweep, the guards, the model check
-// and Reload update. All of it is guarded by Gateway.mu, as the rest of the routing state is; a
-// nodeConn's own mu does not cover it. It is a named field of nodeConn (routing), not embedded, so
-// that each use shows it. The next step of the routing split moves it behind the routing type, whose
-// methods alone take Gateway.mu.
-type nodeRouting struct {
-	// unconfirmed: a linked node its owner has not confirmed as their machine yet (AccountNode.unconfirmed):
-	// not its account's own node; updated by sweepNodes.
-	unconfirmed bool
-	held        bool      // stopped by a guard until the operator clears it
-	probEnd     time.Time // account nodes: no agents (requests with tools) before
-	// scienceOnly: the pilot serves only science requests (connector.go); updated by sweepNodes when
-	// its account's switch or the connector's settings change.
-	scienceOnly bool
-	// registering: a pilot registered but not yet routable, until its record is checked once more
-	// (a report during its handshake ends it).
-	registering bool
-	// rules: what the chat rules know of it (chatrules.go); updated by sweepNodes and Reload.
-	rules nodeRules
-	// admitted: a node without an account passed the model check's admission (modelcheck.go).
-	admitted bool
 }
 
 // pendingReq is one request in flight on a node. The reader delivers messages on ch; the
