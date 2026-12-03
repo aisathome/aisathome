@@ -24,19 +24,11 @@ import (
 type Gateway struct {
 	cfg Config
 	log *slog.Logger
-	// mu, the routing lock, guards the node map and the nodes' routing state (nodeConn). Lock order:
-	// sweepMu and the model check's mu (modelcheck.go) are taken before it, never under it.
-	mu       sync.Mutex
-	node     map[string]*nodeConn  // by node id
-	rr       int                   // round-robin cursor
-	tokens   map[string]NodeToken  // guarded by mu; replaced by Reload
-	known    map[string]time.Time  // model or role → last time a node offered it; guarded by mu
-	flaps    map[string]*flapState // node id → connections replaced soon after connecting; guarded by mu
-	wake     chan struct{}         // closed and replaced whenever capacity may have changed
-	queued   atomic.Int32          // people's requests waiting for a node (chat and agent)
-	queuedSc atomic.Int32          // science requests waiting for a node: they never fill people's queue
-	waiting  map[*route]struct{}   // requests looking for a node, for priority (routing.go); guarded by mu
-	science  map[*sciRun]struct{}  // science requests holding a slot, for preemption (preempt.go); guarded by mu
+	// routingState: the node map and the routing state, under the routing lock mu (routing_state.go).
+	// Embedded while its callers move to its operations, so g.mu and g.node still reach its fields.
+	routingState
+	queued   atomic.Int32 // people's requests waiting for a node (chat and agent)
+	queuedSc atomic.Int32 // science requests waiting for a node: they never fill people's queue
 	projects atomic.Pointer[projectTable]
 	hist     *history         // daily snapshots for the network page (history.go)
 	press    *pressure        // hourly and daily network pressure (pressure.go)
@@ -75,7 +67,6 @@ type Gateway struct {
 	keysCfg       Config   // the config the built-in keys came from; guarded by keysMu
 	keysSum       [32]byte // hash of the keys file last read; guarded by keysMu
 	lim           *limiter
-	shares        []shareEntry    // recent placements, for the share cap; guarded by mu
 	held          sync.Map        // node id → NodeHold: held by a guard, without an accounts file
 	knownSrc      knownAddrs      // sources the guards know without the request (guard.go)
 	installs      knownAddrs      // official installers: stopped, not held (guard_official.go)
@@ -196,8 +187,9 @@ func New(cfg Config, log *slog.Logger) (*Gateway, error) {
 	// Startup order (refactor review 2026-11-17, finding 4): every step that can fail comes first,
 	// and what it opens is closed again when a later one fails; background work starts last, once
 	// nothing can fail any more, so a gateway that does not start leaves no goroutine or file behind.
-	g := &Gateway{cfg: cfg, log: log, node: map[string]*nodeConn{}, tokens: copyTokens(cfg.NodeTokens),
-		known: map[string]time.Time{}, waiting: map[*route]struct{}{}, science: map[*sciRun]struct{}{}, hist: newHistory(), press: newPressure(), fails: failures.New(), avoid: newAvoids(), flaps: map[string]*flapState{}, bodyBy: map[string]int64{}, wake: make(chan struct{}), counting: make(chan struct{}, countSlots), lim: newLimiter(), start: time.Now(),
+	g := &Gateway{cfg: cfg, log: log, routingState: routingState{node: map[string]*nodeConn{}, tokens: copyTokens(cfg.NodeTokens),
+		known: map[string]time.Time{}, waiting: map[*route]struct{}{}, science: map[*sciRun]struct{}{}, flaps: map[string]*flapState{}, wake: make(chan struct{})},
+		hist: newHistory(), press: newPressure(), fails: failures.New(), avoid: newAvoids(), bodyBy: map[string]int64{}, counting: make(chan struct{}, countSlots), lim: newLimiter(), start: time.Now(),
 		budget: newBudgets(), stop: make(chan struct{}), pcache: newPrefixCache(), binds: newSessionBinds(), discards: newDiscardTracker(), credit: newCreditLedger(), knownSrc: known, installs: installs,
 		pstatus: newProjectStatuses(cfg.StateDir, log),
 		tasks:   newTaskStore(cfg.StateDir, log)}

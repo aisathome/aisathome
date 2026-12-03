@@ -560,7 +560,7 @@ func (g *Gateway) pressureNow() pressSample {
 		}
 	}
 	open := make([]int, len(projs))
-	for i, p := range projs { // the task store's own lock, before g.mu
+	for i, p := range projs {
 		if g.tasks != nil {
 			open[i] = g.tasks.openCount(p.ID)
 		}

@@ -60,7 +60,7 @@ func (g *Gateway) capacityRoutes() (chat, tools, sci *route) {
 // serveCapacity counts the nodes that may serve each kind of request now, and the nodes online. why
 // counts, for the online nodes that may not serve a stranger's chat, the first reason found.
 func (g *Gateway) serveCapacity(now time.Time) (c serveCapacity, online int, why map[string]int) {
-	chat, tools, sci := g.capacityRoutes() // before g.mu: the accounts store's lock comes after it
+	chat, tools, sci := g.capacityRoutes()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, n := range g.node {
