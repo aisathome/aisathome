@@ -19,6 +19,15 @@
 // The public views show them as `live` while the task runs (tasks_public.go, queue_public.go) and
 // not once it ended: then the result's numbers, which the worker reports, are the ones that count.
 //
+// Which node: the project's own view of one task (GET /v1/projects/{id}/tasks/{task}) also lists the
+// task's last maxTaskCalls counted calls (`live.calls`): when each ended, how long it took, the model
+// the node served and the node as a pseudonym of the project (taskNodeLabel: a keyed hash of the
+// project and the node id, so one node is the same label across a project's tasks and a different one
+// in another project's). A project's worker can match them to its own steps by time and tell which
+// node served which step: model minutes depend on the node, and a slow stretch of a task is a node's
+// or the load's. Never in a public view, a task list or a log line; never the node id, its operator
+// or anything about the machine.
+//
 // In flight: the counts change only when a call ends, so a long generation looked like a task doing
 // nothing with the model. The gateway also counts, per project and task, the calls that named the
 // task and have not ended yet (`in_flight`): from the moment the gateway took the request (its wait
@@ -34,6 +43,10 @@
 package gateway
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"slices"
 	"sync"
 	"time"
 
@@ -48,9 +61,30 @@ type taskLive struct {
 	CompletionTokens int64     `json:"completion_tokens"`
 	ModelMs          int64     `json:"model_ms"`
 	UpdatedAt        time.Time `json:"updated_at,omitzero"` // the last counted call's end; zero before the first
+	// Calls: the last maxTaskCalls counted calls, oldest first, for the project's own view of the task.
+	Calls []taskCall `json:"calls,omitempty"`
 	// InFlight: the calls naming the task that have not ended (liveBegin), set only on a running
 	// task's copy for a response (withInFlight), never on the task itself, so never saved.
 	InFlight *int64 `json:"in_flight,omitempty"`
+}
+
+// maxTaskCalls bounds the calls kept per task (a task's try makes about 20-250 model calls).
+const maxTaskCalls = 256
+
+// taskCall is one counted call of a task, as the project's own view lists it.
+type taskCall struct {
+	At    time.Time `json:"at"` // its end
+	Ms    int64     `json:"ms"` // from sending the request to the node to its end
+	Model string    `json:"model,omitempty"`
+	Node  string    `json:"node"` // taskNodeLabel
+}
+
+// taskNodeLabel is node's pseudonym in project: "n" and 16 hex digits of a keyed hash. It is derived,
+// never stored, and the same node always gets the same label in the same project.
+func taskNodeLabel(secret, project, node string) string {
+	m := hmac.New(sha256.New, []byte(secret))
+	m.Write([]byte("task-node|" + project + "|" + node))
+	return "n" + hex.EncodeToString(m.Sum(nil)[:8])
 }
 
 // publicLive is a running task's live count in the public views. PromptTokens includes the cached
@@ -151,8 +185,9 @@ func (g *Gateway) liveStart(req *chatReq) (end func()) {
 }
 
 // noteLive adds one model call of a project's running task to its live count (u: the call's metered
-// usage, clamped). A task not loaded, not running or unknown is left alone; nothing is written.
-func (s *taskStore) noteLive(project, id string, u protocol.Usage, at time.Time) {
+// usage, clamped; c: the call for the task's list of calls). A task not loaded, not running or unknown
+// is left alone; nothing is written.
+func (s *taskStore) noteLive(project, id string, u protocol.Usage, at time.Time, c taskCall) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.byPr[project]
@@ -173,6 +208,10 @@ func (s *taskStore) noteLive(project, id string, u protocol.Usage, at time.Time)
 	l.CompletionTokens += int64(max(u.CompletionTokens, 0))
 	l.ModelMs += max(u.DurationMs, 0)
 	l.UpdatedAt = at.UTC()
+	if len(l.Calls) >= maxTaskCalls {
+		l.Calls = slices.Delete(l.Calls, 0, len(l.Calls)-maxTaskCalls+1)
+	}
+	l.Calls = append(l.Calls, c)
 }
 
 // countLive counts a relayed call's metered record for the task its request named, when the call
@@ -184,5 +223,6 @@ func (g *Gateway) countLive(req *chatReq, rec *usageRecord) {
 	if pt := g.projects.Load(); pt == nil || pt.byID[req.project] == nil || !pt.byID[req.project].PublicQueue {
 		return
 	}
-	g.tasks.noteLive(req.project, req.task, rec.Usage, rec.Time)
+	g.tasks.noteLive(req.project, req.task, rec.Usage, rec.Time, taskCall{At: rec.Time.UTC(), Ms: max(rec.Usage.DurationMs, 0),
+		Model: rec.Model, Node: taskNodeLabel(g.acfg.SessionSecret, req.project, rec.Node)})
 }
