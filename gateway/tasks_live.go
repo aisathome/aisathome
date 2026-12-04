@@ -26,7 +26,8 @@
 // in another project's). A project's worker can match them to its own steps by time and tell which
 // node served which step: model minutes depend on the node, and a slow stretch of a task is a node's
 // or the load's. Never in a public view, a task list or a log line; never the node id, its operator
-// or anything about the machine.
+// or anything about the machine. A call counts when the relay commits it, just after its answer went
+// out, so a worker that reads its task the moment its last answer ends may not see that call yet.
 //
 // In flight: the counts change only when a call ends, so a long generation looked like a task doing
 // nothing with the model. The gateway also counts, per project and task, the calls that named the
@@ -76,12 +77,17 @@ type taskCall struct {
 	At    time.Time `json:"at"` // its end
 	Ms    int64     `json:"ms"` // from sending the request to the node to its end
 	Model string    `json:"model,omitempty"`
-	Node  string    `json:"node"` // taskNodeLabel
+	Node  string    `json:"node,omitempty"` // taskNodeLabel; absent without a session secret
 }
 
-// taskNodeLabel is node's pseudonym in project: "n" and 16 hex digits of a keyed hash. It is derived,
-// never stored, and the same node always gets the same label in the same project.
+// taskNodeLabel is node's pseudonym in project: "n" and 16 hex digits of a keyed hash under the
+// session secret. The same node gets the same label in the same project while the secret stays (a
+// rotated secret starts new labels). "" without a secret (accounts off): a hash under a known key
+// could be matched against guessed node ids.
 func taskNodeLabel(secret, project, node string) string {
+	if secret == "" || node == "" {
+		return ""
+	}
 	m := hmac.New(sha256.New, []byte(secret))
 	m.Write([]byte("task-node|" + project + "|" + node))
 	return "n" + hex.EncodeToString(m.Sum(nil)[:8])
@@ -208,10 +214,15 @@ func (s *taskStore) noteLive(project, id string, u protocol.Usage, at time.Time,
 	l.CompletionTokens += int64(max(u.CompletionTokens, 0))
 	l.ModelMs += max(u.DurationMs, 0)
 	l.UpdatedAt = at.UTC()
-	if len(l.Calls) >= maxTaskCalls {
-		l.Calls = slices.Delete(l.Calls, 0, len(l.Calls)-maxTaskCalls+1)
+	// in order of their ends (concurrent calls can commit out of order), the oldest dropped past the bound
+	i, _ := slices.BinarySearchFunc(l.Calls, c.At, func(x taskCall, at time.Time) int { return x.At.Compare(at) })
+	for i < len(l.Calls) && !l.Calls[i].At.After(c.At) {
+		i++
 	}
-	l.Calls = append(l.Calls, c)
+	l.Calls = slices.Insert(l.Calls, i, c)
+	if len(l.Calls) > maxTaskCalls {
+		l.Calls = slices.Delete(l.Calls, 0, len(l.Calls)-maxTaskCalls)
+	}
 }
 
 // countLive counts a relayed call's metered record for the task its request named, when the call

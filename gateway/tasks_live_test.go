@@ -135,6 +135,7 @@ func (r *taskRig) liveCallOn(project, task, node, model string, ms int64) {
 // task lists, the public views and the saved file of another project never show them or a node id.
 func TestTaskLiveCalls(t *testing.T) {
 	r := v1Rig(t)
+	r.g.acfg.SessionSecret = strings.Repeat("s", 32)
 	r.p2m("", map[string]any{"id": "t6-a", "kind": "p2m-v7", "created_by": "owner", "role": "hole", "spec": map[string]any{}})
 	lease := r.p2m("/claim", map[string]any{"worker": "w1", "task": "t6-a", "lease_seconds": 600})["lease"].(map[string]any)["id"]
 	r.liveCallOn("prove2me", "t6-a", "node-secret-a", "qwen3.8-27b", 2500)
@@ -166,21 +167,34 @@ func TestTaskLiveCalls(t *testing.T) {
 		}
 	}
 	// Not in the project's task list, the public views or any of them as a node id.
-	_, lbody := r.call("GET", p2mTasks, testProjectKey, nil)
-	_, v1body, _ := r.v1("?project=prove2me")
-	_, qbody, _ := r.publicQueue()
+	lw, lbody := r.call("GET", p2mTasks, testProjectKey, nil)
+	v1code, v1body, _ := r.v1("?project=prove2me")
+	qcode, qbody, _ := r.publicQueue()
+	if lw.Code != 200 || v1code != 200 || qcode != 200 {
+		t.Fatalf("list %d, v1 %d, queue %d", lw.Code, v1code, qcode)
+	}
 	for name, s := range map[string]string{"list": jsonText(lbody), "v1": v1body, "queue": qbody, "task": jsonText(body)} {
 		if strings.Contains(s, "node-secret") || (name != "task" && (strings.Contains(s, `"calls"`) || strings.Contains(s, a))) {
 			t.Errorf("%s shows calls or a node: %s", name, s)
 		}
 	}
-	// Bounded: the last maxTaskCalls.
+	// Kept in order of their ends when calls commit out of order.
+	r.g.countLive(&chatReq{class: ClassScience, project: "prove2me", task: "t6-a"},
+		&usageRecord{Time: r.now.Add(-30 * time.Second), Outcome: "ok", Node: "node-secret-a", Usage: protocol.Usage{DurationMs: 3}})
+	if l := r.g.tasks.get("prove2me", "t6-a").Live; len(l.Calls) != 3 || l.Calls[0].Ms != 2500 || l.Calls[1].Ms != 3 || l.Calls[2].Ms != 4000 {
+		t.Fatalf("order: %+v", l.Calls)
+	}
+	// Bounded: the last maxTaskCalls (by their ends).
 	for i := range maxTaskCalls + 10 {
 		r.liveCallOn("prove2me", "t6-a", "node-secret-a", "m", int64(i+1))
 	}
 	l := r.g.tasks.get("prove2me", "t6-a").Live
-	if len(l.Calls) != maxTaskCalls || l.Calls[0].Ms != 11 || l.Calls[maxTaskCalls-1].Ms != maxTaskCalls+10 || l.Requests != maxTaskCalls+12 {
+	if len(l.Calls) != maxTaskCalls || l.Calls[0].Ms != 11 || l.Calls[maxTaskCalls-1].Ms != maxTaskCalls+10 || l.Requests != maxTaskCalls+13 {
 		t.Fatalf("bound: %d calls, first %d, last %d, requests %d", len(l.Calls), l.Calls[0].Ms, l.Calls[len(l.Calls)-1].Ms, l.Requests)
+	}
+	// Without a session secret no label at all (a known key would let anyone match guessed node ids).
+	if taskNodeLabel("", "prove2me", "node-secret-a") != "" {
+		t.Fatal("a label without a secret")
 	}
 	// A heartbeat saves them, labels only.
 	if w := r.p2mLease("t6-a", "heartbeat", "w1", lease, nil); w != 200 {
