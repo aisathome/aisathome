@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -55,7 +56,7 @@ func TestTaskLiveCount(t *testing.T) {
 
 	s := r.g.tasks
 	want := taskLive{Requests: 2, PromptTokens: 2500, CachedTokens: 2300, CompletionTokens: 100, ModelMs: 3000, UpdatedAt: r.now}
-	if got := s.get("prove2me", "t6-a").Live; got == nil || got.InFlight == nil || *got.InFlight != 0 || withoutInFlight(*got) != want {
+	if got := s.get("prove2me", "t6-a").Live; got == nil || got.InFlight == nil || *got.InFlight != 0 || !reflect.DeepEqual(withoutInFlight(*got), want) {
 		t.Fatalf("live %+v, want %+v", got, want)
 	}
 	for _, c := range [][2]string{{"prove2me", "t6-q"}, {"lab", "LAB-1"}} {
@@ -117,10 +118,98 @@ func TestTaskLiveCount(t *testing.T) {
 	}
 }
 
-// withoutInFlight is l without its in-flight count, to compare the rest.
+// withoutInFlight is l without its in-flight count and its calls (TestTaskLiveCalls), to compare the rest.
 func withoutInFlight(l taskLive) taskLive {
-	l.InFlight = nil
+	l.InFlight, l.Calls = nil, nil
 	return l
+}
+
+// liveCallOn is a relayed ok call of task served by node with model, as commit hands it to countLive.
+func (r *taskRig) liveCallOn(project, task, node, model string, ms int64) {
+	r.g.countLive(&chatReq{class: ClassScience, project: project, task: task},
+		&usageRecord{Time: r.now, Outcome: "ok", Node: node, Model: model, Usage: protocol.Usage{PromptTokens: 100, CompletionTokens: 10, DurationMs: ms}})
+}
+
+// The calls of a running task: the project's own view of the task lists each counted call (its end,
+// its time, the node's model and the node as the project's pseudonym), the last maxTaskCalls of them;
+// task lists, the public views and the saved file of another project never show them or a node id.
+func TestTaskLiveCalls(t *testing.T) {
+	r := v1Rig(t)
+	r.g.acfg.SessionSecret = strings.Repeat("s", 32)
+	r.p2m("", map[string]any{"id": "t6-a", "kind": "p2m-v7", "created_by": "owner", "role": "hole", "spec": map[string]any{}})
+	lease := r.p2m("/claim", map[string]any{"worker": "w1", "task": "t6-a", "lease_seconds": 600})["lease"].(map[string]any)["id"]
+	r.liveCallOn("prove2me", "t6-a", "node-secret-a", "qwen3.8-27b", 2500)
+	r.advance(time.Minute)
+	r.liveCallOn("prove2me", "t6-a", "node-secret-b", "qwen3.8-27b-q3", 4000)
+	r.g.countLive(&chatReq{class: ClassScience, project: "prove2me", task: "t6-a"},
+		&usageRecord{Time: r.now, Outcome: "failed", Node: "node-secret-c"}) // not counted, not listed
+
+	a, b := taskNodeLabel(r.g.acfg.SessionSecret, "prove2me", "node-secret-a"), taskNodeLabel(r.g.acfg.SessionSecret, "prove2me", "node-secret-b")
+	if a == b || len(a) != 17 || a[0] != 'n' || a != taskNodeLabel(r.g.acfg.SessionSecret, "prove2me", "node-secret-a") ||
+		a == taskNodeLabel(r.g.acfg.SessionSecret, "lab", "node-secret-a") || a == taskNodeLabel("other secret", "prove2me", "node-secret-a") {
+		t.Fatalf("labels %q %q", a, b)
+	}
+	w, body := r.call("GET", p2mTasks+"/t6-a", testProjectKey, nil)
+	if w.Code != 200 {
+		t.Fatalf("task: HTTP %d", w.Code)
+	}
+	calls, _ := body["task"].(map[string]any)["live"].(map[string]any)["calls"].([]any)
+	want := []map[string]any{
+		{"at": "2026-11-15T12:00:00Z", "ms": 2500.0, "model": "qwen3.8-27b", "node": a},
+		{"at": "2026-11-15T12:01:00Z", "ms": 4000.0, "model": "qwen3.8-27b-q3", "node": b},
+	}
+	if len(calls) != len(want) {
+		t.Fatalf("calls %v", calls)
+	}
+	for i, c := range calls {
+		if !reflect.DeepEqual(c, any(want[i])) {
+			t.Errorf("call %d: %v, want %v", i, c, want[i])
+		}
+	}
+	// Not in the project's task list, the public views or any of them as a node id.
+	lw, lbody := r.call("GET", p2mTasks, testProjectKey, nil)
+	v1code, v1body, _ := r.v1("?project=prove2me")
+	qcode, qbody, _ := r.publicQueue()
+	if lw.Code != 200 || v1code != 200 || qcode != 200 {
+		t.Fatalf("list %d, v1 %d, queue %d", lw.Code, v1code, qcode)
+	}
+	for name, s := range map[string]string{"list": jsonText(lbody), "v1": v1body, "queue": qbody, "task": jsonText(body)} {
+		if strings.Contains(s, "node-secret") || (name != "task" && (strings.Contains(s, `"calls"`) || strings.Contains(s, a))) {
+			t.Errorf("%s shows calls or a node: %s", name, s)
+		}
+	}
+	// Kept in order of their ends when calls commit out of order.
+	r.g.countLive(&chatReq{class: ClassScience, project: "prove2me", task: "t6-a"},
+		&usageRecord{Time: r.now.Add(-30 * time.Second), Outcome: "ok", Node: "node-secret-a", Usage: protocol.Usage{DurationMs: 3}})
+	if l := r.g.tasks.get("prove2me", "t6-a").Live; len(l.Calls) != 3 || l.Calls[0].Ms != 2500 || l.Calls[1].Ms != 3 || l.Calls[2].Ms != 4000 {
+		t.Fatalf("order: %+v", l.Calls)
+	}
+	// Bounded: the last maxTaskCalls (by their ends).
+	for i := range maxTaskCalls + 10 {
+		r.liveCallOn("prove2me", "t6-a", "node-secret-a", "m", int64(i+1))
+	}
+	l := r.g.tasks.get("prove2me", "t6-a").Live
+	if len(l.Calls) != maxTaskCalls || l.Calls[0].Ms != 11 || l.Calls[maxTaskCalls-1].Ms != maxTaskCalls+10 || l.Requests != maxTaskCalls+13 {
+		t.Fatalf("bound: %d calls, first %d, last %d, requests %d", len(l.Calls), l.Calls[0].Ms, l.Calls[len(l.Calls)-1].Ms, l.Requests)
+	}
+	// Without a session secret no label at all (a known key would let anyone match guessed node ids).
+	if taskNodeLabel("", "prove2me", "node-secret-a") != "" {
+		t.Fatal("a label without a secret")
+	}
+	// A heartbeat saves them, labels only.
+	if w := r.p2mLease("t6-a", "heartbeat", "w1", lease, nil); w != 200 {
+		t.Fatalf("heartbeat: HTTP %d", w)
+	}
+	raw, _ := os.ReadFile(filepath.Join(r.g.cfg.StateDir, "tasks-prove2me", "t6-a.json"))
+	if !strings.Contains(string(raw), `"calls":[{"at":`) || strings.Contains(string(raw), "node-secret") {
+		t.Fatalf("saved: %.300s", raw)
+	}
+}
+
+// jsonText is v as JSON text.
+func jsonText(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
 }
 
 func (r *taskRig) p2mLease(task, op, worker string, lease any, extra map[string]any) int {
