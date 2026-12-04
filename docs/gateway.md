@@ -311,6 +311,15 @@ it from zero) and also shows, for a running task, in the project's own `GET
 `live`: a worker can tell a task that waits on the model from one working without it (its tools,
 its checks after a session) and size its claims by that.
 
+The project's own view of one task (`GET /v1/projects/{id}/tasks/{task}`, the project's key) also
+has `live.calls`: the task's last 256 counted calls, oldest first, each `{"at", "ms", "model",
+"node"}`: when it ended, the gateway's time for it (as `model_s`), the model the node served, and
+the node as a pseudonym of the project (`n` and 16 hex digits of a keyed hash of the project and the
+node id: the same node is the same label across the project's tasks, a different one in another
+project's). A worker can match the calls to its own steps by time and tell which node served which
+step. They reset with the count, are saved with it, and are never in the task list, the public
+views, a node id or anything about the node's operator or machine.
+
 **Who served a task.** `served_by` says whose nodes did a task's model work, from the usage log: the
 calls that named the task (`X-Aisathome-Task`) and ended ok, one row per public name and class of
 node, most calls first:

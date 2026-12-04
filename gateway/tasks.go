@@ -338,6 +338,7 @@ func (t *Task) view(full bool) *Task {
 	c.NodeClasses = slices.Clone(t.NodeClasses)
 	if t.Live != nil {
 		l := *t.Live
+		l.Calls = slices.Clone(t.Live.Calls)
 		c.Live = &l
 	}
 	if t.Labels != nil {
@@ -365,6 +366,9 @@ func (t *Task) view(full bool) *Task {
 func (t *Task) summary() *Task {
 	c := t.view(false)
 	c.Events = nil
+	if c.Live != nil {
+		c.Live.Calls = nil // the task's own view lists them (tasks_live.go)
+	}
 	if c.Result != nil {
 		c.Result.Score = nil
 	}
