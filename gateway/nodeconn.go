@@ -455,9 +455,8 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 		}
 		c.Close(websocket.StatusPolicyViolation, why)
 	}
-	tokenLive := func(token string) bool { _, _, ok := g.accounts.nodeToken(token); return ok }
 	old, flaps, refused, revert := g.register(n, pl != nil, first.Add(g.acfg.probation), g.cfg.MaxNodesPerToken,
-		tokenLive, g.rulesFor, g.nodeHeld)
+		func(token string) bool { _, _, ok := g.accounts.nodeToken(token); return ok }, g.rulesFor, g.nodeHeld)
 	if refused != "" {
 		refuse(refused, revert)
 		return

@@ -553,12 +553,15 @@ func (g *Gateway) holds() []NodeHold {
 }
 
 // nodeHeld reports whether a guard holds node id (accounts file, or memory without one). A
-// hold the accounts file has not recorded yet counts too: the file alone would lift it. The node
-// registry calls it with the routing lock held (applySweep, register): it takes only the accounts
-// side's locks (the lock order at routingState).
+// hold the accounts file has not recorded yet counts too: the file alone would lift it. The
+// unrecorded holds are read first: recordHolds writes a hold to the file before it drops it from
+// them, so a hold moving to the file meanwhile is seen in one or the other (read the other way round,
+// it could be missed in both, and a sweep would clear it). The node registry calls it with the
+// routing lock held (applySweep, register): it takes only the accounts side's locks (the lock order
+// at routingState).
 func (g *Gateway) nodeHeld(id string) bool {
 	if g.accounts != nil {
-		return g.accounts.isHeld(id) || g.unrec.has(id)
+		return g.unrec.has(id) || g.accounts.isHeld(id)
 	}
 	_, p := g.held.Load(id)
 	return p
