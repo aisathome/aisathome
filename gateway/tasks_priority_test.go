@@ -218,6 +218,7 @@ func TestCampaignPriorityAuthAndChecks(t *testing.T) {
 	for _, b := range []map[string]any{
 		{"priority": 5},                                // no by
 		{"priority": 5, "by": "has space"},             // not an id
+		{"priority": 5, "by": testProjectKey},          // a key
 		{"priority": 1001, "by": "a"},                  // out of range
 		{"priority": -1001, "by": "a"},                 // out of range
 		{"priority": 1.5, "by": "a"},                   // not an integer
@@ -285,6 +286,18 @@ func TestCampaignPriorityPersists(t *testing.T) {
 	}
 	r = prioRig(t, dir, nil)
 	r.wantQueue("loose", "bench-v20-a", "bench-v20-b", "t27-a", "t27-b", "t27-sub")
+	if b, err := os.ReadFile(filepath.Join(dir, "priorities-prove2me.json.unreadable")); err != nil || string(b) != "{not json" {
+		t.Fatalf("the unreadable file was not kept aside: %q %v", b, err)
+	}
+	r.g.Close()
+	// one damaged record (a priority that is no number) loses only itself
+	bad := `{"campaigns":{"bench-v20":{"class":"bench","set_at":"2026-12-06T20:00:00Z","set_by":"a"},` +
+		`"t27":{"class":"trial","priority":"high","set_at":"2026-12-06T20:00:00Z","set_by":"a"}}}`
+	if err := os.WriteFile(filepath.Join(dir, "priorities-prove2me.json"), []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r = prioRig(t, dir, nil)
+	r.wantQueue("loose", "t27-a", "t27-b", "t27-sub", "bench-v20-a", "bench-v20-b")
 }
 
 // A write that does not reach the disk answers 503 and changes nothing.

@@ -124,7 +124,12 @@ class Client(unittest.TestCase):
                      ["--by", "a", "set", "t27", "default"], ["--by", "a", "clear", "t27"], ["show", "t27"], ["list"],
                      ["--by", "a", "order", "t27-a", "5"]):
             self.assertEqual(queuectl.run(argv, client=self.c, out=out), 0)
-        got = [(s["method"], s["path"].rsplit("/", 2)[-2:], s["body"]) for s in self.gw.seen]
+        got = [(s["method"], s["path"], s["body"]) for s in self.gw.seen]
+        camp = "/v1/projects/proj/campaigns/"
+        self.assertEqual([g[:2] for g in got], [
+            ("PUT", camp + "bench-v20/priority"), ("PUT", camp + "t27/priority"), ("PUT", camp + "t27/priority"),
+            ("DELETE", camp + "t27/priority"), ("GET", camp + "t27/priority"), ("GET", "/v1/projects/proj/priorities"),
+            ("POST", "/v1/projects/proj/tasks/t27-a/order")])
         self.assertEqual([g[2] for g in got], [{"by": "a", "priority": None, "class": "bench"},
                                                {"by": "a", "priority": 150, "reason": "r"}, {"by": "a", "priority": None},
                                                {"by": "a"}, None, None, {"order": 5, "by": "a"}])

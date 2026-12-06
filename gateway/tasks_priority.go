@@ -132,18 +132,26 @@ func (s *taskStore) readPriorities(project string) (map[string]*campaignPriority
 	if err != nil {
 		return nil, err
 	}
-	var f priorityFile
+	// Record by record, so that one damaged record loses only itself. A file that does not parse at
+	// all is kept aside (priorities-<project>.json.unreadable) before a later write replaces it.
+	var f struct {
+		Campaigns map[string]json.RawMessage `json:"campaigns"`
+	}
 	if err := json.Unmarshal(raw, &f); err != nil {
-		s.log.Warn("campaign priorities unreadable, ignoring them", "project", project, "err", err)
+		s.log.Warn("campaign priorities unreadable, ignoring them; kept aside", "project", project, "err", err)
+		if err := s.write(filepath.Join(s.dir, s.priorityName(project)+".json.unreadable"), raw); err != nil {
+			s.log.Error("campaign priorities could not be kept aside", "project", project, "err", err)
+		}
 		return out, nil
 	}
-	for id, c := range f.Campaigns {
-		if c == nil || !recordIDRe.MatchString(id) || !slices.Contains(campaignClasses, c.Class) ||
+	for id, rec := range f.Campaigns {
+		var c campaignPriority
+		if json.Unmarshal(rec, &c) != nil || !recordIDRe.MatchString(id) || !slices.Contains(campaignClasses, c.Class) ||
 			(c.Priority != nil && (*c.Priority < minCampaignPriority || *c.Priority > maxCampaignPriority)) {
 			s.log.Warn("campaign priority unreadable, ignoring it", "project", project, "campaign", id)
 			continue
 		}
-		out[id] = c
+		out[id] = &c
 	}
 	return out, nil
 }
@@ -206,8 +214,13 @@ type priorityWho struct {
 	Reason string `json:"reason"`
 }
 
+// checkWho checks who made a change and why: both are logged and kept, so nothing key-shaped.
 func checkWho(by, reason string) error {
-	return errors.Join(checkID("by", by), checkText("reason", reason, maxPriorityReason))
+	err := checkID("by", by)
+	if err == nil && publicSecret.MatchString(by) {
+		err = errors.New("by: looks like a key; name who made the change")
+	}
+	return errors.Join(err, checkText("reason", reason, maxPriorityReason))
 }
 
 // priorityView is a campaign's priority as the API shows it.
@@ -225,8 +238,29 @@ type priorityView struct {
 	Queued int `json:"queued"`
 }
 
-// view shows a campaign's record (nil: none) with its queued tasks. Holds s.mu.
-func (s *taskStore) priorityView(project string, p *projectTasks, id string) *priorityView {
+// queuedByCampaign counts a project's queued tasks per campaign, in one pass. Holds s.mu.
+func (s *taskStore) queuedByCampaign(project string, p *projectTasks) map[string]int {
+	out := map[string]int{}
+	var labels []string
+	if s.campaignLabels != nil {
+		labels = s.campaignLabels(project)
+	}
+	if len(labels) == 0 {
+		return out
+	}
+	for _, t := range p.byID {
+		if t.State == TaskQueued {
+			for _, id := range taskCampaigns(t.Labels, labels) {
+				out[id]++
+			}
+		}
+	}
+	return out
+}
+
+// priorityView shows a campaign's record (nil: none) with its queued tasks (queuedByCampaign).
+// Holds s.mu.
+func (s *taskStore) priorityView(p *projectTasks, id string, queued map[string]int) *priorityView {
 	v := &priorityView{Campaign: id, Class: classFromID(id), Source: "none"}
 	if c := p.prio[id]; c != nil {
 		at := c.SetAt
@@ -237,15 +271,7 @@ func (s *taskStore) priorityView(project string, p *projectTasks, id string) *pr
 			v.Source = "set"
 		}
 	}
-	var labels []string
-	if s.campaignLabels != nil {
-		labels = s.campaignLabels(project)
-	}
-	for _, t := range p.byID {
-		if t.State == TaskQueued && slices.Contains(taskCampaigns(t.Labels, labels), id) {
-			v.Queued++
-		}
-	}
+	v.Queued = queued[id]
 	return v
 }
 
@@ -257,7 +283,7 @@ func (s *taskStore) campaignPriority(project, id string) (*priorityView, error) 
 	if err != nil {
 		return nil, err
 	}
-	return s.priorityView(project, p, id), nil
+	return s.priorityView(p, id, s.queuedByCampaign(project, p)), nil
 }
 
 // priorities returns every record of a project, by campaign id.
@@ -269,8 +295,9 @@ func (s *taskStore) priorities(project string) ([]*priorityView, error) {
 		return nil, err
 	}
 	out := []*priorityView{}
+	queued := s.queuedByCampaign(project, p)
 	for _, id := range slices.Sorted(maps.Keys(p.prio)) {
-		out = append(out, s.priorityView(project, p, id))
+		out = append(out, s.priorityView(p, id, queued))
 	}
 	return out, nil
 }
@@ -314,7 +341,7 @@ func (s *taskStore) setCampaignPriority(project, id string, in *priorityIn, prio
 		n.Priority = &v
 	}
 	if old != nil && old.Class == n.Class && samePriority(old.Priority, n.Priority) {
-		return s.priorityView(project, p, id), false, nil
+		return s.priorityView(p, id, s.queuedByCampaign(project, p)), false, nil
 	}
 	at := now.UTC().Truncate(time.Second)
 	n.SetAt, n.SetBy = at, in.By
@@ -336,7 +363,7 @@ func (s *taskStore) setCampaignPriority(project, id string, in *priorityIn, prio
 	}
 	s.log.Info("campaign priority set", "project", project, "campaign", id, "class", n.Class, "priority", n.effective(),
 		"explicit", n.Priority != nil, "was", was, "by", in.By, "reason", in.Reason)
-	return s.priorityView(project, p, id), true, nil
+	return s.priorityView(p, id, s.queuedByCampaign(project, p)), true, nil
 }
 
 func samePriority(a, b *int) bool {
@@ -365,7 +392,7 @@ func (s *taskStore) clearCampaignPriority(project, id string, who *priorityWho) 
 	}
 	s.log.Info("campaign priority cleared", "project", project, "campaign", id, "was", old.effective(),
 		"by", who.By, "reason", who.Reason)
-	return s.priorityView(project, p, id), nil
+	return s.priorityView(p, id, s.queuedByCampaign(project, p)), nil
 }
 
 // setOrder changes an open task's order. The order it was created with stays the one a repeated
