@@ -24,10 +24,22 @@ const (
 	maxFilesGatewayMu = 17  // non-test files that use the field Gateway.mu (lock, unlock or any other use)
 	maxFilesNodeMap   = 15  // non-test files that use the field Gateway.node (index, range, len, delete, ...)
 	maxUsesGatewayMu  = 114 // uses of the field Gateway.mu in non-test files (Lock, Unlock, TryLock, any other use)
+	// uses of nodeConn.routing in non-test files, outside the methods of routingState and the route
+	// predicates in routingPredicates: a node's routing flags are guarded by the routing lock, and pick
+	// hands out the node; later steps take this to zero.
+	maxUsesNodeRouting = 51
 )
 
+// routingPredicates are the methods of route that read a node's routing flags (nodeConn.routing). They
+// are called with the routing lock held and take no lock themselves, so their uses of the flags are not
+// counted against maxUsesNodeRouting.
+var routingPredicates = map[string]bool{"allows": true, "own": true, "gatedBy": true}
+
 // TestGatewayRatchets keeps the Gateway struct from growing: its fields, its methods, the files that
-// reach its routing lock (mu) and its node map (node) directly, and the uses of that lock.
+// reach its routing lock (mu) and its node map (node) directly, and the uses of that lock. A use inside
+// a method of routingState, the type that owns them, does not count: those are the routing state's own.
+// It also counts the uses of a node's routing flags (nodeConn.routing) outside that type's methods and
+// the route predicates that read them under its lock (routingPredicates).
 //
 // It parses the package's non-test files as the Linux build sees them and type-checks them with go/types,
 // so a use counts by the field it resolves to, whatever the variable is called (g.mu, gw.mu, rl.g.mu) and
@@ -62,33 +74,75 @@ func TestGatewayRatchets(t *testing.T) {
 	}
 	rs := rsObj.Type().Underlying().(*types.Struct)
 
+	ncObj, _ := pkg.Scope().Lookup("nodeConn").(*types.TypeName)
+	if ncObj == nil {
+		t.Fatal("type nodeConn not found")
+	}
+	routingField, _, _ := types.LookupFieldOrMethod(ncObj.Type(), true, pkg, "routing")
+	if v, ok := routingField.(*types.Var); !ok || !v.IsField() {
+		t.Fatal("nodeConn's field routing not found")
+	}
+	routeObj, _ := pkg.Scope().Lookup("route").(*types.TypeName)
+	if routeObj == nil {
+		t.Fatal("type route not found")
+	}
+	for name := range routingPredicates {
+		if m, _, _ := types.LookupFieldOrMethod(types.NewPointer(routeObj.Type()), true, pkg, name); m == nil {
+			t.Errorf("routingPredicates names %s, which is not a method of route: update the list", name)
+		}
+	}
+
 	uses := map[string]map[string]bool{"mu": {}, "node": {}} // field -> files that use it
 	count := map[string]int{}                                // field -> uses, across all files
 	for name, f := range files {
-		ast.Inspect(f, func(n ast.Node) bool {
-			sel, ok := n.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			s := info.Selections[sel]
-			switch {
-			case s != nil && s.Kind() == types.FieldVal:
-				if field, ok := fields[s.Obj().(*types.Var)]; ok {
-					uses[field][name] = true
-					count[field]++
+		for _, decl := range f.Decls {
+			// own: a method of routingState, whose uses of its own fields do not count; predicate: a
+			// route predicate of routingPredicates, whose uses of nodeConn.routing do not count.
+			own, predicate := false, false
+			if fd, ok := decl.(*ast.FuncDecl); ok && fd.Recv != nil && len(fd.Recv.List) == 1 {
+				switch receiverType(fd.Recv.List[0].Type) {
+				case "routingState":
+					own = true
+				case "route":
+					predicate = routingPredicates[fd.Name.Name]
 				}
-			case s == nil && uses[sel.Sel.Name] != nil:
-				// Not resolved: a qualified name (pkg.mu), or an operand whose type comes from an import.
-				if id, ok := sel.X.(*ast.Ident); ok {
-					if _, isPkg := info.Uses[id].(*types.PkgName); isPkg {
-						return true
+			}
+			ast.Inspect(decl, func(n ast.Node) bool {
+				sel, ok := n.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				s := info.Selections[sel]
+				switch {
+				case s != nil && s.Kind() == types.FieldVal:
+					if s.Obj() == routingField {
+						if !own && !predicate {
+							count["routing"]++
+						}
+					} else if field, ok := fields[s.Obj().(*types.Var)]; ok && !own {
+						uses[field][name] = true
+						count[field]++
+					}
+				case s == nil && (uses[sel.Sel.Name] != nil || sel.Sel.Name == "routing"):
+					// Not resolved: a qualified name (pkg.mu), or an operand whose type comes from an import.
+					if id, ok := sel.X.(*ast.Ident); ok {
+						if _, isPkg := info.Uses[id].(*types.PkgName); isPkg {
+							return true
+						}
+					}
+					switch {
+					case sel.Sel.Name == "routing":
+						if !own && !predicate {
+							count["routing"]++
+						}
+					case !own:
+						uses[sel.Sel.Name][name] = true
+						count[sel.Sel.Name]++
 					}
 				}
-				uses[sel.Sel.Name][name] = true
-				count[sel.Sel.Name]++
-			}
-			return true
-		})
+				return true
+			})
+		}
 	}
 
 	const (
@@ -120,6 +174,25 @@ func TestGatewayRatchets(t *testing.T) {
 	check("non-test files using Gateway.mu", len(uses["mu"]), maxFilesGatewayMu, uses["mu"], growHint)
 	check("non-test files using Gateway.node", len(uses["node"]), maxFilesNodeMap, uses["node"], growHint)
 	check("uses of Gateway.mu in non-test files", count["mu"], maxUsesGatewayMu, nil, lockHint)
+	check("uses of nodeConn.routing outside routingState and the route predicates", count["routing"],
+		maxUsesNodeRouting, nil, lockHint)
+}
+
+// receiverType is the name of a method's receiver type: T for T, *T, T[P] and *T[P].
+func receiverType(e ast.Expr) string {
+	if star, ok := e.(*ast.StarExpr); ok {
+		e = star.X
+	}
+	switch x := e.(type) {
+	case *ast.IndexExpr:
+		e = x.X
+	case *ast.IndexListExpr:
+		e = x.X
+	}
+	if id, ok := e.(*ast.Ident); ok {
+		return id.Name
+	}
+	return ""
 }
 
 // typeCheckGateway parses this package's non-test files for linux/amd64 and type-checks them without
