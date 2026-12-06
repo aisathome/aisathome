@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -65,7 +66,6 @@ func (g *Gateway) accountRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /account/operator", smallForm(g.handleOperatorTerms))
 	mux.HandleFunc("POST /account/connectors/{id}/run", smallForm(g.handleConnectorRun))
 	mux.HandleFunc("POST /account/connectors/{id}/claim", smallForm(g.handleConnectorClaim))
-	mux.HandleFunc("POST /account/pilots/chat", smallForm(g.handlePilotChatForm))
 	mux.HandleFunc("POST /account/notice/dismiss", smallForm(g.handleNoticeDismiss))
 	mux.HandleFunc("GET /account/notice/chat", g.handleNoticeChat)
 	mux.HandleFunc("GET /account/auth", g.handleForwardAuth)
@@ -511,8 +511,7 @@ func (g *Gateway) handleKeyCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	d := g.accountData(id)
 	once := r.FormValue("once")
-	agents := r.FormValue("agents") == "1"
-	key, err := g.accounts.AddKey(id, g.acfg.MaxKeys, time.Now(), agents, func(seq int) bool {
+	key, err := g.accounts.AddKey(id, g.acfg.MaxKeys, time.Now(), func(seq int) bool {
 		return hmac.Equal([]byte(once), []byte(g.createToken(id, seq)))
 	})
 	if errors.Is(err, errStaleForm) { // a reloaded, replayed or concurrent post of one form
@@ -692,6 +691,7 @@ type pageData struct {
 	Pilots     []pilotRow
 	PilotsChat bool
 	HeldHosts  []heldHostRow // the account's connector hosts and users that are held (hostholds.go)
+	Copy       bool          // a linked connector user's attach command is on the page: its Copy button's script
 }
 
 type nodeRow struct {
@@ -763,8 +763,16 @@ func (g *Gateway) accountPage(w http.ResponseWriter, r *http.Request, status int
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store") // a new key must not end up in a cache
 	csp := pageCSP + "; form-action 'self'" + g.formTargets() + "; frame-ancestors 'none'"
-	if d.NewKey != "" || d.NewNode != "" {
-		csp += secretScriptSrc // the Copy button; every other account page runs no script
+	for _, c := range d.Connectors {
+		for _, l := range c.Links {
+			d.Copy = d.Copy || l.Key != ""
+		}
+	}
+	switch {
+	case d.NewKey != "" || d.NewNode != "":
+		csp += secretScriptSrc // the Copy button
+	case d.Copy && d.SignedIn:
+		csp += copyScriptSrc // the attach command's Copy button; every other account page runs no script
 	}
 	w.Header().Set("Content-Security-Policy", csp)
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -793,6 +801,7 @@ func (g *Gateway) formTargets() string {
 
 var accountTmpl = newPage("account", template.FuncMap{
 	"day": func(t time.Time) string { return t.Format("2006-01-02") },
+	"num": fmtCount,
 	"secretView": func(title, secret string) map[string]string {
 		return map[string]string{"Title": title, "Secret": secret}
 	},
@@ -834,7 +843,7 @@ appears; come back to this page to check.</p></div>
 {{template "contact" .}}
 {{if or .Connectors .Pilots}}<p class="mut" data-waitlist-pilots>While you wait you can already run on BOINC: link or claim your BOINC account
 below and manage your pilots. The chat, the API and keys open when your account is let in.</p>
-{{template "connectors" .}}{{end}}
+{{template "serve" .}}{{template "connectors" .}}{{end}}
 {{else if eq .Account.Status "banned"}}
 <h1>Account closed</h1>
 <div class="card"><p>This account can no longer use AIs@home.</p></div>
@@ -846,83 +855,80 @@ below and manage your pilots. The chat, the API and keys open when your account 
 {{template "secret" (secretView "Your new node token" .NewNode)}}
 <p>Paste it when the node installer asks for it. The node takes its id (<code>{{.NewNodeID}}</code>) from the token.</p>
 <form method="get" action="/account#nodes"><button class="btn">Done</button></form>
-{{if .RulesOn}}{{if .TermsAccepted}}<p class="small" id="terms-created">Running this node means you accept the {{template "terms-link" .}} (accepted {{day .TermsSince}}). You can switch your nodes to science only on your account page.</p>
-{{else if .TermsOptedOut}}<p class="small" id="terms-created">Your nodes do science only, as you chose; this one too.</p>{{end}}{{end}}</section>
+{{template "terms-created" .}}</section>
 {{else}}
 <h1>Your account</h1>
 {{template "terms-banner" .}}
-<div class="card"><p><a class="btn" href="{{.ChatURL}}">Open the chat</a></p>
-<p class="small" id="user-rule">{{.UserRule}}</p>
-<p class="mut">Today: {{.Used}}{{if .Budget}} of {{.Budget}}{{end}} tokens (resets 00:00 UTC; chat and API share it).</p></div>
-{{if .Admin}}<div class="card" id="ops"><h2>Operations</h2><p><a href="/account/ops">Operations page</a>: the runner, its tasks, the nodes and health warnings (admins only).</p></div>{{end}}
-<div class="card" id="keys"><h2>API keys</h2>
-{{if .Account.Keys}}<div class="table-wrap"><table>{{range .Account.Keys}}<tr><td><code>{{.Prefix}}…</code>{{if not .Agents}} <span class="mut small">tools: your own nodes only</span>{{end}}</td><td class="mut">{{day .Created}}</td>
+{{if .Admin}}<p class="small" id="ops"><a href="/account/ops">Operations page</a> (admins only): the runner, its tasks, the nodes and health warnings.</p>{{end}}
+<section aria-labelledby="you-title"><h2 id="you-title">You</h2>
+<div class="card" id="username-card"><h3>Username</h3>
+<form class="form" method="post" action="/account/username"><div class="field"><label for="username" class="sr-only">Username</label>
+<div class="row"><input id="username" name="username" maxlength="32" autocomplete="nickname" value="{{if .TriedName}}{{.TriedName}}{{else}}{{.Account.Username}}{{end}}">
+<button class="btn ghost">Save</button></div>
+<p class="hint">{{if .Account.Username}}You appear as <strong>{{.Account.Username}}</strong> on the <a href="/network/">leaderboard</a>, in the BOINC-format statistics and on the proof pages' tasks your machines served.
+{{else}}You are anonymous: your credit counts in the totals only. A username is public: on the <a href="/network/">leaderboard</a>, in the statistics and on the proof pages.{{end}}</p></div></form></div>
+{{template "contact" .}}</section>
+<section aria-labelledby="use-title"><h2 id="use-title">Use AIs@home</h2>
+<div class="card" id="use"><p><a class="btn" href="{{.ChatURL}}">Open the chat</a></p>
+<p>Today: <strong>{{num .Used}}</strong>{{if .Budget}} of {{num .Budget}}{{end}} tokens. The chat and the API share them; they reset at 00:00 UTC.</p>
+<p class="small" id="user-rule">{{.UserRule}}</p></div>
+<div class="card" id="keys"><h3>API keys</h3>
+{{if .Account.Keys}}<div class="table-wrap"><table>{{range .Account.Keys}}<tr><td><code>{{.Prefix}}…</code></td><td class="mut">{{day .Created}}</td>
 <td class="end"><form method="post" action="/account/keys/revoke"><input type="hidden" name="prefix" value="{{.Prefix}}">
 <button class="btn ghost">Revoke</button></form></td></tr>{{end}}</table></div>{{else}}<p class="mut">No keys yet.</p>{{end}}
 {{if lt (len .Account.Keys) .MaxKeys}}<form class="form" method="post" action="/account/keys"><input type="hidden" name="once" value="{{.Once}}">
-<label class="check"><input type="checkbox" name="agents" value="1" checked><span><strong>Run requests through nodes operated by
-other people.</strong> If you untick this, you need your own node to use opencode or other tools.</span></label>
-<div class="actions"><button class="btn">Create a key</button></div></form>
+<div class="actions"><button class="btn secondary">Create a key</button></div></form>
 {{else}}<p>You have {{len .Account.Keys}} of {{.MaxKeys}} keys. Revoke one to create another.</p>{{end}}
-<p class="mut small">Volunteers' answers are not checked yet: run opencode with approval of commands, and isolated.
-See <a href="/use/api/">API and opencode</a>.</p></div>
-<div class="card"><h2>Username</h2>
-<form class="form" method="post" action="/account/username"><div class="field"><label for="username">Username</label>
-<div class="row"><input id="username" name="username" maxlength="32" autocomplete="nickname" value="{{if .TriedName}}{{.TriedName}}{{else}}{{.Account.Username}}{{end}}">
-<button class="btn ghost">Save</button></div>
-<p class="hint">Shown publicly in the leaderboard and in the BOINC-format statistics, with your credit, and as the name of your nodes where the proof pages say who served a task. Leave it empty to stay anonymous.</p></div></form>
-{{if .Account.Username}}<p class="mut small">You appear as <strong>{{.Account.Username}}</strong> on the <a href="/network/">leaderboard</a> and on the proof pages' tasks your nodes served.</p>
-{{else}}<p class="mut small">You are anonymous: your credit counts in the totals only, and your nodes are not named.</p>{{end}}</div>
-{{template "contact" .}}
-<div class="card" id="nodes"><h2>Your nodes</h2>
-<p class="mut">A node runs on your GPU and answers other people's chats. It can read what it serves, so the network
-strips who asked and sends it no personal data. Requests with tools reach it only from users who allow that{{if .Probation}},
-and only after a probation of {{.Probation}}{{end}}.</p>
+<p class="mut small">For any OpenAI-compatible client, such as opencode: <a href="/use/api/">API and opencode</a>. Answers from volunteers' machines
+are not checked, so approve every command an agent runs.</p></div>
+<div class="card" id="routing"><h3>Where your requests run</h3>
+<form class="form" method="post" action="/account/nodes/pref"><fieldset class="field"><legend class="sr-only">Where your chats and API requests run</legend>
+<label class="check"><input type="radio" name="pref" value="any"{{if eq .Account.NodePref "any"}} checked{{end}}><span>Any node</span></label>
+<label class="check"><input type="radio" name="pref" value=""{{if eq .Account.NodePref ""}} checked{{end}}><span>My nodes first, then any</span></label>
+<label class="check"><input type="radio" name="pref" value="only"{{if eq .Account.NodePref "only"}} checked{{end}}><span>Only my nodes</span></label></fieldset>
+<div class="actions"><button class="btn ghost">Save</button></div></form>
+<p class="hint">For your chats and all your API keys, with or without tools.{{if and (eq .Account.NodePref "only") (not .Nodes)}}
+<strong>You have no nodes, so your requests cannot be answered.</strong>{{end}} Anything that looks like personal data goes only to your own nodes.</p></div></section>
+<section aria-labelledby="contribute-title"><h2 id="contribute-title">Contribute</h2>
+{{template "serve" .}}
+<div class="card" id="nodes"><h3>Your nodes</h3>
+<p class="mut">A node is our software on your machine: it runs your GPU for the network. <a href="/node/">Run a node</a>.</p>
 {{if .Unconfirmed}}<p class="card confirm" id="nodes-unconfirmed" role="status"><strong>{{if eq .Unconfirmed 1}}A node you linked with a code waits{{else}}{{.Unconfirmed}} nodes you linked with a code wait{{end}} for you to confirm that {{if eq .Unconfirmed 1}}it is your machine{{else}}they are your machines{{end}}</strong>
 (below). Until then {{if eq .Unconfirmed 1}}it gets{{else}}they get{{end}} none of your personal data.</p>{{end}}
 {{if .CreditTotal}}<p>Credit: <strong>{{.CreditToday}}</strong> today, <strong>{{.CreditTotal}}</strong> in total
 (recent average {{.CreditRAC}} a day). <a href="/node/credit/">How credit works</a>.</p>{{end}}
-{{if .Nodes}}<div class="table-wrap"><table><tr><th>Node</th><th>Status</th><th>Version</th><th class="num">Credit today</th><th class="num">Credit total</th><th>Created</th><th></th></tr>
-{{range .Nodes}}<tr class="node-main" data-node-id="{{.ID}}"><td>{{if .Name}}{{.Name}}<br>{{end}}<code>{{.ID}}</code></td><td><span class="badge {{.Status}}">{{.Status}}</span></td>
-<td class="mut">{{if .Version}}<code>{{.Version}}</code>{{else if .Protocol}}unknown{{else}}–{{end}}{{if .Protocol}}<br>protocol {{.Protocol}}{{end}}</td>
-<td class="num">{{.CreditToday}}</td><td class="num">{{.CreditTotal}}</td><td class="mut">{{day .Created}}</td>
-<td class="end"><form method="post" action="/account/nodes/revoke"><input type="hidden" name="id" value="{{.ID}}">
-<button class="btn danger">Revoke</button></form></td></tr>
-<tr class="node-now" data-node-now="{{.ID}}"><td colspan="7"><span data-node-speed><span class="mut">Average speed:</span> {{if .Speed}}{{.Speed}}{{else}}not measured yet{{end}}</span>
-{{with .Chat}}<span data-node-chat><span class="mut">Serves:</span> {{.}}</span>{{end}}
+{{if .Nodes}}<div class="table-wrap"><table><tr><th>Node</th><th>Status</th><th>Version</th><th class="num">Credit today</th><th class="num">Credit total</th><th></th></tr>
+{{range .Nodes}}<tr class="node-main" data-node-id="{{.ID}}"><td>{{if .Name}}{{.Name}}{{else}}Node{{end}}</td><td><span class="badge {{.Status}}">{{.Status}}</span></td>
+<td class="mut">{{if .Version}}<code>{{.Version}}</code>{{else if .Protocol}}unknown{{else}}–{{end}}</td>
+<td class="num">{{.CreditToday}}</td><td class="num">{{.CreditTotal}}</td>
+<td class="end"><details class="confirm-delete"><summary class="btn danger sm">Delete</summary><form method="post" action="/account/nodes/revoke"><input type="hidden" name="id" value="{{.ID}}">
+<span class="small">Its token stops working at once.</span> <button class="btn danger sm">Delete this node</button></form></details></td></tr>
+<tr class="node-now" data-node-now="{{.ID}}"><td colspan="6"><span class="mut small" data-node-details>Id <code>{{.ID}}</code>, added {{day .Created}}{{with .Speed}}; average speed {{.}}{{end}}{{with .Chat}}; serves {{.}}{{end}}</span>
 {{if .Unconfirmed}}<span class="confirm" data-node-confirm><strong>Linked with a code: is this your machine?</strong> Until you confirm it,
 it is not one of your own nodes: it gets none of your personal data, and your own requests reach it only as they would a stranger's node.
 <form method="post" action="/account/nodes/confirm"><input type="hidden" name="id" value="{{.ID}}"><button class="btn secondary sm">This is my machine</button></form>
-If you did not set it up yourself, revoke it.</span>{{else if .Confirmed}}<span class="mut small" data-node-confirmed>Linked with a code; you confirmed it as your machine on {{day .Confirmed}}.</span>{{end}}
+If you did not set it up yourself, delete it.</span>{{else if .Confirmed}}<span class="mut small" data-node-confirmed>Linked with a code; you confirmed it as your machine on {{day .Confirmed}}.</span>{{end}}
 {{if .Protocol}}<span data-node-work><span class="mut">Working on now:</span> {{if .Work}}{{range $i, $w := .Work}}{{if $i}}; {{end}}{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Detail}} <span class="mut">({{.}})</span>{{end}}{{end}}{{else}}nothing{{end}}</span>{{end}}</td></tr>{{end}}</table></div>
-<p class="hint">Working on now is as of this page load: reload to see it change. Requests from people show as chat or API
-requests only, never what they asked.</p>
+<p class="hint">As of this page load. Requests from people show as chat or API requests only, never what they asked.</p>
 {{if not .ProbationEnd.IsZero}}<p class="hint">Probation (chats only, no agents) until {{day .ProbationEnd}}.</p>{{end}}
 {{else}}<p class="mut">No nodes yet.</p>{{end}}
 {{if .NodesClosed}}<p class="mut">New nodes are not being accepted right now.</p>
-{{else if ge (len .Nodes) .MaxNodes}}<p>You have {{len .Nodes}} of {{.MaxNodes}} nodes. Revoke one to add another.</p>
+{{else if ge (len .Nodes) .MaxNodes}}<p>You have {{len .Nodes}} of {{.MaxNodes}} nodes. Delete one to add another.</p>
 {{else if .NetworkFull}}<p class="mut">The network is full for now: no new nodes are being added.</p>
 {{else}}<form class="form" method="post" action="/account/nodes"><input type="hidden" name="once" value="{{.NodeOnce}}">
 <div class="field"><label for="nodename">Name (optional, only you see it)</label>
 <div class="row"><input id="nodename" name="name" maxlength="40"><button class="btn secondary">Add a node</button></div></div>
-{{template "terms-on-create" .}}</form>{{end}}
-{{if or .Nodes .Account.NodePref}}<form class="form" method="post" action="/account/nodes/pref"><div class="field"><label for="pref">Your own chats and API requests go to</label>
-<div class="row"><select id="pref" name="pref"><option value=""{{if eq .Account.NodePref ""}} selected{{end}}>my own nodes first, then any</option>
-<option value="only"{{if eq .Account.NodePref "only"}} selected{{end}}>only my own nodes</option>
-<option value="any"{{if eq .Account.NodePref "any"}} selected{{end}}>any node</option></select>
-<button class="btn ghost">Save</button></div></div></form>{{end}}
-<p class="mut small">See <a href="/node/">Run a node</a>.</p></div>
-{{template "operator" .}}
-{{if or .Connectors .Pilots}}{{template "connectors" .}}{{end}}
+{{template "terms-on-create" .}}</form>{{end}}</div>
+{{if or .Connectors .Pilots}}{{template "connectors" .}}{{end}}</section>
 {{end}}
 {{if or .NewKey .NewNode}}<script>`+secretScript+`</script>
-{{else if .SignedIn}}<form method="post" action="/account/logout"><button class="btn ghost">Sign out</button></form>{{end}}
+{{else if .SignedIn}}{{if .Copy}}<script>`+copyScript+`</script>{{end}}<form method="post" action="/account/logout"><button class="btn ghost">Sign out</button></form>{{end}}
 {{template "bottom" .}}
-{{define "contact"}}<div class="card" id="contact"><div class="card-head"><h2>Email notices</h2>{{if .ContactAddress}}<span class="badge on">On</span>{{else}}<span class="badge off">Off</span>{{end}}</div>
+{{define "contact"}}<div class="card" id="contact"><div class="card-head"><h3>Email notices</h3>{{if .ContactAddress}}<span class="badge on">On</span>{{else}}<span class="badge off">Off</span>{{end}}</div>
 {{if .ContactAddress}}<p>We may email <strong class="addr">{{.ContactAddress}}</strong> about important changes and outages, and about nothing else.
 You agreed on {{day .ContactSince}}{{with .ContactFrom}} (the address is from {{.}}){{end}}.</p>
 <form method="post" action="/account/contact/off"><button class="btn ghost">Turn off and delete the address</button></form>
-{{else}}<p>Email me about important changes and outages: off. We keep no email address for this account.</p>
+{{else}}<p>Off: we keep no email address for this account.</p>
 {{with .ContactNone}}<p class="mut" role="status">{{.}}</p>{{end}}
 {{if eq .ContactWay "email"}}<form class="form" method="post" action="/account/contact/email"><div class="field"><label for="contact-email">To turn it on, type the address you sign in with</label>
 <div class="row"><input id="contact-email" type="email" name="email" required autocomplete="email" maxlength="254"><button class="btn secondary">Turn on</button></div>
@@ -932,26 +938,24 @@ You agreed on {{day .ContactSince}}{{with .ContactFrom}} (the address is from {{
 {{else}}<p class="mut">Not available for this account.</p>{{end}}{{end}}
 <p class="mut small">Never shown publicly and never sent to nodes. Turning it off deletes the address at once.
 See <a href="/about/privacy/">Privacy</a>.</p></div>{{end}}
-{{define "connectors"}}{{range $c := .Connectors}}<div class="card" id="connector-{{$c.ID}}"><h2>{{$c.Name}}</h2>
-{{range $c.Links}}<div class="link" data-link-user="{{.User}}"><p>Linked to {{$c.Name}} user <strong>{{.User}}</strong>{{if .Claimed}} (claimed){{end}}.
-Its pilots run as your nodes, with your settings below.</p>
-{{if .Key}}{{if .Command}}<p>To attach a machine with BOINC installed, run:</p>
-<code class="key" data-attach-command>{{.Command}}</code>{{else}}<p>To attach a machine, add the project <code>{{$c.AttachURL}}</code> with this key:</p>
-<code class="key" data-attach-key>{{.Key}}</code>{{end}}
-<p class="hint">The key can only attach machines to this {{$c.Name}} account, nothing else. Keep it to yourself anyway.</p>{{end}}
-{{if .Login}}<p>In BOINC Manager: Add project, <code>{{$c.AttachURL}}</code>, "existing account", and log in with
-<code data-login>{{.Login}}</code> and the password you chose here (without one, use the command above).</p>
-<p class="mut small" data-own-address>To use your own email address (one cross-project id, Gridcoin), log in on the {{$c.Name}} site with
-this login and your password and change it in your {{$c.Name}} account settings; {{$c.Name}} sends its own confirmation mail.</p>
+{{define "connectors"}}{{range $c := .Connectors}}<div class="card" id="connector-{{$c.ID}}"><h3>{{$c.Name}}</h3>
+<p class="mut">Your GPU can serve through the {{$c.Name}} client too: a pilot is a {{$c.Name}} task that runs your GPU as a node. Pilots serve what you
+chose above and earn {{$c.Name}} credit.{{if not $.PilotsChat}} <span data-pilots-science-only>For now they serve science only, whatever you choose.</span>{{end}}</p>
+{{range $c.Links}}<div class="link" data-link-user="{{.User}}"><p>Linked to {{$c.Name}} user <strong>{{.User}}</strong>{{if .Claimed}} (claimed){{end}}.</p>
+{{if .Key}}{{if .Command}}<p>To attach a machine with {{$c.Name}} installed, run:</p>
+<code class="key" id="attach-{{.User}}" data-attach-command>{{.Command}}</code>{{else}}<p>To attach a machine, add the project <code>{{$c.AttachURL}}</code> with this key:</p>
+<code class="key" id="attach-{{.User}}" data-attach-key>{{.Key}}</code>{{end}}
+<div class="actions"><button type="button" class="btn secondary sm" data-copy="attach-{{.User}}" hidden>Copy</button><span class="mut small" role="status" aria-live="polite"></span></div>
+<p class="hint">The key in it can only attach machines to this {{$c.Name}} account. Keep it to yourself anyway.</p>{{end}}
+{{if .Login}}<p class="mut small" data-own-address>Your {{$c.Name}} login is <code data-login>{{.Login}}</code>, with the password you chose when you made the account, if you chose one;
+without one, attach with the command above. That address receives no mail; you can change it to your own in your {{$c.Name}} account settings.</p>
 {{else if .Created}}<p class="mut small">This {{$c.Name}} account uses your own email address.</p>{{end}}
-{{if .Claimed}}<p class="mut small" data-account-key-login>You can log in to the {{$c.Name}} site with your account key (the one you
-claimed with), in place of your password.</p>{{end}}</div>{{end}}
+{{if .Claimed}}<p class="mut small" data-account-key-login>You can log in to the {{$c.Name}} site with your account key in place of a password.</p>{{end}}</div>{{end}}
 {{with $c.Pending}}<p role="status" data-request-pending="{{.Kind}}"><span class="badge busy">Waiting</span> {{$c.Name}} is {{.What}} (asked {{.Since.Format "15:04 UTC"}}).
 Reload this page in a few seconds.</p>{{end}}
 {{with $c.Failed}}<p role="alert" data-request-failed="{{.Kind}}"><span class="badge off">Did not work</span> {{.What}}: {{.Error}}.</p>{{end}}
-{{if not $c.Pending}}{{if not $c.Links}}<form class="form" method="post" action="/account/connectors/{{$c.ID}}/run"><h3>Run on {{$c.Name}}</h3>
-<p>Crunch for AIs@home with the {{$c.Name}} client you may already run. We make a {{$c.Name}} account for you and show you how to
-attach your machine; its pilots then serve as your nodes and earn {{$c.Name}} credit.</p>
+{{if and (not $c.Pending) (not $c.Links)}}<form class="form" method="post" action="/account/connectors/{{$c.ID}}/run"><h4>Run on {{$c.Name}}</h4>
+<p>We make a {{$c.Name}} account for you and show you how to attach your machine.</p>
 <fieldset class="field"><legend>Email address at {{$c.Name}}</legend>
 <label class="check"><input type="radio" name="address" value="pseudonymous" checked><span>A made-up address, so {{$c.Name}} never
 learns yours (we do not store it either)</span></label>
@@ -960,46 +964,31 @@ we pass it on and delete it here)</span></label>
 <input type="email" name="email" maxlength="254" autocomplete="email" aria-label="Your own email address"></fieldset>
 <div class="field"><label for="run-name-{{$c.ID}}">Display name (public in {{$c.Name}}'s statistics; empty: a made-up one)</label>
 <input id="run-name-{{$c.ID}}" name="name" maxlength="40"></div>
-<div class="field"><label for="run-pw-{{$c.ID}}">Password for BOINC Manager and the {{$c.Name}} site (optional, 8 or more characters)</label>
+<div class="field"><label for="run-pw-{{$c.ID}}">Password for the {{$c.Name}} site and BOINC Manager (optional, 8 or more characters)</label>
 <input id="run-pw-{{$c.ID}}" type="password" name="password" maxlength="128" autocomplete="new-password">
-<p class="hint" data-password-note>Choose a password if you want to log in to the {{$c.Name}} site later (stats, Gridcoin). Choose it now:
-changing it later means attaching your machines again. Only {{$c.Name}} keeps it, as a hash; we keep nothing. Without one, attach with
-the command line.</p></div>
+<p class="hint" data-password-note>Choose one now if you want to log in to the {{$c.Name}} site later (statistics, Gridcoin). Only {{$c.Name}} keeps it,
+as a hash; we keep nothing. Without one, you attach with a command.</p></div>
 {{with $c.TermsURL}}<label class="check" data-connector-terms><input type="checkbox" name="terms" value="{{.}}" required><span>I accept the
 <a href="{{.}}">{{$c.Name}} project's terms of use</a>.</span></label>{{end}}
-<div class="actions"><button class="btn">Run on {{$c.Name}}</button></div></form>{{end}}
-<form class="form" method="post" action="/account/connectors/{{$c.ID}}/claim"><h3>Claim a {{$c.Name}} account</h3>
-<p>Already crunching for AIs@home on {{$c.Name}}? Your machines' work is kept under an unclaimed account until you claim it. Paste your
+<div class="actions"><button class="btn">Run on {{$c.Name}}</button></div></form>
+<details class="more" id="claim-{{$c.ID}}"{{if $c.ClaimOpen}} open{{end}}><summary>Already have a {{$c.Name}} account? Claim it</summary>
+<form class="form" method="post" action="/account/connectors/{{$c.ID}}/claim">
+<p>Machines that already crunch for AIs@home on {{$c.Name}} keep their work under an unclaimed account until you claim it. Paste your
 {{$c.Name}} account key{{if $c.KeyURL}} from <a href="{{$c.KeyURL}}">this page</a> (signed in to {{$c.Name}}){{end}}: the
-account key at the top, 32 letters and digits, <strong>not</strong> the weak key below it, which can be shared. It proves the account
-is yours: {{$c.Name}} checks it, and we keep it only until then. Claiming again refreshes the attach steps after you change your
-{{$c.Name}} password or address.</p>
+key at the top, 32 letters and digits, <strong>not</strong> the weak key below it. {{$c.Name}} checks it, and we keep it only until then.</p>
 <div class="field"><label for="claim-key-{{$c.ID}}">{{$c.Name}} account key</label>
-<div class="row"><input id="claim-key-{{$c.ID}}" type="password" name="key" required maxlength="64" autocomplete="off" spellcheck="false"><button class="btn secondary">Claim</button></div></div></form>{{end}}
-</div>{{end}}
-<div class="card" id="pilots"><div class="card-head"><h2>Your pilots</h2>{{if .Account.PilotChatOn}}<span class="badge on">Chat and API on</span>{{else}}<span class="badge off">Science only</span>{{end}}</div>
-<p>A pilot is a serving session that a connector such as BOINC runs on your machine. By default it serves science only: work for
-research projects, which carries no personal data.</p>
-<h3>Also serve chat and API</h3>
-<p data-pilots-chat-optin>If you turn this on, prompts from people who use the chat and the API are processed on your GPU as well,
-once you have accepted the operator terms. Your BOINC credit is the same: an answer earns the same credit whether it is for science,
-the chat or the API. You can turn it off here at any time, and your running pilots follow within seconds.</p>
-<p>Whoever runs a machine can read what it serves. The network strips who asked and sends no personal data to volunteers' machines,
-but that is <strong>hardened, not confidential</strong>, and the <a href="/about/terms/">node-operator terms</a> apply: do not log or
-look at what passes through.</p>
-{{if not .PilotsChat}}<p class="mut" data-pilots-science-only>For now every pilot serves science only, whatever you choose here: people's chats reach
-volunteers' machines only once the anti-retention measures and the privacy notice for them are in place.</p>{{end}}
-<form method="post" action="/account/pilots/chat">{{if .Account.PilotChatOn}}<input type="hidden" name="chat" value="off"><button class="btn secondary">Science only on my pilots</button>
-{{else}}<input type="hidden" name="chat" value="on"><button class="btn secondary">Also serve chat and API on my pilots</button>{{end}}</form>
-{{range .HeldHosts}}<p role="alert" data-held-host="{{.Kind}}-{{.ID}}"><span class="badge off">Held</span> {{.What}} gets no new pilots
+<div class="row"><input id="claim-key-{{$c.ID}}" type="password" name="key" required maxlength="64" autocomplete="off" spellcheck="false"><button class="btn secondary">Claim</button></div></div></form></details>{{end}}
+{{if $.Pilots}}<div id="pilots"><h4>Your pilots</h4>
+<div class="table-wrap"><table><tr><th>Pilot</th><th>State</th><th>Host</th><th>Started</th><th class="num">Served</th><th class="num">Answers</th><th class="num">Credit</th></tr>
+{{range $.Pilots}}{{if eq .Connector $c.ID}}<tr data-pilot-id="{{.ID}}"><td><code>{{.ID}}</code></td><td><span class="badge">{{.State}}</span></td><td class="mut">{{.Host}}</td>
+<td class="mut">{{.Started.Format "2006-01-02 15:04"}}</td><td class="num">{{.Served}}</td><td class="num">{{num .Requests}}</td>
+<td class="num">{{if .Withheld}}<span class="mut" data-withheld>withheld</span>{{else}}{{.Credit}}{{if not .Final}} <span class="mut small">pending</span>{{end}}{{end}}</td></tr>{{end}}{{end}}</table></div>
+<p class="hint">{{$c.Name}} grants pilot credit in its own statistics, 24 hours after a pilot ends; it is not in your nodes' credit.</p></div>
+{{else if $c.Links}}<div id="pilots"><p class="mut">No pilots yet.</p></div>{{end}}
+{{range $.HeldHosts}}<p role="alert" data-held-host="{{.Kind}}-{{.ID}}"><span class="badge off">Held</span> {{.What}} gets no new pilots
 {{.Until}}: {{.Why}}. A pilot that starts on it meanwhile stops at once and earns no credit, and the pilot that was stopped earns none
 either. If you think this is a mistake, write to contact@aisathome.org.</p>{{end}}
-{{if .Pilots}}<div class="table-wrap"><table><tr><th>Pilot</th><th>State</th><th>Host</th><th>Started</th><th class="num">Served</th><th class="num">Answers</th><th class="num">Credit</th></tr>
-{{range .Pilots}}<tr data-pilot-id="{{.ID}}"><td><code>{{.ID}}</code></td><td><span class="badge">{{.State}}</span></td><td class="mut">{{.Host}}</td>
-<td class="mut">{{.Started.Format "2006-01-02 15:04"}}</td><td class="num">{{.Served}}</td><td class="num">{{.Requests}}</td>
-<td class="num">{{if .Withheld}}<span class="mut" data-withheld>withheld</span>{{else}}{{.Credit}}{{if not .Final}} <span class="mut small">pending</span>{{end}}{{end}}</td></tr>{{end}}</table></div>
-<p class="hint">Pilot credit is granted through the connector (BOINC's own statistics), 24 hours after a pilot ends; it is not in the
-credit above.</p>{{else}}<p class="mut">No pilots yet.</p>{{end}}</div>{{end}}
+</div>{{end}}{{end}}
 {{define "secret"}}<h1 id="secret-title">{{.Title}}</h1>
 <div class="card accent"><p><strong>You will not see this again.</strong> Copy it now and keep it somewhere safe: only a hash
 of it is stored, so nobody can show it to you later.</p>
@@ -1024,6 +1013,48 @@ var secretScriptSrc = func() string {
 	sum := sha256.Sum256([]byte(secretScript))
 	return "; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 }()
+
+// copyScript runs the Copy buttons of the attach commands ([data-copy] names the element to copy). Only a
+// page that shows one has it, allowed by hash. Without a script the buttons stay hidden and the command is
+// selectable text.
+const copyScript = `(function(){document.querySelectorAll("[data-copy]").forEach(function(b){var k=document.getElementById(b.getAttribute("data-copy")),` +
+	`s=b.nextElementSibling;if(!k||!s)return;b.hidden=false;` +
+	`function manual(){var r=document.createRange();r.selectNodeContents(k);var w=getSelection();w.removeAllRanges();w.addRange(r);` +
+	`var ok=false;try{ok=document.execCommand("copy")}catch(e){}s.textContent=ok?"Copied.":"Selected: press Ctrl+C to copy."}` +
+	`b.addEventListener("click",function(){s.textContent="";if(navigator.clipboard&&window.isSecureContext){` +
+	`navigator.clipboard.writeText(k.textContent.trim()).then(function(){s.textContent="Copied."},manual)}else{manual()}})})})()`
+
+var copyScriptSrc = func() string {
+	sum := sha256.Sum256([]byte(copyScript))
+	return "; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+}()
+
+// fmtCount writes a count for people, with thousands separators: 5,000,000.
+func fmtCount(n any) string {
+	var v int64
+	switch x := n.(type) {
+	case int:
+		v = int64(x)
+	case int64:
+		v = x
+	}
+	neg := v < 0
+	if neg {
+		v = -v
+	}
+	s := strconv.FormatInt(v, 10)
+	var b strings.Builder
+	if neg {
+		b.WriteByte('-')
+	}
+	for i, r := range s {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
 
 // navigation reports whether a request is a page load in a browser (rather than a script's
 // fetch or a websocket). Browsers send Sec-Fetch-Mode; without it, Accept decides.

@@ -82,7 +82,7 @@ func TestOperatorSeesNodeWorkAndSpeed(t *testing.T) {
 	})
 	s, _ := a.signIn(t, 1)
 	token, id, _ := a.addNode(t, s, "my 4090")
-	if line := workLine(t, a, s, id); !strings.Contains(line, "not measured yet") || strings.Contains(line, "Working on now") {
+	if line := workLine(t, a, s, id); strings.Contains(line, "average speed") || strings.Contains(line, "Working on now") || !strings.Contains(line, "Id <code>"+id+"</code>") {
 		t.Fatalf("an offline node with no answers: %q", line)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -149,8 +149,8 @@ func TestOperatorSeesNodeWorkAndSpeed(t *testing.T) {
 		t.Fatalf("after the answers: %q", line)
 	}
 	var tps float64
-	if i := strings.Index(line, "Average speed:</span> "); i >= 0 {
-		json.Unmarshal([]byte(strings.Fields(line[i+len("Average speed:</span> "):])[0]), &tps)
+	if i := strings.Index(line, "average speed "); i >= 0 {
+		json.Unmarshal([]byte(strings.Fields(line[i+len("average speed "):])[0]), &tps)
 	}
 	if tps < 5 || tps > 30 {
 		t.Fatalf("speed %.1f tokens/s, want about 20 (30 tokens in 1.5 s): %q", tps, line)

@@ -116,7 +116,7 @@ func TestNodeTokensOnAccountPage(t *testing.T) {
 	a.addNode(t, s, "")
 	waitFor(t, func() bool {
 		_, page := a.get(t, "/account", s)
-		return strings.Contains(page, "You have 3 of 3 nodes. Revoke one to add another.") &&
+		return strings.Contains(page, "You have 3 of 3 nodes. Delete one to add another.") &&
 			!strings.Contains(page, `action="/account/nodes"`)
 	})
 	if _, _, err := a.store.AddNode("gh:1", "", time.Now(), nil); err == nil {
@@ -634,8 +634,8 @@ func TestNodeVersionLoggedAndShown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.startTokenNode(ctx, token, mockEngine(t, false), 2, 32768) // a test build reports aisathome-node/dev
 	a.waitNodes(t, 1)
-	if _, page := a.get(t, "/account", s); !strings.Contains(page, "<code>dev</code><br>protocol "+fmt.Sprint(protocol.Version)) {
-		t.Fatalf("the connected node's version and protocol are not shown: %s", page)
+	if _, page := a.get(t, "/account", s); !strings.Contains(page, "<code>dev</code></td>") || strings.Contains(page, "protocol "+fmt.Sprint(protocol.Version)) {
+		t.Fatalf("the connected node's version is not shown, or its protocol is (jargon): %s", page)
 	}
 	if !regexp.MustCompile(`msg="node connected" node=` + id + ` .*version=aisathome-node/dev protocol=` + fmt.Sprint(protocol.Version)).MatchString(logs.String()) {
 		t.Fatalf("version not logged:\n%s", logs.String())
@@ -657,8 +657,8 @@ func TestNodeVersionLoggedAndShown(t *testing.T) {
 	c.Write(context.Background(), websocket.MessageText, b)
 	a.waitNodes(t, 1)
 	if _, page := a.get(t, "/account", s); strings.Contains(page, "<b>x</b>") || strings.Contains(page, "&lt;b&gt;") ||
-		!strings.Contains(page, "unknown<br>protocol 1") { // no protocol_version: version 1
-		t.Fatalf("an invalid version was shown, or the protocol not: %s", page)
+		!strings.Contains(page, `<td class="mut">unknown</td>`) {
+		t.Fatalf("an invalid version was shown: %s", page)
 	}
 	waitFor(t, func() bool { return strings.Contains(logs.String(), "version=unknown") })
 }
@@ -712,7 +712,7 @@ func TestNodeLimitDefaults(t *testing.T) {
 	}
 	waitFor(t, func() bool {
 		_, page := a.get(t, "/account", s)
-		return strings.Contains(page, "You have 10 of 10 nodes. Revoke one to add another.")
+		return strings.Contains(page, "You have 10 of 10 nodes. Delete one to add another.")
 	})
 	if _, _, err := a.store.AddNode("gh:1", "", time.Now(), nil); err == nil {
 		t.Fatal("an eleventh node token was created")

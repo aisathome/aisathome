@@ -173,7 +173,10 @@ type Account struct {
 	NodeSeq   int           `json:"node_seq,omitempty"` // counts created node tokens; the form is tied to it
 	Nodes     []AccountNode `json:"nodes,omitempty"`
 	FirstNode *time.Time    `json:"first_node,omitempty"`
-	NodePref  string        `json:"node_pref,omitempty"` // NodePrefOwn (default), NodePrefOnly or NodePrefAny
+	// NodePref is where the account's own requests run (the account page's "Where your requests run"):
+	// NodePrefOwn (default: my nodes first), NodePrefOnly or NodePrefAny. Its keys follow it, also for
+	// requests with tools (keyAccount).
+	NodePref string `json:"node_pref,omitempty"`
 	// Username is public: setting one is the consent to appear in the leaderboard, the
 	// BOINC-format statistics and tasks' served_by (username.go). Empty = anonymous, in totals only.
 	Username string `json:"username,omitempty"`
@@ -186,10 +189,13 @@ type Account struct {
 	// Links are the connectors' users this account is (connector.go): a BOINC user id, never an
 	// address. At most one account holds a given connector and user.
 	Links []AccountLink `json:"links,omitempty"`
-	// PilotChatOn: the account's pilots also serve chat, agents and API calls, not only science (the
-	// "also serve chat and API" switch: off by default, the person opts in). The opt-out field it
-	// replaced, pilot_chat_off, is ignored when read and dropped at the next write, so every account
-	// starts science only.
+	// Serve is what the account's machines serve, its nodes and its connector pilots alike (the account
+	// page's "What your machines serve", chatrules.go): ServeChat (science, chat and API, once the current
+	// operator terms are accepted), ServeScience, or "" (not chosen yet: science only; creating or linking a
+	// node under the line that says so chooses ServeChat). servesChat is the one rule that reads it.
+	Serve string `json:"serve,omitempty"`
+	// PilotChatOn is the pilots' own switch before Serve replaced it (accountsSchema 1): read once by
+	// migrate, then dropped.
 	PilotChatOn bool `json:"pilot_chat_on,omitempty"`
 	// The chat rules (chatrules.go). OperatorTerms: the account accepted the operator terms (its nodes
 	// and pilots may serve people's requests); TermsWithdrawn: when it last withdrew them (a connector's
@@ -232,13 +238,17 @@ type AccountKey struct {
 	Hash    string    `json:"sha256"`
 	Prefix  string    `json:"prefix"`
 	Created time.Time `json:"created"`
-	// Agents: the user allowed volunteer nodes for requests with tools.
-	// Without it such requests go only to the account's own nodes.
+	// Agents: before accountsSchema 1, the key's own consent to volunteer nodes for requests with tools
+	// (migrate maps a key without it to NodePrefOnly). Keys follow the account's NodePref now; new keys
+	// still say true, so that an older gateway reading the file treats them as the account allows.
 	Agents bool `json:"agents,omitempty"`
 }
 
 // AccountsFile is the accounts file's format.
 type AccountsFile struct {
+	// Schema is the version of the accounts' settings the file holds (accountsSchema); an older file is
+	// migrated when read (migrate).
+	Schema    int             `json:"schema,omitempty"`
 	Settings  AccountSettings `json:"settings"`
 	Accounts  []*Account      `json:"accounts"`
 	NodeHolds []NodeHold      `json:"node_holds,omitempty"` // nodes stopped by a guard, until the operator clears them
@@ -330,7 +340,7 @@ func OpenAccountStore(path string) (*AccountStore, error) {
 func readAccounts(path string) (AccountsFile, [32]byte, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return AccountsFile{Settings: AccountSettings{MaxActive: DefaultMaxActive}}, [32]byte{}, nil
+		return AccountsFile{Schema: accountsSchema, Settings: AccountSettings{MaxActive: DefaultMaxActive}}, [32]byte{}, nil
 	}
 	if err != nil {
 		return AccountsFile{}, [32]byte{}, err
@@ -339,6 +349,7 @@ func readAccounts(path string) (AccountsFile, [32]byte, error) {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return AccountsFile{}, [32]byte{}, fmt.Errorf("accounts file %s: %w", path, err)
 	}
+	f.migrate()
 	return f, sha256.Sum256(raw), nil
 }
 
@@ -444,8 +455,9 @@ func (s *AccountStore) Accounts() []Account {
 	return l
 }
 
-// keyAccount returns the active account that owns key, and whether the key allows volunteer
-// nodes for agents.
+// keyAccount returns the active account that owns key, and whether its requests with tools may reach
+// other people's nodes: the account's NodePref allows other people's nodes (any, or own first). The key
+// has no say of its own any more (accountsSchema 1).
 func (s *AccountStore) keyAccount(key string) (id string, agents bool, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -454,12 +466,7 @@ func (s *AccountStore) keyAccount(key string) (id string, agents bool, ok bool) 
 	if a == nil || a.Status != StatusActive {
 		return "", false, false
 	}
-	for _, k := range a.Keys {
-		if k.Hash == h {
-			agents = k.Agents
-		}
-	}
-	return a.ID, agents, true
+	return a.ID, a.NodePref != NodePrefOnly, true
 }
 
 // active reports whether id is an active account.
@@ -552,8 +559,8 @@ var (
 // the form's one-time token against the account's KeySeq inside the file lock, and KeySeq
 // then goes up, so two concurrent posts of one form cannot both create a key, and revoking a
 // key never makes an old form valid again. nil skips the check (CLI, tests).
-// agents records the user's consent to volunteer nodes for requests with tools.
-func (s *AccountStore) AddKey(id string, max int, now time.Time, agents bool, valid func(seq int) bool) (string, error) {
+// The key follows the account's "where your requests run" (NodePref).
+func (s *AccountStore) AddKey(id string, max int, now time.Time, valid func(seq int) bool) (string, error) {
 	key, err := newAPIKey()
 	if err != nil {
 		return "", err
@@ -569,7 +576,7 @@ func (s *AccountStore) AddKey(id string, max int, now time.Time, agents bool, va
 			return errStaleForm
 		}
 		a.KeySeq++
-		a.Keys = append(a.Keys, AccountKey{Hash: keyHash(key), Prefix: key[:keyPrefixLen], Created: now.UTC(), Agents: agents})
+		a.Keys = append(a.Keys, AccountKey{Hash: keyHash(key), Prefix: key[:keyPrefixLen], Created: now.UTC(), Agents: true})
 		return nil
 	})
 	return key, err
@@ -723,7 +730,7 @@ func verifySession(secret, v string, now time.Time) (string, bool) {
 }
 
 // accountInfo is the KeyInfo of an account's requests (API key or chat); the caller adds the
-// key's consent for agents (VolunteerAgents).
+// account's consent for agents (VolunteerAgents: keyAccount, from its NodePref).
 func (g *Gateway) accountInfo(id string) KeyInfo {
 	l := g.acfg.Limits
 	return KeyInfo{User: g.pseudonym(id), RPM: l.RPM, MaxConcurrent: l.MaxConcurrent, TokensPerDay: l.TokensPerDay}

@@ -231,7 +231,7 @@ func TestCreditVolunteerFlow(t *testing.T) {
 		t.Fatalf("answer for another account: %v", u[1])
 	}
 	// The account page shows it, per node and for the account; the requester has none.
-	want := fmt.Sprintf("%.2f", earned)
+	want := fmt.Sprintf("%.1f", earned)
 	if _, page := a.get(t, "/account", s1); strings.Count(page, want) < 2 || !strings.Contains(page, "Credit today") {
 		t.Fatalf("account page lacks credit %s:\n%s", want, page)
 	}
@@ -253,7 +253,7 @@ func TestCreditVolunteerFlow(t *testing.T) {
 
 	// A username is the consent to appear.
 	_, page = a.get(t, "/account", s1)
-	if !strings.Contains(page, "Shown publicly in the leaderboard and in the BOINC-format statistics, with your credit, and as the name of your nodes where the proof pages say who served a task. Leave it empty to stay anonymous.") {
+	if !strings.Contains(page, "You are anonymous: your credit counts in the totals only. A username is public: on the") {
 		t.Fatal("the username field lacks its explanation")
 	}
 	a.post(t, "/account/username", s1, "username="+url.QueryEscape("  Crunch   Queen "))

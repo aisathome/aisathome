@@ -201,7 +201,7 @@ func TestLinkNodeToAccount(t *testing.T) {
 	f.Set("action", "approve")
 	f.Set("name", "den pc")
 	_, page = a.post(t, "/link", session, f.Encode())
-	if !strings.Contains(page, "Approved.") || !strings.Contains(page, "Running this node means you accept") {
+	if !strings.Contains(page, "Approved.") || !strings.Contains(page, "It serves science, chat and API, under the") {
 		t.Fatalf("after approving: %s", page)
 	}
 	r := <-done
@@ -411,10 +411,10 @@ func TestLinkLimitsAndWaitlist(t *testing.T) {
 	}
 	waitFor(t, func() bool { _, p := a.get(t, "/link?code="+st.UserCode, s1); return strings.Contains(p, ">Approve<") })
 	_, page = a.get(t, "/link?code="+st.UserCode, s1)
-	if !strings.Contains(page, "Your nodes do science only, as you chose; a new node does too.") || strings.Contains(page, `name="terms"`) {
+	if !strings.Contains(page, "Your machines serve science only, as you chose; a new node does too.") || strings.Contains(page, `name="terms"`) {
 		t.Fatal("science only: the page offers the terms")
 	}
-	if _, page := approveLink(t, a, s1, st.UserCode, "approve"); !strings.Contains(page, "Your nodes do science only, as you chose; this one too.") {
+	if _, page := approveLink(t, a, s1, st.UserCode, "approve"); !strings.Contains(page, "Your machines serve science only, as you chose; this node too.") {
 		t.Fatalf("approve, science only: %s", page)
 	}
 	a.store.Refresh()

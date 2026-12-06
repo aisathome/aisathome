@@ -280,15 +280,15 @@ func TestClaimChatSetting(t *testing.T) {
 		if pl, _, _ := r.g.authPilot(cred); pl == nil || !pl.scienceOnly {
 			t.Fatalf("unclaimed account's pilot: not science only by default: %+v", pl)
 		}
-		r.g.accounts.SetPilotChat(p.account, tc.unclaimedOn)
+		r.g.accounts.SetServe(p.account, serveOf(tc.unclaimedOn))
 		r.addAccount("gh:42", StatusActive)
-		r.g.accounts.SetPilotChat("gh:42", tc.targetOn)
+		r.g.accounts.SetServe("gh:42", serveOf(tc.targetOn))
 		r.claim("gh:42", user)
 		r.yes(r.onlyPending()["id"].(string))
 		a, _, _ := r.g.accounts.Get("gh:42")
 		pl, _, _ := r.g.authPilot(cred)
-		if a.PilotChatOn != tc.wantOn || pl == nil || pl.scienceOnly == tc.wantOn {
-			t.Errorf("%+v: chat on %v, pilot science only %v", tc, a.PilotChatOn, pl != nil && pl.scienceOnly)
+		if (a.Serve == ServeChat) != tc.wantOn || pl == nil || pl.scienceOnly == tc.wantOn {
+			t.Errorf("%+v: serve %q, pilot science only %v", tc, a.Serve, pl != nil && pl.scienceOnly)
 		}
 	}
 }
@@ -306,8 +306,8 @@ func TestBannedCannotClaim(t *testing.T) {
 			t.Errorf("banned account's %s form: HTTP %d", path, w.Code)
 		}
 	}
-	if w := r.form("gh:9", "/account/pilots/chat", url.Values{"chat": {"off"}}); w.Code != http.StatusBadRequest {
-		t.Errorf("banned account's chat switch: HTTP %d", w.Code)
+	if w := r.form("gh:9", "/account/operator", url.Values{"serve": {"science"}}); w.Code != http.StatusBadRequest {
+		t.Errorf("banned account's serve setting: HTTP %d", w.Code)
 	}
 	if l := r.pending(); len(l) != 0 {
 		t.Fatalf("requests from a banned account: %v", l)
@@ -335,7 +335,7 @@ func TestWaitlistedCanLink(t *testing.T) {
 	r.bind(pid, "5")
 	r.addAccount("gh:7", StatusWaitlisted) // held: stays on the waitlist
 	page := r.page("gh:7")
-	for _, want := range []string{"You are on the waitlist", "Claim a BOINC account", "Run on BOINC</button>", "Also serve chat and API on my pilots"} {
+	for _, want := range []string{"You are on the waitlist", "Already have a BOINC account? Claim it", "Run on BOINC</button>", "What your machines serve"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("waitlist page lacks %q", want)
 		}
@@ -354,7 +354,10 @@ func TestWaitlistedCanLink(t *testing.T) {
 	if err := r.g.sci.meterPilot(pid, "gh:7", pilotUse{ok: true, credit: 2}, 10, 15, r.clock()); err != nil || r.creditDay("gh:7") != 2 {
 		t.Errorf("credit of a waitlisted account's pilot: %v %v", r.creditDay("gh:7"), err)
 	}
-	if w := r.form("gh:7", "/account/pilots/chat", url.Values{"chat": {"off"}}); w.Code != http.StatusSeeOther {
+	if w := r.form("gh:7", "/account/operator", url.Values{"serve": {"chat"}, "version": {OperatorTermsVersion}}); w.Code != http.StatusBadRequest {
+		t.Fatalf("a waitlisted account chose chat: HTTP %d", w.Code)
+	}
+	if w := r.form("gh:7", "/account/operator", url.Values{"serve": {"science"}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("switch: HTTP %d", w.Code)
 	}
 	if pl, _, _ := r.g.authPilot(cred); pl == nil || !pl.scienceOnly {
@@ -368,7 +371,7 @@ func TestWaitlistedCanLink(t *testing.T) {
 	if a, _, _ := r.g.accounts.Get("gh:7"); a.Status != StatusWaitlisted {
 		t.Fatalf("status %s", a.Status)
 	}
-	if _, err := r.g.accounts.AddKey("gh:7", 3, r.clock(), true, nil); err == nil {
+	if _, err := r.g.accounts.AddKey("gh:7", 3, r.clock(), nil); err == nil {
 		t.Error("a waitlisted account got an API key")
 	}
 	req := httptest.NewRequest("GET", "/account/auth", nil)
@@ -439,7 +442,7 @@ func TestRunOnConnector(t *testing.T) {
 		t.Errorf("run again: HTTP %d", w.Code)
 	}
 
-	if page := r.page("gh:42"); !strings.Contains(page, "change it in your BOINC account settings") || strings.Contains(page, "data-account-key-login") {
+	if page := r.page("gh:42"); !strings.Contains(page, "in your BOINC account settings") || strings.Contains(page, "data-account-key-login") {
 		t.Error("the page does not say how to use one's own address")
 	}
 	if w := r.form("gh:42", "/account/connectors/boinc/email", url.Values{"user": {"900"}, "email": {"ada@example.org"}}); w.Code != http.StatusNotFound &&
@@ -604,43 +607,47 @@ func TestConnectorRequestRecovery(t *testing.T) {
 	}
 }
 
-// The account page's opt-in: science only by default, "also serve chat and API" and back, said
-// plainly (prompts on your GPU, the same credit, you can turn it off) and as hardened, not
-// confidential.
-func TestPilotChatForm(t *testing.T) {
+// The account page's one serve setting for nodes and pilots: science only by default, "Science, chat and
+// API" (which accepts the operator terms) and back, said once as hardened, not confidential.
+func TestServeForm(t *testing.T) {
 	r := newLinkRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled = true })
 	r.addAccount("gh:42", StatusActive)
 	r.g.accounts.Link("gh:42", "boinc", "42", r.clock())
 	page := r.page("gh:42")
-	for _, want := range []string{"hardened, not confidential", "Science only</span>", "By default it serves science only",
-		"Also serve chat and API on my pilots", "data-pilots-chat-optin",
-		"prompts from people who use the chat and the API are processed on your GPU", "Your BOINC credit is the same",
-		"You can turn it off here at any time"} {
+	for _, want := range []string{"hardened, not confidential", "Science only</span>", "What your machines serve",
+		"One setting for your nodes and your BOINC pilots", `name="serve" value="science" checked`,
+		"people's prompts are processed on your GPU too", "a BOINC task that runs your GPU as a node"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
+	if n := strings.Count(page, "can read what it serves"); n != 1 {
+		t.Errorf("the warning is on the page %d times, want once", n)
+	}
 	if strings.Contains(page, "data-pilots-science-only") {
 		t.Error("says science only while the connector allows chat")
 	}
-	if a, _, _ := r.g.accounts.Get("gh:42"); a.PilotChatOn {
+	if a, _, _ := r.g.accounts.Get("gh:42"); a.Serve == ServeChat {
 		t.Fatal("chat and API on by default")
 	}
-	if w := r.form("gh:42", "/account/pilots/chat", url.Values{"chat": {"on"}}); w.Code != http.StatusSeeOther {
+	if w := r.form("gh:42", "/account/operator", url.Values{"serve": {"chat"}, "version": {OperatorTermsVersion}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("switch: HTTP %d", w.Code)
 	}
-	if a, _, _ := r.g.accounts.Get("gh:42"); !a.PilotChatOn {
-		t.Fatal("still off")
+	if a, _, _ := r.g.accounts.Get("gh:42"); a.Serve != ServeChat || !a.servesChat() || a.OperatorTerms.Via != ViaAccountPage {
+		t.Fatalf("still off: %+v", a)
 	}
-	if page := r.page("gh:42"); !strings.Contains(page, "Science only on my pilots") || !strings.Contains(page, "Chat and API on</span>") {
+	if page := r.page("gh:42"); !strings.Contains(page, `name="serve" value="chat" checked`) || !strings.Contains(page, "Science, chat and API</span>") {
 		t.Error("the page does not show it on")
 	}
-	r.form("gh:42", "/account/pilots/chat", url.Values{"chat": {"off"}})
-	if a, _, _ := r.g.accounts.Get("gh:42"); a.PilotChatOn {
+	r.form("gh:42", "/account/operator", url.Values{"serve": {"science"}})
+	if a, _, _ := r.g.accounts.Get("gh:42"); a.Serve != ServeScience || a.servesChat() {
 		t.Fatal("still on")
 	}
-	if w := r.form("gh:42", "/account/pilots/chat", url.Values{"chat": {"maybe"}}); w.Code != 400 {
+	if w := r.form("gh:42", "/account/operator", url.Values{"serve": {"maybe"}}); w.Code != 400 {
 		t.Errorf("bad value: HTTP %d", w.Code)
+	}
+	if w := r.form("gh:42", "/account/pilots/chat", url.Values{"chat": {"on"}}); w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("the pilots' own switch is still there: HTTP %d", w.Code)
 	}
 	// While the connector keeps pilots on science, the page says so.
 	r2 := newLinkRig(t, nil)
@@ -656,7 +663,7 @@ func TestUnclaimedCannotSignInOrHoldKeys(t *testing.T) {
 	pid, _ := r.create()
 	r.bind(pid, "5")
 	p, _ := r.g.sci.pilot("boinc", pid)
-	if _, err := r.g.accounts.AddKey(p.account, 3, r.clock(), true, nil); err == nil {
+	if _, err := r.g.accounts.AddKey(p.account, 3, r.clock(), nil); err == nil {
 		t.Error("an unclaimed account got an API key")
 	}
 	if _, _, err := r.g.accounts.AddNode(p.account, "x", r.clock(), nil); err == nil {
@@ -879,7 +886,7 @@ func TestPilotAccountChangeDuringRegistration(t *testing.T) {
 		closed bool
 	}{
 		{"banned", func(r *pilotRig, a string) { r.g.accounts.SetStatus(a, StatusBanned) }, true},
-		{"chat off", func(r *pilotRig, a string) { r.g.accounts.SetPilotChat(a, false) }, false},
+		{"chat off", func(r *pilotRig, a string) { r.g.accounts.SetServe(a, ServeScience) }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newPilotRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled = true })
@@ -1021,6 +1028,12 @@ func TestClaimNeedsTheAccountKey(t *testing.T) {
 	w := r.form("gh:42", "/account/connectors/boinc/claim", url.Values{"key": {weakKey("5")}})
 	if w.Code != 400 || !strings.Contains(w.Body.String(), "weak account key") {
 		t.Fatalf("a weak key: HTTP %d", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), `id="claim-boinc" open>`) {
+		t.Error("the claim form is closed after a refused key")
+	}
+	if strings.Contains(r.page("gh:42"), `id="claim-boinc" open>`) {
+		t.Error("the claim form shows open on a plain load")
 	}
 	if l := r.pending(); len(l) != 0 {
 		t.Fatalf("a weak key made a request: %v", l)
@@ -1314,4 +1327,12 @@ func TestScienceDBTruncatesWALAtOpen(t *testing.T) {
 	if got, err := s2.request("", q.ID); err != nil || got.Email != "ada@example.org" {
 		t.Fatalf("the request after the open: %+v %v", got, err)
 	}
+}
+
+// serveOf is the serve setting for an on/off switch in a test table.
+func serveOf(chat bool) string {
+	if chat {
+		return ServeChat
+	}
+	return ServeScience
 }

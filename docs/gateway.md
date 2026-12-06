@@ -809,11 +809,11 @@ Routing and protections:
 | What | Rule |
 |---|---|
 | Personal data (email addresses, card numbers, IBANs, Norwegian ID numbers; `gateway/privacy.go`) | the requester's own nodes only. If none of them is online it is **refused at once**, 400 with `"code": "personal_data"` and the users' rule: "This looks like personal data (an email address). Personal data isn't allowed in chats on AIs@home: answers are computed on volunteers' machines. Remove it and try again. …", naming the kind found, never the value. An own node that is online but busy is waited for as any node; in the two minutes after a gateway start a request of an account with registered nodes waits for them to reconnect |
-| Requests with `tools` (agents) | the requester's own nodes, unless the API key was created with "allow volunteer nodes for agents" (`agents` on the key; `volunteer_agents` for config keys) **and** the node's account is past probation. The chat (Open WebUI) never carries consent |
+| Requests with `tools` (agents) | other people's nodes only if the key allows it **and** the node's account is past probation. An account's keys follow the account's "Where your requests run" (any node, or my nodes first: allowed; only my nodes: no stranger's node at all); config keys have `volunteer_agents`. The chat (Open WebUI) never carries consent |
 | Probation | `accounts.node_probation` (Go duration, default `0`: none) from the account's first node token; revoking and recreating does not reset it |
 | Share cap | no operator gets more than about a third of the conversations placed in the last 10 minutes while other nodes are free (soft: if only its nodes are free, they serve). A conversation counts once per window, however many turns go to the node that holds it |
 | Per address | at most 10 connected account nodes per client address (IPv6 per /64; the rightmost `X-Forwarded-For` from loopback or a `trusted_proxies` peer, i.e. Caddy) |
-| Own nodes | per account: "my own nodes first" (default), "only my own nodes" or "any node", for its chat and API requests; "only my own nodes" applies on top of a front-end key's `only_operator` (if they differ, no node serves) |
+| Own nodes | per account, "Where your requests run": "my nodes first, then any" (default, `node_pref` empty), "only my nodes" (`only`) or "any node" (`any`), for its chat and all its API keys, with or without tools; "only my nodes" applies on top of a front-end key's `only_operator` (if they differ, no node serves) |
 | Cut-off | revoking a token, `accounts ban` or `accounts node-revoke` drops the node within ~2 s (no restart); requests in flight on it fail over to another node if no output was sent yet |
 | Guards | answers from every node but the requester's own (pilots included): tool-call arguments are held back until the call is complete and their decoded values (not the JSON text, whose `\n` escapes made words such as `ncat` out of nothing) are checked for download-and-execute (`curl … \| sh`; piped into python, node, ruby, perl or php only when the interpreter gets no program from its arguments: `\| python3`, `\| python3 -`, `/dev/stdin`, an interactive flag, `python -m code`, an inline program that itself runs code such as `exec(sys.stdin.read())`, a substitution where the program goes, or a later stage of the pipeline that is a shell, so `curl … \| python3 -c '…'` and `curl … \| python3 parse.py` read the download as data and pass; `python3 <(curl …)` and `node -e "$(curl …)"` count; a shell counts whatever follows it), credential paths (`~/.ssh`, `~/.aws`, `.env`, `id_rsa`; excused if the request names them), encoded commands and file uploads (`curl -F @…`, `scp`, netcat fed from a file, a here-document or a pipe: read only in shell commands and shell scripts, never in other files, so Lean's `have nc : a < b` passes); web addresses that appear nowhere in the request and are not a known source are only flagged (`guard_known_addresses`: agent clients compact long conversations into a summary, so an address the agent read from its own workspace hours before, such as Mathlib's git address in a lakefile, is gone from the request; a known source must be one plain shell word: a plain host name, and after it no quotes but closing ones, no backslashes, `$`, backticks or braces, which would join more text into the host, and at most 1,024 bytes; a path entry matches only a plain path, without `.` or `..` segments or percent-escapes). The stream itself must be well-formed: tool-call pieces after the calls were completed (`tool-call-after-finish`), keys that differ from the stream's only in case, and a chunk the guard cannot read exactly as a client would (`malformed-chunk`: not one JSON object, a key given twice, tool calls of another shape than a list of pieces with a whole-number index from 0 to 255 and string names and arguments, or tool calls anywhere but in a choice's `delta`) stop the answer as well; numbers are read as written, so a valid number beyond a float64's range is no reason to skip a chunk. The guard reads each chunk as the node wrote it, before the gateway re-encodes it (to name the model or drop logprobs). The legacy `function_call` is held and checked as tool calls are, and released in its own shape (also in a non-streaming answer, as `message.function_call`). Non-streaming answers are checked again as assembled. **On an account's node (`n-`) these rules only flag**, unless the request comes from a project's key or a key with `"unattended": true` (no person approves its tool calls; "Unattended clients" above), which keep the stop and hold on every node: the call goes out, nothing is retried, the node is not held, and the event is logged and kept with its evidence as `flagged` (usage log `guard: <rule>`, outcome `ok`). The guard cannot tell an honest model reading a credential file from an attack, and stopping such answers could hold every node of the network on one agent's retries; the defence is the client's own command approval (site: "API and opencode"). The stream rules below still stop on every node. On a node without an account, a config token's node or a pilot, a flagged call is never released, and the request is not sent to another node (no node may answer it unchecked): it fails with 502, the node is **held** (no requests until `accounts node-clear`) with its rule, a reason in the guard's own fixed words naming the pattern (e.g. "netcat sending a file to a host and port"), the request id and the **evidence** (below), and the event is logged without content (usage log `outcome: blocked`, `guard: <rule>`; the log line has rule, reason, node and request id, never what matched). An **official installer** (`guard_official_installers`: every word of the download command is an `https://` address of the list or a flag that only quietens, fails, follows redirects or asks for https, such as rustup's `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh`) is stopped the same way, but the node is not held: honest models suggest these installers, and a hold for one took half the network's capacity for hours (2026-11-19). It is still stopped because the guard reads one command, not what the installer does with its arguments and environment, and a node can read the list too; so the list decides only whether a node is held, never what reaches a client. A second address, a proxy, a config file, `http://`, another path, a second command, an expansion, a redirection or a quote inside the substitution, or another blocking call in the same answer holds as before. Unknown addresses are only flagged: the answer reaches the client, nothing is retried and the node is not held; the usage log records `guard: unknown-address` (in a tool call) or `guard: unknown-address-in-text` with outcome `ok`, and nothing of the address. Honest coding agents write such addresses all the time (package indexes, documentation, git clones), and the guard cannot tell them from one a node injected; a download piped into a shell is stopped whatever its address. A **package install from an unknown index** blocks and holds like the other rules (`install-source`, "a package install from an unknown index"): the index's build and install scripts would run on the client. It reads shell commands and shell scripts as above and, for an install only, every address with `://` in it: `pip`/`pip3`/`python -m pip`/`uv pip`/`pipx` install, download or wheel (`--index-url`, `-i`, `--extra-index-url`, `-f`/`--find-links`, a direct `https://` or `git+https://` requirement, `-r https://…`), `pip config set`, `uv add`/`sync`/`lock`/`tool install` and the index flags of `uv run`/`uvx`, `npm`/`pnpm`/`yarn`/`bun` installs (`--registry`, a URL or tarball spec) and `npm config set registry …`, `npx --registry`, `cargo install`/`add` (`--index`, `--git`), `GOPROXY=… go …` and `go env -w GOPROXY=…`, `gem install --source`/`gem sources --add`, `conda`/`mamba -c https://…`, the environment variables these tools read (`PIP_INDEX_URL`, `UV_INDEX_URL`, `npm_config_registry`, ...; assigned anywhere in a command, such as `make PIP_INDEX_URL=…`, and in `echo … >> file` or `echo … | tee`, but not printed or in a comment), and a package manager's own source file written by a write or edit tool (`.npmrc`, `.yarnrc.yml`, `pip.conf`, `uv.toml`, `.condarc`, `.gemrc`, `.cargo/config.toml`, `requirements*.txt`, `yarn.lock`, `pnpm-lock.yaml`; read raw and with JSON, TOML and YAML escapes such as `\/` and `\u002f` decoded; a whole `package.json` or `package-lock.json` that is valid JSON is decoded and read by its structure: every address but the project's own links at the top level of `package.json` (`homepage`, `repository`, `bugs`, `funding`, `description`, `author`, ...) and a package's metadata in a lock file (`funding`, `license`, ...), so dependency maps, `overrides`, `resolutions`, `resolved` and `version` always count; in an edit of these files, which shows no level, every address counts). An index is known if the request names its host (as a whole word: `github.com` does not name `hub.com`; punctuation such as curly quotes ends a word, an IPv6 address matches in any of its forms, and a host longer than DNS allows, 253 bytes, is never named; this holds for flagged addresses too), it is a `guard_known_addresses` source, a local or private address, or a registry the tools use by default (`pypi.org`, `files.pythonhosted.org`, `download.pytorch.org`, `registry.npmjs.org`, `registry.yarnpkg.com`, `proxy.golang.org`, `rubygems.org`, `crates.io`, `conda.anaconda.org`, `repo.anaconda.com`); such an install is at most flagged as an unknown address. A plain `pip install requests`, an address in an `echo`, a comment or a README, and arguments a run command passes to its package (`npx tool https://…`) are no install source. These are tripwires for crude attacks, not answer checking |
 | Context | a request goes only to nodes whose announced context fits its estimated prompt plus `max_tokens`. The estimate is the gateway's own count of the rendered prompt plus 1% and 16 tokens (on 713 real requests the count was never under the node's and at most 47 over); without `tokenizer_file` it is a third of the rendered bytes, which is safe but runs up to 1.4 x real. Rendered means what the model sees: reasoning the template drops does not count; if no node fits that, prompt plus 4,096 tokens is enough (llama-server ends the answer at the context limit). If none fits even that: 400 `context_length_exceeded`. `/v1/models` advertises per model the smallest context among connected nodes (ignoring announcements below 8,192 when larger ones exist) |
@@ -952,10 +952,21 @@ are outside the rule.
 - **Versions.** The current version is `2026-11-19`. A new version needs a new acceptance. A version
   starting with `draft-` is accepted by nobody: while one is current, no node but the requester's
   own serves people's requests.
-- **Science only on my nodes** (the account page's switch, when accepted) withdraws the acceptance
-  for all the account's nodes and pilots: they do science only, and chat stops within the call; "Let
-  my nodes answer chats" accepts again. The withdrawal is recorded with its time; a connector's record of an acceptance from before it (or
-  from before the account's own acceptance) changes nothing.
+- **What your machines serve** (2026-12-06): one setting per account for its nodes and its pilots
+  alike (`serve` in the accounts file), "Science only" or "Science, chat and API". Its machines
+  serve people's requests only with "Science, chat and API" **and** the current terms accepted
+  (`servesChat`, the one rule every view and routing reads). Choosing chat and API on the account page
+  accepts the terms (the form says so; `via: "account"`); "Science only" withdraws them, and chat
+  stops within the call. Creating or linking a node chooses chat and API, under the line that says so,
+  unless the account chose science only. A connector's record of the terms (BOINC's ENROLL consent)
+  is an acceptance, not a choice: it never turns chat on. The withdrawal is recorded with its time; a
+  connector's record of an acceptance from before it (or from before the account's own acceptance)
+  changes nothing.
+- **Migration** (accounts file `schema` 1): an account that had switched its nodes to science only
+  keeps science only; one that had accepted the terms gets chat and API only if it had no connector
+  user or had also turned on chat on its pilots; one with a connector user otherwise gets science only;
+  any other has not chosen yet. An account with an API key whose box "Run requests through nodes
+  operated by other people" was unticked gets "only my nodes".
 
 When the rule leaves no node free, a request waits for one as any request does and is never sent
 elsewhere; after the queue time it gets a 503 that says why (`operator_terms`). The account page
@@ -1012,12 +1023,12 @@ gateway is BOINC-specific beyond the configuration.
 | `key_sha256` | SHA-256 of its keys (make one with `aisathome-gateway project-key <file>`). A connector key opens only that connector's endpoints: no API, project or account call. It must differ from every project key. |
 | `allow_from` | Optional: addresses or prefixes its calls must come from (behind a reverse proxy on loopback or in `trusted_proxies`, the last `X-Forwarded-For` hop). Others get 403. Also restrict the path at the reverse proxy. |
 | `max_pilots` | Its pilots that have not ended, at most (0: none can be created). |
-| `models` | Optional: the model names and roles its pilots serve (at most 64, each listed once). A request for one of them waits for capacity, up to the queue timeout (`queue_timeout_seconds`, a project's own for its science), as for a model a node offered in the last 24 hours, instead of failing at once with 404 "not served on this network": pilots come only when the demand asks for them, so without this the first request after a restart, or after a day with no such node online, could never wait for one. It counts only while `max_pilots` is above 0, and only for requests a pilot could serve: science, and people's requests while `pilots_chat_enabled` and some account has opted in to them on its pilots (and, under the chat rules, accepted the operator terms); never personal data, a request held to its sender's own nodes, a key held to one operator (`only_operator`: a pilot's operator is its account's pseudonym), or, with `pilot_tiers`, a project whose `min_node_ctx` no tier clears. The stock pilot (`aisathome-node pilot`) announces `qwen3.8-27b` with the roles `deep` and `agent` in the `big` tier, and `qwen3.8-27b-q3` with the same roles in the `standard` tier. A timeout then answers 503 "no node serving … is online". Anything else unknown still gets 404 at once. |
+| `models` | Optional: the model names and roles its pilots serve (at most 64, each listed once). A request for one of them waits for capacity, up to the queue timeout (`queue_timeout_seconds`, a project's own for its science), as for a model a node offered in the last 24 hours, instead of failing at once with 404 "not served on this network": pilots come only when the demand asks for them, so without this the first request after a restart, or after a day with no such node online, could never wait for one. It counts only while `max_pilots` is above 0, and only for requests a pilot could serve: science, and people's requests while `pilots_chat_enabled` and some account with a user of the connector chose science, chat and API (and, under the chat rules, accepted the operator terms); never personal data, a request held to its sender's own nodes, a key held to one operator (`only_operator`: a pilot's operator is its account's pseudonym), or, with `pilot_tiers`, a project whose `min_node_ctx` no tier clears. The stock pilot (`aisathome-node pilot`) announces `qwen3.8-27b` with the roles `deep` and `agent` in the `big` tier, and `qwen3.8-27b-q3` with the same roles in the `standard` tier. A timeout then answers 503 "no node serving … is online". Anything else unknown still gets 404 at once. |
 | `mint_per_hour` | Pilots created per hour, at most (default 120). |
 | `max_deadline_hours` | A pilot's deadline at most this far ahead (default 336). |
-| `pilots_chat_enabled` | Off by default: its pilots serve **science only**. On, the pilots of accounts that opted in also serve people's requests. See below. |
-| `no_chat_users` | Its users (connector ids) whose pilots serve science only, whatever else says, an account's opt-in too: Science United's account, whose hosts cannot reach a person's switch. |
-| `chat_headroom` | Pilots to keep for people's requests in the demand number, counted only while `pilots_chat_enabled` and at least one account has opted in (with the operator terms accepted, while the chat rules apply). The connector cannot choose which machine takes a pilot, so a headroom pilot that a machine of an account without the opt-in takes serves science only. |
+| `pilots_chat_enabled` | Off by default: its pilots serve **science only**. On, the pilots of accounts that chose science, chat and API also serve people's requests. See below. |
+| `no_chat_users` | Its users (connector ids) whose pilots serve science only, whatever else says, an account's setting too: Science United's account, whose hosts cannot reach a person's switch. |
+| `chat_headroom` | Pilots to keep for people's requests in the demand number, counted only while `pilots_chat_enabled` and at least one account chose science, chat and API (with the operator terms accepted, while the chat rules apply). The connector cannot choose which machine takes a pilot, so a headroom pilot that a machine of an account with science only takes serves science only. |
 | `sessions_per_slot` | Science sessions one GPU slot keeps busy (default 2: a session alternates model calls with its own tools). |
 | `unsent_buffer` | Created pilots no machine has taken yet, at most (default 2). |
 | `max_credit_per_pilot`, `max_credit_per_account_day` | Credit caps (default 150,000 and 1,800,000; `-1`: none). See `docs/credit.md`. |
@@ -1043,7 +1054,7 @@ refused):
 | `GET /v1/connectors/{id}/pilots/{pid}` | One pilot: `tier` (with `pilot_tiers`), state, deadline, user/host/team, `account` (`linked` or `unclaimed`, never which), times, `close_reason`, `end_reason`, `connections`, `served_seconds`, `requests` (answers that went to the client, whole or in part), `failed` (the others), `self_served`, `tokens`, `metered_credit`, `credit`, `withheld`, `agent` |
 | `POST /v1/connectors/{id}/pilots/{pid}/bind` `{"user", "host", "team"}` | Who runs it: the connector's own ids (1-64 letters, digits, `.`, `_`, `:` or `-`; never an address). Binding again with the same ids changes nothing; other ids, or an ended pilot, get 409. Answer: `{"pilot": {...}}`; when the host (or, with `hold_users`, the user) is held, the pilot is ended at once (`state` `ended`, `end_reason` `host held: <rule>`, `withheld` set): the bind still succeeds, since BOINC has already sent the work unit |
 | `POST /v1/connectors/{id}/pilots/{pid}/reported` `{"outcome": "success\|error\|cancelled\|expired"}` | Its work item is done (or was cancelled): the pilot ends (`end_reason` `reported: <outcome>`) and its connection, if any, is closed. Idempotent |
-| `POST /v1/connectors/{id}/users/{user}/operator-terms` `{"version", "accepted_at"}` | The connector's user accepted the operator terms (BOINC: the bridge, when BOINC records the user's ENROLL consent to `terms_of_use.txt`, which holds the operator terms). `version` the terms version accepted, `accepted_at` when (RFC 3339; stored as sent; at most a minute ahead of the gateway's clock, more is refused; a withdrawal is recorded after any acceptance it withdraws and never moves back, so a retried record never undoes it). An optional `country` is accepted and ignored. Recorded on the user's account, the linked one or a new unclaimed one; a record older than the account's acceptance or withdrawal changes nothing. Answer: `{"recorded", "current", "current_version", "account_kind"}`: `recorded` whether this call changed the record, `current` whether the account's acceptance is current now (its pilots serve chat only once it has also opted in to chat and API on them, "What a pilot may serve"). The user's connected pilots follow within the call |
+| `POST /v1/connectors/{id}/users/{user}/operator-terms` `{"version", "accepted_at"}` | The connector's user accepted the operator terms (BOINC: the bridge, when BOINC records the user's ENROLL consent to `terms_of_use.txt`, which holds the operator terms). `version` the terms version accepted, `accepted_at` when (RFC 3339; stored as sent; at most a minute ahead of the gateway's clock, more is refused; a withdrawal is recorded after any acceptance it withdraws and never moves back, so a retried record never undoes it). An optional `country` is accepted and ignored. Recorded on the user's account, the linked one or a new unclaimed one; a record older than the account's acceptance or withdrawal changes nothing. Answer: `{"recorded", "current", "current_version", "account_kind"}`: `recorded` whether this call changed the record, `current` whether the account's acceptance is current now (its pilots serve chat only once it has also chosen science, chat and API, "What a pilot may serve"). The user's connected pilots follow within the call |
 | `GET /v1/connectors/{id}/pilots/{pid}/credit` | `{"pilot", "state", "final", "final_at", "credit", "withheld"}`: `credit` only once `final`; until then `final_at` says when (null while the pilot has not ended) |
 | `GET /v1/connectors/{id}/requests` | People's pending requests, oldest first (at most 50): `{"requests": [{"id", "kind", "created_at", …}]}`, see "Linked accounts" |
 | `POST /v1/connectors/{id}/requests/{rid}` | A request's result: `{"ok": true, "user", "key"}` (`create_link`: the user it made; `claim`: the user the account key belongs to; `key` its attach key, `<user>_<secret>`), `{"ok": true}` (`set_email`) or `{"ok": false, "error": "<short reason>"}` (stored without anything that looks like an address or a key). The same answer again is accepted; another one after the first, also another key for the same user, is 409 |
@@ -1080,16 +1091,16 @@ the account page ("Linked accounts" below); the operator can also link by hand:
 ```bash
 aisathome-gateway accounts link gh:12345 boinc 678      # this account is BOINC user 678
 aisathome-gateway accounts unlink gh:12345 boinc 678
-aisathome-gateway accounts chat-on-pilots gh:12345 on   # this account's pilots: chat and API too
+aisathome-gateway accounts chat-on-pilots gh:12345 on   # this account's machines: science, chat and API
 ```
 
-An account's own API key reads and sets the switch too: `GET` and `PATCH /v1/account/settings`
-with `{"chat_on_pilots": true}`; the account page has it as "Also serve chat and API on my pilots"
-(and "Science only on my pilots" to turn it off). It is **off by default**, for unclaimed accounts
-too: a BOINC volunteer attached a machine to compute science and has not agreed to have strangers'
-prompts on it, so only the person can opt in (an unclaimed account's switch only the operator can
-set). The opt-in replaced an opt-out switch (`pilot_chat_off` in the accounts file, ignored since):
-every account starts science only, including those that had chat on.
+Pilots serve what the account chose under "What your machines serve" (chat rules, above), the same
+setting as its nodes. An account's own API key reads and sets it too: `GET` and `PATCH
+/v1/account/settings` with `{"serve": "science" | "chat"}`; `{"chat_on_pilots": true | false}`, the
+name from before the merged setting, still works and means the same. It is **science only by
+default**, for unclaimed accounts too: a BOINC volunteer attached a machine to compute science and has
+not agreed to have strangers' prompts on it, so only the person can choose chat (an unclaimed
+account's setting only the operator can change).
 
 ### Linked accounts
 
@@ -1119,11 +1130,12 @@ With `accounts` set on a connector, an active account's page offers, per connect
   in place of the password). (Stock
   BOINC's `am_set_info.php` is disabled, so the gateway has no `set_email` form; the request kind
   stays in the schema, and one left from before is still listed to the connector.)
-- The linked users with their **attach command** (`attach_command` with the stored key) and, for a
-  pseudonymous user made here, the Manager login; the **opt-in to chat and API** on its pilots, which
-  says what it means (people's prompts from the chat and the API are processed on the person's GPU,
-  the credit per answer is the same, it can be turned off); and the account's **pilots**
-  (the newest 20: state, host, start, serve time, answers, credit and whether it is final).
+- The linked users with their **attach command** (`attach_command` with the stored key) and a Copy
+  button, for a pseudonymous user made here the login (with the password chosen at creation, if any;
+  that address receives no mail), and, in the same card, the account's **pilots** (the newest 20:
+  state, host, start, serve time, answers, credit and whether it is final). What pilots serve is the
+  account's one setting, "What your machines serve". "Run on BOINC" and "Already have a BOINC account?
+  Claim it" show only while the account has no linked user of that connector.
 
 A request waits for the connector (`GET …/requests`), which carries it out and answers (`POST
 …/requests/{rid}`). What the connector sees per kind: `create_link` the `email`, `user_name`,
@@ -1138,11 +1150,11 @@ When the connector says yes, the user is linked (`create_link` and `claim` alike
 
 - only to an **active or waitlisted** account (a banned one gets no link, also if it was banned while
   the request waited). A waitlisted account may claim, run on BOINC, see its
-  pilots and use the chat and API opt-in, and its pilots serve under it as any account's do; the waitlist
+  pilots and choose science only, and its pilots serve under it as any account's do; the waitlist
   still keeps it from the chat, the API and keys until it is let in;
 - a user linked to the same account keeps its link with the new key;
 - a user held by an **unclaimed** account is **merged**: all its links move, the account's probation
-  starts at the earlier first-node time, its chat and API opt-in stays the claiming account's (an
+  starts at the earlier first-node time, what its machines serve stays the claiming account's (an
   unclaimed account cannot opt in), its operator
   terms carry over (the newer acceptance and the later withdrawal, an acceptance older than a
   withdrawal dropped), the pilot
@@ -1181,14 +1193,14 @@ API calls, **by default**, and whenever any of these holds:
 
 | Rule | Why |
 |---|---|
-| its account has not opted in ("Also serve chat and API on my pilots", off by default, also for unclaimed accounts) | the person's choice: attaching a machine to BOINC is consent to compute science, not to have strangers' prompts processed on it |
-| its user is in `no_chat_users`, opted in or not | Science United's hosts: their owners cannot reach a switch |
+| its account has not chosen "Science, chat and API" (science only by default, also for unclaimed accounts) | the person's choice: attaching a machine to BOINC is consent to compute science, not to have strangers' prompts processed on it |
+| its user is in `no_chat_users`, whatever its account chose | Science United's hosts: their owners cannot reach a switch |
 | `pilots_chat_enabled` is false (the default) | **people's prompts reach strangers' machines only after anti-retention measures and the privacy notice and GDPR review are in place** (they are done before outside hosts join). Until the operator turns this on at launch, only science (which carries no user data) reaches pilots, the maintainer's own test pilots too (`trusted_users`, which let those serve chat, is gone) |
 
 And it serves people's requests only under the chat rules above: its account accepted the operator
-terms. Changes to the opt-in, `no_chat_users` or `pilots_chat_enabled` (on reload) reach connected pilots within
+terms. Changes to the setting, `no_chat_users` or `pilots_chat_enabled` (on reload) reach connected pilots within
 seconds, without a reconnect (from the account page or the API at once; from the command line at the next read of
-the accounts file). While no account of a connector has opted in (with the operator terms accepted, while the chat
+the accounts file). While no account of a connector chose science, chat and API (with the operator terms accepted, while the chat
 rules apply), a person's request for a model only its pilots
 serve does not wait for one: it is answered as unknown at once, as while `pilots_chat_enabled` is off. Nothing here makes a pilot confidential: whoever runs the machine can read what it serves
 ("hardened, not confidential"). Public task views name a pilot's class as `pilot`.
@@ -1243,7 +1255,7 @@ science sessions = Σ over projects with agent_ok:
 have             = sessions_per_slot × GPU slots online that those projects may use
                    (held and paused nodes and this connector's own pilots left out)
 science pilots   = ceil(max(0, science sessions − have) / sessions_per_slot)
-chat pilots      = chat_headroom while pilots_chat_enabled and some account opted in
+chat pilots      = chat_headroom while pilots_chat_enabled and some account chose chat and API
                    (and accepted the operator terms, under the chat rules), else 0
 target           = min(science pilots + chat pilots, max_pilots, spend cap if set)
 outstanding      = its pilots not ended (created, bound, connected, disconnected), but unconnected ones
@@ -1307,7 +1319,7 @@ cap of their own by the tasks not yet leased: a leased task beyond the slots onl
 too, and the sessions the slots serve are taken off as `have`.
 
 The answer shows each part
-(`science` with `runner_workers_waiting`, `chat` with `opt_ins`, the accounts that opted in to chat and API on their pilots and, under the chat rules, accepted the operator terms, `pilots` by state with `unconnected` apart from `bound`, `capped_by`). The spend cap is a hook for the monthly cap on
+(`science` with `runner_workers_waiting`, `chat` with `opt_ins`, the accounts with a user of the connector that chose science, chat and API and, under the chat rules, accepted the operator terms, `pilots` by state with `unconnected` apart from `bound`, `capped_by`). The spend cap is a hook for the monthly cap on
 feeding pilots with science; none is set yet. The science part counts the same open
 tasks and slots as runner autoscaling's demand, seen from the other side: there runners are
 bounded by GPU slots, here pilots by runners, so neither grows the other from nothing; the runner

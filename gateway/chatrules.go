@@ -117,40 +117,50 @@ func (s *AccountStore) AcceptOperatorTerms(id, version, via string, at time.Time
 	})
 }
 
-// WithdrawOperatorTerms removes account id's acceptance: its nodes serve science only from then on.
+// WithdrawOperatorTerms removes account id's acceptance: its nodes and pilots serve science only from then
+// on (servesChat).
 func (s *AccountStore) WithdrawOperatorTerms(id string) error {
 	return s.update(func(f *AccountsFile) error {
 		a := f.find(id)
 		if a == nil {
 			return errNoOperator
 		}
-		t := time.Now().UTC()
-		if a.OperatorTerms != nil && a.OperatorTerms.At.After(t) {
-			// An acceptance stamped by a connector clock a little ahead: the withdrawal must still come
-			// after it, so a retry of that same record never undoes it.
-			t = a.OperatorTerms.At
-		}
-		if a.TermsWithdrawn != nil && a.TermsWithdrawn.After(t) {
-			t = *a.TermsWithdrawn // withdrawals only move forward: a second one never reopens the first's window
-		}
-		a.OperatorTerms, a.TermsWithdrawn = nil, &t
+		a.withdrawTerms(time.Now())
 		return nil
 	})
+}
+
+// withdrawTerms removes a's acceptance of the operator terms and records when.
+func (a *Account) withdrawTerms(now time.Time) {
+	t := now.UTC()
+	if a.OperatorTerms != nil && a.OperatorTerms.At.After(t) {
+		// An acceptance stamped by a connector clock a little ahead: the withdrawal must still come
+		// after it, so a retry of that same record never undoes it.
+		t = a.OperatorTerms.At
+	}
+	if a.TermsWithdrawn != nil && a.TermsWithdrawn.After(t) {
+		t = *a.TermsWithdrawn // withdrawals only move forward: a second one never reopens the first's window
+	}
+	a.OperatorTerms, a.TermsWithdrawn = nil, &t
 }
 
 // optedOut reports whether a switched its nodes to science only: a withdrawal, and no acceptance since.
 func (a *Account) optedOut() bool { return a.TermsWithdrawn != nil && a.OperatorTerms == nil }
 
 // acceptOnNodeCreate records the operator terms for a, which is creating a node under the line that says
-// so (AccountStore.addNode, in the same write; via says how: ViaNodeCreated or ViaNodeLinked), unless it has accepted the current version already or
-// switched to science only (that choice stands until it switches back). It reports whether it recorded
-// an acceptance.
+// so (AccountStore.addNode, in the same write; via says how: ViaNodeCreated or ViaNodeLinked), and with
+// them ServeChat, the choice that line names, unless a chose science only (that choice stands until it
+// changes it). An acceptance of the current version stays as it was. It reports whether anything changed.
 func (a *Account) acceptOnNodeCreate(now time.Time, via string) bool {
-	if a.Status != StatusActive || a.OperatorTerms.current(OperatorTermsVersion) || a.optedOut() {
+	if a.Status != StatusActive || a.scienceChosen() || a.optedOut() {
 		return false
 	}
-	a.OperatorTerms = &Acceptance{Version: OperatorTermsVersion, At: now.UTC(), Via: via}
-	return true
+	changed := a.Serve != ServeChat
+	a.Serve = ServeChat
+	if !a.OperatorTerms.current(OperatorTermsVersion) {
+		a.OperatorTerms, changed = &Acceptance{Version: OperatorTermsVersion, At: now.UTC(), Via: via}, true
+	}
+	return changed
 }
 
 // operatorTerms reports whether account id has accepted the current operator terms.
@@ -196,7 +206,7 @@ func (s *AccountStore) connectorTerms(connector, user, version string, at, now t
 // nodeRules is what the chat rules know of a node, computed when it connects and on every sweep (its
 // account may accept or withdraw meanwhile). Kept on nodeConn (routing), guarded by routingState.mu.
 type nodeRules struct {
-	terms bool // its operator accepted the current operator terms
+	terms bool // its operator's machines serve people's requests (Account.servesChat; a config token: its terms)
 }
 
 // rulesFor works out a node's nodeRules: from its account (account nodes and pilots), or from its config
@@ -207,7 +217,7 @@ func (g *Gateway) rulesFor(account string, tok NodeToken) nodeRules {
 	switch {
 	case isAnon(account): // a node without an account never accepts them (anon.go)
 	case account != "" && g.accounts != nil:
-		r.terms = g.accounts.operatorTerms(account)
+		r.terms = g.accounts.servesChat(account)
 	case account == "":
 		r.terms = termsFinal() && tok.OperatorTerms == OperatorTermsVersion
 	}
@@ -232,19 +242,13 @@ func (g *Gateway) chatView(account, id string) string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	n := g.node[id]
-	if n == nil || n.account != account {
-		return ""
-	}
 	switch {
+	case n == nil || n.account != account:
+		return ""
 	case n.routing.rules.terms:
-		return "chat and science"
-	case !termsFinal():
-		return "science only: the operator terms are not final yet"
+		return "science, chat and API"
 	}
-	if a, _, ok := g.accounts.Get(account); ok && a.optedOut() {
-		return "science only, as you chose"
-	}
-	return "science only: accept the operator terms below to serve chat"
+	return "science only"
 }
 
 // ---------------------------------------------------------------- HTTP: the connector
@@ -318,31 +322,40 @@ func validVersion(v string) bool {
 
 // ---------------------------------------------------------------- HTTP: the account page
 
-// handleOperatorTerms takes the account page's operator forms: accept (the button under the line that
-// says it accepts the terms) or withdraw ("Science only on my nodes").
+// handleOperatorTerms takes the account page's "What your machines serve" (account_settings.go): serve=chat
+// (under the line that says it accepts the operator terms, with the version the form showed) or
+// serve=science. The forms of pages from before the merged setting post action=accept or action=withdraw,
+// which mean the same.
 func (g *Gateway) handleOperatorTerms(w http.ResponseWriter, r *http.Request) {
 	id, ok := g.session(r)
 	if !ok || !g.sameOrigin(r) {
 		http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
 		return
 	}
-	msg := "" // why the form was refused, for the page
-	var err error
+	serve := r.FormValue("serve")
 	switch r.FormValue("action") {
 	case "accept":
-		switch {
-		case r.FormValue("version") != OperatorTermsVersion:
-			msg = "The operator terms changed while the page was open. Read them again, then accept."
-		case !g.accounts.active(id):
-			msg = "Only an active account can accept the operator terms."
-		default:
-			err = g.accounts.AcceptOperatorTerms(id, OperatorTermsVersion, ViaAccountPage, time.Now())
-		}
+		serve = ServeChat
 	case "withdraw":
-		err = g.accounts.WithdrawOperatorTerms(id)
+		serve = ServeScience
+	}
+	msg := "" // why the form was refused, for the page
+	var err error
+	a, _, _ := g.accounts.Get(id)
+	switch {
+	case !canLink(a.Status):
+		msg = "A closed account cannot change this."
+	case serve != ServeChat && serve != ServeScience:
+		msg = "Choose science only, or science, chat and API."
+	case serve == ServeChat && g.chatRulesOn() && r.FormValue("version") != OperatorTermsVersion:
+		msg = "The operator terms changed while the page was open. Read them again, then choose."
+	case serve == ServeChat && a.Status != StatusActive:
+		msg = "Your account can serve chat and API once it is let in."
+	default:
+		err = g.accounts.ChooseServe(id, serve, ViaAccountPage, time.Now())
 	}
 	if err != nil {
-		g.log.Error("operator terms not recorded", "err", err)
+		g.log.Error("serve setting not recorded", "err", err)
 		msg = "Something went wrong. Please try again."
 	}
 	if msg != "" {
@@ -351,11 +364,11 @@ func (g *Gateway) handleOperatorTerms(w http.ResponseWriter, r *http.Request) {
 		g.accountPage(w, r, http.StatusBadRequest, d)
 		return
 	}
-	g.sweepNodes() // its nodes serve (or stop serving) chat now
-	http.Redirect(w, r, g.acfg.PublicURL+"/account#operator", http.StatusSeeOther)
+	g.sweepNodes() // its nodes and pilots serve (or stop serving) chat now
+	http.Redirect(w, r, g.acfg.PublicURL+"/account#serve", http.StatusSeeOther)
 }
 
-// chatRulesData fills the account page's parts for the chat rules.
+// chatRulesData fills the account page's parts for the serve setting and the chat rules.
 func (g *Gateway) chatRulesData(d *pageData) {
 	a := d.Account
 	d.RulesOn = g.chatRulesOn()
@@ -363,19 +376,23 @@ func (g *Gateway) chatRulesData(d *pageData) {
 	d.TermsVersion, d.TermsDraft = OperatorTermsVersion, !termsFinal()
 	d.TermsAccepted = a.OperatorTerms.current(OperatorTermsVersion)
 	d.TermsOutdated = a.OperatorTerms != nil && !d.TermsAccepted
-	d.TermsOptedOut, d.TermsURL = a.optedOut(), OperatorTermsURL
-	switch {
-	case d.TermsAccepted:
-		d.TermsSince = a.OperatorTerms.At
-	case d.TermsOptedOut:
-		d.TermsSince = *a.TermsWithdrawn
+	d.TermsURL = OperatorTermsURL
+	d.ScienceOnly = a.scienceChosen() || a.optedOut()
+	d.ChoseChat = a.Serve == ServeChat && !d.ScienceOnly
+	d.ServesChat = a.servesChat()
+	if !d.RulesOn { // no operator terms: the choice alone
+		d.ServesChat = d.ChoseChat
 	}
-	// Nodes from before acceptance came with creating one (2026-11-20), or a changed version: a banner
-	// until the account accepts or switches to science only. Never accepted on the account's behalf.
-	d.TermsBanner = d.RulesOn && len(a.Nodes) > 0 && !d.TermsAccepted && !d.TermsOptedOut
+	if d.TermsAccepted {
+		d.TermsSince = a.OperatorTerms.At
+	}
+	// Machines, chat and API chosen (or never chosen, with nodes), but the current terms not accepted
+	// (nodes from before acceptance came with creating one, or a changed version): a banner until the
+	// account accepts or chooses science only. Never accepted on the account's behalf.
+	d.TermsBanner = d.RulesOn && !d.ScienceOnly && !d.TermsAccepted && (len(a.Nodes) > 0 || (d.ChoseChat && len(a.Links) > 0))
 }
 
-// chatRulesPage is the account page's data for the chat rules (part of pageData).
+// chatRulesPage is the account page's data for the serve setting and the chat rules (part of pageData).
 type chatRulesPage struct {
 	RulesOn                      bool
 	UserRule                     string // the rule for people who chat (UserRule), on the sign-in and account pages
@@ -384,33 +401,37 @@ type chatRulesPage struct {
 	TermsVersion                 string
 	TermsDraft                   bool // the terms are a draft: no acceptance counts yet
 	TermsAccepted, TermsOutdated bool
-	TermsOptedOut                bool      // the account switched its nodes to science only
-	TermsSince                   time.Time // when it accepted, or switched to science only
-	TermsBanner                  bool      // nodes, but no acceptance and no choice yet: the banner
+	ScienceOnly                  bool      // the account chose science only
+	ChoseChat                    bool      // the account chose science, chat and API
+	ServesChat                   bool      // its machines serve people's requests now (Account.servesChat)
+	TermsSince                   time.Time // when it accepted the current terms
+	TermsBanner                  bool      // machines, but the current terms not accepted and no choice of science only
 	TermsURL                     string    // the operator terms on the site
 }
 
-// accountChatRulesTmpl holds the account page's parts for the chat rules (part of accountTmpl): the
-// operator card, the banner for nodes without an acceptance, and the acceptance lines by the node forms.
+// accountChatRulesTmpl holds the account page's parts for the serve setting (part of accountTmpl and of the
+// link page): the setting's card, the banner for machines without an acceptance, and the line by the node
+// forms.
 const accountChatRulesTmpl = `
 {{define "terms-link"}}<a href="{{.TermsURL}}">operator terms (§6)</a>{{end}}
-{{define "terms-accept"}}<form class="form" method="post" action="/account/operator"><input type="hidden" name="action" value="accept"><input type="hidden" name="version" value="{{.TermsVersion}}">
-<p class="small">By pressing it you accept the {{template "terms-link" .}} for all your nodes, and confirm that you are 18 or older.</p>
-<div class="actions"><button class="btn secondary">{{if .TermsOptedOut}}Let my nodes answer chats{{else}}Accept the operator terms{{end}}</button></div></form>{{end}}
-{{define "terms-banner"}}{{if .TermsBanner}}<div class="card accent" id="terms-banner" role="status"><p><strong>Accept the operator terms to let your nodes answer chats.</strong>
-{{if .TermsOutdated}}The operator terms changed since you accepted them. {{end}}Until then your nodes do science only.</p>
-{{template "terms-accept" .}}</div>{{end}}{{end}}
-{{define "terms-on-create"}}{{if .RulesOn}}{{if .TermsOptedOut}}<p class="hint" id="terms-on-create">Your nodes do science only, as you chose; a new node does too.</p>
-{{else}}<input type="hidden" name="terms" value="{{.TermsVersion}}"><p class="hint" id="terms-on-create">By creating this node and running it you accept the {{template "terms-link" .}}.</p>{{end}}{{end}}{{end}}
-{{define "operator"}}{{if .RulesOn}}<div class="card" id="operator"><div class="card-head"><h2>Operator terms</h2>{{if .TermsAccepted}}<span class="badge on">Chats and science</span>{{else}}<span class="badge off">Science only</span>{{end}}</div>
-{{if .TermsDraft}}<p role="status"><strong>These terms are a draft.</strong> Your nodes serve science only until the final terms are published and you accept them.</p>{{end}}
-{{if .TermsAccepted}}<p>Your nodes{{if .Account.Links}} and pilots{{end}} answer chats and science (operator terms accepted {{day .TermsSince}}).</p>
-<form method="post" action="/account/operator"><input type="hidden" name="action" value="withdraw"><button class="btn ghost">Science only on my nodes</button></form>
-{{else if .TermsOptedOut}}<p>Your nodes{{if .Account.Links}} and pilots{{end}} do science only, as you chose on {{day .TermsSince}}.</p>
-{{template "terms-accept" .}}
-{{else}}<p>Your nodes{{if .Account.Links}} and pilots{{end}} answer people's chats and API requests only once you accept the operator terms; until then they do science only.
-Creating a node accepts them.</p>
-{{if .Nodes}}{{template "terms-accept" .}}{{end}}{{end}}
-<details><summary>Read the operator terms</summary><div class="terms" id="operator-terms"><p>{{.TermsIntro}}</p>
+{{define "terms-banner"}}{{if .TermsBanner}}<div class="card accent" id="terms-banner" role="status"><p><strong>{{if .TermsOutdated}}The operator terms changed.{{else}}Your nodes do science only for now.{{end}}</strong>
+To let them serve chat and API too, accept the operator terms under <a href="#serve">What your machines serve</a>.</p></div>{{end}}{{end}}
+{{define "terms-on-create"}}{{if .RulesOn}}{{if .ScienceOnly}}<p class="hint" id="terms-on-create">Your machines serve science only, as you chose; a new node does too.</p>
+{{else}}<input type="hidden" name="terms" value="{{.TermsVersion}}"><p class="hint" id="terms-on-create">By creating this node and running it you accept the {{template "terms-link" .}}, and your machines serve science, chat and API.</p>{{end}}{{end}}{{end}}
+{{define "terms-created"}}{{if .RulesOn}}{{if .ServesChat}}<p class="small" id="terms-created">It serves science, chat and API, under the {{template "terms-link" .}} you accepted on {{day .TermsSince}}. You can choose science only on your account page.</p>
+{{else if .ScienceOnly}}<p class="small" id="terms-created">Your machines serve science only, as you chose; this node too.</p>{{end}}{{end}}{{end}}
+{{define "serve"}}<div class="card" id="serve"><div class="card-head"><h2>What your machines serve</h2>{{if .ServesChat}}<span class="badge on">Science, chat and API</span>{{else}}<span class="badge off">Science only</span>{{end}}</div>
+<p>One setting for your nodes and your BOINC pilots. Science is work for research projects and carries no personal data.</p>
+{{if .TermsDraft}}<p role="status"><strong>The operator terms are a draft.</strong> Your machines serve science only until the final terms are published.</p>{{end}}
+<form class="form" method="post" action="/account/operator"><input type="hidden" name="version" value="{{.TermsVersion}}">
+<fieldset class="field"><legend class="sr-only">What your machines serve</legend>
+<label class="check"><input type="radio" name="serve" value="science"{{if not .ChoseChat}} checked{{end}}><span>Science only</span></label>
+<label class="check"><input type="radio" name="serve" value="chat"{{if .ChoseChat}} checked{{end}}><span>Science, chat and API: people's prompts are processed on your GPU too</span></label></fieldset>
+{{if .RulesOn}}<p class="small">Choosing chat and API accepts the {{template "terms-link" .}} for all your machines and confirms that you are 18 or older{{if .TermsAccepted}} (you accepted them on {{day .TermsSince}}){{end}}.</p>{{end}}
+<div class="actions"><button class="btn secondary">Save</button></div></form>
+{{if and .ChoseChat (not .ServesChat) .RulesOn (not .TermsDraft) (not .TermsBanner)}}<p role="status" data-serve-needs-terms>Your machines serve science only until you accept the current operator terms: press Save.</p>{{end}}
+<p class="mut small" data-serve-warning>Whoever runs a machine can read what it serves. The network strips who asked and sends no personal data to
+volunteers' machines, but that is hardened, not confidential: don't log or look at what passes through.</p>
+{{if .RulesOn}}<details><summary>Read the operator terms</summary><div class="terms" id="operator-terms"><p>{{.TermsIntro}}</p>
 <ol>{{range .TermsPoints}}<li>{{.}}</li>{{end}}</ol>
-<p>{{.TermsClose}}</p><p class="small">Version <code>{{.TermsVersion}}</code>. All of the terms: <a href="/about/terms/">Terms of use</a>.</p></div></details></div>{{end}}{{end}}`
+<p>{{.TermsClose}}</p><p class="small">Version <code>{{.TermsVersion}}</code>. All of the terms: <a href="/about/terms/">Terms of use</a>.</p></div></details>{{end}}</div>{{end}}`

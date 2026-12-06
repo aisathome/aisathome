@@ -77,7 +77,8 @@ func runsPilots(status string) bool { return canLink(status) || status == Status
 
 // pilotAccountState says whether account id may run pilots of connector's user now (runsPilots, and
 // still linked to that user: an unlinked or relinked user's pilots stop), when its
-// probation started, and whether it opted in to chat and API on its pilots.
+// probation started, and whether it chose science, chat and API for its machines (Account.Serve; the
+// operator terms are routing's check, route.gatedBy, as for its nodes).
 func (s *AccountStore) pilotAccountState(id, connector, user string) (first time.Time, chatOn, live bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -88,10 +89,10 @@ func (s *AccountStore) pilotAccountState(id, connector, user string) (first time
 	if a.FirstNode != nil {
 		first = *a.FirstNode
 	}
-	return first, a.PilotChatOn, true
+	return first, a.Serve == ServeChat, true
 }
 
-// pilotChatOptIns counts the accounts that opted in to chat and API on their pilots of connector and
+// pilotChatOptIns counts the accounts that chose science, chat and API for their machines, run pilots of connector and
 // may run them (runsPilots), with a linked user of connector outside noChat (no_chat_users) and, when
 // terms is set (the chat rules apply), the current operator terms accepted, as routing asks of a pilot
 // (route.gatedBy). While there is none, no pilot of connector can serve chat: the demand keeps no chat
@@ -101,7 +102,7 @@ func (s *AccountStore) pilotChatOptIns(connector string, noChat map[string]bool,
 	defer s.mu.Unlock()
 	n := 0
 	for _, a := range s.f.Accounts {
-		if !a.PilotChatOn || !runsPilots(a.Status) || (terms && !termsCurrent(a.OperatorTerms)) {
+		if a.Serve != ServeChat || !runsPilots(a.Status) || (terms && !a.servesChat()) {
 			continue
 		}
 		if slices.ContainsFunc(a.Links, func(l AccountLink) bool { return l.Connector == connector && !noChat[l.User] }) {
@@ -109,18 +110,6 @@ func (s *AccountStore) pilotChatOptIns(connector string, noChat map[string]bool,
 		}
 	}
 	return n
-}
-
-// SetPilotChat turns an account's "also serve chat and API" switch for its pilots on or off.
-func (s *AccountStore) SetPilotChat(id string, on bool) error {
-	return s.update(func(f *AccountsFile) error {
-		a := f.find(id)
-		if a == nil || !runsPilots(a.Status) {
-			return fmt.Errorf("no active, waitlisted or unclaimed account %s", id)
-		}
-		a.PilotChatOn = on
-		return nil
-	})
 }
 
 var errLinkTaken = errors.New("that connector user is linked to another account")
@@ -231,8 +220,8 @@ func (s *AccountStore) claimLink(target, connector, user string, link AccountLin
 			first := *o.FirstNode
 			t.FirstNode = &first
 		}
-		// The switch stays the claiming account's: it is the person's opt-in, and an unclaimed account
-		// cannot opt in itself (only the operator can turn its switch on).
+		// What its machines serve (Serve) stays the claiming account's: it is the person's choice, and an
+		// unclaimed account cannot choose itself (only the operator can change its setting).
 		mergeOperatorTerms(t, o)
 		f.Accounts = slices.DeleteFunc(f.Accounts, func(a *Account) bool { return a == o })
 		from = o.ID
@@ -304,8 +293,10 @@ func (s *AccountStore) setLinkOwnEmail(id, connector, user string) error {
 }
 
 // handleAccountSettings serves GET and PATCH /v1/account/settings for an account's own API key:
-// {"chat_on_pilots": bool}, the opt-in to chat and API on its connector pilots (off by default; the
-// account page has it too: handlePilotChatForm).
+// {"serve": "science" | "chat"}, what the account's machines serve, its nodes and pilots alike (the account
+// page's "What your machines serve"; chat serves people's requests once the operator terms are accepted on
+// the page). {"chat_on_pilots": bool}, from before the merged setting, stays as another name for it: true is
+// "chat", false "science".
 func (g *Gateway) handleAccountSettings(w http.ResponseWriter, r *http.Request) {
 	_, acct, ok := g.authenticate(r)
 	if !ok || acct == "" {
@@ -314,25 +305,42 @@ func (g *Gateway) handleAccountSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if r.Method == http.MethodPatch {
 		var body struct {
-			ChatOnPilots *bool `json:"chat_on_pilots"`
+			Serve        *string `json:"serve"`
+			ChatOnPilots *bool   `json:"chat_on_pilots"`
 		}
 		if !decodeTaskBody(w, r, 1<<10, &body) {
 			return
 		}
-		if body.ChatOnPilots == nil {
-			apiError(w, http.StatusBadRequest, "chat_on_pilots: true or false")
+		serve := ""
+		switch {
+		case body.Serve != nil && body.ChatOnPilots != nil:
+			apiError(w, http.StatusBadRequest, "serve or chat_on_pilots, not both")
+			return
+		case body.Serve != nil:
+			serve = *body.Serve
+		case body.ChatOnPilots != nil && *body.ChatOnPilots:
+			serve = ServeChat
+		case body.ChatOnPilots != nil:
+			serve = ServeScience
+		}
+		if serve != ServeScience && serve != ServeChat {
+			apiError(w, http.StatusBadRequest, `serve: "science" or "chat"`)
 			return
 		}
-		if err := g.accounts.SetPilotChat(acct, *body.ChatOnPilots); err != nil {
+		if err := g.accounts.SetServe(acct, serve); err != nil {
 			apiError(w, http.StatusConflict, err.Error())
 			return
 		}
-		g.sweepNodes() // connected pilots follow now, not at the next sweep
+		g.sweepNodes() // connected nodes and pilots follow now, not at the next sweep
 	}
 	a, _, ok := g.accounts.Get(acct)
 	if !ok {
 		apiError(w, http.StatusUnauthorized, "an account's API key is needed")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"chat_on_pilots": a.PilotChatOn})
+	serve := ServeScience
+	if a.Serve == ServeChat {
+		serve = ServeChat
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"serve": serve, "chat_on_pilots": serve == ServeChat})
 }

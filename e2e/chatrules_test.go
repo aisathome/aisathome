@@ -146,7 +146,7 @@ func TestChatRulesNodeCreateAccepts(t *testing.T) {
 	if tokA == "" {
 		t.Fatalf("no node token: %s", panel)
 	}
-	if !strings.Contains(panel, "Running this node means you accept the") {
+	if !strings.Contains(panel, "It serves science, chat and API, under the") {
 		t.Error("the new token's panel does not repeat the acceptance")
 	}
 	acct := snap(a).Find("gh:1")
@@ -160,8 +160,8 @@ func TestChatRulesNodeCreateAccepts(t *testing.T) {
 		t.Fatalf("chat on a node created under the terms: %v %s", got, body)
 	}
 	_, page = a.get(t, "/account", sA)
-	for _, want := range []string{"answer chats and science (operator terms accepted " + time.Now().UTC().Format("2006-01-02") + ")",
-		"Science only on my nodes", "chat and science", "2026-11-19",
+	for _, want := range []string{"(you accepted them on " + time.Now().UTC().Format("2006-01-02") + ")",
+		`name="serve" value="chat" checked`, "serves science, chat and API", "Science, chat and API</span>", "2026-11-19",
 		html.EscapeString("Users may not put personal data into their chats, and we send your node no account, name, email address or IP address."),
 		html.EscapeString("Not let anyone else run your node's work for you or pass requests on."),
 		html.EscapeString(gateway.UserRule)} {
@@ -169,7 +169,7 @@ func TestChatRulesNodeCreateAccepts(t *testing.T) {
 			t.Errorf("account page after creating a node lacks %q", want)
 		}
 	}
-	if strings.Contains(page, "These terms are a draft") {
+	if strings.Contains(page, "The operator terms are a draft") {
 		t.Error("the final terms are shown as a draft")
 	}
 
@@ -184,11 +184,11 @@ func TestChatRulesNodeCreateAccepts(t *testing.T) {
 		t.Fatalf("science after science only: %v", got)
 	}
 	_, page = a.get(t, "/account", sA)
-	if !strings.Contains(page, "science only, as you chose") || !strings.Contains(page, "Let my nodes answer chats") || strings.Contains(page, "terms-banner") {
+	if !strings.Contains(page, "serves science only") || !strings.Contains(page, `name="serve" value="science" checked`) || strings.Contains(page, "terms-banner") {
 		t.Error("account page after science only")
 	}
 	// A new node keeps the choice.
-	if tok2, _, panel2 := a.addNode(t, sA, "node2"); tok2 == "" || !strings.Contains(panel2, "Your nodes do science only, as you chose") {
+	if tok2, _, panel2 := a.addNode(t, sA, "node2"); tok2 == "" || !strings.Contains(panel2, "Your machines serve science only, as you chose; this node too.") {
 		t.Fatalf("second node: %q", panel2)
 	}
 	if x := snap(a).Find("gh:1"); x.OperatorTerms != nil {
@@ -255,7 +255,7 @@ func TestChatRulesOlderNodesBanner(t *testing.T) {
 		t.Fatalf("science on an older node: %v", got)
 	}
 	_, page = a.get(t, "/account", sA) // the node row says why, now that it is connected
-	if !strings.Contains(page, "Accept the operator terms to let your nodes answer chats.") || !strings.Contains(page, "science only: accept the operator terms") {
+	if !strings.Contains(page, "Your nodes do science only for now.") || !strings.Contains(page, "serves science only") {
 		t.Fatal("banner text")
 	}
 	if x := snap(a).Find("gh:1"); x.OperatorTerms != nil {
@@ -293,7 +293,7 @@ func TestChatRulesDraftTerms(t *testing.T) {
 		t.Fatalf("science: %v", got)
 	}
 	_, page := a.get(t, "/account", sA)
-	if !strings.Contains(page, "These terms are a draft") || !strings.Contains(page, "the operator terms are not final yet") {
+	if !strings.Contains(page, "The operator terms are a draft.") || !strings.Contains(page, "serves science only") {
 		t.Error("the account page does not say the terms are a draft")
 	}
 }
@@ -353,7 +353,7 @@ func TestChatRulesConnectorTerms(t *testing.T) {
 	a.connector(t, "POST", "/pilots/"+pid+"/bind", map[string]any{"user": "42", "host": "11"})
 	a.runPilot(ctx, cred, engine.URL)
 	waitUntil(t, "the pilot to connect", func() bool { return a.g.NodeCount() == 1 })
-	if err := a.store.SetPilotChat(a.unclaimed(t), true); err != nil {
+	if err := a.store.SetServe(a.unclaimed(t), gateway.ServeChat); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(5 * time.Second) // the gateway reads the accounts file every 2 s and applies it to its nodes

@@ -169,14 +169,14 @@ func TestPilotEndToEnd(t *testing.T) {
 		t.Fatalf("chat with pilots_chat_enabled on, account not opted in: %d", code)
 	}
 	acct := a.unclaimed(t)
-	if err := a.store.SetPilotChat(acct, true); err != nil {
+	if err := a.store.SetServe(acct, gateway.ServeChat); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "chat to reach the pilot", func() bool { code, _ := ask(t, a.rig, "user-key", deepBody); return code == 200 })
 	if code, _ := ask(t, a.rig, "user-key", pii); code != http.StatusBadRequest {
 		t.Fatalf("personal data reached a chat pilot: %d", code)
 	}
-	if err := a.store.SetPilotChat(acct, false); err != nil {
+	if err := a.store.SetServe(acct, gateway.ServeScience); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the switch to keep chat off the pilot", func() bool { code, _ := ask(t, a.rig, "user-key", deepBody); return code == 503 })
@@ -243,7 +243,7 @@ func TestPilotNoChatUserAndReported(t *testing.T) {
 	a.connector(t, "POST", "/pilots/"+id+"/bind", map[string]any{"user": scienceOnlyID, "host": "12"})
 	a.runPilot(ctx, cred, engine.URL)
 	waitUntil(t, "the pilot", func() bool { return a.g.NodeCount() == 1 })
-	if err := a.store.SetPilotChat(a.unclaimed(t), true); err != nil {
+	if err := a.store.SetServe(a.unclaimed(t), gateway.ServeChat); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(5 * time.Second) // the gateway reads the accounts file every 2 s and applies it to its nodes

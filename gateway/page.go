@@ -196,6 +196,7 @@ const githubMark = `<svg viewBox="0 0 16 16" width="20" height="20" aria-hidden=
 //	           code, .key (an API key or token shown once: selectable block)
 //	buttons    .btn (primary)  .btn.secondary (outline)  .btn.ghost (quiet)  .btn.danger
 //	           .btn.sm (compact; buttons in tables are compact anyway)  .actions (a row of buttons)
+//	           details.more (opens like a link)  details.confirm-delete (a button that asks again, no script)
 //	forms      form.form (block form)  .field (label + control + .hint)  .row (controls inline)
 //	           .check (checkbox or radio + label)  fieldset/legend  .hint
 //	tables     table (full width)  th  .num (right-aligned figures)  .end (right-aligned cell)
@@ -238,6 +239,7 @@ h1,h2,h3{color:var(--head);font-family:var(--display);text-transform:uppercase;l
 h1{font-size:clamp(2.6rem,8vw,3.6rem);font-weight:900;letter-spacing:-.005em;margin:0 0 1.5rem}
 h2{font-size:1.75rem;font-weight:800;letter-spacing:.01em;margin:2rem 0 .75rem}
 h3{font-size:1.3rem;font-weight:800;margin:1.25rem 0 .5rem}
+h4{color:var(--head);font-size:1rem;font-weight:700;margin:1.25rem 0 .5rem}
 p{margin:.75rem 0}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:.5rem;padding:1.25rem 1.4rem;margin:1rem 0}
 .card>:first-child{margin-top:0}.card>:last-child{margin-bottom:0}
@@ -261,12 +263,14 @@ transition:background-color .15s,color .15s,border-color .15s}
 form{display:inline}form.form{display:block;margin:1rem 0}
 .field{margin:1rem 0}.field>label,legend{display:block;font-weight:600;color:var(--head);margin-bottom:.35rem}
 .row{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
-.check{display:flex;gap:.6rem;align-items:flex-start;margin:.5rem 0}.check input{margin:.3rem 0 0;width:1.1rem;height:1.1rem;flex:none}
+.check{display:flex;gap:.6rem;align-items:flex-start;margin:.5rem 0}
+details.more>summary,.card details:not(.confirm-delete)>summary{color:var(--link);text-decoration:underline;text-underline-offset:3px;margin:.75rem 0}
+details.confirm-delete[open]>summary{display:none}details.confirm-delete form{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;justify-content:flex-end}.check input{margin:.3rem 0 0;width:1.1rem;height:1.1rem;flex:none}
 fieldset{border:0;padding:0;margin:1rem 0}
 .hint{font-size:.9rem;color:var(--mut);margin:.3rem 0 0}
 input,select,textarea{font:inherit;color:var(--head);background:var(--bg);border:1px solid var(--line-hi);border-radius:.4rem;padding:.5rem .75rem;max-width:100%;min-height:2.75rem}
 input:focus-visible,select:focus-visible,textarea:focus-visible{outline-offset:1px;border-color:var(--acc)}
-input[type=checkbox],input[type=radio]{accent-color:var(--acc);min-height:0}
+input[type=checkbox],input[type=radio]{accent-color:var(--acc);min-height:0;padding:0}
 table{width:100%;border-collapse:collapse}
 th{text-align:left;font-size:.78rem;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--mut);padding:.4rem .75rem .4rem 0;border-bottom:1px solid var(--line-hi)}
 td{padding:.5rem .75rem .5rem 0;border-bottom:1px solid var(--line);vertical-align:middle}

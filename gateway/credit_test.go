@@ -221,7 +221,7 @@ func TestUsernameUniqueAndActiveOnly(t *testing.T) {
 }
 
 func TestFmtCredit(t *testing.T) {
-	for in, want := range map[float64]string{0: "0.00", 1.234: "1.23", 12.34: "12.3", 999.94: "999.9", 1234.5: "1,235",
+	for in, want := range map[float64]string{0: "0", 1.234: "1.2", 12.34: "12.3", 0.04: "0.0", 999.94: "999.9", 1234.5: "1,235",
 		1234567: "1,234,567", 100000: "100,000"} {
 		if got := fmtCredit(in); got != want {
 			t.Errorf("%v: %q, want %q", in, got, want)

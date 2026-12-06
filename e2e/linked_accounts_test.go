@@ -60,7 +60,7 @@ func TestClaimEndToEnd(t *testing.T) {
 
 	// The person signs in and claims it with the key BOINC shows them.
 	s, _ := a.signIn(t, 7)
-	if _, page := a.get(t, "/account", s); !strings.Contains(page, "Claim a BOINC account") {
+	if _, page := a.get(t, "/account", s); !strings.Contains(page, "Already have a BOINC account? Claim it") {
 		t.Fatal("no claim form on the account page")
 	}
 	acctKey, key := strings.Repeat("0f", 16), "5_"+strings.Repeat("ab", 16) // the account key, the weak key BOINC answers
@@ -110,19 +110,19 @@ func TestClaimEndToEnd(t *testing.T) {
 		}
 	}
 
-	// Science only by default; the account page's opt-in lets chat and API reach the pilot without a
-	// reconnect, and turning it off keeps them off again while science goes on.
+	// Science only by default; choosing science, chat and API on the account page lets chat and API reach
+	// the pilot without a reconnect, and science only keeps them off again while science goes on.
 	if code, _ := ask(t, a.rig, "user-key", deepBody); code != 503 {
 		t.Fatalf("chat on the pilot of an account that did not opt in: %d", code)
 	}
-	if resp, _ := a.post(t, "/account/pilots/chat", s, "chat=on"); resp.StatusCode != 303 {
+	if resp, _ := a.post(t, "/account/operator", s, "serve=chat&version="+gateway.OperatorTermsVersion); resp.StatusCode != 303 {
 		t.Fatalf("opt-in: %d", resp.StatusCode)
 	}
 	waitUntil(t, "chat to reach the pilot", func() bool { code, _ := ask(t, a.rig, "user-key", deepBody); return code == 200 })
 	if p := a.pilotRecord(t, id); p["connections"].(float64) != 2 {
 		t.Errorf("the opt-in reconnected the pilot: %v", p["connections"])
 	}
-	if resp, _ := a.post(t, "/account/pilots/chat", s, "chat=off"); resp.StatusCode != 303 {
+	if resp, _ := a.post(t, "/account/operator", s, "serve=science"); resp.StatusCode != 303 {
 		t.Fatalf("switch: %d", resp.StatusCode)
 	}
 	waitUntil(t, "the switch to keep chat off", func() bool { code, _ := ask(t, a.rig, "user-key", deepBody); return code == 503 })
@@ -205,7 +205,7 @@ func TestWaitlistedClaimEndToEnd(t *testing.T) {
 	}
 	waitUntil(t, "the gateway to see the waitlist", func() bool {
 		_, page := a.get(t, "/account", s)
-		return strings.Contains(page, "You are on the waitlist") && strings.Contains(page, "Claim a BOINC account")
+		return strings.Contains(page, "You are on the waitlist") && strings.Contains(page, "Already have a BOINC account? Claim it")
 	})
 	acctKey := strings.Repeat("1e", 16)
 	if resp, body := a.post(t, "/account/connectors/boinc/claim", s, url.Values{"key": {acctKey}}.Encode()); resp.StatusCode != 303 {
