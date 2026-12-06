@@ -194,13 +194,14 @@ func (s *AccountStore) connectorTerms(connector, user, version string, at, now t
 // ---------------------------------------------------------------- nodes
 
 // nodeRules is what the chat rules know of a node, computed when it connects and on every sweep (its
-// account may accept or withdraw meanwhile). Kept on nodeConn, guarded by g.mu.
+// account may accept or withdraw meanwhile). Kept on nodeConn (routing), guarded by routingState.mu.
 type nodeRules struct {
 	terms bool // its operator accepted the current operator terms
 }
 
 // rulesFor works out a node's nodeRules: from its account (account nodes and pilots), or from its config
-// token. It reads the accounts file under the store's own lock (g.mu may be held: g.mu, then the store).
+// token. It reads the accounts file under the store's own lock. The node registry calls it with the routing
+// lock held (register, reloadTokens): routingState.mu, then the store, as the lock order at routingState says.
 func (g *Gateway) rulesFor(account string, tok NodeToken) nodeRules {
 	var r nodeRules
 	switch {
