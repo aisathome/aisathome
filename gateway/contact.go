@@ -72,20 +72,6 @@ func (s *AccountStore) ClearContact(id string) error {
 	})
 }
 
-// maskEmail shows enough of an address for its owner to recognise it: "al•••@example.com".
-// Addresses are ASCII (validEmail).
-func maskEmail(addr string) string {
-	local, domain, ok := strings.Cut(addr, "@")
-	if !ok || local == "" {
-		return ""
-	}
-	keep := 1
-	if len(local) > 4 {
-		keep = 2
-	}
-	return local[:keep] + "•••@" + domain
-}
-
 // contactWay is how an account can turn the address on from its account page: "github" or
 // "google" (sign in there again with the scope), "email" (type the sign-in address, checked
 // against its hash), or "" (not available, e.g. a provider that is no longer configured).

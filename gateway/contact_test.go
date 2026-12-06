@@ -6,17 +6,6 @@ import (
 	"testing"
 )
 
-func TestMaskEmail(t *testing.T) {
-	for in, want := range map[string]string{
-		"alice@example.com": "al•••@example.com", "bob@example.com": "b•••@example.com", "x@example.com": "x•••@example.com",
-		"not-an-address": "",
-	} {
-		if got := maskEmail(in); got != want {
-			t.Fatalf("maskEmail(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 // Every ASCII character that Markdown or HTML could read as markup is escaped; letters, digits,
 // spaces and other scripts stay as they are.
 func TestMarkdownText(t *testing.T) {

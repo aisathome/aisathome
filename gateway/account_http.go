@@ -436,7 +436,7 @@ func (g *Gateway) handleAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := g.accountData(id)
-	if r.URL.Query().Get("contact") == "none" && d.ContactMasked == "" {
+	if r.URL.Query().Get("contact") == "none" && d.ContactAddress == "" {
 		d.ContactNone = "No verified email address was available"
 		if name := sourceName(d.ContactWay); d.ContactWay != ContactEmail && name != "" {
 			d.ContactNone = name + " gave no verified email address"
@@ -488,11 +488,11 @@ func (g *Gateway) accountData(id string) pageData {
 		d.Probation = probationText(g.acfg.probation)
 	}
 	if a.ContactEmail != "" && a.ContactConsentAt != nil {
-		d.ContactMasked, d.ContactSince, d.ContactFrom = maskEmail(a.ContactEmail), *a.ContactConsentAt, sourceName(a.ContactSource)
+		d.ContactAddress, d.ContactSince, d.ContactFrom = a.ContactEmail, *a.ContactConsentAt, sourceName(a.ContactSource)
 	}
 	d.ContactWay = g.contactWay(id)
 	g.chatRulesData(&d)
-	d.Account.ContactEmail = "" // the page shows the masked form only
+	d.Account.ContactEmail = "" // the page shows it once, as ContactAddress
 	st := g.accounts.Settings()
 	d.MaxNodes = st.MaxNodesPerAccountOrDefault()
 	d.NodesClosed = st.NodesClosed
@@ -676,12 +676,13 @@ type pageData struct {
 	CreditToday, CreditTotal, CreditRAC string // the account's credit; "" before any
 	TriedName                           string // a username that was refused, to show it again
 
-	// The contact address (contact.go): shown masked, never in full.
-	ContactMasked string    // "" when there is none
-	ContactSince  time.Time // when the user agreed
-	ContactFrom   string    // "GitHub", "Google" or "email sign-in"
-	ContactWay    string    // how to turn it on from this page: "github", "google", "email" or ""
-	ContactNone   string    // after a sign-in that asked for an address and got none: says so
+	// The contact address (contact.go), in full: the page is the signed-in owner's own, and they need to know
+	// which address we may write to.
+	ContactAddress string    // "" when there is none
+	ContactSince   time.Time // when the user agreed
+	ContactFrom    string    // "GitHub", "Google" or "email sign-in"
+	ContactWay     string    // how to turn it on from this page: "github", "google", "email" or ""
+	ContactNone    string    // after a sign-in that asked for an address and got none: says so
 
 	chatRulesPage // operator terms and the rule for people who chat (chatrules.go)
 
@@ -917,8 +918,8 @@ requests only, never what they asked.</p>
 {{if or .NewKey .NewNode}}<script>`+secretScript+`</script>
 {{else if .SignedIn}}<form method="post" action="/account/logout"><button class="btn ghost">Sign out</button></form>{{end}}
 {{template "bottom" .}}
-{{define "contact"}}<div class="card" id="contact"><div class="card-head"><h2>Email notices</h2>{{if .ContactMasked}}<span class="badge on">On</span>{{else}}<span class="badge off">Off</span>{{end}}</div>
-{{if .ContactMasked}}<p>We may email <strong>{{.ContactMasked}}</strong> about important changes and outages, and about nothing else.
+{{define "contact"}}<div class="card" id="contact"><div class="card-head"><h2>Email notices</h2>{{if .ContactAddress}}<span class="badge on">On</span>{{else}}<span class="badge off">Off</span>{{end}}</div>
+{{if .ContactAddress}}<p>We may email <strong>{{.ContactAddress}}</strong> about important changes and outages, and about nothing else.
 You agreed on {{day .ContactSince}}{{with .ContactFrom}} (the address is from {{.}}){{end}}.</p>
 <form method="post" action="/account/contact/off"><button class="btn ghost">Turn off and delete the address</button></form>
 {{else}}<p>Email me about important changes and outages: off. We keep no email address for this account.</p>

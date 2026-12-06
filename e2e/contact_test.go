@@ -213,7 +213,7 @@ func TestContactGitHub(t *testing.T) {
 		t.Fatalf("stored %q %q %v", addr, src, at)
 	}
 	_, page := a.get(t, "/account", s2)
-	if !strings.Contains(page, "pr•••@example.com") || strings.Contains(page, "primary2@") ||
+	if !strings.Contains(page, "<strong>primary2@example.com</strong>") || strings.Contains(page, "•••") ||
 		!strings.Contains(page, `<span class="badge on">On</span>`) || !strings.Contains(page, "the address is from GitHub") {
 		t.Fatalf("account page: %s", page)
 	}
@@ -415,7 +415,7 @@ func TestContactEmailSignIn(t *testing.T) {
 	if addr, src, at := e.contactOf(t, id2); addr != "Second@Example.com" || src != "email" || at == nil {
 		t.Fatalf("ticked stored %q %q %v", addr, src, at)
 	}
-	if _, page := e.get(t, "/account", s2); !strings.Contains(page, "Se•••@Example.com") || !strings.Contains(page, "the address is from email sign-in") {
+	if _, page := e.get(t, "/account", s2); !strings.Contains(page, "<strong>Second@Example.com</strong>") || !strings.Contains(page, "the address is from email sign-in") {
 		t.Fatalf("account page: %s", page)
 	}
 	// Off deletes it.
