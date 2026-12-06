@@ -85,9 +85,10 @@ func (s *AccountStore) servesChat(id string) bool {
 
 var errServe = errors.New("serve: science or chat")
 
-// SetServe sets what account id's machines serve, without touching its acceptance of the operator terms:
-// ServeChat serves people's requests only once the current terms are accepted (servesChat). The account
-// page uses ChooseServe; this is for the API and the CLI.
+// SetServe sets what account id's machines serve: ServeChat serves people's requests only once the
+// current terms are accepted (servesChat), which only the page records; ServeScience withdraws them, as
+// on the page, so the file says the same to an older gateway and to migrate. The account page uses
+// ChooseServe; this is for the API and the CLI.
 func (s *AccountStore) SetServe(id, serve string) error {
 	if serve != ServeScience && serve != ServeChat {
 		return errServe
@@ -98,12 +99,16 @@ func (s *AccountStore) SetServe(id, serve string) error {
 			return fmt.Errorf("no active, waitlisted or unclaimed account %s", id)
 		}
 		a.Serve = serve
+		if serve == ServeScience {
+			a.withdrawTerms(time.Now())
+		}
 		return nil
 	})
 }
 
 // ChooseServe is the account page's choice, in one write: ServeChat accepts the current operator terms
-// (version, which the form showed) unless they are accepted already; ServeScience withdraws them, as
+// (version, which the form showed) anew, so no older record (a connector's, stamped earlier) stands in for
+// this choice; ServeScience withdraws them, as
 // "Science only on my nodes" did (an older gateway reading the file then serves science only too).
 func (s *AccountStore) ChooseServe(id, serve, via string, now time.Time) error {
 	if serve != ServeScience && serve != ServeChat {
@@ -119,9 +124,7 @@ func (s *AccountStore) ChooseServe(id, serve, via string, now time.Time) error {
 			if a.Status != StatusActive {
 				return errNoOperator
 			}
-			if !a.OperatorTerms.current(OperatorTermsVersion) {
-				a.OperatorTerms = &Acceptance{Version: OperatorTermsVersion, At: now.UTC(), Via: via}
-			}
+			a.OperatorTerms = &Acceptance{Version: OperatorTermsVersion, At: now.UTC(), Via: via}
 			return nil
 		}
 		a.withdrawTerms(now)

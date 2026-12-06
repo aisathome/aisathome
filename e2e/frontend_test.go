@@ -106,7 +106,7 @@ func TestFrontEndOperatorAndOwnNodesOnly(t *testing.T) {
 	if c := chat(); c != 200 || home.Load() != 1 || own.Load() != 0 {
 		t.Fatalf("prefer own (default): %d, home %d, own %d", c, home.Load(), own.Load())
 	}
-	a.post(t, "/account/nodes/pref", s, "pref=only")
+	a.post(t, "/account/nodes/pref", s, "form=where&pref=only")
 	if c := chat(); c != 503 || own.Load() != 0 || home.Load() != 1 {
 		t.Fatalf("only own nodes behind a front end for operator owner: %d, home %d, own %d", c, home.Load(), own.Load())
 	}

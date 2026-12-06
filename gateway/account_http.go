@@ -607,7 +607,9 @@ func (g *Gateway) handleNodeConfirm(w http.ResponseWriter, r *http.Request) {
 
 func (g *Gateway) handleNodePref(w http.ResponseWriter, r *http.Request) {
 	id, ok := g.session(r)
-	if ok && g.sameOrigin(r) {
+	// A form without the marker is the old one, where "any" left tools on the account's own nodes for
+	// a key without consent: it changes nothing now that keys follow the setting; the page shows it anew.
+	if ok && g.sameOrigin(r) && r.FormValue("form") == "where" {
 		if err := g.accounts.SetNodePref(id, r.FormValue("pref")); err != nil {
 			d := g.accountData(id)
 			d.Error = err.Error()
@@ -714,7 +716,7 @@ type nodeRow struct {
 // createToken ties a "create a key" form to the account's KeySeq (see AccountStore.AddKey).
 func (g *Gateway) createToken(id string, seq int) string {
 	m := hmac.New(sha256.New, []byte(g.acfg.SessionSecret))
-	fmt.Fprintf(m, "create|%s|%d", id, seq)
+	fmt.Fprintf(m, "create2|%s|%d", id, seq) // 2: keys follow the account (a form with the per-key box is stale)
 	return hex.EncodeToString(m.Sum(nil)[:12])
 }
 
@@ -882,7 +884,7 @@ below and manage your pilots. The chat, the API and keys open when your account 
 <p class="mut small">For any OpenAI-compatible client, such as opencode: <a href="/use/api/">API and opencode</a>. Answers from volunteers' machines
 are not checked, so approve every command an agent runs.</p></div>
 <div class="card" id="routing"><h3>Where your requests run</h3>
-<form class="form" method="post" action="/account/nodes/pref"><fieldset class="field"><legend class="sr-only">Where your chats and API requests run</legend>
+<form class="form" method="post" action="/account/nodes/pref"><input type="hidden" name="form" value="where"><fieldset class="field"><legend class="sr-only">Where your chats and API requests run</legend>
 <label class="check"><input type="radio" name="pref" value="any"{{if eq .Account.NodePref "any"}} checked{{end}}><span>Any node</span></label>
 <label class="check"><input type="radio" name="pref" value=""{{if eq .Account.NodePref ""}} checked{{end}}><span>My nodes first, then any</span></label>
 <label class="check"><input type="radio" name="pref" value="only"{{if eq .Account.NodePref "only"}} checked{{end}}><span>Only my nodes</span></label></fieldset>
@@ -940,12 +942,12 @@ You agreed on {{day .ContactSince}}{{with .ContactFrom}} (the address is from {{
 See <a href="/about/privacy/">Privacy</a>.</p></div>{{end}}
 {{define "connectors"}}{{range $c := .Connectors}}<div class="card" id="connector-{{$c.ID}}"><h3>{{$c.Name}}</h3>
 <p class="mut">Your GPU can serve through the {{$c.Name}} client too: a pilot is a {{$c.Name}} task that runs your GPU as a node. Pilots serve what you
-chose above and earn {{$c.Name}} credit.{{if not $.PilotsChat}} <span data-pilots-science-only>For now they serve science only, whatever you choose.</span>{{end}}</p>
+chose above (now: <span data-pilots-serve>{{if $.ServesChat}}science, chat and API{{else}}science only{{end}}</span>) and earn {{$c.Name}} credit.{{if not $.PilotsChat}} <span data-pilots-science-only>For now they serve science only, whatever you choose.</span>{{end}}</p>
 {{range $c.Links}}<div class="link" data-link-user="{{.User}}"><p>Linked to {{$c.Name}} user <strong>{{.User}}</strong>{{if .Claimed}} (claimed){{end}}.</p>
 {{if .Key}}{{if .Command}}<p>To attach a machine with {{$c.Name}} installed, run:</p>
-<code class="key" id="attach-{{.User}}" data-attach-command>{{.Command}}</code>{{else}}<p>To attach a machine, add the project <code>{{$c.AttachURL}}</code> with this key:</p>
-<code class="key" id="attach-{{.User}}" data-attach-key>{{.Key}}</code>{{end}}
-<div class="actions"><button type="button" class="btn secondary sm" data-copy="attach-{{.User}}" hidden>Copy</button><span class="mut small" role="status" aria-live="polite"></span></div>
+<code class="key" id="attach-{{$c.ID}}-{{.User}}" data-attach-command>{{.Command}}</code>{{else}}<p>To attach a machine, add the project <code>{{$c.AttachURL}}</code> with this key:</p>
+<code class="key" id="attach-{{$c.ID}}-{{.User}}" data-attach-key>{{.Key}}</code>{{end}}
+<div class="actions"><button type="button" class="btn secondary sm" data-copy="attach-{{$c.ID}}-{{.User}}" hidden>Copy</button><span class="mut small" role="status" aria-live="polite"></span></div>
 <p class="hint">The key in it can only attach machines to this {{$c.Name}} account. Keep it to yourself anyway.</p>{{end}}
 {{if .Login}}<p class="mut small" data-own-address>Your {{$c.Name}} login is <code data-login>{{.Login}}</code>, with the password you chose when you made the account, if you chose one;
 without one, attach with the command above. That address receives no mail; you can change it to your own in your {{$c.Name}} account settings.</p>
@@ -970,14 +972,14 @@ we pass it on and delete it here)</span></label>
 as a hash; we keep nothing. Without one, you attach with a command.</p></div>
 {{with $c.TermsURL}}<label class="check" data-connector-terms><input type="checkbox" name="terms" value="{{.}}" required><span>I accept the
 <a href="{{.}}">{{$c.Name}} project's terms of use</a>.</span></label>{{end}}
-<div class="actions"><button class="btn">Run on {{$c.Name}}</button></div></form>
-<details class="more" id="claim-{{$c.ID}}"{{if $c.ClaimOpen}} open{{end}}><summary>Already have a {{$c.Name}} account? Claim it</summary>
+<div class="actions"><button class="btn">Run on {{$c.Name}}</button></div></form>{{end}}
+{{if not $c.Pending}}<details class="more" id="claim-{{$c.ID}}"{{if $c.ClaimOpen}} open{{end}}><summary>{{if $c.Links}}Changed your {{$c.Name}} password or email? Update the key{{else}}Already have a {{$c.Name}} account? Claim it{{end}}</summary>
 <form class="form" method="post" action="/account/connectors/{{$c.ID}}/claim">
-<p>Machines that already crunch for AIs@home on {{$c.Name}} keep their work under an unclaimed account until you claim it. Paste your
+<p>{{if $c.Links}}A new password or email at {{$c.Name}} changes the key in the command above. Paste your{{else}}Machines that already crunch for AIs@home on {{$c.Name}} keep their work under an unclaimed account until you claim it. Paste your{{end}}
 {{$c.Name}} account key{{if $c.KeyURL}} from <a href="{{$c.KeyURL}}">this page</a> (signed in to {{$c.Name}}){{end}}: the
 key at the top, 32 letters and digits, <strong>not</strong> the weak key below it. {{$c.Name}} checks it, and we keep it only until then.</p>
 <div class="field"><label for="claim-key-{{$c.ID}}">{{$c.Name}} account key</label>
-<div class="row"><input id="claim-key-{{$c.ID}}" type="password" name="key" required maxlength="64" autocomplete="off" spellcheck="false"><button class="btn secondary">Claim</button></div></div></form></details>{{end}}
+<div class="row"><input id="claim-key-{{$c.ID}}" type="password" name="key" required maxlength="64" autocomplete="off" spellcheck="false"><button class="btn secondary">{{if $c.Links}}Update{{else}}Claim{{end}}</button></div></div></form></details>{{end}}
 {{if $.Pilots}}<div id="pilots"><h4>Your pilots</h4>
 <div class="table-wrap"><table><tr><th>Pilot</th><th>State</th><th>Host</th><th>Started</th><th class="num">Served</th><th class="num">Answers</th><th class="num">Credit</th></tr>
 {{range $.Pilots}}{{if eq .Connector $c.ID}}<tr data-pilot-id="{{.ID}}"><td><code>{{.ID}}</code></td><td><span class="badge">{{.State}}</span></td><td class="mut">{{.Host}}</td>

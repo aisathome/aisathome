@@ -2,7 +2,12 @@
 package gateway
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -208,5 +213,90 @@ func TestChooseServeOnThePage(t *testing.T) {
 	}
 	if a, _, _ := r.g.accounts.Get("gh:2"); a.Serve != ServeChat || !a.servesChat() {
 		t.Errorf("a first node did not choose chat: %+v", a)
+	}
+}
+
+// Forms from a page opened before the merged settings (review, 2026-12-06): the per-key box, the old
+// node preference and the old "Accept the operator terms" covered less than the settings now do, so they
+// change nothing; the old "Science only on my nodes" still chooses science only.
+func TestStaleFormsChangeNothing(t *testing.T) {
+	r := newLinkRig(t, nil)
+	r.addAccount("gh:1", StatusActive)
+	r.g.accounts.EditForTest(func(f *AccountsFile) error {
+		f.find("gh:1").Links = []AccountLink{{Connector: "boinc", User: "5", Linked: r.clock()}}
+		return nil
+	})
+	m := hmac.New(sha256.New, []byte(r.g.acfg.SessionSecret))
+	fmt.Fprintf(m, "create|%s|%d", "gh:1", 0)
+	old := hex.EncodeToString(m.Sum(nil)[:12])
+	if w := r.form("gh:1", "/account/keys", url.Values{"once": {old}}); w.Code != http.StatusSeeOther {
+		t.Errorf("a key form with the per-key box: HTTP %d", w.Code)
+	}
+	if a, _, _ := r.g.accounts.Get("gh:1"); len(a.Keys) != 0 {
+		t.Error("a key form from before keys followed the account made a key")
+	}
+	r.form("gh:1", "/account/nodes/pref", url.Values{"pref": {NodePrefAny}})
+	if a, _, _ := r.g.accounts.Get("gh:1"); a.NodePref != NodePrefOwn {
+		t.Errorf("the old node preference form set %q", a.NodePref)
+	}
+	r.form("gh:1", "/account/nodes/pref", url.Values{"form": {"where"}, "pref": {NodePrefAny}})
+	if a, _, _ := r.g.accounts.Get("gh:1"); a.NodePref != NodePrefAny {
+		t.Errorf("the form set %q", a.NodePref)
+	}
+	if w := r.form("gh:1", "/account/operator", url.Values{"action": {"accept"}, "version": {OperatorTermsVersion}}); w.Code != 400 ||
+		!strings.Contains(w.Body.String(), "This page changed since you opened it") {
+		t.Errorf("the old accept form: HTTP %d", w.Code)
+	}
+	if a, _, _ := r.g.accounts.Get("gh:1"); a.Serve != "" || a.OperatorTerms != nil {
+		t.Errorf("the old accept form chose for the pilots too: %+v", a)
+	}
+	r.form("gh:1", "/account/operator", url.Values{"action": {"withdraw"}})
+	if a, _, _ := r.g.accounts.Get("gh:1"); a.Serve != ServeScience {
+		t.Errorf("the old science-only form: %q", a.Serve)
+	}
+}
+
+// The API's science only withdraws the terms as the page does, so a gateway from before the merged
+// settings, or a migration after its rewrite, reads science only too; the page's chat choice accepts anew.
+func TestServeChoicesAgreeInTheFile(t *testing.T) {
+	r := newLinkRig(t, nil)
+	r.addAccount("gh:1", StatusActive)
+	early := time.Now().Add(-time.Hour)
+	r.g.accounts.EditForTest(func(f *AccountsFile) error {
+		a := f.find("gh:1")
+		a.Serve, a.OperatorTerms = ServeChat, &Acceptance{Version: OperatorTermsVersion, At: early, Via: "boinc"}
+		return nil
+	})
+	if err := r.g.accounts.ChooseServe("gh:1", ServeChat, ViaAccountPage, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if a, _, _ := r.g.accounts.Get("gh:1"); a.OperatorTerms.Via != ViaAccountPage || !a.OperatorTerms.At.After(early) {
+		t.Errorf("the page's choice kept the connector's record: %+v", a.OperatorTerms)
+	}
+	if err := r.g.accounts.SetServe("gh:1", ServeScience); err != nil {
+		t.Fatal(err)
+	}
+	if a, _, _ := r.g.accounts.Get("gh:1"); a.OperatorTerms != nil || !a.optedOut() {
+		t.Errorf("science only through the API kept the terms: %+v", a)
+	}
+}
+
+// A linked BOINC card says what its pilots serve and offers to update the attach key (a new password or
+// email at BOINC changes it) instead of "Claim it"; the Copy button names its own connector's command.
+func TestLinkedCardUpdatesTheKey(t *testing.T) {
+	r := newLinkRig(t, nil)
+	pid, _ := r.create()
+	r.bind(pid, "5")
+	r.addAccount("gh:1", StatusActive)
+	page := r.page("gh:1")
+	if !strings.Contains(page, "Already have a BOINC account? Claim it") || !strings.Contains(page, `data-pilots-serve>science only<`) {
+		t.Error("the card before linking")
+	}
+	r.claim("gh:1", "5")
+	r.yes(r.onlyPending()["id"].(string))
+	page = r.page("gh:1")
+	if strings.Contains(page, "Claim it") || !strings.Contains(page, "Changed your BOINC password or email? Update the key") ||
+		!strings.Contains(page, `data-copy="attach-boinc-5"`) || !strings.Contains(page, `id="attach-boinc-5"`) {
+		t.Error("the linked card")
 	}
 }
