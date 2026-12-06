@@ -11,7 +11,9 @@ import (
 // a nodeRouting) belong to it too and are guarded by the same mu; the node's own mu does not cover them.
 //
 // It is embedded in Gateway while its callers move to its operations, one group at a time, so code
-// still reaches its fields as g.mu, g.node and so on; TestGatewayRatchets counts those uses.
+// still reaches its fields as g.mu, g.node and so on; TestGatewayRatchets counts those uses, except
+// inside its own methods. Its methods get what they need from outside (a logger, the prefix cache's
+// hits) as arguments: it holds no pointer to Gateway.
 //
 // Lock order. This is the one place it is written down:
 //   - Taken before mu, never while mu is held: Gateway.sweepMu, Gateway.linkMu, the model check's and
@@ -23,8 +25,9 @@ import (
 //   - No other lock of the package is taken while mu is held, and mu is not reentrant.
 //
 // Code holding mu does not call out: no network or file I/O, no channel send that can block (closing
-// wake is how waiters are woken), no hook or callback from outside this state. The one exception is a
-// log line when science is preempted (preemptFor); the logger takes no lock of this package.
+// wake is how waiters are woken), no hook or callback from outside this state. The exceptions are log
+// lines: when science is preempted (preemptFor), and pick's debug line on where a request went (place);
+// the logger takes no lock of this package.
 type routingState struct {
 	mu      sync.Mutex
 	node    map[string]*nodeConn  // by node id

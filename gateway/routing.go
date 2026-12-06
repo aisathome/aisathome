@@ -6,6 +6,7 @@ package gateway
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"sync/atomic"
@@ -27,23 +28,23 @@ const startupGrace = 2 * time.Minute
 // nodes announce names, and a token reconnecting with fresh ones must not grow memory.
 const maxKnown = 512
 
-// rememberLocked records that models (and their roles) were offered at now. Caller holds g.mu.
-func (g *Gateway) rememberLocked(models []protocol.ModelInfo, now time.Time) {
+// rememberLocked records that models (and their roles) were offered at now. Caller holds rs.mu.
+func (rs *routingState) rememberLocked(models []protocol.ModelInfo, now time.Time) {
 	for _, m := range models {
 		for _, name := range append([]string{m.Name}, m.Roles...) {
-			if _, ok := g.known[name]; ok || len(g.known) < maxKnown {
-				g.known[name] = now
+			if _, ok := rs.known[name]; ok || len(rs.known) < maxKnown {
+				rs.known[name] = now
 			}
 		}
 	}
 }
 
 // signal wakes requests waiting for capacity.
-func (g *Gateway) signal() {
-	g.mu.Lock()
-	close(g.wake)
-	g.wake = make(chan struct{})
-	g.mu.Unlock()
+func (rs *routingState) signal() {
+	rs.mu.Lock()
+	close(rs.wake)
+	rs.wake = make(chan struct{})
+	rs.mu.Unlock()
 }
 
 // route is the placement policy of one request: the model or role, and which nodes may see
@@ -155,17 +156,17 @@ func (rt *route) usable(n *nodeConn, now time.Time, threshold int) bool {
 // for a node now (registered by pickWait) and could use it: a lower class never takes a node
 // that a waiting higher class could have. "Could use" is judged at the waiting request's own
 // placement threshold (thresholdLocked): a chat that waits for a node with its full context
-// does not hold back a smaller node it would not take. Caller holds g.mu.
-func (g *Gateway) yieldsLocked(rt *route, now time.Time) func(*nodeConn) bool {
+// does not hold back a smaller node it would not take. Caller holds rs.mu.
+func (rs *routingState) yieldsLocked(rt *route, now time.Time) func(*nodeConn) bool {
 	rank := classRank(rt.class)
 	type waiter struct {
 		rt        *route
 		threshold int
 	}
 	var higher []waiter
-	for w := range g.waiting {
+	for w := range rs.waiting {
 		if classRank(w.class) > rank {
-			higher = append(higher, waiter{w, g.thresholdLocked(w, now)})
+			higher = append(higher, waiter{w, rs.thresholdLocked(w, now)})
 		}
 	}
 	if len(higher) == 0 {
@@ -183,13 +184,13 @@ func (g *Gateway) yieldsLocked(rt *route, now time.Time) func(*nodeConn) bool {
 
 // shareOKLocked returns whether a science request may take n under its project's cap on the
 // share of nodes: a node already serving the project adds nothing; another one only while the
-// project occupies fewer than its cap of the nodes that may serve the request. Caller holds g.mu.
-func (g *Gateway) shareOKLocked(rt *route, now time.Time) func(*nodeConn) bool {
+// project occupies fewer than its cap of the nodes that may serve the request. Caller holds rs.mu.
+func (rs *routingState) shareOKLocked(rt *route, now time.Time) func(*nodeConn) bool {
 	if rt.project == "" || rt.share <= 0 || rt.share >= 1 {
 		return func(*nodeConn) bool { return true }
 	}
 	pool, mine := 0, 0
-	for _, n := range g.node {
+	for _, n := range rs.node {
 		busy := n.projectLoad(rt.project) > 0
 		if busy {
 			mine++ // counted even if the route no longer allows it (excluded after a failure)
@@ -212,7 +213,8 @@ func (n *nodeConn) projectLoad(project string) int {
 // own reports whether n is the requester's own node: a standalone node registered to the requesting
 // account. Not a pilot: the connector binds it to the account, and a connector (or its host) could bind
 // a stranger's machine. Not a linked node its owner has not confirmed yet: a code someone else sent may
-// have linked a stranger's machine (nodelink.go). Caller holds g.mu (n.unconfirmed).
+// have linked a stranger's machine (nodelink.go).
+// Called with the routing lock held (n.routing); takes no lock itself.
 func (rt *route) own(n *nodeConn) bool {
 	return rt.self != "" && n.operator == rt.self && n.pilot == "" && !n.routing.unconfirmed
 }
@@ -220,7 +222,8 @@ func (rt *route) own(n *nodeConn) bool {
 // allows reports whether n may see the request, ignoring context and free slots. Every node is
 // untrusted (since 2026-11-20); the one exception is the requester's own node, which
 // sees nothing the requester did not send itself, so it may get the requester's personal data too: one's
-// own data on one's own machine. Caller holds g.mu (n.held, n.probEnd).
+// own data on one's own machine.
+// Called with the routing lock held (n.routing); takes no lock itself.
 func (rt *route) allows(n *nodeConn, now time.Time) bool {
 	switch {
 	case rt.exclude[n.id] || n.routing.held:
@@ -311,12 +314,12 @@ func (rt *route) offers(m protocol.ModelInfo) bool {
 // thresholdLocked is the context the request needs on this network now: need if any allowed
 // node that is not paused fits it, otherwise needMin. A paused node (held ones are not
 // allowed) may stay paused for hours: waiting for its larger context would time out while a
-// smaller node could answer. Caller holds g.mu.
-func (g *Gateway) thresholdLocked(rt *route, now time.Time) int {
+// smaller node could answer. Caller holds rs.mu.
+func (rs *routingState) thresholdLocked(rt *route, now time.Time) int {
 	if rt.need == 0 {
 		return 0
 	}
-	for _, n := range g.node {
+	for _, n := range rs.node {
 		n.mu.Lock()
 		paused := n.paused
 		n.mu.Unlock()
@@ -344,18 +347,25 @@ func (g *Gateway) pick(rt *route) (*nodeConn, string) {
 	var hits map[string]prefixHit
 	var key uint64
 	if g.pcache != nil && rt.who != "" {
-		hits = g.pcache.held(rt.who, rt.conv, now) // its own lock, not under g.mu
+		hits = g.pcache.held(rt.who, rt.conv, now) // its own lock, not under the routing lock
 		key = g.pcache.convKey(rt.who, rt.conv)
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	ids := make([]string, 0, len(g.node))
-	for id := range g.node {
+	return g.place(rt, now, hits, key, g.log)
+}
+
+// place is pick's choice, made in one hold of the routing lock: hits are the nodes that hold a prefix
+// of rt's conversation and key is its convKey (the share cap's), both read by pick at now before the
+// lock; log takes the debug line on where it went.
+func (rs *routingState) place(rt *route, now time.Time, hits map[string]prefixHit, key uint64, log *slog.Logger) (*nodeConn, string) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	ids := make([]string, 0, len(rs.node))
+	for id := range rs.node {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	sticky := stickyOrder(hits, g.node)
-	threshold := g.thresholdLocked(rt, now)
+	sticky := stickyOrder(hits, rs.node)
+	threshold := rs.thresholdLocked(rt, now)
 	take := func(n *nodeConn) (string, bool) {
 		for _, m := range n.models {
 			if !rt.offers(m) || !fits(m, threshold) {
@@ -381,7 +391,7 @@ func (g *Gateway) pick(rt *route) (*nodeConn, string) {
 		}
 		return "", false
 	}
-	yields, shareOK := g.yieldsLocked(rt, now), g.shareOKLocked(rt, now)
+	yields, shareOK := rs.yieldsLocked(rt, now), rs.shareOKLocked(rt, now)
 	avoiding := len(rt.avoid) > 0
 	try := func(ok func(*nodeConn) bool) (*nodeConn, string) {
 		allowed := func(n *nodeConn) bool {
@@ -392,19 +402,19 @@ func (g *Gateway) pick(rt *route) (*nodeConn, string) {
 				continue
 			}
 			if m, free := take(n); free {
-				g.log.Debug("routed", "sticky", true, "node", n.id, "held_kib", hits[n.id].blocks*cacheBlock/1024)
+				log.Debug("routed", "sticky", true, "node", n.id, "held_kib", hits[n.id].blocks*cacheBlock/1024)
 				return n, m
 			}
 		}
 		for i := 0; i < len(ids); i++ {
-			n := g.node[ids[(g.rr+i)%len(ids)]]
+			n := rs.node[ids[(rs.rr+i)%len(ids)]]
 			if !allowed(n) {
 				continue
 			}
 			if m, free := take(n); free {
-				g.rr = (g.rr + i + 1) % len(ids)
+				rs.rr = (rs.rr + i + 1) % len(ids)
 				if len(sticky) > 0 {
-					g.log.Debug("routed", "sticky", false, "node", n.id, "held_elsewhere_kib", hits[sticky[0].id].blocks*cacheBlock/1024)
+					log.Debug("routed", "sticky", false, "node", n.id, "held_elsewhere_kib", hits[sticky[0].id].blocks*cacheBlock/1024)
 				}
 				return n, m
 			}
@@ -412,7 +422,7 @@ func (g *Gateway) pick(rt *route) (*nodeConn, string) {
 		return nil, ""
 	}
 	own := rt.own
-	over, seen := g.overShareLocked(now, key)
+	over, seen := rs.overShareLocked(now, key)
 	// counted: the request goes on with a conversation this node holds, and that conversation
 	// already counts for the node's operator in the window. It adds nothing to the share.
 	counted := func(n *nodeConn) bool { return hits[n.id].cont && seen(n.operator) }
@@ -438,7 +448,7 @@ func (g *Gateway) pick(rt *route) (*nodeConn, string) {
 		n, m = choose()
 	}
 	if n != nil && !own(n) && !counted(n) {
-		g.shares = append(g.shares, shareEntry{now, n.operator, key})
+		rs.shares = append(rs.shares, shareEntry{now, n.operator, key})
 	}
 	return n, m
 }
@@ -507,9 +517,7 @@ func (g *Gateway) pickWait(ctx context.Context, rt *route, deadline time.Time) (
 	if rt.class == ClassScience {
 		queue = &g.queuedSc
 	}
-	g.mu.Lock()
-	g.waiting[rt] = struct{}{}
-	g.mu.Unlock()
+	g.startWaiting(rt)
 	waiting := false
 	var preemptAt time.Time // zero: this request does not preempt
 	if after, ok := g.preempts(rt.class); ok {
@@ -522,22 +530,13 @@ func (g *Gateway) pickWait(ctx context.Context, rt *route, deadline time.Time) (
 		if waiting {
 			queue.Add(-1)
 		}
-		g.mu.Lock()
-		delete(g.waiting, rt)
-		lower := false // a lower class may have left a node to this request: let it look again
-		for w := range g.waiting {
-			lower = lower || classRank(w.class) < classRank(rt.class)
-		}
-		g.mu.Unlock()
-		if lower {
+		if g.stopWaiting(rt) { // a lower class may have left a node to this request: let it look again
 			g.signal()
 		}
 	}()
 	for {
-		g.mu.Lock()
-		wake := g.wake // taken before pick, so a signal in between is not lost
-		last, seen := g.known[rt.want]
-		g.mu.Unlock()
+		// wake is taken before pick, so a signal in between is not lost.
+		wake, last, seen := g.wakeAndKnown(rt.want)
 		freedBefore := claim == nil || claim.isFreed() // before pick looks: see pending below
 		if n, model := g.pick(rt); n != nil {
 			return n, model, ""
@@ -599,7 +598,7 @@ func (g *Gateway) pickWait(ctx context.Context, rt *route, deadline time.Time) (
 			if wait := time.Until(preemptAt); wait > 0 {
 				pt = time.NewTimer(wait)
 				preemptC = pt.C
-			} else if next := g.preemptFor(rt, claim); next != nil {
+			} else if next := g.preemptFor(rt, claim, g.log); next != nil {
 				claim = next
 				claimEnd = time.Now().Add(time.Duration(g.cfg.CancelAckTimeoutSec)*time.Second + claimGrace)
 				continue // its slot frees once the node has stopped it, and the signal wakes us
@@ -621,6 +620,38 @@ func (g *Gateway) pickWait(ctx context.Context, rt *route, deadline time.Time) (
 			return nil, "", why
 		}
 	}
+}
+
+// startWaiting registers rt as looking for a node, for priority: until stopWaiting, requests of lower
+// classes leave it the nodes it could use (yieldsLocked).
+func (rs *routingState) startWaiting(rt *route) {
+	rs.mu.Lock()
+	rs.waiting[rt] = struct{}{}
+	rs.mu.Unlock()
+}
+
+// stopWaiting ends rt's registration (startWaiting) and reports whether a request of a lower class is
+// still waiting: it may have left a node to rt, and should look again.
+func (rs *routingState) stopWaiting(rt *route) bool {
+	rs.mu.Lock()
+	delete(rs.waiting, rt)
+	lower := false
+	for w := range rs.waiting {
+		lower = lower || classRank(w.class) < classRank(rt.class)
+	}
+	rs.mu.Unlock()
+	return lower
+}
+
+// wakeAndKnown returns, in one hold of the lock, the channel the next signal closes and when a node last
+// offered want (seen: one did, as far as known remembers). A waiter takes wake before it looks for a
+// node, so that a signal in between is not lost.
+func (rs *routingState) wakeAndKnown(want string) (wake <-chan struct{}, last time.Time, seen bool) {
+	rs.mu.Lock()
+	wake = rs.wake
+	last, seen = rs.known[want]
+	rs.mu.Unlock()
+	return wake, last, seen
 }
 
 // pilotsMayServe reports whether a connector of the current config (replaced as a whole on
@@ -672,11 +703,11 @@ func (c *connector) pilotsMayChat(accounts *AccountStore, terms bool) bool {
 
 // servesNow counts connected nodes offering the model or role (held ones included: they
 // are online, just not for this network's users).
-func (g *Gateway) servesNow(want string) int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+func (rs *routingState) servesNow(want string) int {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
 	c := 0
-	for _, n := range g.node {
+	for _, n := range rs.node {
 		for _, m := range n.models {
 			if serves(m, want) {
 				c++
@@ -689,13 +720,13 @@ func (g *Gateway) servesNow(want string) int {
 
 // servesFor counts connected nodes that offer the model or role with enough context and
 // that the route allows.
-func (g *Gateway) servesFor(rt *route) int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+func (rs *routingState) servesFor(rt *route) int {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
 	now := time.Now()
-	threshold := g.thresholdLocked(rt, now)
+	threshold := rs.thresholdLocked(rt, now)
 	c := 0
-	for _, n := range g.node {
+	for _, n := range rs.node {
 		if !rt.allows(n, now) {
 			continue
 		}
@@ -710,11 +741,11 @@ func (g *Gateway) servesFor(rt *route) int {
 }
 
 // largestCtx is the largest context among nodes the route allows (0 = unknown).
-func (g *Gateway) largestCtx(rt *route) int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+func (rs *routingState) largestCtx(rt *route) int {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
 	now, best := time.Now(), 0
-	for _, n := range g.node {
+	for _, n := range rs.node {
 		if rt.allows(n, now) {
 			for _, m := range n.models {
 				if rt.offers(m) {
@@ -812,7 +843,7 @@ func (g *Gateway) unavailable(w http.ResponseWriter, rt *route, why string) {
 			case rt.tools:
 				// Name the actual reason: the account's own node being offline is not a key problem.
 				// (Its own node online but busy is counted above and gets the busy answer.)
-				if g.ownNodesOffline(rt) {
+				if rt.self != "" && g.hasOwnNodes(rt.acct) && g.ownNodesOffline(rt.self) {
 					reason = "own_node_offline"
 					apiError(w, http.StatusServiceUnavailable, fmt.Sprintf("no node may run agents for this key right now: "+
 						"your own node is offline, and no other node serving %q may take them. Start your node, or try again later", want))
@@ -866,16 +897,14 @@ func personalDataError(w http.ResponseWriter, kind string) {
 		"type": "invalid_request_error", "code": "personal_data"}})
 }
 
-// ownNodesOffline reports whether the requesting account has registered nodes and none of
-// them is connected.
-func (g *Gateway) ownNodesOffline(rt *route) bool {
-	if rt.self == "" || !g.hasOwnNodes(rt.acct) {
-		return false
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	for _, n := range g.node {
-		if n.operator == rt.self && !n.routing.unconfirmed {
+// ownNodesOffline reports whether none of the requesting account's own nodes is connected: self is its
+// operator name, and a linked node its owner has not confirmed yet does not count. The caller checks
+// first that the account has registered nodes (hasOwnNodes).
+func (rs *routingState) ownNodesOffline(self string) bool {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	for _, n := range rs.node {
+		if n.operator == self && !n.routing.unconfirmed {
 			return false
 		}
 	}

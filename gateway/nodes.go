@@ -804,16 +804,16 @@ type shareEntry struct {
 
 // overShareLocked prunes the window and reports, per operator, whether one more conversation
 // would put it over its share (over), and whether conversation conv was already counted
-// for it in the window (seen). Caller holds g.mu.
-func (g *Gateway) overShareLocked(now time.Time, conv uint64) (over, seen func(op string) bool) {
+// for it in the window (seen). Caller holds rs.mu.
+func (rs *routingState) overShareLocked(now time.Time, conv uint64) (over, seen func(op string) bool) {
 	i := 0
-	for i < len(g.shares) && (now.Sub(g.shares[i].at) > shareWindow || len(g.shares)-i > maxShareEntries) {
+	for i < len(rs.shares) && (now.Sub(rs.shares[i].at) > shareWindow || len(rs.shares)-i > maxShareEntries) {
 		i++
 	}
-	g.shares = append(g.shares[:0], g.shares[i:]...)
+	rs.shares = append(rs.shares[:0], rs.shares[i:]...)
 	count := map[string]int{}
 	var had map[string]bool
-	for _, e := range g.shares {
+	for _, e := range rs.shares {
 		count[e.op]++
 		if conv != 0 && e.conv == conv {
 			if had == nil {
@@ -822,7 +822,7 @@ func (g *Gateway) overShareLocked(now time.Time, conv uint64) (over, seen func(o
 			had[e.op] = true
 		}
 	}
-	total := len(g.shares)
+	total := len(rs.shares)
 	return func(op string) bool { return (count[op]+1)*maxShare > total+1 },
 		func(op string) bool { return had[op] }
 }
