@@ -83,6 +83,7 @@ func TestShowBOINCPasswordRefusedAndLimited(t *testing.T) {
 	r.form("gh:42", "/account/connectors/boinc/run", url.Values{"name": {"Ada"}})
 	r.answer(r.onlyPending()["id"].(string), map[string]any{"ok": true, "user": "900", "key": weakKey("900")})
 	for i := 0; i < showPasswordPerDay; i++ {
+		r.advance(time.Minute) // the newest request is the one the card shows: no two at the same time
 		if w := r.form("gh:42", "/account/connectors/boinc/password", nil); w.Code != http.StatusSeeOther {
 			t.Fatalf("request %d: HTTP %d", i, w.Code)
 		}
