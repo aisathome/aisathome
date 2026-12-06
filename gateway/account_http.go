@@ -964,6 +964,8 @@ we pass it on and delete it here)</span></label>
 <p class="hint" data-password-note>Choose a password if you want to log in to the {{$c.Name}} site later (stats, Gridcoin). Choose it now:
 changing it later means attaching your machines again. Only {{$c.Name}} keeps it, as a hash; we keep nothing. Without one, attach with
 the command line.</p></div>
+{{with $c.TermsURL}}<label class="check" data-connector-terms><input type="checkbox" name="terms" value="accept" required><span>I accept the
+<a href="{{.}}">{{$c.Name}} project's terms of use</a>.</span></label>{{end}}
 <div class="actions"><button class="btn">Run on {{$c.Name}}</button></div></form>{{end}}
 <form class="form" method="post" action="/account/connectors/{{$c.ID}}/claim"><h3>Claim a {{$c.Name}} account</h3>
 <p>Already crunching for AIs@home on {{$c.Name}}? Your machines' work is kept under an unclaimed account until you claim it. Paste your

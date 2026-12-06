@@ -216,6 +216,8 @@ type fakeBOINC struct {
 	rpcErr   error // every RPC fails with it
 	creates  []string
 	nextID   int64
+	// requireConsent: create_account.php with account_creation_rpc_require_consent on.
+	requireConsent bool
 }
 
 type fakeAccount struct {
@@ -224,6 +226,7 @@ type fakeAccount struct {
 	passwdHash string
 	name       string
 	auth       string
+	consent    bool // a consent row was recorded (create_account.php with consent_flag and source)
 }
 
 func newFakeBOINC() *fakeBOINC {
@@ -379,7 +382,7 @@ func (f *fakeBOINC) Cancel(_ context.Context, name string) error {
 	return nil
 }
 
-func (f *fakeBOINC) CreateAccount(_ context.Context, email, passwdHash, userName string) (string, error) {
+func (f *fakeBOINC) CreateAccount(_ context.Context, email, passwdHash, userName string, consent bool) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.rpcErr != nil {
@@ -392,8 +395,12 @@ func (f *fakeBOINC) CreateAccount(_ context.Context, email, passwdHash, userName
 		}
 		return a.auth, nil
 	}
+	if f.requireConsent && !consent {
+		return "", &RPCError{Num: errRequireConsent, Msg: "This project requires you to consent to its terms of use."}
+	}
 	f.nextID++
-	a := &fakeAccount{id: f.nextID, email: email, passwdHash: passwdHash, name: userName, auth: md5Hex(fmt.Sprint("auth", f.nextID))}
+	a := &fakeAccount{id: f.nextID, email: email, passwdHash: passwdHash, name: userName, auth: md5Hex(fmt.Sprint("auth", f.nextID)),
+		consent: consent}
 	f.accounts[a.auth] = a
 	f.byEmail[strings.ToLower(email)] = a
 	return a.auth, nil

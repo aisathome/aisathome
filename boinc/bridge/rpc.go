@@ -42,10 +42,22 @@ var (
 	weakAuthRe = regexp.MustCompile(`<weak_auth>\s*(\d+_[0-9a-f]{32})\s*</weak_auth>`)
 )
 
-func (r *WebRPC) CreateAccount(ctx context.Context, email, passwdHash, userName string) (string, error) {
+// ConsentSource is the source create_account.php records with the consent of a person who accepted the
+// project's terms of use on aisathome.org (the consent table's source; BOINC's own sign-up page writes
+// "Webreg", a BOINC client its name).
+const ConsentSource = "aisathome.org"
+
+func (r *WebRPC) CreateAccount(ctx context.Context, email, passwdHash, userName string, consent bool) (string, error) {
 	q := url.Values{"email_addr": {email}, "passwd_hash": {passwdHash}, "user_name": {userName}}
 	if r.invite != "" {
 		q.Set("invite_code", r.invite)
+	}
+	if consent {
+		// As a BOINC client sends them (client/acct_setup.cpp): create_account.php then records the
+		// consent to the ENROLL consent type, which a project with account_creation_rpc_require_consent
+		// asks of every new account.
+		q.Set("consent_flag", "1")
+		q.Set("source", ConsentSource)
 	}
 	body, err := r.get(ctx, "create_account.php", q)
 	if err != nil {

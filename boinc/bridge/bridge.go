@@ -777,7 +777,7 @@ func (b *Bridge) carryOut(ctx context.Context, q Request) (Answer, error) {
 		if !md5Re.MatchString(ph) {
 			return refuse("the password hash is not in BOINC's form")
 		}
-		auth, err := b.rpc.CreateAccount(ctx, q.Email, ph, q.UserName)
+		auth, err := b.rpc.CreateAccount(ctx, q.Email, ph, q.UserName, q.Consent)
 		if err != nil {
 			return createRefusal(err)
 		}
@@ -821,7 +821,7 @@ func createRefusal(err error) (Answer, error) {
 	case errBadUserName:
 		return refuse("BOINC refused the display name")
 	case errRequireConsent:
-		return refuse("the BOINC project asks new accounts to accept its terms, which this page cannot do yet")
+		return refuse("the BOINC project asks new accounts to accept its terms of use: tick the box on the form and try again")
 	case errDBCantConnect, errProjectDown, -1:
 		// -1: the project closed account creation or refused the invitation code: a setting to fix,
 		// so the request waits (it fails by itself after a day).

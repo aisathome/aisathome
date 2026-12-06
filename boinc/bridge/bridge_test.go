@@ -556,9 +556,29 @@ func TestRunOnBOINCWithThePersonsPassword(t *testing.T) {
 	}
 }
 
+func TestRunOnBOINCPassesTheConsent(t *testing.T) {
+	r := newRig(t)
+	r.boinc.requireConsent = true
+	r.gw.requests = []Request{
+		{ID: "r-0000000000000011", Kind: "create_link", Email: "yes@example.org", UserName: "yes", Consent: true},
+		// A request from a form without the terms box: the project refuses the account, and the person
+		// is told why.
+		{ID: "r-0000000000000012", Kind: "create_link", Email: "no@example.org", UserName: "no"},
+	}
+	if err := r.b.Requests(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a := r.gw.answers["r-0000000000000011"]; !a.OK || r.boinc.byEmail["yes@example.org"] == nil || !r.boinc.byEmail["yes@example.org"].consent {
+		t.Errorf("with consent: %+v, user %+v", a, r.boinc.byEmail["yes@example.org"])
+	}
+	if a := r.gw.answers["r-0000000000000012"]; a.OK || !strings.Contains(a.Error, "accept its terms of use") || r.boinc.byEmail["no@example.org"] != nil {
+		t.Errorf("without consent: %+v", a)
+	}
+}
+
 func TestRunOnBOINCRefusals(t *testing.T) {
 	r := newRig(t)
-	r.boinc.CreateAccount(ctx, "taken@example.org", md5Hex("other"), "x")
+	r.boinc.CreateAccount(ctx, "taken@example.org", md5Hex("other"), "x", true)
 	r.gw.requests = []Request{
 		{ID: "r-0000000000000003", Kind: "create_link", Email: "taken@example.org", UserName: "me", PasswdHash: md5Hex("mine")},
 		{ID: "r-0000000000000004", Kind: "create_link", Email: "", UserName: "me"},
@@ -603,7 +623,7 @@ func TestCreateAccountErrorsThatWait(t *testing.T) {
 
 func TestClaim(t *testing.T) {
 	r := newRig(t)
-	auth, _ := r.boinc.CreateAccount(ctx, "x@example.org", md5Hex("p"), "x")
+	auth, _ := r.boinc.CreateAccount(ctx, "x@example.org", md5Hex("p"), "x", true)
 	r.boinc.creates = nil
 	r.gw.requests = []Request{
 		{ID: "r-0000000000000009", Kind: "claim", AccountKey: auth},
@@ -627,7 +647,7 @@ func TestClaim(t *testing.T) {
 // The whole round through Step, then the log: no credential, key, address or password hash.
 func TestStepLogsNoSecrets(t *testing.T) {
 	r := newRig(t)
-	auth, _ := r.boinc.CreateAccount(ctx, "claimer@example.org", md5Hex("pw"), "c")
+	auth, _ := r.boinc.CreateAccount(ctx, "claimer@example.org", md5Hex("pw"), "c", true)
 	ph := md5Hex("secretpw" + "own@example.org")
 	r.gw.requests = []Request{
 		{ID: "r-00000000000000c1", Kind: "create_link", Email: "own@example.org", UserName: "me", PasswdHash: ph, OwnEmail: true},

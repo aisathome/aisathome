@@ -114,6 +114,8 @@ type Request struct {
 	Email      string    `json:"email"`
 	PasswdHash string    `json:"passwd_hash"`
 	OwnEmail   bool      `json:"own_email"`
+	// Consent (create_link): the person accepted the BOINC project's terms of use on the form.
+	Consent bool `json:"consent"`
 }
 
 // Answer is a request's result (POST .../requests/{rid}).
