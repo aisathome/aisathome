@@ -919,7 +919,7 @@ requests only, never what they asked.</p>
 {{else if .SignedIn}}<form method="post" action="/account/logout"><button class="btn ghost">Sign out</button></form>{{end}}
 {{template "bottom" .}}
 {{define "contact"}}<div class="card" id="contact"><div class="card-head"><h2>Email notices</h2>{{if .ContactAddress}}<span class="badge on">On</span>{{else}}<span class="badge off">Off</span>{{end}}</div>
-{{if .ContactAddress}}<p>We may email <strong>{{.ContactAddress}}</strong> about important changes and outages, and about nothing else.
+{{if .ContactAddress}}<p>We may email <strong class="addr">{{.ContactAddress}}</strong> about important changes and outages, and about nothing else.
 You agreed on {{day .ContactSince}}{{with .ContactFrom}} (the address is from {{.}}){{end}}.</p>
 <form method="post" action="/account/contact/off"><button class="btn ghost">Turn off and delete the address</button></form>
 {{else}}<p>Email me about important changes and outages: off. We keep no email address for this account.</p>
