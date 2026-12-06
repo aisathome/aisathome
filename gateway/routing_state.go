@@ -23,6 +23,8 @@ import (
 //     (AccountStore.mu), the guard holds not yet recorded (unrecordedHolds.mu) and each node's own
 //     lock (nodeConn.mu).
 //   - No other lock of the package is taken while mu is held, and mu is not reentrant.
+//   - TestLockOrder (lockorder_test.go) checks the accounts side of this order on the package's call graph:
+//     nothing that runs with AccountStore.mu or unrecordedHolds.mu held reaches a use of mu.
 //
 // Code holding mu does not call out: no network or file I/O, no channel send that can block (closing
 // wake is how waiters are woken), no hook or callback from outside this state. The exceptions are log

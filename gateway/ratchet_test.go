@@ -226,10 +226,18 @@ func typeCheckGateway(t *testing.T) (*types.Package, *types.Info, map[string]*as
 		files[name] = f
 		list = append(list, f)
 	}
-	conf := types.Config{Importer: noImports{}, Error: func(error) {}}
-	info := &types.Info{Selections: map[*ast.SelectorExpr]*types.Selection{}, Uses: map[*ast.Ident]types.Object{}}
-	pkg, _ := conf.Check("gateway", fset, list, info)
+	pkg, info := typeCheckFiles(fset, list)
 	return pkg, info, files
+}
+
+// typeCheckFiles type-checks list as package gateway without loading its imports, recording the
+// selections, the uses and the definitions of identifiers.
+func typeCheckFiles(fset *token.FileSet, list []*ast.File) (*types.Package, *types.Info) {
+	conf := types.Config{Importer: noImports{}, Error: func(error) {}}
+	info := &types.Info{Selections: map[*ast.SelectorExpr]*types.Selection{}, Uses: map[*ast.Ident]types.Object{},
+		Defs: map[*ast.Ident]types.Object{}}
+	pkg, _ := conf.Check("gateway", fset, list, info)
+	return pkg, info
 }
 
 // noImports loads no package; go/types then stands in a placeholder for each import.
