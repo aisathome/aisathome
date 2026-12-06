@@ -38,7 +38,10 @@ var lockOrderFieldCalls = map[string]string{
 //
 // A function reaches every function it refers to, called or not, and every function literal inside it,
 // so a path it reports may never run; a path is missed only through a call of a function-valued field (each
-// must be listed in lockOrderFieldCalls) or of an interface method. TestLockOrderCatches shows each rule
+// must be listed in lockOrderFieldCalls) or of an interface method. A function passed in a variable is
+// followed to the function literals assigned to it in the same function, and a method of AccountStore or
+// unrecordedHolds may hand its own function parameter on to another (its callers' arguments are
+// followed); any other function value in a variable fails the test, since it cannot be followed. TestLockOrderCatches shows each rule
 // failing on code that breaks it.
 func TestLockOrder(t *testing.T) {
 	pkg, info, files := typeCheckGateway(t)
@@ -92,6 +95,8 @@ func (g *Gateway) sweep() {
 	g.apply(g.heldBad)
 	g.apply(func(string) bool { g.mu.Lock(); return false })
 	_ = g.count() // not passed: called before apply takes the lock
+	held := g.heldGood
+	g.apply(held)
 }
 
 func (s *AccountStore) isHeld(string) bool  { s.mu.Lock(); defer s.mu.Unlock(); return s.own("x") }
@@ -102,6 +107,8 @@ func (s *AccountStore) fire()               { s.cb() }
 func (u *unrecordedHolds) has(string) bool  { u.mu.Lock(); defer u.mu.Unlock(); return false }
 func (g *Gateway) edit()                    { g.accounts.update(func() { g.mu.Lock() }) }
 func (g *Gateway) editGood()                { g.accounts.update(func() { _ = g.accounts.cb }) }
+func (g *Gateway) editVar()                 { bad := func() { g.mu.Lock() }; g.accounts.update(bad) }
+func (s *AccountStore) wrap(fn func())      { s.update(fn) } // handed on: its callers' arguments are followed
 func (g *Gateway) peek()                    { g.accounts.mu.Lock(); defer g.accounts.mu.Unlock(); _ = g.count() }
 func (g *Gateway) peekGood()                { g.accounts.mu.Lock(); defer g.accounts.mu.Unlock() }
 `
@@ -117,8 +124,10 @@ func (g *Gateway) peekGood()                { g.accounts.mu.Lock(); defer g.acco
 		"AccountStore.helper reaches the routing lock: AccountStore.helper → routingState.count, which uses routingState.mu",
 		"AccountStore.notify reaches the routing lock: AccountStore.notify → AccountStore.helper → routingState.count, which uses routingState.mu",
 		"Gateway.heldBad (passed to routingState.apply in Gateway.sweep) reaches the routing lock: Gateway.heldBad → routingState.count, which uses routingState.mu",
+		"Gateway.sweep passes held, a function in a variable, to routingState.apply",
 		"Gateway.peek (uses AccountStore.mu) reaches the routing lock: Gateway.peek → routingState.count, which uses routingState.mu",
 		"a function literal (passed to AccountStore.update in Gateway.edit) reaches the routing lock: it uses routingState.mu",
+		"a function literal (passed to AccountStore.update in Gateway.editVar) reaches the routing lock: it uses routingState.mu",
 		"a function literal (passed to routingState.apply in Gateway.sweep) reaches the routing lock: it uses routingState.mu",
 	}
 	for _, w := range want {
@@ -243,7 +252,7 @@ func lockOrderViolations(pkg *types.Package, info *types.Info, files map[string]
 	var roots []root
 	// passed lists the functions an argument hands over: function literals, and declared functions it
 	// names without calling them there (g.nodeHeld, not g.nodeHeld(id)).
-	passed := func(arg ast.Expr) (lits []*ast.FuncLit, funcs []*ast.FuncDecl) {
+	passed := func(arg ast.Expr) (lits []*ast.FuncLit, funcs []*ast.FuncDecl, vars []*types.Var) {
 		called := map[*ast.Ident]bool{}
 		ast.Inspect(arg, func(n ast.Node) bool {
 			switch x := n.(type) {
@@ -258,13 +267,23 @@ func lockOrderViolations(pkg *types.Package, info *types.Info, files map[string]
 					called[f.Sel] = true
 				}
 			case *ast.Ident:
-				if fn, ok := info.Uses[x].(*types.Func); ok && decls[fn] != nil && !called[x] {
-					funcs = append(funcs, decls[fn])
+				if called[x] {
+					break
+				}
+				switch o := info.Uses[x].(type) {
+				case *types.Func:
+					if decls[o] != nil {
+						funcs = append(funcs, decls[o])
+					}
+				case *types.Var:
+					if _, isFunc := o.Type().Underlying().(*types.Signature); isFunc {
+						vars = append(vars, o)
+					}
 				}
 			}
 			return true
 		})
-		return lits, funcs
+		return lits, funcs, vars
 	}
 	var out []string
 	for _, fd := range ordered {
@@ -303,7 +322,18 @@ func lockOrderViolations(pkg *types.Package, info *types.Info, files map[string]
 			}
 			where := " (passed to " + funcName(callee) + " in " + names[fd] + ")"
 			for _, arg := range call.Args {
-				lits, funcs := passed(arg)
+				lits, funcs, vars := passed(arg)
+				for _, v := range vars {
+					if assigned := assignedLits(info, fd, v); len(assigned) > 0 {
+						lits = append(lits, assigned...)
+						continue
+					}
+					if isParam(info, fd, v) && slices.Contains(lockOrderSides, recv) && slices.Contains(lockOrderSides, cr) {
+						continue // handed on: the arguments of its callers are followed
+					}
+					out = append(out, names[fd]+" passes "+v.Name()+", a function in a variable, to "+funcName(callee)+
+						": the check cannot follow it; pass a function literal or a named function")
+				}
 				for _, l := range lits {
 					names[l] = "a function literal" + where
 					roots = append(roots, root{names[l], l})
@@ -361,4 +391,47 @@ func lockOrderViolations(pkg *types.Package, info *types.Info, files map[string]
 	}
 	sort.Strings(out)
 	return slices.Compact(out)
+}
+
+// assignedLits are the function literals assigned to v in fd (v := func..., v = func..., var v = func...).
+func assignedLits(info *types.Info, fd *ast.FuncDecl, v *types.Var) []*ast.FuncLit {
+	var lits []*ast.FuncLit
+	is := func(e ast.Expr) bool {
+		id, ok := e.(*ast.Ident)
+		return ok && (info.Defs[id] == v || info.Uses[id] == v)
+	}
+	ast.Inspect(fd, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			if len(x.Lhs) == len(x.Rhs) {
+				for i, l := range x.Lhs {
+					if lit, ok := x.Rhs[i].(*ast.FuncLit); ok && is(l) {
+						lits = append(lits, lit)
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			if len(x.Names) == len(x.Values) {
+				for i, name := range x.Names {
+					if lit, ok := x.Values[i].(*ast.FuncLit); ok && is(name) {
+						lits = append(lits, lit)
+					}
+				}
+			}
+		}
+		return true
+	})
+	return lits
+}
+
+// isParam reports whether v is one of fd's parameters.
+func isParam(info *types.Info, fd *ast.FuncDecl, v *types.Var) bool {
+	for _, f := range fd.Type.Params.List {
+		for _, name := range f.Names {
+			if info.Defs[name] == v {
+				return true
+			}
+		}
+	}
+	return false
 }

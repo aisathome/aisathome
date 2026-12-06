@@ -122,3 +122,40 @@ func TestRoutingStateWakeAndKnown(t *testing.T) {
 		t.Fatal("the wake channel was not replaced")
 	}
 }
+
+// The registry reads the accounts side with mu held, in the critical section that applies what it reads:
+// register and applySweep call held (and register its other reads) under mu, so a hold set after the read
+// waits for the write and is not overwritten by it (TestSweepKeepsHold covers a hold set before the read).
+func TestRoutingStateReadsHoldsUnderLock(t *testing.T) {
+	rs := newRoutingStateForTest()
+	underLock := func(what string) {
+		t.Helper()
+		if rs.mu.TryLock() {
+			rs.mu.Unlock()
+			t.Errorf("%s called without the routing lock held", what)
+		}
+	}
+	held := func(id string) bool { underLock("held"); return true }
+	rules := func(string, NodeToken) nodeRules { underLock("rules"); return nodeRules{} }
+	tokenLive := func(string) bool { underLock("tokenLive"); return true }
+
+	n := rsNode("n-00000001", 1)
+	n.token, n.account = "nt-x", "gh:1"
+	if _, _, why, _ := rs.register(n, false, time.Now(), 1, tokenLive, rules, held); why != "" {
+		t.Fatalf("refused: %s", why)
+	}
+	if !n.routing.held {
+		t.Fatal("register did not apply the hold")
+	}
+	n.routing.held = false
+	drop, cleared := rs.applySweep([]*nodeConn{n}, []sweepState{{live: true}}, time.Hour, held)
+	if len(drop) != 0 || cleared || !n.routing.held {
+		t.Fatalf("drop %v, cleared %v, held %v", drop, cleared, n.routing.held)
+	}
+	cfg := rsNode("cfg-node", 1)
+	cfg.token = "config-token"
+	rs.node[cfg.id] = cfg
+	if revoked := rs.reloadTokens(map[string]NodeToken{"config-token": {}}, rules); len(revoked) != 0 {
+		t.Fatalf("revoked %v", revoked)
+	}
+}
