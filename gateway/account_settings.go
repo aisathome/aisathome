@@ -20,8 +20,10 @@ const (
 	ServeChat    = "chat" // science, chat and API
 )
 
-// accountsSchema is the accounts file's current Schema: 1 from the merged settings (2026-12-06).
-const accountsSchema = 1
+// accountsSchema is the accounts file's current Schema: 2 from the merged settings. 1 was an earlier
+// form of the same migration, which never shipped; a file it wrote is migrated again (the reset below
+// is the same for it).
+const accountsSchema = 2
 
 // migrate brings a file from before accountsSchema up to it, once.
 //
