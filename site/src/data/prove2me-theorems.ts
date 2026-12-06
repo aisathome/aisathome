@@ -208,9 +208,44 @@ export const shortName = (t: Pick<TheoremRow, 'title' | 'theorem' | 'leaf'>) => 
 	const name = nameOf(t);
 	return name.length > 70 ? `${name.slice(0, 69)}…` : name;
 };
+/** Cut to `n` characters at a word, with "…". */
+export function cut(s: string, n: number): string {
+	if (s.length <= n) return s;
+	const head = s.slice(0, n - 1);
+	const space = head.lastIndexOf(' ');
+	return `${(space > n * 0.6 ? head.slice(0, space) : head).replace(/[\s,;:.—–-]+$/, '')}…`;
+}
+/** A theorem page's <title> is at most this long (what a search result shows before it cuts the title). */
+export const TITLE_MAX = 60;
+type TitleOf = Pick<TheoremRow, 'title' | 'theorem' | 'leaf' | 'kind'>;
+// no " | AIs@home": the name of the theorem is what people search for, and every character of it counts (search results
+// name the site beside the title anyway)
+const titleTail = (t: TitleOf) => (t.kind === 'reuse' ? ' – Lean 4 theorem' : ' – Lean 4 proof');
+/** A theorem page's <title>, not escaped: its name cut to fit TITLE_MAX with what the page is; `withLeaf` names the
+ * leaf too (for two theorems whose cut names are the same). */
+export function pageTitle(t: TitleOf, withLeaf = false): string {
+	const tail = withLeaf ? ` (${t.leaf})${titleTail(t)}` : titleTail(t);
+	return `${cut(nameOf(t), TITLE_MAX - tail.length)}${tail}`;
+}
 /** A theorem page's <title>, escaped: Starlight writes a head entry's content as raw HTML, and the title comes from
  * prove2me's users through the gateway. */
-export const headTitle = (t: Pick<TheoremRow, 'title' | 'theorem' | 'leaf'>) => esc(`${shortName(t)} (${t.leaf}) - prove2me theorem - AIs@home`);
+export const headTitle = (t: TitleOf, withLeaf = false) => esc(pageTitle(t, withLeaf));
+/** Every theorem page's <title> (escaped), by leaf: each its own, the leaf named where two would be the same. */
+export function headTitles(pages: TitleOf[]): Map<string, string> {
+	const seen = new Map<string, number>();
+	for (const t of pages) seen.set(pageTitle(t), (seen.get(pageTitle(t)) ?? 0) + 1);
+	return new Map(pages.map((t) => [t.leaf, headTitle(t, seen.get(pageTitle(t))! > 1)]));
+}
+/** The most a page's meta description holds before search results cut it. */
+export const DESCRIPTION_MAX = 155;
+/** A theorem page's description: the theorem's name, then who proved it and when prove2me accepted it, in
+ * DESCRIPTION_MAX characters. */
+export function pageDescription(t: TitleOf & Pick<TheoremRow, 'verdict_at' | 'submitted_at'>, model: string): string {
+	const at = day(t.verdict_at ?? t.submitted_at);
+	const tail = t.kind === 'reuse' ? ` Closed by reuse of a theorem already proved on prove2me, ${at}.` : ` Lean 4 proof by ${model} on AIs@home, accepted by prove2me on ${at}.`;
+	const head = cut(nameOf(t).trim(), DESCRIPTION_MAX - tail.length - 1);
+	return `${/[.…!?]$/.test(head) ? head : `${head}.`}${tail}`;
+}
 const relationWord = (r?: string) => (r === 'part' ? 'part of' : r === 'import' ? 'imports' : 'same statement as');
 
 /** "64 submissions: 59 accepted proofs, 3 reuses, 1 rejected, 1 not judged": every submission once, by what became of it. */

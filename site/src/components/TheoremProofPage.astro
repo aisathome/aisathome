@@ -8,7 +8,7 @@
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { p2m } from '../data/prove2me';
 import { day } from '../data/prove2me-current';
-import { THEOREMS_PATH, ctaHTML, gpuH, headTitle, nameOf, shortName, theoremFactsHTML, theoremPath, theoremReuseHTML, updatedText, type TheoremRow } from '../data/prove2me-theorems';
+import { THEOREMS_PATH, ctaHTML, gpuH, headTitle, headTitles, nameOf, pageDescription, shortName, theoremFactsHTML, theoremPath, theoremReuseHTML, updatedText, type TheoremRow } from '../data/prove2me-theorems';
 import { buildTheorems } from '../data/prove2me-theorems-build';
 import { builtDetail, type TrialDetail } from '../data/prove2me-records';
 import { proofLeaf, proofTasksHTML } from '../data/prove2me-proof';
@@ -17,6 +17,7 @@ import '../styles/theorems.css';
 
 const { t } = Astro.props as { t: TheoremRow };
 const { history, records, view, from, pages } = await buildTheorems();
+const title = headTitles(pages).get(t.leaf) ?? headTitle(t);
 const name = nameOf(t);
 const at = t.verdict_at ?? t.submitted_at;
 const reuse = t.kind === 'reuse';
@@ -30,9 +31,7 @@ const short = shortName(t);
 const imageAlt = reuse
 	? `${short}: closed by reuse on prove2me, ${day(at)}.`
 	: `${short}: proved by ${p2m.model}, accepted by prove2me on ${day(at)}, ${gpuH(t.hours)} GPU-hours.`;
-const description = reuse
-	? `prove2me leaf ${t.leaf} (${short}), closed on ${day(at)} by reusing a theorem another prove2me user had proved; not counted as a proof by ${p2m.model}.`
-	: `prove2me leaf ${t.leaf} (${short}): ${p2m.model}, an open model on the AIs@home network, proved it in trial ${t.trial} with ${gpuH(t.hours)} GPU-hours, and prove2me accepted the proof on ${day(at)}.`;
+const description = pageDescription(t, p2m.model);
 ---
 
 <StarlightPage
@@ -40,7 +39,7 @@ const description = reuse
 		title: name,
 		head: [
 			// escaped: Starlight writes a head entry's content as raw HTML (headTitle)
-			{ tag: 'title', content: headTitle(t) },
+			{ tag: 'title', content: title },
 			{ tag: 'meta', attrs: { property: 'og:image', content: image } },
 			{ tag: 'meta', attrs: { property: 'og:image:alt', content: imageAlt } },
 			{ tag: 'meta', attrs: { name: 'twitter:image:alt', content: imageAlt } },
