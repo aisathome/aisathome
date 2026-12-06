@@ -40,12 +40,15 @@ type boincSim struct {
 	// "withheld" makes the result invalid, as the pilot validator does (boinc/validator).
 	creditDir string
 	emails    map[string]*simUser // by address
-	nextID    int64
+	// requireConsent: create_account.php with account_creation_rpc_require_consent on.
+	requireConsent bool
+	nextID         int64
 }
 
 type simUser struct {
 	id         int64
 	auth, hash string
+	consent    bool // created with consent_flag and source (create_account.php records it)
 }
 
 func newBoincSim() *boincSim {
@@ -151,7 +154,7 @@ func (s *boincSim) addUser(id int64, auth, hash string) *simUser {
 	return u
 }
 
-func (s *boincSim) CreateAccount(_ context.Context, email, hash, _ string) (string, error) {
+func (s *boincSim) CreateAccount(_ context.Context, email, hash, _ string, consent bool) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if u, ok := s.emails[email]; ok {
@@ -160,8 +163,12 @@ func (s *boincSim) CreateAccount(_ context.Context, email, hash, _ string) (stri
 		}
 		return u.auth, nil
 	}
+	if s.requireConsent && !consent {
+		return "", &bridge.RPCError{Num: -242}
+	}
 	s.nextID++
 	u := s.addUser(s.nextID, fmt.Sprintf("%032x", s.nextID), hash)
+	u.consent = consent
 	s.emails[email] = u
 	return u.auth, nil
 }
@@ -199,13 +206,16 @@ func (c *e2eClock) add(d time.Duration) {
 	c.off += d
 }
 
+// e2eTermsURL is the BOINC project's terms of use, which "Run on BOINC" asks the person to accept.
+const e2eTermsURL = "https://boinc.site.test/proj/info.php#terms-of-use"
+
 func TestBridgeEndToEnd(t *testing.T) {
 	clk := &e2eClock{}
 	a := newAcctRigNodes(t, 100, nil, func(c *gateway.Config) {
 		c.Projects = []gateway.Project{{ID: "lab", KeySHA256: []string{sha(pilotSciKey)}, AgentOK: true, PilotProbationOK: true}}
 		c.Connectors = []gateway.Connector{{ID: "boinc", KeySHA256: []string{sha(connectorKey)}, MaxPilots: 5,
 			Accounts: &gateway.ConnectorAccounts{Name: "BOINC", AttachURL: "https://boinc.site.test/proj/",
-				AttachCommand: "boinccmd --project_attach {url} {key}", AddressDomain: "nomail.site.test"}}}
+				AttachCommand: "boinccmd --project_attach {url} {key}", AddressDomain: "nomail.site.test", TermsURL: e2eTermsURL}}}
 		c.QueueTimeoutSec = 2
 		c.PilotsNow = clk.now
 	})
@@ -299,12 +309,21 @@ func TestBridgeEndToEnd(t *testing.T) {
 	}
 	waitUntil(t, "science after the claim", func() bool { code, _ := ask(t, a.rig, pilotSciKey, deepBody); return code == 200 })
 
-	// "Run on BOINC" with a password: the bridge makes the BOINC user with the person's hash.
+	// "Run on BOINC" with a password and the BOINC terms accepted: the bridge makes the BOINC user
+	// with the person's hash and the consent, which a project requiring it records.
+	sim.mu.Lock()
+	sim.requireConsent = true
+	sim.mu.Unlock()
 	s2, _ := a.signIn(t, 8)
-	a.post(t, "/account/connectors/boinc/run", s2, url.Values{"name": {"Ada"}, "password": {"a long password"}}.Encode())
+	a.post(t, "/account/connectors/boinc/run", s2, url.Values{"name": {"Ada"}, "password": {"a long password"}, "terms": {e2eTermsURL}}.Encode())
 	if err := b.Requests(ctx); err != nil {
 		t.Fatal(err)
 	}
+	sim.mu.Lock()
+	if u := sim.users[fmt.Sprintf("%032x", 501)]; u == nil || !u.consent {
+		t.Errorf("Run on BOINC: user 501 %+v, want one made with the consent", u)
+	}
+	sim.mu.Unlock()
 	if _, page := a.get(t, "/account", s2); !strings.Contains(page, "BOINC user <strong>501</strong>") ||
 		!strings.Contains(page, "boinccmd --project_attach https://boinc.site.test/proj/ 501_") {
 		t.Error("Run on BOINC: the account page lacks the new user and its attach command")

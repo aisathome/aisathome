@@ -821,7 +821,7 @@ func createRefusal(err error) (Answer, error) {
 	case errBadUserName:
 		return refuse("BOINC refused the display name")
 	case errRequireConsent:
-		return refuse("the BOINC project asks new accounts to accept its terms of use: tick the box on the form and try again")
+		return refuse("the BOINC project asks new accounts to accept its terms of use, and this request did not carry that consent: ask again, accepting the terms on the form")
 	case errDBCantConnect, errProjectDown, -1:
 		// -1: the project closed account creation or refused the invitation code: a setting to fix,
 		// so the request waits (it fails by itself after a day).
