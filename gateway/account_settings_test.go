@@ -292,6 +292,15 @@ func TestLinkedCardUpdatesTheKey(t *testing.T) {
 	if !strings.Contains(page, "Already have a BOINC account? Claim it") || !strings.Contains(page, `data-pilots-serve>science only<`) {
 		t.Error("the card before linking")
 	}
+	// The pilots inherit the account's setting: linking says so where it happens (review, 2026-12-06).
+	r.g.accounts.EditForTest(func(f *AccountsFile) error {
+		a := f.find("gh:1")
+		a.Serve, a.OperatorTerms = ServeChat, &Acceptance{Version: OperatorTermsVersion, At: r.clock(), Via: ViaNodeCreated}
+		return nil
+	})
+	if n := strings.Count(r.page("gh:1"), "Your pilots will serve science, chat and API, as you chose"); n != 2 {
+		t.Errorf("the Run and Claim forms say what pilots will serve %d times, want 2", n)
+	}
 	r.claim("gh:1", "5")
 	r.yes(r.onlyPending()["id"].(string))
 	page = r.page("gh:1")

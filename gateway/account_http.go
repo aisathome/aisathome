@@ -940,6 +940,8 @@ You agreed on {{day .ContactSince}}{{with .ContactFrom}} (the address is from {{
 {{else}}<p class="mut">Not available for this account.</p>{{end}}{{end}}
 <p class="mut small">Never shown publicly and never sent to nodes. Turning it off deletes the address at once.
 See <a href="/about/privacy/">Privacy</a>.</p></div>{{end}}
+{{define "pilots-will-serve"}}<p class="hint" data-pilots-will-serve>Your pilots will serve {{if .ServesChat}}science, chat and API, as you chose
+above for your machines{{else}}science only, as your machines do{{end}}; you can change it above at any time.</p>{{end}}
 {{define "connectors"}}{{range $c := .Connectors}}<div class="card" id="connector-{{$c.ID}}"><h3>{{$c.Name}}</h3>
 <p class="mut">Your GPU can serve through the {{$c.Name}} client too: a pilot is a {{$c.Name}} task that runs your GPU as a node. Pilots serve what you
 chose above (now: <span data-pilots-serve>{{if $.ServesChat}}science, chat and API{{else}}science only{{end}}</span>) and earn {{$c.Name}} credit.{{if not $.PilotsChat}} <span data-pilots-science-only>For now they serve science only, whatever you choose.</span>{{end}}</p>
@@ -972,14 +974,14 @@ we pass it on and delete it here)</span></label>
 as a hash; we keep nothing. Without one, you attach with a command.</p></div>
 {{with $c.TermsURL}}<label class="check" data-connector-terms><input type="checkbox" name="terms" value="{{.}}" required><span>I accept the
 <a href="{{.}}">{{$c.Name}} project's terms of use</a>.</span></label>{{end}}
-<div class="actions"><button class="btn">Run on {{$c.Name}}</button></div></form>{{end}}
+{{template "pilots-will-serve" $}}<div class="actions"><button class="btn">Run on {{$c.Name}}</button></div></form>{{end}}
 {{if not $c.Pending}}<details class="more" id="claim-{{$c.ID}}"{{if $c.ClaimOpen}} open{{end}}><summary>{{if $c.Links}}Changed your {{$c.Name}} password or email? Update the key{{else}}Already have a {{$c.Name}} account? Claim it{{end}}</summary>
 <form class="form" method="post" action="/account/connectors/{{$c.ID}}/claim">
 <p>{{if $c.Links}}A new password or email at {{$c.Name}} changes the key in the command above. Paste your{{else}}Machines that already crunch for AIs@home on {{$c.Name}} keep their work under an unclaimed account until you claim it. Paste your{{end}}
 {{$c.Name}} account key{{if $c.KeyURL}} from <a href="{{$c.KeyURL}}">this page</a> (signed in to {{$c.Name}}){{end}}: the
 key at the top, 32 letters and digits, <strong>not</strong> the weak key below it. {{$c.Name}} checks it, and we keep it only until then.</p>
 <div class="field"><label for="claim-key-{{$c.ID}}">{{$c.Name}} account key</label>
-<div class="row"><input id="claim-key-{{$c.ID}}" type="password" name="key" required maxlength="64" autocomplete="off" spellcheck="false"><button class="btn secondary">{{if $c.Links}}Update{{else}}Claim{{end}}</button></div></div></form></details>{{end}}
+<div class="row"><input id="claim-key-{{$c.ID}}" type="password" name="key" required maxlength="64" autocomplete="off" spellcheck="false"><button class="btn secondary">{{if $c.Links}}Update{{else}}Claim{{end}}</button></div></div>{{if not $c.Links}}{{template "pilots-will-serve" $}}{{end}}</form></details>{{end}}
 {{if $.Pilots}}<div id="pilots"><h4>Your pilots</h4>
 <div class="table-wrap"><table><tr><th>Pilot</th><th>State</th><th>Host</th><th>Started</th><th class="num">Served</th><th class="num">Answers</th><th class="num">Credit</th></tr>
 {{range $.Pilots}}{{if eq .Connector $c.ID}}<tr data-pilot-id="{{.ID}}"><td><code>{{.ID}}</code></td><td><span class="badge">{{.State}}</span></td><td class="mut">{{.Host}}</td>
