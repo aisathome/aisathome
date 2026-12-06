@@ -1,4 +1,4 @@
-// The account's two settings (owner, 2026-12-06): what its machines serve, its nodes and its connector
+// The account's two settings: what its machines serve, its nodes and its connector
 // pilots alike (Account.Serve), and where its own requests run (Account.NodePref), which its API keys
 // follow. They replace four switches that answered the same two questions and could contradict each other
 // on one page: the operator terms card and the pilots' own "also serve chat and API" for the first, the
