@@ -11,7 +11,7 @@ import { historyOf, type Records } from '../src/data/prove2me-records';
 import { loadRecords, recordsOf } from '../src/data/prove2me-build';
 import {
 	CONTRIBUTE, MEDIAN_FROM, SELECTED_FROM, cardOf, headTitle, ctaHTML, ctaHours, trialBarsSVG, costsHTML, listCardOf, quantile, selectionText, theoremFactsHTML, theoremKpisHTML, theoremRowsHTML, theoremsJSON,
-	theoremsView, updatedText,
+	theoremsView, updatedText, DESCRIPTION_MAX, TITLE_MAX, headTitles, pageDescription, pageTitle,
 } from '../src/data/prove2me-theorems';
 import { theoremCardPNG } from '../src/data/og-card';
 import { pngSize } from '../scripts/seo-checks.mjs';
@@ -101,7 +101,7 @@ test('every value is escaped; a theorem’s facts, card and JSON', () => {
 	// the page's <title> goes to Starlight's head as raw HTML: escaped here, a title cannot close it
 	const head = headTitle({ ...t, title: 'A </title><script>alert(1)</script>' });
 	assert.doesNotMatch(head, /[<>]/);
-	assert.equal(head, `A &lt;/title&gt;&lt;script&gt;alert(1)&lt;/script&gt; (${t.leaf}) - prove2me theorem - AIs@home`);
+	assert.equal(head, 'A &lt;/title&gt;&lt;script&gt;alert(1)&lt;/script&gt; – Lean 4 proof');
 	assert.match(theoremFactsHTML(t), /data-fact="hours"><dt>GPU-hours<\/dt><dd>\d+\.\d+</);
 	const png = theoremCardPNG(cardOf(t));
 	assert.deepEqual(pngSize(png), { width: 1200, height: 630 });
@@ -167,4 +167,28 @@ test('the call to action: the proof page’s own GPU-hours, the link and who can
 	assert.match(html, /24 GB/);
 	assert.doesNotMatch(ctaHTML(n18), /GPU-hours of inference/);
 	assert.doesNotMatch(ctaHTML(), /GPU-hours of inference/);
+});
+
+const row = (leaf: string, title: string, kind: 'proof' | 'reuse' = 'proof') => ({ leaf, title, theorem: 'X.y', kind, verdict_at: '2026-11-12T06:51:23Z', submitted_at: '2026-11-12T06:49:21Z' });
+
+test('a theorem page’s title fits in 60 characters, names what it is and is its own; its description in 155', () => {
+	const long = row('p2m-52fd8c', 'The quadratures are Hermitian and the anticommutation relations are the Clifford algebra $\\{\\gamma_\\alpha,\\gamma_\\beta\\}=2\\delta_{\\alpha\\beta}$');
+	assert.equal(pageTitle(long), 'The quadratures are Hermitian and the… – Lean 4 proof');
+	assert.equal(pageTitle(row('p2m-aec6a2', 'Chapter 5, thm_5_6')), 'Chapter 5, thm_5_6 – Lean 4 proof');
+	assert.equal(pageTitle(row('p2m-faf1e3', 'Edge count', 'reuse')), 'Edge count – Lean 4 theorem');
+	assert.equal(headTitle(row('p2m-000001', 'A </title><script>')), 'A &lt;/title&gt;&lt;script&gt; – Lean 4 proof');
+	// two whose cut names are the same name their leaf
+	const twins = [row('p2m-111111', 'Lemma 21 — the number of copies of an edge in the cut'), row('p2m-222222', 'Lemma 21 — the number of copies of an edge in the graph'), long];
+	const titles = headTitles(twins);
+	assert.equal(new Set(titles.values()).size, 3);
+	assert.match(titles.get('p2m-111111')!, /\(p2m-111111\) – Lean 4 proof$/);
+	assert.equal(titles.get('p2m-52fd8c'), pageTitle(long));
+	for (const t of titles.values()) assert.ok(t.length <= TITLE_MAX, t);
+
+	// the description: the theorem's name, then who proved it and when
+	const d = pageDescription(long, 'Qwen3.8 27B');
+	assert.ok(d.length <= DESCRIPTION_MAX, d);
+	assert.match(d, /^The quadratures are Hermitian .*… Lean 4 proof by Qwen3\.8 27B on AIs@home, accepted by prove2me on 12 November 2026\.$/);
+	assert.equal(pageDescription(row('p2m-aec6a2', 'Chapter 5, thm_5_6'), 'Qwen3.8 27B'), 'Chapter 5, thm_5_6. Lean 4 proof by Qwen3.8 27B on AIs@home, accepted by prove2me on 12 November 2026.');
+	assert.match(pageDescription(row('p2m-faf1e3', 'Edge count', 'reuse'), 'Qwen3.8 27B'), /^Edge count\. Closed by reuse of a theorem already proved on prove2me, 12 November 2026\.$/);
 });
