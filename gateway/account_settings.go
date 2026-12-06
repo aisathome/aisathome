@@ -23,43 +23,25 @@ const (
 // accountsSchema is the accounts file's current Schema: 1 from the merged settings (2026-12-06).
 const accountsSchema = 1
 
-// migrate brings a file from before accountsSchema up to it. Each setting takes the safe value: an
-// account's machines serve chat and API only if it allowed that for every kind of machine it could have
-// had, and its requests reach other people's nodes no more than before.
+// migrate brings a file from before accountsSchema up to it, once.
 //
-// What its machines serve (Serve):
-//   - it had switched its nodes to science only (a withdrawal of the operator terms, none since): science;
-//   - it had accepted the operator terms (any version: a node with an older one already served science
-//     only until accepted again) and, if it had a connector's user (so pilots), had also turned on chat and
-//     API on its pilots: chat;
-//   - it had a connector's user, but not both of those: science (its pilots served science only, or its
-//     nodes did);
-//   - else (no choice yet, no connector's user): not chosen, as before. Its next node accepts the terms
-//     and serves chat under the line that says so, as before.
+// What its machines serve (Serve): every account starts at science only and the page asks it to choose
+// (ServeAsk), whatever its nodes, pilots or terms did before. The acceptance of the operator terms is
+// kept, so choosing chat and API later needs no other step.
 //
 // Where its requests run (NodePref): "only my nodes" stays; an account with an API key whose box
-// "Run requests through nodes operated by other people" was unticked gets "only my nodes", since the
-// box's words said so (it kept only requests with tools off other people's nodes, and a key now follows
-// the account for everything); any other account keeps its preference.
+// "Run requests through nodes operated by other people" was unticked gets "only my nodes", since the box's
+// words said so and a key now follows the account for everything, and the page says why (PrefFromKeys).
+// Any other account keeps its preference.
 func (f *AccountsFile) migrate() {
 	if f.Schema >= accountsSchema {
 		return
 	}
 	for _, a := range f.Accounts {
-		if a.Serve == "" {
-			switch {
-			case a.optedOut():
-				a.Serve = ServeScience
-			case a.OperatorTerms != nil && (a.PilotChatOn || len(a.Links) == 0):
-				a.Serve = ServeChat
-			case len(a.Links) > 0:
-				a.Serve = ServeScience
-			}
-		}
-		a.PilotChatOn = false
+		a.Serve, a.ServeAsk, a.PilotChatOn = ServeScience, true, false
 		for _, k := range a.Keys {
-			if !k.Agents {
-				a.NodePref = NodePrefOnly
+			if !k.Agents && a.NodePref != NodePrefOnly {
+				a.NodePref, a.PrefFromKeys = NodePrefOnly, true
 			}
 		}
 	}
@@ -98,7 +80,7 @@ func (s *AccountStore) SetServe(id, serve string) error {
 		if a == nil || !runsPilots(a.Status) {
 			return fmt.Errorf("no active, waitlisted or unclaimed account %s", id)
 		}
-		a.Serve = serve
+		a.Serve, a.ServeAsk = serve, false
 		if serve == ServeScience {
 			a.withdrawTerms(time.Now())
 		}
@@ -119,14 +101,15 @@ func (s *AccountStore) ChooseServe(id, serve, via string, now time.Time) error {
 		if a == nil {
 			return errNoOperator
 		}
-		a.Serve = serve
 		if serve == ServeChat {
 			if a.Status != StatusActive {
 				return errNoOperator
 			}
+			a.Serve, a.ServeAsk = serve, false
 			a.OperatorTerms = &Acceptance{Version: OperatorTermsVersion, At: now.UTC(), Via: via}
 			return nil
 		}
+		a.Serve, a.ServeAsk = serve, false
 		a.withdrawTerms(now)
 		return nil
 	})

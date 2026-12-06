@@ -369,7 +369,7 @@ func (s *AccountStore) SetNodePref(id, pref string) error {
 		if a == nil || a.Status != StatusActive {
 			return errors.New("only active accounts can set this")
 		}
-		a.NodePref = pref
+		a.NodePref, a.PrefFromKeys = pref, false
 		return nil
 	})
 }

@@ -16,33 +16,26 @@ import (
 	"time"
 )
 
-// An accounts file from before the merged settings: each account's machines serve chat and API only if
-// it allowed that for nodes and pilots alike, and its requests reach other people's nodes no more than
-// before. The migration is written once and not done again.
+// An accounts file from before the merged settings: every account starts at science only and is asked
+// to choose, whatever it served before; its acceptance of the terms is kept. An account with a key that
+// did not allow other people's nodes uses only its own nodes, and is told why. Written once, not again.
 func TestMigrateSettings(t *testing.T) {
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	terms := &Acceptance{Version: OperatorTermsVersion, At: at, Via: ViaNodeCreated}
-	old := &Acceptance{Version: "2026-01-01", At: at}
 	link := []AccountLink{{Connector: "boinc", User: "5", Linked: at}}
 	for _, c := range []struct {
-		name      string
-		a         Account
-		wantServe string
-		wantPref  string
+		name     string
+		a        Account
+		wantPref string
+		fromKeys bool
 	}{
-		{"nodes, terms accepted, no BOINC", Account{OperatorTerms: terms}, ServeChat, NodePrefOwn},
-		{"older terms, no BOINC: chat once accepted again", Account{OperatorTerms: old}, ServeChat, NodePrefOwn},
-		{"science only on my nodes", Account{TermsWithdrawn: &at}, ServeScience, NodePrefOwn},
-		{"terms and BOINC, pilots science only (the contradiction)", Account{OperatorTerms: terms, Links: link}, ServeScience, NodePrefOwn},
-		{"terms and BOINC, chat on pilots", Account{OperatorTerms: terms, Links: link, PilotChatOn: true}, ServeChat, NodePrefOwn},
-		{"chat on pilots, no terms", Account{Links: link, PilotChatOn: true}, ServeScience, NodePrefOwn},
-		{"withdrawn, chat on pilots", Account{TermsWithdrawn: &at, Links: link, PilotChatOn: true}, ServeScience, NodePrefOwn},
-		{"nothing chosen", Account{}, "", NodePrefOwn},
-		{"BOINC only, nothing chosen", Account{Links: link}, ServeScience, NodePrefOwn},
-		{"own only stays", Account{NodePref: NodePrefOnly, Keys: []AccountKey{{Hash: "h1", Agents: true}}}, "", NodePrefOnly},
-		{"any node, keys allow tools", Account{NodePref: NodePrefAny, Keys: []AccountKey{{Hash: "h1", Agents: true}}}, "", NodePrefAny},
-		{"a key without consent: only my nodes", Account{NodePref: NodePrefAny, Keys: []AccountKey{{Hash: "h1", Agents: true}, {Hash: "h2"}}}, "", NodePrefOnly},
-		{"own first, a key without consent", Account{Keys: []AccountKey{{Hash: "h1"}}}, "", NodePrefOnly},
+		{"nodes, terms accepted", Account{OperatorTerms: terms}, NodePrefOwn, false},
+		{"terms and chat on pilots", Account{OperatorTerms: terms, Links: link, PilotChatOn: true}, NodePrefOwn, false},
+		{"science only on my nodes", Account{TermsWithdrawn: &at}, NodePrefOwn, false},
+		{"nothing chosen", Account{}, NodePrefOwn, false},
+		{"own only stays", Account{NodePref: NodePrefOnly, Keys: []AccountKey{{Hash: "h1"}}}, NodePrefOnly, false},
+		{"any node, keys allow tools", Account{NodePref: NodePrefAny, Keys: []AccountKey{{Hash: "h1", Agents: true}}}, NodePrefAny, false},
+		{"a key without consent", Account{NodePref: NodePrefAny, Keys: []AccountKey{{Hash: "h1", Agents: true}, {Hash: "h2"}}}, NodePrefOnly, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "accounts.json")
@@ -57,17 +50,20 @@ func TestMigrateSettings(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, _, _ := s.Get("gh:1")
-			if got.Serve != c.wantServe || got.NodePref != c.wantPref || got.PilotChatOn {
-				t.Fatalf("serve %q, node pref %q, pilot_chat_on %v; want %q, %q", got.Serve, got.NodePref, got.PilotChatOn, c.wantServe, c.wantPref)
+			if got.Serve != ServeScience || !got.ServeAsk || got.servesChat() || got.PilotChatOn {
+				t.Errorf("serve %q, ask %v, serves chat %v, pilot_chat_on %v: want science only, asked", got.Serve, got.ServeAsk, got.servesChat(), got.PilotChatOn)
 			}
-			if got.OperatorTerms != nil != (c.a.OperatorTerms != nil) {
+			if got.NodePref != c.wantPref || got.PrefFromKeys != c.fromKeys {
+				t.Errorf("node pref %q (from keys %v), want %q (%v)", got.NodePref, got.PrefFromKeys, c.wantPref, c.fromKeys)
+			}
+			if (got.OperatorTerms != nil) != (c.a.OperatorTerms != nil) {
 				t.Error("the migration changed the acceptance record")
 			}
 			written, _ := os.ReadFile(path)
 			if !strings.Contains(string(written), `"schema": 1`) || strings.Contains(string(written), "pilot_chat_on") {
 				t.Errorf("file after the migration:\n%s", written)
 			}
-			// Done once: a choice made afterwards is not migrated again.
+			// Done once: a choice made afterwards is not migrated again, and it ends the question.
 			if err := s.SetServe("gh:1", ServeChat); err != nil {
 				t.Fatal(err)
 			}
@@ -75,10 +71,59 @@ func TestMigrateSettings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, _, _ := s2.Get("gh:1"); got.Serve != ServeChat || got.NodePref != c.wantPref {
-				t.Errorf("migrated again: %q %q", got.Serve, got.NodePref)
+			if got, _, _ := s2.Get("gh:1"); got.Serve != ServeChat || got.ServeAsk || got.NodePref != c.wantPref {
+				t.Errorf("migrated again: %q %v %q", got.Serve, got.ServeAsk, got.NodePref)
 			}
 		})
+	}
+}
+
+// After the migration the page asks once, with the setting at the top, until the account chooses either
+// way; a node made meanwhile serves science only. The note on "Where your requests run" stays until the
+// account saves that setting. Choosing chat needs no other step when the kept terms are current.
+func TestMigratedAccountIsAsked(t *testing.T) {
+	r := newLinkRig(t, nil)
+	for _, id := range []string{"gh:1", "gh:2"} {
+		r.addAccount(id, StatusActive)
+		r.g.accounts.EditForTest(func(f *AccountsFile) error {
+			a := f.find(id)
+			a.Serve, a.ServeAsk, a.NodePref, a.PrefFromKeys = ServeScience, true, NodePrefOnly, true
+			a.OperatorTerms = &Acceptance{Version: OperatorTermsVersion, At: r.clock(), Via: ViaNodeCreated}
+			return nil
+		})
+	}
+	page := r.page("gh:1")
+	if strings.Count(page, "We simplified this. Choose what your machines serve.") != 1 || strings.Count(page, `id="serve"`) != 1 ||
+		strings.Index(page, `id="serve"`) > strings.Index(page, "you-title") {
+		t.Error("the question is not once, with the setting, at the top")
+	}
+	if !strings.Contains(page, "Set to Only my nodes because one of your API keys didn't allow other people's nodes. Change it here.") {
+		t.Error("no note on where requests run")
+	}
+	if !strings.Contains(page, "Your machines serve science only until you choose") {
+		t.Error("the node form says the account chose")
+	}
+	if _, _, _, err := r.g.accounts.addNode("gh:1", "n", time.Now(), nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if a, _, _ := r.g.accounts.Get("gh:1"); a.servesChat() || !a.ServeAsk {
+		t.Errorf("a node made before the choice: %+v", a)
+	}
+	r.form("gh:1", "/account/operator", url.Values{"serve": {"chat"}, "version": {OperatorTermsVersion}})
+	r.form("gh:2", "/account/operator", url.Values{"serve": {"science"}})
+	for id, chat := range map[string]bool{"gh:1": true, "gh:2": false} {
+		a, _, _ := r.g.accounts.Get(id)
+		if a.ServeAsk || a.servesChat() != chat {
+			t.Errorf("%s after choosing: ask %v, serves chat %v", id, a.ServeAsk, a.servesChat())
+		}
+		page := r.page(id)
+		if strings.Contains(page, "We simplified this") || strings.Index(page, `id="serve"`) < strings.Index(page, "you-title") {
+			t.Errorf("%s: still asked", id)
+		}
+	}
+	r.form("gh:1", "/account/nodes/pref", url.Values{"form": {"where"}, "pref": {NodePrefOnly}})
+	if strings.Contains(r.page("gh:1"), "Set to Only my nodes because") || !strings.Contains(r.page("gh:2"), "Set to Only my nodes because") {
+		t.Error("the note did not end with a save of the setting, or ended without one")
 	}
 }
 

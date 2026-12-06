@@ -860,7 +860,7 @@ below and manage your pilots. The chat, the API and keys open when your account 
 {{template "terms-created" .}}</section>
 {{else}}
 <h1>Your account</h1>
-{{template "terms-banner" .}}
+{{template "terms-banner" .}}{{if .ServeAsk}}{{template "serve" .}}{{end}}
 {{if .Admin}}<p class="small" id="ops"><a href="/account/ops">Operations page</a> (admins only): the runner, its tasks, the nodes and health warnings.</p>{{end}}
 <section aria-labelledby="you-title"><h2 id="you-title">You</h2>
 <div class="card" id="username-card"><h3>Username</h3>
@@ -884,6 +884,7 @@ below and manage your pilots. The chat, the API and keys open when your account 
 <p class="mut small">For any OpenAI-compatible client, such as opencode: <a href="/use/api/">API and opencode</a>. Answers from volunteers' machines
 are not checked, so approve every command an agent runs.</p></div>
 <div class="card" id="routing"><h3>Where your requests run</h3>
+{{if .Account.PrefFromKeys}}<p role="status" data-pref-from-keys>Set to Only my nodes because one of your API keys didn't allow other people's nodes. Change it here.</p>{{end}}
 <form class="form" method="post" action="/account/nodes/pref"><input type="hidden" name="form" value="where"><fieldset class="field"><legend class="sr-only">Where your chats and API requests run</legend>
 <label class="check"><input type="radio" name="pref" value="any"{{if eq .Account.NodePref "any"}} checked{{end}}><span>Any node</span></label>
 <label class="check"><input type="radio" name="pref" value=""{{if eq .Account.NodePref ""}} checked{{end}}><span>My nodes first, then any</span></label>
@@ -892,7 +893,7 @@ are not checked, so approve every command an agent runs.</p></div>
 <p class="hint">For your chats and all your API keys, with or without tools.{{if and (eq .Account.NodePref "only") (not .Nodes)}}
 <strong>You have no nodes, so your requests cannot be answered.</strong>{{end}} Anything that looks like personal data goes only to your own nodes.</p></div></section>
 <section aria-labelledby="contribute-title"><h2 id="contribute-title">Contribute</h2>
-{{template "serve" .}}
+{{if not .ServeAsk}}{{template "serve" .}}{{end}}
 <div class="card" id="nodes"><h3>Your nodes</h3>
 <p class="mut">A node is our software on your machine: it runs your GPU for the network. <a href="/node/">Run a node</a>.</p>
 {{if .Unconfirmed}}<p class="card confirm" id="nodes-unconfirmed" role="status"><strong>{{if eq .Unconfirmed 1}}A node you linked with a code waits{{else}}{{.Unconfirmed}} nodes you linked with a code wait{{end}} for you to confirm that {{if eq .Unconfirmed 1}}it is your machine{{else}}they are your machines{{end}}</strong>
