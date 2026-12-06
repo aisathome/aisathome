@@ -225,6 +225,11 @@ type AccountLink struct {
 	// OwnEmail: the connector's user has the person's own address (chosen at creation or later),
 	// not the pseudonymous one. Which address is never stored here.
 	OwnEmail bool `json:"own_email,omitempty"`
+	// CreateRequest: the create_link request that made the user (LinkCreated); OwnPassword: the person
+	// chose its password then. A user made without one has a password the connector derived from that
+	// request's id, which "Show my BOINC password" asks for (connector_requests.go).
+	CreateRequest string `json:"create_request,omitempty"`
+	OwnPassword   bool   `json:"own_password,omitempty"`
 }
 
 // How a link came (AccountLink.Via).

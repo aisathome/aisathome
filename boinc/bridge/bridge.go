@@ -16,7 +16,9 @@
 //     (BOINC grants it as the result's credit);
 //   - people's requests: "Run on BOINC" makes a BOINC user with create_account.php and answers
 //     its id and weak (attach-only) key from am_get_info.php; a claim looks the user up by the
-//     account key the person gave (am_get_info.php).
+//     account key the person gave (am_get_info.php); "Show my BOINC password" derives again the
+//     password it chose for a user made without one, checks it with lookup_account.php and answers
+//     it, never logging it.
 //
 // It reads BOINC's database and never writes it; BOINC's own tools make and cancel work units.
 // It never logs a credential, an account key, a weak key, an address or a password hash.
@@ -799,12 +801,46 @@ func (b *Bridge) carryOut(ctx context.Context, q Request) (Answer, error) {
 			return Answer{}, err
 		}
 		return Answer{OK: true, User: strconv.FormatInt(a.ID, 10), Key: a.WeakAuth}, nil
+	case "show_password":
+		return b.showPassword(ctx, q)
 	case "set_email":
 		return refuse("this project cannot change a BOINC address from here; change it on the BOINC site")
 	default:
 		return refuse("the bridge does not know this kind of request")
 	}
 }
+
+// passwordGone is the answer when the derived password no longer opens the user: the person changed it.
+const passwordGone = "not available: the password was changed on the BOINC site"
+
+// showPassword answers the password the bridge chose for a user made without one (create_link): derived
+// again from the request that made it, and given out only if BOINC still takes it for that address and
+// that user. The password is in the answer only, never in a log or an error.
+func (b *Bridge) showPassword(ctx context.Context, q Request) (Answer, error) {
+	if q.Email == "" || q.User == "" || !createRequestRe.MatchString(q.CreateRequest) {
+		return refuse("the request has no address, user or creation request")
+	}
+	pw := b.password(q.CreateRequest)
+	auth, err := b.rpc.LookupAccount(ctx, q.Email, md5Hex(pw+strings.ToLower(q.Email)))
+	var re *RPCError
+	if errors.As(err, &re) && (re.Num == errBadPasswd || re.Num == errDBNotFound) {
+		return refuse(passwordGone)
+	}
+	if err != nil {
+		return Answer{}, err
+	}
+	a, err := b.rpc.AccountInfo(ctx, auth)
+	if err != nil {
+		return Answer{}, err
+	}
+	if strconv.FormatInt(a.ID, 10) != q.User {
+		return refuse(passwordGone) // the address has another user now
+	}
+	return Answer{OK: true, Password: pw}, nil
+}
+
+// createRequestRe: a gateway request id (the create_link request a password was derived from).
+var createRequestRe = regexp.MustCompile(`^r-[0-9a-f]{16}$`)
 
 // createRefusal turns create_account.php's error into the person's answer, or into an error to try
 // again for what is not the person's (the database, the project's settings).

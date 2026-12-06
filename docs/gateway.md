@@ -1061,7 +1061,7 @@ refused):
 | `POST /v1/connectors/{id}/users/{user}/operator-terms` `{"version", "accepted_at"}` | The connector's user accepted the operator terms (BOINC: the bridge, when BOINC records the user's ENROLL consent to `terms_of_use.txt`, which holds the operator terms). `version` the terms version accepted, `accepted_at` when (RFC 3339; stored as sent; at most a minute ahead of the gateway's clock, more is refused; a withdrawal is recorded after any acceptance it withdraws and never moves back, so a retried record never undoes it). An optional `country` is accepted and ignored. Recorded on the user's account, the linked one or a new unclaimed one; a record older than the account's acceptance or withdrawal changes nothing. Answer: `{"recorded", "current", "current_version", "account_kind"}`: `recorded` whether this call changed the record, `current` whether the account's acceptance is current now (its pilots serve chat only once it has also chosen science, chat and API, "What a pilot may serve"). The user's connected pilots follow within the call |
 | `GET /v1/connectors/{id}/pilots/{pid}/credit` | `{"pilot", "state", "final", "final_at", "credit", "withheld"}`: `credit` only once `final`; until then `final_at` says when (null while the pilot has not ended) |
 | `GET /v1/connectors/{id}/requests` | People's pending requests, oldest first (at most 50): `{"requests": [{"id", "kind", "created_at", …}]}`, see "Linked accounts" |
-| `POST /v1/connectors/{id}/requests/{rid}` | A request's result: `{"ok": true, "user", "key"}` (`create_link`: the user it made; `claim`: the user the account key belongs to; `key` its attach key, `<user>_<secret>`), `{"ok": true}` (`set_email`) or `{"ok": false, "error": "<short reason>"}` (stored without anything that looks like an address or a key). The same answer again is accepted; another one after the first, also another key for the same user, is 409 |
+| `POST /v1/connectors/{id}/requests/{rid}` | A request's result: `{"ok": true, "user", "key"}` (`create_link`: the user it made; `claim`: the user the account key belongs to; `key` its attach key, `<user>_<secret>`), `{"ok": true, "password"}` (`show_password`: the user's password, 8 to 128 printable ASCII characters; never stored or logged), `{"ok": true}` (`set_email`) or `{"ok": false, "error": "<short reason>"}` (stored without anything that looks like an address or a key). The same answer again is accepted; another one after the first, also another key for the same user, is 409 |
 
 A pilot's **credential** is `pc-<12 hex>.<secret>`; its id is `p-` and the same 12 hex digits, and
 the node agent takes its node id from the credential as it does from an account's node token. It
@@ -1139,13 +1139,22 @@ With `accounts` set on a connector, an active account's page offers, per connect
   that address receives no mail), and, in the same card, the account's **pilots** (the newest 20:
   state, host, start, serve time, answers, credit and whether it is final). What pilots serve is the
   account's one setting, "What your machines serve". "Run on BOINC" and "Already have a BOINC account?
-  Claim it" show only while the account has no linked user of that connector.
+  Claim it" show only while the account has no linked user of that connector; after that the same
+  form is "Update the key".
+- **Show my BOINC password**, for a user made here without a chosen password and with the
+  pseudonymous address (the link records the `create_link` request and whether a password was
+  chosen): a `show_password` request; the connector derives the password it chose from that request's
+  id, checks it with BOINC (`lookup_account.php` with the address and the password's hash, and that
+  the key it returns is the user's) and answers it, or "not available" if the person changed it.
+  The gateway keeps the answer in memory only, for at most 15 minutes, and the account page shows it
+  once, with the login and where to sign in to change the password or the address. Never written to
+  the database or a log. At most 3 a day per account.
 
 A request waits for the connector (`GET …/requests`), which carries it out and answers (`POST
 …/requests/{rid}`). What the connector sees per kind: `create_link` the `email`, `user_name`,
 `own_email`, `passwd_hash` (MD5 hex of the password followed by the lower-case address, BOINC's
-form; none: pick a random password) and `consent` (true: the person accepted `terms_url`); `claim` the `account_key` to check; `set_email` (no longer
-made) the `user` and `email`. Never which account asked. An account has one open request per connector and
+form; none: pick a random password) and `consent` (true: the person accepted `terms_url`); `claim` the `account_key` to check; `show_password` the `user`, the
+`email` and the `create_request`; `set_email` (no longer made) the `user` and `email`. Never which account asked. An account has one open request per connector and
 at most 10 a day; a connector at most 200 pending. Unanswered requests fail after 24 hours;
 finished ones are deleted after 30 days. The page says while a request waits and why one failed
 (the connector's text).

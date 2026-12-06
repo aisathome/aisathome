@@ -543,6 +543,52 @@ func TestRunOnBOINCWithoutAPassword(t *testing.T) {
 	}
 }
 
+// "Show my BOINC password": the bridge derives the password of a user it made without one again from
+// the request that made it, checks it with lookup_account.php and answers it; a password changed at
+// BOINC, or an address that has another user now, gets "not available". It is never logged.
+func TestShowPassword(t *testing.T) {
+	r := newRig(t)
+	email := "b0123456789abcdef0123@nomail.example"
+	r.gw.requests = []Request{{ID: "r-0000000000000001", Kind: "create_link", Email: email, UserName: "aisathome-abc123"}}
+	if err := r.b.Requests(ctx); err != nil {
+		t.Fatal(err)
+	}
+	user := r.gw.answers["r-0000000000000001"].User
+	r.gw.requests = []Request{
+		{ID: "r-00000000000000a1", Kind: "show_password", Email: email, User: user, CreateRequest: "r-0000000000000001"},
+		{ID: "r-00000000000000a2", Kind: "show_password", Email: email, User: "999", CreateRequest: "r-0000000000000001"},
+		{ID: "r-00000000000000a3", Kind: "show_password", Email: email, User: user, CreateRequest: "r-0000000000000002"},
+		{ID: "r-00000000000000a4", Kind: "show_password", Email: email, User: user, CreateRequest: "not a request"},
+	}
+	if err := r.b.Requests(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pw := r.b.password("r-0000000000000001")
+	if a := r.gw.answers["r-00000000000000a1"]; !a.OK || a.Password != pw || md5Hex(pw+email) != r.boinc.byEmail[email].passwdHash {
+		t.Errorf("answer %+v", a)
+	}
+	for _, id := range []string{"r-00000000000000a2", "r-00000000000000a3"} {
+		if a := r.gw.answers[id]; a.OK || a.Password != "" || a.Error != passwordGone {
+			t.Errorf("%s: %+v", id, a)
+		}
+	}
+	if a := r.gw.answers["r-00000000000000a4"]; a.OK || a.Password != "" {
+		t.Errorf("a malformed request: %+v", a)
+	}
+	// Changed on the BOINC site.
+	r.boinc.byEmail[email].passwdHash = md5Hex("mine now" + email)
+	r.gw.requests = []Request{{ID: "r-00000000000000a5", Kind: "show_password", Email: email, User: user, CreateRequest: "r-0000000000000001"}}
+	if err := r.b.Requests(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a := r.gw.answers["r-00000000000000a5"]; a.OK || a.Error != passwordGone {
+		t.Errorf("after a change at BOINC: %+v", a)
+	}
+	if strings.Contains(r.logs.String(), pw) {
+		t.Errorf("the log holds the password:\n%s", r.logs.String())
+	}
+}
+
 func TestRunOnBOINCWithThePersonsPassword(t *testing.T) {
 	r := newRig(t)
 	ph := md5Hex("hunter22" + "me@example.org")

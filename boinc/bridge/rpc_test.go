@@ -40,6 +40,17 @@ func rpcServer(t *testing.T, invite string) (*httptest.Server, *[]string) {
 			fmt.Fprint(w, "<error>\n    <error_num>-136</error_num>\n    <error_msg>Not found</error_msg>\n</error>\n")
 		}
 	})
+	mux.HandleFunc("GET /project/lookup_account.php", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch {
+		case q.Get("email_addr") != "me@example.org":
+			fmt.Fprint(w, "<error>\n    <error_num>-136</error_num>\n    <error_msg>Not found</error_msg>\n</error>\n")
+		case q.Get("passwd_hash") != md5Hex("pw"+"me@example.org"):
+			fmt.Fprint(w, "<error>\n    <error_num>-206</error_num>\n    <error_msg>Bad password</error_msg>\n</error>\n")
+		default:
+			fmt.Fprintf(w, "<account_out>\n<authenticator>%s</authenticator>\n</account_out>\n", auth)
+		}
+	})
 	mux.HandleFunc("GET /redirect/am_get_info.php", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "https://elsewhere.example/?"+r.URL.RawQuery, http.StatusFound)
 	})
@@ -109,5 +120,21 @@ func TestWebRPCKeepsKeysOutOfErrors(t *testing.T) {
 	_, err = NewWebRPC(dead.URL+"/project/", "").CreateAccount(ctx, "secret@example.org", key, "n", true)
 	if err == nil || strings.Contains(err.Error(), "secret@example.org") || strings.Contains(err.Error(), key) {
 		t.Errorf("down: %v", err)
+	}
+}
+
+// lookup_account.php: the account key for an address and password hash, or BOINC's error number.
+func TestWebRPCLookupAccount(t *testing.T) {
+	srv, _ := rpcServer(t, "")
+	r := NewWebRPC(srv.URL+"/project/", "")
+	if auth, err := r.LookupAccount(ctx, "me@example.org", md5Hex("pw"+"me@example.org")); err != nil || auth != strings.Repeat("ab", 16) {
+		t.Fatalf("LookupAccount: %q %v", auth, err)
+	}
+	for email, num := range map[string]int{"me@example.org": errBadPasswd, "other@example.org": errDBNotFound} {
+		_, err := r.LookupAccount(ctx, email, md5Hex("wrong"))
+		var re *RPCError
+		if !errors.As(err, &re) || re.Num != num {
+			t.Errorf("%s: %v, want error %d", email, err, num)
+		}
 	}
 }

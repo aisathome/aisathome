@@ -183,6 +183,38 @@ var scienceMigrations = []string{
 	// 6: a create_link request's consent (connector_requests.go): 1 if the person accepted the
 	// connector's terms of use on the form (ConnectorAccounts.TermsURL), which the connector passes on.
 	`ALTER TABLE connector_requests ADD COLUMN consent INTEGER NOT NULL DEFAULT 0;`,
+	// 7: "Show my BOINC password" (connector_requests.go): the kind show_password; own_password, 1 if a
+	// create_link request carried the person's own password; create_request, the create_link request a
+	// show_password request asks the password of (the connector derived it from that request's id).
+	// SQLite cannot change a CHECK, so the table is made again with the rows copied.
+	`CREATE TABLE connector_requests_7 (
+		id             TEXT NOT NULL PRIMARY KEY,
+		connector      TEXT NOT NULL,
+		kind           TEXT NOT NULL CHECK (kind IN ('create_link', 'claim', 'set_email', 'show_password')),
+		account        TEXT NOT NULL,
+		state          TEXT NOT NULL CHECK (state IN ('pending', 'verified', 'done', 'failed')),
+		ext_user       TEXT NOT NULL DEFAULT '',
+		user_name      TEXT NOT NULL DEFAULT '',
+		email          TEXT NOT NULL DEFAULT '',
+		passwd_hash    TEXT NOT NULL DEFAULT '',
+		attach_key     TEXT NOT NULL DEFAULT '',
+		own_email      INTEGER NOT NULL DEFAULT 0,
+		from_account   TEXT NOT NULL DEFAULT '',
+		error          TEXT NOT NULL DEFAULT '',
+		created_at     TEXT NOT NULL,
+		updated_at     TEXT NOT NULL,
+		consent        INTEGER NOT NULL DEFAULT 0,
+		own_password   INTEGER NOT NULL DEFAULT 0,
+		create_request TEXT NOT NULL DEFAULT ''
+	) WITHOUT ROWID;
+	INSERT INTO connector_requests_7 (id, connector, kind, account, state, ext_user, user_name, email, passwd_hash,
+		attach_key, own_email, from_account, error, created_at, updated_at, consent)
+		SELECT id, connector, kind, account, state, ext_user, user_name, email, passwd_hash,
+		attach_key, own_email, from_account, error, created_at, updated_at, consent FROM connector_requests;
+	DROP TABLE connector_requests;
+	ALTER TABLE connector_requests_7 RENAME TO connector_requests;
+	CREATE INDEX connector_requests_by_state ON connector_requests (connector, state, created_at);
+	CREATE INDEX connector_requests_by_account ON connector_requests (account, created_at);`,
 }
 
 // scienceDB is the open database.
@@ -193,6 +225,9 @@ type scienceDB struct {
 	// walDirty: a WAL truncation after blanking a connector request did not complete (busy); the
 	// request sweep tries again (connector_requests.go, dropWAL).
 	walDirty atomic.Bool
+	// shown holds connector passwords between the connector's answer and the page that shows them
+	// once (connector_requests.go), in memory only.
+	shown passwordShelf
 }
 
 // openScienceDB opens (or creates) dir/science.db and brings its schema up to date; dir "" opens
