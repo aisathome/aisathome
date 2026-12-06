@@ -103,6 +103,10 @@ type Project struct {
 	// been idle a while, and reopens a finished one that gets a new task (campaigns_auto.go). Off
 	// without it.
 	CampaignAutoFinish *CampaignAutoFinish `json:"campaign_auto_finish,omitempty"`
+	// CampaignLabels: the task labels whose value is the id of the campaign a task belongs to, for
+	// campaign priority (tasks_priority.go); 1 to maxAutoFinishLabels names. None: campaign_auto_finish's
+	// labels, and without those no task belongs to a campaign (every priority is 0).
+	CampaignLabels []string `json:"campaign_labels,omitempty"`
 }
 
 // CampaignAutoFinish is a project's campaign_auto_finish (campaigns_auto.go).
@@ -186,6 +190,12 @@ func newProjectTable(ps []Project) (*projectTable, error) {
 			}
 			af.Labels = slices.Clone(af.Labels)
 			p.CampaignAutoFinish = &af
+		}
+		if p.CampaignLabels != nil {
+			if err := (&CampaignAutoFinish{Labels: p.CampaignLabels}).check(); err != nil {
+				return nil, fmt.Errorf("project %q: campaign_labels: %w", p.ID, err)
+			}
+			p.CampaignLabels = slices.Clone(p.CampaignLabels)
 		}
 		if p.Page != "" && (!projectPageRe.MatchString(p.Page) || strings.Contains(p.Page, "//")) {
 			return nil, fmt.Errorf("project %q: page must be a site path such as /science/%s/", p.ID, p.ID)

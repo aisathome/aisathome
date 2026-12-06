@@ -371,6 +371,21 @@ class Pick(unittest.TestCase):
         g = gate([q[0], task("z", order=10001, seq=7, kind="other-project")], slots=2, kinds=KINDS)
         self.assertEqual((g(), g.pick), (None, "a"))
 
+    def test_the_campaign_priority_ranks_before_the_order(self):
+        # t27 above bench-v20 by priority, though the bench's order is lower; requeued still first; a gateway
+        # from before priorities (no field) keeps the old order
+        q = [task("bench", order=23903, seq=1, priority=-100), task("t27", order=27001, seq=2),
+             task("t27-hi", order=27002, seq=3, priority=50)]
+        g = gate(q, slots=2, kinds=KINDS)
+        self.assertEqual((g(), g.pick), (None, "t27-hi"))
+        g = gate(q[:2], slots=2, kinds=KINDS)
+        self.assertEqual((g(), g.pick), (None, "t27"))
+        g = gate(q[:2] + [task("back", order=99999, seq=4, priority=-200, requeued=True)], slots=2, kinds=KINDS)
+        self.assertEqual((g(), g.pick), (None, "back"))
+        old = [{k: v for k, v in t.items() if k != "priority"} for t in q]
+        g = gate(old, slots=2, kinds=KINDS)
+        self.assertEqual((g(), g.pick), (None, "bench"))
+
     def test_the_memory_gate_holds_model_tasks_only(self):
         no = lambda: "memory: full"
         g = gate([task("a")], slots=2, memory=no)

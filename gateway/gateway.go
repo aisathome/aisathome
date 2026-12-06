@@ -194,6 +194,7 @@ func New(cfg Config, log *slog.Logger) (*Gateway, error) {
 		pstatus: newProjectStatuses(cfg.StateDir, log),
 		tasks:   newTaskStore(cfg.StateDir, log)}
 	g.tasks.compactAge = g.taskCompactAge
+	g.tasks.campaignLabels = priorityAPI{g}.campaignLabels
 	if cfg.TasksNow != nil {
 		g.tasks.now = cfg.TasksNow
 	}

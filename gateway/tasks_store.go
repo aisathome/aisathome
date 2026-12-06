@@ -28,6 +28,8 @@ import (
 type projectTasks struct {
 	byID map[string]*Task
 	seq  int64
+	// prio: the campaign priority records (tasks_priority.go), replaced whole on a change.
+	prio map[string]*campaignPriority
 	// stale: a write failed, so this memory may be ahead of the disk; load replaces it.
 	stale bool
 }
@@ -44,6 +46,8 @@ type taskStore struct {
 	// compactAge: how long after its end a project's finished task is compacted (the project's
 	// task_compact_days; tasks.go, Retention).
 	compactAge func(project string) time.Duration
+	// campaignLabels: the task labels that name a project's campaign (tasks_priority.go); nil: none.
+	campaignLabels func(project string) []string
 	// maxFull: maxFullBytes; a test lowers it.
 	maxFull int
 	// workers: when each project's workers last claimed (a task or none), renewed a lease or said
@@ -83,7 +87,11 @@ func (s *taskStore) load(project string) (*projectTasks, error) {
 // read reads a project's queue from state_dir. A file that does not parse is left out, as at every
 // start; a disk that does not answer is an error, not an empty queue.
 func (s *taskStore) read(project string) (*projectTasks, error) {
-	p := &projectTasks{byID: map[string]*Task{}}
+	prio, err := s.readPriorities(project)
+	if err != nil {
+		return nil, err
+	}
+	p := &projectTasks{byID: map[string]*Task{}, prio: prio}
 	if s.dir == "" || !projectID.MatchString(project) {
 		return p, nil
 	}
@@ -342,14 +350,22 @@ func sameNew(t *Task, n *taskNew, spec json.RawMessage, maxTries int) bool {
 		sameSpec = hex.EncodeToString(sum[:]) == t.SpecSHA256
 	}
 	return t.Kind == n.Kind && t.Title == n.Title && sameSpec && t.CreatedBy == n.CreatedBy &&
-		t.MaxTries == maxTries && t.Order == n.Order && t.Role == n.Role && t.Parent == n.Parent &&
+		t.MaxTries == maxTries && postedOrder(t) == n.Order && t.Role == n.Role && t.Parent == n.Parent &&
 		slices.Equal(t.Needs, n.Needs) && t.RetryOf == n.RetryOf && t.Replaces == n.Replaces &&
 		t.HoleID == n.HoleID && maps.Equal(t.Labels, n.Labels)
 }
 
+// postedOrder is the order a task was created with (Task.PostedOrder).
+func postedOrder(t *Task) int {
+	if t.PostedOrder != nil {
+		return *t.PostedOrder
+	}
+	return t.Order
+}
+
 // cancelledUnrun: a cancelled task that no worker ever took, so a create may replace it (tasks.go,
 // Re-creating a cancelled task): no try, no start, no lease, no result, no interruption or hold, no
-// live count or node, no event but created, max_tries and cancelled, and not compacted (a compacted
+// live count or node, no event but created, max_tries, order and cancelled, and not compacted (a compacted
 // task no longer has its events to show it).
 func cancelledUnrun(t *Task) bool {
 	if t.State != TaskCancelled || t.CompactedAt != nil || t.Tries != 0 || t.StartedAt != nil || t.Lease != nil ||
@@ -358,7 +374,7 @@ func cancelledUnrun(t *Task) bool {
 		return false
 	}
 	for _, e := range t.Events {
-		if (e.What != "created" && e.What != "max_tries" && e.What != "cancelled") || e.Worker != "" {
+		if (e.What != "created" && e.What != "max_tries" && e.What != "order" && e.What != "cancelled") || e.Worker != "" {
 			return false
 		}
 	}
@@ -440,21 +456,6 @@ func admit(p *projectTasks) error {
 	return nil
 }
 
-// claimOrder sorts queued tasks: requeued first (interrupted work resumes first), then the
-// client's order, then creation order.
-func claimOrder(ts []*Task) {
-	sort.Slice(ts, func(i, j int) bool {
-		a, b := ts[i], ts[j]
-		if a.Requeued != b.Requeued {
-			return a.Requeued
-		}
-		if a.Order != b.Order {
-			return a.Order < b.Order
-		}
-		return a.Seq < b.Seq
-	})
-}
-
 // heldFor: a task that came back waits for its last worker until PreferUntil.
 func heldFor(t *Task, worker string, now time.Time) bool {
 	return t.PreferWorker != "" && t.PreferWorker != worker && t.PreferUntil != nil && now.Before(*t.PreferUntil)
@@ -492,7 +493,7 @@ func (s *taskStore) claim(project, worker string, ttl int, kinds []string, only 
 		if len(q) == 0 {
 			return nil, nil
 		}
-		claimOrder(q)
+		claimOrder(q, s.priorityOf(project, p))
 		t = q[0]
 	}
 	var id [16]byte
@@ -735,7 +736,9 @@ func (s *taskStore) get(project, id string) *Task {
 		return nil
 	}
 	if t, ok := p.byID[id]; ok {
-		return s.withInFlight(t.view(true))
+		v := s.withInFlight(t.view(true))
+		v.Priority = s.priorityOf(project, p)(t)
+		return v
 	}
 	return nil
 }
@@ -770,13 +773,16 @@ func (s *taskStore) list(project string, states, kinds, roles []string, exported
 			fin = append(fin, t)
 		}
 	}
-	claimOrder(queued)
+	prio := s.priorityOf(project, p)
+	claimOrder(queued, prio)
 	sort.Slice(leased, func(i, j int) bool { return leased[i].Lease.Since.Before(leased[j].Lease.Since) })
 	sort.Slice(fin, func(i, j int) bool { return fin[i].UpdatedAt.After(fin[j].UpdatedAt) })
 	out := make([]*Task, 0, len(queued)+len(leased)+len(fin))
 	for _, ts := range [][]*Task{queued, leased, fin} {
 		for _, t := range ts {
-			out = append(out, s.withInFlight(t.summary()))
+			v := s.withInFlight(t.summary())
+			v.Priority = prio(t)
+			out = append(out, v)
 		}
 	}
 	return out, counts

@@ -33,6 +33,20 @@ The endpoints (gateway/tasks.go; all with the project's key, except the public q
     exported(task, seen), continue_round(task, by, note)
     public_queue()                        GET  /v1/projects/{id}/queue      no key: the public view, when the project has one
 
+The claim order and how to change it (gateway/tasks_priority.go): requeued first, then the priority of the
+task's campaign (higher first; 0 without a record), then `order` (lower first), then creation. A task's list
+entry carries its campaign's `priority` (`slotgate.claim_key` sorts by it).
+
+    priorities()                          GET    /v1/projects/{id}/priorities                     every record
+    campaign_priority(campaign)           GET    .../campaigns/{campaign}/priority                record or not
+    set_campaign_priority(campaign, by, priority, cls, reason, class_default)
+                                          PUT    .../campaigns/{campaign}/priority                a number, a class
+    clear_campaign_priority(campaign, by, reason)
+                                          DELETE .../campaigns/{campaign}/priority                no record: as before
+    set_order(task, order, by, reason)    POST   .../tasks/{task}/order                           an open task's order
+
+A command line for them: `python -m aisathome_harness.queuectl` (queuectl.py).
+
 Compatibility: a gateway from before a newer optional result field (`cached_tokens`, 2026-11-14) refuses it
 with 400 `unknown field`; `complete` then sends the same result once more without it. `hold_seconds` at a
 claim is sent only when given; a gateway from before it (2026-11-14) refuses the field, so `claim` sends the
@@ -322,6 +336,44 @@ class QueueClient:
     def continue_round(self, task: str, by: str, note: str = "") -> Reply:
         """Schedule the round waiting on a task; the gateway has the recipe, so it is not sent."""
         return self.call("POST", self._t(task) + "/continue", {"created_by": by, **({"note": note} if note else {})})
+
+    def set_order(self, task: str, order: int, by: str, reason: str = "") -> Reply:
+        """An open task's order (lower is claimed first); a repeated create still names the order it was posted with."""
+        return self.call("POST", self._t(task) + "/order", {"order": int(order), "by": by,
+                                                             **({"reason": safe_text(reason, 200)} if reason else {})})
+
+    def _campaign(self, campaign: str) -> str:
+        return (self.gateway + f"/v1/projects/{urllib.parse.quote(self.project, safe='')}/campaigns/"
+                + urllib.parse.quote(campaign, safe="") + "/priority")
+
+    def priorities(self) -> Reply:
+        """Every campaign priority record of the project, with the class defaults and the campaign labels."""
+        return self._send(self.gateway + f"/v1/projects/{urllib.parse.quote(self.project, safe='')}/priorities", "GET",
+                          None, auth=True)
+
+    def campaign_priority(self, campaign: str) -> Reply:
+        return self._send(self._campaign(campaign), "GET", None, auth=True)
+
+    def set_campaign_priority(self, campaign: str, by: str, priority: int | None = None, cls: str = "",
+                              reason: str = "", class_default: bool = False) -> Reply:
+        """Set a campaign's priority (higher is claimed first): `priority` a number; `class_default` its class's
+        default (trial 0, bench -100, probe -200); neither: kept (a new record: its class's default). `cls` sets the
+        class (trial, bench, probe); a new record without one is a bench if its id starts with "bench-", else a trial."""
+        body: dict = {"by": by}
+        if class_default:
+            body["priority"] = None
+        elif priority is not None:
+            body["priority"] = int(priority)
+        if cls:
+            body["class"] = cls
+        if reason:
+            body["reason"] = safe_text(reason, 200)
+        return self._send(self._campaign(campaign), "PUT", body, auth=True)
+
+    def clear_campaign_priority(self, campaign: str, by: str, reason: str = "") -> Reply:
+        """Remove a campaign's record: its tasks rank as before priorities (0)."""
+        return self._send(self._campaign(campaign), "DELETE", {"by": by, **({"reason": safe_text(reason, 200)} if reason else {})},
+                          auth=True)
 
     def public_queue(self) -> Reply:
         """The project's public queue view, without the key (404 when the project has none)."""

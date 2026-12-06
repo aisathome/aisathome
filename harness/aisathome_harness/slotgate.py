@@ -52,8 +52,8 @@ without that field. A hard ceiling stays: no new model task while the leased (an
 
 Memory (`memory`, e.g. `MemoryGate`): a callable giving a reason to claim no new model task, or None.
 
-The pick: the first queued task, in the gateway's claim order (requeued first, then `order`, then creation,
-`seq`), of the worker's `kinds`, not held for another worker, not skipped by this worker (`skip`: task id to
+The pick: the first queued task, in the gateway's claim order (requeued first, then its campaign's `priority`,
+higher first, then `order`, then creation, `seq`; `claim_key`), of the worker's `kinds`, not held for another worker, not skipped by this worker (`skip`: task id to
 the time until which it is left alone, e.g. after the worker gave it back as one it cannot run), and that this
 release can run (`runnable(task)`: None, or why not). Always claimed by id: a claim left to the gateway can land
 on a task this release cannot run when another host took the first one meanwhile. A claim by id that another
@@ -200,6 +200,13 @@ class MemoryGate:
 
 # ----------------------------------------------------------------------------- the gate
 
+def claim_key(t: dict) -> tuple:
+    """A queued task's place in the gateway's claim order (gateway/tasks_priority.go): requeued first, then its
+    campaign's `priority` (higher first; a gateway from before priorities lists none: 0, the old order), then
+    `order` (lower first), then creation (`seq`)."""
+    return (not t.get("requeued"), -int(t.get("priority") or 0), int(t.get("order") or 0), int(t.get("seq") or 0))
+
+
 class SlotGate:
     """The worker's gate (worker.Worker `gate`, see the top): a reason to wait, else None, and the task to claim in
     `pick`. `client` needs `list()` (and `gateway` for the default `stats`)."""
@@ -272,7 +279,7 @@ class SlotGate:
         self.skip = {k: v for k, v in self.skip.items() if v > now}
         queue = sorted((t for t in tasks if t.get("state") == "queued" and (not self.kinds or t.get("kind") in self.kinds)
                         and not held_for_other(t, self.worker, now)),
-                       key=lambda t: (not t.get("requeued"), int(t.get("order") or 0), int(t.get("seq") or 0)))
+                       key=claim_key)
         ok = [t for t in queue if t.get("id") not in self.skip and self.runnable(t) is None]
         if boot and any(uses_model(t) for t in ok):
             why = self.memory() if self.memory is not None else None
