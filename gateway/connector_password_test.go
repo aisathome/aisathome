@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: Apache-2.0
+package gateway
+
+import (
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+// "Show my BOINC password", for a user made here without a chosen password: the connector gets the user,
+// the pseudonymous address and the request that made the user; its answer is shown on the page once and
+// written nowhere: not in the request's record, not on the next load.
+func TestShowBOINCPassword(t *testing.T) {
+	r := newLinkRig(t, nil)
+	r.addAccount("gh:42", StatusActive)
+	r.form("gh:42", "/account/connectors/boinc/run", url.Values{"name": {"Ada"}})
+	create := r.onlyPending()["id"].(string)
+	r.answer(create, map[string]any{"ok": true, "user": "900", "key": weakKey("900")})
+	if a, _, _ := r.g.accounts.Get("gh:42"); a.Links[0].CreateRequest != create || a.Links[0].OwnPassword {
+		t.Fatalf("link: %+v", a.Links[0])
+	}
+	if !strings.Contains(r.page("gh:42"), "Show my BOINC password</button>") {
+		t.Fatal("no button")
+	}
+	if w := r.form("gh:42", "/account/connectors/boinc/password", nil); w.Code != http.StatusSeeOther {
+		t.Fatalf("password form: HTTP %d: %s", w.Code, w.Body)
+	}
+	q := r.onlyPending()
+	addr := r.g.pseudonymousAddress(r.g.connector("boinc"), "gh:42")
+	if q["kind"] != reqShowPW || q["user"] != "900" || q["email"] != addr || q["create_request"] != create || q["passwd_hash"] != nil {
+		t.Fatalf("show_password as the connector sees it: %v", q)
+	}
+	page := r.page("gh:42")
+	if !strings.Contains(page, "looking up your BOINC password") || strings.Contains(page, "Show my BOINC password</button>") {
+		t.Error("the page does not say it waits, or offers a second request")
+	}
+	rid := q["id"].(string)
+	for _, body := range []map[string]any{{"ok": true}, {"ok": true, "password": "short"}, {"ok": true, "password": "has a space in it"},
+		{"ok": true, "password": "fake-password-1234", "user": "900"}, {"ok": true, "password": "fake-password-1234", "key": weakKey("900")}} {
+		if w, _ := r.call("POST", requestsPath+"/"+rid, testConnectorKey, body, ""); w.Code != 400 {
+			t.Errorf("answer %v: HTTP %d", body, w.Code)
+		}
+	}
+	const pw = "fake-password-1234"
+	if out := r.answer(rid, map[string]any{"ok": true, "password": pw}); out["state"] != reqDone {
+		t.Fatalf("answer: %v", out)
+	}
+	if out := r.answer(rid, map[string]any{"ok": true, "password": pw}); out["state"] != reqDone { // the same answer again
+		t.Fatalf("again: %v", out)
+	}
+	stored, err := r.g.sci.request("boinc", rid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{stored.Email, stored.PasswdHash, stored.AttachKey, stored.UserName, stored.Error, stored.From} {
+		if strings.Contains(f, pw) || strings.Contains(f, "@") {
+			t.Errorf("the record keeps %q", f)
+		}
+	}
+	page = r.page("gh:42")
+	for _, want := range []string{`data-password>` + pw + `</code>`, addr, `Sign in at <a href="https://boinc.test/proj/">`,
+		"change your password or email in your BOINC account settings"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	if page := r.page("gh:42"); strings.Contains(page, pw) || !strings.Contains(page, "Show my BOINC password</button>") {
+		t.Error("shown twice, or no button afterwards")
+	}
+	// A retried answer after the page showed it does not bring it back.
+	r.answer(rid, map[string]any{"ok": true, "password": pw})
+	if strings.Contains(r.page("gh:42"), pw) {
+		t.Error("a retried answer showed it again")
+	}
+}
+
+// The connector's no (the password was changed at BOINC) is on the card; at most showPasswordPerDay a day.
+func TestShowBOINCPasswordRefusedAndLimited(t *testing.T) {
+	r := newLinkRig(t, nil)
+	r.addAccount("gh:42", StatusActive)
+	r.form("gh:42", "/account/connectors/boinc/run", url.Values{"name": {"Ada"}})
+	r.answer(r.onlyPending()["id"].(string), map[string]any{"ok": true, "user": "900", "key": weakKey("900")})
+	for i := 0; i < showPasswordPerDay; i++ {
+		if w := r.form("gh:42", "/account/connectors/boinc/password", nil); w.Code != http.StatusSeeOther {
+			t.Fatalf("request %d: HTTP %d", i, w.Code)
+		}
+		r.answer(r.onlyPending()["id"].(string), map[string]any{"ok": false, "error": "not available: the password was changed on the BOINC site"})
+	}
+	if !strings.Contains(r.page("gh:42"), "not available: the password was changed on the BOINC site") {
+		t.Error("the refusal is not on the card")
+	}
+	if w := r.form("gh:42", "/account/connectors/boinc/password", nil); w.Code != 400 || !strings.Contains(w.Body.String(), "3 times today") {
+		t.Errorf("request %d: HTTP %d", showPasswordPerDay+1, w.Code)
+	}
+}
+
+// Only a user made here without a chosen password and with the pseudonymous address has one to show:
+// not one with the person's own password, own address, or a claimed one.
+func TestShowBOINCPasswordOnlyForMadeHere(t *testing.T) {
+	r := newLinkRig(t, nil)
+	r.addAccount("gh:1", StatusActive)
+	r.form("gh:1", "/account/connectors/boinc/run", url.Values{"name": {"Ada"}, "password": {"correct horse"}})
+	r.answer(r.onlyPending()["id"].(string), map[string]any{"ok": true, "user": "901", "key": weakKey("901")})
+	r.addAccount("gh:2", StatusActive)
+	r.form("gh:2", "/account/connectors/boinc/run", url.Values{"name": {"Bo"}, "address": {"own"}, "email": {"bo@example.org"}})
+	r.answer(r.onlyPending()["id"].(string), map[string]any{"ok": true, "user": "902", "key": weakKey("902")})
+	pid, _ := r.create()
+	r.bind(pid, "5")
+	r.addAccount("gh:3", StatusActive)
+	r.claim("gh:3", "5")
+	r.yes(r.onlyPending()["id"].(string))
+	for _, id := range []string{"gh:1", "gh:2", "gh:3"} {
+		if strings.Contains(r.page(id), "Show my BOINC password") {
+			t.Errorf("%s is offered a password", id)
+		}
+		if w := r.form(id, "/account/connectors/boinc/password", nil); w.Code != 400 {
+			t.Errorf("%s: HTTP %d", id, w.Code)
+		}
+		if l := r.pending(); len(l) != 0 {
+			t.Errorf("%s made a request: %v", id, l)
+		}
+	}
+}
+
+// A password waits passwordShown at most, and is taken once.
+func TestPasswordShelf(t *testing.T) {
+	var p passwordShelf
+	now := time.Now()
+	p.put("gh:1", "boinc", "pw-one-123", now)
+	if p.take("gh:1", "other", now) != "" || p.take("gh:1", "boinc", now) != "pw-one-123" || p.take("gh:1", "boinc", now) != "" {
+		t.Error("not taken once")
+	}
+	p.put("gh:1", "boinc", "pw-two-123", now)
+	if p.take("gh:1", "boinc", now.Add(passwordShown)) != "" {
+		t.Error("kept past passwordShown")
+	}
+}
+
+// Migration 7 makes the requests table again (the new kind): the rows and their consent stay, the new
+// columns start empty, and a show_password request can be stored.
+func TestConnectorRequestsMigration7(t *testing.T) {
+	all := scienceMigrations
+	defer func() { scienceMigrations = all }()
+	dir := t.TempDir()
+	scienceMigrations = all[:6]
+	s, err := openScienceDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO connector_requests (id, connector, kind, account, state, ext_user, consent, created_at, updated_at)
+		VALUES ('r-00000000000000aa', 'boinc', 'create_link', 'gh:1', 'done', '900', 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	s.close()
+	scienceMigrations = all
+	if s, err = openScienceDB(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	q, err := s.request("boinc", "r-00000000000000aa")
+	if err != nil || q.User != "900" || !q.Consent || q.OwnPassword || q.CreateRequest != "" || q.State != reqDone {
+		t.Fatalf("after the migration: %+v %v", q, err)
+	}
+	n := &connRequest{Connector: "boinc", Kind: reqShowPW, Account: "gh:1", User: "900", CreateRequest: q.ID}
+	if err := s.addRequest(n, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.request("boinc", n.ID); err != nil || got.CreateRequest != q.ID {
+		t.Fatalf("show_password stored: %+v %v", got, err)
+	}
+}

@@ -419,6 +419,22 @@ func (f *fakeBOINC) AccountInfo(_ context.Context, key string) (Account, error) 
 	return Account{ID: a.id, WeakAuth: fmt.Sprintf("%d_%s", a.id, md5Hex(a.auth+a.passwdHash))}, nil
 }
 
+func (f *fakeBOINC) LookupAccount(_ context.Context, email, passwdHash string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.rpcErr != nil {
+		return "", f.rpcErr
+	}
+	a, ok := f.byEmail[strings.ToLower(email)]
+	if !ok {
+		return "", &RPCError{Num: errDBNotFound, Msg: "Not found"}
+	}
+	if a.passwdHash != passwdHash {
+		return "", &RPCError{Num: errBadPasswd, Msg: "Bad password"}
+	}
+	return a.auth, nil
+}
+
 // clock is a settable time.
 type clock struct {
 	mu sync.Mutex

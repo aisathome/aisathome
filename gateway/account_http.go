@@ -66,6 +66,7 @@ func (g *Gateway) accountRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /account/operator", smallForm(g.handleOperatorTerms))
 	mux.HandleFunc("POST /account/connectors/{id}/run", smallForm(g.handleConnectorRun))
 	mux.HandleFunc("POST /account/connectors/{id}/claim", smallForm(g.handleConnectorClaim))
+	mux.HandleFunc("POST /account/connectors/{id}/password", smallForm(g.handleConnectorPassword))
 	mux.HandleFunc("POST /account/notice/dismiss", smallForm(g.handleNoticeDismiss))
 	mux.HandleFunc("GET /account/notice/chat", g.handleNoticeChat)
 	mux.HandleFunc("GET /account/auth", g.handleForwardAuth)
@@ -952,8 +953,13 @@ chose above (now: <span data-pilots-serve>{{if $.ServesChat}}science, chat and A
 <code class="key" id="attach-{{$c.ID}}-{{.User}}" data-attach-key>{{.Key}}</code>{{end}}
 <div class="actions"><button type="button" class="btn secondary sm" data-copy="attach-{{$c.ID}}-{{.User}}" hidden>Copy</button><span class="mut small" role="status" aria-live="polite"></span></div>
 <p class="hint">The key in it can only attach machines to this {{$c.Name}} account. Keep it to yourself anyway.</p>{{end}}
-{{if .Login}}<p class="mut small" data-own-address>Your {{$c.Name}} login is <code data-login>{{.Login}}</code>, with the password you chose when you made the account, if you chose one;
-without one, attach with the command above. That address receives no mail; you can change it to your own in your {{$c.Name}} account settings.</p>
+{{if .Password}}<div class="card accent" role="status" data-boinc-password><p>Your {{$c.Name}} password: <code class="key" data-password>{{.Password}}</code>
+Your login: <code>{{.Login}}</code>. This page shows it once; we do not keep it.</p>
+<p>Sign in at <a href="{{$c.AttachURL}}">{{$c.AttachURL}}</a>, then change your password or email in your {{$c.Name}} account settings.</p></div>
+{{else if .Login}}<p class="mut small" data-own-address>Your {{$c.Name}} login is <code data-login>{{.Login}}</code>, {{if .CanShowPassword}}with a password we made for you
+(below); {{else}}with the password you chose when you made the account, if you chose one;
+without one, attach with the command above. {{end}}That address receives no mail; you can change it to your own in your {{$c.Name}} account settings.</p>
+{{if and .CanShowPassword (not $c.Pending)}}<form method="post" action="/account/connectors/{{$c.ID}}/password" data-show-password><button class="btn secondary sm">Show my {{$c.Name}} password</button></form>{{end}}
 {{else if .Created}}<p class="mut small">This {{$c.Name}} account uses your own email address.</p>{{end}}
 {{if .Claimed}}<p class="mut small" data-account-key-login>You can log in to the {{$c.Name}} site with your account key in place of a password.</p>{{end}}</div>{{end}}
 {{with $c.Pending}}<p role="status" data-request-pending="{{.Kind}}"><span class="badge busy">Waiting</span> {{$c.Name}} is {{.What}} (asked {{.Since.Format "15:04 UTC"}}).
@@ -972,7 +978,7 @@ we pass it on and delete it here)</span></label>
 <div class="field"><label for="run-pw-{{$c.ID}}">Password for the {{$c.Name}} site and BOINC Manager (optional, 8 or more characters)</label>
 <input id="run-pw-{{$c.ID}}" type="password" name="password" maxlength="128" autocomplete="new-password">
 <p class="hint" data-password-note>Choose one now if you want to log in to the {{$c.Name}} site later (statistics, Gridcoin). Only {{$c.Name}} keeps it,
-as a hash; we keep nothing. Without one, you attach with a command.</p></div>
+as a hash; we keep nothing. Without one, you attach with a command, and this page can show you the one we made.</p></div>
 {{with $c.TermsURL}}<label class="check" data-connector-terms><input type="checkbox" name="terms" value="{{.}}" required><span>I accept the
 <a href="{{.}}">{{$c.Name}} project's terms of use</a>.</span></label>{{end}}
 {{template "pilots-will-serve" $}}<div class="actions"><button class="btn">Run on {{$c.Name}}</button></div></form>{{end}}

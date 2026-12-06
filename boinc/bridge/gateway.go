@@ -116,14 +116,20 @@ type Request struct {
 	OwnEmail   bool      `json:"own_email"`
 	// Consent (create_link): the person accepted the BOINC project's terms of use on the form.
 	Consent bool `json:"consent"`
+	// CreateRequest (show_password): the create_link request that made the user without a chosen
+	// password; the bridge derived that password from it.
+	CreateRequest string `json:"create_request"`
 }
 
 // Answer is a request's result (POST .../requests/{rid}).
 type Answer struct {
-	OK    bool   `json:"ok"`
-	User  string `json:"user,omitempty"`
-	Key   string `json:"key,omitempty"`
-	Error string `json:"error,omitempty"`
+	OK   bool   `json:"ok"`
+	User string `json:"user,omitempty"`
+	Key  string `json:"key,omitempty"`
+	// Password (show_password): the password the bridge chose for the user, checked against BOINC
+	// first. Never logged; the gateway shows it to the person once and keeps it nowhere.
+	Password string `json:"password,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 func (g *Gateway) Demand(ctx context.Context) (Demand, error) {

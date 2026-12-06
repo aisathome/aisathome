@@ -12,6 +12,12 @@
 //	             shared); the connector looks the user up by it (BOINC: am_get_info.php) and answers the
 //	             user id and its attach-only key, and the user is linked to the account, merging the
 //	             unclaimed account that user's pilots made (claimLink).
+//	show_password "Show my BOINC password", for a user the connector made without a chosen password and
+//	             with the pseudonymous address: the request names the user, the address and the
+//	             create_link request that made it; the connector derives the password it chose again,
+//	             checks it with BOINC (lookup_account.php) and answers it. The password is never
+//	             written to the database or a log: it waits in memory (passwordShelf) until the
+//	             account page shows it once, for passwordShown at most. showPasswordPerDay a day.
 //	set_email    no longer made (stock BOINC's am_set_info.php is disabled); a request left from before
 //	             is still carried out if the connector can.
 //
@@ -43,6 +49,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -52,6 +59,7 @@ const (
 	reqCreateLink = "create_link"
 	reqClaim      = "claim"
 	reqSetEmail   = "set_email"
+	reqShowPW     = "show_password"
 
 	reqPending  = "pending"
 	reqVerified = "verified"
@@ -72,6 +80,10 @@ const (
 	connectorRequestList = 50
 	// connectorRequestSweep: how often expiry and unfinished links are looked at.
 	connectorRequestSweep = time.Minute
+	// showPasswordPerDay: "Show my BOINC password" requests an account may make in 24 hours.
+	showPasswordPerDay = 3
+	// passwordShown: how long a connector's password waits in memory for the page to show it.
+	passwordShown = 15 * time.Minute
 )
 
 var (
@@ -83,6 +95,7 @@ var (
 	errRequestOpen  = errors.New("a request is already waiting for an answer: reload this page in a few seconds")
 	errRequestLimit = errors.New("too many requests today: try again tomorrow")
 	errRequestBusy  = errors.New("too many requests are waiting right now: try again in a few minutes")
+	errPasswordDay  = errors.New("you asked for your password 3 times today: try again tomorrow")
 )
 
 // connRequest is one request's record.
@@ -94,6 +107,8 @@ type connRequest struct {
 	PasswdHash                          string // create_link: the password's hash, while pending ("" = none chosen)
 	AttachKey                           string // claim: the account key to check, then the answer's attach key; create_link: the answer's; until done
 	OwnEmail                            bool
+	OwnPassword                         bool   // create_link: the person chose the password (PasswdHash, while pending)
+	CreateRequest                       string // show_password: the create_link request that made the user
 	Consent                             bool   // create_link: the person accepted the connector's terms of use
 	From                                string // the unclaimed account merged (verified, done)
 	Error                               string
@@ -101,13 +116,13 @@ type connRequest struct {
 }
 
 const reqCols = `id, connector, kind, account, state, ext_user, user_name, email, passwd_hash, attach_key, own_email,
-	consent, from_account, error, created_at, updated_at`
+	consent, from_account, error, created_at, updated_at, own_password, create_request`
 
 func scanRequest(r rowScanner) (*connRequest, error) {
 	var q connRequest
 	var created, updated string
 	if err := r.Scan(&q.ID, &q.Connector, &q.Kind, &q.Account, &q.State, &q.User, &q.UserName, &q.Email, &q.PasswdHash,
-		&q.AttachKey, &q.OwnEmail, &q.Consent, &q.From, &q.Error, &created, &updated); err != nil {
+		&q.AttachKey, &q.OwnEmail, &q.Consent, &q.From, &q.Error, &created, &updated, &q.OwnPassword, &q.CreateRequest); err != nil {
 		return nil, err
 	}
 	if t := parsePTime(sql.NullString{String: created, Valid: true}); t != nil {
@@ -138,11 +153,13 @@ func (s *scienceDB) addRequest(q *connRequest, now time.Time) error {
 		return s.fail("request add", q.Connector, err)
 	}
 	defer tx.Rollback()
-	var open, today, waiting int
+	var open, today, passwords, waiting int
+	day := ptime(now.Add(-24 * time.Hour))
 	if err := tx.QueryRowContext(ctx, `SELECT
 		COUNT(CASE WHEN connector = ? AND state IN ('pending', 'verified') THEN 1 END),
-		COUNT(CASE WHEN created_at > ? THEN 1 END) FROM connector_requests WHERE account = ?`,
-		q.Connector, ptime(now.Add(-24*time.Hour)), q.Account).Scan(&open, &today); err != nil {
+		COUNT(CASE WHEN created_at > ? THEN 1 END),
+		COUNT(CASE WHEN kind = 'show_password' AND created_at > ? THEN 1 END) FROM connector_requests WHERE account = ?`,
+		q.Connector, day, day, q.Account).Scan(&open, &today, &passwords); err != nil {
 		return s.fail("request add", q.Connector, err)
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM connector_requests WHERE connector = ? AND state = 'pending'`,
@@ -154,14 +171,17 @@ func (s *scienceDB) addRequest(q *connRequest, now time.Time) error {
 		return errRequestOpen
 	case today >= connectorRequestsPerDay:
 		return errRequestLimit
+	case q.Kind == reqShowPW && passwords >= showPasswordPerDay:
+		return errPasswordDay
 	case waiting >= connectorRequestsOpen:
 		return errRequestBusy
 	}
 	q.ID, q.State, q.Created, q.Updated = newRequestID(), reqPending, now, now
 	if _, err := tx.ExecContext(ctx, `INSERT INTO connector_requests (id, connector, kind, account, state, ext_user, user_name,
-		email, passwd_hash, attach_key, own_email, consent, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		email, passwd_hash, attach_key, own_email, consent, created_at, updated_at, own_password, create_request)
+		VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		q.ID, q.Connector, q.Kind, q.Account, q.User, q.UserName, q.Email, q.PasswdHash, q.AttachKey, q.OwnEmail, q.Consent,
-		ptime(now), ptime(now)); err != nil {
+		ptime(now), ptime(now), q.OwnPassword, q.CreateRequest); err != nil {
 		return s.fail("request add", q.Connector, err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -410,7 +430,7 @@ type requestView struct {
 	ID      string    `json:"id"`
 	Kind    string    `json:"kind"`
 	Created time.Time `json:"created_at"`
-	User    string    `json:"user,omitempty"` // set_email: the connector's user
+	User    string    `json:"user,omitempty"` // set_email, show_password: the connector's user
 	// AccountKey (claim): the full account key the person gave; the connector finds the user by it.
 	AccountKey string `json:"account_key,omitempty"`
 	UserName   string `json:"user_name,omitempty"` // create_link: the display name
@@ -422,6 +442,9 @@ type requestView struct {
 	// Consent (create_link): the person accepted the connector's terms of use on the form
 	// (ConnectorAccounts.TermsURL); BOINC: create_account.php's consent_flag and source.
 	Consent bool `json:"consent,omitempty"`
+	// CreateRequest (show_password): the create_link request that made the user without a chosen
+	// password; the connector derived that password from its id.
+	CreateRequest string `json:"create_request,omitempty"`
 }
 
 func (q *connRequest) view() requestView {
@@ -433,6 +456,8 @@ func (q *connRequest) view() requestView {
 		v.AccountKey = q.AttachKey
 	case reqSetEmail:
 		v.User = q.User
+	case reqShowPW:
+		v.User, v.CreateRequest = q.User, q.CreateRequest
 	}
 	return v
 }
@@ -508,10 +533,11 @@ func (g *Gateway) handleRequestResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		OK    *bool  `json:"ok"`
-		User  string `json:"user"`
-		Key   string `json:"key"`
-		Error string `json:"error"`
+		OK       *bool  `json:"ok"`
+		User     string `json:"user"`
+		Key      string `json:"key"`
+		Password string `json:"password"` // show_password only; never stored or logged
+		Error    string `json:"error"`
 	}
 	if !decodeTaskBody(w, r, maxConnectorBody, &body) {
 		return
@@ -546,6 +572,26 @@ func (g *Gateway) handleRequestResult(w http.ResponseWriter, r *http.Request) {
 			err = &taskErr{code: http.StatusConflict, msg: "this claim was made with a weak key; it is failed, the person claims again"}
 		}
 		taskError(w, err)
+		return
+	}
+	if q.Kind == reqShowPW {
+		// The password goes to memory, for the page to show once; the record keeps only that it was answered.
+		if !connectorPasswordRe.MatchString(body.Password) || body.User != "" || body.Key != "" {
+			apiError(w, http.StatusBadRequest, "password: the user's password, 8 to 128 printable characters, and no user or key")
+			return
+		}
+		verified := false
+		if q.State == reqPending {
+			if verified, err = g.sci.verifyRequest(q.ID, q.User, "", "", now); err == nil && verified {
+				g.sci.shown.put(q.Account, q.Connector, body.Password, now)
+				err = g.sci.completeRequest(q.ID, "", "", now)
+			}
+		}
+		g.answerRequest(w, c, q.ID, err, verified || q.State == reqVerified || q.State == reqDone, "ok")
+		return
+	}
+	if body.Password != "" {
+		apiError(w, http.StatusBadRequest, "password: only for show_password")
 		return
 	}
 	user, key := q.User, ""
@@ -616,6 +662,7 @@ func (g *Gateway) finishRequest(q *connRequest) {
 		link := AccountLink{AttachKey: q.AttachKey, Via: LinkClaimed}
 		if q.Kind == reqCreateLink {
 			link.Via, link.OwnEmail = LinkCreated, q.OwnEmail
+			link.CreateRequest, link.OwnPassword = q.ID, q.OwnPassword
 		}
 		// The unclaimed account the merge deletes is saved on the request first, inside the accounts
 		// file's lock (the file as it is then, operator changes included), so a crash after the merge
@@ -658,6 +705,10 @@ func (g *Gateway) finishRequest(q *connRequest) {
 		g.log.Info("connector user linked", "connector", q.Connector, "request", q.ID, "kind", q.Kind, "merged", from != "")
 		if from != "" {
 			g.sweepNodes() // the merged account's pilots go now and reconnect as the account's
+		}
+	case reqShowPW: // answered, with the password shown or lost (a crash between): the person can ask again
+		if err := g.sci.completeRequest(q.ID, "", "", now); err != nil {
+			g.log.Error("connector request not completed; the sweep retries", "request", q.ID, "err", err)
 		}
 	case reqSetEmail:
 		if err := g.accounts.setLinkOwnEmail(q.Account, q.Connector, q.User); err != nil {
@@ -702,4 +753,46 @@ func (g *Gateway) pseudonymousAddress(c *connector, account string) string {
 	m := hmac.New(sha256.New, []byte(g.acfg.SessionSecret))
 	m.Write([]byte("connector-address|" + c.ID + "|" + account))
 	return "b" + hex.EncodeToString(m.Sum(nil)[:10]) + "@" + c.Accounts.AddressDomain
+}
+
+// connectorPasswordRe: a password a connector answers (show_password): printable ASCII, as BOINC wants.
+var connectorPasswordRe = regexp.MustCompile(`^[\x21-\x7e]{8,128}$`)
+
+// passwordShelf keeps a connector's answered password for an account in memory, until the account page
+// takes it (once) or passwordShown passes. A restart loses it: the person asks again.
+type passwordShelf struct {
+	mu sync.Mutex
+	m  map[string]shelvedPassword // account "|" connector
+}
+
+type shelvedPassword struct {
+	pw    string
+	until time.Time
+}
+
+func (p *passwordShelf) put(account, connector, pw string, now time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.m == nil {
+		p.m = map[string]shelvedPassword{}
+	}
+	for k, v := range p.m {
+		if !now.Before(v.until) {
+			delete(p.m, k)
+		}
+	}
+	p.m[account+"|"+connector] = shelvedPassword{pw: pw, until: now.Add(passwordShown)}
+}
+
+// take returns the password waiting for account and connector and forgets it ("" if none).
+func (p *passwordShelf) take(account, connector string, now time.Time) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	k := account + "|" + connector
+	v, ok := p.m[k]
+	delete(p.m, k)
+	if !ok || !now.Before(v.until) {
+		return ""
+	}
+	return v.pw
 }

@@ -10,12 +10,14 @@ package e2e
 
 import (
 	"context"
+	"crypto/md5"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -183,6 +185,19 @@ func (s *boincSim) AccountInfo(_ context.Context, key string) (bridge.Account, e
 	return bridge.Account{ID: u.id, WeakAuth: fmt.Sprintf("%d_%032x", u.id, u.id*7)}, nil
 }
 
+func (s *boincSim) LookupAccount(_ context.Context, email, hash string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.emails[email]
+	switch {
+	case !ok:
+		return "", &bridge.RPCError{Num: -136}
+	case u.hash != hash:
+		return "", &bridge.RPCError{Num: -206}
+	}
+	return u.auth, nil
+}
+
 func (s *boincSim) setJob(name string, j bridge.Job) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -327,6 +342,32 @@ func TestBridgeEndToEnd(t *testing.T) {
 	if _, page := a.get(t, "/account", s2); !strings.Contains(page, "BOINC user <strong>501</strong>") ||
 		!strings.Contains(page, "boinccmd --project_attach https://boinc.site.test/proj/ 501_") {
 		t.Error("Run on BOINC: the account page lacks the new user and its attach command")
+	}
+
+	// "Run on BOINC" without a password, then "Show my BOINC password": the bridge derives the password it
+	// chose, BOINC takes it for that address, and the page shows it once.
+	s3, _ := a.signIn(t, 9)
+	a.post(t, "/account/connectors/boinc/run", s3, url.Values{"name": {"Bo"}, "terms": {e2eTermsURL}}.Encode())
+	if err := b.Requests(ctx); err != nil {
+		t.Fatal(err)
+	}
+	a.post(t, "/account/connectors/boinc/password", s3, "")
+	if err := b.Requests(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, page := a.get(t, "/account", s3)
+	m := regexp.MustCompile(`data-password>([^<]+)</code>\s*Your login: <code>([^<]+)</code>`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatal("Show my BOINC password: no password on the account page")
+	}
+	sim.mu.Lock()
+	u := sim.emails[m[2]]
+	sim.mu.Unlock()
+	if u == nil || u.id != 502 || u.hash != fmt.Sprintf("%x", md5.Sum([]byte(m[1]+strings.ToLower(m[2])))) {
+		t.Errorf("Show my BOINC password: the password shown does not open user 502 (%+v)", u)
+	}
+	if _, page := a.get(t, "/account", s3); strings.Contains(page, m[1]) {
+		t.Error("Show my BOINC password: shown twice")
 	}
 
 	// BOINC has the result while the gateway still sees the pilot connected: the bridge's report

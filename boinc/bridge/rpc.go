@@ -87,6 +87,18 @@ func (r *WebRPC) AccountInfo(ctx context.Context, accountKey string) (Account, e
 	return a, nil
 }
 
+func (r *WebRPC) LookupAccount(ctx context.Context, email, passwdHash string) (string, error) {
+	body, err := r.get(ctx, "lookup_account.php", url.Values{"email_addr": {email}, "passwd_hash": {passwdHash}})
+	if err != nil {
+		return "", err
+	}
+	m := authRe.FindSubmatch(body)
+	if m == nil {
+		return "", errors.New("lookup_account.php: no account key in the answer")
+	}
+	return string(m[1]), nil
+}
+
 // get calls an RPC. A BOINC error in the answer is an *RPCError; anything else that went wrong
 // is a plain error (worth trying again). Errors never carry the query, which holds keys.
 func (r *WebRPC) get(ctx context.Context, page string, q url.Values) ([]byte, error) {

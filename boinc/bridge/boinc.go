@@ -155,6 +155,9 @@ type RPC interface {
 	CreateAccount(ctx context.Context, email, passwdHash, userName string, consent bool) (string, error)
 	// AccountInfo looks a user up by its account key (am_get_info.php).
 	AccountInfo(ctx context.Context, accountKey string) (Account, error)
+	// LookupAccount returns the account key of the user with that address and password hash
+	// (lookup_account.php): an *RPCError if there is none or the hash is not its password's.
+	LookupAccount(ctx context.Context, email, passwdHash string) (string, error)
 }
 
 // RPCError is an error BOINC answered (<error_num>), as opposed to a failed call, which is
@@ -170,6 +173,7 @@ func (e *RPCError) Error() string { return fmt.Sprintf("BOINC error %d: %s", e.N
 // create_account.php answers -1 with a message for a closed project or a wrong invitation code.
 const (
 	errDBNotFound     = -136 // ERR_DB_NOT_FOUND
+	errBadPasswd      = -206 // ERR_BAD_PASSWD
 	errDBCantConnect  = -138 // ERR_DB_CANT_CONNECT
 	errProjectDown    = -183 // ERR_PROJECT_DOWN
 	errBadUserName    = -188 // ERR_BAD_USER_NAME

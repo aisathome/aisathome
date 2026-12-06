@@ -40,6 +40,8 @@ type linkRow struct {
 	Login              string // the pseudonymous login of a user made here, while it has no own address
 	Created, Claimed   bool
 	OwnEmail           bool
+	CanShowPassword    bool   // made here without a chosen password, at the pseudonymous address
+	Password           string // its password, answered by the connector: on this page once, never stored
 }
 
 type requestRow struct {
@@ -97,6 +99,8 @@ func requestWhat(kind, name string) string {
 		return "creating your " + name + " account"
 	case reqClaim:
 		return "checking your " + name + " account key"
+	case reqShowPW:
+		return "looking up your " + name + " password"
 	default:
 		return "changing your address at " + name
 	}
@@ -145,6 +149,10 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 			}
 			if row.Created && !l.OwnEmail {
 				row.Login = g.pseudonymousAddress(c, a.ID)
+				row.CanShowPassword = !l.OwnPassword && l.CreateRequest != ""
+			}
+			if row.CanShowPassword {
+				row.Password = g.sci.shown.take(a.ID, id, now) // shown once: the next load has it no more
 			}
 			card.Links = append(card.Links, row)
 		}
@@ -297,8 +305,33 @@ func (g *Gateway) handleConnectorRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sum := md5.Sum([]byte(pw + strings.ToLower(q.Email))) // BOINC's passwd_hash; the password itself is never kept
-		q.PasswdHash = hex.EncodeToString(sum[:])
+		q.PasswdHash, q.OwnPassword = hex.EncodeToString(sum[:]), true
 	}
+	if err := g.sci.addRequest(q, g.pilotNow()); err != nil {
+		g.formError(w, r, id, err)
+		return
+	}
+	g.log.Info("connector request", "connector", c.ID, "request", q.ID, "kind", q.Kind)
+	g.connectorDone(w, r, c)
+}
+
+// handleConnectorPassword is "Show my BOINC password": a show_password request for a user the connector
+// made without a chosen password, at the pseudonymous address (the person's own address is not kept here,
+// and BOINC checks the password against the address). The account page shows the answer once.
+func (g *Gateway) handleConnectorPassword(w http.ResponseWriter, r *http.Request) {
+	id, c, ok := g.connectorForm(w, r)
+	if !ok {
+		return
+	}
+	a, _, _ := g.accounts.Get(id)
+	i := slices.IndexFunc(a.Links, func(l AccountLink) bool { return l.Connector == c.ID })
+	if i < 0 || a.Links[i].Via != LinkCreated || a.Links[i].OwnEmail || a.Links[i].OwnPassword || a.Links[i].CreateRequest == "" {
+		g.formError(w, r, id, fmt.Errorf("only a %s account made here without a password has one to show; use your own password or the attach command", c.Accounts.Name))
+		return
+	}
+	l := a.Links[i]
+	q := &connRequest{Connector: c.ID, Kind: reqShowPW, Account: id, User: l.User, Email: g.pseudonymousAddress(c, id),
+		CreateRequest: l.CreateRequest}
 	if err := g.sci.addRequest(q, g.pilotNow()); err != nil {
 		g.formError(w, r, id, err)
 		return
