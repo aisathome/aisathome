@@ -28,20 +28,22 @@ func TestMigrateSettings(t *testing.T) {
 		a        Account
 		wantPref string
 		fromKeys bool
+		schema   int
 	}{
-		{"nodes, terms accepted", Account{OperatorTerms: terms}, NodePrefOwn, false},
-		{"terms and chat on pilots", Account{OperatorTerms: terms, Links: link, PilotChatOn: true}, NodePrefOwn, false},
-		{"science only on my nodes", Account{TermsWithdrawn: &at}, NodePrefOwn, false},
-		{"nothing chosen", Account{}, NodePrefOwn, false},
-		{"own only stays", Account{NodePref: NodePrefOnly, Keys: []AccountKey{{Hash: "h1"}}}, NodePrefOnly, false},
-		{"any node, keys allow tools", Account{NodePref: NodePrefAny, Keys: []AccountKey{{Hash: "h1", Agents: true}}}, NodePrefAny, false},
-		{"a key without consent", Account{NodePref: NodePrefAny, Keys: []AccountKey{{Hash: "h1", Agents: true}, {Hash: "h2"}}}, NodePrefOnly, true},
+		{"nodes, terms accepted", Account{OperatorTerms: terms}, NodePrefOwn, false, 0},
+		{"terms and chat on pilots", Account{OperatorTerms: terms, Links: link, PilotChatOn: true}, NodePrefOwn, false, 0},
+		{"science only on my nodes", Account{TermsWithdrawn: &at}, NodePrefOwn, false, 0},
+		{"nothing chosen", Account{}, NodePrefOwn, false, 0},
+		{"own only stays", Account{NodePref: NodePrefOnly, Keys: []AccountKey{{Hash: "h1"}}}, NodePrefOnly, false, 0},
+		{"any node, keys allow tools", Account{NodePref: NodePrefAny, Keys: []AccountKey{{Hash: "h1", Agents: true}}}, NodePrefAny, false, 0},
+		{"a key without consent", Account{NodePref: NodePrefAny, Keys: []AccountKey{{Hash: "h1", Agents: true}, {Hash: "h2"}}}, NodePrefOnly, true, 0},
+		{"chat from the earlier form (schema 1)", Account{Serve: ServeChat, OperatorTerms: terms}, NodePrefOwn, false, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "accounts.json")
 			a := c.a
 			a.ID, a.Status, a.Created = "gh:1", StatusActive, at
-			raw, _ := json.Marshal(map[string]any{"settings": AccountSettings{MaxActive: 10}, "accounts": []Account{a}})
+			raw, _ := json.Marshal(map[string]any{"settings": AccountSettings{MaxActive: 10}, "accounts": []Account{a}, "schema": c.schema})
 			if err := os.WriteFile(path, raw, 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -56,11 +58,11 @@ func TestMigrateSettings(t *testing.T) {
 			if got.NodePref != c.wantPref || got.PrefFromKeys != c.fromKeys {
 				t.Errorf("node pref %q (from keys %v), want %q (%v)", got.NodePref, got.PrefFromKeys, c.wantPref, c.fromKeys)
 			}
-			if (got.OperatorTerms != nil) != (c.a.OperatorTerms != nil) {
-				t.Error("the migration changed the acceptance record")
+			if (got.OperatorTerms == nil) != (c.a.OperatorTerms == nil) || (got.OperatorTerms != nil && *got.OperatorTerms != *c.a.OperatorTerms) {
+				t.Errorf("the migration changed the acceptance record: %+v", got.OperatorTerms)
 			}
 			written, _ := os.ReadFile(path)
-			if !strings.Contains(string(written), `"schema": 1`) || strings.Contains(string(written), "pilot_chat_on") {
+			if !strings.Contains(string(written), `"schema": 2`) || strings.Contains(string(written), "pilot_chat_on") {
 				t.Errorf("file after the migration:\n%s", written)
 			}
 			// Done once: a choice made afterwards is not migrated again, and it ends the question.

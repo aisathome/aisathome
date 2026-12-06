@@ -962,7 +962,7 @@ are outside the rule.
   is an acceptance, not a choice: it never turns chat on. The withdrawal is recorded with its time; a
   connector's record of an acceptance from before it (or from before the account's own acceptance)
   changes nothing.
-- **Migration** (accounts file `schema` 1): every account starts at science only, whatever its nodes,
+- **Migration** (accounts file `schema` 2): every account starts at science only, whatever its nodes,
   pilots or terms did before, and the account page asks it to choose ("We simplified this. Choose what
   your machines serve.", with the setting at the top) until it does (`serve_ask`); its acceptance of the
   terms is kept. An account with an API key whose box "Run requests through nodes operated by other

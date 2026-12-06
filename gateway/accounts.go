@@ -194,13 +194,13 @@ type Account struct {
 	// operator terms are accepted), ServeScience, or "" (not chosen yet: science only; creating or linking a
 	// node under the line that says so chooses ServeChat). servesChat is the one rule that reads it.
 	Serve string `json:"serve,omitempty"`
-	// ServeAsk: migrate reset Serve to science only (accountsSchema 1); the account page asks until the
+	// ServeAsk: migrate reset Serve to science only (accountsSchema 2); the account page asks until the
 	// account chooses (ChooseServe or SetServe clear it).
 	ServeAsk bool `json:"serve_ask,omitempty"`
 	// PrefFromKeys: migrate set NodePref to only my nodes because a key had not allowed other people's
 	// nodes; the page says so until the account saves "Where your requests run" (SetNodePref clears it).
 	PrefFromKeys bool `json:"pref_from_keys,omitempty"`
-	// PilotChatOn is the pilots' own switch before Serve replaced it (accountsSchema 1): read once by
+	// PilotChatOn is the pilots' own switch before Serve replaced it (accountsSchema 2): read once by
 	// migrate, then dropped.
 	PilotChatOn bool `json:"pilot_chat_on,omitempty"`
 	// The chat rules (chatrules.go). OperatorTerms: the account accepted the operator terms (its nodes
@@ -244,7 +244,7 @@ type AccountKey struct {
 	Hash    string    `json:"sha256"`
 	Prefix  string    `json:"prefix"`
 	Created time.Time `json:"created"`
-	// Agents: before accountsSchema 1, the key's own consent to volunteer nodes for requests with tools
+	// Agents: before accountsSchema 2, the key's own consent to volunteer nodes for requests with tools
 	// (migrate maps a key without it to NodePrefOnly). Keys follow the account's NodePref now; new keys
 	// still say true, so that an older gateway reading the file treats them as the account allows.
 	Agents bool `json:"agents,omitempty"`
@@ -463,7 +463,7 @@ func (s *AccountStore) Accounts() []Account {
 
 // keyAccount returns the active account that owns key, and whether its requests with tools may reach
 // other people's nodes: the account's NodePref allows other people's nodes (any, or own first). The key
-// has no say of its own any more (accountsSchema 1).
+// has no say of its own any more (accountsSchema 2).
 func (s *AccountStore) keyAccount(key string) (id string, agents bool, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
