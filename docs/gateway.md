@@ -1148,7 +1148,10 @@ With `accounts` set on a connector, an active account's page offers, per connect
   the key it returns is the user's) and answers it, or "not available" if the person changed it.
   The gateway keeps the answer in memory only, for at most 15 minutes, and the account page shows it
   once, with the login and where to sign in to change the password or the address. Never written to
-  the database or a log. At most 3 a day per account.
+  the database or a log. At most 3 a day per account. Only the account page's own GET takes it (a
+  HEAD, a form's answer or a new key's page do not). The password depends on the connector key and
+  the address on `session_secret`: after rotating either, passwords of users made before can no
+  longer be shown ("not available"). Links from before this have no `create_request` and no button.
 
 A request waits for the connector (`GET …/requests`), which carries it out and answers (`POST
 …/requests/{rid}`). What the connector sees per kind: `create_link` the `email`, `user_name`,
