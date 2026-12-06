@@ -208,9 +208,10 @@ var scienceMigrations = []string{
 		create_request TEXT NOT NULL DEFAULT ''
 	) WITHOUT ROWID;
 	INSERT INTO connector_requests_7 (id, connector, kind, account, state, ext_user, user_name, email, passwd_hash,
-		attach_key, own_email, from_account, error, created_at, updated_at, consent)
+		attach_key, own_email, from_account, error, created_at, updated_at, consent, own_password)
 		SELECT id, connector, kind, account, state, ext_user, user_name, email, passwd_hash,
-		attach_key, own_email, from_account, error, created_at, updated_at, consent FROM connector_requests;
+		attach_key, own_email, from_account, error, created_at, updated_at, consent,
+		CASE WHEN kind = 'create_link' AND passwd_hash != '' THEN 1 ELSE 0 END FROM connector_requests;
 	DROP TABLE connector_requests;
 	ALTER TABLE connector_requests_7 RENAME TO connector_requests;
 	CREATE INDEX connector_requests_by_state ON connector_requests (connector, state, created_at);

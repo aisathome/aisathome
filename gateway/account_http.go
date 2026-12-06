@@ -444,6 +444,9 @@ func (g *Gateway) handleAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		d.ContactNone += ", so none is stored and you get no notices. Check that your address there is verified, then try again."
 	}
+	if r.Method == http.MethodGet && g.sci != nil { // only a page with a body shows a waiting password, once
+		takePasswords(&d, &g.sci.shown, id, g.pilotNow())
+	}
 	g.accountPage(w, r, http.StatusOK, d)
 }
 

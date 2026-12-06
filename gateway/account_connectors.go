@@ -151,9 +151,6 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 				row.Login = g.pseudonymousAddress(c, a.ID)
 				row.CanShowPassword = !l.OwnPassword && l.CreateRequest != ""
 			}
-			if row.CanShowPassword {
-				row.Password = g.sci.shown.take(a.ID, id, now) // shown once: the next load has it no more
-			}
 			card.Links = append(card.Links, row)
 		}
 		newest := true
@@ -313,6 +310,19 @@ func (g *Gateway) handleConnectorRun(w http.ResponseWriter, r *http.Request) {
 	}
 	g.log.Info("connector request", "connector", c.ID, "request", q.ID, "kind", q.Kind)
 	g.connectorDone(w, r, c)
+}
+
+// takePasswords puts a password the connector answered (show_password) on the account page's card, and
+// forgets it: shown once. Only the account page's own GET calls it, so a HEAD, a form's answer or a page
+// with a new key does not use it up.
+func takePasswords(d *pageData, shelf *passwordShelf, account string, now time.Time) {
+	for i := range d.Connectors {
+		for j := range d.Connectors[i].Links {
+			if l := &d.Connectors[i].Links[j]; l.CanShowPassword {
+				l.Password = shelf.take(account, d.Connectors[i].ID, now)
+			}
+		}
+	}
 }
 
 // handleConnectorPassword is "Show my BOINC password": a show_password request for a user the connector

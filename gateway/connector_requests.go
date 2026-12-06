@@ -726,6 +726,7 @@ func (g *Gateway) sweepRequests() {
 	if g.sci == nil || g.accounts == nil {
 		return
 	}
+	g.sci.shown.expire(g.pilotNow()) // a password nobody came for is gone after passwordShown
 	g.linkMu.Lock()
 	defer g.linkMu.Unlock()
 	if err := g.sci.expireRequests(g.pilotNow()); err != nil {
@@ -776,12 +777,18 @@ func (p *passwordShelf) put(account, connector, pw string, now time.Time) {
 	if p.m == nil {
 		p.m = map[string]shelvedPassword{}
 	}
+	p.m[account+"|"+connector] = shelvedPassword{pw: pw, until: now.Add(passwordShown)}
+}
+
+// expire forgets the passwords whose time is over.
+func (p *passwordShelf) expire(now time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	for k, v := range p.m {
 		if !now.Before(v.until) {
 			delete(p.m, k)
 		}
 	}
-	p.m[account+"|"+connector] = shelvedPassword{pw: pw, until: now.Add(passwordShown)}
 }
 
 // take returns the password waiting for account and connector and forgets it ("" if none).

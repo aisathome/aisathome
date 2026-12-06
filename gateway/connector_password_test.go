@@ -3,6 +3,7 @@ package gateway
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -58,6 +59,13 @@ func TestShowBOINCPassword(t *testing.T) {
 		if strings.Contains(f, pw) || strings.Contains(f, "@") {
 			t.Errorf("the record keeps %q", f)
 		}
+	}
+	// Neither a HEAD of the page nor another page (an error, a new key) uses it up.
+	head := httptest.NewRequest("HEAD", "/account", nil)
+	head.AddCookie(&http.Cookie{Name: r.g.cookieName(sessionCookie), Value: signSession(r.g.acfg.SessionSecret, "gh:42", time.Now().Add(time.Hour))})
+	r.g.Handler().ServeHTTP(httptest.NewRecorder(), head)
+	if w := r.form("gh:42", "/account/username", url.Values{"username": {"see https://evil.example"}}); strings.Contains(w.Body.String(), pw) {
+		t.Error("a form's answer showed the password")
 	}
 	page = r.page("gh:42")
 	for _, want := range []string{`data-password>` + pw + `</code>`, addr, `Sign in at <a href="https://boinc.test/proj/">`,
@@ -137,6 +145,11 @@ func TestPasswordShelf(t *testing.T) {
 	if p.take("gh:1", "boinc", now.Add(passwordShown)) != "" {
 		t.Error("kept past passwordShown")
 	}
+	p.put("gh:1", "boinc", "pw-three-123", now)
+	p.expire(now.Add(passwordShown))
+	if len(p.m) != 0 {
+		t.Error("the sweep left an expired password in memory")
+	}
 }
 
 // Migration 7 makes the requests table again (the new kind): the rows and their consent stay, the new
@@ -151,7 +164,9 @@ func TestConnectorRequestsMigration7(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec(`INSERT INTO connector_requests (id, connector, kind, account, state, ext_user, consent, created_at, updated_at)
-		VALUES ('r-00000000000000aa', 'boinc', 'create_link', 'gh:1', 'done', '900', 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')`); err != nil {
+		VALUES ('r-00000000000000aa', 'boinc', 'create_link', 'gh:1', 'done', '900', 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
+		INSERT INTO connector_requests (id, connector, kind, account, state, email, passwd_hash, created_at, updated_at)
+		VALUES ('r-00000000000000bb', 'boinc', 'create_link', 'gh:2', 'pending', 'b1@nomail.test', '0123456789abcdef0123456789abcdef', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
 	s.close()
@@ -163,6 +178,9 @@ func TestConnectorRequestsMigration7(t *testing.T) {
 	q, err := s.request("boinc", "r-00000000000000aa")
 	if err != nil || q.User != "900" || !q.Consent || q.OwnPassword || q.CreateRequest != "" || q.State != reqDone {
 		t.Fatalf("after the migration: %+v %v", q, err)
+	}
+	if p, err := s.request("boinc", "r-00000000000000bb"); err != nil || !p.OwnPassword {
+		t.Errorf("a pending creation with the person's password: %+v %v", p, err)
 	}
 	n := &connRequest{Connector: "boinc", Kind: reqShowPW, Account: "gh:1", User: "900", CreateRequest: q.ID}
 	if err := s.addRequest(n, time.Now()); err != nil {
