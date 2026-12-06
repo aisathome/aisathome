@@ -261,7 +261,9 @@ tasks are posted. A campaign's priority is:
 
 The class is set with the record (`"class"`). A record made without one takes its class from the id:
 `bench-` first is a bench, anything else is a trial. A task that names more than one campaign with a
-record takes the highest of their priorities. The list and the task's own view show each task's
+record takes the highest of their priorities. A record that does not read back (damaged by hand) is
+left out and logged; a file that does not parse at all is kept as
+`priorities-<project>.json.unreadable` before the next write replaces it. The list and the task's own view show each task's
 `priority`.
 
 Writes take the project's key (an admin's session reads but does not write). Each write names who made
@@ -285,7 +287,9 @@ create with that order is still the same task (200). Children that a project mak
 task's spec take the spec's order, not the changed one. The command line:
 `python -m aisathome_harness.queuectl --gateway URL --project ID --key-file FILE --by WHO
 set|clear|show|list|order ...` (harness/aisathome_harness/queuectl.py). The harness's slot gate sorts
-by the same order.
+by the same order. It picks from its last list and claims that task by id, so a change made between
+its list and its claim reaches that worker at its next pick; a worker whose harness is from before
+priorities claims in the old order until it is updated.
 
 **Retention.** The gateway keeps every task: a finished task (done, failed, cancelled) is never
 dropped, and only open tasks (queued and leased, at most 500 per project) can make `create` refuse.
