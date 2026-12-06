@@ -9,6 +9,7 @@ import json
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from aisathome_harness import queue as Q
@@ -42,7 +43,7 @@ class FakeGateway:
                 self.end_headers()
                 self.wfile.write(data)
 
-            do_GET = do_POST = _do
+            do_GET = do_POST = do_PUT = do_DELETE = _do
 
         self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
@@ -92,6 +93,46 @@ class Client(unittest.TestCase):
         self.assertEqual(got[10], ("POST", base + "/t1/exported", {"seen": "2026-11-14T00:00:00Z"}))
         self.assertTrue(all(s["auth"] == "Bearer test-key-0001" for s in self.gw.seen))
         self.assertEqual(self.gw.seen[0]["ua"], "aisathome-harness-queue")
+
+    def test_the_claim_order_calls_campaign_priority_and_task_order(self):
+        c = self.c
+        c.set_campaign_priority("bench-v20", "agent-1", reason="trials first")      # a new record: its class's default
+        c.set_campaign_priority("t27", "agent-1", priority=150)
+        c.set_campaign_priority("t27", "agent-1", class_default=True, cls="probe")
+        c.clear_campaign_priority("t27", "agent-1")
+        c.campaign_priority("t 27")
+        c.priorities()
+        c.set_order("t27-a", -1, "agent-1", "the long leaf first")
+        got = [(s["method"], s["path"], s["body"]) for s in self.gw.seen]
+        camp = "/v1/projects/proj/campaigns/"
+        self.assertEqual(got, [
+            ("PUT", camp + "bench-v20/priority", {"by": "agent-1", "reason": "trials first"}),
+            ("PUT", camp + "t27/priority", {"by": "agent-1", "priority": 150}),
+            ("PUT", camp + "t27/priority", {"by": "agent-1", "priority": None, "class": "probe"}),
+            ("DELETE", camp + "t27/priority", {"by": "agent-1"}),
+            ("GET", camp + "t%2027/priority", None),
+            ("GET", "/v1/projects/proj/priorities", None),
+            ("POST", "/v1/projects/proj/tasks/t27-a/order", {"order": -1, "by": "agent-1", "reason": "the long leaf first"})])
+        self.assertTrue(all(s["auth"] == "Bearer test-key-0001" for s in self.gw.seen))
+
+    def test_queuectl_maps_its_commands_to_the_calls(self):
+        from io import StringIO
+
+        from aisathome_harness import queuectl
+        out = StringIO()
+        for argv in (["--by", "a", "set", "bench-v20", "bench"], ["--by", "a", "--reason", "r", "set", "t27", "150"],
+                     ["--by", "a", "set", "t27", "default"], ["--by", "a", "clear", "t27"], ["show", "t27"], ["list"],
+                     ["--by", "a", "order", "t27-a", "5"]):
+            self.assertEqual(queuectl.run(argv, client=self.c, out=out), 0)
+        got = [(s["method"], s["path"].rsplit("/", 2)[-2:], s["body"]) for s in self.gw.seen]
+        self.assertEqual([g[2] for g in got], [{"by": "a", "priority": None, "class": "bench"},
+                                               {"by": "a", "priority": 150, "reason": "r"}, {"by": "a", "priority": None},
+                                               {"by": "a"}, None, None, {"order": 5, "by": "a"}])
+        for argv in (["set", "t27", "5"], ["--by", "a", "set", "t27", "high"], ["--by", "a", "set", "t27", "bench", "--class", "trial"]):
+            with self.assertRaises(SystemExit), unittest.mock.patch("sys.stderr", StringIO()):
+                queuectl.run(argv, client=self.c, out=out)
+        self.gw.answers["/v1/projects/proj/campaigns/t27/priority"] = [(400, {"error": {"message": "priority: ..."}})]
+        self.assertEqual(queuectl.run(["--by", "a", "set", "t27", "5000"], client=self.c, out=out), 1)
 
     def test_the_key_can_be_given_and_the_project_is_required(self):
         c = Q.QueueClient(self.gw.url, None, "p2", key="k2")

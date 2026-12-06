@@ -180,6 +180,7 @@ an account's budget, the lowest priority, and a cap on its share of the nodes:
 | `page`, `page_anchor` | The project's page on the website (a path such as `/science/prove2me/`), and a label name whose value places a task on it (`leaf`: `#leaf-<value>`). The account page links a node's science work there. Both optional. |
 | `task_compact_days` | Days after a finished task's end until it is compacted (below), 1-3650; default 30. |
 | `public_links` | The https prefixes (each ending in `/`, at most 8) that the project's campaign items and external results may link to (below). None: they carry no links. |
+| `campaign_labels` | The task labels whose value is the id of the campaign a task belongs to, for campaign priority (below, "Campaign priority"): 1-4 label names, such as `["trial", "campaign"]`. None: `campaign_auto_finish`'s labels; without either, no task belongs to a campaign and every priority is 0. |
 | `campaign_auto_finish` | Finish the project's campaigns by themselves (below, "Campaigns that finish by themselves"): `{"labels": ["trial", "campaign"], "idle_hours": 6}`. `labels` (1-4 label names) are the task labels whose value is the id of the campaign a task belongs to; `idle_hours` (more than 0, at most 720; default 6) is how long its tasks must be idle. None: off, and campaigns end only when the project finishes them. |
 
 Before the typed task schema the gateway also ran TauCeti's review loop (`auto_rounds`, `review_loop`,
@@ -200,7 +201,8 @@ removing a hash revokes the key. A config with an invalid project does not start
 old config stays).
 
 A task is created with `kind`, `spec` (an object the worker reads, at most 64 KiB) and,
-optionally, `order`: after tasks that came back from a lease, lower `order` is claimed first
+optionally, `order`: after tasks that came back from a lease and the priority of the task's
+campaign (below, "Campaign priority"; 0 until an operator sets one), lower `order` is claimed first
 (default 0), then oldest first. A project that runs a planned sequence sets it, as prove2me's
 trials do (calibration leaves first, then a comparison set, then new leaves). The gateway does
 nothing at a task's end: its worker reports `complete` or `fail` and that is all, and what comes
@@ -235,6 +237,55 @@ took it, and every queued, leased, done or failed task, answers as above with th
 `closed_by` comes with `complete` or `cancel` when a task ended without work because something else
 closed it: another task's id, or `reuse:<by>`. A claim names the `kinds` its worker runs (none: any).
 A task made before these fields has none of them, and the public views read its spec as before.
+
+**Campaign priority.** Which campaign's tasks go first can be changed after they are posted, so
+trials run before benches and an operator can reorder queued work without reposting it. The claim
+order is:
+
+1. tasks that came back from a lease (requeued);
+2. the priority of the task's campaign, **higher first**: an integer from -1000 to 1000;
+3. the task's `order`, lower first;
+4. creation, oldest first.
+
+A task belongs to a campaign through the project's `campaign_labels` (or `campaign_auto_finish`'s
+labels): prove2me's `trial` label on its proof tasks and `campaign` on its submissions. The priority
+is kept per campaign id, the label's value, in `state_dir/priorities-<project>.json`. It needs no
+campaign record, so a bench that posts none can be ranked, and a campaign can be ranked before its
+tasks are posted. A campaign's priority is:
+
+- **no record: 0.** Every task ranks as before priorities, so the claim order stays the old one until
+  an operator sets a priority;
+- a record with a number: that number;
+- a record without a number: its **class**'s default. `trial` is 0, `bench` is -100 and `probe` is
+  -200, so by default trials go before benches, and tasks of no campaign rank with the trials.
+
+The class is set with the record (`"class"`). A record made without one takes its class from the id:
+`bench-` first is a bench, anything else is a trial. A task that names more than one campaign with a
+record takes the highest of their priorities. The list and the task's own view show each task's
+`priority`.
+
+Writes take the project's key (an admin's session reads but does not write). Each write names who made
+it (`by`: 1-64 letters, digits, `.`, `_`, `-`) and may give a `reason` (at most 200 bytes). The gateway
+logs it (`campaign priority set`, `campaign priority cleared`, `task order set`, with who, why and
+the old value), the record keeps its last 10 changes, and it applies from the next claim:
+
+```
+GET    /v1/projects/{id}/priorities                     every record, the class defaults and the labels
+GET    /v1/projects/{id}/campaigns/{campaign}/priority  one campaign's: class, priority, source (set, class, none), queued
+PUT    /v1/projects/{id}/campaigns/{campaign}/priority  {"priority": N, "class": "bench", "by": "...", "reason": "..."}
+DELETE /v1/projects/{id}/campaigns/{campaign}/priority  {"by": "...", "reason": "..."}: no record, as before
+POST   /v1/projects/{id}/tasks/{task}/order             {"order": N, "by": "...", "reason": "..."}: an open task (409 when finished)
+```
+
+In a `PUT`, a `priority` that is absent keeps the record's number (a new record gets its class's
+default), `null` goes back to the class's default, and a `class` that is absent keeps the record's
+class. The same `PUT` again answers `"changed": false` and writes nothing. A task's `order` change is an
+`order` event on the task; the order it was created with stays in `posted_order`, and a repeated
+create with that order is still the same task (200). Children that a project makes later from the
+task's spec take the spec's order, not the changed one. The command line:
+`python -m aisathome_harness.queuectl --gateway URL --project ID --key-file FILE --by WHO
+set|clear|show|list|order ...` (harness/aisathome_harness/queuectl.py). The harness's slot gate sorts
+by the same order.
 
 **Retention.** The gateway keeps every task: a finished task (done, failed, cancelled) is never
 dropped, and only open tasks (queued and leased, at most 500 per project) can make `create` refuse.

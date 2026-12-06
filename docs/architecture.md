@@ -146,7 +146,8 @@ The flow:
    `hole_id`. Relations are information only; the scaffold creates a task when it is ready.
 2. **Claim with a lease.** A worker calls `POST .../tasks/claim` with the kinds it runs and
    gets the next queued task and a lease (10 minutes by default). Tasks that came back from a
-   lease go first, then lower `order`, then oldest. A task that came back is held for its last
+   lease go first, then the higher priority of the task's campaign (0 unless an operator set one),
+   then lower `order`, then oldest. A task that came back is held for its last
    worker for a while, because that worker has its checkpoint.
 3. **Run.** The worker (the harness) runs the task: an agent session in a sandbox whose only
    way out is a forwarder that passes only model calls (chat completions and the model list) to

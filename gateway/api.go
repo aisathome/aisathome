@@ -67,6 +67,7 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/projects/{id}/queue", g.handlePublicQueue)
 	g.taskRoutes(mux)
 	g.campaignRoutes(mux)
+	priorityAPI{g}.routes(mux)
 	g.connectorRoutes(mux)
 	mux.HandleFunc("GET /stats/{$}", handleExportIndex)
 	mux.HandleFunc("GET /stats/{file}", g.handleExport)

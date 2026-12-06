@@ -75,11 +75,13 @@ trial from this repository alone.
   stop, the lease renewed while a child process runs the task, the result or the crash reported, a stop
   (SIGTERM or a spot notice) that stops the child, takes its checkpoint and gives the task back with its try,
   a pause after three crashes in a row. The project supplies the child's callbacks (`child_main`: run,
-  cleanup, checkpoint).
+  cleanup, checkpoint). `queuectl.py` is the operator's command line for the claim order: a campaign's
+  priority and a task's order (`python -m aisathome_harness.queuectl --help`).
 - **A slot gate** (`slotgate.py`): when a queue worker may claim another task that uses the model, sized by
   the model slots the gateway reports online (`/v1/stats` `nodes.slots`), with an optional idle release (a
   leased task between model calls for a while frees its slot, under a ceiling per slot) and a memory gate;
-  it picks the task to claim, by id, in the gateway's claim order. The project says which tasks use the
+  it picks the task to claim, by id, in the gateway's claim order (requeued, then campaign priority, then
+  `order`). The project says which tasks use the
   model and which this release can run. A worker waiting for a slot tells the gateway (a claim that leases
   nothing), so the gateway's pilot demand counts it.
 - **Checkpoints** (`checkpoint.py`, `aws.py`): a task's state, as the project lays it out (named parts),

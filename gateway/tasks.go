@@ -28,6 +28,7 @@
 //	POST /v1/projects/{id}/tasks/{task}/cancel      queued or leased -> cancelled (closed_by: what made it unnecessary)
 //	POST /v1/projects/{id}/tasks/{task}/max_tries   change an open task's max_tries (1-10, ≥ tries)
 //	POST /v1/projects/{id}/tasks/{task}/exported    a finished task is in the project's snapshot (optional)
+//	POST /v1/projects/{id}/tasks/{task}/order       change an open task's order (tasks_priority.go)
 //
 // And without a key, the public fields of the projects that publish their queue (queue_public.go,
 // tasks_public.go): GET /v1/projects/{id}/queue and GET /v1/tasks.
@@ -41,8 +42,10 @@
 // something else closed it (another task's id, or "reuse:<by>"). All of these are public. A task made
 // before them has none; its spec still says what the public views read for it (queue_public.go).
 //
-// Claim order (the operator's work priority, 2026-10-29): tasks that were leased before and came back
-// (an expired lease, a worker's requeue) first, then by the task's `order` (lower first, default 0;
+// Claim order (the operator's work priority, 2026-10-29; campaign priority 2026-12-06,
+// tasks_priority.go): tasks that were leased before and came back (an expired lease, a worker's
+// requeue) first, then by the priority of the task's campaign (higher first; 0 without one), then by
+// the task's `order` (lower first, default 0;
 // a project that runs its tasks in a planned sequence, such as prove2me's calibration leaves before
 // its comparison set), then oldest first. A claim names the kinds its worker runs
 // (`kinds`; none: any), so a worker never takes a task of a scaffold generation it does not have. A
@@ -204,8 +207,14 @@ type Task struct {
 	Interrupted string `json:"interrupted,omitempty"`
 	// Requeued: the task was leased before and came back to the queue; it is claimed first.
 	Requeued bool `json:"requeued,omitempty"`
-	// Order: the client's place for the task, lower first (claimOrder); 0 by default.
-	Order     int        `json:"order,omitempty"`
+	// Order: the client's place for the task, lower first (claimOrder); 0 by default. It may be changed
+	// while the task is open (tasks_priority.go); PostedOrder then keeps the one it was created with,
+	// which a repeated create compares.
+	Order       int  `json:"order,omitempty"`
+	PostedOrder *int `json:"posted_order,omitempty"`
+	// Priority: the priority of the task's campaign (tasks_priority.go), higher claimed first. In the
+	// list and get answers only; never stored.
+	Priority  int        `json:"priority,omitempty"`
 	Seq       int64      `json:"seq"` // creation order within the project
 	CreatedAt time.Time  `json:"created_at"`
 	UpdatedAt time.Time  `json:"updated_at"`

@@ -7,6 +7,14 @@ releases are `v<version>` in the repository's own CHANGELOG.md). The format foll
 
 ## [Unreleased]
 
+### Added
+
+- **The claim order by campaign priority.** The gateway now claims requeued tasks first, then by the priority of
+  the task's campaign (higher first), then by `order`; a task's list entry carries that `priority`. The slot
+  gate's pick sorts the same way (`slotgate.claim_key`). A gateway from before priorities lists none, so the
+  order is the old one. `QueueClient` gets `priorities`, `campaign_priority`, `set_campaign_priority`,
+  `clear_campaign_priority` and `set_order`, and `python -m aisathome_harness.queuectl` is their command line.
+
 ## [0.4.2] - unreleased
 
 The slot gate tells the gateway when its worker waits for a model slot, so the gateway's pilot demand counts that

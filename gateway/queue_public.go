@@ -239,7 +239,7 @@ func (s *taskStore) publicList(project string) ([]publicTask, map[string]int, er
 			fin = append(fin, t)
 		}
 	}
-	claimOrder(queued)
+	claimOrder(queued, s.priorityOf(project, p))
 	sort.Slice(leased, func(i, j int) bool { return leased[i].Lease.Since.Before(leased[j].Lease.Since) })
 	sort.Slice(fin, func(i, j int) bool { return fin[i].UpdatedAt.After(fin[j].UpdatedAt) })
 	out := make([]publicTask, 0, len(leased)+len(queued)+min(len(fin), publicQueueFinished))
