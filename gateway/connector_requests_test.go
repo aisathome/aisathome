@@ -721,10 +721,11 @@ func TestRunOnConnectorAsksForTheTerms(t *testing.T) {
 	r := newLinkRig(t, func(c *Config) { c.Connectors[0].Accounts.TermsURL = terms })
 	r.addAccount("gh:42", StatusActive)
 	page := r.page("gh:42")
-	if !strings.Contains(page, `<input type="checkbox" name="terms" value="accept" required>`) || !strings.Contains(page, `<a href="`+terms+`">BOINC project's terms of use</a>`) {
+	if !strings.Contains(page, `<input type="checkbox" name="terms" value="`+terms+`" required>`) || !strings.Contains(page, `<a href="`+terms+`">BOINC project's terms of use</a>`) {
 		t.Fatal("the run form does not ask for the terms")
 	}
-	for _, v := range []url.Values{{"name": {"Ada"}}, {"name": {"Ada"}, "terms": {"on"}}} {
+	// No box ticked, or a box from a form that linked to other terms.
+	for _, v := range []url.Values{{"name": {"Ada"}}, {"name": {"Ada"}, "terms": {"on"}}, {"name": {"Ada"}, "terms": {"https://boinc.test/proj/old-terms"}}} {
 		if w := r.form("gh:42", "/account/connectors/boinc/run", v); w.Code != 400 || !strings.Contains(w.Body.String(), "terms of use") {
 			t.Errorf("run form %v: HTTP %d", v, w.Code)
 		}
@@ -732,7 +733,7 @@ func TestRunOnConnectorAsksForTheTerms(t *testing.T) {
 	if qs, err := r.g.sci.requests("boinc", reqPending, "", 10); err != nil || len(qs) != 0 {
 		t.Fatalf("a request without the consent: %v %v", qs, err)
 	}
-	if w := r.form("gh:42", "/account/connectors/boinc/run", url.Values{"name": {"Ada"}, "terms": {"accept"}}); w.Code != http.StatusSeeOther {
+	if w := r.form("gh:42", "/account/connectors/boinc/run", url.Values{"name": {"Ada"}, "terms": {terms}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("run form: HTTP %d: %s", w.Code, w.Body)
 	}
 	if q := r.onlyPending(); q["kind"] != reqCreateLink || q["consent"] != true {
@@ -742,7 +743,7 @@ func TestRunOnConnectorAsksForTheTerms(t *testing.T) {
 	// Without a terms_url (TestRunOnConnector) there is no box and no consent.
 	r2 := newLinkRig(t, nil)
 	r2.addAccount("gh:42", StatusActive)
-	if strings.Contains(r2.page("gh:42"), `name="terms" value="accept"`) {
+	if strings.Contains(r2.page("gh:42"), "data-connector-terms") {
 		t.Error("a box for terms the connector has not set")
 	}
 }

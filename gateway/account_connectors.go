@@ -276,9 +276,11 @@ func (g *Gateway) handleConnectorRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.Accounts.TermsURL != "" {
-		// The consent the connector passes on is only the one this form asked for.
-		if r.FormValue("terms") != "accept" {
-			g.formError(w, r, id, fmt.Errorf("accept the %s project's terms of use to run on %s", c.Accounts.Name, c.Accounts.Name))
+		// The consent the connector passes on is only the one this form asked for: the box's value is
+		// the terms it linked to, so a form from before terms_url changed does not count.
+		if r.FormValue("terms") != c.Accounts.TermsURL {
+			g.formError(w, r, id, fmt.Errorf("accept the %s project's terms of use (reload the page if you did) to run on %s",
+				c.Accounts.Name, c.Accounts.Name))
 			return
 		}
 		q.Consent = true
