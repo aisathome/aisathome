@@ -28,16 +28,13 @@ import (
 
 const toolsBody = `{"model":"deep","messages":[{"role":"user","content":"weather in Oslo?"}],"tools":[{"type":"function","function":{"name":"get_weather"}}]}`
 
-// createKeyAgents creates a key with consent to volunteer nodes for agents.
-func (a *acctRig) createKeyAgents(t *testing.T, session string) string {
+// setRequestsRun sets the account's "Where your requests run" (pref: "any", "" for my nodes first, or
+// "only"), which its keys follow, requests with tools included.
+func (a *acctRig) setRequestsRun(t *testing.T, session, pref string) {
 	t.Helper()
-	const mark = "tools: your own nodes only"
-	_, before := a.get(t, "/account", session)
-	_, page := a.post(t, "/account/keys", session, "agents=1&once="+onceRe.FindStringSubmatch(before)[1])
-	if _, after := a.get(t, "/account", session); strings.Count(after, mark) != strings.Count(before, mark) {
-		t.Fatalf("a key with consent is marked as own nodes only: %s", after)
+	if resp, _ := a.post(t, "/account/nodes/pref", session, "pref="+pref); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("pref %q: HTTP %d", pref, resp.StatusCode)
 	}
-	return keyRe.FindString(page)
 }
 
 func TestAgentConsentAndProbation(t *testing.T) {
@@ -47,7 +44,7 @@ func TestAgentConsentAndProbation(t *testing.T) {
 	token, _, _ := a.addNode(t, s2, "")
 	s1, _ := a.signIn(t, 1)
 	ownToken, _, _ := a.addNode(t, s1, "") // the requester's own node: it serves its agents without consent
-	a.post(t, "/account/nodes/pref", s1, "pref=any")
+	a.setRequestsRun(t, s1, "only")
 	a.store.EditForTest(func(f *gateway.AccountsFile) error { // its own node's probation does not matter
 		old := time.Now().Add(-8 * 24 * time.Hour)
 		f.Find("gh:1").FirstNode = &old
@@ -60,8 +57,7 @@ func TestAgentConsentAndProbation(t *testing.T) {
 	a.startTokenNode(ctx, ownToken, countEngine(t, &own), 4, 32768)
 	a.waitNodes(t, 3)
 	_, page := a.createKey(t, s1)
-	plain := keyRe.FindString(page)
-	agents := a.createKeyAgents(t, s1)
+	key := keyRe.FindString(page)
 	many := func(key, body string, n int) {
 		for i := 0; i < n; i++ {
 			if code, b := ask(t, a.rig, key, body); code != 200 {
@@ -69,8 +65,9 @@ func TestAgentConsentAndProbation(t *testing.T) {
 			}
 		}
 	}
-	many(plain, toolsBody, 6)
-	many(agents, toolsBody, 6) // consent, but the node is in probation
+	many(key, toolsBody, 6)        // only my nodes: no consent
+	a.setRequestsRun(t, s1, "any") // consent, but the node is in probation
+	many(key, toolsBody, 6)
 	if vol.Load() != 0 {
 		t.Fatalf("tool requests reached a volunteer node: without consent or in probation (%d)", vol.Load())
 	}
@@ -80,12 +77,14 @@ func TestAgentConsentAndProbation(t *testing.T) {
 		f.Find("gh:2").FirstNode = &old
 		return nil
 	})
-	waitFor(t, func() bool { many(agents, toolsBody, 3); return vol.Load() > 0 })
+	waitFor(t, func() bool { many(key, toolsBody, 3); return vol.Load() > 0 })
 	vol.Store(0)
-	many(plain, toolsBody, 6) // still no consent
+	a.setRequestsRun(t, s1, "only")
+	many(key, toolsBody, 6) // no consent again
+	a.setRequestsRun(t, s1, "any")
 	pii := strings.Replace(toolsBody, "weather in Oslo?", "mail ola.nordmann@example.no the weather", 1)
 	homeBefore := home.Load()
-	many(agents, pii, 6)     // personal data: the requester's own node only, consent or not
+	many(key, pii, 6)        // personal data: the requester's own node only, consent or not
 	for i := 0; i < 4; i++ { // the chat (Open WebUI) carries no consent
 		req, _ := http.NewRequest("POST", a.front.URL+"/v1/chat/completions", strings.NewReader(toolsBody))
 		req.Header.Set("Authorization", "Bearer owui-key")
@@ -448,9 +447,9 @@ func TestStandardNodeAloneTakes65k(t *testing.T) {
 	}
 }
 
-// Without consent and with no own node online, an agent request fails with a message
-// that points at the account page's box.
-func TestAgentWithoutConsentPointsToTheBox(t *testing.T) {
+// With "Only my nodes" and no own node online, an agent request fails with a message that points at the
+// account page's setting.
+func TestAgentWithoutConsentPointsToTheSetting(t *testing.T) {
 	var vol atomic.Int32
 	a := nodeRig(t, nil)
 	s2, _ := a.signIn(t, 2)
@@ -466,8 +465,9 @@ func TestAgentWithoutConsentPointsToTheBox(t *testing.T) {
 	a.waitNodes(t, 1)
 	s1, _ := a.signIn(t, 1)
 	_, page := a.createKey(t, s1)
+	a.setRequestsRun(t, s1, "only")
 	code, body := ask(t, a.rig, keyRe.FindString(page), toolsBody)
-	if code != http.StatusServiceUnavailable || !strings.Contains(body, "Run requests through nodes operated by other people") {
+	if code != http.StatusServiceUnavailable || !strings.Contains(body, "Where your requests run") {
 		t.Fatalf("%d %s", code, body)
 	}
 	if vol.Load() != 0 {
@@ -492,8 +492,9 @@ func TestUsageLogMarksToolRequests(t *testing.T) {
 	}
 }
 
-// Without node_probation (the default since 2026-10-12), a consenting key's agents may use a
-// volunteer node from its first minute; keys without consent still may not.
+// Without node_probation (the default since 2026-10-12), an account's agents may use a volunteer node from
+// its first minute when it allows other people's nodes (the default, my nodes first); with only its own
+// nodes they may not.
 func TestNoProbationByDefault(t *testing.T) {
 	var vol atomic.Int32
 	a := nodeRig(t, nil)
@@ -504,26 +505,28 @@ func TestNoProbationByDefault(t *testing.T) {
 	a.startTokenNode(ctx, token, countEngine(t, &vol), 4, 32768)
 	a.waitNodes(t, 1)
 	s1, _ := a.signIn(t, 1)
-	if code, b := ask(t, a.rig, a.createKeyAgents(t, s1), toolsBody); code != 200 || vol.Load() != 1 {
+	_, page := a.createKey(t, s1)
+	key := keyRe.FindString(page)
+	if code, b := ask(t, a.rig, key, toolsBody); code != 200 || vol.Load() != 1 {
 		t.Fatalf("consenting agent on a brand-new node: %d %s (node hits %d)", code, b, vol.Load())
 	}
-	_, page := a.createKey(t, s1)
-	if code, _ := ask(t, a.rig, keyRe.FindString(page), toolsBody); code == 200 {
+	a.setRequestsRun(t, s1, "only")
+	if code, _ := ask(t, a.rig, key, toolsBody); code == 200 {
 		t.Fatal("an agent request without consent reached a volunteer node")
 	}
 }
 
-// The consent box is ticked by default; a key made without it is marked.
-func TestConsentBoxTickedByDefault(t *testing.T) {
+// The per-key consent box is gone: keys follow the account's "Where your requests run", which the page
+// shows with the default (my nodes first) chosen.
+func TestNoPerKeyConsentBox(t *testing.T) {
 	a := nodeRig(t, nil)
 	s, _ := a.signIn(t, 1)
 	_, page := a.get(t, "/account", s)
-	if !strings.Contains(page, `name="agents" value="1" checked`) {
-		t.Fatalf("the consent box is not ticked by default: %s", page)
+	if strings.Contains(page, `name="agents"`) || strings.Contains(page, "tools: your own nodes only") {
+		t.Fatalf("the per-key box is still there: %s", page)
 	}
-	a.createKey(t, s) // the helper posts the form without the box: unticked
-	if _, page = a.get(t, "/account", s); !strings.Contains(page, "tools: your own nodes only") {
-		t.Fatalf("a key without consent is not marked: %s", page)
+	if !strings.Contains(page, `name="pref" value="" checked`) || !strings.Contains(page, "Where your requests run") {
+		t.Fatalf("the account's setting is not shown with its default: %s", page)
 	}
 }
 

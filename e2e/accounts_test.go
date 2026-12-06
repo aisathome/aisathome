@@ -623,7 +623,7 @@ func TestAccountUsedTodayMatchesPage(t *testing.T) {
 	ask(a.front.URL, "owui-key", "gh-11@users.invalid")
 	ask(a.gw.URL, k3, "")
 	waitUsage(t, a.rig, 4)
-	todayRe := regexp.MustCompile(`Today: (\d+) of`)
+	todayRe := regexp.MustCompile(`Today: <strong>([\d,]+)</strong> of`)
 	page := func(session string) int64 {
 		_, body := a.get(t, "/account", session)
 		m := todayRe.FindStringSubmatch(body)
@@ -631,7 +631,7 @@ func TestAccountUsedTodayMatchesPage(t *testing.T) {
 			t.Fatalf("no Today line on the account page")
 		}
 		var n int64
-		fmt.Sscan(m[1], &n)
+		fmt.Sscan(strings.ReplaceAll(m[1], ",", ""), &n)
 		return n
 	}
 	// The budget is charged just after the usage line is written: wait for the three requests.

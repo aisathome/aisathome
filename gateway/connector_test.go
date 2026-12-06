@@ -61,7 +61,7 @@ func (r *pilotRig) optIn(id, user string, terms bool) {
 	if err := r.g.accounts.Link(id, "boinc", user, r.clock()); err != nil {
 		r.t.Fatal(err)
 	}
-	if err := r.g.accounts.SetPilotChat(id, true); err != nil {
+	if err := r.g.accounts.SetServe(id, ServeChat); err != nil {
 		r.t.Fatal(err)
 	}
 	if terms {
@@ -567,15 +567,15 @@ func TestPilotSweep(t *testing.T) {
 		t.Fatal("chat enabled, account not opted in: the pilot serves chat")
 	}
 	p, _ := r.g.sci.pilot("boinc", id)
-	r.g.accounts.SetPilotChat(p.account, true)
+	r.g.accounts.SetServe(p.account, ServeChat)
 	if scienceOnly() {
 		t.Fatal("opted in: the pilot still serves science only")
 	}
-	r.g.accounts.SetPilotChat(p.account, false)
+	r.g.accounts.SetServe(p.account, ServeScience)
 	if !scienceOnly() {
 		t.Fatal("opted out again: the pilot still serves chat")
 	}
-	r.g.accounts.SetPilotChat(p.account, true)
+	r.g.accounts.SetServe(p.account, ServeChat)
 	cfg := r.g.cfg
 	cfg.Connectors = testConnectors()
 	cfg.Connectors[0].PilotsChatEnabled, cfg.Connectors[0].NoChatUsers = true, []string{"900", "5"}
@@ -925,7 +925,7 @@ func TestPilotDemandUnconnected(t *testing.T) {
 func TestAccountSettingsAPI(t *testing.T) {
 	r := newPilotRig(t, nil)
 	r.g.accounts.AddAccount("gh:7", r.clock())
-	key, err := r.g.accounts.AddKey("gh:7", 3, r.clock(), false, nil)
+	key, err := r.g.accounts.AddKey("gh:7", 3, r.clock(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -935,7 +935,7 @@ func TestAccountSettingsAPI(t *testing.T) {
 	if out := r.want(200, "PATCH", "/v1/account/settings", key, map[string]any{"chat_on_pilots": true}); out["chat_on_pilots"] != true {
 		t.Fatalf("on: %v", out)
 	}
-	if a, _, _ := r.g.accounts.Get("gh:7"); !a.PilotChatOn {
+	if a, _, _ := r.g.accounts.Get("gh:7"); a.Serve != ServeChat {
 		t.Error("the switch is not in the accounts file")
 	}
 	if out := r.want(200, "PATCH", "/v1/account/settings", key, map[string]any{"chat_on_pilots": false}); out["chat_on_pilots"] != false {
@@ -1093,7 +1093,7 @@ func TestPilotRechecksAccountWhenRegistered(t *testing.T) {
 				if change == "ban" {
 					r.g.accounts.SetStatus(p.account, StatusBanned)
 				} else {
-					r.g.accounts.SetPilotChat(p.account, false)
+					r.g.accounts.SetServe(p.account, ServeScience)
 				}
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -1140,7 +1140,7 @@ func TestPilotOptOutWhileRegisteringWins(t *testing.T) {
 	id, cred := r.create()
 	r.bind(id, "5")
 	p, _ := r.g.sci.pilot("boinc", id)
-	if err := r.g.accounts.SetPilotChat(p.account, true); err != nil {
+	if err := r.g.accounts.SetServe(p.account, ServeChat); err != nil {
 		t.Fatal(err)
 	}
 	var armed atomic.Bool
@@ -1154,7 +1154,7 @@ func TestPilotOptOutWhileRegisteringWins(t *testing.T) {
 			return
 		}
 		// The volunteer opts out (the account page saves it, then sweeps).
-		if err := r.g.accounts.SetPilotChat(p.account, false); err != nil {
+		if err := r.g.accounts.SetServe(p.account, ServeScience); err != nil {
 			t.Error(err)
 		}
 		go func() { r.g.sweepNodes(); close(swept) }()

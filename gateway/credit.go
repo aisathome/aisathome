@@ -296,12 +296,12 @@ func (l *creditLedger) save() error {
 
 func (l *creditLedger) markDirty() { l.mu.Lock(); l.dirty = true; l.mu.Unlock() }
 
-// fmtCredit writes credit for people: two decimals below 10, one below 1,000, then whole
-// numbers with thousands separators.
+// fmtCredit writes credit for people: "0" for none, one decimal below 1,000, then whole numbers with
+// thousands separators.
 func fmtCredit(c float64) string {
 	switch {
-	case c < 10:
-		return strconv.FormatFloat(c, 'f', 2, 64)
+	case c == 0:
+		return "0"
 	case c < 1000:
 		return strconv.FormatFloat(c, 'f', 1, 64)
 	}

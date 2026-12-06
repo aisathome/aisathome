@@ -1,6 +1,6 @@
 // The account page's side of connectors (connector_requests.go): "Run on BOINC", "Claim a BOINC
-// account", the attach steps of a linked user, the "chat on my pilots" switch
-// and the list of the account's pilots. Forms like the rest of the page: no script.
+// account", the attach steps of a linked user and the list of the account's pilots (what pilots serve
+// is the account's one setting, account_settings.go). Forms like the rest of the page: no script.
 //
 // SPDX-License-Identifier: Apache-2.0
 package gateway
@@ -32,6 +32,7 @@ type connectorCard struct {
 	Links                       []linkRow
 	Pending                     *requestRow // a request waiting for the connector
 	Failed                      *requestRow // the newest request, if it failed in the last day
+	ClaimOpen                   bool        // the claim form shows open: it was just refused, or its request failed
 }
 
 type linkRow struct {
@@ -157,7 +158,7 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 			case q.State == reqPending || q.State == reqVerified:
 				card.Pending = row
 			case newest && q.State == reqFailed && now.Sub(q.Updated) < 24*time.Hour:
-				card.Failed = row
+				card.Failed, card.ClaimOpen = row, q.Kind == reqClaim
 			}
 			newest = false
 		}
@@ -215,6 +216,11 @@ func (g *Gateway) connectorForm(w http.ResponseWriter, r *http.Request) (string,
 func (g *Gateway) formError(w http.ResponseWriter, r *http.Request, id string, err error) {
 	d := g.accountData(id)
 	d.Error = err.Error()
+	if strings.HasSuffix(r.URL.Path, "/claim") { // the claim form shows open again, to fix the key
+		for i := range d.Connectors {
+			d.Connectors[i].ClaimOpen = true
+		}
+	}
 	g.accountPage(w, r, http.StatusBadRequest, d)
 }
 
@@ -332,29 +338,4 @@ func (g *Gateway) handleConnectorClaim(w http.ResponseWriter, r *http.Request) {
 	}
 	g.log.Info("connector request", "connector", c.ID, "request", q.ID, "kind", q.Kind)
 	g.connectorDone(w, r, c)
-}
-
-// handlePilotChatForm is the account page's "also serve chat and API" opt-in for the account's pilots
-// (PATCH /v1/account/settings for API keys sets the same).
-func (g *Gateway) handlePilotChatForm(w http.ResponseWriter, r *http.Request) {
-	id, ok := g.session(r)
-	if !ok || !g.sameOrigin(r) {
-		http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
-		return
-	}
-	on := r.FormValue("chat")
-	if on != "on" && on != "off" {
-		g.formError(w, r, id, errors.New("chat: on or off"))
-		return
-	}
-	if a, _, ok := g.accounts.Get(id); !ok || !canLink(a.Status) {
-		g.formError(w, r, id, errors.New("a closed account cannot change this"))
-		return
-	}
-	if err := g.accounts.SetPilotChat(id, on == "on"); err != nil {
-		g.formError(w, r, id, err)
-		return
-	}
-	g.sweepNodes() // connected pilots follow now, not at the next sweep
-	http.Redirect(w, r, g.acfg.PublicURL+"/account#pilots", http.StatusSeeOther)
 }

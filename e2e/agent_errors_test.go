@@ -14,7 +14,7 @@ import (
 	"testing"
 )
 
-const consentAdvice = "Run requests through nodes operated by other people"
+const consentAdvice = "Where your requests run"
 
 // blockingEngine holds every request until release is closed; entered gets one value per request.
 func blockingEngine(t *testing.T, entered chan<- struct{}, release <-chan struct{}) *httptest.Server {
@@ -35,7 +35,7 @@ func blockingEngine(t *testing.T, entered chan<- struct{}, release <-chan struct
 	return srv
 }
 
-// A key without consent, a stranger's volunteer node online (it may not take the request): the answer
+// An account with only its own nodes, a stranger's volunteer node online (it may not take the request): the answer
 // names the actual reason.
 func TestAgentNowhereToGoNamesTheReason(t *testing.T) {
 	for _, c := range []struct {
@@ -45,8 +45,8 @@ func TestAgentNowhereToGoNamesTheReason(t *testing.T) {
 		want    string
 		consent bool // the consent advice is in the answer
 	}{
-		{"no own node", "", "60", "requests with tools go only to your own node, and none", true},
-		{"own node offline", "offline", "60", "your own node is offline", false},
+		{"no own node", "", "60", "your account is set to use only your own nodes", true},
+		{"own node offline", "offline", "60", "your own node is offline", true},
 		{"own node busy", "busy", "10", "are busy; try again shortly", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -59,7 +59,8 @@ func TestAgentNowhereToGoNamesTheReason(t *testing.T) {
 			a.startTokenNode(ctx, strangerToken, countEngine(t, &vol), 4, 32768)
 			nodes := 1
 			s1, _ := a.signIn(t, 1)
-			_, page := a.createKey(t, s1) // without consent
+			_, page := a.createKey(t, s1)
+			a.setRequestsRun(t, s1, "only") // no consent
 			key := keyRe.FindString(page)
 			if c.own != "" {
 				token, _, _ := a.addNode(t, s1, "mine")

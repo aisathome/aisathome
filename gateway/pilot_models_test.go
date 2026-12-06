@@ -47,7 +47,7 @@ func optInStore(t *testing.T, g *Gateway, terms bool) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	for _, err := range []error{s.AddAccount("gh:6", now), s.Link("gh:6", "boinc", "6", now), s.SetPilotChat("gh:6", true)} {
+	for _, err := range []error{s.AddAccount("gh:6", now), s.Link("gh:6", "boinc", "6", now), s.SetServe("gh:6", ServeChat)} {
 		if err != nil {
 			t.Fatal(err)
 		}

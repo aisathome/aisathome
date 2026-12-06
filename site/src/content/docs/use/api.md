@@ -108,9 +108,9 @@ with `--auto`. This is the format of `opencode` 1.x; opencode2 takes the same ru
 - **Who serves you.** Chats and plain API requests may be answered by any volunteer's node.
   Anything that looks like personal data goes only to your own node; without one online, the
   request is refused with HTTP 400 and `"code": "personal_data"`. Requests with tools (agents)
-  go to volunteers' nodes when the key allows it: **Run requests through nodes operated by
-  other people** is ticked by default when you create a key. If you untick it, agent requests
-  go only to your own node.
+  follow the same setting as the rest: **Where your requests run** on your account page, for
+  the chat and all your keys. With **Only my nodes**, every request, agents included, goes only
+  to your own node.
 - **Answers are not checked for safety.** Nothing stops a harmful command in an answer from a
   volunteer's node: the gateway logs commands that look dangerous, but passes them on, because
   it cannot tell an honest model reading a credential file from an attack. A model can propose a

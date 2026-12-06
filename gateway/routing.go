@@ -64,7 +64,7 @@ type route struct {
 	onlySelf   bool   // only the requester's own nodes (its preference, or past its budget), on top of operator
 	preferSelf bool   // try the requester's own nodes first
 	tools      bool   // the request defines tools (an agent)
-	consent    bool   // the key allows volunteer nodes for agents
+	consent    bool   // requests with tools may reach other people's nodes: a config key's volunteer_agents, or an account key whose account allows other people's nodes (keyAccount)
 	need       int    // context tokens: estimated prompt plus max_tokens
 	needMin    int    // prompt plus minOutputRoom: enough when no node fits need
 	exclude    map[string]bool
@@ -829,7 +829,10 @@ func (g *Gateway) unavailable(w http.ResponseWriter, rt *route, why string) {
 			switch {
 			case rt.onlySelf:
 				reason = "own_nodes_only"
-				which, because = "node of your own", "your account is set to use only your own nodes"
+				which, because = "node of your own", "your account is set to use only your own nodes: \"Where your requests run\" on your account page"
+				if rt.self != "" && g.hasOwnNodes(rt.acct) && g.ownNodesOffline(rt.self) {
+					because = "your own node is offline, and " + because
+				}
 			case rt.operator != "":
 				reason = "operator_nodes_only"
 				which = "node of your own"
@@ -852,8 +855,8 @@ func (g *Gateway) unavailable(w http.ResponseWriter, rt *route, why string) {
 				if !rt.consent {
 					reason = "tools_no_consent"
 					apiError(w, http.StatusServiceUnavailable, fmt.Sprintf("no node may run agents for this key right now: "+
-						"requests with tools go only to your own node, and none serving %q is online. "+
-						"Create a key with \"Run requests through nodes operated by other people\" ticked on your account page, or try again later", want))
+						"requests with tools from it go only to your own node, and none serving %q is online. "+
+						"Use an API key from your account page, where \"Where your requests run\" lets them reach other people's nodes, or try again later", want))
 					return
 				}
 				reason = "tools_probation"

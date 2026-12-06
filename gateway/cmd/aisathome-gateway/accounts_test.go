@@ -532,7 +532,7 @@ func TestAccountsPilotCommands(t *testing.T) {
 	}
 	store.Refresh()
 	a, _, _ := store.Get("gh:1")
-	if !a.PilotChatOn || len(a.Links) != 1 || a.Links[0].Connector != "boinc" || a.Links[0].User != "678" {
+	if a.Serve != gateway.ServeChat || len(a.Links) != 1 || a.Links[0].Connector != "boinc" || a.Links[0].User != "678" {
 		t.Fatalf("gh:1: %+v", a)
 	}
 	if err := run("unlink", "gh:1", "boinc", "678"); err != nil {

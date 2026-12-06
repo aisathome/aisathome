@@ -104,9 +104,10 @@ const accountsUsage = `usage: aisathome-gateway accounts [-config gateway.json |
                        (no stranger's node serves anything, science neither), or back
 
   chat-on-pilots <id> on | off
-                       an account's opt-in for its connector pilots (BOINC): on = they also
-                       serve chat, agents and API calls (default off: science only; the
-                       connector's pilots_chat_enabled and no_chat_users still apply)
+                       what an account's machines serve, its nodes and its connector pilots
+                       (BOINC) alike: on = science, chat and API, once it has accepted the
+                       operator terms; off = science only (the connector's pilots_chat_enabled
+                       and no_chat_users still apply to pilots)
   link <id> <connector> <user>
                        link an account to a connector's user (a BOINC user id), so that user's
                        pilots serve as that account's nodes; a user links to one account only
@@ -399,7 +400,11 @@ func runAccounts(args []string, out, msg io.Writer) error {
 		if a[2] != "on" && a[2] != "off" {
 			return errors.New("chat-on-pilots takes on or off")
 		}
-		return store.SetPilotChat(a[1], a[2] == "on")
+		serve := gateway.ServeScience // what the account's machines serve, its nodes and pilots alike
+		if a[2] == "on" {
+			serve = gateway.ServeChat
+		}
+		return store.SetServe(a[1], serve)
 	case "link", "unlink":
 		if err := need(3); err != nil {
 			return err
