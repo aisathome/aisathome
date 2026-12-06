@@ -406,7 +406,7 @@ func TestLinkLimitsAndWaitlist(t *testing.T) {
 	a.store.SetMaxNodesPerAccount(0)
 
 	// Science only, as chosen: approving does not accept the terms.
-	if resp, _ := a.post(t, "/account/operator", s1, "action=withdraw"); resp.StatusCode != http.StatusSeeOther {
+	if resp, _ := a.post(t, "/account/operator", s1, "serve=science"); resp.StatusCode != http.StatusSeeOther {
 		t.Fatal("withdraw")
 	}
 	waitFor(t, func() bool { _, p := a.get(t, "/link?code="+st.UserCode, s1); return strings.Contains(p, ">Approve<") })

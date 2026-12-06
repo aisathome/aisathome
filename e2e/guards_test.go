@@ -32,7 +32,7 @@ const toolsBody = `{"model":"deep","messages":[{"role":"user","content":"weather
 // "only"), which its keys follow, requests with tools included.
 func (a *acctRig) setRequestsRun(t *testing.T, session, pref string) {
 	t.Helper()
-	if resp, _ := a.post(t, "/account/nodes/pref", session, "pref="+pref); resp.StatusCode != http.StatusSeeOther {
+	if resp, _ := a.post(t, "/account/nodes/pref", session, "form=where&pref="+pref); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("pref %q: HTTP %d", pref, resp.StatusCode)
 	}
 }

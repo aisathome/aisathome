@@ -333,16 +333,18 @@ func (g *Gateway) handleOperatorTerms(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	serve := r.FormValue("serve")
+	msg := "" // why the form was refused, for the page
+	// The old cards' forms, from a page opened before the one setting:
 	switch r.FormValue("action") {
-	case "accept":
-		serve = ServeChat
+	case "accept": // it covered the nodes only, the pilots now too: not without the new page's choice
+		msg = "This page changed since you opened it. Choose under \"What your machines serve\"."
 	case "withdraw":
 		serve = ServeScience
 	}
-	msg := "" // why the form was refused, for the page
 	var err error
 	a, _, _ := g.accounts.Get(id)
 	switch {
+	case msg != "":
 	case !canLink(a.Status):
 		msg = "A closed account cannot change this."
 	case serve != ServeChat && serve != ServeScience:

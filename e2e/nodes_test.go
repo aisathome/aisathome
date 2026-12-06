@@ -313,7 +313,7 @@ func TestNodePreference(t *testing.T) {
 	if self != 7 {
 		t.Fatalf("usage log: %d of 7 marked self_served", self)
 	}
-	a.post(t, "/account/nodes/pref", s, "pref=any")
+	a.post(t, "/account/nodes/pref", s, "form=where&pref=any")
 	for i := 0; i < 6; i++ {
 		ask(t, a.rig, key, chatBody)
 	}
@@ -323,11 +323,11 @@ func TestNodePreference(t *testing.T) {
 	// With its own node gone: "prefer" falls back to others, "only" does not.
 	stopOwn()
 	a.waitNodes(t, 1)
-	a.post(t, "/account/nodes/pref", s, "pref=")
+	a.post(t, "/account/nodes/pref", s, "form=where&pref=")
 	if code, _ := ask(t, a.rig, key, chatBody); code != 200 {
 		t.Fatalf("prefer own, own offline: %d", code)
 	}
-	a.post(t, "/account/nodes/pref", s, "pref=only")
+	a.post(t, "/account/nodes/pref", s, "form=where&pref=only")
 	if code, body := ask(t, a.rig, key, chatBody); code != 503 || !strings.Contains(body, "only your own nodes") {
 		t.Fatalf("only own, own offline: %d %s", code, body)
 	}
@@ -346,7 +346,7 @@ func TestPersonalDataOnOwnNode(t *testing.T) {
 	token, _, _ := a.addNode(t, s, "")
 	_, page := a.createKey(t, s)
 	key := keyRe.FindString(page)
-	a.post(t, "/account/nodes/pref", s, "pref=any") // no preference: only the personal data keeps it home
+	a.post(t, "/account/nodes/pref", s, "form=where&pref=any") // no preference: only the personal data keeps it home
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	a.startNode(ctx, "home", "home-token", countEngine(t, &home), 4)
@@ -426,7 +426,7 @@ func TestRoutingOwnOnly(t *testing.T) {
 			token, _, _ := a.addNode(t, s, "")
 			_, page := a.createKey(t, s)
 			key := keyRe.FindString(page)
-			a.post(t, "/account/nodes/pref", s, "pref=any")
+			a.post(t, "/account/nodes/pref", s, "form=where&pref=any")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			a.startNode(ctx, "home", "home-token", countEngine(t, &home), 4)

@@ -99,7 +99,7 @@ func (a *acctRig) apiUser(t *testing.T, n int) (session, key string) {
 
 func (a *acctRig) acceptTerms(t *testing.T, session string) {
 	t.Helper()
-	resp := a.postForm(t, "/account/operator", "action=accept&version="+gateway.OperatorTermsVersion, session)
+	resp := a.postForm(t, "/account/operator", "serve=chat&version="+gateway.OperatorTermsVersion, session)
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("accept the operator terms: %d", resp.StatusCode)
 	}
@@ -174,7 +174,7 @@ func TestChatRulesNodeCreateAccepts(t *testing.T) {
 	}
 
 	// Opt out: science only, chat stops, science goes on.
-	if resp := a.postForm(t, "/account/operator", "action=withdraw", sA); resp.StatusCode != http.StatusSeeOther {
+	if resp := a.postForm(t, "/account/operator", "serve=science", sA); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("science only: %d", resp.StatusCode)
 	}
 	if got, code, body := servedBy(t, a.rig, keyB, 1); len(got) != 0 || code != 503 || !strings.Contains(body, "operator terms") {
@@ -195,7 +195,7 @@ func TestChatRulesNodeCreateAccepts(t *testing.T) {
 		t.Fatalf("a new node undid science only: %+v", x.OperatorTerms)
 	}
 	// Back to chats with the button (no tick; the version of the page it was on).
-	if resp := a.postForm(t, "/account/operator", "action=accept&version=old", sA); resp.StatusCode != http.StatusBadRequest {
+	if resp := a.postForm(t, "/account/operator", "serve=chat&version=old", sA); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("accepting from a stale page: %d", resp.StatusCode)
 	}
 	a.acceptTerms(t, sA)

@@ -967,6 +967,9 @@ are outside the rule.
   user or had also turned on chat on its pilots; one with a connector user otherwise gets science only;
   any other has not chosen yet. An account with an API key whose box "Run requests through nodes
   operated by other people" was unticked gets "only my nodes".
+  A form from a page opened before (the per-key box, the old node preference, the old "Accept the
+  operator terms") changes nothing; the old "Science only on my nodes" still chooses science only.
+  `chat_on_pilots: false` (or `serve: science`) through the API withdraws the terms as the page does.
 
 When the rule leaves no node free, a request waits for one as any request does and is never sent
 elsewhere; after the queue time it gets a 503 that says why (`operator_terms`). The account page
