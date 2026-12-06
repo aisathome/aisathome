@@ -487,10 +487,7 @@ func (s *AccountStore) nodePref(id string) string {
 
 // nodeAuth resolves a node token: one from the config, or an account's ("nt-...").
 func (g *Gateway) nodeAuth(token string) (tok NodeToken, account string, ok bool) {
-	g.mu.Lock()
-	tok, ok = g.tokens[token]
-	g.mu.Unlock()
-	if ok {
+	if tok, ok = g.configToken(token); ok {
 		return tok, "", true
 	}
 	if _, form := splitNodeToken(token); !form || g.accounts == nil {
@@ -503,11 +500,19 @@ func (g *Gateway) nodeAuth(token string) (tok NodeToken, account string, ok bool
 	return NodeToken{Operator: g.pseudonym(account), NodeID: id}, account, true
 }
 
+// configToken looks token up among the config's node tokens.
+func (rs *routingState) configToken(token string) (NodeToken, bool) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	tok, ok := rs.tokens[token]
+	return tok, ok
+}
+
 // nodesFromLocked counts connected nodes from address ip, except node id: account nodes, or with anon nodes
-// without an account (they have their own limit, maxAnonPerIP). Caller holds g.mu.
-func (g *Gateway) nodesFromLocked(ip, id string, anon bool) int {
+// without an account (they have their own limit, maxAnonPerIP). Caller holds rs.mu.
+func (rs *routingState) nodesFromLocked(ip, id string, anon bool) int {
 	c := 0
-	for _, n := range g.node {
+	for _, n := range rs.node {
 		if n.account != "" && n.anon == anon && n.ip == ip && n.id != id {
 			c++
 		}
@@ -548,7 +553,9 @@ func (g *Gateway) holds() []NodeHold {
 }
 
 // nodeHeld reports whether a guard holds node id (accounts file, or memory without one). A
-// hold the accounts file has not recorded yet counts too: the file alone would lift it.
+// hold the accounts file has not recorded yet counts too: the file alone would lift it. The node
+// registry calls it with the routing lock held (applySweep, register): it takes only the accounts
+// side's locks (the lock order at routingState).
 func (g *Gateway) nodeHeld(id string) bool {
 	if g.accounts != nil {
 		return g.accounts.isHeld(id) || g.unrec.has(id)
@@ -589,11 +596,7 @@ func (g *Gateway) holdNode(n *nodeConn, hit guardHit, reqID string) {
 	} else {
 		g.held.LoadOrStore(n.id, p) // the first hold stands, as in the accounts file
 	}
-	g.mu.Lock()
-	was := n.routing.held
-	n.routing.held = true
-	g.mu.Unlock()
-	if !was {
+	if !g.markHeld(n) {
 		g.press.hold(time.Now())
 	}
 	if n.pilot != "" {
@@ -612,6 +615,17 @@ func (g *Gateway) holdNode(n *nodeConn, hit guardHit, reqID string) {
 			endHostPilots(g, hc, n, hit.rule, g.pilotNow())
 		}
 	}
+}
+
+// markHeld sets n's held flag, once holdNode has recorded the hold, and reports whether it was set
+// already. No sweep clears the flag after this: a sweep reads the hold records with mu held, where it
+// writes the flag (applySweep), and the record was written before this.
+func (rs *routingState) markHeld(n *nodeConn) (was bool) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	was = n.routing.held
+	n.routing.held = true
+	return was
 }
 
 // maxUnrecorded bounds the holds kept in memory while the accounts file cannot be written.
@@ -711,20 +725,8 @@ func (g *Gateway) sweepNodes() {
 	if g.accounts != nil {
 		g.setOwnOnly(g.accounts.Settings().OwnOnly()) // the emergency switch reaches waiting requests too
 	}
-	g.mu.Lock()
-	conns := make([]*nodeConn, 0, len(g.node))
-	for _, n := range g.node {
-		conns = append(conns, n)
-	}
-	g.mu.Unlock()
-	type state struct {
-		live        bool
-		first       time.Time
-		unconfirmed bool
-		scienceOnly bool
-		rules       nodeRules
-	}
-	st := make([]state, len(conns))
+	conns := g.nodeList()
+	st := make([]sweepState, len(conns))
 	for i, n := range conns {
 		st[i].live = true
 		switch {
@@ -744,19 +746,57 @@ func (g *Gateway) sweepNodes() {
 	if h := g.sweepHook.Load(); h != nil { // tests: something happens between reading the tokens and the holds
 		(*h)()
 	}
-	var drop []*nodeConn
-	cleared := false
-	g.mu.Lock()
+	drop, cleared := g.applySweep(conns, st, g.acfg.probation, g.nodeHeld)
+	for _, n := range drop {
+		g.log.Info("node token revoked or account closed, disconnecting", "node", n.id)
+		n.conn.Close(websocket.StatusPolicyViolation, "node token revoked")
+	}
+	if cleared {
+		g.signal()
+	}
+}
+
+// nodeList lists the connected nodes.
+func (rs *routingState) nodeList() []*nodeConn {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	conns := make([]*nodeConn, 0, len(rs.node))
+	for _, n := range rs.node {
+		conns = append(conns, n)
+	}
+	return conns
+}
+
+// sweepState is what sweepNodes reads of one node's account and connector, before taking the routing
+// lock to apply it (applySweep).
+type sweepState struct {
+	live        bool
+	first       time.Time
+	unconfirmed bool
+	scienceOnly bool
+	rules       nodeRules
+}
+
+// applySweep applies what sweepNodes read, st[i] for conns[i], to the nodes' routing flags (probation
+// from its first connection), and returns the nodes to drop and whether a flag was cleared that may let a
+// waiting request through. held (Gateway.nodeHeld) is called here, with mu held, in the critical section
+// that writes the held flag, and takes only the accounts side's locks (the lock order at routingState):
+// a hold recorded while the sweep read the accounts is read here, or set after this by markHeld, so a
+// sweep never undoes it.
+func (rs *routingState) applySweep(conns []*nodeConn, st []sweepState, probation time.Duration,
+	held func(id string) bool) (drop []*nodeConn, cleared bool) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
 	for i, n := range conns {
 		if !st[i].live {
 			drop = append(drop, n)
 			continue
 		}
-		p := g.nodeHeld(n.id) // read under g.mu: a pause set meanwhile is not undone
+		p := held(n.id) // read under mu: a pause set meanwhile is not undone
 		cleared = cleared || (n.routing.held && !p)
 		n.routing.held = p
 		if n.account != "" {
-			n.routing.probEnd = st[i].first.Add(g.acfg.probation)
+			n.routing.probEnd = st[i].first.Add(probation)
 		}
 		if n.account != "" && n.pilot == "" {
 			cleared = cleared || (n.routing.unconfirmed && !st[i].unconfirmed) // confirmed: its owner's waiting requests may go to it
@@ -772,14 +812,7 @@ func (g *Gateway) sweepNodes() {
 			n.routing.rules = r
 		}
 	}
-	g.mu.Unlock()
-	for _, n := range drop {
-		g.log.Info("node token revoked or account closed, disconnecting", "node", n.id)
-		n.conn.Close(websocket.StatusPolicyViolation, "node token revoked")
-	}
-	if cleared {
-		g.signal()
-	}
+	return drop, cleared
 }
 
 // The share cap: no operator gets more than 1/maxShare of the conversations placed
@@ -881,10 +914,10 @@ const (
 // nodeVersion is the software version that account's node id reported when it connected,
 // without the "aisathome-node/" prefix ("" if it reported none), and the protocol version
 // it speaks; "" and 0 while it is offline.
-func (g *Gateway) nodeVersion(account, id string) (string, int) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	n := g.node[id]
+func (rs *routingState) nodeVersion(account, id string) (string, int) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	n := rs.node[id]
 	if n == nil || n.account != account {
 		return "", 0
 	}
@@ -896,9 +929,14 @@ func (g *Gateway) nodeStatus(account, id string) string {
 	if g.nodeHeld(id) {
 		return nodeOnHold
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	n := g.node[id]
+	return g.connStatus(account, id)
+}
+
+// connStatus is nodeStatus for a node no guard holds: offline, paused, on probation, busy or online.
+func (rs *routingState) connStatus(account, id string) string {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	n := rs.node[id]
 	if n == nil || n.account != account {
 		return nodeOffline
 	}

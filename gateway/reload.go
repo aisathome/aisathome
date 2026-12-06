@@ -120,30 +120,39 @@ func (g *Gateway) Reload(cfg Config) error {
 	if err := g.loadKeys(cfg); err != nil {
 		return err
 	}
-	g.mu.Lock()
-	g.tokens = copyTokens(cfg.NodeTokens)
-	var revoked []*nodeConn
-	for _, n := range g.node {
-		if n.account != "" { // an account's node: its token is in the accounts file (sweepNodes)
-			continue
-		}
-		if t, ok := g.tokens[n.token]; !ok || (t.NodeID != "" && t.NodeID != n.id) {
-			revoked = append(revoked, n)
-			continue
-		}
-		for tok, other := range g.tokens { // the id is now bound to another token
-			if tok != n.token && other.NodeID == n.id {
-				revoked = append(revoked, n)
-				break
-			}
-		}
-		n.routing.rules = g.rulesFor("", g.tokens[n.token]) // its operator terms may have changed
-	}
-	g.mu.Unlock()
+	revoked := g.reloadTokens(copyTokens(cfg.NodeTokens), g.rulesFor)
 	g.signal() // a node may serve more requests now
 	for _, n := range revoked {
 		g.log.Info("node token revoked, disconnecting", "node", n.id)
 		n.conn.Close(websocket.StatusPolicyViolation, "node token revoked")
 	}
 	return nil
+}
+
+// reloadTokens replaces the config's node tokens with tokens and returns the nodes of config tokens to
+// disconnect: their token was revoked, or is now bound to another node id. The others' chat rules are
+// worked out again with rules (Gateway.rulesFor), called with mu held (the lock order at routingState); for
+// a config token it reads no account.
+func (rs *routingState) reloadTokens(tokens map[string]NodeToken,
+	rules func(account string, tok NodeToken) nodeRules) (revoked []*nodeConn) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	rs.tokens = tokens
+	for _, n := range rs.node {
+		if n.account != "" { // an account's node: its token is in the accounts file (sweepNodes)
+			continue
+		}
+		if t, ok := rs.tokens[n.token]; !ok || (t.NodeID != "" && t.NodeID != n.id) {
+			revoked = append(revoked, n)
+			continue
+		}
+		for tok, other := range rs.tokens { // the id is now bound to another token
+			if tok != n.token && other.NodeID == n.id {
+				revoked = append(revoked, n)
+				break
+			}
+		}
+		n.routing.rules = rules("", rs.tokens[n.token]) // its operator terms may have changed
+	}
+	return revoked
 }

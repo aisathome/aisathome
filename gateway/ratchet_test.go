@@ -20,14 +20,14 @@ import (
 const (
 	maxGatewayFields  = 74  // fields of Gateway (an embedded struct counts as one)
 	maxRoutingFields  = 10  // fields of routingState, embedded in Gateway: its fields are not counted above
-	maxGatewayMethods = 259 // methods declared on Gateway or *Gateway
-	maxFilesGatewayMu = 15  // non-test files that use the field Gateway.mu (lock, unlock or any other use)
-	maxFilesNodeMap   = 14  // non-test files that use the field Gateway.node (index, range, len, delete, ...)
-	maxUsesGatewayMu  = 90  // uses of the field Gateway.mu in non-test files (Lock, Unlock, TryLock, any other use)
+	maxGatewayMethods = 251 // methods declared on Gateway or *Gateway
+	maxFilesGatewayMu = 12  // non-test files that use the field Gateway.mu (lock, unlock or any other use)
+	maxFilesNodeMap   = 11  // non-test files that use the field Gateway.node (index, range, len, delete, ...)
+	maxUsesGatewayMu  = 52  // uses of the field Gateway.mu in non-test files (Lock, Unlock, TryLock, any other use)
 	// uses of nodeConn.routing in non-test files, outside the methods of routingState and the route
 	// predicates in routingPredicates: a node's routing flags are guarded by the routing lock, and pick
 	// hands out the node; later steps take this to zero.
-	maxUsesNodeRouting = 50
+	maxUsesNodeRouting = 26
 )
 
 // routingPredicates are the methods of route that read a node's routing flags (nodeConn.routing). They

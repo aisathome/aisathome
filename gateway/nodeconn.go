@@ -21,19 +21,19 @@ import (
 )
 
 // NodeCount returns the number of connected nodes, held ones included.
-func (g *Gateway) NodeCount() int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return len(g.node)
+func (rs *routingState) NodeCount() int {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return len(rs.node)
 }
 
 // nodesOnline counts the connected nodes that a guard does not hold: what the public statistics
 // and the health warnings call online. A held node gets no requests.
-func (g *Gateway) nodesOnline() int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+func (rs *routingState) nodesOnline() int {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
 	c := 0
-	for _, n := range g.node {
+	for _, n := range rs.node {
 		if !n.routing.held {
 			c++
 		}
@@ -47,7 +47,7 @@ type nodeConn struct {
 	token    string // to disconnect the node if its token is revoked
 	account  string // the account that registered it; "" for a token from the config
 	ip       string // client address it connected from (account nodes: maxNodesPerIP)
-	// routing: its routing flags (nodeRouting), part of the routing state; guarded by g.mu, not by its own mu.
+	// routing: its routing flags (nodeRouting), part of the routing state; guarded by routingState.mu, not by its own mu.
 	routing  nodeRouting
 	agent    string    // the node software's version from its hello ("aisathome-node/0.2.0"), "" if none or invalid
 	proto    int       // the protocol version it speaks (hello's protocol_version; 1 if none)
@@ -405,10 +405,7 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 		c.Close(websocket.StatusPolicyViolation, "node id is reserved")
 		return
 	}
-	g.mu.Lock()
-	reserved := g.idReservedLocked(token, hello.NodeID)
-	g.mu.Unlock()
-	if reserved {
+	if g.idReserved(token, hello.NodeID) {
 		c.Close(websocket.StatusPolicyViolation, "node id is reserved")
 		return
 	}
@@ -436,10 +433,7 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 		// The record decides before the pilot is routable: one reported, ended or past its deadline
 		// since authPilot may not connect. With no live connection here, a record still "connected"
 		// is one whose disconnect was not written, and the pilot may continue it.
-		g.mu.Lock()
-		live := g.node[n.id] != nil
-		g.mu.Unlock()
-		if live {
+		if g.hasNode(n.id) {
 			c.Close(websocket.StatusPolicyViolation, "this pilot is already connected")
 			return
 		}
@@ -461,70 +455,13 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 		}
 		c.Close(websocket.StatusPolicyViolation, why)
 	}
-	g.mu.Lock()
-	// Reload, a revocation or a ban may have changed the token while we waited for hello:
-	// decide with the token as it is now, under the same lock that registers the node.
-	var still bool
-	switch {
-	case pl != nil: // its record was checked when it was marked connected, above
-		still = true
-		n.routing.probEnd = first.Add(g.acfg.probation)
-	case account == "":
-		var cur NodeToken
-		cur, still = g.tokens[token]
-		still = still && (cur.NodeID == "" || cur.NodeID == hello.NodeID)
-		n.operator = cur.Operator
-	default:
-		_, _, still = g.accounts.nodeToken(token)
-		n.routing.probEnd = first.Add(g.acfg.probation)
-	}
-	if !still || g.idReservedLocked(token, hello.NodeID) {
-		g.mu.Unlock()
-		refuse("node token revoked or changed", true)
+	tokenLive := func(token string) bool { _, _, ok := g.accounts.nodeToken(token); return ok }
+	old, flaps, refused, revert := g.register(n, pl != nil, first.Add(g.acfg.probation), g.cfg.MaxNodesPerToken,
+		tokenLive, g.rulesFor, g.nodeHeld)
+	if refused != "" {
+		refuse(refused, revert)
 		return
 	}
-	n.routing.rules = g.rulesFor(account, g.tokens[token])
-	old := g.node[n.id]
-	if old != nil && old.token != token { // only the node's own token may replace it
-		g.mu.Unlock()
-		refuse("node id is in use", false)
-		return
-	}
-	if old != nil && pl != nil { // a pilot's credential serves one connection at a time
-		g.mu.Unlock()
-		refuse("this pilot is already connected", false) // the live one holds the record
-		return
-	}
-	if old == nil && g.connectionsLocked(token) >= g.cfg.MaxNodesPerToken {
-		g.mu.Unlock()
-		refuse("too many nodes for this token", true)
-		return
-	}
-	if account != "" && !n.anon && g.nodesFromLocked(ip, n.id, false) >= maxNodesPerIP {
-		g.mu.Unlock()
-		refuse(fmt.Sprintf("at most %d nodes per address", maxNodesPerIP), true)
-		return
-	}
-	if n.anon && g.nodesFromLocked(ip, n.id, true) >= maxAnonPerIP {
-		g.mu.Unlock()
-		refuse(fmt.Sprintf("at most %d nodes without an account per address; sign in to add more", maxAnonPerIP), true)
-		return
-	}
-	n.routing.held = g.nodeHeld(n.id)
-	n.routing.registering = pl != nil
-	g.node[n.id] = n
-	now := time.Now()
-	flaps := 0
-	if old != nil {
-		flaps = g.noteReplaceLocked(n.id, old.since, now)
-	}
-	for name, last := range g.known { // forget models nobody has offered for a long time
-		if now.Sub(last) > knownFor {
-			delete(g.known, name)
-		}
-	}
-	g.rememberLocked(n.models, now)
-	g.mu.Unlock()
 	if pl != nil {
 		// A report or the deadline may have ended it while it registered: dropPilot ran before the
 		// socket was here to close. It is registered but not routable (registering) until the record,
@@ -552,10 +489,7 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 		case !live || c == nil:
 			why = "this pilot's account is closed"
 		default:
-			g.mu.Lock()
-			n.routing.probEnd, n.routing.scienceOnly = first.Add(g.acfg.probation), pilotScienceOnly(c, n.extUser, chatOn)
-			n.routing.registering = false
-			g.mu.Unlock()
+			g.pilotRouted(n, first.Add(g.acfg.probation), pilotScienceOnly(c, n.extUser, chatOn))
 		}
 		g.sweepMu.Unlock()
 		if why != "" { // not under sweepMu: a close handshake may take seconds
@@ -573,9 +507,7 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 			(*h)()
 		}
 		if live {
-			g.mu.Lock()
-			n.routing.probEnd, n.routing.unconfirmed = first.Add(g.acfg.probation), unconfirmed
-			g.mu.Unlock()
+			g.setAccountNode(n, first.Add(g.acfg.probation), unconfirmed)
 		}
 		g.sweepMu.Unlock()
 	}
@@ -595,13 +527,7 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	defer func() {
-		g.mu.Lock()
-		if g.node[n.id] == n {
-			delete(g.node, n.id)
-			delete(g.flaps, n.id)
-		}
-		g.rememberLocked(n.models, time.Now()) // "known" for a while after its last node leaves
-		g.mu.Unlock()
+		g.unregister(n)
 		close(n.closed)
 		g.signal()
 		// In-flight requests see n.closed and fail over or report the error themselves.
@@ -620,6 +546,116 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// idReserved is idReservedLocked with mu taken.
+func (rs *routingState) idReserved(token, id string) bool {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return rs.idReservedLocked(token, id)
+}
+
+// hasNode reports whether a node of that id is connected.
+func (rs *routingState) hasNode(id string) bool {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return rs.node[id] != nil
+}
+
+// register adds n to the node map, replacing old, the connection of the same id and token, unless a
+// check made at registration turns n away: why says why, and revert whether a pilot's record goes back
+// to disconnected. Reload, a revocation or a ban may have changed the token while the node said hello: it
+// decides with the token as it is now, under the same lock hold that registers the node. pilot: n is a
+// pilot, whose record was checked when it was marked connected; probEnd: when the probation of a pilot
+// or an account's node ends; maxPerToken: Config.MaxNodesPerToken. flaps: quick replacements to warn
+// about (noteReplaceLocked).
+//
+// It reads the accounts side with mu held (the lock order at routingState): tokenLive, whether an
+// account's node token is still valid; rules, the node's chat rules (Gateway.rulesFor); held, whether a
+// guard holds the node (Gateway.nodeHeld).
+func (rs *routingState) register(n *nodeConn, pilot bool, probEnd time.Time, maxPerToken int,
+	tokenLive func(token string) bool, rules func(account string, tok NodeToken) nodeRules,
+	held func(id string) bool) (old *nodeConn, flaps int, why string, revert bool) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	token, account := n.token, n.account
+	var still bool
+	switch {
+	case pilot: // its record was checked when it was marked connected
+		still = true
+		n.routing.probEnd = probEnd
+	case account == "":
+		var cur NodeToken
+		cur, still = rs.tokens[token]
+		still = still && (cur.NodeID == "" || cur.NodeID == n.id)
+		n.operator = cur.Operator
+	default:
+		still = tokenLive(token)
+		n.routing.probEnd = probEnd
+	}
+	if !still || rs.idReservedLocked(token, n.id) {
+		return nil, 0, "node token revoked or changed", true
+	}
+	n.routing.rules = rules(account, rs.tokens[token])
+	old = rs.node[n.id]
+	if old != nil && old.token != token { // only the node's own token may replace it
+		return nil, 0, "node id is in use", false
+	}
+	if old != nil && pilot { // a pilot's credential serves one connection at a time
+		return nil, 0, "this pilot is already connected", false // the live one holds the record
+	}
+	if old == nil && rs.connectionsLocked(token) >= maxPerToken {
+		return nil, 0, "too many nodes for this token", true
+	}
+	if account != "" && !n.anon && rs.nodesFromLocked(n.ip, n.id, false) >= maxNodesPerIP {
+		return nil, 0, fmt.Sprintf("at most %d nodes per address", maxNodesPerIP), true
+	}
+	if n.anon && rs.nodesFromLocked(n.ip, n.id, true) >= maxAnonPerIP {
+		return nil, 0, fmt.Sprintf("at most %d nodes without an account per address; sign in to add more", maxAnonPerIP), true
+	}
+	n.routing.held = held(n.id)
+	n.routing.registering = pilot
+	rs.node[n.id] = n
+	now := time.Now()
+	if old != nil {
+		flaps = rs.noteReplaceLocked(n.id, old.since, now)
+	}
+	for name, last := range rs.known { // forget models nobody has offered for a long time
+		if now.Sub(last) > knownFor {
+			delete(rs.known, name)
+		}
+	}
+	rs.rememberLocked(n.models, now)
+	return old, flaps, "", false
+}
+
+// pilotRouted makes a registered pilot routable (registering ends), with its record read again: when
+// its probation ends and whether it serves only science.
+func (rs *routingState) pilotRouted(n *nodeConn, probEnd time.Time, scienceOnly bool) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	n.routing.probEnd, n.routing.scienceOnly = probEnd, scienceOnly
+	n.routing.registering = false
+}
+
+// setAccountNode applies what was read again of a registered account's node: when its probation ends
+// and whether its owner has yet to confirm it.
+func (rs *routingState) setAccountNode(n *nodeConn, probEnd time.Time, unconfirmed bool) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	n.routing.probEnd, n.routing.unconfirmed = probEnd, unconfirmed
+}
+
+// unregister removes n from the node map, unless a newer connection of its id replaced it there, and
+// keeps its models "known" for a while after its last node leaves.
+func (rs *routingState) unregister(n *nodeConn) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if rs.node[n.id] == n {
+		delete(rs.node, n.id)
+		delete(rs.flaps, n.id)
+	}
+	rs.rememberLocked(n.models, time.Now())
+}
+
 // Two clients with one node token and id replace each other's connection in turn, each
 // reconnecting after it is replaced (staging, 2026-10-20). A connection replaced within
 // flapWindow of connecting counts as quick; flapCount quick replacements in a row log a
@@ -636,9 +672,9 @@ type flapState struct {
 }
 
 // noteReplaceLocked records that node id's connection from oldSince was replaced now, and
-// returns how many quick replacements to warn about (0: no warning). Caller holds g.mu.
-func (g *Gateway) noteReplaceLocked(id string, oldSince, now time.Time) int {
-	f := g.flaps[id]
+// returns how many quick replacements to warn about (0: no warning). Caller holds rs.mu.
+func (rs *routingState) noteReplaceLocked(id string, oldSince, now time.Time) int {
+	f := rs.flaps[id]
 	if now.Sub(oldSince) >= flapWindow { // it had lasted: an ordinary reconnect
 		if f != nil {
 			f.quick = 0
@@ -647,7 +683,7 @@ func (g *Gateway) noteReplaceLocked(id string, oldSince, now time.Time) int {
 	}
 	if f == nil {
 		f = &flapState{}
-		g.flaps[id] = f
+		rs.flaps[id] = f
 	}
 	f.quick++
 	if f.quick < flapCount || (!f.warned.IsZero() && now.Sub(f.warned) < flapQuiet) {
@@ -670,9 +706,9 @@ func cleanAgent(s string) string {
 }
 
 // idReservedLocked reports whether node id is bound to a token other than token: such an id
-// cannot be squatted. Caller holds g.mu.
-func (g *Gateway) idReservedLocked(token, id string) bool {
-	for t, other := range g.tokens {
+// cannot be squatted. Caller holds rs.mu.
+func (rs *routingState) idReservedLocked(token, id string) bool {
+	for t, other := range rs.tokens {
 		if t != token && other.NodeID == id {
 			return true
 		}
@@ -818,10 +854,10 @@ func cleanType(t string) string {
 // each slot is a request whose answer the gateway relays and buffers.
 const maxSlots = 8
 
-// connectionsLocked counts connected nodes using token. Caller holds g.mu.
-func (g *Gateway) connectionsLocked(token string) int {
+// connectionsLocked counts connected nodes using token. Caller holds rs.mu.
+func (rs *routingState) connectionsLocked(token string) int {
 	c := 0
-	for _, n := range g.node {
+	for _, n := range rs.node {
 		if n.token == token {
 			c++
 		}
@@ -889,10 +925,10 @@ func protoRange(lo, hi int) string {
 }
 
 // NodeProtocol returns the protocol version a connected node speaks (false: not connected).
-func (g *Gateway) NodeProtocol(id string) (int, bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	n := g.node[id]
+func (rs *routingState) NodeProtocol(id string) (int, bool) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	n := rs.node[id]
 	if n == nil {
 		return 0, false
 	}

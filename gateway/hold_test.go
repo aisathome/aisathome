@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -159,5 +160,39 @@ func TestHistoryLeavesHeldNodesOut(t *testing.T) {
 	d := g.hist.public()
 	if peak := d[len(d)-1]["nodes_peak"]; peak != 1 {
 		t.Fatalf("nodes_peak %v: a held node counted", peak)
+	}
+}
+
+// A guard's hold set while a sweep runs, after the sweep read the accounts and before it applies what it
+// read, is not undone by that sweep: the sweep reads the holds again with the routing lock held, where it
+// writes the flag (applySweep), and holdNode sets the flag under the same lock (markHeld). With and without
+// an accounts file (the hold is then kept in memory).
+func TestSweepKeepsHold(t *testing.T) {
+	for _, rig := range []struct {
+		name string
+		new  func(*testing.T) *stickyRig
+	}{{"no accounts file", newStickyRig}, {"accounts file", newOwnRig}} {
+		t.Run(rig.name, func(t *testing.T) {
+			s := rig.new(t)
+			n := s.node("n-sweepheld", "vol", 0)
+			var once sync.Once
+			hook := func() { // the periodic sweep may run it too: the hold is set once, by whichever comes first
+				once.Do(func() { s.g.holdNode(n, guardHit{rule: "file-upload"}, "req") })
+			}
+			s.g.sweepHook.Store(&hook)
+			defer s.g.sweepHook.Store(nil)
+			s.g.sweepNodes()
+			var held, usable bool
+			s.g.editRoutingForTest(func(*routingView) {
+				held = n.routing.held
+				usable = (&route{class: ClassScience, exclude: map[string]bool{}}).allows(n, time.Now())
+			})
+			if !held || usable {
+				t.Fatalf("held %v, usable %v: the sweep undid a hold set while it ran", held, usable)
+			}
+			if !s.g.nodeHeld(n.id) {
+				t.Fatal("the hold is not on record")
+			}
+		})
 	}
 }
