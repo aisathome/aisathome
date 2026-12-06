@@ -7,6 +7,206 @@ and **(site)** are live on aisathome.org once deployed.
 
 ## [Unreleased]
 
+## [v0.9.0] — 2026-12-06
+
+v0.8.0 was tagged but never published, so this release comes after v0.7.0 for every node. A node
+that updates from v0.7.0 also gets everything in
+[v0.8.0](https://github.com/aisathome/aisathome/blob/main/CHANGELOG.md#v080--2026-11-29): llama.cpp
+b12774 (upstream's v1.1.0) on Linux and Windows, a local page that says when a newer release is
+out, and an update that keeps the node's engine address, local UI setting and start at boot. New
+here: the BOINC pilot is hardened. Its engine runs confined (`no_new_privs` and, where the kernel
+has it, Landlock), answers only its own pilot and starts only after its model file's SHA-256
+checks, and a work unit can no longer choose the pilot's gateway, engine or model. A Linux node
+suspended while it starts runs again after resume. The gateway can replay science answers on
+trusted nodes to check them, holds the BOINC host of a held pilot, and no longer drops a node when
+a client leaves as its request goes out. The engine and the model files are the same as in v0.8.0.
+
+### Added
+
+- **A BOINC pilot whose engine finds no GPU in its sandbox ends at once.** The pilot lists the card
+  again in the engine's sandbox; when CUDA does not start there, the task ends within a minute
+  with the reason `no_gpu` in its log and summary (when the listing cannot run there at all,
+  `sandbox`), instead of running the engine on the CPU and failing the speed test an hour later.
+  (node)
+- **Replay checks of science answers.** With `model_check.replay` on, the gateway replays some of the
+  science requests that already asked for probabilities as cover, to a trusted node of the same model
+  (the operator's own, configured in `trusted_nodes` or `trusted_accounts`). The replay is greedy,
+  32 tokens, with `n_probs` 20. The gateway compares the two answers by the model check's rules and
+  feeds them into its verdict. The checked node gets no extra request.
+  - People's chat and API requests are never replayed.
+  - Requests are kept in memory only, bounded per node and in all, and never written.
+  - Replays take only free slots and never cross tiers.
+  - Each node's rate is weighted by risk.
+  - `replay.cover_share` lets science ask for probabilities more often.
+  - Results are on the ops page and in `accounts replay-check`, with what the replays cost.
+  - The checks have their own KL limit and their own `withhold` switch (off; after 3 days of observing,
+    a failing node is held).
+  - A quorum of untrusted nodes as the reference is designed and its selection and judgement tested,
+    but refused until replays to volunteers' nodes earn credit. (gateway)
+- **A held pilot holds its BOINC host, and withheld credit is invalid in BOINC.** When a guard or
+  the model check (with withholding on) holds a pilot, the gateway also holds the BOINC host it ran
+  on for the connector's `hold_hours` (default 72; 0: until cleared; `hold_users` holds the BOINC
+  user too): the host's other pilots end, and a pilot BOINC sends it meanwhile is ended at its bind,
+  so it serves nothing and earns nothing. The holds are kept in the accounts file, shown in
+  `accounts nodes`, on the ops page and, in plain words, on the volunteer's account page, and lifted
+  by `accounts node-clear <pilot>` or `accounts host-clear`. The bridge now writes withheld credit as
+  `withheld <reason>`, and the pilot validator marks such a result invalid instead of valid with 0
+  credit, so BOINC counts it against the host. (gateway)
+
+### Changed
+
+- **Model-check probes in the shape of the traffic.** A secret reference can now carry a request
+  shape (format `aisathome-modelcheck/2`): the tools, system prompt, sampling, `max_tokens` and
+  template switches of a real request of the traffic nodes serve. The gateway's probes are then that
+  request with the secret prompt, so a node that serves science can no longer tell a probe by its
+  missing tools. Such a reference names its project, goes only to the nodes that project's requests
+  reach, and comes beside the model's format-1 reference, which every other node keeps getting.
+  `aisathome-node modelcheck shape` takes a shape (from a request body, or from the next request an
+  agent sends it), and `modelcheck record -shape` records in it: greedy and streamed, probabilities
+  asked for with `n_probs`. A probe that samples is judged with a flip rule for sampled answers; the
+  cover share follows the probes' kind; the gateway warns once a day when the traffic no longer has
+  the shape; a probe's answer that runs long is stopped at a random bound and judged instead of
+  dropped; and a probe with tools shows on the operator's page as the node's last science request.
+  Format-1 references, including the built-ins, work as before. (gateway, node)
+- **The Discord link goes to the project's server.** The Discord icon in the header and the link on the
+  home page lead on to the AIs@home Discord server instead of a "coming soon" page. (site)
+
+### Fixed
+
+- **A node suspended while it starts runs again after resume.** The suspend hook only counted
+  the node as running when llama-server was fully up, so a suspend while it was still starting
+  (for example soon after a previous resume) stopped it and left it down after the next resume.
+  Now the node starts again after resume when either of its services was up, starting,
+  reloading or restarting; a node you stopped yourself still stays stopped. Updating the node
+  installs the new hook. (node)
+- **A link cancelled as it was approved is never applied behind the page's back.** The setup page
+  checked for a cancel without its lock: a cancel right after the approval arrived could still
+  write the cancelled link's token while the page showed no link. A cancel now either stops the
+  link or comes after it was applied, and the page shows which. (node)
+- **A linked node its owner confirms as it connects is the owner's own node at once**, not after
+  the next sweep of the accounts file (up to 2 s). (gateway)
+- **A client that leaves as its request goes out no longer drops the node.** The gateway sent a
+  request to its node bound to the client's request, and the websocket library closes the whole
+  connection when such a write is cut short; a client gone in that moment took the node's
+  connection down, and every other request in flight on that node failed with it. The send now
+  has its own 15 s bound. (gateway)
+- **A request that preempted science waits for the slot it freed.** A chat or agent request that
+  stopped a science request now waits for that slot past its own queue timeout, until the node has
+  let go of the science request (up to `cancel_ack_timeout_seconds`). Before, a node still in a long
+  prompt's prefill freed the slot after the queue timeout, the person got 503 "all nodes serving
+  ... are busy", and the slot went back to science. (gateway)
+- **The pilot demand counts runner workers that wait for a model slot.** A connector's science
+  sessions are min(open tasks, runner workers active now), and a worker counted only when it
+  claimed or renewed a lease. A runner's slot gate holds a worker back without a claim while the
+  project's leased model tasks fill the GPU slots online, so those workers were invisible and no
+  pilot was asked for while any GPU was online (46 open tasks, about 10 workers and 2 busy slots
+  asked for none). A claim with `"waiting": true` (the worker only) now leases nothing, answers
+  204 and counts the worker as active for 5 minutes; the harness's slot gate sends it at most once
+  a minute while it waits for a slot (harness 0.4.2). The demand answer's
+  `science.runner_workers_waiting` says how many of `runner_workers` wait. Runner autoscaling's
+  `demand` in `/v1/stats/pressure` counts no workers and is unchanged. An older harness never
+  sends the flag and gets the demand as before. (gateway)
+- **A BOINC pilot declares the memory it uses.** The work unit's `rsc_memory_bound` goes from 4 GB,
+  less than any pilot holds, to 6 GiB, and the pilot keeps its prompt cache to 3 GiB (its own
+  3 GiB plus the cache stay within the bound), whatever the client's limit or `--cache-ram` says.
+  8 GB hosts still get work, and a 16 GB machine can start a pilot while in use; machines with
+  24 GB or more keep a 3 GiB cache instead of up to 4.8 GiB. (boinc)
+- **A prove2me leaf links its page only when the site has one.** A leaf of a trial that started
+  after the site was last built had no page yet, but "Working on now" and the trials' lists linked
+  it anyway, to a page that did not exist. Its id is now plain text until the next build makes its
+  page. (site)
+
+### Security
+
+- **A work unit can no longer point the pilot at another engine or model.** The wrapper appends
+  the work unit's arguments, which come from the project's server, to the signed `job.xml`'s
+  command line, and the pilot took the last value of any option. `job.xml` now ends with
+  `--work-unit`, and after it the pilot accepts only `--tier` and `--cache-ram`; any other option,
+  such as `--gateway` (the gateway is now `job.xml`'s too, below), `--llama-server`,
+  `--engine-archive`, `--model` or `--engine-log`, makes it exit 2 before it starts anything. Needs
+  a new app version (`job.xml` changed). (node, boinc)
+- **A BOINC pilot serves the gateway its signed app version names, never the work unit's.**
+  `job.xml` names the production gateway and the new `job-staging.xml` the staging one
+  (`boinc/app-version.sh --staging`); the bridge no longer puts `--gateway` on a work unit's
+  command line, and the pilot refuses a work unit's `--gateway` unless it repeats the job file's
+  own. Staging needs apps of its own. Needs a new app version. (node, boinc)
+- **A BOINC pilot reads its credential only from the project folder, and sends only a pilot
+  credential.** A soft link or symlink to the credential is followed only to a file inside
+  `$PROJECT_DIR` (`job.xml`'s new `--project-dir`), with symlinks resolved; the file must hold
+  exactly a credential in the gateway's pilot form (`pc-<12 hex digits>.<43 characters>`) or the
+  task ends with `engine` before it dials. A hand-made test work unit needs a pilot credential.
+  (node, boinc)
+- **A BOINC pilot checks its model file's SHA-256 before anything of the engine runs.** BOINC
+  checks the model, a sticky file, only against the MD5 in the work unit, which comes from the
+  project's server rather than the signed app; the pilot matched only the file's size to a tier.
+  It now checks the file against the tier's SHA-256 in `node/setup/tiers.json`, as the Linux
+  installer does, before it runs even `llama-server --list-devices`; a mismatch, or a file that
+  changes while it is hashed, ends the task with the reason `engine`. The first task on a machine
+  (and the first after the file changes) spends about half a minute hashing the 13-14 GB file, a
+  few times that from a hard disk; the log says when it starts and how long it took. A match is
+  remembered in `model-checks.json` in the engine folder for that file (its size, modification
+  time, inode and inode change time), so later tasks on the same file start without it, and a file
+  written in place with its modification time set back is hashed again. (node)
+- **A BOINC pilot's engine answers only its own pilot.** The pilot starts llama-server with a new
+  random API key for each run (`--api-key-file`, a file in the task's folder only its owner can
+  read, removed at the end) and sends it on every request; other programs on the machine now get
+  401 from everything but `/health`, including `/slots` and `/metrics`. (node)
+- **A BOINC pilot's engine runs confined on Linux.** llama-server starts with `no_new_privs` and,
+  where the kernel has Landlock, may run only its bundle and the system's libraries, read only the
+  model, its key file, `/proc` and `/sys`, write in `/proc` only its own threads' files (NVIDIA's
+  driver names its threads there; without it CUDA does not start), use only the GPU's and a few
+  harmless device files, and create files only in a scratch folder in the task's folder. It starts
+  through the node's own program, which confines itself and then becomes the engine. Before Landlock
+  ABI 3 a seccomp filter refuses truncation, which Landlock does not yet control; from ABI 4 it
+  binds only its own TCP port and connects nowhere; from ABI 6 it can signal no process outside its
+  sandbox. The BOINC client's folder, the project folder and the volunteer's files are out of its
+  reach. The sandbox fails closed: on a kernel with Landlock an engine whose sandbox cannot be
+  applied does not start, and the task ends with the reason; a kernel without Landlock runs it with
+  `no_new_privs`, and the log says so. (node)
+
+### Known issues
+
+- **`aisathome-node modelcheck` notes that the engine serves `model.gguf`.** The installer saves
+  the pinned model under that name, so the check says "expect a failure unless it is the same file
+  under another name". It is the same file (the installer checked its SHA-256); the PASS or FAIL
+  line is what counts. (node)
+- **Tested on an RTX 3090 (driver 575), not on an RTX 40 or RTX 50 card or a 535 driver.** The
+  engine and its build are the same as v0.8.0's, which was tested on an RTX 3090 and an RTX 4090;
+  the big tier's model check passes on the RTX 3090. (node)
+- **The Windows installer is still not code-signed.** SmartScreen, Defender or the browser may warn
+  when you download or start it. Check its SHA-256 against `SHA256SUMS`, then choose **More info →
+  Run anyway**. (node)
+- **The BOINC pilot's changes need a new app version.** `job.xml` changed (the gateway, the
+  project folder and `--work-unit`), so a BOINC project serves them only once it publishes a new
+  app version with `boinc/app-version.sh`, and a staging project needs apps of its own
+  (`--staging`). (node, boinc)
+
+### Updating a node
+
+**Linux:** run the one-line install again; it finds the installed node and updates it, keeping its
+settings, token, model file and start at boot:
+
+```
+curl -fsSL https://aisathome.org/node.sh | sh
+```
+
+Or by hand:
+
+```
+u=https://github.com/aisathome/aisathome/releases/download/v0.9.0
+curl -fLO $u/aisathome-node-bundle-linux-amd64.tar.xz && curl -fLO $u/SHA256SUMS \
+  && grep ' aisathome-node-bundle-linux-amd64.tar.xz$' SHA256SUMS | sha256sum -c - \
+  && tar -xJf aisathome-node-bundle-linux-amd64.tar.xz \
+  && cd aisathome-node-bundle-linux-amd64 && sudo ./install.sh
+```
+
+The model files are unchanged, so nothing large is downloaded. From v0.7.0, the update also
+removes the earlier engine's libraries (about 0.5 GB).
+
+**Windows:** download `AIsAtHome-node-setup-v0.9.0.exe` (or `AIsAtHome-node-setup.exe`, the same
+file) and `SHA256SUMS` from the release, check the hash (`Get-FileHash
+AIsAtHome-node-setup-v0.9.0.exe` in PowerShell), and run it over the installed node.
+
 ## [v0.8.0] — 2026-11-29
 
 The node moves to llama.cpp b12774 (upstream's v1.1.0) on Linux and Windows, with model-check references recorded on it for both tiers. A BOINC pilot now serves 16 GB cards too, serves science only unless its volunteer opts in to chat and API, keeps within the BOINC client's memory limit, and earns its credit when its engine fails after serving. The node's local page says when a newer release is out, and an update keeps the node's engine address, local UI setting and start at boot. The gateway redoes a request on another node when its node fails before any output.
@@ -1480,7 +1680,8 @@ https://aisathome.org/node/
 
 **Full changelog:** https://github.com/aisathome/aisathome/commits/v0.1.0
 
-[Unreleased]: https://github.com/aisathome/aisathome/compare/v0.8.0...main
+[Unreleased]: https://github.com/aisathome/aisathome/compare/v0.9.0...main
+[v0.9.0]: https://github.com/aisathome/aisathome/compare/v0.8.0...v0.9.0
 [v0.8.0]: https://github.com/aisathome/aisathome/compare/v0.7.0...v0.8.0
 [v0.7.0]: https://github.com/aisathome/aisathome/compare/v0.6.0...v0.7.0
 [v0.6.0]: https://github.com/aisathome/aisathome/compare/v0.5.0...v0.6.0
