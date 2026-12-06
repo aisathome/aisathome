@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -50,14 +51,23 @@ func rpcServer(t *testing.T, invite string) (*httptest.Server, *[]string) {
 func TestWebRPC(t *testing.T) {
 	srv, seen := rpcServer(t, "code123")
 	r := NewWebRPC(srv.URL+"/project/", "code123")
-	auth, err := r.CreateAccount(ctx, "a+b@example.org", md5Hex("x"), "aisathome-abc123")
+	auth, err := r.CreateAccount(ctx, "a+b@example.org", md5Hex("x"), "aisathome-abc123", false)
 	if err != nil || auth != strings.Repeat("ab", 16) {
 		t.Fatalf("CreateAccount: %q %v", auth, err)
 	}
-	if q := (*seen)[0]; !strings.Contains(q, "email_addr=a%2Bb%40example.org") || !strings.Contains(q, "invite_code=code123") {
+	if q := (*seen)[0]; !strings.Contains(q, "email_addr=a%2Bb%40example.org") || !strings.Contains(q, "invite_code=code123") ||
+		strings.Contains(q, "consent_flag") || strings.Contains(q, "source=") {
 		t.Errorf("query %q", q)
 	}
-	_, err = r.CreateAccount(ctx, "taken@example.org", md5Hex("x"), "n")
+	// With the person's consent: the parameters a BOINC client sends (create_account.php reads
+	// consent_flag and source; both must be there for it to record the consent).
+	if _, err = r.CreateAccount(ctx, "c@example.org", md5Hex("x"), "c", true); err != nil {
+		t.Fatal(err)
+	}
+	if q, _ := url.ParseQuery((*seen)[1]); q.Get("consent_flag") != "1" || q.Get("source") != "aisathome.org" {
+		t.Errorf("consent query %v", q)
+	}
+	_, err = r.CreateAccount(ctx, "taken@example.org", md5Hex("x"), "n", false)
 	var re *RPCError
 	if !errors.As(err, &re) || re.Num != -137 {
 		t.Errorf("taken: %v", err)
@@ -75,7 +85,7 @@ func TestWebRPC(t *testing.T) {
 	}
 
 	// A wrong invitation code is BOINC's -1 (create_account.php), not a failed call.
-	_, err = NewWebRPC(srv.URL+"/project/", "wrong").CreateAccount(ctx, "a@example.org", md5Hex("x"), "n")
+	_, err = NewWebRPC(srv.URL+"/project/", "wrong").CreateAccount(ctx, "a@example.org", md5Hex("x"), "n", true)
 	if !errors.As(err, &re) || re.Num != -1 {
 		t.Errorf("wrong code: %v", err)
 	}
@@ -96,7 +106,7 @@ func TestWebRPCKeepsKeysOutOfErrors(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), "am_get_info.php") {
 		t.Errorf("down: %v", err)
 	}
-	_, err = NewWebRPC(dead.URL+"/project/", "").CreateAccount(ctx, "secret@example.org", key, "n")
+	_, err = NewWebRPC(dead.URL+"/project/", "").CreateAccount(ctx, "secret@example.org", key, "n", true)
 	if err == nil || strings.Contains(err.Error(), "secret@example.org") || strings.Contains(err.Error(), key) {
 		t.Errorf("down: %v", err)
 	}

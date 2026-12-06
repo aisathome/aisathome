@@ -5,7 +5,8 @@
 //	create_link  "Run on BOINC": the connector creates a user (BOINC: create_account.php) with the
 //	             person's display name, a pseudonymous address (or their own) and, if they chose one,
 //	             their password's hash, and answers with the user id and its attach-only key; the
-//	             account is linked to that user.
+//	             account is linked to that user. With a terms_url (ConnectorAccounts) the form asks the
+//	             person to accept the connector's terms of use, and the request carries that consent.
 //	claim        "Claim a BOINC account": the person pastes their full account key (BOINC's
 //	             authenticator: it logs in to the account, unlike the weak key, which BOINC means to be
 //	             shared); the connector looks the user up by it (BOINC: am_get_info.php) and answers the
@@ -93,19 +94,20 @@ type connRequest struct {
 	PasswdHash                          string // create_link: the password's hash, while pending ("" = none chosen)
 	AttachKey                           string // claim: the account key to check, then the answer's attach key; create_link: the answer's; until done
 	OwnEmail                            bool
+	Consent                             bool   // create_link: the person accepted the connector's terms of use
 	From                                string // the unclaimed account merged (verified, done)
 	Error                               string
 	Created, Updated                    time.Time
 }
 
 const reqCols = `id, connector, kind, account, state, ext_user, user_name, email, passwd_hash, attach_key, own_email,
-	from_account, error, created_at, updated_at`
+	consent, from_account, error, created_at, updated_at`
 
 func scanRequest(r rowScanner) (*connRequest, error) {
 	var q connRequest
 	var created, updated string
 	if err := r.Scan(&q.ID, &q.Connector, &q.Kind, &q.Account, &q.State, &q.User, &q.UserName, &q.Email, &q.PasswdHash,
-		&q.AttachKey, &q.OwnEmail, &q.From, &q.Error, &created, &updated); err != nil {
+		&q.AttachKey, &q.OwnEmail, &q.Consent, &q.From, &q.Error, &created, &updated); err != nil {
 		return nil, err
 	}
 	if t := parsePTime(sql.NullString{String: created, Valid: true}); t != nil {
@@ -157,8 +159,8 @@ func (s *scienceDB) addRequest(q *connRequest, now time.Time) error {
 	}
 	q.ID, q.State, q.Created, q.Updated = newRequestID(), reqPending, now, now
 	if _, err := tx.ExecContext(ctx, `INSERT INTO connector_requests (id, connector, kind, account, state, ext_user, user_name,
-		email, passwd_hash, attach_key, own_email, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)`,
-		q.ID, q.Connector, q.Kind, q.Account, q.User, q.UserName, q.Email, q.PasswdHash, q.AttachKey, q.OwnEmail,
+		email, passwd_hash, attach_key, own_email, consent, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		q.ID, q.Connector, q.Kind, q.Account, q.User, q.UserName, q.Email, q.PasswdHash, q.AttachKey, q.OwnEmail, q.Consent,
 		ptime(now), ptime(now)); err != nil {
 		return s.fail("request add", q.Connector, err)
 	}
@@ -417,13 +419,16 @@ type requestView struct {
 	// (BOINC's passwd_hash), or none: then the connector picks a random password.
 	PasswdHash string `json:"passwd_hash,omitempty"`
 	OwnEmail   bool   `json:"own_email,omitempty"` // the address is the person's own (else pseudonymous)
+	// Consent (create_link): the person accepted the connector's terms of use on the form
+	// (ConnectorAccounts.TermsURL); BOINC: create_account.php's consent_flag and source.
+	Consent bool `json:"consent,omitempty"`
 }
 
 func (q *connRequest) view() requestView {
 	v := requestView{ID: q.ID, Kind: q.Kind, Created: q.Created, Email: q.Email, OwnEmail: q.OwnEmail}
 	switch q.Kind {
 	case reqCreateLink:
-		v.UserName, v.PasswdHash = q.UserName, q.PasswdHash
+		v.UserName, v.PasswdHash, v.Consent = q.UserName, q.PasswdHash, q.Consent
 	case reqClaim:
 		v.AccountKey = q.AttachKey
 	case reqSetEmail:

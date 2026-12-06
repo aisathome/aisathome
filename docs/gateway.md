@@ -945,6 +945,7 @@ gateway is BOINC-specific beyond the configuration.
     "attach_url": "https://boinc.aisathome.org/aisathome/",
     "attach_command": "boinccmd --project_attach {url} {key}",
     "key_url": "https://boinc.aisathome.org/aisathome/weak_auth.php",
+    "terms_url": "https://boinc.aisathome.org/aisathome/info.php#terms-of-use",
     "address_domain": "nomail.aisathome.org"
   }
 }]
@@ -969,7 +970,7 @@ gateway is BOINC-specific beyond the configuration.
 | `hold_hours` | When one of its pilots is held (a guard stopped its answer, or the model check failed it while withholding), the connector host it ran on (BOINC's host id, from the bind) is held this long: a pilot bound to that host meanwhile is ended at its bind (`end_reason` `host held: <rule>`), its credential refused and its credit withheld, and the host's other open pilots end the same way when the hold starts. Unset: 72; `0`: until the operator clears it (`accounts host-clear`, or `node-clear` of the held pilot); at most 8760. See "Held hosts" below. |
 | `hold_users` | Off by default. On, such a hold also holds the pilot's connector user, with all of that user's hosts. |
 | `pilot_tiers` | Optional: the kinds of pilot it brings, by the context their model serves (the node's tiers: `standard`, 16 GB cards at 81,920 tokens; `big`, 24 GB cards at 196,608). Names 1-32 lower-case letters, digits, `_` or `-`; names and contexts distinct; at most 8. A pilot is created for one tier, and the demand says how many of each are wanted ("Pilots wanted"). The gateway routes a pilot by what it announces once connected; the tier only sizes the demand. None: one kind of pilot, as before tiers. |
-| `accounts` | Optional: people link their account to the connector's users from the account page ("Linked accounts" below). `name` as people know the connector; `attach_url` (https) what machines attach to; `attach_command` the one-line attach, `{url}` and `{key}` replaced; `key_url` (https) where people find the account key to claim with (BOINC: `weak_auth.php`, which shows both keys); `address_domain` the domain of the pseudonymous addresses (mail to it should be dropped). |
+| `accounts` | Optional: people link their account to the connector's users from the account page ("Linked accounts" below). `name` as people know the connector; `attach_url` (https) what machines attach to; `attach_command` the one-line attach, `{url}` and `{key}` replaced; `key_url` (https) where people find the account key to claim with (BOINC: `weak_auth.php`, which shows both keys); `terms_url` (https, optional) the connector's terms of use, which "Run on" then asks the person to accept ("Linked accounts" below); `address_domain` the domain of the pseudonymous addresses (mail to it should be dropped). |
 
 Connectors need accounts (a pilot serves as an account's node) and work best with a `state_dir`
 (the records are in `state_dir/science.db`; without one they are in memory).
@@ -1045,7 +1046,11 @@ With `accounts` set on a connector, an active account's page offers, per connect
   it changes the attach key, so it is chosen now). The address is **pseudonymous** by default,
   `b<20 hex>@<address_domain>`, derived from the account with the session secret and never stored,
   so the page can show it as the Manager login; or the person's own (needed for one cross-project
-  id and Gridcoin).
+  id and Gridcoin). With `terms_url` set, the form has an unticked "I accept the BOINC project's
+  terms of use" box linking to them, and the request is made only with it ticked; the request then
+  carries `consent` to the connector, which passes it on (the BOINC bridge sends `create_account.php`
+  `consent_flag=1` and `source=aisathome.org`, so BOINC records the consent to its terms, as a
+  project with `account_creation_rpc_require_consent` asks of every new account).
 - **Claim a BOINC account** (`claim`): the person pastes their **full account key** (BOINC's
   authenticator, 32 hex digits, at the top of BOINC's "Account keys" page, `weak_auth.php`). Not the
   weak account key: BOINC means that one to be shared with whoever computes for the owner, so it
@@ -1067,8 +1072,8 @@ With `accounts` set on a connector, an active account's page offers, per connect
 
 A request waits for the connector (`GET …/requests`), which carries it out and answers (`POST
 …/requests/{rid}`). What the connector sees per kind: `create_link` the `email`, `user_name`,
-`own_email` and `passwd_hash` (MD5 hex of the password followed by the lower-case address, BOINC's
-form; none: pick a random password); `claim` the `account_key` to check; `set_email` (no longer
+`own_email`, `passwd_hash` (MD5 hex of the password followed by the lower-case address, BOINC's
+form; none: pick a random password) and `consent` (true: the person accepted `terms_url`); `claim` the `account_key` to check; `set_email` (no longer
 made) the `user` and `email`. Never which account asked. An account has one open request per connector and
 at most 10 a day; a connector at most 200 pending. Unanswered requests fail after 24 hours;
 finished ones are deleted after 30 days. The page says while a request waits and why one failed

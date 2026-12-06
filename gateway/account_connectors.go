@@ -28,6 +28,7 @@ const accountPilotsShown = 20
 // connectorCard is one connector's card on the account page.
 type connectorCard struct {
 	ID, Name, AttachURL, KeyURL string
+	TermsURL                    string // the connector's terms of use: "Run on" asks to accept them
 	Links                       []linkRow
 	Pending                     *requestRow // a request waiting for the connector
 	Failed                      *requestRow // the newest request, if it failed in the last day
@@ -131,7 +132,8 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 	}
 	for _, id := range ids {
 		c := t.byID[id]
-		card := connectorCard{ID: id, Name: c.Accounts.Name, AttachURL: c.Accounts.AttachURL, KeyURL: c.Accounts.KeyURL}
+		card := connectorCard{ID: id, Name: c.Accounts.Name, AttachURL: c.Accounts.AttachURL, KeyURL: c.Accounts.KeyURL,
+			TermsURL: c.Accounts.TermsURL}
 		for _, l := range a.Links {
 			if l.Connector != id {
 				continue
@@ -272,6 +274,14 @@ func (g *Gateway) handleConnectorRun(w http.ResponseWriter, r *http.Request) {
 	if q.UserName, err = displayName(r.FormValue("name")); err != nil {
 		g.formError(w, r, id, err)
 		return
+	}
+	if c.Accounts.TermsURL != "" {
+		// The consent the connector passes on is only the one this form asked for.
+		if r.FormValue("terms") != "accept" {
+			g.formError(w, r, id, fmt.Errorf("accept the %s project's terms of use to run on %s", c.Accounts.Name, c.Accounts.Name))
+			return
+		}
+		q.Consent = true
 	}
 	if pw := r.FormValue("password"); pw != "" {
 		if n := utf8.RuneCountInString(pw); n < 8 || n > 128 {

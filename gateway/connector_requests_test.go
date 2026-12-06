@@ -408,7 +408,7 @@ func TestRunOnConnector(t *testing.T) {
 	addr := r.g.pseudonymousAddress(r.g.connector("boinc"), "gh:42")
 	sum := md5.Sum([]byte("correct horse" + addr))
 	if q["kind"] != reqCreateLink || q["email"] != addr || q["user_name"] != "Ada" || q["passwd_hash"] != hex.EncodeToString(sum[:]) ||
-		q["own_email"] != nil || !strings.HasSuffix(addr, "@nomail.test") || strings.Contains(addr, "42") {
+		q["own_email"] != nil || q["consent"] != nil || !strings.HasSuffix(addr, "@nomail.test") || strings.Contains(addr, "42") {
 		t.Fatalf("create_link as the connector sees it: %v (address %s)", q, addr)
 	}
 	if !strings.Contains(r.page("gh:42"), "is creating your BOINC account") {
@@ -714,6 +714,39 @@ func TestScienceDBRequestsMigration(t *testing.T) {
 	}
 }
 
+// With a terms_url, "Run on BOINC" asks the person to accept the connector's terms of use, and only
+// a request from a form where they did carries the consent to the connector.
+func TestRunOnConnectorAsksForTheTerms(t *testing.T) {
+	terms := "https://boinc.test/proj/info.php#terms-of-use"
+	r := newLinkRig(t, func(c *Config) { c.Connectors[0].Accounts.TermsURL = terms })
+	r.addAccount("gh:42", StatusActive)
+	page := r.page("gh:42")
+	if !strings.Contains(page, `<input type="checkbox" name="terms" value="accept" required>`) || !strings.Contains(page, `<a href="`+terms+`">BOINC project's terms of use</a>`) {
+		t.Fatal("the run form does not ask for the terms")
+	}
+	for _, v := range []url.Values{{"name": {"Ada"}}, {"name": {"Ada"}, "terms": {"on"}}} {
+		if w := r.form("gh:42", "/account/connectors/boinc/run", v); w.Code != 400 || !strings.Contains(w.Body.String(), "terms of use") {
+			t.Errorf("run form %v: HTTP %d", v, w.Code)
+		}
+	}
+	if qs, err := r.g.sci.requests("boinc", reqPending, "", 10); err != nil || len(qs) != 0 {
+		t.Fatalf("a request without the consent: %v %v", qs, err)
+	}
+	if w := r.form("gh:42", "/account/connectors/boinc/run", url.Values{"name": {"Ada"}, "terms": {"accept"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("run form: HTTP %d: %s", w.Code, w.Body)
+	}
+	if q := r.onlyPending(); q["kind"] != reqCreateLink || q["consent"] != true {
+		t.Fatalf("create_link as the connector sees it: %v", q)
+	}
+
+	// Without a terms_url (TestRunOnConnector) there is no box and no consent.
+	r2 := newLinkRig(t, nil)
+	r2.addAccount("gh:42", StatusActive)
+	if strings.Contains(r2.page("gh:42"), `name="terms" value="accept"`) {
+		t.Error("a box for terms the connector has not set")
+	}
+}
+
 // A connector's accounts settings are checked at load.
 func TestConnectorAccountsConfigChecked(t *testing.T) {
 	good := ConnectorAccounts{Name: "BOINC", AttachURL: "https://b.test/p/", AddressDomain: "nomail.b.test"}
@@ -723,6 +756,7 @@ func TestConnectorAccountsConfigChecked(t *testing.T) {
 		func(a *ConnectorAccounts) { a.AttachURL = "http://b.test/p/" },
 		func(a *ConnectorAccounts) { a.AttachURL = "https://user@b.test/p/" },
 		func(a *ConnectorAccounts) { a.KeyURL = "javascript:alert(1)" },
+		func(a *ConnectorAccounts) { a.TermsURL = "http://b.test/p/info.php" },
 		func(a *ConnectorAccounts) { a.AttachCommand = "boinccmd\n--project_attach" },
 		func(a *ConnectorAccounts) { a.AddressDomain = "" },
 		func(a *ConnectorAccounts) { a.AddressDomain = "Nomail.Test" },

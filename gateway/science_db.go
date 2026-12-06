@@ -180,6 +180,9 @@ var scienceMigrations = []string{
 	// 5: a pilot's tier (connector.go, pilot_tiers): the kind of pilot the connector created it for. ''
 	// for pilots created before tiers, or by a connector without them.
 	`ALTER TABLE pilots ADD COLUMN tier TEXT NOT NULL DEFAULT '';`,
+	// 6: a create_link request's consent (connector_requests.go): 1 if the person accepted the
+	// connector's terms of use on the form (ConnectorAccounts.TermsURL), which the connector passes on.
+	`ALTER TABLE connector_requests ADD COLUMN consent INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // scienceDB is the open database.

@@ -132,6 +132,10 @@ type ConnectorAccounts struct {
 	AttachCommand string `json:"attach_command,omitempty"`
 	// KeyURL, if set, is the page where people find the key to claim a user with (https).
 	KeyURL string `json:"key_url,omitempty"`
+	// TermsURL, if set, is the connector's terms of use (https). "Run on" then asks the person to accept
+	// them, and the request carries the consent to the connector, which passes it on (BOINC:
+	// create_account.php records it, as a project with account_creation_rpc_require_consent asks).
+	TermsURL string `json:"terms_url,omitempty"`
 	// AddressDomain: a user the connector creates for a person gets a pseudonymous address at this
 	// domain unless they give their own ("nomail.aisathome.org"; mail to it should be dropped).
 	AddressDomain string `json:"address_domain"`
@@ -326,8 +330,8 @@ func (a *ConnectorAccounts) check() error {
 	if n := strings.TrimSpace(a.Name); n == "" || len(n) > 40 || n != a.Name {
 		return errors.New("name: 1-40 characters")
 	}
-	for _, u := range []struct{ field, v string }{{"attach_url", a.AttachURL}, {"key_url", a.KeyURL}} {
-		if u.v == "" && u.field == "key_url" {
+	for _, u := range []struct{ field, v string }{{"attach_url", a.AttachURL}, {"key_url", a.KeyURL}, {"terms_url", a.TermsURL}} {
+		if u.v == "" && u.field != "attach_url" {
 			continue
 		}
 		p, err := url.Parse(u.v)

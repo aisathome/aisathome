@@ -150,8 +150,9 @@ type Account struct {
 // RPC is the project's stock web RPCs.
 type RPC interface {
 	// CreateAccount makes a user (create_account.php) and returns its account key. With an address
-	// that already has a user and the same password hash, BOINC returns that user's key.
-	CreateAccount(ctx context.Context, email, passwdHash, userName string) (string, error)
+	// that already has a user and the same password hash, BOINC returns that user's key. consent: the
+	// person accepted the project's terms of use; BOINC records it with a new user (the consent table).
+	CreateAccount(ctx context.Context, email, passwdHash, userName string, consent bool) (string, error)
 	// AccountInfo looks a user up by its account key (am_get_info.php).
 	AccountInfo(ctx context.Context, accountKey string) (Account, error)
 }
