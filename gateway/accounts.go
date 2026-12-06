@@ -194,6 +194,12 @@ type Account struct {
 	// operator terms are accepted), ServeScience, or "" (not chosen yet: science only; creating or linking a
 	// node under the line that says so chooses ServeChat). servesChat is the one rule that reads it.
 	Serve string `json:"serve,omitempty"`
+	// ServeAsk: migrate reset Serve to science only (accountsSchema 1); the account page asks until the
+	// account chooses (ChooseServe or SetServe clear it).
+	ServeAsk bool `json:"serve_ask,omitempty"`
+	// PrefFromKeys: migrate set NodePref to only my nodes because a key had not allowed other people's
+	// nodes; the page says so until the account saves "Where your requests run" (SetNodePref clears it).
+	PrefFromKeys bool `json:"pref_from_keys,omitempty"`
 	// PilotChatOn is the pilots' own switch before Serve replaced it (accountsSchema 1): read once by
 	// migrate, then dropped.
 	PilotChatOn bool `json:"pilot_chat_on,omitempty"`

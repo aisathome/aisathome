@@ -962,11 +962,12 @@ are outside the rule.
   is an acceptance, not a choice: it never turns chat on. The withdrawal is recorded with its time; a
   connector's record of an acceptance from before it (or from before the account's own acceptance)
   changes nothing.
-- **Migration** (accounts file `schema` 1): an account that had switched its nodes to science only
-  keeps science only; one that had accepted the terms gets chat and API only if it had no connector
-  user or had also turned on chat on its pilots; one with a connector user otherwise gets science only;
-  any other has not chosen yet. An account with an API key whose box "Run requests through nodes
-  operated by other people" was unticked gets "only my nodes".
+- **Migration** (accounts file `schema` 1): every account starts at science only, whatever its nodes,
+  pilots or terms did before, and the account page asks it to choose ("We simplified this. Choose what
+  your machines serve.", with the setting at the top) until it does (`serve_ask`); its acceptance of the
+  terms is kept. An account with an API key whose box "Run requests through nodes operated by other
+  people" was unticked gets "only my nodes", and the page says why until it saves that setting
+  (`pref_from_keys`).
   A form from a page opened before (the per-key box, the old node preference, the old "Accept the
   operator terms") changes nothing; the old "Science only on my nodes" still chooses science only.
   `chat_on_pilots: false` (or `serve: science`) through the API withdraws the terms as the page does.

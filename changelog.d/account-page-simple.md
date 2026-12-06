@@ -10,9 +10,9 @@ section: Changed
   and the pilots' own switch, which could contradict each other. **Where your requests run**, "Any
   node", "My nodes first" or "Only my nodes", is one account setting that every API key follows,
   requests with tools included; the per-key box "Run requests through nodes operated by other
-  people" is gone. Existing accounts keep the safe value: chat and API only where it was allowed for
-  nodes and pilots alike, and "Only my nodes" for an account with a key whose box was unticked.
+  people" is gone. Every existing account starts at "Science only" and the page asks it to choose once;
+  an account with a key whose box was unticked gets "Only my nodes", and the page says why.
   `PATCH /v1/account/settings` takes `{"serve": "science" | "chat"}`; `chat_on_pilots` still works
   and now sets the same setting. Nodes are deleted with "Delete" (and a confirmation), their ids
   moved to a details line; numbers have thousands separators; "Claim" shows only before a BOINC
-  account is linked. (gateway)
+  account is linked, "Update the key" after. (gateway)
