@@ -33,3 +33,15 @@ func withRoutingForTest(g *Gateway) *Gateway {
 	g.wake = make(chan struct{})
 	return g
 }
+
+// newRoutingStateForTest is a routing state as New gives one, holding nodes, without a Gateway: for the
+// tests of its own operations.
+func newRoutingStateForTest(nodes ...*nodeConn) *routingState {
+	rs := &routingState{node: map[string]*nodeConn{}, tokens: map[string]NodeToken{}, known: map[string]time.Time{},
+		flaps: map[string]*flapState{}, waiting: map[*route]struct{}{}, science: map[*sciRun]struct{}{},
+		wake: make(chan struct{})}
+	for _, n := range nodes {
+		rs.node[n.id] = n
+	}
+	return rs
+}

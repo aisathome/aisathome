@@ -24,6 +24,7 @@ package gateway
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -72,19 +73,19 @@ func (sr *sciRun) freeBy(fallback time.Time) time.Time {
 }
 
 // addScience registers a science request that holds a slot on n.
-func (g *Gateway) addScience(n *nodeConn) *sciRun {
+func (rs *routingState) addScience(n *nodeConn) *sciRun {
 	sr := &sciRun{n: n, start: time.Now(), stop: make(chan struct{}), freed: make(chan struct{})}
-	g.mu.Lock()
-	g.science[sr] = struct{}{}
-	g.mu.Unlock()
+	rs.mu.Lock()
+	rs.science[sr] = struct{}{}
+	rs.mu.Unlock()
 	return sr
 }
 
 // dropScience forgets a science request whose slot is free again.
-func (g *Gateway) dropScience(sr *sciRun) {
-	g.mu.Lock()
-	delete(g.science, sr)
-	g.mu.Unlock()
+func (rs *routingState) dropScience(sr *sciRun) {
+	rs.mu.Lock()
+	delete(rs.science, sr)
+	rs.mu.Unlock()
 	close(sr.freed)
 }
 
@@ -99,17 +100,19 @@ func (g *Gateway) preempts(class string) (time.Duration, bool) {
 // preemptFor stops the science request that started last on a node rt could use, judged at
 // rt's own placement threshold, and returns it (nil: none runs there). A request already
 // preempted for another waiter is not chosen again. prev is the one rt preempted before (nil:
-// none): while its slot is not free (it is still registered), rt preempts no other.
-func (g *Gateway) preemptFor(rt *route, prev *sciRun) *sciRun {
+// none): while its slot is not free (it is still registered), rt preempts no other. The check of prev
+// and the choice of the next are one hold of the lock. log takes the line on the preemption, under the
+// lock (routingState).
+func (rs *routingState) preemptFor(rt *route, prev *sciRun, log *slog.Logger) *sciRun {
 	now := time.Now()
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if _, held := g.science[prev]; prev != nil && held {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if _, held := rs.science[prev]; prev != nil && held {
 		return nil
 	}
-	threshold := g.thresholdLocked(rt, now)
+	threshold := rs.thresholdLocked(rt, now)
 	var last *sciRun
-	for sr := range g.science {
+	for sr := range rs.science {
 		if sr.taken || !rt.usable(sr.n, now, threshold) {
 			continue
 		}
@@ -120,7 +123,7 @@ func (g *Gateway) preemptFor(rt *route, prev *sciRun) *sciRun {
 	if last != nil {
 		last.taken = true
 		close(last.stop)
-		g.log.Info("preempting a science request for a person", "node", last.n.id, "for", rt.class,
+		log.Info("preempting a science request for a person", "node", last.n.id, "for", rt.class,
 			"ran_s", int(now.Sub(last.start).Seconds()))
 	}
 	return last

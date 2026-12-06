@@ -20,14 +20,14 @@ import (
 const (
 	maxGatewayFields  = 74  // fields of Gateway (an embedded struct counts as one)
 	maxRoutingFields  = 10  // fields of routingState, embedded in Gateway: its fields are not counted above
-	maxGatewayMethods = 272 // methods declared on Gateway or *Gateway
-	maxFilesGatewayMu = 17  // non-test files that use the field Gateway.mu (lock, unlock or any other use)
-	maxFilesNodeMap   = 15  // non-test files that use the field Gateway.node (index, range, len, delete, ...)
-	maxUsesGatewayMu  = 114 // uses of the field Gateway.mu in non-test files (Lock, Unlock, TryLock, any other use)
+	maxGatewayMethods = 259 // methods declared on Gateway or *Gateway
+	maxFilesGatewayMu = 15  // non-test files that use the field Gateway.mu (lock, unlock or any other use)
+	maxFilesNodeMap   = 14  // non-test files that use the field Gateway.node (index, range, len, delete, ...)
+	maxUsesGatewayMu  = 90  // uses of the field Gateway.mu in non-test files (Lock, Unlock, TryLock, any other use)
 	// uses of nodeConn.routing in non-test files, outside the methods of routingState and the route
 	// predicates in routingPredicates: a node's routing flags are guarded by the routing lock, and pick
 	// hands out the node; later steps take this to zero.
-	maxUsesNodeRouting = 51
+	maxUsesNodeRouting = 50
 )
 
 // routingPredicates are the methods of route that read a node's routing flags (nodeConn.routing). They
@@ -39,7 +39,8 @@ var routingPredicates = map[string]bool{"allows": true, "own": true, "gatedBy": 
 // reach its routing lock (mu) and its node map (node) directly, and the uses of that lock. A use inside
 // a method of routingState, the type that owns them, does not count: those are the routing state's own.
 // It also counts the uses of a node's routing flags (nodeConn.routing) outside that type's methods and
-// the route predicates that read them under its lock (routingPredicates).
+// the route predicates that read them under its lock (routingPredicates). A routing: key in a nodeConn
+// literal is not a use: it sets the flags of a node not yet shared (connector.pilotProbe).
 //
 // It parses the package's non-test files as the Linux build sees them and type-checks them with go/types,
 // so a use counts by the field it resolves to, whatever the variable is called (g.mu, gw.mu, rl.g.mu) and
