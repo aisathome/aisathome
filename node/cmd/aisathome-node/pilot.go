@@ -52,6 +52,9 @@ func splitWorkUnit(args []string) (own, wu []string, marked bool) {
 // BOINC's wrapper with boinc/job.xml. Its log goes to stderr, which BOINC uploads with the
 // result; llama-server's output goes to a capped file in the task's folder instead.
 func runPilot(args []string, stderr io.Writer) int {
+	// Windows: the wrapper gives the task only job.xml's <setenv> entries; without SystemRoot no
+	// socket works (pilot.PrepareEnv). First, before anything could open one.
+	envSet := pilot.PrepareEnv()
 	args, wuArgs, marked := splitWorkUnit(args)
 	fs := flag.NewFlagSet("pilot", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -115,6 +118,9 @@ func runPilot(args []string, stderr io.Writer) int {
 		o.CacheRAMMiB = *cacheRAM
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
+	if len(envSet) > 0 {
+		log.Info("environment completed", "set", envSet)
+	}
 	var engineOut io.Writer
 	if *engineLog != "" {
 		f, err := openLog(*engineLog, maxLogBytes)
@@ -125,7 +131,9 @@ func runPilot(args []string, stderr io.Writer) int {
 		defer f.Close()
 		engineOut = f
 	}
-	// BOINC's wrapper asks the task to end with SIGTERM and kills it 10 s later (--stop-budget).
+	// BOINC's wrapper asks the task to end with SIGTERM and kills it 10 s later (--stop-budget). On
+	// Windows it sends nothing: it ends the pilot and the engine with TerminateProcess at once
+	// (kill_descendants in BOINC's lib/proc_control.cpp), so there is no drain there.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return pilot.Run(ctx, o, pilot.Deps{Log: log, EngineOutput: engineOut, ModelPin: pilotModelPin}).Code

@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -105,6 +107,50 @@ func TestLlamaServerSmoke(t *testing.T) {
 		stopEngine(t, s)
 	})
 
+	// On Windows, the pilot's engine as it runs it: in its sandbox (low integrity, a job of one
+	// process, sandbox_windows.go), with its API key file and model outside the scratch folder, the
+	// only one it may write. It loads the model, reads the key and serves.
+	if runtime.GOOS == "windows" {
+		t.Run("sandboxed", func(t *testing.T) {
+			dir := t.TempDir()
+			scratch := filepath.Join(dir, "engine-tmp")
+			if err := os.Mkdir(scratch, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			key := "smoke-key"
+			e := setup.Tiers[0].Engine(exe, model)
+			e.Port = freePort(t)
+			e.APIKeyFile = filepath.Join(dir, "engine.key")
+			if err := os.WriteFile(e.APIKeyFile, []byte(key+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			c := Command{Path: e.Exe, Args: e.Args(), Env: append(e.Env(), "TEMP="+scratch, "TMP="+scratch, "CUDA_CACHE_PATH="+scratch),
+				Sandbox: LlamaSandbox(e.Exe, "", []string{model, e.APIKeyFile}, scratch, e.Port)}
+			s := serveCommand(t, e, c)
+			for _, k := range []string{"", key} {
+				req, _ := http.NewRequest("GET", e.Upstream()+"/v1/models", nil)
+				if k != "" {
+					req.Header.Set("Authorization", "Bearer "+k)
+				}
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				if want := map[bool]int{false: 401, true: 200}[k != ""]; resp.StatusCode != want {
+					t.Errorf("models with key %q: %d, want %d", k, resp.StatusCode, want)
+				}
+			}
+			if st := s.sup.Status(); st.State != StateRunning {
+				t.Errorf("state %s", st.State)
+			}
+			stopEngine(t, s)
+		})
+	}
+
 	// The thinking budget: with a budget of a few tokens, the budget message (passed as one
 	// argument with spaces, parentheses and a semicolon) ends the model's thinking.
 	t.Run("reasoning budget", func(t *testing.T) {
@@ -148,8 +194,14 @@ func serveEngine(t *testing.T, e setup.EngineSettings) *running {
 	if err := e.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	return serveCommand(t, e, Command{Path: e.Exe, Args: e.Args(), Env: e.Env()})
+}
+
+// serveCommand runs c, e's engine, under a supervisor and waits for its /health.
+func serveCommand(t *testing.T, e setup.EngineSettings, c Command) *running {
+	t.Helper()
 	r := &running{out: &lockedWriter{}, done: make(chan error, 1)}
-	r.sup = New(Command{Path: e.Exe, Args: e.Args(), Env: e.Env()}, Options{Output: r.out})
+	r.sup = New(c, Options{Output: r.out})
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
 	go func() { r.done <- r.sup.Run(ctx) }()

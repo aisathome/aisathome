@@ -3,10 +3,14 @@
 #
 #   boinc/app-version.sh --version 1 --wrapper <BOINC wrapper, x86_64 Linux> \
 #     --node <aisathome-node, linux/amd64> --bundle <aisathome-node-bundle-linux-amd64.tar.xz> \
-#     --out <dir> [--app pilot] [--plan-class cuda_big] [--beta] [--staging]
+#     --out <dir> [--app pilot] [--plan-class cuda_big] [--beta] [--staging] [--platform P]
 #
-# It writes <out>/<app>/<version>/x86_64-pc-linux-gnu__<plan class>/ with the four files and
-# version.xml, and lists the files to sign. Signing is offline, with the project's code-signing
+# It writes <out>/<app>/<version>/<platform>__<plan class>/ with the four files and
+# version.xml, and lists the files to sign. --platform is x86_64-pc-linux-gnu (the default) or
+# windows_x86_64: BOINC's Windows wrapper (.exe), aisathome-node built for windows/amd64 (.exe), the
+# Windows engine bundle (aisathome-node-bundle-windows-amd64.tar.xz) and job-windows.xml (or
+# job-windows-staging.xml); the two programs' physical names end in .exe, which Windows needs.
+# Signing is offline, with the project's code-signing
 # key (BOINC's sign_executable on the offline machine; a <file>.sig beside each file): this
 # script never sees a key. Each file's physical name carries the first 12 hex digits of its
 # SHA-256, because BOINC never lets a physical name change content, and the pilot unpacks the
@@ -16,11 +20,14 @@
 # production gateway; --staging takes job-staging.xml instead (the staging gateway), for the
 # staging apps, which must never be the production ones (a work unit cannot choose its app version).
 # The wrapper is the one boinc/wrapper/build.sh builds; the script says on stderr whether the
-# given file matches that build's pinned SHA-256 (boinc/wrapper/expected.sha256).
+# given file matches that build's pinned SHA-256 (boinc/wrapper/expected.sha256). On Windows it is
+# BOINC's own release asset, which boinc/wrapper/fetch-windows.sh fetches and checks
+# (expected-windows.sha256).
 set -euo pipefail
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
-version="" wrapper="" node="" bundle="" out="" app=pilot plan=cuda_big beta=0 job=job.xml
+usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+version="" wrapper="" node="" bundle="" out="" app=pilot plan=cuda_big beta=0 staging=0
+platform=x86_64-pc-linux-gnu
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version) version="${2:-}"; shift 2 ;;
@@ -31,7 +38,8 @@ while [[ $# -gt 0 ]]; do
     --app) app="${2:-}"; shift 2 ;;
     --plan-class) plan="${2:-}"; shift 2 ;;
     --beta) beta=1; shift ;;
-    --staging) job="job-staging.xml"; shift ;;
+    --staging) staging=1; shift ;;
+    --platform) platform="${2:-}"; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -44,20 +52,39 @@ done
 for f in "$wrapper" "$node" "$bundle"; do [[ -f "$f" ]] || { echo "no such file: $f" >&2; exit 1; }; done
 [[ "$bundle" == *.tar.xz ]] || { echo "--bundle must be the node's .tar.xz bundle" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
-"$here/wrapper/build.sh" --verify "$wrapper" >&2 \
-  || echo "note: --wrapper is not the pinned build of boinc/wrapper/build.sh" >&2
+# magic <file>: its first two bytes as hex (7f45: ELF, 4d5a: a Windows program).
+magic() { head -c2 "$1" | od -An -tx1 | tr -d ' \n'; }
+case "$platform" in
+  x86_64-pc-linux-gnu)
+    job="job.xml"; [[ $staging = 0 ]] || job="job-staging.xml"
+    exe="" stem="aisathome-node-bundle-linux-amd64" want=7f45
+    "$here/wrapper/build.sh" --verify "$wrapper" >&2 \
+      || echo "note: --wrapper is not the pinned build of boinc/wrapper/build.sh" >&2 ;;
+  windows_x86_64)
+    job="job-windows.xml"; [[ $staging = 0 ]] || job="job-windows-staging.xml"
+    exe=".exe" stem="aisathome-node-bundle-windows-amd64" want=4d5a
+    "$here/wrapper/fetch-windows.sh" --verify "$wrapper" >&2 \
+      || echo "note: --wrapper is not BOINC's pinned Windows wrapper (boinc/wrapper/fetch-windows.sh)" >&2 ;;
+  *) echo "--platform: x86_64-pc-linux-gnu or windows_x86_64" >&2; exit 2 ;;
+esac
+# The programs must be built for the platform: a Linux node in a Windows app version would fail on
+# every host, after the download.
+for f in "$wrapper" "$node"; do
+  [[ "$(magic "$f")" == "$want" ]] || { echo "$f is not a program for $platform" >&2; exit 2; }
+done
+[[ "$(basename "$bundle")" == "$stem"* ]] || { echo "--bundle must be $stem.tar.xz for $platform" >&2; exit 2; }
 
-dir="$out/$app/$version/x86_64-pc-linux-gnu__$plan"
+dir="$out/$app/$version/${platform}__$plan"
 [[ ! -e "$dir" ]] || { echo "$dir exists; a published app version never changes" >&2; exit 1; }
 mkdir -p "$dir"
 
 h() { sha256sum "$1" | cut -c1-12; }
 # name <file> <stem> <ext>: the file's physical name.
 name() { echo "$2_$(h "$1")$3"; }
-w="$(name "$wrapper" wrapper "")"
-n="$(name "$node" aisathome-node "")"
+w="$(name "$wrapper" wrapper "$exe")"
+n="$(name "$node" aisathome-node "$exe")"
 j="$(name "$here/$job" job .xml)"
-b="$(name "$bundle" aisathome-node-bundle-linux-amd64 .tar.xz)"
+b="$(name "$bundle" "$stem" .tar.xz)"
 install -m 0755 "$wrapper" "$dir/$w"
 install -m 0755 "$node" "$dir/$n"
 install -m 0644 "$here/$job" "$dir/$j"

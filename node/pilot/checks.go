@@ -114,12 +114,18 @@ func listDevices(ctx context.Context, cmd engine.Command, out io.Writer) (Device
 	return Device{}, fmt.Errorf("the engine could not be started to list the GPUs: %s", basePaths(err.Error()))
 }
 
-// localPath is an absolute path in an error message.
-var localPath = regexp.MustCompile(`(/[^/\s:'"]+)+/([^/\s:'"]*)`)
+// localPath is an absolute path in an error message; winPath one on Windows (a drive letter or a
+// \\server\share, then folders separated by backslashes or slashes).
+var (
+	localPath = regexp.MustCompile(`(/[^/\s:'"]+)+/([^/\s:'"]*)`)
+	winPath   = regexp.MustCompile(`(?:[A-Za-z]:|\\\\[^\\/\s:'"]+)(?:[\\/][^\\/\s:'"]+)*[\\/]([^\\/\s:'"]*)`)
+)
 
 // basePaths keeps only the last element of each absolute path in s, for the pilot's log, which is
-// public: the folders above can name the volunteer.
-func basePaths(s string) string { return localPath.ReplaceAllString(s, ".../$2") }
+// public: the folders above can name the volunteer (C:\Users\<name>\...).
+func basePaths(s string) string {
+	return localPath.ReplaceAllString(winPath.ReplaceAllString(s, `...\$1`), ".../$2")
+}
 
 // pickTier chooses the tier: the one named, or with TierAuto the tier whose model file has the
 // model's size, else the card's tier. It says how it chose ("flag", "file" or "card").

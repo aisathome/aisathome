@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0
+package engine
+
+import (
+	"fmt"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// The engine's sandbox on Windows, where neither Landlock nor no_new_privs exist. A Command with a
+// Sandbox runs at low integrity, in a Job object that holds only it:
+//
+//   - Low integrity (a copy of the agent's own token with its mandatory label lowered to Low,
+//     S-1-16-4096): Windows' mandatory integrity control lets it write no file, folder or
+//     registry key that is not labelled Low (all of the volunteer's files, the BOINC client's data
+//     folder, the project folder, the task's slot), open no process of a higher level for anything
+//     but a few queries (it cannot write into the agent's or the BOINC client's memory, nor
+//     duplicate their handles), and send no window message to their windows (UIPI). The folders in
+//     Sandbox.Write are labelled Low before the start, so it can write there (its scratch folder).
+//   - The Job object: one active process (it cannot start a program, so a flaw in it cannot run
+//     one), no access to the clipboard, global atoms, other processes' window handles, desktops,
+//     display settings or system parameters, and on top of what every engine's job has (kill on
+//     close, die on an unhandled exception).
+//
+// What it does not do: low integrity does not stop reads (no-read-up is not set on files by
+// default), so the engine can read whatever the volunteer's account can, and it can open network
+// connections. Landlock limits both on Linux; on Windows that would take an AppContainer, whose
+// loopback isolation and GPU access the engine has not been tested with. llama-server listens on
+// 127.0.0.1 only and wants its key (the pilot's) for anything but /health.
+//
+// The sandbox fails closed: if the token or the label cannot be made, the engine does not start,
+// and the start fails with why.
+
+// sandboxApplied is what a Windows sandbox applies, for the log.
+const sandboxApplied = "low integrity; job: one process, no UI access, kill on close"
+
+// lowIntegrityToken is a primary token like the agent's own, with its integrity level set to Low.
+// Starting a process with a copy of one's own token needs no privilege (it is the documented way
+// to start a program at low integrity).
+func lowIntegrityToken() (windows.Token, error) {
+	var own windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(),
+		windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY|windows.TOKEN_ADJUST_DEFAULT|windows.TOKEN_ASSIGN_PRIMARY, &own); err != nil {
+		return 0, fmt.Errorf("opening the agent's token: %w", err)
+	}
+	defer own.Close()
+	var tok windows.Token
+	if err := windows.DuplicateTokenEx(own, 0, nil, windows.SecurityImpersonation, windows.TokenPrimary, &tok); err != nil {
+		return 0, fmt.Errorf("copying the agent's token: %w", err)
+	}
+	low, err := windows.CreateWellKnownSid(windows.WinLowLabelSid)
+	if err != nil {
+		tok.Close()
+		return 0, err
+	}
+	tml := windows.Tokenmandatorylabel{Label: windows.SIDAndAttributes{Sid: low, Attributes: windows.SE_GROUP_INTEGRITY}}
+	if err := windows.SetTokenInformation(tok, windows.TokenIntegrityLevel, (*byte)(unsafe.Pointer(&tml)), tml.Size()); err != nil {
+		tok.Close()
+		return 0, fmt.Errorf("setting the token's integrity level to Low: %w", err)
+	}
+	return tok, nil
+}
+
+// labelLow gives the folder at path a Low mandatory label that its files and folders inherit, so
+// a low-integrity engine may create and write files in it. Lowering a label on a folder the agent
+// owns needs no privilege.
+func labelLow(path string) error {
+	sd, err := windows.SecurityDescriptorFromString("S:(ML;OICI;NW;;;LW)")
+	if err != nil {
+		return err
+	}
+	sacl, _, err := sd.SACL()
+	if err != nil {
+		return err
+	}
+	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.LABEL_SECURITY_INFORMATION, nil, nil, nil, sacl); err != nil {
+		return fmt.Errorf("labelling the engine's folder Low: %w", err)
+	}
+	return nil
+}
+
+// sandboxJob adds the sandbox's limits to the engine's job: one active process, and the UI
+// restrictions.
+func sandboxJob(job windows.Handle) error {
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
+		windows.JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION | windows.JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+	info.BasicLimitInformation.ActiveProcessLimit = 1
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
+		return fmt.Errorf("limiting the engine's job to one process: %w", err)
+	}
+	ui := windows.JOBOBJECT_BASIC_UI_RESTRICTIONS{UIRestrictionsClass: windows.JOB_OBJECT_UILIMIT_DESKTOP |
+		windows.JOB_OBJECT_UILIMIT_DISPLAYSETTINGS | windows.JOB_OBJECT_UILIMIT_EXITWINDOWS |
+		windows.JOB_OBJECT_UILIMIT_GLOBALATOMS | windows.JOB_OBJECT_UILIMIT_HANDLES |
+		windows.JOB_OBJECT_UILIMIT_READCLIPBOARD | windows.JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS |
+		windows.JOB_OBJECT_UILIMIT_WRITECLIPBOARD}
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectBasicUIRestrictions,
+		uintptr(unsafe.Pointer(&ui)), uint32(unsafe.Sizeof(ui))); err != nil {
+		return fmt.Errorf("restricting the engine's job from the desktop: %w", err)
+	}
+	return nil
+}
+
+// prepareSandbox makes what a sandboxed start needs: the low-integrity token (the caller closes
+// it once the process is started) and the Low label on the folders the engine may write.
+func prepareSandbox(sb *Sandbox) (windows.Token, error) {
+	for _, d := range sb.Write {
+		if err := labelLow(d); err != nil {
+			return 0, err
+		}
+	}
+	return lowIntegrityToken()
+}

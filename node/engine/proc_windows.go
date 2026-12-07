@@ -42,13 +42,26 @@ func newJob() (windows.Handle, error) {
 }
 
 // startSys starts the engine suspended, puts it into a new job and only then lets it run, so
-// it never runs outside the job (nor could anything it starts).
-func (p *proc) startSys(*Sandbox) error { // the sandbox is Linux-only
+// it never runs outside the job (nor could anything it starts). With a sandbox (sandbox_windows.go)
+// it starts at low integrity and the job holds that one process, without access to the desktop.
+func (p *proc) startSys(sb *Sandbox) error {
 	job, err := newJob()
 	if err != nil {
 		return err
 	}
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED | createNoWindow}
+	if sb != nil {
+		tok, err := prepareSandbox(sb)
+		if err == nil {
+			defer tok.Close() // the process keeps its own copy
+			err = sandboxJob(job)
+		}
+		if err != nil {
+			windows.CloseHandle(job)
+			return fmt.Errorf("engine sandbox: %w", err)
+		}
+		p.cmd.SysProcAttr.Token = syscall.Token(tok)
+	}
 	if err := p.cmd.Start(); err != nil {
 		windows.CloseHandle(job)
 		return err
@@ -60,6 +73,9 @@ func (p *proc) startSys(*Sandbox) error { // the sandbox is Linux-only
 		return fmt.Errorf("starting the engine in its job object: %w", err)
 	}
 	p.sys.job = job
+	if sb != nil {
+		p.sandbox = sandboxApplied
+	}
 	return nil
 }
 

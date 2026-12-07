@@ -407,7 +407,8 @@ jobs:
           for r in $RESULTS; do [ "$r" = success ] || exit 1; done
 
   windows:
-    # The node agent on Windows, without a GPU: vet, build and unit tests of the node packages;
+    # The node agent on Windows, without a GPU: vet, build and unit tests of the node packages
+    # (with the BOINC pilot under BOINC's real Windows wrapper, and its engine's sandbox);
     # the pinned upstream llama.cpp build (the zips the installer ships), checked by SHA-256 and
     # run on the CPU with our flags and a small model; then the agent as a real Windows service
     # with its default files under %ProgramData%, running that llama-server as its child. There
@@ -427,6 +428,14 @@ jobs:
         run: go vet ./node/... ./protocol/...
       - name: go build (node)
         run: go build ./node/...
+      - name: BOINC's Windows wrapper, pinned
+        # For the BOINC pilot's test under the real wrapper (node/cmd/aisathome-node,
+        # wrapper_windows_test.go): fetched from BOINC's release and checked against
+        # boinc/wrapper/expected-windows.sha256.
+        shell: bash
+        run: |
+          boinc/wrapper/fetch-windows.sh "$RUNNER_TEMP/boinc-wrapper"
+          echo "AISATHOME_BOINC_WRAPPER=$(cygpath -w "$RUNNER_TEMP/boinc-wrapper/wrapper_26019_windows_x86_x64.exe")" >> "$GITHUB_ENV"
       - name: go test (node)
         # No -race: on Windows it needs cgo and a C toolchain. The test job runs the same
         # tests with it on Linux.

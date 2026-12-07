@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 )
 
-// Sandbox confines the engine process on Linux; other platforms ignore it. The engine starts with
+// Sandbox confines the engine process. On Windows the engine runs at low integrity in a Job object
+// of one process, and only Write is used (sandbox_windows.go); other platforms but Linux ignore
+// it. On Linux the engine starts with
 // no_new_privs (no setuid or file capability can raise what it may do) and, where the kernel has
 // Landlock, may touch the file system only below the paths listed, each with only the rights
 // listed. On Landlock ABI 1 and 2, which do not control truncation, a seccomp filter refuses

@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: Apache-2.0
+package pilot
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/windows"
+)
+
+// The test binary stands in for the pilot as BOINC's wrapper starts it, with PILOT_WIN_HELPER set:
+//
+//	env <prepare>     with only the wrapper's variables: (after PrepareEnv when prepare is "1")
+//	                  open a socket on 127.0.0.1, connect to it and look up localhost; print "ok"
+//	                  or the error
+//	parent <file>     start "child <file>", then wait to be killed
+//	child <file>      watch the parent with defaultParent: write its pid into file, then "gone"
+//	                  once it has ended
+func init() {
+	mode, arg, _ := strings.Cut(os.Getenv("PILOT_WIN_HELPER"), " ")
+	switch mode {
+	case "":
+		return
+	case "env":
+		if arg == "1" {
+			PrepareEnv()
+		}
+		fmt.Println(socketCheck())
+	case "parent":
+		exe, _ := os.Executable()
+		c := exec.Command(exe, "-test.run=^$")
+		c.Env = append(os.Environ(), "PILOT_WIN_HELPER=child "+arg)
+		if err := c.Start(); err != nil {
+			os.Exit(1)
+		}
+		time.Sleep(time.Minute)
+	case "child":
+		parent := defaultParent()
+		os.WriteFile(arg+".tmp", []byte(fmt.Sprint(parent())), 0o644)
+		os.Rename(arg+".tmp", arg)
+		for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if parent() == 0 {
+				os.WriteFile(arg+".tmp", []byte("gone"), 0o644)
+				os.Rename(arg+".tmp", arg)
+				break
+			}
+		}
+	}
+	os.Exit(0)
+}
+
+// socketCheck is what the pilot needs of the network stack: a listener on 127.0.0.1 (its engine's
+// port), a connection to it, and a name lookup (the gateway's).
+func socketCheck() string {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "listen: " + err.Error()
+	}
+	defer l.Close()
+	c, err := net.DialTimeout("tcp", l.Addr().String(), 5*time.Second)
+	if err != nil {
+		return "dial: " + err.Error()
+	}
+	c.Close()
+	if _, err := net.DefaultResolver.LookupHost(context.Background(), "localhost"); err != nil {
+		return "lookup: " + err.Error()
+	}
+	return "ok"
+}
+
+// helperOut runs the test binary in a helper mode with exactly env, as the wrapper would, and
+// returns its first line of output. It uses os.StartProcess: os/exec would add SYSTEMROOT.
+func helperOut(t *testing.T, mode string, env []string) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := os.StartProcess(exe, []string{exe, "-test.run=^$"}, &os.ProcAttr{
+		Env: append(env, "PILOT_WIN_HELPER="+mode), Files: []*os.File{nil, w, w}})
+	w.Close()
+	if err != nil {
+		r.Close()
+		t.Fatal(err)
+	}
+	line, _ := bufio.NewReader(r).ReadString('\n')
+	r.Close()
+	p.Wait()
+	return strings.TrimSpace(line)
+}
+
+// The wrapper starts the pilot with job.xml's <setenv> entries alone, so no SystemRoot. After
+// PrepareEnv the pilot can listen, connect and look names up. (Without it, sockets may fail with
+// WSAEPROVIDERFAILEDINIT; the log says what this Windows does.)
+func TestPrepareEnvWrapperEnvironment(t *testing.T) {
+	wrapperEnv := []string{"CUDA_VISIBLE_DEVICES=0"}
+	t.Logf("without PrepareEnv: %s", helperOut(t, "env 0", wrapperEnv))
+	if got := helperOut(t, "env 1", wrapperEnv); got != "ok" {
+		t.Errorf("with PrepareEnv: %s", got)
+	}
+	// It sets only what is missing.
+	t.Setenv("SystemRoot", `C:\Elsewhere`)
+	if set := PrepareEnv(); strings.Contains(strings.Join(set, " "), "SystemRoot") || os.Getenv("SystemRoot") != `C:\Elsewhere` {
+		t.Errorf("PrepareEnv replaced SystemRoot: %v", set)
+	}
+}
+
+// Windows does not give an orphan a new parent; defaultParent tells the wrapper's end by a handle.
+func TestDefaultParentWindows(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "child")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := exec.Command(exe, "-test.run=^$")
+	p.Env = append(os.Environ(), "PILOT_WIN_HELPER=parent "+file)
+	if err := p.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer p.Process.Kill()
+	read := func(want func(string) bool) string {
+		for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if b, err := os.ReadFile(file); err == nil && want(string(b)) {
+				return string(b)
+			}
+		}
+		b, _ := os.ReadFile(file)
+		t.Fatalf("child wrote %q", b)
+		return ""
+	}
+	if got := read(func(s string) bool { return s != "" }); got != fmt.Sprint(p.Process.Pid) {
+		t.Fatalf("parent pid %s, want %d", got, p.Process.Pid)
+	}
+	p.Process.Kill()
+	p.Wait()
+	read(func(s string) bool { return s == "gone" })
+}
+
+// On Windows the engine's key file has one entry in its DACL, protected from inheritance: its
+// owner's.
+func TestEngineKeyOwnerOnly(t *testing.T) {
+	p, err := writeEngineKey(t.TempDir(), "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sd, err := windows.GetNamedSecurityInfo(p, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sddl := sd.String()
+	if !strings.HasPrefix(sddl, "D:P") || strings.Count(sddl, "(") != 1 || !strings.Contains(sddl, u.User.Sid.String()) {
+		t.Errorf("key file DACL %s, want only %s, protected", sddl, u.User.Sid)
+	}
+	if b, err := os.ReadFile(p); err != nil || string(b) != "k\n" {
+		t.Errorf("key file %q %v", b, err)
+	}
+}
+
+// The Windows engine bundle: bin/llama-server.exe with its DLLs beside it, no lib/ folder. A
+// Linux bundle is refused here.
+func TestUnpackWindowsBundle(t *testing.T) {
+	const dir = "aisathome-node-bundle-windows-amd64"
+	src, dest := t.TempDir(), t.TempDir()
+	archive := filepath.Join(src, dir+"_abc123.tar.xz")
+	writeArchive(t, archive, []entry{
+		{name: dir + "/bin/llama-server.exe", body: "MZ", mode: 0o755},
+		{name: dir + "/bin/ggml-cuda.dll", body: "MZ", mode: 0o644},
+		{name: dir + "/BUILD-INFO", body: "llama_cpp_tag=b0\n", mode: 0o644},
+	})
+	exe, lib, err := Unpack(context.Background(), archive, dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dest, dir+"_abc123", dir, "bin", "llama-server.exe"); exe != want || lib != "" {
+		t.Errorf("exe %s lib %q, want %s and no lib folder", exe, lib, want)
+	}
+	linux := filepath.Join(src, "linux.tar.xz")
+	writeArchive(t, linux, bundleEntries()[:2])
+	if _, _, err := Unpack(context.Background(), linux, dest); err == nil || !strings.Contains(err.Error(), "llama-server.exe") {
+		t.Errorf("a Linux bundle on Windows: %v", err)
+	}
+}
