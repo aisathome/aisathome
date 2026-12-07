@@ -120,7 +120,8 @@ func (e *emailSignIn) deliver(ctx context.Context, to string, msg []byte) error 
 	if err := w.Close(); err != nil {
 		return err
 	}
-	return c.Quit()
+	c.Quit() // the server took the mail with its answer to the data: a QUIT that fails changes nothing
+	return nil
 }
 
 type mailBody struct {

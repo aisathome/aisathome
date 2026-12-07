@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"time"
@@ -51,20 +52,29 @@ func (g *Gateway) BanNotices(ctx context.Context) ([]BanNotice, error) {
 
 // SendBanNotice posts user's address ("" for none); the gateway mails it once. It returns whether
 // the mail went out, and why not.
-func (g *Gateway) SendBanNotice(ctx context.Context, user, email string) (bool, string, error) {
+func (g *Gateway) SendBanNotice(ctx context.Context, user, email string, bannedAt time.Time) (bool, string, error) {
 	var out struct {
 		Sent   bool   `json:"sent"`
 		Reason string `json:"reason"`
 	}
-	err := g.call(ctx, "POST", "/ban-notices/"+url.PathEscape(user), map[string]string{"email": email}, &out)
+	err := g.call(ctx, "POST", "/ban-notices/"+url.PathEscape(user), map[string]any{"email": email, "banned_at": bannedAt}, &out)
 	return out.Sent, out.Reason, err
 }
 
-// BanNotices hands the gateway the address of each user it lists, once: a notice the gateway settled
-// meanwhile (404) is done. A gateway from before ban notices (404 on the list) has none.
+// banNoticesPerPass bounds one pass: each post may wait on the gateway's mail server (up to 20 s), and
+// binds and reports wait behind the pass.
+const banNoticesPerPass = 5
+
+// BanNotices hands the gateway the address of each user it lists, once, at most banNoticesPerPass a
+// pass: a notice the gateway settled meanwhile (404) is done. A gateway from before ban notices (404 on
+// the list) has none. Addresses go only over https, or plain http to the same machine.
 func (b *Bridge) BanNotices(ctx context.Context) error {
 	addrs, ok := b.store.(Addresses)
 	if !ok {
+		return nil
+	}
+	if !privateChannel(b.cfg.Gateway) {
+		b.log.Warn("ban notices: not over plain http to another machine; set gateway to https")
 		return nil
 	}
 	list, err := b.gw.BanNotices(ctx)
@@ -75,6 +85,9 @@ func (b *Bridge) BanNotices(ctx context.Context) error {
 		return err
 	}
 	var errs []error
+	if len(list) > banNoticesPerPass {
+		list = list[:banNoticesPerPass] // the rest on the next passes
+	}
 	for _, n := range list {
 		id, err := strconv.ParseInt(n.User, 10, 64)
 		if err != nil || id <= 0 {
@@ -85,7 +98,7 @@ func (b *Bridge) BanNotices(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("ban notice for user %d: the address: %w", id, err))
 			continue
 		}
-		sent, why, err := b.gw.SendBanNotice(ctx, n.User, email)
+		sent, why, err := b.gw.SendBanNotice(ctx, n.User, email, n.BannedAt)
 		switch {
 		case statusOf(err) == http.StatusNotFound:
 			continue // settled already
@@ -97,4 +110,22 @@ func (b *Bridge) BanNotices(ctx context.Context) error {
 		b.log.Info("ban notice", "boinc_user", id, "sent", sent, "why", why)
 	}
 	return errors.Join(errs...)
+}
+
+// privateChannel: the gateway's URL is https, or plain http to a loopback address (a gateway on the same
+// machine, or a test).
+func privateChannel(gateway string) bool {
+	u, err := url.Parse(gateway)
+	if err != nil {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	h := u.Hostname()
+	if h == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(h)
+	return err == nil && ip.IsLoopback()
 }

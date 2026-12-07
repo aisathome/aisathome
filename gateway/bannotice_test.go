@@ -129,7 +129,15 @@ func (r *banRig) pendingUsers() []string {
 
 func (r *banRig) post(user, email string) (int, map[string]any) {
 	r.t.Helper()
-	return r.call("POST", banNoticesPath+"/"+user, testConnectorKey, map[string]any{"email": email})
+	at := r.clock().Format(time.RFC3339Nano) // no pending notice: any time
+	if _, out := r.call("GET", banNoticesPath, testConnectorKey, nil); out != nil {
+		for _, n := range out["notices"].([]any) {
+			if n := n.(map[string]any); n["user"] == user {
+				at = n["banned_at"].(string)
+			}
+		}
+	}
+	return r.call("POST", banNoticesPath+"/"+user, testConnectorKey, map[string]any{"email": email, "banned_at": at})
 }
 
 func TestBanNoticeOnlyForABanWithARule(t *testing.T) {
@@ -351,5 +359,51 @@ func TestBanNoticeText(t *testing.T) {
 	plain := strings.ReplaceAll(strings.ReplaceAll(body.String(), "=\r\n", ""), "\r\n", "\n")
 	if plain != want {
 		t.Fatalf("body:\n%q\nwant:\n%q", plain, want)
+	}
+}
+
+func TestBanNoticeStaleOrUnlinked(t *testing.T) {
+	r := newBanRig(t, true)
+	r.linked("gh:1", "5")
+	r.linked("gh:2", "6")
+	for _, id := range []string{"gh:1", "gh:2"} {
+		if err := r.g.accounts.BanAccount(id, "the terms of use, 4.2", r.clock()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := r.clock()
+	// gh:1 is let in and banned again between the connector's list and its post: the old post is stale.
+	if err := r.g.accounts.SetStatus("gh:1", StatusActive); err != nil {
+		t.Fatal(err)
+	}
+	r.advance(time.Minute)
+	if err := r.g.accounts.BanAccount("gh:1", "the terms of use, 4.4", r.clock()); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := r.call("POST", banNoticesPath+"/5", testConnectorKey, map[string]any{"email": "", "banned_at": first}); code != 404 {
+		t.Fatalf("a post for the earlier ban: HTTP %d, want 404", code)
+	}
+	if a, _, _ := r.g.accounts.Get("gh:1"); a.Ban.Notices[0].State != BanNoticePending {
+		t.Fatalf("the later ban's notice settled by a stale post: %+v", a.Ban.Notices[0])
+	}
+	// The operator unlinks gh:2's user (a mistaken link): its notice is gone.
+	if err := r.g.accounts.Unlink("gh:2", "boinc", "6"); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.pendingUsers(); len(got) != 1 || got[0] != "5" {
+		t.Fatalf("pending: %v, want [5]", got)
+	}
+	if code, _ := r.call("POST", banNoticesPath+"/6", testConnectorKey, map[string]any{"email": "x@example.org", "banned_at": first}); code != 404 {
+		t.Fatalf("an unlinked user's notice: HTTP %d, want 404", code)
+	}
+	// A post without the address (or the ban's time) settles nothing.
+	if code, _ := r.call("POST", banNoticesPath+"/5", testConnectorKey, map[string]any{"banned_at": r.clock()}); code != 400 {
+		t.Fatalf("a post without email: HTTP %d, want 400", code)
+	}
+	if code, _ := r.call("POST", banNoticesPath+"/5", testConnectorKey, map[string]any{"email": "x@example.org"}); code != 400 {
+		t.Fatalf("a post without banned_at: HTTP %d, want 400", code)
+	}
+	if len(r.mails()) != 0 {
+		t.Fatalf("mails: %+v", r.mails())
 	}
 }

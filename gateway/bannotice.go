@@ -7,7 +7,8 @@
 //     linked to. Holds (guards, the model check, held hosts) never ban and never mail; a ban without a
 //     rule mails nothing.
 //   - At most one per ban: a notice leaves "pending" for good in the accounts file, under its lock,
-//     before the mail goes out; a failed send is not tried again. Banning a banned account again adds
+//     before the mail goes out; a failed send, or a restart during the send, is not tried again (the
+//     owner's rule is one email, not a guaranteed one). Banning a banned account again adds
 //     nothing; an account let in again loses its ban, and a later ban is a new one.
 //   - The gateway never stores a connector user's address. The connector (the bridge, which reads
 //     BOINC's database) lists the pending notices (GET .../ban-notices), looks each user's address up
@@ -131,7 +132,7 @@ func (s *AccountStore) pendingBanNotices(connector string, now time.Time) []pend
 			continue
 		}
 		for _, n := range a.Ban.Notices {
-			if n.Connector == connector && n.State == BanNoticePending {
+			if n.Connector == connector && n.State == BanNoticePending && s.f.linkOwner(connector, n.User) == a {
 				out = append(out, pendingBan{User: n.User, BannedAt: a.Ban.At})
 			}
 		}
@@ -139,13 +140,17 @@ func (s *AccountStore) pendingBanNotices(connector string, now time.Time) []pend
 	return out
 }
 
-// settleBanNotice moves connector's pending notice for user to state (sent or no_address), once: it
-// returns the ban, or errNoBanNotice if there is no pending one within banNoticeWindow.
-func (s *AccountStore) settleBanNotice(connector, user, state string, now time.Time) (AccountBan, error) {
+// settleBanNotice moves connector's pending notice for user of the ban at bannedAt (as the list gave it)
+// to state (sent or no_address), once: it returns the ban, or errNoBanNotice if there is no pending one
+// within banNoticeWindow of that ban, or the user is no longer linked to the banned account (an operator
+// who unlinks a mistaken link takes its email away too). A post for an earlier ban never settles a later
+// one, whose address the connector has not looked up yet.
+func (s *AccountStore) settleBanNotice(connector, user string, bannedAt time.Time, state string, now time.Time) (AccountBan, error) {
 	var ban AccountBan
 	err := s.update(func(f *AccountsFile) error {
 		for _, a := range f.Accounts {
-			if a.Status != StatusBanned || a.Ban == nil || now.Sub(a.Ban.At) >= banNoticeWindow {
+			if a.Status != StatusBanned || a.Ban == nil || now.Sub(a.Ban.At) >= banNoticeWindow ||
+				!a.Ban.At.Equal(bannedAt) || f.linkOwner(connector, user) != a {
 				continue
 			}
 			for i := range a.Ban.Notices {
@@ -286,8 +291,8 @@ func (b *banNoticeAPI) list(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"notices": notices})
 }
 
-// post serves POST /v1/connectors/{id}/ban-notices/{user}, {"email"}: the user's address
-// at the connector ("" if it has none). The notice settles once: a real address gets the mail now
+// post serves POST /v1/connectors/{id}/ban-notices/{user}, {"email", "banned_at"}: the user's address
+// at the connector ("" if it has none) for the ban the list gave. The notice settles once: a real address gets the mail now
 // ({"sent": true}); a pseudonymous, missing or broken one, or a send that fails, settles it unsent
 // ({"sent": false, "reason"}). No pending notice: 404, as for one settled before.
 func (b *banNoticeAPI) post(w http.ResponseWriter, r *http.Request) {
@@ -298,13 +303,21 @@ func (b *banNoticeAPI) post(w http.ResponseWriter, r *http.Request) {
 	}
 	user := r.PathValue("user")
 	var body struct {
-		Email string `json:"email"`
+		Email    *string   `json:"email"`
+		BannedAt time.Time `json:"banned_at"`
 	}
 	if !decodeTaskBody(w, r, maxConnectorBody, &body) {
 		return
 	}
-	if !extIDRe.MatchString(user) {
+	switch {
+	case !extIDRe.MatchString(user):
 		apiError(w, http.StatusBadRequest, "user: the connector's own id, 1-64 letters, digits, '.', '_', ':' or '-'")
+		return
+	case body.Email == nil:
+		apiError(w, http.StatusBadRequest, `email: the user's address, or "" if it has none`)
+		return
+	case body.BannedAt.IsZero():
+		apiError(w, http.StatusBadRequest, "banned_at: the ban's time, as the list gave it")
 		return
 	}
 	out := b.outbox()
@@ -313,12 +326,12 @@ func (b *banNoticeAPI) post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := g.pilotNow()
-	addr, why := realAddress(body.Email, c.Accounts.AddressDomain)
+	addr, why := realAddress(*body.Email, c.Accounts.AddressDomain)
 	state := BanNoticeSent
 	if addr == "" {
 		state = BanNoticeNoAddress
 	}
-	ban, err := g.accounts.settleBanNotice(c.ID, user, state, now)
+	ban, err := g.accounts.settleBanNotice(c.ID, user, body.BannedAt, state, now)
 	if errors.Is(err, errNoBanNotice) {
 		apiError(w, http.StatusNotFound, err.Error())
 		return
