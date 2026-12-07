@@ -105,13 +105,13 @@ func TestBanEmailEndToEnd(t *testing.T) {
 		!strings.Contains(text, e2eTermsURL) {
 		t.Fatalf("mail to %s:\n%s", m.to, text)
 	}
-	// Once: more passes send nothing more, and the pseudonymous address and the held user got none.
+	// Once: more passes send nothing more (a post returns after the SMTP server answered), and the
+	// pseudonymous address and the held user got none.
 	for i := 0; i < 3; i++ {
 		if err := b.BanNotices(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
-	time.Sleep(100 * time.Millisecond)
 	if n := fs.count(); n != 1 {
 		t.Fatalf("%d mails, want 1", n)
 	}
