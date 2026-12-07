@@ -288,7 +288,7 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	}
 	// The engine's API key: a new one for each run, which only this pilot and the engine know.
 	key := newEngineKey()
-	// servedMark: this task's served marker is written (Config.BeforeDone, or the tick loop).
+	// servedMark: this task's served marker is written (Config.AfterDone, or the tick loop).
 	var servedMark atomic.Bool
 	// engineClient reaches the engine (over its Unix socket on Windows); set once the engine's
 	// settings are made, before anything asks it.
@@ -468,8 +468,8 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 		Dir: filepath.Dir(exe), Sandbox: engine.LlamaSandbox(exe, libDir, []string{o.Model, s.APIKeyFile}, scratch, s.Port)}
 	if runtime.GOOS == "windows" {
 		cmd.Env = append(cmd.Env, "TEMP="+scratch, "TMP="+scratch)
-		// Reads are not limited there: hide the task's own secrets from the engine (the client's
-		// init_data.xml in the slot holds the account key; the credential file).
+		// Reads are not limited there: hide the secrets from the engine (the client's
+		// init_data.xml in the slot and its account files hold the account key; the credential).
 		cmd.Sandbox.Hide = secretFiles(d.WorkDir, o.CredentialFile, o.ProjectDir)
 	}
 	if libDir != "" {
@@ -529,9 +529,9 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	cfg := node.Config{GatewayURL: o.Gateway, Token: cred, Upstream: s.Upstream(), UpstreamKey: key, UpstreamTransport: s.Transport(),
 		Models: []protocol.ModelInfo{s.ModelInfo()}, Preset: s.Preset(tier.Name), EngineControl: eng,
 		Watchdog: -1, // a dead gateway ends the pilot by the idle rule, not by a restart
-		// The served marker goes in before the gateway counts the first answer: on Windows the
-		// wrapper may end the pilot with TerminateProcess at any moment after that.
-		BeforeDone: func() {
+		// The served marker goes in as soon as the first answer's done message is sent: on Windows
+		// the wrapper may end the pilot with TerminateProcess at any moment.
+		AfterDone: func() {
 			if !servedMark.Load() && markServed(o, log, false) {
 				servedMark.Store(true)
 			}
@@ -590,8 +590,8 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	w := watch{o: o, start: start, lastActive: start, nextSlice: start.Add(o.Slice)}
 	reason := ""
 	gone := false // the wrapper is gone: the client killed it and may give the GPU to another task now
-	// marked: this task's served marker is written. It is written before the gateway is told of
-	// the first answer (BeforeDone), not only at the end: on Windows the wrapper ends the pilot
+	// marked: this task's served marker is written. It is written once the gateway is sent the
+	// first answer's done message (AfterDone), not only at the end: on Windows the wrapper ends the pilot
 	// with TerminateProcess (no SIGTERM, no end), and a later run of the task must still know that
 	// this one served. A write that failed there is tried again at each tick (and logged once).
 	marked, markWarned := false, false
@@ -1045,7 +1045,8 @@ func readCredentialFile(path, projectDir string) ([]byte, error) {
 // secretFiles are the task's files the engine must not read, those that exist: the client's
 // init_data.xml in the slot folder (it holds the volunteer's account key, which the pilot never
 // reads), the credential file and, if it is a BOINC link, the file in the project folder it leads
-// to (the one readCredential read).
+// to (the one readCredential read). When slot is a BOINC slot folder, also the client's own files
+// that hold the same key or control it (clientSecrets).
 func secretFiles(slot, credential, projectDir string) []string {
 	var out []string
 	add := func(p string) {
@@ -1059,6 +1060,9 @@ func secretFiles(slot, credential, projectDir string) []string {
 		}
 	}
 	add(filepath.Join(slot, "init_data.xml"))
+	for _, p := range clientSecrets(slot) {
+		add(p)
+	}
 	if credential == "" {
 		return out
 	}
@@ -1082,6 +1086,33 @@ func secretFiles(slot, credential, projectDir string) []string {
 		}
 	}
 	return out
+}
+
+// clientSecrets are the BOINC client's files in its data folder (slot's grandparent, when slot is
+// <data>/slots/N beside a client_state.xml) that the engine must not read: every attached project's
+// account key (account_*.xml, and sched_request_*.xml, which the client writes before each
+// scheduler request), and the GUI RPC password (gui_rpc_auth.cfg), which would let a program that
+// can reach 127.0.0.1 run the client. Those that appear after the pilot starts (a project attached
+// later) are not included.
+func clientSecrets(slot string) []string {
+	abs, err := filepath.Abs(slot)
+	if err != nil {
+		return nil
+	}
+	slots := filepath.Dir(abs)
+	if !strings.EqualFold(filepath.Base(slots), "slots") {
+		return nil
+	}
+	data := filepath.Dir(slots)
+	if fi, err := os.Stat(filepath.Join(data, "client_state.xml")); err != nil || !fi.Mode().IsRegular() {
+		return nil
+	}
+	var out []string
+	for _, pat := range []string{"account_*.xml", "sched_request_*.xml"} {
+		m, _ := filepath.Glob(filepath.Join(data, pat))
+		out = append(out, m...)
+	}
+	return append(out, filepath.Join(data, "gui_rpc_auth.cfg"))
 }
 
 // errOutsideProject: a link to the credential leads out of the project folder.
@@ -1174,13 +1205,15 @@ func Unpack(ctx context.Context, archive, dir string) (exe, lib string, err erro
 	}
 	name := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(archive), ".xz"), ".tar")
 	dest := filepath.Join(dir, name)
+	// Partial unpacks of killed pilots go first, also when the engine is already unpacked: they
+	// would otherwise stay there for good once every later pilot reuses the finished copy.
+	removeStaleUnpacks(dir, time.Now().Add(-staleUnpack))
 	if exe, lib, err := findEngine(dest); err == nil {
 		return exe, lib, nil
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", "", fmt.Errorf("engine folder: %w", err)
 	}
-	removeStaleUnpacks(dir, time.Now().Add(-staleUnpack))
 	tmp, err := os.MkdirTemp(dir, ".unpack-")
 	if err != nil {
 		return "", "", fmt.Errorf("engine folder: %w", err)

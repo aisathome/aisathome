@@ -301,12 +301,15 @@ What is different on Windows:
   no process of the pilot's or the client's for writing, and send no message to their windows;
   and in a **Job object** that holds that one process (it cannot start a program), without the
   clipboard, global atoms, others' window handles, desktops or system settings, and killed when
-  the pilot ends however it ends. The task's own secrets, the client's `init_data.xml` in the slot
-  (the account key) and the credential file, get a no-read-up label at Medium, so the engine
-  cannot read them (where the volunteer's account may relabel them, which it normally may; the log
-  says how many). **What Linux has and Windows does not:** other reads are not limited (the engine
-  can read what the volunteer's account can, the client's other account files and other tasks'
-  slots among them), nor is the network (it could open connections; Landlock ABI 4 stops TCP on Linux). Both need a
+  the pilot ends however it ends. The secrets get a no-read-up label at Medium, so the engine
+  cannot read them: the client's `init_data.xml` in the slot and its `account_*.xml` and
+  `sched_request_*.xml` (account keys), its `gui_rpc_auth.cfg` (control of the client), and the
+  credential file. That works where the volunteer's account may relabel them, which it normally
+  may (not under a service install, whose task account cannot read them anyway); the log says
+  how many. The labels stay after the task, harmless to programs at Medium. **What Linux has and
+  Windows does not:** other reads are not limited (the engine can read what the volunteer's
+  account can, other tasks' slots and the account file of a project attached after the start
+  among them), nor is the network (it could open connections; Landlock ABI 4 stops TCP on Linux). Both need a
   flaw in llama-server first. An AppContainer would limit both; whether CUDA and an `AF_UNIX`
   socket work in one is untested. As on Linux, the card is listed
   again inside the sandbox before the model loads: a driver whose CUDA does not start at low

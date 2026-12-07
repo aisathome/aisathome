@@ -480,7 +480,8 @@ jobs:
           $env:AISATHOME_SMOKE_MODEL = Join-Path $env:RUNNER_TEMP 'llama\smoke-model.gguf'
           # A second, ordinary account: the sandboxed run checks that it cannot reach or take the
           # engine's Unix socket (CreateProcessWithLogonW, through the Secondary Logon service).
-          $pw = 'Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 16)
+          # 14 characters: net user asks for a confirmation (and fails without a console) above.
+          $pw = 'Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 10)
           net user aisathome-probe $pw /add | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'net user failed' }
           Start-Service seclogon -ErrorAction SilentlyContinue

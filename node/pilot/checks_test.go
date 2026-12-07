@@ -766,8 +766,8 @@ func TestStaleLockNotRemovable(t *testing.T) {
 	}
 }
 
-// The files the Windows sandbox hides from the engine: the slot's init_data.xml (the account key)
-// and the credential, with the project file a BOINC soft link leads to; never a file outside the
+// The files the Windows sandbox hides from the engine: the slot's init_data.xml (the account key),
+// the client's own files with account keys or its GUI RPC password, and the credential, with the project file a BOINC soft link leads to; never a file outside the
 // project folder, which the pilot would not have read either, nor a file that does not exist.
 func TestSecretFiles(t *testing.T) {
 	base := t.TempDir()
@@ -811,6 +811,19 @@ func TestSecretFiles(t *testing.T) {
 	}
 	if got := secretFiles(filepath.Join(base, "none"), "", project); len(got) != 0 {
 		t.Errorf("nothing there: %q", got)
+	}
+	// In a BOINC data folder (a client_state.xml beside slots/), the client's account files,
+	// scheduler requests and GUI RPC password too; not its other files.
+	for _, f := range []string{"client_state.xml", "account_example.org_x.xml", "account_other.net.xml",
+		"sched_request_example.org_x.xml", "gui_rpc_auth.cfg", "statistics_example.org_x.xml"} {
+		os.WriteFile(filepath.Join(base, f), []byte("x"), 0o600)
+	}
+	got := norm(secretFiles(slot, "", project))
+	want := abs(filepath.Join(slot, "init_data.xml"), filepath.Join(base, "account_example.org_x.xml"),
+		filepath.Join(base, "account_other.net.xml"), filepath.Join(base, "sched_request_example.org_x.xml"),
+		filepath.Join(base, "gui_rpc_auth.cfg"))
+	if !slices.Equal(got, want) {
+		t.Errorf("in a BOINC data folder: %q, want %q", got, want)
 	}
 }
 

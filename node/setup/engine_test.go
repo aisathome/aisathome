@@ -170,12 +170,16 @@ func TestEngineSocket(t *testing.T) {
 	if e.Upstream() != SocketUpstream {
 		t.Errorf("upstream %s", e.Upstream())
 	}
-	for _, bad := range []string{filepath.Join(dir, "engine"), "/" + strings.Repeat("x", 110) + ".sock"} {
+	for _, bad := range []string{filepath.Join(dir, "engine"), "/" + strings.Repeat("x", 110) + ".sock", filepath.Join(dir, "a,b.sock")} {
 		b := e
 		b.Socket = bad
 		if b.Validate() == nil {
 			t.Errorf("socket %q accepted", bad)
 		}
+	}
+	// A dial error does not name the socket's path.
+	if _, err := e.Client().Get(e.Upstream() + "/health"); err == nil || strings.Contains(err.Error(), dir) {
+		t.Errorf("dial error %v: want one without the path", err)
 	}
 	// A stale file is removed; then a server on the socket answers through Client, and CheckPort
 	// refuses it.

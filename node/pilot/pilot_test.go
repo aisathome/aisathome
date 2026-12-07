@@ -741,19 +741,29 @@ func TestEngineFailureAfterServing(t *testing.T) {
 	}
 }
 
-// The served marker is written before the gateway hears that the first answer is done: on
-// Windows the wrapper may end a task with TerminateProcess right after, and a later run must
-// still know that this one served.
+// The served marker is written as soon as the first answer's done message is sent, not at a
+// later tick: on Windows the wrapper may end a task with TerminateProcess at any moment, and a
+// later run must still know that this one served.
 func TestServedMarkerWhileRunning(t *testing.T) {
 	r := newRig(t)
+	var byHook atomic.Bool // the marker was there when AfterDone returned
+	prev := r.d.AgentConfig
+	r.d.AgentConfig = func(c *node.Config) {
+		prev(c)
+		after := c.AfterDone
+		c.AfterDone = func() {
+			after()
+			if _, err := os.Stat(r.o.Checkpoint + ".served"); err == nil {
+				byHook.Store(true)
+			}
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ch := r.run(ctx)
 	connected(t, r.gw)
 	r.gw.request(t, "one")
 	r.gw.until(t, "the answer to end", func() bool { return r.gw.done["one"] == protocol.TypeDone })
-	if _, err := os.Stat(r.o.Checkpoint + ".served"); err != nil {
-		t.Errorf("no served marker when the gateway heard the answer was done: %v", err)
-	}
+	r.gw.until(t, "the served marker, from AfterDone", byHook.Load)
 	cancel()
 	wait(t, ch, 15*time.Second)
 }
@@ -1196,6 +1206,11 @@ func TestUnpack(t *testing.T) {
 		t.Errorf("library symlink: %q %v", target, err)
 	}
 	os.Remove(archive) // the second pilot must not need it
+	// A killed pilot's partial unpack goes too, though the engine is already unpacked.
+	stale := filepath.Join(dir, ".unpack-killed")
+	os.Mkdir(stale, 0o755)
+	old := time.Now().Add(-2 * staleUnpack)
+	os.Chtimes(stale, old, old)
 	if exe2, _, err := Unpack(context.Background(), archive, dir); err != nil || exe2 != exe {
 		t.Fatalf("reuse: %s %v", exe2, err)
 	}
