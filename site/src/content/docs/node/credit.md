@@ -1,6 +1,6 @@
 ---
 title: Credit
-description: How AIs@home counts credit for the GPU time a node gives, in BOINC's unit, and what credit is not.
+description: "How AIs@home counts credit for the GPU time a node or BOINC task gives, in BOINC's unit, what credit is not, and answers for BOINC crunchers."
 ---
 
 Your node earns **credit** for the answers it computes for other people. Credit is
@@ -70,10 +70,108 @@ writes) at [`/stats/`](/stats/): `tables.xml`, `user.gz` (volunteers with a user
 `host.gz` (their nodes, by number) and `team.gz` (no teams yet). They are rebuilt at most once
 an hour. BOINC statistics sites could read them; none does yet.
 
-## Not yet
+## Cross-project ids and Gridcoin
 
-- **No cross-project ids (CPIDs)** and so **no Gridcoin**. Linking a BOINC identity needs a
-  proof that it is yours; a typed-in CPID proves nothing. This comes later, if at all.
-- **No checks of answers yet.** Credit is for work the gateway saw pass through, not proof
-  that an answer was right. Like any leaderboard, it can be gamed, for example with a second
-  account; that is one reason it stays recognition only.
+- **BOINC crunchers have a CPID.** Your account on our BOINC project has a BOINC cross-project
+  id (CPID), as on any BOINC project, and the project's daily statistics files include it. The
+  BOINC client links it with your other projects that use the same email address, so
+  statistics sites can add up your credit. With a made-up nomail address it is ours only.
+- **Standalone nodes have none.** A node you install yourself, outside BOINC, earns credit in
+  this site's ledger, and its [statistics files](#statistics-files) have no CPIDs. A typed-in
+  CPID proves nothing, so we don't take one.
+- **Gridcoin later, after a whitelist vote.** Gridcoin counts only projects its community has
+  whitelisted in a poll, and a project needs weeks of steady credit first. AIs@home is not
+  whitelisted.
+
+## Checks of answers
+
+Credit is for work the gateway saw pass through. Some of it is also checked:
+
+- **Replay checks** (since v0.9.0). The gateway sends some science requests a node already
+  answered again, to one of our own trusted nodes with the same model, and compares the first
+  32 tokens of the two answers by their probabilities. The results feed the node's model-check
+  verdict. People's chats and API requests are never replayed, and the checked node gets no
+  extra request.
+- **Withholding is off by default.** The checks observe and record. Only once withholding is
+  switched on does a node that fails lose credit and get held (see
+  [held hosts](#held-hosts-and-withheld-credit)).
+
+Credit is still not proof that an answer was right. Like any leaderboard, it can be gamed, for
+example with a second account; that is one reason it stays recognition only.
+
+## BOINC crunchers
+
+On our BOINC project, a task is a **pilot**: it runs the model on your GPU for up to 4 hours
+and answers requests from the network. Credit works as above, with a few differences.
+
+### Why does a task show 0 credit?
+
+A pilot earns credit only for answers it served that were delivered. When there is no work
+for it, it waits and earns nothing. After **30 minutes with no request** it ends by itself, so
+BOINC can run your other projects. Such a task is valid, with 0 credit.
+
+A task also shows no credit while it waits for validation: credit becomes final **24 hours
+after the pilot ends**, and BOINC grants it then.
+
+### Is BOINC credit the same as the site's credit?
+
+Same formula, same count: the gateway meters a pilot's answers exactly as a node's. But it
+keeps them in the pilot's own record, not in the site's ledger, because BOINC grants that
+credit and it must be counted once. When it is final, the validator grants exactly the
+gateway's number to your BOINC host; BOINC computes none of its own. A task gets at most
+150,000.
+
+You see it in BOINC Manager, on the BOINC project's pages and on BOINC statistics sites. If
+you linked your BOINC account on your [account page](/account), its pilots table lists each
+pilot's credit and whether it is final. It is not on the network page's leaderboard or in
+this site's statistics files.
+
+### What runs on my machine?
+
+- **A card big enough for the model.** The 24 GB tier needs a 24 GB card (18,500 MiB free);
+  the 16 GB tier a 16 GB card (14,300 MiB free). The model is Qwen3.8 27B.
+- **One download per tier:** about 14.3 GB for the 24 GB tier, about 13.1 GB for the 16 GB
+  tier. BOINC keeps the file for later tasks.
+- **A checked model file.** Before the engine starts, the pilot checks the file against its
+  pinned SHA-256. Any other file ends the task.
+- **A speed test** before it first serves on a card: at least 20 tokens a second after a
+  32,000-token prompt. A pass is remembered for 7 days.
+- **A confined engine.** Where the kernel has Landlock (Linux 5.13 and later), the engine can
+  read only its own program, the system's libraries, the model and the GPU's device files, and
+  write only a scratch folder: not your files, nor the BOINC client's folder with your account
+  keys. The pilot runs on **Linux for now**.
+- **It gives the GPU back.** It quits within seconds when BOINC suspends it (your activity,
+  under your BOINC preferences, or a suspend), when another project's deadline needs the GPU,
+  and at its 4-hour limit. When it is idle, it lets BOINC switch to your other projects.
+- **Science only by default.** Pilots serve the network's science work. They serve chat only
+  if you switch it on on your account page.
+
+### How much per hour, and how does it compare?
+
+Credit follows the work done: the tokens your GPU generated and read for delivered answers,
+not the hours it ran. The RTX 3090 example [above](#how-much) is one card writing one answer
+at a time without a pause; a real pilot's rate depends on how much work it gets, and one that
+waits for requests earns less. Two identical cards can earn different amounts, because work
+goes where there is capacity at that moment.
+
+Don't compare it with other projects' credit per hour: BOINC says credit is not comparable
+between projects, and the same holds here.
+
+### Held hosts and withheld credit
+
+When a safety check stops one of a pilot's answers, or the model check fails it while
+withholding is on, the pilot is **held**:
+
+- **Its credit is withheld.** In BOINC the task is marked **invalid**, with nothing granted.
+  An invalid task counts against the host in BOINC, as on any project.
+- **The host is held too**, for 72 hours by default. Its other running pilots end. Tasks BOINC
+  sends it meanwhile cannot connect, end without serving and are invalid as well.
+- **Your account page says so** if your BOINC account is linked: which host is held, until
+  when, and why, in plain words.
+
+A hold is not a ban: a person looks, and a false alarm is cleared. If you think it is a
+mistake, write to contact@aisathome.org with your BOINC user id and the computer or task.
+Bans are decided by a person, never by a machine alone, and can be appealed within 30 days;
+the BOINC project's
+[terms of use](https://boinc.aisathome.org/aisathome/info.php#terms-of-use) say how, and the
+[terms](/about/terms/) say what leads to one.
