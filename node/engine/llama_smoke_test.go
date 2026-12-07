@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -136,12 +137,31 @@ func TestLlamaServerSmoke(t *testing.T) {
 			lctx, lcancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			lerr := Run(lctx, Command{Path: c.Path, Args: []string{"--list-devices"}, Env: c.Env, Sandbox: c.Sandbox}, &listed, &listed)
 			lcancel()
-			devices := listed.b.String()
+			devices := listed.String() // Run waited for the listing's output to end
 			t.Logf("--list-devices in the sandbox (%v):\n%s", lerr, devices)
-			if os.Getenv("AISATHOME_EXPECT_GPU") == "1" && !strings.Contains(devices, "CUDA0") {
+			gpu := os.Getenv("AISATHOME_EXPECT_GPU") == "1"
+			if gpu && (lerr != nil || !regexp.MustCompile(`(?m)^\s*CUDA0:`).MatchString(devices)) {
 				t.Fatal("the engine lists no CUDA device in its sandbox: CUDA does not start at low integrity here")
 			}
 			s := serveCommand(t, e, c)
+			if gpu {
+				// The serving process itself put the model on the card, and answers from it.
+				if out := s.out.String(); !strings.Contains(out, "CUDA0 model buffer size") {
+					t.Fatalf("the sandboxed engine did not load the model onto CUDA0:\n%s", s.output())
+				}
+				body := `{"messages":[{"role":"user","content":"Name three rivers."}],"max_tokens":16,"temperature":0}`
+				req, _ := http.NewRequest("POST", e.Upstream()+"/v1/chat/completions", strings.NewReader(body))
+				req.Header.Set("Authorization", "Bearer "+key)
+				req.Header.Set("Content-Type", "application/json")
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				if resp.StatusCode != 200 {
+					t.Fatalf("a chat answer from the GPU in the sandbox: %d", resp.StatusCode)
+				}
+			}
 			for _, k := range []string{"", key} {
 				req, _ := http.NewRequest("GET", e.Upstream()+"/v1/models", nil)
 				if k != "" {
@@ -198,6 +218,12 @@ func (w *lockedWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.b.Write(p)
+}
+
+func (w *lockedWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.String()
 }
 
 // serveEngine runs e under a supervisor and waits for its /health.
