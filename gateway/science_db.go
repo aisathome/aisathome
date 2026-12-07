@@ -218,7 +218,12 @@ var scienceMigrations = []string{
 	CREATE INDEX connector_requests_by_account ON connector_requests (account, created_at);`,
 	// 8: a failed request's reason (connector_requests.go): a word the connector gave with its no, so the
 	// page can offer the next step ("email_taken": link the account that has the address); '' for none.
-	`ALTER TABLE connector_requests ADD COLUMN reason TEXT NOT NULL DEFAULT '';`,
+	// A pending request with the person's own address from before the gateway checked addresses
+	// (connector_email.go) is failed, so no unchecked address reaches the connector after the upgrade.
+	`ALTER TABLE connector_requests ADD COLUMN reason TEXT NOT NULL DEFAULT '';
+	UPDATE connector_requests SET state = 'failed', email = '', passwd_hash = '', user_name = '', updated_at = created_at,
+		error = 'we now check that an address is yours before passing it on; please ask again'
+		WHERE state = 'pending' AND ((kind = 'create_link' AND own_email = 1) OR kind = 'set_email');`,
 }
 
 // scienceDB is the open database.
@@ -417,7 +422,7 @@ func scrubCopy(path string) error {
 	// Pending: what the connector needs goes, so the request fails. Verified: the connector has
 	// answered and the address and hash are gone already; the attach key it answered (attach-only) stays,
 	// so a restored copy can still finish the link and move the pilot records.
-	_, err = db.ExecContext(ctx, `UPDATE connector_requests SET email = '', passwd_hash = '', attach_key = '',
+	_, err = db.ExecContext(ctx, `UPDATE connector_requests SET email = '', passwd_hash = '', attach_key = '', user_name = '',
 		state = 'failed', error = 'interrupted by a restore; please try again' WHERE state = 'pending'`)
 	if err != nil {
 		return err

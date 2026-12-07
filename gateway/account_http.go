@@ -976,7 +976,8 @@ Its login is <code data-login>{{.Login}}</code>, which receives no mail. To give
 Reload this page in a few seconds.</p>{{end}}
 {{with $c.Failed}}<p role="alert" data-request-failed="{{.Kind}}"><span class="badge off">Did not work</span> {{.What}}: {{.Error}}.</p>{{end}}
 {{if and (not $c.Pending) (not $c.Links)}}{{if $c.Checking}}<form class="form" method="post" action="/account/connectors/{{$c.ID}}/run" data-address-check><h4>Run on {{$c.Name}}: confirm your email</h4>
-<p>We sent a code to <strong data-checking>{{$c.Checking}}</strong>. Type it here to make your {{$c.Name}} account with that address; it works for 10 minutes.</p>
+{{if $c.CheckFailed}}<p role="alert" data-check-failed><span class="badge off">Did not work</span> We could not send a code to <strong data-checking>{{$c.Checking}}</strong>.
+Check the address and use another one, or try again in a few minutes.</p>{{else}}<p>We sent a code to <strong data-checking>{{$c.Checking}}</strong>. Type it here to make your {{$c.Name}} account with that address; it works for 10 minutes.</p>{{end}}
 <div class="field"><label for="check-code-{{$c.ID}}">Code from the email</label>
 <div class="row"><input id="check-code-{{$c.ID}}" name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="6"><button class="btn">Confirm</button></div></div>
 <div class="actions"><button class="btn ghost sm" name="cancel" value="1" formnovalidate>Use another address</button></div></form>

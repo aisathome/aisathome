@@ -48,6 +48,9 @@ func (g *Gateway) mailWorker() {
 		case m := <-g.email.queue:
 			if err := g.email.send(ctx, m); err != nil {
 				g.log.Warn("email not sent", "address_check", m.connector != "", "err", redactSMTP(err, m.to))
+				if m.check != "" {
+					g.email.checks.undelivered(m.check, m.code) // the card says so, rather than wait for a code that never comes
+				}
 			}
 		}
 	}

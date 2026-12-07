@@ -1124,7 +1124,9 @@ With `accounts` set on a connector, an active account's page offers, per connect
   address gets a six-digit code mailed to it (when email sign-in is configured, under its send limits:
   per address, shared with sign-in, per account and per day); the form's values wait in memory, and
   the request is made only once the person types the code on the card (10 minutes, 5 tries; "Use
-  another address" drops it). Without email sign-in only a known address is taken, and a GitHub or
+  another address" drops it; a mail the SMTP server refused is said on the card; a code taken when the
+  request cannot be stored leaves the form confirmed). The address goes in lower case, as BOINC keeps
+  it, so the code reaches the very address BOINC gets. Without email sign-in only a known address is taken, and a GitHub or
   Google account without a contact address is asked to turn it on first. An address at
   `address_domain` is refused. With `terms_url` set, the form has an unticked "I accept the BOINC project's
   terms of use" box linking to them, and the request is made only with it ticked; the request then
@@ -1184,7 +1186,10 @@ form; none: pick a password) and `consent` (true: the person accepted `terms_url
 `email` and the `create_request`; `set_email` (no longer made) the `user` and `email`. Never which account asked. A no is
 `{"ok": false, "error": "<text the person sees>"}`, with `"reason": "email_taken"` for a `create_link` whose
 address has a user already (kept with the failed request, `reason`, migration 8; other reasons are
-ignored). An account has one open request per connector and
+ignored). Migration 8 also fails pending `create_link` requests with the person's own address (and
+`set_email` ones) from before the address check, so no unchecked address reaches the connector after
+the upgrade; the person asks again. Upgrade the gateway first, then the bridge: an older gateway
+refuses the `reason` field, an older bridge a claim by password. An account has one open request per connector and
 at most 10 a day; a connector at most 200 pending. Unanswered requests fail after 24 hours;
 finished ones are deleted after 30 days. The page says while a request waits and why one failed
 (the connector's text).
@@ -1210,7 +1215,7 @@ When the connector says yes, the user is linked (`create_link` and `claim` alike
 
 Linking spans the accounts file and the science database; a crash between the two finishes on
 the next sweep (a minute). **Privacy:** the gateway never stores a connector user's address. A
-person's own address and the password hash live only in the pending request (or, while a code to
+person's own address, the password hash and the display name live only in the pending request (or, while a code to
 confirm the address is out, in memory for at most 10 minutes) and are blanked once
 the connector answers (or the request fails); the account key of a claim is replaced by the
 answer's attach key then, which leaves the request when it is done or failed, and the link keeps
