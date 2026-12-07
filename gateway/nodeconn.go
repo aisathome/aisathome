@@ -401,7 +401,8 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 		c.Close(websocket.StatusPolicyViolation, "a node without an account announces exactly one model")
 		return
 	}
-	if account == "" && (validNodeID(hello.NodeID) || validPilotID(hello.NodeID)) { // the gateway assigns these to account nodes and pilots
+	if account == "" && (validNodeID(hello.NodeID) || validPilotID(hello.NodeID) || strings.HasPrefix(hello.NodeID, pilotHostPrefix)) {
+		// The gateway assigns these to account nodes and pilots, or keys pilot hosts' credit so (pilot_ledger.go).
 		c.Close(websocket.StatusPolicyViolation, "node id is reserved")
 		return
 	}

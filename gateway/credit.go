@@ -120,10 +120,13 @@ func (e *creditEntry) RAC(now time.Time) float64 {
 
 func (e *creditEntry) add(c float64, since, now time.Time) {
 	day := utcDay(now)
-	if e.Day != day {
+	switch {
+	case e.Day < day:
 		e.Day, e.Today = day, 0
-	}
-	e.Today += c
+		e.Today += c
+	case e.Day == day:
+		e.Today += c
+	} // a grant stamped before the entry's day (two writers across midnight) counts in the total only
 	e.Total += c
 	if e.First.IsZero() {
 		e.First = now.UTC()
@@ -147,6 +150,10 @@ type creditFile struct {
 	NextHostID int64                   `json:"next_host_id"`
 	// Corrections of credit granted or withheld by mistake, in the order applied (credit_correct.go).
 	Corrections []CreditCorrection `json:"corrections,omitempty"`
+	// Pilots whose final credit is in here (pilot_ledger.go), with when it went in, kept
+	// pilotLedgerKeep: saved with the credit it added, so neither a crash nor a restored science
+	// database adds a pilot twice.
+	Pilots map[string]time.Time `json:"pilots,omitempty"`
 }
 
 // creditLedger is the credit of everyone, saved like the budgets.
@@ -160,7 +167,7 @@ type creditLedger struct {
 
 func newCreditLedger() *creditLedger {
 	return &creditLedger{f: creditFile{Accounts: map[string]*creditEntry{}, Operators: map[string]*creditEntry{},
-		Nodes: map[string]*creditEntry{}, NextUserID: 1, NextHostID: 1}}
+		Nodes: map[string]*creditEntry{}, NextUserID: 1, NextHostID: 1, Pilots: map[string]time.Time{}}}
 }
 
 // grant adds credit c for an answer by node nodeID, to its account (a volunteer) or, for a
@@ -172,6 +179,45 @@ func (l *creditLedger) grant(nodeID, account, operator string, c float64, accoun
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.grantLocked(nodeID, account, operator, c, accountSince, nodeSince, now)
+}
+
+// grantPilot adds pilot id's final credit c as grant does, unless the ledger has it already; false then.
+func (l *creditLedger) grantPilot(id, hostKey, account string, c float64, accountSince, hostSince, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, done := l.f.Pilots[id]; done {
+		return false
+	}
+	l.f.Pilots[id] = now.UTC()
+	if c > 0 && !math.IsNaN(c) && !math.IsInf(c, 0) {
+		l.grantLocked(hostKey, account, "", c, accountSince, hostSince, now)
+	}
+	l.dirty = true
+	return true
+}
+
+// hasPilot reports whether pilot id's final credit is in the ledger.
+func (l *creditLedger) hasPilot(id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, ok := l.f.Pilots[id]
+	return ok
+}
+
+// prunePilots forgets the pilots that went in more than keep before now.
+func (l *creditLedger) prunePilots(now time.Time, keep time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for id, at := range l.f.Pilots {
+		if now.Sub(at) > keep {
+			delete(l.f.Pilots, id)
+			l.dirty = true
+		}
+	}
+}
+
+func (l *creditLedger) grantLocked(nodeID, account, operator string, c float64, accountSince, nodeSince, now time.Time) {
 	owner := l.f.Operators
 	key := operator
 	if account != "" {
@@ -202,9 +248,9 @@ func (l *creditLedger) grant(nodeID, account, operator string, c float64, accoun
 }
 
 // mergeAccount moves account from's credit into account to (a claim merged the unclaimed account
-// from into to: account_links.go, claimLink) and its hosts with it. Totals add up, today's credit
-// adds up on the same UTC day, and the recent averages, decayed to the later of their times, add
-// up. Nothing happens if from has no entry, so a merge retried after a crash does not move credit twice.
+// from into to: account_links.go, claimLink) and its hosts with it: a pilot host keyed by from
+// (pilotLedgerHost) is keyed by to, joining to's entry for that host if it has one. Nothing happens if
+// from has no entry, so a merge retried after a crash does not move credit twice.
 func (l *creditLedger) mergeAccount(from, to string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -216,35 +262,50 @@ func (l *creditLedger) mergeAccount(from, to string) bool {
 	if t := l.f.Accounts[to]; t == nil {
 		l.f.Accounts[to] = e // with from's numeric id: nobody else has it
 	} else {
-		t.Total += e.Total
-		switch {
-		case e.Day == t.Day:
-			t.Today += e.Today
-		case e.Day > t.Day:
-			t.Day, t.Today = e.Day, e.Today
-		}
-		at := max(t.AvgTime, e.AvgTime)
-		decayTo := func(avg, avgTime float64) float64 {
-			if avgTime == 0 {
-				return 0
-			}
-			return avg * math.Exp(-(at-avgTime)*math.Ln2/creditHalfLife)
-		}
-		t.Avg, t.AvgTime = decayTo(t.Avg, t.AvgTime)+decayTo(e.Avg, e.AvgTime), at
-		if !e.First.IsZero() && (t.First.IsZero() || e.First.Before(t.First)) {
-			t.First = e.First
-		}
-		if e.Last.After(t.Last) {
-			t.Last = e.Last
-		}
+		t.merge(e)
 	}
-	for _, n := range l.f.Nodes {
-		if n.Account == from {
-			n.Account = to
+	for key, n := range l.f.Nodes {
+		if n.Account != from {
+			continue
+		}
+		n.Account = to
+		if rest, ok := strings.CutSuffix(key, ":"+from); ok && strings.HasPrefix(key, pilotHostPrefix) {
+			delete(l.f.Nodes, key)
+			if t := l.f.Nodes[rest+":"+to]; t != nil {
+				t.merge(n)
+			} else {
+				l.f.Nodes[rest+":"+to] = n
+			}
 		}
 	}
 	l.dirty = true
 	return true
+}
+
+// merge adds e's credit to t: totals add up, today's credit on the same UTC day, and the recent
+// averages, decayed to the later of their times.
+func (t *creditEntry) merge(e *creditEntry) {
+	t.Total += e.Total
+	switch {
+	case e.Day == t.Day:
+		t.Today += e.Today
+	case e.Day > t.Day:
+		t.Day, t.Today = e.Day, e.Today
+	}
+	at := max(t.AvgTime, e.AvgTime)
+	decayTo := func(avg, avgTime float64) float64 {
+		if avgTime == 0 {
+			return 0
+		}
+		return avg * math.Exp(-(at-avgTime)*math.Ln2/creditHalfLife)
+	}
+	t.Avg, t.AvgTime = decayTo(t.Avg, t.AvgTime)+decayTo(e.Avg, e.AvgTime), at
+	if !e.First.IsZero() && (t.First.IsZero() || e.First.Before(t.First)) {
+		t.First = e.First
+	}
+	if e.Last.After(t.Last) {
+		t.Last = e.Last
+	}
 }
 
 // snapshot returns a deep copy of the ledger.
@@ -303,6 +364,9 @@ func (l *creditLedger) load(log *slog.Logger) {
 		if *m == nil {
 			*m = map[string]*creditEntry{}
 		}
+	}
+	if f.Pilots == nil {
+		f.Pilots = map[string]time.Time{}
 	}
 	f.NextUserID, f.NextHostID = max(f.NextUserID, n.NextUserID), max(f.NextHostID, n.NextHostID)
 	l.mu.Lock()

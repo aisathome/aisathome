@@ -726,16 +726,19 @@ func (g *Gateway) finishRequest(q *connRequest) {
 		if from == "" {
 			from = q.From // merged before a crash: the records still follow
 		}
+		// Its ledger entry first (its pilots' final credit, pilot_ledger.go), saved, then the records: a
+		// crash between leaves the request verified, and the sweep's retry finds nothing more to move.
+		if from != "" && g.credit.mergeAccount(from, q.Account) {
+			if err := g.credit.save(); err != nil {
+				g.log.Error("connector request: credit ledger not saved; the sweep retries", "request", q.ID, "err", err)
+				return
+			}
+		}
 		if err := g.sci.completeRequest(q.ID, from, q.Account, now); err != nil {
 			g.log.Error("connector request: pilot records not moved; the sweep retries", "request", q.ID, "err", err)
 			return
 		}
 		g.log.Info("connector user linked", "connector", q.Connector, "request", q.ID, "kind", q.Kind, "merged", from != "")
-		if from != "" && g.credit.mergeAccount(from, q.Account) { // its pilots' final credit (pilot_ledger.go) follows
-			if err := g.credit.save(); err != nil {
-				g.log.Warn("saving credit failed", "err", err)
-			}
-		}
 		if from != "" {
 			g.sweepNodes() // the merged account's pilots go now and reconnect as the account's
 		}

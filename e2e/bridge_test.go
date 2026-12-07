@@ -463,8 +463,12 @@ func TestBridgeEndToEnd(t *testing.T) {
 	if strings.Count(hosts, "<host>") != 1 || !strings.Contains(hosts, fmt.Sprintf("<total_credit>%f</total_credit>", want)) {
 		t.Errorf("host.gz:\n%s", hosts)
 	}
-	if _, page := a.get(t, "/account", s); !strings.Contains(page, "Credit: <strong>") || !strings.Contains(page, "data-pilot-credit-hint") {
-		t.Error("the account page lacks the pilot's credit in the account's")
+	if want >= 1000 {
+		t.Fatalf("credit %v: the check below formats under 1,000 only", want)
+	}
+	if _, page := a.get(t, "/account", s); !strings.Contains(page, "<strong>"+strconv.FormatFloat(want, 'f', 1, 64)+"</strong> in total") ||
+		!strings.Contains(page, "data-pilot-credit-hint") {
+		t.Errorf("the account page lacks the pilot's %v in the account's total", want)
 	}
 }
 

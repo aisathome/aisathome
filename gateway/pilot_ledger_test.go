@@ -65,12 +65,23 @@ func TestPilotCreditIntoLedgerOnceFinal(t *testing.T) {
 	if e == nil || e.Total != 10 || e.TodayAt(r.clock()) != 10 {
 		t.Fatalf("account after the hold: %+v, want 10 (the pilot's cap), today", e)
 	}
-	h := r.g.credit.node("host:boinc:h5")
+	h := r.g.credit.node("host:boinc:h5:gh:5")
 	if h == nil || h.Total != 10 || h.Account != "gh:5" {
 		t.Fatalf("connector host in the ledger: %+v", h)
 	}
 	if ok, _ := r.g.sci.markLedgered(id, r.clock()); ok {
 		t.Error("a pilot already in the ledger can be marked again")
+	}
+	// A restored copy of the science database has the pilot unmarked: the ledger still knows it.
+	if _, err := r.g.sci.db.Exec(`UPDATE pilots SET ledger_at = NULL WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	ledgerFinalPilots(r.g)
+	if e := r.g.credit.account("gh:5"); e.Total != 10 {
+		t.Fatalf("after a restore of the science database: %v, want 10 once", e.Total)
+	}
+	if ok, _ := r.g.sci.markLedgered(id, r.clock()); ok {
+		t.Error("the restored pilot was not marked again")
 	}
 
 	// A second pilot on the same BOINC host is the same host; one on another host is another.
@@ -85,23 +96,34 @@ func TestPilotCreditIntoLedgerOnceFinal(t *testing.T) {
 	if e := r.g.credit.account("gh:5"); e.Total != 12 {
 		t.Fatalf("account after two pilots: %v", e.Total)
 	}
-	if h := r.g.credit.node("host:boinc:h5"); h.Total != 12 {
+	if h := r.g.credit.node("host:boinc:h5:gh:5"); h.Total != 12 {
 		t.Fatalf("host after two pilots: %v", h.Total)
+	}
+	id3, cred3 := r.create()
+	r.want(200, "POST", pilotsPath+"/"+id3+"/bind", testConnectorKey, map[string]any{"user": "5", "host": "h6", "team": "7"})
+	n3 := r.pilotNode(cred3, 1)
+	r.g.pilotServed(n3, &usageRecord{Time: r.clock(), Outcome: "ok", Credit: 1, Tokens: &creditTokens{}})
+	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, n3.id) })
+	r.endPilotIdle(id3)
+	r.advance(24 * time.Hour)
+	ledgerFinalPilots(r.g)
+	if h := r.g.credit.node("host:boinc:h6:gh:5"); h == nil || h.Total != 1 {
+		t.Fatalf("a pilot on another BOINC host: %+v", h)
 	}
 
 	b := r.g.leaderboard(r.clock())
 	top := b["top"].([]boardRow)
-	if len(top) != 1 || top[0].Name != "Cruncher" || top[0].Total != 12 || top[0].Nodes != 1 {
+	if len(top) != 1 || top[0].Name != "Cruncher" || top[0].Total != 13 || top[0].Nodes != 2 {
 		t.Fatalf("leaderboard: %+v", top)
 	}
 	files := r.g.exports(r.clock())
 	users, hosts := gunzipBody(t, files["user.gz"]), gunzipBody(t, files["host.gz"])
-	if !strings.Contains(users, "<name>Cruncher</name>") || !strings.Contains(users, "<total_credit>12.000000</total_credit>") {
+	if !strings.Contains(users, "<name>Cruncher</name>") || !strings.Contains(users, "<total_credit>13.000000</total_credit>") {
 		t.Errorf("user.gz:\n%s", users)
 	}
-	if strings.Count(hosts, "<host>") != 1 || !strings.Contains(hosts, "<total_credit>12.000000</total_credit>") ||
-		strings.Contains(hosts, "h5") || strings.Contains(hosts, "boinc") || strings.Contains(hosts, "p-") {
-		t.Errorf("host.gz (one host, by the ledger's number only):\n%s", hosts)
+	if strings.Count(hosts, "<host>") != 2 || !strings.Contains(hosts, "<total_credit>12.000000</total_credit>") ||
+		strings.Contains(hosts, "h5") || strings.Contains(hosts, "boinc") || strings.Contains(hosts, "p-") || strings.Contains(hosts, "gh:") {
+		t.Errorf("host.gz (two hosts, by the ledger's number only):\n%s", hosts)
 	}
 }
 
@@ -181,7 +203,44 @@ func TestPilotLedgerUnclaimedThenMerged(t *testing.T) {
 	if r.g.credit.account(p.account) != nil {
 		t.Error("the unclaimed account's entry outlives the merge")
 	}
-	if h := r.g.credit.node("host:boinc:h8"); h == nil || h.Account != "gh:9" {
+	if h := r.g.credit.node("host:boinc:h8:gh:9"); h == nil || h.Account != "gh:9" {
 		t.Errorf("the host did not follow: %+v", h)
+	}
+}
+
+// A crash after the ledger took a pilot but before its record was marked: the next pass marks it and
+// adds nothing. One before the ledger was saved loses both, and the pilot is added then.
+func TestPilotLedgerCrashBetweenWrites(t *testing.T) {
+	r := newPilotRig(t, nil)
+	r.optIn("gh:5", "5", false)
+	id, cred := r.create()
+	r.bind(id, "5")
+	n := r.pilotNode(cred, 1)
+	r.g.pilotServed(n, &usageRecord{Time: r.clock(), Outcome: "ok", Credit: 3, Tokens: &creditTokens{}})
+	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, n.id) })
+	r.endPilotIdle(id)
+	r.advance(24 * time.Hour)
+	p, _ := r.g.sci.pilot("boinc", id)
+	if !grantPilot(r.g, p, 3, r.clock()) || grantPilot(r.g, p, 3, r.clock()) {
+		t.Fatal("grantPilot: want the pilot taken once")
+	}
+	ledgerFinalPilots(r.g) // the record is not marked yet
+	if e := r.g.credit.account("gh:5"); e == nil || e.Total != 3 {
+		t.Fatalf("after the interrupted pass and the next: %+v, want 3 once", e)
+	}
+	if ok, _ := r.g.sci.markLedgered(id, r.clock()); ok {
+		t.Error("the next pass did not mark the pilot")
+	}
+	// Forgotten after pilotLedgerKeep, by then long marked.
+	r.g.credit.prunePilots(r.clock().Add(pilotLedgerKeep+time.Hour), pilotLedgerKeep)
+	if r.g.credit.hasPilot(id) {
+		t.Error("the ledger keeps a pilot past pilotLedgerKeep")
+	}
+}
+
+// A connector removed from the config: its pilots wait the longest hold allowed, not the default.
+func TestPilotHoldOfARemovedConnector(t *testing.T) {
+	if h := pilotHold(nil, "gone"); h != maxCreditHoldMinutes*time.Minute {
+		t.Fatalf("hold %s", h)
 	}
 }
