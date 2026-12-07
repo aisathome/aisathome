@@ -149,17 +149,12 @@ func (a *Account) withdrawTerms(now time.Time) {
 // optedOut reports whether a switched its nodes to science only: a withdrawal, and no acceptance since.
 func (a *Account) optedOut() bool { return a.TermsWithdrawn != nil && a.OperatorTerms == nil }
 
-// acceptOnNodeCreate records the operator terms for a, which is creating a node under the line that says
-// so (AccountStore.addNode, in the same write, or chooseOnLink once a link has the node's token; via says
-// how: ViaNodeCreated or ViaNodeLinked), and with
-// them ServeChat, the choice that line names, unless a chose science only (that choice stands until it
-// changes it). An acceptance of the current version stays as it was. It reports whether anything changed.
-func (a *Account) acceptOnNodeCreate(now time.Time, via string) bool {
-	return a.chooseOnNodeCreate(now, via, true)
-}
-
-// chooseOnNodeCreate is acceptOnNodeCreate; without accept (chat_rules_off: the line names no terms) it
-// chooses chat and API alone and records no acceptance.
+// chooseOnNodeCreate records the choice for a, which is creating a node under the line that says so
+// (AccountStore.addNode, in the same write, or chooseOnLink once a link has the node's token; via says
+// how: ViaNodeCreated or ViaNodeLinked): ServeChat, the choice that line names, unless a chose science
+// only (that choice stands until it changes it), and with accept the operator terms too. Without accept
+// (chat_rules_off: the line names no terms) it records no acceptance. An acceptance of the current
+// version stays as it was. It reports whether anything changed.
 func (a *Account) chooseOnNodeCreate(now time.Time, via string, accept bool) bool {
 	if a.Status != StatusActive || a.scienceOnly() {
 		return false

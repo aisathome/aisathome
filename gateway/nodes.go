@@ -223,7 +223,7 @@ func (s *AccountStore) AddNode(id, name string, now time.Time, valid func(seq in
 }
 
 // addNode is AddNode; with terms (the form showed the line that creating the node accepts the current
-// operator terms) it records that acceptance in the same write, as acceptOnNodeCreate would
+// operator terms) it records that acceptance in the same write, as chooseOnNodeCreate does
 // (chatrules.go), and reports whether it did.
 func (s *AccountStore) addNode(id, name string, now time.Time, valid func(seq int) bool, terms bool) (token, nodeID string, recorded bool, err error) {
 	return s.addNodeVia(id, name, now, valid, terms, "")
