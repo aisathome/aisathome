@@ -13,8 +13,7 @@
 //
 //   - page_views: page loads (GET, answered 200 or 304, path ending in "/" or ".html") by
 //     browsers that are not known bots;
-//   - pages: the same per path, with the query string removed (only paths of pages that exist:
-//     a 404 is never stored by path);
+//   - pages: the same per path, with the query string removed (only paths of pages that exist);
 //   - referrers: the referring site's domain only (for example "reddit.com"), never the full
 //     address, its path or query; our own domains are not counted. A request without a Referer
 //     whose address has a utm_source tag naming a domain (ChatGPT's links carry
@@ -27,7 +26,12 @@
 //     under "(other)";
 //   - visitors: an estimate of unique visitors, see below;
 //   - feed: requests for the RSS feed (/devlog/rss.xml);
-//   - not_found: answers 404, as one number;
+//   - not_found: answers 404 to browsers that are not known bots, as one number;
+//   - not_found_paths: the same 404s by path, with the query string removed, anything that
+//     does not print replaced by "?", and cut to 100 bytes. While the UTC day runs, up to 200
+//     paths are counted exactly (new ones beyond that go under "(other)"); once the day is
+//     over, the 50 most requested keep their names and the rest are added together under
+//     "(other)". Only the path: never who asked for it;
 //   - bots: requests from known bots and scripts (the list in stats.go, an empty user
 //     agent, or one that does not start with "Mozilla/"), by a fixed bot name from that list
 //     ("other" for the rest); they never count as page views or visitors. AI assistants that
