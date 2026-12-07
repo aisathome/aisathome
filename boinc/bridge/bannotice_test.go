@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -98,5 +99,30 @@ func TestBridgeBanNotices(t *testing.T) {
 	gw.off, gw.pending = false, []string{"8"}
 	if err := b2.BanNotices(t.Context()); err != nil || len(gw.posted) != 3 {
 		t.Fatalf("without addresses: %v %v", err, gw.posted)
+	}
+}
+
+func TestBridgeBanNoticesChannelAndPass(t *testing.T) {
+	for url, ok := range map[string]bool{"https://gw.test": true, "http://127.0.0.1:8080": true, "http://localhost": true,
+		"http://[::1]:80": true, "http://gw.internal": false, "http://10.0.0.5": false} {
+		if privateChannel(url) != ok {
+			t.Errorf("privateChannel(%s) = %v", url, !ok)
+		}
+	}
+	gw, url := newBanGW(t)
+	for i := 1; i <= banNoticesPerPass+2; i++ {
+		gw.pending = append(gw.pending, fmt.Sprint(i))
+	}
+	store := &addrBOINC{fakeBOINC: newFakeBOINC(), emails: map[int64]string{}}
+	b, err := New(testConfig(t, url), testKey, store, store.fakeBOINC, store.fakeBOINC, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.BanNotices(t.Context()); err != nil || len(gw.posted) != banNoticesPerPass {
+		t.Fatalf("one pass: %v, %d posted, want %d", err, len(gw.posted), banNoticesPerPass)
+	}
+	gw.pending = gw.pending[banNoticesPerPass:]
+	if err := b.BanNotices(t.Context()); err != nil || len(gw.posted) != banNoticesPerPass+2 {
+		t.Fatalf("the next pass: %v, %d posted", err, len(gw.posted))
 	}
 }
