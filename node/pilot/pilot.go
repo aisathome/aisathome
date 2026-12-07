@@ -8,12 +8,12 @@
 //   - on SIGTERM (BOINC quits or preempts the task; the wrapper kills it 10 s later): it pauses at
 //     once, so the gateway routes nothing new to it, lets requests in flight finish for all of
 //     StopBudget but a reserve for leaving and stopping the engine, leaves and is gone within
-//     StopBudget;
+//     StopBudget (on Windows the wrapper sends nothing and ends the pilot at once instead);
 //   - when the model file is not a tier's pinned file (SHA-256, checked before anything of the
 //     engine runs, even its device listing; a match is remembered for that file), the card cannot
 //     hold its tier or is below the speed floor (checked before it connects, since no installer
 //     ran): exits 1 without connecting, with the reason "engine" or "slow";
-//   - when the engine lists no GPU in its sandbox (Linux), though it does outside it: exits
+//   - when the engine lists no GPU in its sandbox (Linux, Windows), though it does outside it: exits
 //     ExitNoGPU (3) without connecting, with the reason "no_gpu", before the model loads; when it
 //     cannot list the GPUs there at all: exits 1 with the reason "sandbox";
 //   - when the engine keeps failing: leaves, exits 1 (BOINC reports an error), unless it has
@@ -164,8 +164,11 @@ type Deps struct {
 	// NewEngine returns the engine for cmd; default: an engine.Supervisor.
 	NewEngine func(cmd engine.Command, s setup.EngineSettings, onExit func(error, time.Duration)) Engine
 	Tick      time.Duration // how often the pilot checks its exit rules; default 1 s
-	Parent    func() int    // the parent's pid (the wrapper); default os.Getppid
-	Now       func() time.Time
+	// Parent is the parent's pid (the wrapper), which changes when the wrapper is gone; default
+	// os.Getppid on Linux, and on Windows (which never gives an orphan a new parent) the wrapper's
+	// pid while a handle on its process says it runs, then 0 (parent_windows.go).
+	Parent func() int
+	Now    func() time.Time
 	// AgentConfig, when set, adjusts the agent's config (tests: shorter timeouts).
 	AgentConfig func(*node.Config)
 	// Devices lists the card the engine would use (cmd is the engine's command, without
@@ -271,7 +274,7 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 		d.Tick = time.Second
 	}
 	if d.Parent == nil {
-		d.Parent = os.Getppid
+		d.Parent = defaultParent()
 	}
 	if d.Now == nil {
 		d.Now = time.Now
@@ -429,20 +432,26 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	// has Landlock, only its own program and libraries, the system's, the model and its key file,
 	// /proc and /sys to read (and its own threads' files in /proc to write), the GPU's device
 	// files, a scratch folder to write in, and its port. It starts through the launcher, this
-	// program (engine.LauncherCommand). It holds the model's
+	// program (engine.LauncherCommand). On Windows it runs at low integrity, so it may write only
+	// in its scratch folder, in a Job object of that one process (node/engine sandbox_windows.go).
+	// It holds the model's
 	// output and parses what people send; whatever goes wrong in it stays out of the volunteer's
 	// files, the BOINC client's folder (account keys) and the project folder (other tasks'
 	// credentials). The card's listing above runs without it: the driver may need to load its
 	// modules the first time (nvidia-modprobe, a setuid program), which no_new_privs would stop.
 	cmd := engine.Command{Path: exe, Args: s.Args(), Env: append(s.Env(), "TMPDIR="+scratch, "CUDA_CACHE_PATH="+scratch),
 		Dir: filepath.Dir(exe), Sandbox: engine.LlamaSandbox(exe, libDir, []string{o.Model, s.APIKeyFile}, scratch, s.Port)}
+	if runtime.GOOS == "windows" {
+		cmd.Env = append(cmd.Env, "TEMP="+scratch, "TMP="+scratch)
+	}
 	if libDir != "" {
 		cmd.Env = append(cmd.Env, "LD_LIBRARY_PATH="+libDir)
 	}
 	// The card once more, in the engine's sandbox: a driver that needs something the sandbox does
 	// not allow fails CUDA there, and llama-server would serve from the CPU, fail the speed test
 	// after the long prompt and end the task an hour later with the GPU idle. A few seconds now.
-	if runtime.GOOS == "linux" {
+	// On Windows the same holds for low integrity: CUDA there is not tested on every driver.
+	if runtime.GOOS == "linux" || runtime.GOOS == "windows" {
 		if _, err := d.Devices(ctx, engine.Command{Path: cmd.Path, Env: cmd.Env, Dir: cmd.Dir, Sandbox: cmd.Sandbox}); err != nil {
 			if ctx.Err() != nil {
 				return stopped(start)
@@ -546,6 +555,10 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	w := watch{o: o, start: start, lastActive: start, nextSlice: start.Add(o.Slice)}
 	reason := ""
 	gone := false // the wrapper is gone: the client killed it and may give the GPU to another task now
+	// marked: this task's served marker is written. It is written at the first answer, not only at
+	// the end: on Windows the wrapper ends the pilot with TerminateProcess (no SIGTERM, no end), and
+	// a later run of the task must still know that this one served.
+	marked := false
 	for reason == "" {
 		select {
 		case <-ctx.Done():
@@ -563,7 +576,12 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 				reason, gone = ReasonSigterm, true
 				break
 			}
-			reason = w.step(d.Now(), agent.Status(), log)
+			st := agent.Status()
+			reason = w.step(d.Now(), st, log)
+			if !marked && st.Total.Requests > 0 {
+				markServed(o, log)
+				marked = true
+			}
 		}
 	}
 
@@ -620,7 +638,7 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 		writeFraction(o.FractionDone, 1)
 	}
 	served := sum.Requests > 0
-	if served {
+	if served && !marked {
 		markServed(o, log)
 	}
 	code := 0
@@ -778,7 +796,10 @@ func writeEngineKey(dir, key string) (string, error) {
 	if err != nil {
 		return "", pathless(err)
 	}
-	_, err = f.WriteString(key + "\n")
+	// Still empty: on Windows, keep it to its owner before the key goes in.
+	if err = ownerOnly(p); err == nil {
+		_, err = f.WriteString(key + "\n")
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -1186,7 +1207,9 @@ func (c ctxReader) Read(p []byte) (int, error) {
 	return c.r.Read(p)
 }
 
-// findEngine finds bin/llama-server in root or in its one top-level folder (the bundle's).
+// findEngine finds bin/llama-server in root or in its one top-level folder (the bundle's). On
+// Windows it is bin/llama-server.exe, with its DLLs beside it in bin/ (where Windows looks first),
+// and lib is "".
 func findEngine(root string) (exe, lib string, err error) {
 	for _, base := range []string{root, ""} {
 		if base == "" {
@@ -1196,13 +1219,22 @@ func findEngine(root string) (exe, lib string, err error) {
 			}
 			base = filepath.Join(root, ents[0].Name())
 		}
-		exe = filepath.Join(base, "bin", "llama-server")
-		if fi, err := os.Stat(exe); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
+		exe = filepath.Join(base, "bin", engineProgram)
+		if fi, err := os.Stat(exe); err == nil && fi.Mode().IsRegular() && executable(fi) {
+			if runtime.GOOS == "windows" {
+				return exe, "", nil
+			}
 			return exe, filepath.Join(base, "lib"), nil
 		}
 	}
-	return "", "", errors.New("no bin/llama-server in it")
+	return "", "", fmt.Errorf("no bin/%s in it", engineProgram)
 }
+
+// engineProgram is llama-server's file name in the bundle's bin/.
+var engineProgram = map[bool]string{false: "llama-server", true: "llama-server.exe"}[runtime.GOOS == "windows"]
+
+// executable: a file mode with an execute bit (Windows has none: any .exe runs).
+func executable(fi fs.FileInfo) bool { return runtime.GOOS == "windows" || fi.Mode()&0o111 != 0 }
 
 // freePort is a free TCP port on 127.0.0.1 (the engine's PreStart check catches a race).
 func freePort() (int, error) {

@@ -1,9 +1,9 @@
 # On a v* tag: run the CI checks, build static binaries, llama-server with CUDA, the
-# prebuilt node bundle and the Windows installer (also under a name without the version, for a
-# stable download link), plus SHA256SUMS, and attach them to a draft GitHub Release (a maintainer
-# publishes it after review). A manual run (workflow_dispatch) on a branch is the dry run: it
-# builds everything without publishing and keeps the files as a workflow artifact for 7 days
-# (for a test install on a rented GPU).
+# prebuilt node bundle, the Windows engine bundle (the BOINC pilot's) and the Windows installer
+# (also under a name without the version, for a stable download link), plus SHA256SUMS, and
+# attach them to a draft GitHub Release (a maintainer publishes it after review). A manual run
+# (workflow_dispatch) on a branch is the dry run: it builds everything without publishing and
+# keeps the files as a workflow artifact for 7 days (for a test install on a rented GPU).
 # SPDX-License-Identifier: Apache-2.0
 name: release
 
@@ -170,7 +170,7 @@ jobs:
   release:
     needs: [check, llama, node-setup]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60 # xz -9 over the Windows engine (about 1.4 GB) too
     permissions:
       contents: write
     env:
@@ -191,12 +191,17 @@ jobs:
         with:
           name: AIsAtHome-node-setup
           path: ${{ runner.temp }}/windows
+      # The Windows engine bundle (the BOINC pilot's windows_x86_64 app versions): the same pinned
+      # upstream build the installer ships, checked by size and SHA-256 again here.
+      - name: Fetch the Windows engine
+        run: go run ./node/packaging/windows/fetch-llama -out "$RUNNER_TEMP/winllama"
       - name: Build
         run: |
           if [ "$IS_TAG" = true ]; then version="$GITHUB_REF_NAME"; else version="dev-${GITHUB_SHA::12}"; fi
           mkdir "$RUNNER_TEMP/llama"
           tar -C "$RUNNER_TEMP/llama" -xf "$RUNNER_TEMP/llama-artifact/llama.tar"
-          LLAMA_DIR="$RUNNER_TEMP/llama" ./scripts/build-release.sh "$version" dist
+          LLAMA_DIR="$RUNNER_TEMP/llama" WIN_LLAMA_DIR="$RUNNER_TEMP/winllama/llama" ./scripts/build-release.sh "$version" dist
+          rm -rf "$RUNNER_TEMP/winllama"
           # The installer's agent must be the release's Windows agent, byte for byte.
           cmp "$RUNNER_TEMP/windows/aisathome-node-windows-amd64.exe" dist/aisathome-node-windows-amd64.exe
           cp "$RUNNER_TEMP/windows/AIsAtHome-node-setup-$version.exe" dist/

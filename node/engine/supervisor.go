@@ -2,8 +2,8 @@
 // restart with back-off when it exits, stop on request (to free the GPU) and start again. The
 // Windows node and the BOINC pilot use it; the Linux node's installer has systemd run the engine as
 // its own unit instead. On Windows the child runs in a Job object that kills it when the agent's
-// process ends, however it ends; on Linux it gets SIGKILL when the agent dies (proc_linux.go), and
-// a Command may carry a Sandbox (sandbox.go).
+// process ends, however it ends; on Linux it gets SIGKILL when the agent dies (proc_linux.go). A
+// Command may carry a Sandbox (sandbox.go), which Linux and Windows apply.
 //
 // SPDX-License-Identifier: Apache-2.0
 package engine
@@ -23,7 +23,8 @@ type Command struct {
 	Args []string
 	Env  []string // "KEY=value" entries added to (and overriding) the agent's environment
 	Dir  string   // working directory; "" = the agent's
-	// Sandbox, when set, confines the engine on Linux (no_new_privs and Landlock); nil = none.
+	// Sandbox, when set, confines the engine on Linux (no_new_privs and Landlock) and on Windows
+	// (low integrity, a Job object of one process); nil = none.
 	Sandbox *Sandbox
 }
 

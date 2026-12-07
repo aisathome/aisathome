@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Test the prebuilt node bundle's packaging without CUDA: build a release with a fake
 # llama-server (scripts/build-release.sh with LLAMA_DIR), check SHA256SUMS and the archive's
-# layout, and dry-run the unpacked install.sh with a fake nvidia-smi.
+# layout, and dry-run the unpacked install.sh with a fake nvidia-smi. The same release packs the
+# Windows engine bundle from a fake Windows build (WIN_LLAMA_DIR); its layout is checked too.
 #
 #   ./scripts/bundle_test.sh
 #
@@ -29,7 +30,12 @@ INFO
 # As in an unpacked older bundle used as LLAMA_DIR: the release must replace this line.
 echo "aisathome_version=v0.1.0" >> "$llama/BUILD-INFO"
 
-LLAMA_DIR="$llama" ./scripts/build-release.sh v0.0.0-test "$tmp/dist" >/dev/null
+# A stand-in for fetch-llama's llama/ folder: llama-server.exe beside its DLLs.
+winllama="$tmp/winllama"
+mkdir -p "$winllama"
+printf 'MZ' > "$winllama/llama-server.exe"; printf 'MZ' > "$winllama/ggml-cuda.dll"; printf 'MZ' > "$winllama/cudart64_12.dll"
+
+LLAMA_DIR="$llama" WIN_LLAMA_DIR="$winllama" ./scripts/build-release.sh v0.0.0-test "$tmp/dist" >/dev/null
 b=aisathome-node-bundle-linux-amd64
 (cd "$tmp/dist" && sha256sum -c --quiet SHA256SUMS) || fail "SHA256SUMS does not match"
 grep -q " $b.tar.xz\$" "$tmp/dist/SHA256SUMS" || fail "no $b.tar.xz in SHA256SUMS"
@@ -59,4 +65,19 @@ if [[ "$(uname -m)" = x86_64 ]] && grep -qw avx2 /proc/cpuinfo; then
     [[ "$out" == *"$want"* ]] || fail "dry run lacks '$want': $out"
   done
 fi
+# The Windows engine bundle (the BOINC pilot's engine.tar.xz on windows_x86_64): bin/ with the
+# build as fetch-llama unpacked it, BUILD-INFO from the pins, the licences; root-owned.
+wb=aisathome-node-bundle-windows-amd64
+grep -q " $wb.tar.xz\$" "$tmp/dist/SHA256SUMS" || fail "no $wb.tar.xz in SHA256SUMS"
+wlisting="$(tar -tvJf "$tmp/dist/$wb.tar.xz")"
+grep -qv ' 0/0 ' <<<"$wlisting" && fail "files not owned by 0/0 in the Windows archive"
+mkdir "$tmp/w" && tar -xJf "$tmp/dist/$wb.tar.xz" -C "$tmp/w"
+for f in bin/llama-server.exe bin/ggml-cuda.dll bin/cudart64_12.dll LICENSE THIRD_PARTY_NOTICES.md BUILD-INFO; do
+  [[ -f "$tmp/w/$wb/$f" ]] || fail "Windows bundle: $f missing"
+done
+[[ ! -e "$tmp/w/$wb/lib" ]] || fail "Windows bundle: a lib/ folder (the DLLs belong beside llama-server.exe)"
+for want in "llama_cpp_tag=$(sed -n 's/^LLAMA_TAG=//p' scripts/build-llama.sh)" "cuda_version=12.4" "aisathome_version=v0.0.0-test"; do
+  grep -qx "$want" "$tmp/w/$wb/BUILD-INFO" || fail "Windows bundle BUILD-INFO lacks $want"
+done
+
 echo "bundle: all tests passed ($(du -h "$tmp/dist/$b.tar.xz" | cut -f1) with a fake llama-server)"

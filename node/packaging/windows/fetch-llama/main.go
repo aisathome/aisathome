@@ -4,10 +4,12 @@
 // node itself never downloads code). It runs on any platform.
 //
 //	go run ./node/packaging/windows/fetch-llama -out <dir> [-smoke-model]
+//	go run ./node/packaging/windows/fetch-llama -info
 //
 // <dir>/download holds the zips (a rerun resumes and checks them again), <dir>/llama the
 // unpacked build. -smoke-model also fetches a small pinned GGUF to <dir>/smoke-model.gguf, for
-// running llama-server on a CPU in CI.
+// running llama-server on a CPU in CI. -info downloads nothing: it prints the pinned build as
+// key=value lines, the BUILD-INFO of the Windows engine bundle (scripts/build-release.sh).
 //
 // SPDX-License-Identifier: Apache-2.0
 package main
@@ -44,9 +46,14 @@ var smokeModel = setup.Model{
 func main() {
 	out := flag.String("out", "", "output folder")
 	withModel := flag.Bool("smoke-model", false, "also fetch the small test model")
+	info := flag.Bool("info", false, "print the pinned build (key=value lines) and exit")
 	flag.Parse()
+	if *info && *out == "" && flag.NArg() == 0 {
+		fmt.Print(buildInfo(setup.WindowsLlama))
+		return
+	}
 	if *out == "" || flag.NArg() > 0 {
-		fmt.Fprintln(os.Stderr, "usage: fetch-llama -out <dir> [-smoke-model]")
+		fmt.Fprintln(os.Stderr, "usage: fetch-llama -out <dir> [-smoke-model] | -info")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -55,6 +62,20 @@ func main() {
 		fmt.Fprintln(os.Stderr, "fetch-llama:", err)
 		os.Exit(1)
 	}
+}
+
+// buildInfo is b as key=value lines: the release and its commit, the CUDA version and drivers,
+// and each zip with its SHA-256.
+func buildInfo(b setup.LlamaBuild) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "llama_cpp_tag=%s\nllama_cpp_commit=%s\nsource=upstream llama.cpp release (Windows x64, CUDA)\n", b.Tag, b.Commit)
+	fmt.Fprintf(&sb, "cuda_version=%s\nmin_driver=%s\nmin_driver_ptx=%s\nmin_driver_cc12=%s\n",
+		b.Driver.CUDA, b.Driver.MinDriver, b.Driver.MinDriverPTX, b.Driver.MinDriverCC12)
+	fmt.Fprintf(&sb, "compute_caps=%s\nptx_from=%s\n", strings.Join(b.Driver.Native, " "), b.Driver.PTXFrom)
+	for i, f := range b.Files {
+		fmt.Fprintf(&sb, "zip_%d=%s sha256=%s size=%d\n", i+1, f.URL, f.SHA256, f.Size)
+	}
+	return sb.String()
 }
 
 // fetch downloads and checks b's files into out/download, unpacks them into out/llama (a fresh

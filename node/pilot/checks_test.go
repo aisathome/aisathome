@@ -258,8 +258,8 @@ func TestCardRefusals(t *testing.T) {
 // fails in the sandbox for another reason (the sandbox, a timeout) ends it with "sandbox", exit 1,
 // and that error.
 func TestNoGPUInSandbox(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("the sandbox is Linux-only")
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		t.Skip("the sandbox is Linux's and Windows'")
 	}
 	for _, c := range []struct {
 		name         string
@@ -327,6 +327,9 @@ func TestBasePaths(t *testing.T) {
 		"fork/exec /tmp/x/none: no such file or directory":                                          "fork/exec .../none: no such file or directory",
 		"no path here":    "no path here",
 		"/proc/self/task": ".../task",
+		`engine sandbox: labelling C:\Users\alice\BOINC\slots\0\engine-tmp: Access is denied.`: `engine sandbox: labelling ...\engine-tmp: Access is denied.`,
+		`fork/exec C:/ProgramData/BOINC/projects/x/engine/bin/llama-server.exe: not found`:     `fork/exec ...\llama-server.exe: not found`,
+		`open \\nas\boinc\slots\1\x.gguf: denied`:                                              `open ...\x.gguf: denied`,
 	} {
 		if got := basePaths(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
