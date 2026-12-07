@@ -68,10 +68,10 @@ func (a *Account) scienceOnly() bool {
 }
 
 // serveRules is what routing needs of account id for its nodes (nodeRules): whether its machines serve
-// people's requests under the chat rules (servesChat), and whether it chose science only (as the page
-// says: Account.scienceOnly), which keeps its machines on science whatever the rules (an unknown
-// account: science only). With the rules on, servesChat already needs chat chosen; with them off, an
-// account that never chose either way is not held to science only.
+// people's requests under the chat rules (servesChat), and whether it has not chosen science, chat and
+// API, which keeps its machines on science whatever the rules (an unknown account: science only), as its
+// pilots (pilotAccountState) and the page say. With chat_rules_off, creating or linking a node chooses
+// chat under the line that says so (chooseOnNodeCreate), as with the rules on.
 func (s *AccountStore) serveRules(id string) (terms, science bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -79,7 +79,7 @@ func (s *AccountStore) serveRules(id string) (terms, science bool) {
 	if a == nil {
 		return false, true
 	}
-	return a.servesChat(), a.scienceOnly()
+	return a.servesChat(), a.Serve != ServeChat
 }
 
 var errServe = errors.New("serve: science or chat")

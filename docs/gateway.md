@@ -973,9 +973,10 @@ are outside the rule.
   connector's record of an acceptance from before it (or from before the account's own acceptance)
   changes nothing. Approving a node's link records the acceptance only once the link has the node's
   token: a link that expires during the approval leaves the account as it was. Science only holds
-  with `chat_rules_off` too (a node of an account that chose science only serves only its owner's
-  requests, as its pilots do), and with the rules off the page shows no terms, so choosing chat there
-  records no acceptance.
+  with `chat_rules_off` too: a node of an account that has not chosen chat and API serves only its
+  owner's requests, as its pilots do. With the rules off the forms show no terms: choosing chat, or
+  creating or linking a node under the line "your machines serve science, chat and API", chooses chat
+  and records no acceptance.
 - **Migration** (accounts file `schema` 2): every account starts at science only, whatever its nodes,
   pilots or terms did before, and the account page asks it to choose ("We simplified this. Choose what
   your machines serve.", with the setting at the top) until it does (`serve_ask`); its acceptance of the
@@ -990,7 +991,7 @@ are outside the rule.
 
 When the rule leaves no node free, a request waits for one as any request does and is never sent
 elsewhere; after the queue time it gets a 503 that says why (`operator_terms`, or `science_only`
-when only nodes whose operators chose science only serve the model). The account page
+when only nodes whose operators have not chosen chat and API serve the model). The account page
 shows, per connected node, whether it serves chat and why not. The sign-in page states the age
 limit (18+) and the rule for people who chat (no personal data in chats); the account page
 repeats the rule.

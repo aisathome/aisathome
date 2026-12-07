@@ -468,9 +468,10 @@ func TestNoChatWhyScienceOnly(t *testing.T) {
 }
 
 // Science only means science only with chat_rules_off too (review of #217): a standalone node of an
-// account that chose science only serves nobody's chat but its owner's, as its pilots do; one that never
-// chose is not held to it, as before. The form shows no operator terms with the rules off, so choosing
-// chat there records no acceptance: a later start with the rules on finds none.
+// account that has not chosen chat and API serves nobody's chat but its owner's, as its pilots do, and the
+// page and the API say so; creating a node under the line that says so chooses chat, as with the rules on.
+// The forms show no operator terms with the rules off, so choosing chat there records no acceptance: a
+// later start with the rules on finds none.
 func TestScienceOnlyWithChatRulesOff(t *testing.T) {
 	r := newLinkRig(t, func(c *Config) { c.ChatRulesOff = true })
 	for _, id := range []string{"gh:1", "gh:2", "gh:3"} {
@@ -485,8 +486,24 @@ func TestScienceOnlyWithChatRulesOff(t *testing.T) {
 	if r.chatAllowed("gh:1", science) {
 		t.Error("a node of an account that chose science only got another account's chat")
 	}
-	if !r.chatAllowed("gh:1", r.accountNode("gh:3")) {
-		t.Error("a node of an account that never chose refused chat with the rules off")
+	never := r.accountNode("gh:3")
+	if r.chatAllowed("gh:1", never) {
+		t.Error("a node of an account that never chose got another account's chat")
+	}
+	if page := r.page("gh:3"); !strings.Contains(page, `<span class="badge off">Science only</span>`) ||
+		!strings.Contains(page, `<input type="hidden" name="terms" value="`+OperatorTermsVersion+`"><p class="hint" id="terms-on-create">By creating this node your machines serve science, chat and API.</p>`) {
+		t.Error("the page of an account that never chose, with the rules off")
+	}
+	a3, _, _ := r.g.accounts.Get("gh:3")
+	if w := r.form("gh:3", "/account/nodes", url.Values{"once": {r.g.nodeFormToken("gh:3", a3.NodeSeq)}, "terms": {OperatorTermsVersion}}); w.Code != http.StatusOK {
+		t.Fatalf("a node under the line: HTTP %d", w.Code)
+	}
+	if a, _, _ := r.g.accounts.Get("gh:3"); a.Serve != ServeChat || a.OperatorTerms != nil {
+		t.Fatalf("a node under the line with the rules off: serve %q, terms %+v", a.Serve, a.OperatorTerms)
+	}
+	r.g.sweepNodes()
+	if !r.chatAllowed("gh:1", never) {
+		t.Error("chat chosen by creating a node: its other node still refuses chat")
 	}
 	if !r.chatAllowed("gh:2", science) {
 		t.Error("its owner's own chat was refused")
@@ -541,7 +558,7 @@ func TestScienceOnlyRefusalSaysSo(t *testing.T) {
 	rt.class = ClassChat
 	w := httptest.NewRecorder()
 	r.g.unavailable(w, rt, timedOut)
-	if w.Code != 503 || !strings.Contains(w.Body.String(), "do science only, as their operators chose") ||
+	if w.Code != 503 || !strings.Contains(w.Body.String(), "serve science only: their operators have not chosen science, chat and API") ||
 		strings.Contains(w.Body.String(), "accepted the operator terms") {
 		t.Fatalf("HTTP %d %s", w.Code, w.Body)
 	}

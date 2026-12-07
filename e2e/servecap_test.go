@@ -70,7 +70,7 @@ func TestServeCapacityNoAcceptedNode(t *testing.T) {
 	if online, serve := statsNodes(t, a.rig); online != 2 || serve != (serveCounts{Chat: 0, Tools: 0, Science: 2}) {
 		t.Fatalf("before acceptance: online %d serve %+v, want 2 online, 0 chat, 2 science", online, serve)
 	}
-	if got, code, body := servedBy(t, a.rig, keyB, 2); len(got) != 0 || code != 503 || !strings.Contains(body, "operator terms") {
+	if got, code, body := servedBy(t, a.rig, keyB, 2); len(got) != 0 || code != 503 || !strings.Contains(body, "serve science only") {
 		t.Fatalf("chat with no accepted node: %v %d %s", got, code, body)
 	}
 	tools := `{"model":"deep","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object"}}}]}`
