@@ -33,7 +33,7 @@ const (
 // routingPredicates are the methods of route that read a node's routing flags (nodeConn.routing). They
 // are called with the routing lock held and take no lock themselves, so their uses of the flags are not
 // counted against maxUsesNodeRouting.
-var routingPredicates = map[string]bool{"allows": true, "own": true, "gatedBy": true}
+var routingPredicates = map[string]bool{"allows": true, "own": true, "gatedBy": true, "scienceGated": true}
 
 // TestGatewayRatchets keeps the Gateway struct from growing: its fields, its methods, the files that
 // reach its routing lock (mu) and its node map (node) directly, and the uses of that lock. A use inside

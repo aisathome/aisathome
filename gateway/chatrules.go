@@ -117,14 +117,16 @@ func (s *AccountStore) AcceptOperatorTerms(id, version, via string, at time.Time
 	})
 }
 
-// WithdrawOperatorTerms removes account id's acceptance: its nodes and pilots serve science only from then
-// on (servesChat).
+// WithdrawOperatorTerms removes account id's acceptance and chooses science only, as "Science only" does
+// (ChooseServe): its nodes and pilots serve science only from then on (servesChat), and a later node does
+// not take the acceptance back (Account.scienceOnly).
 func (s *AccountStore) WithdrawOperatorTerms(id string) error {
 	return s.update(func(f *AccountsFile) error {
 		a := f.find(id)
 		if a == nil {
 			return errNoOperator
 		}
+		a.Serve, a.ServeAsk = ServeScience, false
 		a.withdrawTerms(time.Now())
 		return nil
 	})
@@ -153,7 +155,7 @@ func (a *Account) optedOut() bool { return a.TermsWithdrawn != nil && a.Operator
 // them ServeChat, the choice that line names, unless a chose science only (that choice stands until it
 // changes it). An acceptance of the current version stays as it was. It reports whether anything changed.
 func (a *Account) acceptOnNodeCreate(now time.Time, via string) bool {
-	if a.Status != StatusActive || a.scienceChosen() || a.optedOut() {
+	if a.Status != StatusActive || a.scienceOnly() {
 		return false
 	}
 	changed := a.Serve != ServeChat
@@ -240,7 +242,13 @@ func (rt *route) gatedBy(n *nodeConn) bool {
 	if rt.class == ClassScience {
 		return false
 	}
-	return (n.routing.rules.science && !rt.anyServe) || (rt.rules && !n.routing.rules.terms)
+	return rt.scienceGated(n) || (rt.rules && !n.routing.rules.terms)
+}
+
+// scienceGated reports whether n's operator's choice of science only keeps rt, a person's request, from n.
+// Called with the routing lock held (n.routing); takes no lock itself.
+func (rt *route) scienceGated(n *nodeConn) bool {
+	return rt.class != ClassScience && n.routing.rules.science && !rt.anyServe
 }
 
 // chatView says, for an account's node row, whether the node serves people's requests and why not.
@@ -389,7 +397,7 @@ func (g *Gateway) chatRulesData(d *pageData) {
 	d.TermsAccepted = a.OperatorTerms.current(OperatorTermsVersion)
 	d.TermsOutdated = a.OperatorTerms != nil && !d.TermsAccepted
 	d.TermsURL = OperatorTermsURL
-	d.ScienceOnly = a.scienceChosen() || a.optedOut()
+	d.ScienceOnly = a.scienceOnly()
 	d.ChoseChat = a.Serve == ServeChat && !d.ScienceOnly
 	d.ServeAsk = a.ServeAsk
 	d.ServesChat = a.servesChat()

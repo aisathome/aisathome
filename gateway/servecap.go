@@ -41,6 +41,7 @@ const (
 	whyOwnOnly      = "own_only"        // the operator's emergency switch
 	whyTermsDraft   = "terms_draft"     // the operator terms are a draft: nobody has accepted them
 	whyTerms        = "operator_terms"  // its operator has not accepted the current operator terms
+	whyScience      = "science_only"    // its operator chose science only (nodeRules.science)
 	whyPilotScience = "pilot_science"   // a pilot whose connector or user keeps it to science
 	whyPilotNotYet  = "pilot_not_ready" // a pilot still registering or past its deadline
 	whyAnon         = "anonymous"       // a node without an account: science only (anon.go)
@@ -100,6 +101,8 @@ func noChatWhy(rt *route, n *nodeConn, now time.Time) string {
 		return whyPilotScience
 	case n.anon:
 		return whyAnon
+	case rt.scienceGated(n):
+		return whyScience
 	case rt.gatedBy(n) && !termsFinal():
 		return whyTermsDraft
 	case rt.gatedBy(n):

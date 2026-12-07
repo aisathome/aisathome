@@ -266,7 +266,7 @@ func TestPilotCheckMatchesAllows(t *testing.T) {
 		"self":             {func(rt *route) { rt.self = "pseud-x" }}, // the pilot's operator: still not its own node
 		"acct":             {func(rt *route) { rt.acct = "acct-x" }},
 		"onlySelf":         {func(rt *route) { rt.onlySelf = true }},
-		"prefOnly":         {func(rt *route) { rt.prefOnly = on }},
+		"nodePref":         {func(rt *route) { rt.nodePref = prefValue(NodePrefOnly) }, func(rt *route) { rt.nodePref = prefValue(NodePrefOwn) }},
 		"anyServe":         {func(rt *route) { rt.anyServe = true }}, // diagnostics only (serveBlocked)
 		"preferSelf":       {func(rt *route) { rt.preferSelf = true }},
 		"tools":            {func(rt *route) { rt.tools = true }, func(rt *route) { rt.tools, rt.consent = true, true }},
@@ -329,4 +329,11 @@ func TestPilotCheckMatchesAllows(t *testing.T) {
 			}
 		}
 	}
+}
+
+// prefValue is a route's nodePref holding pref.
+func prefValue(pref string) *atomic.Value {
+	v := new(atomic.Value)
+	v.Store(pref)
+	return v
 }

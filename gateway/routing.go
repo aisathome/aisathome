@@ -58,14 +58,15 @@ type route struct {
 	// ownOnlyNow is the switch as the gateway knows it now (Gateway.ownOnlyNow), for a request that
 	// waits: turned on meanwhile, it keeps a stranger's node from the request too. nil: ownOnlyMode alone.
 	ownOnlyNow *atomic.Bool
-	// prefOnly is the requesting account's "Only my nodes" (NodePrefOnly) as last read (refreshPref, before
-	// every pick): a request that waits follows a change saved meanwhile. nil: no account.
-	prefOnly   *atomic.Bool
+	// nodePref is the requesting account's "Where your requests run" (a NodePref* string), read again under
+	// the routing lock before every pick (refreshPref) and set there by a save (setNodePref): a request
+	// that waits follows a change saved meanwhile. nil: no account (preferSelf and onlySelf alone).
+	nodePref   *atomic.Value
 	operator   string // only nodes of this operator ("" = any), e.g. a key's or front end's only_operator
 	self       string // the requesting account's operator name: its own nodes (own) may see anything it sends
 	acct       string // the requesting account ("" = none), to name its own nodes in errors
-	onlySelf   bool   // only the requester's own nodes (past its budget; its preference: prefOnly), on top of operator
-	preferSelf bool   // try the requester's own nodes first
+	onlySelf   bool   // only the requester's own nodes (past its budget; its preference: nodePref), on top of operator
+	preferSelf bool   // try the requester's own nodes first (besides an account's nodePref)
 	tools      bool   // the request defines tools (an agent)
 	consent    bool   // requests with tools may reach other people's nodes: a config key's volunteer_agents, or an account key whose account allows other people's nodes (keyAccount)
 	need       int    // context tokens: estimated prompt plus max_tokens
@@ -253,17 +254,47 @@ func (rt *route) allows(n *nodeConn, now time.Time) bool {
 }
 
 // selfOnly reports whether rt goes only to the requester's own nodes: past its budget, or by its
-// account's choice as last read (prefOnly).
+// account's choice as last read (nodePref).
 func (rt *route) selfOnly() bool {
-	return rt.onlySelf || (rt.prefOnly != nil && rt.prefOnly.Load())
+	return rt.onlySelf || rt.nodePrefIs(NodePrefOnly)
+}
+
+// prefersSelf reports whether rt tries the requester's own nodes first.
+func (rt *route) prefersSelf() bool {
+	return rt.preferSelf || rt.nodePrefIs(NodePrefOwn)
+}
+
+// nodePrefIs reports whether rt's account's "Where your requests run", as last read, is pref.
+func (rt *route) nodePrefIs(pref string) bool {
+	return rt.nodePref != nil && rt.nodePref.Load() == pref
 }
 
 // refreshPref reads the requesting account's "Where your requests run" again, for a request about to
-// look for a node: one saved while it waited holds from its next pick on.
-func (rt *route) refreshPref(accounts *AccountStore) {
-	if rt.prefOnly != nil && rt.acct != "" && accounts != nil {
-		rt.prefOnly.Store(accounts.nodePref(rt.acct) == NodePrefOnly)
+// look for a node. It reads and stores under the routing lock, as setNodePref stores: a save either
+// comes after this read (and its setNodePref, after its write, overwrites what this stored) or before
+// it (and this reads it), so the pick that follows never uses a setting older than a finished save.
+// Lock order: routingState.mu, then the store (as rulesFor).
+func (rs *routingState) refreshPref(rt *route, accounts *AccountStore) {
+	if rt.nodePref == nil || rt.acct == "" || accounts == nil {
+		return
 	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	rt.nodePref.Store(accounts.nodePref(rt.acct))
+}
+
+// setNodePref gives account's waiting requests its "Where your requests run" just saved (after the
+// write: see refreshPref), and wakes them: "Only my nodes" holds at their next pick, and a looser
+// setting may let one go now.
+func (rs *routingState) setNodePref(account, pref string) {
+	rs.mu.Lock()
+	for rt := range rs.waiting {
+		if rt.acct == account && rt.nodePref != nil {
+			rt.nodePref.Store(pref)
+		}
+	}
+	rs.mu.Unlock()
+	rs.signal()
 }
 
 // ownOnly reports whether the emergency switch keeps rt on its sender's own nodes.
@@ -447,7 +478,7 @@ func (rs *routingState) place(rt *route, now time.Time, hits map[string]prefixHi
 	// already counts for the node's operator in the window. It adds nothing to the share.
 	counted := func(n *nodeConn) bool { return hits[n.id].cont && seen(n.operator) }
 	choose := func() (*nodeConn, string) {
-		if rt.preferSelf && rt.self != "" {
+		if rt.prefersSelf() && rt.self != "" {
 			if n, m := try(own); n != nil {
 				return n, m // serving oneself counts for no share
 			}
@@ -558,7 +589,7 @@ func (g *Gateway) pickWait(ctx context.Context, rt *route, deadline time.Time) (
 		// wake is taken before pick, so a signal in between is not lost.
 		wake, last, seen := g.wakeAndKnown(rt.want)
 		freedBefore := claim == nil || claim.isFreed() // before pick looks: see pending below
-		rt.refreshPref(g.accounts)                     // "Only my nodes" saved while it waited holds now
+		g.refreshPref(rt, g.accounts)                  // "Where your requests run" saved while it waited holds now
 		if n, model := g.pick(rt); n != nil {
 			return n, model, ""
 		}

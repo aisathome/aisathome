@@ -388,26 +388,37 @@ func (r *pilotRig) chatAllowed(from string, n *nodeConn) bool {
 }
 
 // "Only my nodes" saved while a request waits for its first node holds at its next pick (review of #217):
-// the slot of a stranger's node that frees afterwards does not get it. Saved the other way, the request
-// may go to any node at once.
+// the slot of a stranger's node that frees afterwards does not get it. The save sets it on the waiting
+// request itself, under the routing lock, so no read made before the save can win. Saved the other way,
+// the request may go to any node at once, and with "My nodes first" its own node first.
 func TestWaitingRequestFollowsWhereRequestsRun(t *testing.T) {
-	for _, toOnly := range []bool{true, false} {
-		t.Run(map[bool]string{true: "to only my nodes", false: "to anywhere"}[toOnly], func(t *testing.T) {
+	for _, c := range []struct{ name, from, to string }{
+		{"to only my nodes", NodePrefAny, NodePrefOnly},
+		{"to anywhere", NodePrefOnly, NodePrefAny},
+		{"to my nodes first", NodePrefOnly, NodePrefOwn},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			r := newLinkRig(t, nil)
 			r.addAccount("gh:1", StatusActive)
 			r.addAccount("gh:2", StatusActive)
 			r.g.accounts.EditForTest(func(f *AccountsFile) error {
 				a := f.find("gh:2")
 				a.Serve, a.OperatorTerms = ServeChat, &Acceptance{Version: OperatorTermsVersion, At: r.clock()}
-				if !toOnly {
-					f.find("gh:1").NodePref = NodePrefOnly
-				}
+				f.find("gh:1").NodePref = c.from
 				return nil
 			})
-			n := r.accountNode("gh:2")
-			n.mu.Lock()
-			n.inflight = 1 // busy
-			n.mu.Unlock()
+			stranger := r.accountNode("gh:2")
+			nodes := []*nodeConn{stranger}
+			var own *nodeConn
+			if c.to == NodePrefOwn {
+				own = r.accountNode("gh:1")
+				nodes = append(nodes, own)
+			}
+			for _, n := range nodes {
+				n.mu.Lock()
+				n.inflight = 1 // busy
+				n.mu.Unlock()
+			}
 			rt := r.g.routeFor("deep", map[string]any{}, KeyInfo{}, "gh:1", false)
 			rt.class = ClassChat
 			got := make(chan *nodeConn, 1)
@@ -416,21 +427,43 @@ func TestWaitingRequestFollowsWhereRequestsRun(t *testing.T) {
 				got <- n
 			}()
 			testkit.Eventually(t, "the request to wait", func() bool { return r.g.queued.Load() == 1 })
-			pref := NodePrefOnly
-			if !toOnly {
-				pref = NodePrefAny
+			r.form("gh:1", "/account/nodes/pref", url.Values{"form": {"where"}, "pref": {c.to}})
+			var only bool
+			r.g.editRoutingForTest(func(*routingView) { only = rt.selfOnly() })
+			if only != (c.to == NodePrefOnly) {
+				t.Fatalf("the save did not reach the waiting request: only my nodes %v", only)
 			}
-			r.form("gh:1", "/account/nodes/pref", url.Values{"form": {"where"}, "pref": {pref}})
-			n.mu.Lock()
-			n.inflight = 0
-			n.mu.Unlock()
+			for _, n := range nodes {
+				n.mu.Lock()
+				n.inflight = 0
+				n.mu.Unlock()
+			}
 			r.g.signal()
-			if p := <-got; toOnly && p != nil {
-				t.Fatal("a request waiting when the account chose only its own nodes went to a stranger's node")
-			} else if !toOnly && p != n {
-				t.Fatalf("got %v, want the stranger's node once any node may take it", p)
+			p := <-got
+			switch c.to {
+			case NodePrefOnly:
+				if p != nil {
+					t.Fatal("a request waiting when the account chose only its own nodes went to a stranger's node")
+				}
+			case NodePrefAny:
+				if p != stranger {
+					t.Fatalf("got %v, want the stranger's node once any node may take it", p)
+				}
+			default:
+				if p != own {
+					t.Fatalf("got %v, want its own node first", p)
+				}
 			}
 		})
+	}
+}
+
+// The operations warning names science only as the reason a node serves no stranger's chat, not the
+// operator terms its operator may well have accepted (review of #221).
+func TestNoChatWhyScienceOnly(t *testing.T) {
+	n := &nodeConn{id: "n-1", routing: nodeRouting{rules: nodeRules{terms: true, science: true}}}
+	if why := noChatWhy(&route{class: ClassChat}, n, time.Now()); why != whyScience {
+		t.Fatalf("why %q, want %q", why, whyScience)
 	}
 }
 
@@ -474,12 +507,20 @@ func TestScienceOnlyWithChatRulesOff(t *testing.T) {
 	if r.chatAllowed("gh:1", science) {
 		t.Error("science only chosen again: the node still got another account's chat")
 	}
+	if !strings.Contains(r.page("gh:2"), `<span class="badge off">Science only</span>`) {
+		t.Error("the page's badge after science only")
+	}
+	// Chat again after that withdrawal (review of #221): the withdrawal does not outlast the choice.
+	r.form("gh:2", "/account/operator", url.Values{"serve": {"chat"}})
+	r.g.sweepNodes()
+	if !r.chatAllowed("gh:1", science) || !strings.Contains(r.page("gh:2"), `name="serve" value="chat" checked`) {
+		t.Error("chat chosen after science only: the node or the page still says science only")
+	}
 	r.form("gh:3", "/account/operator", url.Values{"serve": {"chat"}})
 	if a, _, _ := r.g.accounts.Get("gh:3"); a.Serve != ServeChat || a.OperatorTerms != nil {
 		t.Errorf("chat chosen on a form without the terms recorded an acceptance: %+v", a.OperatorTerms)
 	}
-	if !strings.Contains(r.page("gh:3"), `<span class="badge on">Science, chat and API</span>`) ||
-		!strings.Contains(r.page("gh:2"), `<span class="badge off">Science only</span>`) {
+	if !strings.Contains(r.page("gh:3"), `<span class="badge on">Science, chat and API</span>`) {
 		t.Error("the page's badge does not say what the nodes serve")
 	}
 }
