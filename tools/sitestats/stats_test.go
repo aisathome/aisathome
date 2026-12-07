@@ -413,7 +413,10 @@ func TestNotFoundPaths(t *testing.T) {
 	a.Add(line(req{ip: "192.0.2.1", ua: googlebot, uri: "/bot-only/", status: 404}))
 	a.Add(line(req{ip: "192.0.2.2", ua: chrome + " aisathome-test", uri: "/test-only/", status: 404}))
 	d := a.Stats.Days["2026-10-19"]
-	cut := "/" + strings.Repeat("é", (maxNotFoundPathLen-1)/2) + "…"
+	cut := "/" + strings.Repeat("é", (maxNotFoundPathLen-len("…")-1)/2) + "…"
+	if len(cut) > maxNotFoundPathLen {
+		t.Fatalf("the test's cut path is %d bytes", len(cut))
+	}
 	want := map[string]int{"/old-page/": 2, "/wp-login.php": 1, "/x?31m?y/": 1, cut: 1, "/bad?/": 1}
 	if fmt.Sprint(d.NotFoundPaths) != fmt.Sprint(want) || d.NotFound != 6 {
 		t.Fatalf("not_found %d, paths %v, want %v", d.NotFound, d.NotFoundPaths, want)
@@ -422,6 +425,25 @@ func TestNotFoundPaths(t *testing.T) {
 	for _, bad := range []string{"secretquery", "bot-only", "test-only", "203.0.113.1", "Firefox"} {
 		if strings.Contains(string(out), bad) {
 			t.Errorf("the output contains %q: %s", bad, out)
+		}
+	}
+
+	// Who someone is, or a secret, never stays in a path; slugs and dates do.
+	for in, want := range map[string]string{
+		"/u/jane.doe@example.com/":                         "/u/{email}/",
+		"/u/jane.doe%40example.com/x":                      "/u/{email}/x",
+		"/203.0.113.9/":                                    "/{ip}/",
+		"/2001:db8::1":                                     "/{ip}",
+		"/reset/eyJhbGciOiJIUzI1NiJ9.e30.abc":              "/reset/{token}",
+		"/r/550e8400-e29b-41d4-a716-446655440000/":         "/r/{token}/",
+		"/k/deadbeefdeadbeefdeadbeef":                      "/k/{token}",
+		"/call/0701234567":                                 "/call/{number}",
+		"/devlog/2026-12-07-release-notes/":                "/devlog/2026-12-07-release-notes/",
+		"/science/the-collatz-conjecture-for-small-cases/": "/science/the-collatz-conjecture-for-small-cases/",
+		"/science/n116/":                                   "/science/n116/",
+	} {
+		if p, ok := normalizePath(in); !ok || shortPath(p) != want {
+			t.Errorf("shortPath(%q) = %q, want %q", in, shortPath(p), want)
 		}
 	}
 
@@ -438,7 +460,13 @@ func TestNotFoundPaths(t *testing.T) {
 	if len(m) != maxNotFoundPathsToday+1 || m[other] != 30 || m["/probe199"] != 4 {
 		t.Fatalf("today: %d paths, (other) %d, /probe199 %d", len(m), m[other], m["/probe199"])
 	}
+	b.Backlog = true // lines still wait: a past day keeps its full counts
 	b.Finish(time.Date(2026, 10, 20, 0, 0, 30, 0, time.UTC))
+	if m = b.Stats.Days["2026-10-19"].NotFoundPaths; len(m) != maxNotFoundPathsToday+1 {
+		t.Fatalf("cut with a backlog: %d paths", len(m))
+	}
+	b.Backlog = false
+	b.Finish(time.Date(2026, 10, 20, 0, 1, 30, 0, time.UTC))
 	m = b.Stats.Days["2026-10-19"].NotFoundPaths
 	total := 0
 	for _, v := range m {
@@ -630,7 +658,7 @@ func TestReport(t *testing.T) {
 			PageReferrers: map[string]map[string]int{"/": {"reddit.com": 2}}, Installs: 3, InstallFetches: map[string]int{"curl": 4, "browser": 1},
 			NotFound: 6, NotFoundPaths: map[string]int{"/wp-login.php": 5, "/old-page/": 1}},
 	}}
-	s.Days["2026-10-18"].NotFound, s.Days["2026-10-18"].NotFoundPaths = 2, map[string]int{"/old-page/": 2}
+	s.Days["2026-10-18"].NotFound, s.Days["2026-10-18"].NotFoundPaths = 4, map[string]int{"/old-page/": 2} // 2 from before paths
 	var b bytes.Buffer
 	Report(&b, s, 2, 10, day1)
 	got := b.String()
@@ -638,7 +666,7 @@ func TestReport(t *testing.T) {
 		"       7  /", "       2  reddit.com", "       4  Googlebot", "Referring domains by page", "       2  /  reddit.com 2",
 		"    7         3\n", "Node install script fetches", "       4  curl", "       1  browser",
 		"     10        3      0         0\n", "Bot fetches of /llms.txt", "       3  /llms.txt  GPTBot 3", "       1  /robots.txt  Googlebot 1",
-		"Top 404s", "       5  /wp-login.php\n       3  /old-page/\n"} {
+		"Top 404s", "       5  /wp-login.php\n       3  /old-page/\n", "(2 of the 10 404s have no path"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("report lacks %q:\n%s", want, got)
 		}

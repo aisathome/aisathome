@@ -91,6 +91,7 @@ func Run(host, logPath, stateDir, out string, now time.Time) error {
 		if ino != state.Inode || size < state.Offset { // a new log file (tmpfs remounted)
 			state.Inode, state.Offset = ino, 0
 		}
+		agg.Backlog = size-state.Offset > maxRead
 		buf := make([]byte, min(size-state.Offset, maxRead))
 		n, err := f.ReadAt(buf, state.Offset)
 		if err != nil && !errors.Is(err, io.EOF) {
@@ -329,6 +330,13 @@ func Report(w io.Writer, s *Stats, days, top int, now time.Time) {
 		{"Node install script fetches by client (all fetches; browser: someone reading it)", installs}} {
 		fmt.Fprintf(w, "\n%s\n", t.title)
 		printTop(w, t.m, top)
+	}
+	pathed := 0
+	for _, v := range notFound {
+		pathed += v
+	}
+	if pathed < sum.NotFound {
+		fmt.Fprintf(w, "(%d of the %d 404s have no path: from before 404s were kept by path)\n", sum.NotFound-pathed, sum.NotFound)
 	}
 	fmt.Fprintf(w, "\nBot fetches of %s\n", strings.Join(botFiles, ", "))
 	if len(fileSum) == 0 {
