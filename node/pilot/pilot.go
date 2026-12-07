@@ -298,8 +298,10 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	// pilot must not take its new parent for it.
 	parent := d.Parent()
 	fail := func(err error) Result {
-		log.Error("pilot cannot start", "err", err)
-		writeSummary(o.Summary, Summary{Agent: node.AgentVersion(), Reason: ReasonEngine, Error: err.Error()}, log)
+		// The log and the summary are public: no folder above a file's name (C:\Users\<name>\...).
+		msg := basePaths(err.Error())
+		log.Error("pilot cannot start", "err", msg)
+		writeSummary(o.Summary, Summary{Agent: node.AgentVersion(), Reason: ReasonEngine, Error: msg}, log)
 		return Result{Reason: ReasonEngine, Code: engineExitCode(servedBefore(o))}
 	}
 	// stopped: SIGTERM before the pilot served (nothing of the engine runs).
@@ -565,6 +567,13 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	// TerminateProcess (no SIGTERM, no end), and a later run of the task must still know that this
 	// one served. A write that fails is tried again at each tick (and logged once).
 	marked, markWarned := false, false
+	// The secrets hidden from the engine (Windows), hidden again every hideEvery: the client writes
+	// init_data.xml anew when the project's preferences change.
+	var hide []string
+	if cmd.Sandbox != nil {
+		hide = cmd.Sandbox.Hide
+	}
+	nextHide := d.Now().Add(hideEvery)
 	for reason == "" {
 		select {
 		case <-ctx.Done():
@@ -587,6 +596,10 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 			if !marked && st.Total.Requests > 0 {
 				marked = markServed(o, log, !markWarned)
 				markWarned = true
+			}
+			if len(hide) > 0 && !d.Now().Before(nextHide) {
+				engine.Hide(hide)
+				nextHide = d.Now().Add(hideEvery)
 			}
 		}
 	}
@@ -1136,6 +1149,7 @@ func Unpack(ctx context.Context, archive, dir string) (exe, lib string, err erro
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", "", fmt.Errorf("engine folder: %w", err)
 	}
+	removeStaleUnpacks(dir, time.Now().Add(-staleUnpack))
 	tmp, err := os.MkdirTemp(dir, ".unpack-")
 	if err != nil {
 		return "", "", fmt.Errorf("engine folder: %w", err)
@@ -1155,6 +1169,30 @@ func Unpack(ctx context.Context, archive, dir string) (exe, lib string, err erro
 		return "", "", fmt.Errorf("engine folder: %w", err)
 	}
 	return findEngine(dest)
+}
+
+// staleUnpack: an unpack folder older than this is left from a pilot that was killed (SIGKILL on
+// Linux, TerminateProcess on Windows: no deferred removal runs); an unpack takes minutes.
+const staleUnpack = time.Hour
+
+// hideEvery is how often a running pilot hides its secrets from the engine again (engine.Hide).
+const hideEvery = 10 * time.Second
+
+// removeStaleUnpacks removes the .unpack-* folders in dir last changed before cutoff: left by
+// killed pilots, each would otherwise keep a partial engine (up to 1.4 GB on Windows) for good.
+func removeStaleUnpacks(dir string, cutoff time.Time) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), ".unpack-") {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && fi.ModTime().Before(cutoff) {
+			os.RemoveAll(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // openArchive opens the engine archive (a variable so that tests can make it slow).
