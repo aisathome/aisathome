@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -143,9 +144,12 @@ func (e *creditEntry) add(c float64, since, now time.Time) {
 }
 
 type creditFile struct {
-	Accounts   map[string]*creditEntry `json:"accounts"`  // by account id
-	Operators  map[string]*creditEntry `json:"operators"` // by config operator name
-	Nodes      map[string]*creditEntry `json:"nodes"`     // by node id
+	Accounts  map[string]*creditEntry `json:"accounts"`  // by account id
+	Operators map[string]*creditEntry `json:"operators"` // by config operator name
+	Nodes     map[string]*creditEntry `json:"nodes"`     // by node id
+	// PilotHosts: the connector hosts pilots ran on, by pilotLedgerHost (pilot_ledger.go); hosts like
+	// Nodes, in a map of their own so that no node id can meet one.
+	PilotHosts map[string]*creditEntry `json:"pilot_hosts,omitempty"`
 	NextUserID int64                   `json:"next_user_id"`
 	NextHostID int64                   `json:"next_host_id"`
 	// Corrections of credit granted or withheld by mistake, in the order applied (credit_correct.go).
@@ -167,7 +171,7 @@ type creditLedger struct {
 
 func newCreditLedger() *creditLedger {
 	return &creditLedger{f: creditFile{Accounts: map[string]*creditEntry{}, Operators: map[string]*creditEntry{},
-		Nodes: map[string]*creditEntry{}, NextUserID: 1, NextHostID: 1, Pilots: map[string]time.Time{}}}
+		Nodes: map[string]*creditEntry{}, PilotHosts: map[string]*creditEntry{}, NextUserID: 1, NextHostID: 1, Pilots: map[string]time.Time{}}}
 }
 
 // grant adds credit c for an answer by node nodeID, to its account (a volunteer) or, for a
@@ -179,7 +183,7 @@ func (l *creditLedger) grant(nodeID, account, operator string, c float64, accoun
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.grantLocked(nodeID, account, operator, c, accountSince, nodeSince, now)
+	l.grantLocked(l.f.Nodes, nodeID, account, operator, c, accountSince, nodeSince, now)
 }
 
 // grantPilot adds pilot id's final credit c as grant does, unless the ledger has it already; false then.
@@ -191,7 +195,7 @@ func (l *creditLedger) grantPilot(id, hostKey, account string, c float64, accoun
 	}
 	l.f.Pilots[id] = now.UTC()
 	if c > 0 && !math.IsNaN(c) && !math.IsInf(c, 0) {
-		l.grantLocked(hostKey, account, "", c, accountSince, hostSince, now)
+		l.grantLocked(l.f.PilotHosts, hostKey, account, "", c, accountSince, hostSince, now)
 	}
 	l.dirty = true
 	return true
@@ -205,19 +209,19 @@ func (l *creditLedger) hasPilot(id string) bool {
 	return ok
 }
 
-// prunePilots forgets the pilots that went in more than keep before now.
-func (l *creditLedger) prunePilots(now time.Time, keep time.Duration) {
+// prunePilots forgets the pilots that went in before from.
+func (l *creditLedger) prunePilots(from time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for id, at := range l.f.Pilots {
-		if now.Sub(at) > keep {
+		if at.Before(from) {
 			delete(l.f.Pilots, id)
 			l.dirty = true
 		}
 	}
 }
 
-func (l *creditLedger) grantLocked(nodeID, account, operator string, c float64, accountSince, nodeSince, now time.Time) {
+func (l *creditLedger) grantLocked(nodes map[string]*creditEntry, nodeID, account, operator string, c float64, accountSince, nodeSince, now time.Time) {
 	owner := l.f.Operators
 	key := operator
 	if account != "" {
@@ -233,11 +237,11 @@ func (l *creditLedger) grantLocked(nodeID, account, operator string, c float64, 
 		owner[key] = e
 	}
 	e.add(c, accountSince, now)
-	n := l.f.Nodes[nodeID]
+	n := nodes[nodeID]
 	if n == nil {
 		n = &creditEntry{ID: l.f.NextHostID}
 		l.f.NextHostID++
-		l.f.Nodes[nodeID] = n
+		nodes[nodeID] = n
 	}
 	n.Account, n.Operator = account, ""
 	if account == "" {
@@ -264,18 +268,22 @@ func (l *creditLedger) mergeAccount(from, to string) bool {
 	} else {
 		t.merge(e)
 	}
-	for key, n := range l.f.Nodes {
-		if n.Account != from {
+	for _, n := range l.f.Nodes {
+		if n.Account == from {
+			n.Account = to
+		}
+	}
+	for key, n := range l.f.PilotHosts {
+		rest, ok := strings.CutSuffix(key, ":"+from)
+		if n.Account != from || !ok {
 			continue
 		}
 		n.Account = to
-		if rest, ok := strings.CutSuffix(key, ":"+from); ok && strings.HasPrefix(key, pilotHostPrefix) {
-			delete(l.f.Nodes, key)
-			if t := l.f.Nodes[rest+":"+to]; t != nil {
-				t.merge(n)
-			} else {
-				l.f.Nodes[rest+":"+to] = n
-			}
+		delete(l.f.PilotHosts, key)
+		if t := l.f.PilotHosts[rest+":"+to]; t != nil {
+			t.merge(n)
+		} else {
+			l.f.PilotHosts[rest+":"+to] = n
 		}
 	}
 	l.dirty = true
@@ -320,7 +328,7 @@ func (l *creditLedger) snapshot() creditFile {
 		}
 		return out
 	}
-	return creditFile{Accounts: cp(l.f.Accounts), Operators: cp(l.f.Operators), Nodes: cp(l.f.Nodes),
+	return creditFile{Accounts: cp(l.f.Accounts), Operators: cp(l.f.Operators), Nodes: cp(l.f.Nodes), PilotHosts: cp(l.f.PilotHosts),
 		NextUserID: l.f.NextUserID, NextHostID: l.f.NextHostID, Corrections: append([]CreditCorrection(nil), l.f.Corrections...)}
 }
 
@@ -330,6 +338,9 @@ func (l *creditLedger) account(id string) *creditEntry {
 }
 func (l *creditLedger) node(id string) *creditEntry {
 	return l.get(func() *creditEntry { return l.f.Nodes[id] })
+}
+func (l *creditLedger) pilotHost(key string) *creditEntry {
+	return l.get(func() *creditEntry { return l.f.PilotHosts[key] })
 }
 
 func (l *creditLedger) get(f func() *creditEntry) *creditEntry {
@@ -360,7 +371,7 @@ func (l *creditLedger) load(log *slog.Logger) {
 		return
 	}
 	n := newCreditLedger().f
-	for _, m := range []*map[string]*creditEntry{&f.Accounts, &f.Operators, &f.Nodes} {
+	for _, m := range []*map[string]*creditEntry{&f.Accounts, &f.Operators, &f.Nodes, &f.PilotHosts} {
 		if *m == nil {
 			*m = map[string]*creditEntry{}
 		}
@@ -392,15 +403,13 @@ func (l *creditLedger) save() error {
 	if err != nil {
 		return err
 	}
-	tmp := l.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	// Synced, file and directory: the pilot marks written after a save (pilot_ledger.go) must not
+	// outlive the credit they stand for in a power loss.
+	if err := writeFileAtomic(l.path, raw); err != nil {
 		l.markDirty()
 		return err
 	}
-	if err := os.Rename(tmp, l.path); err != nil {
-		l.markDirty()
-		return err
-	}
+	syncDir(filepath.Dir(l.path))
 	return nil
 }
 

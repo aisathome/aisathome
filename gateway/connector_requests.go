@@ -728,7 +728,9 @@ func (g *Gateway) finishRequest(q *connRequest) {
 		}
 		// Its ledger entry first (its pilots' final credit, pilot_ledger.go), saved, then the records: a
 		// crash between leaves the request verified, and the sweep's retry finds nothing more to move.
-		if from != "" && g.credit.mergeAccount(from, q.Account) {
+		if from != "" {
+			g.credit.mergeAccount(from, q.Account)
+			// Saved even if this retry merged nothing: an earlier try's merge may not be on disk yet.
 			if err := g.credit.save(); err != nil {
 				g.log.Error("connector request: credit ledger not saved; the sweep retries", "request", q.ID, "err", err)
 				return
