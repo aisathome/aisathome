@@ -268,6 +268,7 @@ func TestPilotCheckMatchesAllows(t *testing.T) {
 		"onlySelf":         {func(rt *route) { rt.onlySelf = true }},
 		"nodePref":         {func(rt *route) { rt.nodePref = prefValue(NodePrefOnly) }, func(rt *route) { rt.nodePref = prefValue(NodePrefOwn) }},
 		"anyServe":         {func(rt *route) { rt.anyServe = true }}, // diagnostics only (serveBlocked)
+		"consentPref":      {func(rt *route) { rt.consentPref, rt.nodePref = true, prefValue(NodePrefAny) }, func(rt *route) { rt.consentPref, rt.nodePref = true, prefValue(NodePrefOnly) }},
 		"preferSelf":       {func(rt *route) { rt.preferSelf = true }},
 		"tools":            {func(rt *route) { rt.tools = true }, func(rt *route) { rt.tools, rt.consent = true, true }},
 		"consent":          {func(rt *route) { rt.consent = true }},

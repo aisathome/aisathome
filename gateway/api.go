@@ -363,6 +363,7 @@ func (g *Gateway) chatPrepare(w http.ResponseWriter, c *chatCaller, body map[str
 	// Privacy: personal data goes only to the requester's own nodes, or is refused; secrets
 	// never reach a node at all (replaced by placeholders, restored in the answer).
 	rt := g.routeFor(want, body, c.acct, c.reqAcct, c.acct.VolunteerAgents && !c.info.ForwardUsers)
+	rt.consentPref = c.accountID != "" && c.accountID == c.reqAcct // an account key: its consent follows the setting
 	rt.class = c.class
 	queueWait := g.cfg.QueueTimeoutSec
 	if c.proj != nil {

@@ -108,6 +108,9 @@ func linkForm(t *testing.T, page string) url.Values {
 	if m := nodeTermsRe.FindStringSubmatch(page); m != nil {
 		f.Set("terms", html.UnescapeString(m[1]))
 	}
+	if nodeServeRe.MatchString(page) {
+		f.Set("serve", "chat")
+	}
 	return f
 }
 

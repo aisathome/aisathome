@@ -412,7 +412,7 @@ func TestWaitingRequestFollowsWhereRequestsRun(t *testing.T) {
 			var own *nodeConn
 			if c.to == NodePrefOwn {
 				own = r.accountNode("gh:1")
-				nodes = append(nodes, own)
+				nodes = []*nodeConn{own, stranger} // its own freed first: the save woke the request already
 			}
 			for _, n := range nodes {
 				n.mu.Lock()
@@ -491,11 +491,12 @@ func TestScienceOnlyWithChatRulesOff(t *testing.T) {
 		t.Error("a node of an account that never chose got another account's chat")
 	}
 	if page := r.page("gh:3"); !strings.Contains(page, `<span class="badge off">Science only</span>`) ||
-		!strings.Contains(page, `<input type="hidden" name="terms" value="`+OperatorTermsVersion+`"><p class="hint" id="terms-on-create">By creating this node your machines serve science, chat and API.</p>`) {
+		!strings.Contains(page, `<input type="hidden" name="serve" value="chat"><p class="hint" id="terms-on-create">By creating this node your machines serve science, chat and API.</p>`) ||
+		strings.Contains(page, `name="version"`) || strings.Contains(page, `name="terms"`) {
 		t.Error("the page of an account that never chose, with the rules off")
 	}
 	a3, _, _ := r.g.accounts.Get("gh:3")
-	if w := r.form("gh:3", "/account/nodes", url.Values{"once": {r.g.nodeFormToken("gh:3", a3.NodeSeq)}, "terms": {OperatorTermsVersion}}); w.Code != http.StatusOK {
+	if w := r.form("gh:3", "/account/nodes", url.Values{"once": {r.g.nodeFormToken("gh:3", a3.NodeSeq)}, "serve": {"chat"}}); w.Code != http.StatusOK {
 		t.Fatalf("a node under the line: HTTP %d", w.Code)
 	}
 	if a, _, _ := r.g.accounts.Get("gh:3"); a.Serve != ServeChat || a.OperatorTerms != nil {
@@ -671,5 +672,58 @@ func TestPilotsWithoutACardShow(t *testing.T) {
 	}
 	if strings.Contains(page, `id="connector-boinc"`) {
 		t.Error("a card for a connector without self-service")
+	}
+}
+
+// An agent request of an account key waiting under "Only my nodes" may reach other people's nodes once
+// the account saves "Any node": the key's consent follows the setting as it is now (review of #221).
+func TestWaitingAgentFollowsConsent(t *testing.T) {
+	r := newLinkRig(t, nil)
+	r.addAccount("gh:1", StatusActive)
+	r.addAccount("gh:2", StatusActive)
+	long := r.clock().Add(-365 * 24 * time.Hour)
+	r.g.accounts.EditForTest(func(f *AccountsFile) error {
+		a := f.find("gh:2")
+		a.Serve, a.OperatorTerms, a.FirstNode = ServeChat, &Acceptance{Version: OperatorTermsVersion, At: r.clock()}, &long
+		f.find("gh:1").NodePref = NodePrefOnly
+		return nil
+	})
+	stranger := r.accountNode("gh:2")
+	r.g.sweepNodes() // its probation from the account's first node, long past
+	stranger.mu.Lock()
+	stranger.inflight = 1
+	stranger.mu.Unlock()
+	rt := r.g.routeFor("deep", map[string]any{}, KeyInfo{}, "gh:1", false) // consent as at authentication: none
+	rt.class, rt.tools, rt.consentPref = ClassAgent, true, true
+	got := make(chan *nodeConn, 1)
+	go func() {
+		n, _, _ := r.g.pickWait(t.Context(), rt, time.Now().Add(testkit.D(2*time.Second)))
+		got <- n
+	}()
+	testkit.Eventually(t, "the request to wait", func() bool { return r.g.queued.Load() == 1 })
+	r.form("gh:1", "/account/nodes/pref", url.Values{"form": {"where"}, "pref": {NodePrefAny}})
+	stranger.mu.Lock()
+	stranger.inflight = 0
+	stranger.mu.Unlock()
+	r.g.signal()
+	if p := <-got; p != stranger {
+		t.Fatalf("got %v, want the stranger's node once the account allows other people's nodes", p)
+	}
+}
+
+// A form from a page opened while chat_rules_off hid the terms, sent after a restart with the rules on,
+// records no acceptance and chooses nothing (review of #221): its line names no terms version.
+func TestRulesOffFormsAfterRulesOn(t *testing.T) {
+	r := newLinkRig(t, nil)
+	r.addAccount("gh:1", StatusActive)
+	a, _, _ := r.g.accounts.Get("gh:1")
+	if w := r.form("gh:1", "/account/nodes", url.Values{"once": {r.g.nodeFormToken("gh:1", a.NodeSeq)}, "serve": {"chat"}}); w.Code != http.StatusOK {
+		t.Fatalf("a node from a rules-off form: HTTP %d", w.Code)
+	}
+	if w := r.form("gh:1", "/account/operator", url.Values{"serve": {"chat"}}); w.Code != http.StatusBadRequest {
+		t.Fatalf("a rules-off serve form: HTTP %d, want a refusal", w.Code)
+	}
+	if a, _, _ := r.g.accounts.Get("gh:1"); a.Serve == ServeChat || a.OperatorTerms != nil || len(a.Nodes) != 1 {
+		t.Fatalf("rules-off forms with the rules on: serve %q, terms %+v, %d nodes", a.Serve, a.OperatorTerms, len(a.Nodes))
 	}
 }
