@@ -18,7 +18,8 @@ import (
 //     folder, the project folder, the task's slot), open no process of a higher level for anything
 //     but a few queries (it cannot write into the agent's or the BOINC client's memory, nor
 //     duplicate their handles), and send no window message to their windows (UIPI). The folders in
-//     Sandbox.Write are labelled Low before the start, so it can write there (its scratch folder).
+//     Sandbox.Write are labelled Low before the start, so it can write there (its scratch folder),
+//     and kept to the agent's own user (a protected DACL), so no other account can enter them.
 //   - The Job object: one active process (it cannot start a program, so a flaw in it cannot run
 //     one), no access to the clipboard, global atoms, other processes' window handles, desktops,
 //     display settings or system parameters, and on top of what every engine's job has (kill on
@@ -30,9 +31,11 @@ import (
 // the account key, the pilot credential) get a Medium no-read-up label, so a low-integrity engine
 // cannot read them; that needs the right to change the file's label, which the volunteer's account
 // normally has on the client's files, and a file it cannot label is reported, not fatal (the
-// agent, which already read them, and the client run at Medium and are not affected). Landlock limits both on Linux; on Windows that would take an AppContainer, whose
-// loopback isolation and GPU access the engine has not been tested with. llama-server listens on
-// 127.0.0.1 only and wants its key (the pilot's) for anything but /health.
+// agent, which already read them, and the client run at Medium and are not affected). Landlock
+// limits both on Linux; on Windows that would take an AppContainer, which the engine (its GPU access, its socket)
+// has not been tested in. The BOINC pilot's llama-server listens on a Unix socket in the scratch
+// folder (a loopback port is not exclusive on Windows), and wants its key for anything but
+// /health.
 //
 // The sandbox fails closed: if the token or the label cannot be made, the engine does not start,
 // and the start fails with why.
@@ -108,6 +111,31 @@ func sandboxJob(job windows.Handle) error {
 	return nil
 }
 
+// ownerOnlyDir gives the folder at path a protected DACL of one entry, inherited by everything
+// in it: full access for the agent's own user (whom the low-integrity engine runs as). No other
+// account may enter it, so none can reach what the engine makes there: its Unix socket (the BOINC
+// pilot's; connecting needs write access to the socket's file), its temporary files. A slot
+// folder under %ProgramData%\BOINC may otherwise let the machine's other users in.
+func ownerOnlyDir(path string) error {
+	u, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return err
+	}
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;" + u.User.Sid.String() + ")")
+	if err != nil {
+		return err
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
+		return fmt.Errorf("keeping the engine's folder to its owner: %w", err)
+	}
+	return nil
+}
+
 // labelNoReadUp gives the file at path a Medium mandatory label with no-read-up and no-write-up,
 // not inherited: a process below Medium (the sandboxed engine) can neither read nor write it.
 func labelNoReadUp(path string) error {
@@ -127,6 +155,9 @@ func labelNoReadUp(path string) error {
 // no-read-up label on the files it must not read. applied says what it did, for the log.
 func prepareSandbox(sb *Sandbox) (tok windows.Token, applied string, err error) {
 	for _, d := range sb.Write {
+		if err := ownerOnlyDir(d); err != nil {
+			return 0, "", err
+		}
 		if err := labelLow(d); err != nil {
 			return 0, "", err
 		}

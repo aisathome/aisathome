@@ -168,20 +168,23 @@ func checkCard(t setup.Tier, d Device) error {
 
 // speedTest is the installer's speed test against the engine at base, with its API key
 // (setup.SpeedTest).
-func speedTest(ctx context.Context, base, key string) (setup.Speed, error) {
-	return setup.SpeedTest(ctx, setup.HTTPEngine{BaseURL: base, Key: key}, setup.SpeedPromptTokens, setup.SpeedPredict)
+func speedTest(ctx context.Context, c *http.Client, base, key string) (setup.Speed, error) {
+	return setup.SpeedTest(ctx, setup.HTTPEngine{BaseURL: base, Client: c, Key: key}, setup.SpeedPromptTokens, setup.SpeedPredict)
 }
 
 // waitHealthy waits until the engine at base answers /health with 200 (it answers 503 while it
 // loads the model), at most d. It stops when ctx ends. llama-server answers /health without its
 // API key; the pilot sends it anyway, as on every request to the engine.
-func waitHealthy(ctx context.Context, base, key string, d, poll time.Duration) error {
+func waitHealthy(ctx context.Context, c *http.Client, base, key string, d, poll time.Duration) error {
+	if c == nil {
+		c = http.DefaultClient
+	}
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
 	for {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/health", nil)
 		req.Header.Set("Authorization", "Bearer "+key)
-		if resp, err := http.DefaultClient.Do(req); err == nil {
+		if resp, err := c.Do(req); err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
 				return nil

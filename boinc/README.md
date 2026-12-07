@@ -307,17 +307,19 @@ What is different on Windows:
   says how many). **What Linux has and Windows does not:** other reads are not limited (the engine
   can read what the volunteer's account can, the client's other account files and other tasks'
   slots among them), nor is the network (it could open connections; Landlock ABI 4 stops TCP on Linux). Both need a
-  flaw in llama-server first. An AppContainer would limit both, but it isolates loopback, which the
-  pilot reaches the engine through, and CUDA in one is untested. As on Linux, the card is listed
+  flaw in llama-server first. An AppContainer would limit both; whether CUDA and an `AF_UNIX`
+  socket work in one is untested. As on Linux, the card is listed
   again inside the sandbox before the model loads: a driver whose CUDA does not start at low
   integrity ends the task at once with `no_gpu`.
-- **The engine's port is not exclusive (open).** llama-server sets `SO_REUSEADDR` on its socket
-  (upstream `server-http.cpp`), and on Windows that lets a program of another account on the same
-  machine bind the same `127.0.0.1` port and receive some of the pilot's requests, with the key.
-  It needs a hostile program already running on the volunteer's machine; the Windows installer's
-  engine has the same property. The fix is a transport the pilot alone can reach (llama-server's
-  Unix socket, which Windows has) or an upstream change to `SO_EXCLUSIVEADDRUSE`; until then
-  Windows app versions carry this risk.
+- **The engine listens on a Unix socket, not a port.** On Windows a loopback port is not
+  exclusive: llama-server sets `SO_REUSEADDR` (upstream `server-http.cpp`), and Windows then lets a
+  program of another account bind the same `127.0.0.1` port and take requests, with the key. So
+  the pilot starts llama-server with `--host <scratch>\engine.sock` (Windows 10 1803 and later have
+  `AF_UNIX`) and reaches it only through that socket. The scratch folder has a protected DACL with
+  only the volunteer's account, so no other account can connect (that needs write access to the
+  socket's file), bind its path or make a socket beside it; a path too long for a socket (107
+  bytes) ends the pilot rather than falling back to a port. The Windows installer's node still uses
+  port 8000 and has this gap.
 - **The key file** is created with a protected DACL with only the pilot's user (Windows ignores
   the 0600 mode); a slot folder under `%ProgramData%\BOINC` may be readable by the machine's other
   users.
@@ -341,8 +343,9 @@ $env:CUDA_VISIBLE_DEVICES='0'; .\engine-test.exe -test.run 'TestLlamaServerSmoke
 It fails when CUDA does not start at low integrity.
 
 Tested without a GPU in CI on Windows Server 2025: the engine's sandbox (low integrity, the write,
-spawn, hidden-file and loopback checks), the pinned llama-server serving in it on the CPU with its key file,
-and the pilot's arguments, environment and network under BOINC's real Windows wrapper with a
+spawn and hidden-file checks); the pinned llama-server in it on the CPU, serving over its Unix
+socket with its key, no TCP port open, and a second account unable to connect to the socket, bind
+its path or make one beside it; and the pilot's arguments, environment and network under BOINC's real Windows wrapper with a
 project folder whose name has a space, and its time limit ending the task with no signal. Not yet:
 CUDA at low integrity on an NVIDIA driver, and a real client (attach, download, quits).
 

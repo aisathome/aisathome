@@ -53,6 +53,13 @@ type Config struct {
 	// UpstreamKey is the engine's API key, sent as a bearer token on every request to it (the BOINC
 	// pilot starts llama-server with a key of its own for each run). "" = none. Never written out.
 	UpstreamKey string `json:"-"`
+	// UpstreamTransport reaches the engine; nil = http.DefaultTransport (TCP). The BOINC pilot on
+	// Windows sets one that dials the engine's Unix socket (setup.EngineSettings.Transport).
+	UpstreamTransport http.RoundTripper `json:"-"`
+	// BeforeDone, when set, runs after an answer's last chunk and before the gateway is told it is
+	// done (the BOINC pilot records there that its task served: the wrapper may kill it at any
+	// moment after the gateway counts the answer). It must be quick.
+	BeforeDone func() `json:"-"`
 	// Heartbeat interval; defaults to 10 s.
 	Heartbeat time.Duration `json:"-"`
 	// HealthInterval is how often the engine's /health is checked; after 3 failures in a
@@ -182,7 +189,7 @@ func New(cfg Config, log *slog.Logger) *Agent {
 		}
 		cfg.NodeID = id
 	}
-	a := &Agent{cfg: cfg, log: log, client: &http.Client{}, cancels: map[string]context.CancelCauseFunc{}, selfKick: make(chan struct{}, 1),
+	a := &Agent{cfg: cfg, log: log, client: &http.Client{Transport: cfg.UpstreamTransport}, cancels: map[string]context.CancelCauseFunc{}, selfKick: make(chan struct{}, 1),
 		engine: EngineUnknown, now: time.Now}
 	a.started = a.now()
 	a.load()
@@ -811,6 +818,9 @@ func (a *Agent) handle(session, ctx context.Context, m protocol.Msg, send func(p
 	if !finished { // a clean EOF without [DONE] or finish_reason is a truncated answer, not a success
 		fail(errors.New("engine stream ended before the answer was complete"))
 		return
+	}
+	if a.cfg.BeforeDone != nil {
+		a.cfg.BeforeDone()
 	}
 	if send(protocol.Msg{Type: protocol.TypeDone, ReqID: m.ReqID, Usage: &u}) == nil {
 		a.served(u)

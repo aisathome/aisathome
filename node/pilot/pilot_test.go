@@ -225,6 +225,7 @@ func (g *gateway) wire() string {
 // port the pilot chose, taking chunkDelay between its chunks.
 type fakeEngine struct {
 	port       int
+	socket     string // the pilot's Unix socket for it (Windows): listen there instead
 	chunks     int
 	chunkDelay time.Duration
 	failRuns   int // call onExit this many times right away (an engine that keeps crashing)
@@ -262,7 +263,13 @@ func (f *fakeEngine) Run(ctx context.Context) error {
 		}
 		f.keyMode, f.key = fi.Mode().Perm(), strings.TrimSpace(string(b))
 	}
-	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(f.port)))
+	var l net.Listener
+	var err error
+	if f.socket != "" {
+		l, err = net.Listen("unix", f.socket)
+	} else {
+		l, err = net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(f.port)))
+	}
 	if err != nil {
 		return err
 	}
@@ -363,7 +370,7 @@ func newRig(t *testing.T) *rig {
 		Tick:    10 * time.Millisecond,
 		Now:     func() time.Time { return time.Now().Add(time.Duration(r.skew.Load())) },
 		NewEngine: func(cmd engine.Command, s setup.EngineSettings, onExit func(error, time.Duration)) Engine {
-			r.eng.port, r.eng.onExit, r.eng.keyFile = s.Port, onExit, s.APIKeyFile
+			r.eng.port, r.eng.socket, r.eng.onExit, r.eng.keyFile = s.Port, s.Socket, onExit, s.APIKeyFile
 			return r.eng
 		},
 		AgentConfig: func(c *node.Config) {
@@ -720,8 +727,9 @@ func TestEngineFailureAfterServing(t *testing.T) {
 	}
 }
 
-// The served marker is written while the pilot runs, soon after its first answer: on Windows the
-// wrapper ends a task with TerminateProcess, and a later run must still know that this one served.
+// The served marker is written before the gateway hears that the first answer is done: on
+// Windows the wrapper may end a task with TerminateProcess right after, and a later run must
+// still know that this one served.
 func TestServedMarkerWhileRunning(t *testing.T) {
 	r := newRig(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -729,10 +737,9 @@ func TestServedMarkerWhileRunning(t *testing.T) {
 	connected(t, r.gw)
 	r.gw.request(t, "one")
 	r.gw.until(t, "the answer to end", func() bool { return r.gw.done["one"] == protocol.TypeDone })
-	testkit.EventuallyWithin(t, 5*time.Second, "the served marker while the pilot runs, after its first answer", func() bool {
-		_, err := os.Stat(r.o.Checkpoint + ".served")
-		return err == nil
-	})
+	if _, err := os.Stat(r.o.Checkpoint + ".served"); err != nil {
+		t.Errorf("no served marker when the gateway heard the answer was done: %v", err)
+	}
 	cancel()
 	wait(t, ch, 15*time.Second)
 }

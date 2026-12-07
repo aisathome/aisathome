@@ -3,7 +3,11 @@ package setup
 
 import (
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -141,5 +145,67 @@ func TestMemTotalMiB(t *testing.T) {
 	}
 	if runtime.GOOS == "linux" && SystemRAMMiB() <= 0 {
 		t.Error("SystemRAMMiB: no RAM size on Linux")
+	}
+}
+
+// With a socket (the BOINC pilot on Windows) llama-server's --host is the socket's path, the
+// agent's base URL is SocketUpstream, and the engine's client reaches the socket whatever host a
+// request names. CheckPort refuses a socket something answers on and removes a stale one.
+func TestEngineSocket(t *testing.T) {
+	tr, _ := TierByName("standard")
+	dir, err := os.MkdirTemp("", "sock") // short: a socket path has at most 107 bytes
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	e := tr.Engine("llama-server", "m.gguf")
+	e.Port, e.Socket = 1, filepath.Join(dir, "engine.sock")
+	if err := e.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	args := e.Args()
+	if i := slices.Index(args, "--host"); i < 0 || args[i+1] != e.Socket {
+		t.Errorf("args %q: want --host %s", args, e.Socket)
+	}
+	if e.Upstream() != SocketUpstream {
+		t.Errorf("upstream %s", e.Upstream())
+	}
+	for _, bad := range []string{filepath.Join(dir, "engine"), "/" + strings.Repeat("x", 110) + ".sock"} {
+		b := e
+		b.Socket = bad
+		if b.Validate() == nil {
+			t.Errorf("socket %q accepted", bad)
+		}
+	}
+	// A stale file is removed; then a server on the socket answers through Client, and CheckPort
+	// refuses it.
+	os.WriteFile(e.Socket, nil, 0o600)
+	if err := e.CheckPort(); err != nil {
+		t.Fatalf("stale socket: %v", err)
+	}
+	if _, err := os.Stat(e.Socket); err == nil {
+		t.Fatal("the stale socket file is still there")
+	}
+	l, err := net.Listen("unix", e.Socket)
+	if err != nil {
+		t.Skipf("no Unix sockets here: %v", err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, r.URL.Path) })}
+	go srv.Serve(l)
+	defer srv.Close()
+	resp, err := e.Client().Get(e.Upstream() + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(b) != "/health" {
+		t.Errorf("answer %q", b)
+	}
+	if e.CheckPort() == nil {
+		t.Error("CheckPort accepted a socket in use")
+	}
+	if tcp := (EngineSettings{Host: "127.0.0.1", Port: 1}); tcp.Transport() != nil || tcp.Client() != http.DefaultClient {
+		t.Error("a TCP engine does not use the default transport")
 	}
 }

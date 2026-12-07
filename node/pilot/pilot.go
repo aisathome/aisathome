@@ -45,12 +45,14 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ulikunitz/xz"
@@ -286,8 +288,15 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	}
 	// The engine's API key: a new one for each run, which only this pilot and the engine know.
 	key := newEngineKey()
+	// servedMark: this task's served marker is written (Config.BeforeDone, or the tick loop).
+	var servedMark atomic.Bool
+	// engineClient reaches the engine (over its Unix socket on Windows); set once the engine's
+	// settings are made, before anything asks it.
+	var engineClient *http.Client
 	if d.SpeedTest == nil {
-		d.SpeedTest = func(ctx context.Context, base string) (setup.Speed, error) { return speedTest(ctx, base, key) }
+		d.SpeedTest = func(ctx context.Context, base string) (setup.Speed, error) {
+			return speedTest(ctx, engineClient, base, key)
+		}
 	}
 	if d.ModelPin == nil {
 		d.ModelPin = func(t setup.Tier) setup.Model { return t.Model }
@@ -406,8 +415,11 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	s.CacheRAMMiB, cacheFrom = cacheRAM(o, setup.SystemRAMMiB())
 	log.Info("prompt cache", "cache_ram_mib", s.CacheRAMMiB, "from", cacheFrom)
 	// Several pilots (one per GPU) and the volunteer's own programs share 127.0.0.1: take a
-	// free port rather than the node's fixed 8000.
-	if s.Port, err = freePort(); err != nil {
+	// free port rather than the node's fixed 8000. On Windows the engine listens on a Unix socket
+	// instead (below); llama-server still wants a --port, which it then ignores.
+	if runtime.GOOS == "windows" {
+		s.Port = 1
+	} else if s.Port, err = freePort(); err != nil {
 		return fail(err)
 	}
 	// Every request but /health needs the key: other programs of the machine's users, which can
@@ -421,9 +433,18 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 		return fail(fmt.Errorf("engine scratch folder: %w", err))
 	}
 	defer os.RemoveAll(scratch)
+	// On Windows a loopback port is not exclusive (llama-server sets SO_REUSEADDR, and Windows then
+	// lets a program of another account bind the same port and take requests, with the key): the
+	// engine listens on a Unix socket in its scratch folder, which only the volunteer's account may
+	// enter (its DACL, set with its Low label by the sandbox). Too long a path fails here: the
+	// pilot never falls back to a port.
+	if runtime.GOOS == "windows" {
+		s.Socket = filepath.Join(scratch, engineSocket)
+	}
 	if err := s.Validate(); err != nil {
 		return fail(fmt.Errorf("engine: %w", err))
 	}
+	engineClient = s.Client()
 	// The wrapper reports a checkpoint when the file's time changes, not when it first appears:
 	// it must exist before the first one counts.
 	if err := touch(o.Checkpoint); err != nil {
@@ -505,9 +526,16 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	}
 	eng := newEngine(cmd, s, onExit)
 
-	cfg := node.Config{GatewayURL: o.Gateway, Token: cred, Upstream: s.Upstream(), UpstreamKey: key,
+	cfg := node.Config{GatewayURL: o.Gateway, Token: cred, Upstream: s.Upstream(), UpstreamKey: key, UpstreamTransport: s.Transport(),
 		Models: []protocol.ModelInfo{s.ModelInfo()}, Preset: s.Preset(tier.Name), EngineControl: eng,
-		Watchdog: -1} // a dead gateway ends the pilot by the idle rule, not by a restart
+		Watchdog: -1, // a dead gateway ends the pilot by the idle rule, not by a restart
+		// The served marker goes in before the gateway counts the first answer: on Windows the
+		// wrapper may end the pilot with TerminateProcess at any moment after that.
+		BeforeDone: func() {
+			if !servedMark.Load() && markServed(o, log, false) {
+				servedMark.Store(true)
+			}
+		}}
 	if d.AgentConfig != nil {
 		d.AgentConfig(&cfg)
 	}
@@ -562,10 +590,10 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	w := watch{o: o, start: start, lastActive: start, nextSlice: start.Add(o.Slice)}
 	reason := ""
 	gone := false // the wrapper is gone: the client killed it and may give the GPU to another task now
-	// marked: this task's served marker is written. It is written at the tick after the first
-	// answer (within Tick), not only at the end: on Windows the wrapper ends the pilot with
-	// TerminateProcess (no SIGTERM, no end), and a later run of the task must still know that this
-	// one served. A write that fails is tried again at each tick (and logged once).
+	// marked: this task's served marker is written. It is written before the gateway is told of
+	// the first answer (BeforeDone), not only at the end: on Windows the wrapper ends the pilot
+	// with TerminateProcess (no SIGTERM, no end), and a later run of the task must still know that
+	// this one served. A write that failed there is tried again at each tick (and logged once).
 	marked, markWarned := false, false
 	// The secrets hidden from the engine (Windows), hidden again every hideEvery: the client writes
 	// init_data.xml anew when the project's preferences change.
@@ -594,7 +622,7 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 			st := agent.Status()
 			reason = w.step(d.Now(), st, log)
 			if !marked && st.Total.Requests > 0 {
-				marked = markServed(o, log, !markWarned)
+				marked = servedMark.Load() || markServed(o, log, !markWarned)
 				markWarned = true
 			}
 			if len(hide) > 0 && !d.Now().Before(nextHide) {
@@ -710,7 +738,7 @@ func ready(ctx context.Context, o Options, d Deps, s setup.EngineSettings, apiKe
 		}
 		return 0, ReasonSigterm, nil
 	}
-	if err := waitHealthy(pctx, s.Upstream(), apiKey, o.EngineWait, min(250*time.Millisecond, d.Tick*25)); err != nil {
+	if err := waitHealthy(pctx, s.Client(), s.Upstream(), apiKey, o.EngineWait, min(250*time.Millisecond, d.Tick*25)); err != nil {
 		if pctx.Err() == nil {
 			return 0, ReasonEngine, fmt.Errorf("the engine did not load the model within %s", o.EngineWait)
 		}
@@ -738,7 +766,7 @@ func ready(ctx context.Context, o Options, d Deps, s setup.EngineSettings, apiKe
 			return 0, ReasonEngine, fmt.Errorf("speed test: %w", err)
 		}
 		log.Warn("speed test failed; trying again once the engine answers", "err", err, "try", try)
-		if err := waitHealthy(pctx, s.Upstream(), apiKey, o.EngineWait, min(250*time.Millisecond, d.Tick*25)); err != nil {
+		if err := waitHealthy(pctx, s.Client(), s.Upstream(), apiKey, o.EngineWait, min(250*time.Millisecond, d.Tick*25)); err != nil {
 			if pctx.Err() == nil {
 				return 0, ReasonEngine, fmt.Errorf("the engine did not come back within %s", o.EngineWait)
 			}
@@ -831,6 +859,9 @@ func writeEngineKey(dir, key string) (string, error) {
 // its key file: the only place its sandbox lets it write. It is made empty for each run and
 // removed when the pilot ends.
 const engineScratchDir = "engine-tmp"
+
+// engineSocket is the engine's Unix socket in its scratch folder, on Windows (setup.EngineSettings.Socket).
+const engineSocket = "engine.sock"
 
 // makeScratch makes engineScratchDir in dir, empty and for its owner only, and returns its path.
 func makeScratch(dir string) (string, error) {
