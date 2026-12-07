@@ -246,13 +246,13 @@ func (s *scienceDB) requests(connector, state, account string, limit int) ([]*co
 }
 
 // verifyRequest records the connector's yes on a pending request: its user, the key it answered
-// (create_link; "" keeps the stored one), and the unclaimed account to merge. The address and
-// password hash go. False if the request is not pending.
+// (create_link; "" keeps the stored one), and the unclaimed account to merge. The address, password
+// hash and display name go. False if the request is not pending.
 func (s *scienceDB) verifyRequest(id, user, key, from string, now time.Time) (bool, error) {
 	ctx, cancel := pilotCtx()
 	defer cancel()
 	res, err := s.db.ExecContext(ctx, `UPDATE connector_requests SET state = 'verified', ext_user = ?,
-		attach_key = CASE WHEN ? != '' THEN ? ELSE attach_key END, from_account = ?, email = '', passwd_hash = '', updated_at = ?
+		attach_key = CASE WHEN ? != '' THEN ? ELSE attach_key END, from_account = ?, email = '', passwd_hash = '', user_name = '', updated_at = ?
 		WHERE id = ? AND state = 'pending'`, user, key, key, from, ptime(now), id)
 	if err != nil {
 		return false, s.fail("request verify", "", err)
@@ -265,7 +265,7 @@ func (s *scienceDB) verifyRequest(id, user, key, from string, now time.Time) (bo
 }
 
 // failRequest fails a request in one of states with msg (shown to the person), blanking the address,
-// password hash and key. False if it was in none of them.
+// password hash, display name and key. False if it was in none of them.
 func (s *scienceDB) failRequest(id, msg string, now time.Time, states ...string) (bool, error) {
 	return s.failRequestWhy(id, msg, "", now, states...)
 }
@@ -275,7 +275,7 @@ func (s *scienceDB) failRequestWhy(id, msg, reason string, now time.Time, states
 	ctx, cancel := pilotCtx()
 	defer cancel()
 	in := "'" + strings.Join(states, "', '") + "'" // the constants above, never input
-	res, err := s.db.ExecContext(ctx, `UPDATE connector_requests SET state = 'failed', error = ?, reason = ?, email = '', passwd_hash = '',
+	res, err := s.db.ExecContext(ctx, `UPDATE connector_requests SET state = 'failed', error = ?, reason = ?, email = '', passwd_hash = '', user_name = '',
 		attach_key = '', updated_at = ? WHERE id = ? AND state IN (`+in+`)`, msg, reason, ptime(now), id)
 	if err != nil {
 		return false, s.fail("request fail", "", err)
@@ -379,7 +379,7 @@ func (s *scienceDB) expireRequests(now time.Time) error {
 	ctx, cancel := pilotCtx()
 	defer cancel()
 	res, err := s.db.ExecContext(ctx, `UPDATE connector_requests SET state = 'failed', error = ?, email = '', passwd_hash = '',
-		attach_key = '', updated_at = ? WHERE state = 'pending' AND created_at <= ?`,
+		user_name = '', attach_key = '', updated_at = ? WHERE state = 'pending' AND created_at <= ?`,
 		"no answer in time; please try again", ptime(now), ptime(now.Add(-connectorRequestTTL)))
 	if err != nil {
 		return s.fail("request expire", "", err)

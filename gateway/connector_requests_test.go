@@ -500,9 +500,9 @@ func TestRunOnConnector(t *testing.T) {
 	if l := r.pending(); len(l) != 0 {
 		t.Fatalf("refused forms made requests: %v", l)
 	}
-	r.run("gh:43", url.Values{"email": {"GH-43@Example.org"}}) // the contact address, as typed
+	r.run("gh:43", url.Values{"email": {"GH-43@Example.org"}}) // the contact address, typed otherwise: lower case, as BOINC keeps it
 	q = r.onlyPending()
-	if q["email"] != "GH-43@Example.org" || q["own_email"] != true || !strings.HasPrefix(q["user_name"].(string), "aisathome-") || q["passwd_hash"] != nil {
+	if q["email"] != "gh-43@example.org" || q["own_email"] != true || !strings.HasPrefix(q["user_name"].(string), "aisathome-") || q["passwd_hash"] != nil {
 		t.Fatalf("own address: %v", q)
 	}
 	r.answer(q["id"].(string), map[string]any{"ok": false, "error": "email\taddress already in use\n"})

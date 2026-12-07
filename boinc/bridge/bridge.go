@@ -901,7 +901,8 @@ func createRefusal(err error) (Answer, error) {
 	switch re.Num {
 	case errDBNotUnique, errNonuniqueEmail:
 		return Answer{OK: false, Reason: reasonEmailTaken,
-			Error: "our BOINC project already has an account with this email; if it is yours, link it with its password"}, nil
+			// BOINC also says so for an address a deleted user had until recently; the claim then finds none.
+			Error: "our BOINC project already has (or recently had) an account with this email; if it is yours, link it with its password"}, nil
 	case errBadEmailAddr:
 		return refuse("BOINC refused the address")
 	case errBadUserName:

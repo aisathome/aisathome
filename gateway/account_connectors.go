@@ -37,11 +37,12 @@ type connectorCard struct {
 	// or "". CanMail: an address it does not know gets a code mailed to it (connector_email.go); else only
 	// a known one works. Checking: the address whose code the "Run on" form waits for. Taken: the newest
 	// "Run on" failed because the address has a user there already, so the card offers to link it.
-	Email     string
-	CanMail   bool
-	SignInWay string // how the account signs in, for the form's words: "email", "github" or "google"
-	Checking  string
-	Taken     bool
+	Email       string
+	CanMail     bool
+	SignInWay   string // how the account signs in, for the form's words: "email", "github" or "google"
+	Checking    string
+	CheckFailed bool // the mail with Checking's code could not be sent
+	Taken       bool
 }
 
 type linkRow struct {
@@ -152,7 +153,7 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 		card := connectorCard{ID: id, Name: c.Accounts.Name, AttachURL: c.Accounts.AttachURL, KeyURL: c.Accounts.KeyURL,
 			TermsURL: c.Accounts.TermsURL, Email: knownAddress(a), CanMail: g.email != nil, SignInWay: signInWay(a.ID)}
 		if g.email != nil {
-			card.Checking = g.email.checks.waiting(a.ID, id, g.email.cfg.Now())
+			card.Checking, card.CheckFailed = g.email.checks.waiting(a.ID, id, g.email.cfg.Now())
 		}
 		for _, l := range a.Links {
 			if l.Connector != id {
@@ -252,7 +253,8 @@ func (g *Gateway) connectorDone(w http.ResponseWriter, r *http.Request, c *conne
 }
 
 // ownAddress checks an address a person typed for a connector user: one plain address, not at the
-// connector's pseudonymous address domain.
+// connector's pseudonymous address domain. It returns it in lower case, as BOINC keeps it
+// (create_account.php lowercases the whole address), so a code goes to the very address BOINC gets.
 func ownAddress(s string, c *connector) (string, error) {
 	s = strings.TrimSpace(s)
 	a, err := mail.ParseAddress(s)
@@ -262,7 +264,7 @@ func ownAddress(s string, c *connector) (string, error) {
 	if strings.HasSuffix(strings.ToLower(s), "@"+c.Accounts.AddressDomain) {
 		return "", errors.New("that is one of our made-up addresses, which receive no mail: type your own")
 	}
-	return s, nil
+	return strings.ToLower(s), nil
 }
 
 // signInWay names how account id signs in, for the "Run on" form's words.
@@ -306,13 +308,14 @@ func (g *Gateway) handleConnectorRun(w http.ResponseWriter, r *http.Request) {
 		g.formError(w, r, id, fmt.Errorf("this account is linked to a %s account already", c.Accounts.Name))
 		return
 	}
-	add := func(q *connRequest) {
+	add := func(q *connRequest) bool {
 		if err := g.sci.addRequest(q, g.pilotNow()); err != nil {
 			g.formError(w, r, id, err)
-			return
+			return false
 		}
 		g.log.Info("connector request", "connector", c.ID, "request", q.ID, "kind", q.Kind)
 		g.connectorDone(w, r, c)
+		return true
 	}
 	q := &connRequest{Connector: c.ID, Kind: reqCreateLink, Account: id, OwnEmail: true}
 	var err error
@@ -322,11 +325,14 @@ func (g *Gateway) handleConnectorRun(w http.ResponseWriter, r *http.Request) {
 		g.connectorDone(w, r, c)
 		return
 	case r.FormValue("code") != "" && g.email != nil:
-		if q, err = g.email.finishCheck(id, c, r.FormValue("code")); err != nil {
+		chk, err := g.email.finishCheck(id, c, r.FormValue("code"))
+		if err != nil {
 			g.formError(w, r, id, err)
 			return
 		}
-		add(q)
+		if q := chk.q; !add(&q) {
+			g.email.checks.put(id, c.ID, chk) // the address stays confirmed: the person tries again with the same code
+		}
 		return
 	}
 	if q.Email, err = ownAddress(r.FormValue("email"), c); err != nil {

@@ -146,18 +146,19 @@ func TestClaimEndToEnd(t *testing.T) {
 func TestRunOnBOINCEndToEnd(t *testing.T) {
 	a := linkRig(t)
 	s, _ := a.signIn(t, 9)
-	if resp, body := a.post(t, "/account/connectors/boinc/run", s, url.Values{"name": {"Ada"}, "password": {"a long password"}}.Encode()); resp.StatusCode != 303 {
+	a.verifiedContact(t, "gh:9", s, "ada@example.org")
+	if resp, body := a.post(t, "/account/connectors/boinc/run", s, url.Values{"email": {"ada@example.org"}, "name": {"Ada"}, "password": {"a long password"}}.Encode()); resp.StatusCode != 303 {
 		t.Fatalf("run: %d %s", resp.StatusCode, body)
 	}
 	q := a.pendingRequest(t)
 	addr, _ := q["email"].(string)
-	if q["kind"] != "create_link" || !strings.HasSuffix(addr, "@nomail.site.test") || q["user_name"] != "Ada" || len(q["passwd_hash"].(string)) != 32 {
+	if q["kind"] != "create_link" || addr != "ada@example.org" || q["own_email"] != true || q["user_name"] != "Ada" || len(q["passwd_hash"].(string)) != 32 {
 		t.Fatalf("create_link as the connector sees it: %v", q)
 	}
 	key := "321_" + strings.Repeat("9a", 16)
 	a.connector(t, "POST", "/requests/"+q["id"].(string), map[string]any{"ok": true, "user": "321", "key": key})
 	_, page := a.get(t, "/account", s)
-	for _, want := range []string{"boinccmd --project_attach https://boinc.site.test/proj/ " + key, addr, "BOINC user <strong>321</strong>"} {
+	for _, want := range []string{"boinccmd --project_attach https://boinc.site.test/proj/ " + key, "data-own-email", "BOINC user <strong>321</strong>"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("account page lacks %q", want)
 		}
@@ -169,8 +170,8 @@ func TestRunOnBOINCEndToEnd(t *testing.T) {
 		t.Fatalf("pilot of a user made here: %v", p["account"])
 	}
 	a.store.Refresh()
-	if raw := a.store.Snapshot(); strings.Contains(snapshotText(raw), "@") {
-		t.Error("an address in the accounts file")
+	if raw := a.store.Snapshot(); strings.Contains(strings.ReplaceAll(snapshotText(raw), "ada@example.org\n", "\n"), "@") { // the contact address only
+		t.Error("an address in the accounts file besides the contact address")
 	}
 }
 

@@ -95,7 +95,7 @@ func TestRunAddressCheckedByCode(t *testing.T) {
 	if w := r.form("em:1", "/account/connectors/boinc/run", url.Values{"email": {"SamSmith@gmail.com"}, "terms": {"https://boinc.test/terms"}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("the sign-in address: HTTP %d %s", w.Code, w.Body)
 	}
-	if q := r.onlyPending(); q["email"] != "SamSmith@gmail.com" || q["consent"] != true {
+	if q := r.onlyPending(); q["email"] != "samsmith@gmail.com" || q["consent"] != true { // in lower case, as BOINC keeps it
 		t.Fatalf("create_link: %v", q)
 	}
 
@@ -113,14 +113,19 @@ func TestRunAddressCheckedByCode(t *testing.T) {
 		t.Fatalf("a request before the code: %v", l)
 	}
 	page := r.page("gh:3")
-	if !strings.Contains(page, `We sent a code to <strong data-checking>other@example.org</strong>`) || strings.Contains(page, "data-run-form") {
+	if !strings.Contains(page, `<strong data-checking>other@example.org</strong>`) || !strings.Contains(page, "data-address-check") || strings.Contains(page, "data-run-form") {
 		t.Fatal("the card does not ask for the code")
 	}
+	// Nothing listens at the rig's SMTP port: the card says the code could not be sent.
+	waitFor(t, func() bool { return strings.Contains(r.page("gh:3"), "data-check-failed") })
+	if page := r.page("gh:3"); !strings.Contains(page, "We could not send a code to <strong data-checking>other@example.org</strong>") {
+		t.Error("a failed send is not on the card")
+	}
+	r.setCode("gh:3", "424242")
 	if w := r.form("gh:3", "/account/connectors/boinc/run", url.Values{"code": {"000000"}}); w.Code != 400 || !strings.Contains(w.Body.String(), "that code is not right") ||
 		!strings.Contains(w.Body.String(), "data-address-check") {
 		t.Errorf("a wrong code: HTTP %d, or the code form is gone", w.Code)
 	}
-	r.setCode("gh:3", "424242")
 	if w := r.form("gh:3", "/account/connectors/boinc/run", url.Values{"code": {" 424242 "}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("the right code: HTTP %d %s", w.Code, w.Body)
 	}
@@ -148,13 +153,14 @@ func TestRunAddressCheckedByCode(t *testing.T) {
 		}
 	}
 	start("bo-1@example.org")
+	r.setCode("gh:4", "999999")
 	for i := 1; i <= emailCodeTries; i++ {
 		w := r.form("gh:4", "/account/connectors/boinc/run", url.Values{"code": {"111111"}})
 		if last := i == emailCodeTries; w.Code != 400 || last != strings.Contains(w.Body.String(), "that was the last try") {
 			t.Errorf("wrong code %d: HTTP %d", i, w.Code)
 		}
 	}
-	if r.g.email.checks.waiting("gh:4", "boinc", time.Now()) != "" {
+	if addr, _ := r.g.email.checks.waiting("gh:4", "boinc", time.Now()); addr != "" {
 		t.Error("the form waits on after the last try")
 	}
 	start("bo-2@example.org")
@@ -231,7 +237,7 @@ func TestEmailTakenOffersPasswordLink(t *testing.T) {
 		t.Fatalf("claim by password: HTTP %d %s", w.Code, w.Body)
 	}
 	q := r.onlyPending()
-	if q["kind"] != reqClaim || q["email"] != "GH-42@example.org" || q["passwd_hash"] != boincPasswdHash("wrong one", "gh-42@example.org") || q["account_key"] != nil {
+	if q["kind"] != reqClaim || q["email"] != "gh-42@example.org" || q["passwd_hash"] != boincPasswdHash("wrong one", "gh-42@example.org") || q["account_key"] != nil {
 		t.Fatalf("claim as the connector sees it: %v", q)
 	}
 	r.answer(q["id"].(string), map[string]any{"ok": false, "error": "that email and password do not open an account of this BOINC project"})
@@ -285,5 +291,43 @@ func TestLegacyPrivateAddressHint(t *testing.T) {
 	if !strings.Contains(page, "data-private-address") || !strings.Contains(page, "Have the password you chose when you made the account at hand.") ||
 		strings.Contains(page, "Show my BOINC password") {
 		t.Error("a made-up address with the person's own password: no hint, or a password to show")
+	}
+}
+
+// Migration 8: a pending request with the person's own address from before the address check fails (no
+// unchecked address reaches the connector), one with a made-up address stays; failed requests get a reason.
+func TestConnectorRequestsMigration8(t *testing.T) {
+	all := scienceMigrations
+	defer func() { scienceMigrations = all }()
+	dir := t.TempDir()
+	scienceMigrations = all[:7]
+	s, err := openScienceDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO connector_requests (id, connector, kind, account, state, email, user_name, own_email, created_at, updated_at)
+		VALUES ('r-00000000000000aa', 'boinc', 'create_link', 'gh:1', 'pending', 'someone@example.org', 'Ada', 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
+		INSERT INTO connector_requests (id, connector, kind, account, state, email, user_name, created_at, updated_at)
+		VALUES ('r-00000000000000bb', 'boinc', 'create_link', 'gh:2', 'pending', 'b1@nomail.test', 'Bo', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	s.close()
+	scienceMigrations = all
+	if s, err = openScienceDB(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	if q, err := s.request("boinc", "r-00000000000000aa"); err != nil || q.State != reqFailed || q.Email != "" || q.UserName != "" ||
+		!strings.Contains(q.Error, "please ask again") {
+		t.Errorf("an own address from before the check: %+v %v", q, err)
+	}
+	if q, err := s.request("boinc", "r-00000000000000bb"); err != nil || q.State != reqPending || q.Email != "b1@nomail.test" {
+		t.Errorf("a made-up address: %+v %v", q, err)
+	}
+	if ok, err := s.failRequestWhy("r-00000000000000bb", "taken", reasonEmailTaken, time.Now(), reqPending); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if q, _ := s.request("boinc", "r-00000000000000bb"); q.Reason != reasonEmailTaken || q.UserName != "" {
+		t.Errorf("failed: %+v", q)
 	}
 }

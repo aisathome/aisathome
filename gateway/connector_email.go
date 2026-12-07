@@ -66,6 +66,7 @@ type addressCheck struct {
 	code    [32]byte    // the code's SHA-256
 	expires time.Time
 	fails   int
+	failed  bool // the mail with the code could not be sent
 }
 
 // addressChecks holds the waiting forms by account and connector, one each; a restart drops them.
@@ -83,14 +84,25 @@ func (c *addressChecks) put(account, connector string, chk *addressCheck) {
 	c.m[account+"|"+connector] = chk
 }
 
-// waiting returns the address whose code account's form for connector waits for ("" if none).
-func (c *addressChecks) waiting(account, connector string, now time.Time) string {
+// waiting returns the address whose code account's form for connector waits for ("" if none), and
+// whether the mail with the code could not be sent.
+func (c *addressChecks) waiting(account, connector string, now time.Time) (string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if chk := c.m[account+"|"+connector]; chk != nil && now.Before(chk.expires) {
-		return chk.q.Email
+		return chk.q.Email, chk.failed
 	}
-	return ""
+	return "", false
+}
+
+// undelivered marks the form waiting under key for code: its mail could not be sent. A newer form (another
+// code) is left alone.
+func (c *addressChecks) undelivered(key, code string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if chk := c.m[key]; chk != nil && chk.code == sha256.Sum256([]byte(code)) {
+		chk.failed = true
+	}
 }
 
 func (c *addressChecks) drop(account, connector string) {
@@ -146,19 +158,37 @@ func (e *emailSignIn) startCheck(account string, c *connector, q *connRequest) e
 	if !ok {
 		return errors.New("type one plain email address, such as name@example.org")
 	}
-	code := e.queueCheck(q.Email, norm, account, c.Accounts.Name)
-	if code == "" {
+	// The form is kept under a code before the mail can go: a send that fails at once still finds it.
+	chk := &addressCheck{q: *q, terms: c.Accounts.TermsURL, expires: e.cfg.Now().Add(emailCodeTTL)}
+	e.checks.mu.Lock()
+	code := newCode()
+	chk.code = sha256.Sum256([]byte(code))
+	if e.checks.m == nil {
+		e.checks.m = map[string]*addressCheck{}
+	}
+	key := account + "|" + c.ID
+	old := e.checks.m[key]
+	e.checks.m[key] = chk
+	e.checks.mu.Unlock()
+	if !e.queueCheck(q.Email, norm, account, c.Accounts.Name, key, code) {
+		e.checks.mu.Lock()
+		if e.checks.m[key] == chk {
+			if old != nil {
+				e.checks.m[key] = old
+			} else {
+				delete(e.checks.m, key)
+			}
+		}
+		e.checks.mu.Unlock()
 		return errors.New("we cannot send a code to that address just now: try again in a few minutes")
 	}
-	e.checks.put(account, c.ID, &addressCheck{q: *q, terms: c.Accounts.TermsURL, code: sha256.Sum256([]byte(code)),
-		expires: e.cfg.Now().Add(emailCodeTTL)})
 	e.log.Info("connector address check mailed", "connector", c.ID) // never the address
 	return nil
 }
 
-// finishCheck takes the code mailed for account's "Run on" form for connector c and returns the request
-// the form asked for, to make now.
-func (e *emailSignIn) finishCheck(account string, c *connector, code string) (*connRequest, error) {
+// finishCheck takes the code mailed for account's "Run on" form for connector c and returns the form,
+// whose request is to be made now (put it back if that fails).
+func (e *emailSignIn) finishCheck(account string, c *connector, code string) (*addressCheck, error) {
 	chk, err := e.checks.take(account, c.ID, code, e.cfg.Now())
 	if err != nil {
 		return nil, err
@@ -166,5 +196,5 @@ func (e *emailSignIn) finishCheck(account string, c *connector, code string) (*c
 	if chk.terms != c.Accounts.TermsURL {
 		return nil, fmt.Errorf("the %s project's terms of use changed meanwhile: fill in Run on %s again", c.Accounts.Name, c.Accounts.Name)
 	}
-	return &chk.q, nil
+	return chk, nil
 }

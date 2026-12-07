@@ -169,6 +169,7 @@ type emailMsg struct {
 	// connector, if set, makes it the code that confirms an address for that connector ("BOINC": "Run on
 	// BOINC", connector_email.go) rather than a sign-in: no link, other words.
 	connector string
+	check     string // its form's key in checks (account "|" connector): a failed send marks the form
 }
 
 // emailSignIn holds pending sign-ins and the counters, in memory only.
@@ -253,29 +254,28 @@ func (e *emailSignIn) start(typed, norm, client, next, pending string, contact b
 	e.pending[pending] = a
 }
 
-// queueCheck queues a mail with a new code that confirms typed (normalised: norm) as account's address
-// at connector (its name), under the sign-in's limits: per address (shared with sign-in), per account
-// (as per browser) and the daily cap. It returns the code, or "" if a limit or a full queue stopped it.
-// Unlike sign-in, the person is signed in and may be told so.
-func (e *emailSignIn) queueCheck(typed, norm, account, connector string) string {
+// queueCheck queues a mail with code, which confirms typed (normalised: norm) as account's address at
+// connector (its name), under the sign-in's limits: per address (shared with sign-in), per account (as per
+// browser) and the daily cap. check is the waiting form's key (addressChecks). False if a limit or a full
+// queue stopped it. Unlike sign-in, the person is signed in and may be told so.
+func (e *emailSignIn) queueCheck(typed, norm, account, connector, check, code string) bool {
 	mac := e.macs(norm)[0].MAC
 	now := e.cfg.Now()
-	code := newCode()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !e.sends.allows("a:"+mac, now, perAddress) || !e.sends.allows("u:"+account, now, perClient) || !e.sends.allows("*", now, perDay) {
-		return ""
+		return false
 	}
 	select {
-	case e.queue <- emailMsg{to: typed, code: code, at: now, connector: connector}:
+	case e.queue <- emailMsg{to: typed, code: code, at: now, connector: connector, check: check}:
 	default:
 		e.log.Warn("email: mail queue full, address check dropped")
-		return ""
+		return false
 	}
 	for _, k := range []string{"a:" + mac, "u:" + account, "*"} {
 		e.sends.add(k, now)
 	}
-	return code
+	return true
 }
 
 // verify checks a code or a link token against the attempt of the pending cookie. A
