@@ -478,6 +478,14 @@ jobs:
         run: |
           $env:AISATHOME_LLAMA_SERVER = Join-Path $env:RUNNER_TEMP 'llama\llama\llama-server.exe'
           $env:AISATHOME_SMOKE_MODEL = Join-Path $env:RUNNER_TEMP 'llama\smoke-model.gguf'
+          # A second, ordinary account: the sandboxed run checks that it cannot reach or take the
+          # engine's Unix socket (CreateProcessWithLogonW, through the Secondary Logon service).
+          $pw = 'Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 16)
+          net user aisathome-probe $pw /add | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'net user failed' }
+          Start-Service seclogon -ErrorAction SilentlyContinue
+          $env:AISATHOME_OTHER_USER = 'aisathome-probe'
+          $env:AISATHOME_OTHER_PASSWORD = $pw
           go test -count=1 -v -run '^TestLlamaServerSmoke$' ./node/engine/
           if ($LASTEXITCODE -ne 0) { throw 'the llama-server smoke run failed' }
       - name: the agent as a Windows service, with its engine

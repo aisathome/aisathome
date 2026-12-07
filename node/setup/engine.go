@@ -2,11 +2,16 @@
 package setup
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
+	"net/http"
+	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/aisathome/aisathome/protocol"
@@ -73,7 +78,16 @@ type EngineSettings struct {
 	// for each run, so that other programs of the machine's users cannot use the engine or read its
 	// /slots and /metrics. Empty: no key (the installer's engine).
 	APIKeyFile string
+	// Socket, when set, is the Unix socket llama-server listens on instead of Host:Port (its
+	// --host takes a path ending in ".sock"; the BOINC pilot on Windows, where a loopback port is
+	// not exclusive: llama-server sets SO_REUSEADDR, which lets a program of another account bind
+	// the same port). Clients reach it through Transport; Upstream is then SocketUpstream.
+	Socket string
 }
+
+// SocketUpstream is the engine's base URL when it listens on a Unix socket (EngineSettings.Socket):
+// only its path matters, and Transport dials the socket whatever the host.
+const SocketUpstream = "http://llama-server.sock"
 
 // WithSpec is e with drafter d, whose model file is at draft.
 func (e EngineSettings) WithSpec(d Drafter, draft string) EngineSettings {
@@ -109,6 +123,10 @@ func (e EngineSettings) Validate() error {
 	if e.Host == "" || e.Port <= 0 || e.Port > 65535 {
 		errs = append(errs, fmt.Errorf("bad engine address %s:%d", e.Host, e.Port))
 	}
+	// sockaddr_un holds 108 bytes with the final NUL, on Windows as on Linux.
+	if e.Socket != "" && (!strings.HasSuffix(e.Socket, ".sock") || len(e.Socket) > 107) {
+		errs = append(errs, fmt.Errorf("engine socket: a path ending in .sock, at most 107 bytes (this one has %d)", len(e.Socket)))
+	}
 	if e.Slots < 1 || e.CtxPerSlot < 1 {
 		errs = append(errs, fmt.Errorf("slots (%d) and context per slot (%d) must be positive", e.Slots, e.CtxPerSlot))
 	}
@@ -131,7 +149,7 @@ func (e EngineSettings) Validate() error {
 func (e EngineSettings) Args() []string {
 	args := []string{
 		"-m", e.Model, "--alias", e.Alias,
-		"--host", e.Host, "--port", strconv.Itoa(e.Port), "-ngl", "all", "-fa", "on",
+		"--host", e.listenHost(), "--port", strconv.Itoa(e.Port), "-ngl", "all", "-fa", "on",
 		"-np", strconv.Itoa(e.Slots), "--kv-unified-per-slot", strconv.Itoa(e.CtxPerSlot),
 		"--reasoning-budget", strconv.Itoa(e.ReasoningBudget),
 		"--reasoning-budget-message", e.ReasoningBudgetMessage, "--no-reasoning-preserve",
@@ -157,8 +175,47 @@ func (e EngineSettings) Env() []string {
 	return env
 }
 
-// Upstream is the engine's base URL for the agent ("http://127.0.0.1:8000").
-func (e EngineSettings) Upstream() string { return fmt.Sprintf("http://%s:%d", e.Host, e.Port) }
+// listenHost is llama-server's --host: the socket's path when it has one (it then ignores --port,
+// which must still be set), else Host.
+func (e EngineSettings) listenHost() string {
+	if e.Socket != "" {
+		return e.Socket
+	}
+	return e.Host
+}
+
+// Upstream is the engine's base URL for the agent ("http://127.0.0.1:8000"; SocketUpstream with a
+// socket).
+func (e EngineSettings) Upstream() string {
+	if e.Socket != "" {
+		return SocketUpstream
+	}
+	return fmt.Sprintf("http://%s:%d", e.Host, e.Port)
+}
+
+// Transport is what reaches the engine: nil (http.DefaultTransport) over TCP, and with a socket a
+// transport that dials only that socket, whatever host a request names.
+func (e EngineSettings) Transport() http.RoundTripper {
+	if e.Socket == "" {
+		return nil
+	}
+	path := e.Socket
+	var d net.Dialer
+	return &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return d.DialContext(ctx, "unix", path)
+		},
+		MaxIdleConns: 8, IdleConnTimeout: 90 * time.Second,
+	}
+}
+
+// Client is an http.Client on Transport.
+func (e EngineSettings) Client() *http.Client {
+	if t := e.Transport(); t != nil {
+		return &http.Client{Transport: t}
+	}
+	return http.DefaultClient
+}
 
 // ModelInfo is the node's model entry for the gateway, as install.sh's gen_node_config writes it.
 func (e EngineSettings) ModelInfo() protocol.ModelInfo {
@@ -177,7 +234,24 @@ func (e EngineSettings) Preset(tier string) string {
 
 // CheckPort refuses when something already listens on the engine's port: the agent would
 // otherwise send the node's requests to that program, whose /health may answer as well.
+//
+// With a socket (Socket) it refuses when something answers on it, and otherwise removes the file a
+// crashed engine left there: llama-server cannot bind a socket path that exists.
 func (e EngineSettings) CheckPort() error {
+	if e.Socket != "" {
+		if c, err := net.DialTimeout("unix", e.Socket, time.Second); err == nil {
+			c.Close()
+			return errors.New("the engine's socket is already in use by another program")
+		}
+		if err := os.Remove(e.Socket); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			var pe *fs.PathError
+			if errors.As(err, &pe) {
+				err = pe.Err // no path: the log is public
+			}
+			return fmt.Errorf("the engine's socket: removing a stale one: %w", err)
+		}
+		return nil
+	}
 	addr := net.JoinHostPort(e.Host, strconv.Itoa(e.Port))
 	inUse := fmt.Errorf("port %d on %s is already in use by another program (another llama-server?); the engine needs it. Close that program, then start the engine again", e.Port, e.Host)
 	if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {

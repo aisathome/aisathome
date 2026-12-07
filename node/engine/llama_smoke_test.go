@@ -9,8 +9,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -108,79 +106,10 @@ func TestLlamaServerSmoke(t *testing.T) {
 		stopEngine(t, s)
 	})
 
-	// On Windows, the pilot's engine as it runs it: in its sandbox (low integrity, a job of one
-	// process, sandbox_windows.go), with its API key file and model outside the scratch folder, the
-	// only one it may write. It lists the devices there, loads the model, reads the key and serves.
-	// On a Windows GPU host (the check before a Windows app version ships, boinc/README.md), with
-	// AISATHOME_EXPECT_GPU=1 and CUDA_VISIBLE_DEVICES=0, the listing in the sandbox must show the
-	// card: CUDA starts at low integrity on that driver.
+	// On Windows, the pilot's engine as it runs it (llama_smoke_sandbox_windows_test.go): in its
+	// sandbox, on a Unix socket in its scratch folder, with its key.
 	if runtime.GOOS == "windows" {
-		t.Run("sandboxed", func(t *testing.T) {
-			dir := t.TempDir()
-			scratch := filepath.Join(dir, "engine-tmp")
-			if err := os.Mkdir(scratch, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			key := "smoke-key"
-			e := setup.Tiers[0].Engine(exe, model)
-			e.Port = freePort(t)
-			e.APIKeyFile = filepath.Join(dir, "engine.key")
-			if err := os.WriteFile(e.APIKeyFile, []byte(key+"\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err := e.Validate(); err != nil {
-				t.Fatal(err)
-			}
-			c := Command{Path: e.Exe, Args: e.Args(), Env: append(e.Env(), "TEMP="+scratch, "TMP="+scratch, "CUDA_CACHE_PATH="+scratch),
-				Sandbox: LlamaSandbox(e.Exe, "", []string{model, e.APIKeyFile}, scratch, e.Port)}
-			var listed lockedWriter
-			lctx, lcancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			lerr := Run(lctx, Command{Path: c.Path, Args: []string{"--list-devices"}, Env: c.Env, Sandbox: c.Sandbox}, &listed, &listed)
-			lcancel()
-			devices := listed.String() // Run waited for the listing's output to end
-			t.Logf("--list-devices in the sandbox (%v):\n%s", lerr, devices)
-			gpu := os.Getenv("AISATHOME_EXPECT_GPU") == "1"
-			if gpu && (lerr != nil || !regexp.MustCompile(`(?m)^\s*CUDA0:`).MatchString(devices)) {
-				t.Fatal("the engine lists no CUDA device in its sandbox: CUDA does not start at low integrity here")
-			}
-			s := serveCommand(t, e, c)
-			if gpu {
-				// The serving process itself put the model on the card, and answers from it.
-				if out := s.out.String(); !strings.Contains(out, "CUDA0 model buffer size") {
-					t.Fatalf("the sandboxed engine did not load the model onto CUDA0:\n%s", s.output())
-				}
-				body := `{"messages":[{"role":"user","content":"Name three rivers."}],"max_tokens":16,"temperature":0}`
-				req, _ := http.NewRequest("POST", e.Upstream()+"/v1/chat/completions", strings.NewReader(body))
-				req.Header.Set("Authorization", "Bearer "+key)
-				req.Header.Set("Content-Type", "application/json")
-				resp, err := http.DefaultClient.Do(req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				resp.Body.Close()
-				if resp.StatusCode != 200 {
-					t.Fatalf("a chat answer from the GPU in the sandbox: %d", resp.StatusCode)
-				}
-			}
-			for _, k := range []string{"", key} {
-				req, _ := http.NewRequest("GET", e.Upstream()+"/v1/models", nil)
-				if k != "" {
-					req.Header.Set("Authorization", "Bearer "+k)
-				}
-				resp, err := http.DefaultClient.Do(req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				resp.Body.Close()
-				if want := map[bool]int{false: 401, true: 200}[k != ""]; resp.StatusCode != want {
-					t.Errorf("models with key %q: %d, want %d", k, resp.StatusCode, want)
-				}
-			}
-			if st := s.sup.Status(); st.State != StateRunning {
-				t.Errorf("state %s", st.State)
-			}
-			stopEngine(t, s)
-		})
+		t.Run("sandboxed", func(t *testing.T) { sandboxedSmoke(t, exe, model) })
 	}
 
 	// The thinking budget: with a budget of a few tokens, the budget message (passed as one
@@ -249,7 +178,7 @@ func serveCommand(t *testing.T, e setup.EngineSettings, c Command) *running {
 		if st := r.sup.Status(); st.State == StateRestarting {
 			t.Fatalf("llama-server ended: %s\n%s", st.LastExit, r.output())
 		}
-		resp, err := http.Get(e.Upstream() + "/health")
+		resp, err := e.Client().Get(e.Upstream() + "/health")
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == 200 {
