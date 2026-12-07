@@ -386,7 +386,7 @@ func TestReferringDomainsPerPage(t *testing.T) {
 		t.Errorf("the site-wide counts changed: %+v", d)
 	}
 	out, _ := json.Marshal(a.Stats.Days)
-	for _, bad := range []string{"aisathome.org", "secretquery", "comments", "item?id", "/nope/", "bot.example",
+	for _, bad := range []string{"aisathome.org", "secretquery", "comments", "item?id", "bot.example",
 		"crawler.example", "test.example", "missing.example", "asset.example", "other-host.example"} {
 		if strings.Contains(string(out), bad) {
 			t.Errorf("the output contains %q: %s", bad, out)
@@ -394,6 +394,58 @@ func TestReferringDomainsPerPage(t *testing.T) {
 	}
 	if !strings.Contains(string(out), `"page_referrers":{"/devlog/":{"reddit.com":1}`) {
 		t.Errorf("JSON field: %s", out)
+	}
+}
+
+// 404s are kept by path (people only, no query, nothing that does not print, cut short), exact
+// while the day runs up to a cap and the top maxNotFoundPaths once it is over.
+func TestNotFoundPaths(t *testing.T) {
+	a := newAgg()
+	long := "/" + strings.Repeat("é", maxNotFoundPathLen) // two bytes a letter: the cut must not split one
+	for _, r := range []req{
+		{uri: "/old-page/?ref=secretquery"}, {uri: "/old-page/index.html"}, {uri: "/wp-login.php"},
+		{uri: "/x%c2%9b31m%e2%80%aey/"}, {uri: long}, {uri: "/bad%ff/"},
+		{uri: "/v1/missing", status: 404}, // not the site: not counted at all
+	} {
+		r.ip, r.ua, r.status = "203.0.113.1", firefox, 404
+		a.Add(line(r))
+	}
+	a.Add(line(req{ip: "192.0.2.1", ua: googlebot, uri: "/bot-only/", status: 404}))
+	a.Add(line(req{ip: "192.0.2.2", ua: chrome + " aisathome-test", uri: "/test-only/", status: 404}))
+	d := a.Stats.Days["2026-10-19"]
+	cut := "/" + strings.Repeat("é", (maxNotFoundPathLen-1)/2) + "…"
+	want := map[string]int{"/old-page/": 2, "/wp-login.php": 1, "/x?31m?y/": 1, cut: 1, "/bad?/": 1}
+	if fmt.Sprint(d.NotFoundPaths) != fmt.Sprint(want) || d.NotFound != 6 {
+		t.Fatalf("not_found %d, paths %v, want %v", d.NotFound, d.NotFoundPaths, want)
+	}
+	out, _ := json.Marshal(a.Stats.Days)
+	for _, bad := range []string{"secretquery", "bot-only", "test-only", "203.0.113.1", "Firefox"} {
+		if strings.Contains(string(out), bad) {
+			t.Errorf("the output contains %q: %s", bad, out)
+		}
+	}
+
+	// A bot-sized burst of one-off paths: capped while the day runs, the top kept after it.
+	b := newAgg()
+	for i := range maxNotFoundPathsToday + 30 {
+		b.Add(line(req{ip: "203.0.113.1", ua: firefox, uri: fmt.Sprintf("/probe%03d", i), status: 404}))
+	}
+	for range 3 {
+		b.Add(line(req{ip: "203.0.113.1", ua: firefox, uri: "/probe199", status: 404}))
+	}
+	b.Finish(day1)
+	m := b.Stats.Days["2026-10-19"].NotFoundPaths
+	if len(m) != maxNotFoundPathsToday+1 || m[other] != 30 || m["/probe199"] != 4 {
+		t.Fatalf("today: %d paths, (other) %d, /probe199 %d", len(m), m[other], m["/probe199"])
+	}
+	b.Finish(time.Date(2026, 10, 20, 0, 0, 30, 0, time.UTC))
+	m = b.Stats.Days["2026-10-19"].NotFoundPaths
+	total := 0
+	for _, v := range m {
+		total += v
+	}
+	if len(m) != maxNotFoundPaths+1 || total != maxNotFoundPathsToday+33 || m["/probe199"] != 4 {
+		t.Errorf("after the day: %d paths, %d requests, /probe199 %d", len(m), total, m["/probe199"])
 	}
 }
 
@@ -575,15 +627,18 @@ func TestReport(t *testing.T) {
 			Bots:     map[string]int{"Googlebot": 4, "ChatGPT-User": 2, "Claude-User": 1, "GPTBot": 3},
 			BotFiles: map[string]map[string]int{"/llms.txt": {"GPTBot": 3}, "/robots.txt": {"Googlebot": 1}}},
 		"2026-10-19": {PageViews: 5, Visitors: 4, Pages: map[string]int{"/": 5}, Referrers: map[string]int{"reddit.com": 2}, Tests: 7,
-			PageReferrers: map[string]map[string]int{"/": {"reddit.com": 2}}, Installs: 3, InstallFetches: map[string]int{"curl": 4, "browser": 1}},
+			PageReferrers: map[string]map[string]int{"/": {"reddit.com": 2}}, Installs: 3, InstallFetches: map[string]int{"curl": 4, "browser": 1},
+			NotFound: 6, NotFoundPaths: map[string]int{"/wp-login.php": 5, "/old-page/": 1}},
 	}}
+	s.Days["2026-10-18"].NotFound, s.Days["2026-10-18"].NotFoundPaths = 2, map[string]int{"/old-page/": 2}
 	var b bytes.Buffer
 	Report(&b, s, 2, 10, day1)
 	got := b.String()
 	for _, want := range []string{"2026-10-18       3         2", "2026-10-19       5         4", "total            8         6",
 		"       7  /", "       2  reddit.com", "       4  Googlebot", "Referring domains by page", "       2  /  reddit.com 2",
 		"    7         3\n", "Node install script fetches", "       4  curl", "       1  browser",
-		"     10        3      0         0\n", "Bot fetches of /llms.txt", "       3  /llms.txt  GPTBot 3", "       1  /robots.txt  Googlebot 1"} {
+		"     10        3      0         0\n", "Bot fetches of /llms.txt", "       3  /llms.txt  GPTBot 3", "       1  /robots.txt  Googlebot 1",
+		"Top 404s", "       5  /wp-login.php\n       3  /old-page/\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("report lacks %q:\n%s", want, got)
 		}

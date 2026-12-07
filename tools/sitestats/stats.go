@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Stats is the output file: daily aggregates only.
@@ -30,8 +32,11 @@ type Day struct {
 	Referrers map[string]int `json:"referrers,omitempty"`
 	Feed      int            `json:"feed,omitempty"`
 	NotFound  int            `json:"not_found,omitempty"`
-	Bots      map[string]int `json:"bots,omitempty"`
-	Tests     int            `json:"tests,omitempty"`
+	// The same 404s by path (shortPath): exact while the day runs up to maxNotFoundPathsToday
+	// paths, the top maxNotFoundPaths once it is over.
+	NotFoundPaths map[string]int `json:"not_found_paths,omitempty"`
+	Bots          map[string]int `json:"bots,omitempty"`
+	Tests         int            `json:"tests,omitempty"`
 
 	// Fetches of the node install script: unique per day (the visitor estimate's method), and
 	// all fetches by client (a bot name from botNames, or "browser").
@@ -82,6 +87,15 @@ var aiUserAgents = []string{"ChatGPT-User", "Claude-User", "Perplexity-User"}
 const (
 	maxPageReferrers      = 20
 	maxPageReferrersToday = 100
+)
+
+// 404s by path, kept as the referring domains per page are: exact counts for up to
+// maxNotFoundPathsToday paths while the UTC day runs, the maxNotFoundPaths most requested
+// once it is over (the rest under "(other)"). A path is cut to maxNotFoundPathLen bytes.
+const (
+	maxNotFoundPaths      = 50
+	maxNotFoundPathsToday = 200
+	maxNotFoundPathLen    = 100
 )
 
 // Paths on the website host that are not the static site (served by the gateway, or the
@@ -211,6 +225,7 @@ func (a *Aggregator) Add(raw []byte) {
 	}
 	if l.Status == 404 {
 		d.NotFound++
+		d.NotFoundPaths, _ = bump(d.NotFoundPaths, shortPath(p), maxNotFoundPathsToday)
 		return
 	}
 	if l.Request.Method != "GET" || (l.Status != 200 && l.Status != 304) {
@@ -297,6 +312,7 @@ func (a *Aggregator) Finish(now time.Time) {
 		for _, m := range d.PageReferrers {
 			keepTop(m, maxPageReferrers)
 		}
+		keepTop(d.NotFoundPaths, maxNotFoundPaths)
 	}
 	a.State.Seen = a.State.Seen[:0]
 	for h := range a.seen {
@@ -372,6 +388,26 @@ func normalizePath(uri string) (string, bool) {
 		p = strings.TrimSuffix(p, "index.html")
 	}
 	return p, true
+}
+
+// shortPath is a 404's path as stored and printed: valid UTF-8, anything that does not print
+// (a terminal control, a direction mark) as "?", and cut to maxNotFoundPathLen bytes with "…".
+// The path has no query string already (normalizePath).
+func shortPath(p string) string {
+	p = strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || !unicode.IsPrint(r) {
+			return '?'
+		}
+		return r
+	}, strings.ToValidUTF8(p, "?"))
+	if len(p) <= maxNotFoundPathLen {
+		return p
+	}
+	cut := maxNotFoundPathLen
+	for cut > 0 && !utf8.RuneStart(p[cut]) {
+		cut--
+	}
+	return p[:cut] + "…"
 }
 
 func excluded(p string) bool {

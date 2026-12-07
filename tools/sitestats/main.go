@@ -257,7 +257,7 @@ func Report(w io.Writer, s *Stats, days, top int, now time.Time) {
 	fmt.Fprintf(w, "Site statistics for %s, last %d UTC days (updated %s UTC)\n\n", s.Host, len(keys), s.Updated.UTC().Format("2006-01-02 15:04"))
 	fmt.Fprintf(w, "%-10s  %6s  %8s  %5s  %5s  %5s  %7s  %5s  %8s\n", "day", "views", "visitors", "feed", "404", "bots", "ai-user", "tests", "installs")
 	var sum Day
-	pages, refs, bots, installs := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
+	pages, refs, bots, installs, notFound := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
 	pageRefs, referred := map[string]map[string]int{}, map[string]int{}
 	files, fileSum := map[string]map[string]int{}, map[string]int{}
 	aiUsers := 0
@@ -286,6 +286,9 @@ func Report(w io.Writer, s *Stats, days, top int, now time.Time) {
 		}
 		for k, v := range d.Pages {
 			pages[k] += v
+		}
+		for k, v := range d.NotFoundPaths {
+			notFound[k] += v
 		}
 		for k, v := range d.InstallFetches {
 			installs[k] += v
@@ -321,7 +324,8 @@ func Report(w io.Writer, s *Stats, days, top int, now time.Time) {
 	for _, t := range []struct {
 		title string
 		m     map[string]int
-	}{{"Pages", pages}, {"Referring domains", refs}, {"Bots", bots},
+	}{{"Pages", pages}, {"Referring domains", refs},
+		{"Top 404s (the 404 column by path: people, not bots; a past day keeps its top 50)", notFound}, {"Bots", bots},
 		{"Node install script fetches by client (all fetches; browser: someone reading it)", installs}} {
 		fmt.Fprintf(w, "\n%s\n", t.title)
 		printTop(w, t.m, top)
