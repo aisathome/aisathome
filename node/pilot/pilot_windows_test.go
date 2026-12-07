@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/aisathome/aisathome/internal/testkit"
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // The test binary stands in for the pilot as BOINC's wrapper starts it, with PILOT_WIN_HELPER set:
@@ -207,5 +208,36 @@ func TestUnpackWindowsBundle(t *testing.T) {
 	writeArchive(t, linux, bundleEntries()[:2])
 	if _, _, err := Unpack(context.Background(), linux, dest); err == nil || !strings.Contains(err.Error(), "llama-server.exe") {
 		t.Errorf("a Linux bundle on Windows: %v", err)
+	}
+}
+
+// On Windows the pilot gives its engine a Unix socket in the scratch folder, reaches it only
+// there, and serves through it; a slot whose socket path would be too long ends the pilot
+// before the engine starts, without a port to fall back on.
+func TestEngineSocketWindows(t *testing.T) {
+	r := newRig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := r.run(ctx)
+	connected(t, r.gw)
+	if want := filepath.Join(r.slot, engineScratchDir, engineSocket); r.eng.socket != want {
+		t.Errorf("engine socket %q, want %q", r.eng.socket, want)
+	}
+	r.gw.request(t, "one")
+	r.gw.until(t, "the answer over the socket", func() bool { return r.gw.done["one"] == protocol.TypeDone })
+	cancel()
+	wait(t, ch, 15*time.Second)
+
+	long := newRig(t)
+	deep := filepath.Join(long.slot, strings.Repeat("d", 100))
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	long.d.WorkDir = deep
+	res := wait(t, long.run(context.Background()), 15*time.Second)
+	if res.Reason != ReasonEngine || !strings.Contains(long.logs(), "engine socket") {
+		t.Errorf("result %+v; log:\n%s", res, long.logs())
+	}
+	if long.eng.socket != "" {
+		t.Error("the engine started")
 	}
 }
