@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -62,6 +63,9 @@ func runPilot(args []string, stderr io.Writer) int {
 	fs.StringVar(&o.Gateway, "gateway", "", "the gateway's node URL (wss://host/v1/node/connect)")
 	fs.StringVar(&o.CredentialFile, "credential-file", "", "file holding the pilot credential")
 	fs.StringVar(&o.ProjectDir, "project-dir", "", "the BOINC project folder: a linked credential must be in it")
+	ofModel := fs.Bool("project-dir-of-model", false, "the BOINC project folder is --model's folder (BOINC keeps the model there; "+
+		"job-windows.xml): no absolute path on the command line, which BOINC shows on the public result page. "+
+		"--engine-dir defaults to its engine folder")
 	fs.StringVar(&o.Model, "model", "", "the GGUF model file")
 	fs.StringVar(&o.Tier, "tier", pilot.TierAuto, "engine settings tier: standard, big, or auto (the model file's tier, else the card's)")
 	fs.StringVar(&o.EngineArchive, "engine-archive", "", "the node's Linux bundle (.tar.xz), unpacked once under --engine-dir")
@@ -86,9 +90,26 @@ func runPilot(args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "pilot: unexpected arguments %q\n", fs.Args())
 		return 2
 	}
+	if *ofModel {
+		// --model comes from job.xml (boinc_resolve: the client's link into the project folder);
+		// the work unit cannot set it (workUnitFlags).
+		if o.ProjectDir != "" || o.Model == "" {
+			fmt.Fprintln(stderr, "pilot: --project-dir-of-model needs --model, and no --project-dir")
+			return 2
+		}
+		m, err := filepath.Abs(o.Model)
+		if err != nil {
+			fmt.Fprintf(stderr, "pilot: --model: %v\n", err)
+			return 2
+		}
+		o.ProjectDir = filepath.Dir(m)
+		if o.EngineDir == "" {
+			o.EngineDir = filepath.Join(o.ProjectDir, "engine")
+		}
+	}
 	if marked {
 		if o.ProjectDir == "" {
-			fmt.Fprintln(stderr, "pilot: job.xml must set --project-dir before "+workUnitMark)
+			fmt.Fprintln(stderr, "pilot: job.xml must set --project-dir or --project-dir-of-model before "+workUnitMark)
 			return 2
 		}
 		if code := parseWorkUnit(fs, wuArgs, o.Gateway, stderr); code != 0 {

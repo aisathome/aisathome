@@ -50,8 +50,10 @@ func (p *proc) startSys(sb *Sandbox) error {
 		return err
 	}
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED | createNoWindow}
+	applied := ""
 	if sb != nil {
-		tok, err := prepareSandbox(sb)
+		tok, a, err := prepareSandbox(sb)
+		applied = a
 		if err == nil {
 			defer tok.Close() // the process keeps its own copy
 			err = sandboxJob(job)
@@ -74,7 +76,7 @@ func (p *proc) startSys(sb *Sandbox) error {
 	}
 	p.sys.job = job
 	if sb != nil {
-		p.sandbox = sandboxApplied
+		p.sandbox = applied
 	}
 	return nil
 }

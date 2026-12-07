@@ -213,7 +213,7 @@ the task with those variables instead of its own environment, so `job.xml` sets 
 |---|---|
 | `job.xml` | the wrapper's job file (part of the app version; the same for both production apps): the production gateway |
 | `job-staging.xml` | the same job file with the staging gateway, for the staging apps' app versions (`app-version.sh --staging`) |
-| `job-windows.xml`, `job-windows-staging.xml` | the same two job files for the Windows app versions (`app-version.sh --platform windows_x86_64`): the project folder quoted and joined with a backslash, and no `PATH` |
+| `job-windows.xml`, `job-windows-staging.xml` | the same two job files for the Windows app versions (`app-version.sh --platform windows_x86_64`): the project folder taken from the model's (`--project-dir-of-model`: no absolute path on the command line, which BOINC shows publicly), and no `PATH` |
 | `templates/pilot_in.xml` | input template: file 0 the model, a remote sticky file from its pinned Hugging Face URL (`create_work --remote_file URL NBYTES MD5`, open name `model.gguf`); file 1 the credential (open name `credential`); one result, no quorum, 2-day deadline, 6 GiB memory bound, a runtime estimate of at most 4 hours (above) |
 | `templates/pilot_out.xml` | output template: the summary (`summary.json`, at most 64 KB) |
 | `app-version.sh` | lays out one app version for a project's `apps/` folder, unsigned |
@@ -301,23 +301,28 @@ What is different on Windows:
   no process of the pilot's or the client's for writing, and send no message to their windows;
   and in a **Job object** that holds that one process (it cannot start a program), without the
   clipboard, global atoms, others' window handles, desktops or system settings, and killed when
-  the pilot ends however it ends. **What Linux has and Windows does not:** reads are not limited
-  (the engine can read what the volunteer's account can, the client's account files among them),
-  nor is the network (it could open connections; Landlock ABI 4 stops TCP on Linux). Both need a
+  the pilot ends however it ends. The task's own secrets, the client's `init_data.xml` in the slot
+  (the account key) and the credential file, get a no-read-up label at Medium, so the engine
+  cannot read them (where the volunteer's account may relabel them, which it normally may; the log
+  says how many). **What Linux has and Windows does not:** other reads are not limited (the engine
+  can read what the volunteer's account can, the client's other account files and other tasks'
+  slots among them), nor is the network (it could open connections; Landlock ABI 4 stops TCP on Linux). Both need a
   flaw in llama-server first. An AppContainer would limit both, but it isolates loopback, which the
   pilot reaches the engine through, and CUDA in one is untested. As on Linux, the card is listed
   again inside the sandbox before the model loads: a driver whose CUDA does not start at low
   integrity ends the task at once with `no_gpu`.
-- **The key file** gets a protected DACL with only the pilot's user (Windows ignores the 0600
-  mode); a slot folder under `%ProgramData%\BOINC` may be readable by the machine's other users.
+- **The key file** is created with a protected DACL with only the pilot's user (Windows ignores
+  the 0600 mode); a slot folder under `%ProgramData%\BOINC` may be readable by the machine's other
+  users.
 - **Files.** The model check remembers a file by volume, file index and change time. Windows does
   not let a file that another process holds open be replaced or removed: the speed cache's lock
   treats that as busy, and a fraction file that the wrapper is reading at that moment is written
   again 10 s later.
-- **The public result page** shows the wrapper's command line, as on Linux: with the project
-  folder in it. A BOINC data folder under the volunteer's profile (`C:\Users\<name>\...`) would
-  name them there; the default (`C:\ProgramData\BOINC`) does not. The pilot's own log keeps only
-  the last element of any path.
+- **The public result page** shows the wrapper's command line. `job-windows.xml` puts no absolute
+  path in it: the pilot takes the project folder from the model's path (`--project-dir-of-model`;
+  BOINC keeps the model there, and `boinc_resolve` gives it relative to the slot) and the engine
+  folder below it, so a BOINC data folder under the volunteer's profile (`C:\Users\<name>\...`)
+  does not name them. The pilot's own log keeps only the last element of any path.
 
 **GPU check** before a Windows app version ships, and on a new driver branch: on a Windows machine
 with the card, the engine in its sandbox must list it and serve from it. Build the test binary
@@ -329,7 +334,7 @@ $env:CUDA_VISIBLE_DEVICES='0'; .\engine-test.exe -test.run 'TestLlamaServerSmoke
 It fails when CUDA does not start at low integrity.
 
 Tested without a GPU in CI on Windows Server 2025: the engine's sandbox (low integrity, the write,
-spawn and loopback checks), the pinned llama-server serving in it on the CPU with its key file,
+spawn, hidden-file and loopback checks), the pinned llama-server serving in it on the CPU with its key file,
 and the pilot's arguments, environment and network under BOINC's real Windows wrapper with a
 project folder whose name has a space, and its time limit ending the task with no signal. Not yet:
 CUDA at low integrity on an NVIDIA driver, and a real client (attach, download, quits).

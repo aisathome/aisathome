@@ -16,8 +16,9 @@ import (
 // BOINC's real Windows wrapper (boinc/wrapper/fetch-windows.sh; CI sets AISATHOME_BOINC_WRAPPER to
 // the pinned file) running boinc/job-windows.xml in a BOINC-like layout, without a client: a data
 // folder with a space in its name, the project folder holding the files, a slot folder with BOINC's
-// soft-link files and an init_data.xml naming the project folder and the GPU (no account key: the
-// wrapper finds no client and runs standalone). A probe (testdata/wrapperprobe) stands in for the
+// soft-link files and an init_data.xml naming the project folder (absolute, as the client writes
+// it), the GPU and the app version's files (no account key: the wrapper finds no client and runs
+// standalone). A probe (testdata/wrapperprobe) stands in for the
 // pilot and records what it got.
 
 // wrapperLayout makes <data>/projects/x and <data>/slots/0 under a folder with a space, the probe
@@ -39,8 +40,9 @@ func wrapperLayout(t *testing.T, job string) (slot, project string) {
 	}
 	files := map[string]string{
 		filepath.Join(slot, "job.xml"): job,
-		filepath.Join(slot, "init_data.xml"): fmt.Sprintf("<app_init_data>\n<project_dir>%s</project_dir>\n<gpu_device_num>0</gpu_device_num>\n</app_init_data>\n",
-			project),
+		filepath.Join(slot, "init_data.xml"): fmt.Sprintf("<app_init_data>\n<project_dir>%s</project_dir>\n<gpu_device_num>0</gpu_device_num>\n"+
+			"<app_file>wrapper_test.exe</app_file>\n<app_file>aisathome-node_test.exe</app_file>\n<app_file>job_test.xml</app_file>\n"+
+			"<app_file>aisathome-node-bundle-windows-amd64_abc.tar.xz</app_file>\n</app_init_data>\n", project),
 	}
 	// The slot's soft links, as the client writes them (make_soft_link), and the files they name.
 	for logical, physical := range map[string]string{"aisathome-node": "aisathome-node_test.exe", "model.gguf": "model_abc",
@@ -89,9 +91,11 @@ func TestWindowsWrapper(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// job-windows.xml as the wrapper runs it: the probe gets job.xml's arguments with the project
-	// folder whole (it has a space), BOINC's resolved paths, and the work unit's after the mark; its
-	// environment is the <setenv> entries alone, and after PrepareEnv it can use the network.
+	// job-windows.xml as the wrapper runs it: the probe gets job.xml's arguments with BOINC's
+	// resolved paths (relative: no absolute path on the public result page; the model's folder,
+	// which --project-dir-of-model takes, is the project folder, though the data folder's name has
+	// a space), and the work unit's after the mark; its environment is the <setenv> entries alone,
+	// and after PrepareEnv it can use the network.
 	t.Run("job-windows.xml", func(t *testing.T) {
 		slot, project := wrapperLayout(t, string(job))
 		took, out := runWrapper(t, wrapper, slot, 2*time.Minute, "--passthrough_child", "--tier", "big")
@@ -101,22 +105,30 @@ func TestWindowsWrapper(t *testing.T) {
 			t.Fatalf("the probe did not run: %v", err)
 		}
 		var p struct {
-			Args, Env, EnvSet []string
-			Network           string
+			Args    []string `json:"args"`
+			Env     []string `json:"env"`
+			EnvSet  []string `json:"env_set"`
+			Network string   `json:"network"`
 		}
 		if err := json.Unmarshal(b, &p); err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("probe: %+v", p)
-		got := map[string]string{}
-		for i := 1; i+1 < len(p.Args); i += 2 {
-			got[p.Args[i]] = p.Args[i+1]
+		if len(p.Args) < 4 {
+			t.Fatalf("arguments %q", p.Args)
 		}
+		got := flagValues(p.Args[:len(p.Args)-3])
 		want := map[string]string{
-			"--gateway": "wss://api.aisathome.org/v1/node/connect", "--project-dir": project,
-			"--engine-dir": project + `\engine`, "--model": `..\..\projects\x\model_abc`,
+			"--gateway": "wss://api.aisathome.org/v1/node/connect", "--project-dir-of-model": "",
+			"--model":           `..\..\projects\x\model_abc`,
 			"--engine-archive":  `..\..\projects\x\aisathome-node-bundle-windows-amd64_abc.tar.xz`,
 			"--credential-file": "credential", "--tier": "auto",
+		}
+		if d := filepath.Dir(filepath.Join(slot, got["--model"])); d != project {
+			t.Errorf("the model's folder %s, want the project folder %s", d, project)
+		}
+		if strings.Contains(out, filepath.Dir(filepath.Dir(project))) {
+			t.Error("the wrapper's output names the data folder")
 		}
 		for k, v := range want {
 			if got[k] != v {
@@ -151,6 +163,11 @@ func TestWindowsWrapper(t *testing.T) {
 		}
 		if took > 30*time.Second {
 			t.Errorf("the wrapper took %s to end the task", took)
+		}
+		// It was the time limit that ended it, not the probe ending on its own.
+		errTxt, _ := os.ReadFile(filepath.Join(slot, "stderr.txt"))
+		if !strings.Contains(out+string(errTxt), "reached time limit") {
+			t.Errorf("the wrapper did not report the time limit:\n%s\n%s", out, errTxt)
 		}
 	})
 }

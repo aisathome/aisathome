@@ -115,10 +115,12 @@ func listDevices(ctx context.Context, cmd engine.Command, out io.Writer) (Device
 }
 
 // localPath is an absolute path in an error message; winPath one on Windows (a drive letter or a
-// \\server\share, then folders separated by backslashes or slashes).
+// \\server\share, then folders separated by backslashes or slashes). Windows folder names often
+// have spaces (C:\Users\Alice Smith\...): a folder may have them, up to the last separator; only
+// the last element ends at a space.
 var (
 	localPath = regexp.MustCompile(`(/[^/\s:'"]+)+/([^/\s:'"]*)`)
-	winPath   = regexp.MustCompile(`(?:[A-Za-z]:|\\\\[^\\/\s:'"]+)(?:[\\/][^\\/\s:'"]+)*[\\/]([^\\/\s:'"]*)`)
+	winPath   = regexp.MustCompile(`(?:[A-Za-z]:|\\\\[^\\/\s:'"]+)(?:[\\/][^\\/:'"\r\n]*)*[\\/]([^\\/\s:'"]*)`)
 )
 
 // basePaths keeps only the last element of each absolute path in s, for the pilot's log, which is

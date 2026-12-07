@@ -288,6 +288,15 @@ func TestPilotUsage(t *testing.T) {
 			t.Errorf("--stop-budget %s: %d", b, code)
 		}
 	}
+	// --project-dir-of-model takes the folder from --model (job-windows.xml): it needs one, and
+	// not a --project-dir as well.
+	for _, a := range [][]string{{"--project-dir-of-model"}, {"--project-dir-of-model", "--model", "m", "--project-dir", dir}} {
+		out.Reset()
+		if code := runPilot(append([]string{"--gateway", "wss://x/v1/node/connect"}, a...), &out); code != 2 ||
+			!strings.Contains(out.String(), "--project-dir-of-model needs") {
+			t.Errorf("%q: %d %s", a, code, out.String())
+		}
+	}
 }
 
 // A work unit's arguments (after job.xml's --work-unit) may set only the tier and the prompt

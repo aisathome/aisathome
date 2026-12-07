@@ -12,8 +12,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/aisathome/aisathome/internal/testkit"
 )
 
 // The test binary stands in for the pilot as BOINC's wrapper starts it, with PILOT_WIN_HELPER set:
@@ -41,12 +44,13 @@ func init() {
 		if err := c.Start(); err != nil {
 			os.Exit(1)
 		}
-		time.Sleep(time.Minute)
+		c.Wait() // until the test kills this process (the child ends within a minute anyway)
 	case "child":
 		parent := defaultParent()
 		os.WriteFile(arg+".tmp", []byte(fmt.Sprint(parent())), 0o644)
 		os.Rename(arg+".tmp", arg)
-		for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		tick := time.NewTicker(20 * time.Millisecond)
+		for end := time.Now().Add(time.Minute); time.Now().Before(end); <-tick.C {
 			if parent() == 0 {
 				os.WriteFile(arg+".tmp", []byte("gone"), 0o644)
 				os.Rename(arg+".tmp", arg)
@@ -131,14 +135,16 @@ func TestDefaultParentWindows(t *testing.T) {
 	}
 	defer p.Process.Kill()
 	read := func(want func(string) bool) string {
-		for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-			if b, err := os.ReadFile(file); err == nil && want(string(b)) {
-				return string(b)
-			}
+		var got string
+		ok := testkit.Within(30*time.Second, 20*time.Millisecond, func() bool {
+			b, err := os.ReadFile(file)
+			got = string(b)
+			return err == nil && want(got)
+		})
+		if !ok {
+			t.Fatalf("child wrote %q", got)
 		}
-		b, _ := os.ReadFile(file)
-		t.Fatalf("child wrote %q", b)
-		return ""
+		return got
 	}
 	if got := read(func(s string) bool { return s != "" }); got != fmt.Sprint(p.Process.Pid) {
 		t.Fatalf("parent pid %s, want %d", got, p.Process.Pid)
@@ -163,8 +169,15 @@ func TestEngineKeyOwnerOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The SDDL may name the user by an alias (LA for the built-in Administrator): compare SIDs.
 	sddl := sd.String()
-	if !strings.HasPrefix(sddl, "D:P") || strings.Count(sddl, "(") != 1 || !strings.Contains(sddl, u.User.Sid.String()) {
+	acl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ace *windows.ACCESS_ALLOWED_ACE
+	if !strings.HasPrefix(sddl, "D:P") || acl.AceCount != 1 || windows.GetAce(acl, 0, &ace) != nil ||
+		!(*windows.SID)(unsafe.Pointer(&ace.SidStart)).Equals(u.User.Sid) {
 		t.Errorf("key file DACL %s, want only %s, protected", sddl, u.User.Sid)
 	}
 	if b, err := os.ReadFile(p); err != nil || string(b) != "k\n" {

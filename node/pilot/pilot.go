@@ -48,6 +48,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -433,7 +434,8 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	// /proc and /sys to read (and its own threads' files in /proc to write), the GPU's device
 	// files, a scratch folder to write in, and its port. It starts through the launcher, this
 	// program (engine.LauncherCommand). On Windows it runs at low integrity, so it may write only
-	// in its scratch folder, in a Job object of that one process (node/engine sandbox_windows.go).
+	// in its scratch folder and cannot read the task's secrets (Hide), in a Job object of that one
+	// process (node/engine sandbox_windows.go); other reads and the network are not limited there.
 	// It holds the model's
 	// output and parses what people send; whatever goes wrong in it stays out of the volunteer's
 	// files, the BOINC client's folder (account keys) and the project folder (other tasks'
@@ -443,6 +445,9 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 		Dir: filepath.Dir(exe), Sandbox: engine.LlamaSandbox(exe, libDir, []string{o.Model, s.APIKeyFile}, scratch, s.Port)}
 	if runtime.GOOS == "windows" {
 		cmd.Env = append(cmd.Env, "TEMP="+scratch, "TMP="+scratch)
+		// Reads are not limited there: hide the task's own secrets from the engine (the client's
+		// init_data.xml in the slot holds the account key; the credential file).
+		cmd.Sandbox.Hide = secretFiles(d.WorkDir, o.CredentialFile, o.ProjectDir)
 	}
 	if libDir != "" {
 		cmd.Env = append(cmd.Env, "LD_LIBRARY_PATH="+libDir)
@@ -555,10 +560,11 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	w := watch{o: o, start: start, lastActive: start, nextSlice: start.Add(o.Slice)}
 	reason := ""
 	gone := false // the wrapper is gone: the client killed it and may give the GPU to another task now
-	// marked: this task's served marker is written. It is written at the first answer, not only at
-	// the end: on Windows the wrapper ends the pilot with TerminateProcess (no SIGTERM, no end), and
-	// a later run of the task must still know that this one served.
-	marked := false
+	// marked: this task's served marker is written. It is written at the tick after the first
+	// answer (within Tick), not only at the end: on Windows the wrapper ends the pilot with
+	// TerminateProcess (no SIGTERM, no end), and a later run of the task must still know that this
+	// one served. A write that fails is tried again at each tick (and logged once).
+	marked, markWarned := false, false
 	for reason == "" {
 		select {
 		case <-ctx.Done():
@@ -579,8 +585,8 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 			st := agent.Status()
 			reason = w.step(d.Now(), st, log)
 			if !marked && st.Total.Requests > 0 {
-				markServed(o, log)
-				marked = true
+				marked = markServed(o, log, !markWarned)
+				markWarned = true
 			}
 		}
 	}
@@ -639,7 +645,7 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	}
 	served := sum.Requests > 0
 	if served && !marked {
-		markServed(o, log)
+		markServed(o, log, true)
 	}
 	code := 0
 	if reason == ReasonEngine {
@@ -792,14 +798,12 @@ func writeEngineKey(dir, key string) (string, error) {
 	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", pathless(err)
 	}
-	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	// Owner-only from its creation (on Windows by its DACL, set as it is created).
+	f, err := createOwnerOnly(p)
 	if err != nil {
 		return "", pathless(err)
 	}
-	// Still empty: on Windows, keep it to its owner before the key goes in.
-	if err = ownerOnly(p); err == nil {
-		_, err = f.WriteString(key + "\n")
-	}
+	_, err = f.WriteString(key + "\n")
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -837,12 +841,17 @@ func servedMarker(o Options) string {
 	return o.Checkpoint + ".served"
 }
 
-func markServed(o Options, log *slog.Logger) {
+// markServed writes this task's served marker; false: it could not (logged when warn is set).
+func markServed(o Options, log *slog.Logger, warn bool) bool {
 	if p := servedMarker(o); p != "" {
 		if err := touch(p); err != nil {
-			log.Warn("cannot record that this task served", "err", err)
+			if warn {
+				log.Warn("cannot record that this task served", "err", err)
+			}
+			return false
 		}
 	}
+	return true
 }
 
 func servedBefore(o Options) bool {
@@ -987,6 +996,48 @@ func readCredentialFile(path, projectDir string) ([]byte, error) {
 		}
 	}
 	return b, nil
+}
+
+// secretFiles are the task's files the engine must not read, those that exist: the client's
+// init_data.xml in the slot folder (it holds the volunteer's account key, which the pilot never
+// reads), the credential file and, if it is a BOINC link, the file in the project folder it leads
+// to (the one readCredential read).
+func secretFiles(slot, credential, projectDir string) []string {
+	var out []string
+	add := func(p string) {
+		if p == "" {
+			return
+		}
+		if abs, err := filepath.Abs(p); err == nil {
+			if fi, err := os.Stat(abs); err == nil && fi.Mode().IsRegular() && !slices.Contains(out, abs) {
+				out = append(out, abs)
+			}
+		}
+	}
+	add(filepath.Join(slot, "init_data.xml"))
+	if credential == "" {
+		return out
+	}
+	add(credential)
+	if fi, err := os.Lstat(credential); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		if real, err := resolvedAbs(credential); err == nil {
+			add(real)
+		}
+	} else if b, err := readSmall(func() (*os.File, error) { return os.Open(credential) }); err == nil {
+		if link, ok := softLink(b); ok {
+			if !filepath.IsAbs(link) {
+				link = filepath.Join(filepath.Dir(credential), link)
+			}
+			if real, err := resolvedAbs(link); err == nil && projectDir != "" {
+				if root, err := resolvedAbs(projectDir); err == nil {
+					if rel, err := filepath.Rel(root, real); err == nil && filepath.IsLocal(rel) {
+						add(real)
+					}
+				}
+			}
+		}
+	}
+	return out
 }
 
 // errOutsideProject: a link to the credential leads out of the project folder.

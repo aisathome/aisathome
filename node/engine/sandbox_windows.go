@@ -3,6 +3,8 @@ package engine
 
 import (
 	"fmt"
+	"path/filepath"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -25,7 +27,11 @@ import (
 //
 // What it does not do: low integrity does not stop reads (no-read-up is not set on files by
 // default), so the engine can read whatever the volunteer's account can, and it can open network
-// connections. Landlock limits both on Linux; on Windows that would take an AppContainer, whose
+// connections. The files in Sandbox.Hide (the task's own secrets: the client's init_data.xml with
+// the account key, the pilot credential) get a Medium no-read-up label, so a low-integrity engine
+// cannot read them; that needs the right to change the file's label, which the volunteer's account
+// normally has on the client's files, and a file it cannot label is reported, not fatal (the
+// agent, which already read them, and the client run at Medium and are not affected). Landlock limits both on Linux; on Windows that would take an AppContainer, whose
 // loopback isolation and GPU access the engine has not been tested with. llama-server listens on
 // 127.0.0.1 only and wants its key (the pilot's) for anything but /health.
 //
@@ -103,13 +109,45 @@ func sandboxJob(job windows.Handle) error {
 	return nil
 }
 
+// labelNoReadUp gives the file at path a Medium mandatory label with no-read-up and no-write-up,
+// not inherited: a process below Medium (the sandboxed engine) can neither read nor write it.
+func labelNoReadUp(path string) error {
+	sd, err := windows.SecurityDescriptorFromString("S:(ML;;NWNR;;;ME)")
+	if err != nil {
+		return err
+	}
+	sacl, _, err := sd.SACL()
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.LABEL_SECURITY_INFORMATION, nil, nil, nil, sacl)
+}
+
 // prepareSandbox makes what a sandboxed start needs: the low-integrity token (the caller closes
-// it once the process is started) and the Low label on the folders the engine may write.
-func prepareSandbox(sb *Sandbox) (windows.Token, error) {
+// it once the process is started), the Low label on the folders the engine may write, and the
+// no-read-up label on the files it must not read. applied says what it did, for the log.
+func prepareSandbox(sb *Sandbox) (tok windows.Token, applied string, err error) {
 	for _, d := range sb.Write {
 		if err := labelLow(d); err != nil {
-			return 0, err
+			return 0, "", err
 		}
 	}
-	return lowIntegrityToken()
+	applied = sandboxApplied
+	if len(sb.Hide) > 0 {
+		hidden := 0
+		var failed []string
+		for _, f := range sb.Hide {
+			if err := labelNoReadUp(f); err != nil {
+				failed = append(failed, fmt.Sprintf("%s: %v", filepath.Base(f), err))
+				continue
+			}
+			hidden++
+		}
+		applied += fmt.Sprintf("; %d of %d secret files hidden", hidden, len(sb.Hide))
+		if len(failed) > 0 {
+			applied += " (not: " + strings.Join(failed, "; ") + ")"
+		}
+	}
+	tok, err = lowIntegrityToken()
+	return tok, applied, err
 }

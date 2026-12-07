@@ -29,6 +29,7 @@ type sandboxReport struct {
 	WriteOutside string // the error creating a file in the folder it was not given ("" = it could)
 	WriteScratch string // the same in its scratch folder
 	ReadOutside  string // the error reading a file the test left outside ("" = it could)
+	ReadHidden   string // the same for a file in Sandbox.Hide
 	Spawn        string // the error starting a program ("" = it could)
 	Port         int    // the 127.0.0.1 port it listens on
 }
@@ -44,6 +45,8 @@ func init() {
 		r.WriteScratch = errText(os.WriteFile(filepath.Join(scratch, "written"), []byte("x"), 0o644))
 		_, err := os.ReadFile(filepath.Join(outside, "secret"))
 		r.ReadOutside = errText(err)
+		_, err = os.ReadFile(filepath.Join(outside, "init_data.xml"))
+		r.ReadHidden = errText(err)
 		exe, _ := os.Executable()
 		c := exec.Command(exe, "-test.run=^$")
 		c.Env = []string{"ENGINE_TEST_MODE=crash", "ENGINE_TEST_ARG=" + filepath.Join(scratch, "spawned")}
@@ -90,18 +93,23 @@ func ownIntegrity() (uint32, error) {
 }
 
 // A sandboxed engine runs at low integrity: it can write only in its scratch folder, starts no
-// program, and still listens on 127.0.0.1 for the agent. It can read the folder it was not given
-// (low integrity does not stop reads; boinc/README.md says so).
+// program, cannot read the files in Sandbox.Hide, and still listens on 127.0.0.1 for the agent.
+// It can read the rest of the folder it was not given (low integrity does not stop reads;
+// boinc/README.md says so).
 func TestSandboxWindows(t *testing.T) {
 	outside, scratch := t.TempDir(), filepath.Join(t.TempDir(), "engine-tmp")
 	if err := os.Mkdir(scratch, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("s"), 0o600); err != nil {
-		t.Fatal(err)
+	hidden := filepath.Join(outside, "init_data.xml")
+	for _, f := range []string{filepath.Join(outside, "secret"), hidden} {
+		if err := os.WriteFile(f, []byte("s"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	c := helper("sandboxed", outside+"|"+scratch)
 	c.Sandbox = LlamaSandbox(c.Path, "", nil, scratch, 0)
+	c.Sandbox.Hide = []string{hidden}
 	var stdout, stderr lockedBuffer
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -138,6 +146,12 @@ func TestSandboxWindows(t *testing.T) {
 	}
 	if r.ReadOutside != "" {
 		t.Logf("reading outside: %s (the README says low integrity does not stop reads)", r.ReadOutside)
+	}
+	if r.ReadHidden == "" {
+		t.Error("it read a file in Sandbox.Hide")
+	}
+	if b, err := os.ReadFile(hidden); err != nil || string(b) != "s" {
+		t.Errorf("the agent cannot read the hidden file any more: %q %v", b, err)
 	}
 	if r.Spawn == "" {
 		t.Error("it started a program")
