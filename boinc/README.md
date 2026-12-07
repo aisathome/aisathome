@@ -319,6 +319,15 @@ What is different on Windows:
   name them there; the default (`C:\ProgramData\BOINC`) does not. The pilot's own log keeps only
   the last element of any path.
 
+**GPU check** before a Windows app version ships, and on a new driver branch: on a Windows machine
+with the card, the engine in its sandbox must list it and serve from it. Build the test binary
+anywhere (`GOOS=windows go test -c -o engine-test.exe ./node/engine`), fetch the engine and a small
+model (`go run ./node/packaging/windows/fetch-llama -out <dir> -smoke-model`), and run there, in
+PowerShell: `$env:AISATHOME_LLAMA_SERVER='<dir>\llama\llama-server.exe';
+$env:AISATHOME_SMOKE_MODEL='<dir>\smoke-model.gguf'; $env:AISATHOME_EXPECT_GPU='1';
+$env:CUDA_VISIBLE_DEVICES='0'; .\engine-test.exe -test.run 'TestLlamaServerSmoke/sandboxed' -test.v`.
+It fails when CUDA does not start at low integrity.
+
 Tested without a GPU in CI on Windows Server 2025: the engine's sandbox (low integrity, the write,
 spawn and loopback checks), the pinned llama-server serving in it on the CPU with its key file,
 and the pilot's arguments, environment and network under BOINC's real Windows wrapper with a

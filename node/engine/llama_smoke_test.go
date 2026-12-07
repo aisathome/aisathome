@@ -109,7 +109,10 @@ func TestLlamaServerSmoke(t *testing.T) {
 
 	// On Windows, the pilot's engine as it runs it: in its sandbox (low integrity, a job of one
 	// process, sandbox_windows.go), with its API key file and model outside the scratch folder, the
-	// only one it may write. It loads the model, reads the key and serves.
+	// only one it may write. It lists the devices there, loads the model, reads the key and serves.
+	// On a Windows GPU host (the check before a Windows app version ships, boinc/README.md), with
+	// AISATHOME_EXPECT_GPU=1 and CUDA_VISIBLE_DEVICES=0, the listing in the sandbox must show the
+	// card: CUDA starts at low integrity on that driver.
 	if runtime.GOOS == "windows" {
 		t.Run("sandboxed", func(t *testing.T) {
 			dir := t.TempDir()
@@ -129,6 +132,15 @@ func TestLlamaServerSmoke(t *testing.T) {
 			}
 			c := Command{Path: e.Exe, Args: e.Args(), Env: append(e.Env(), "TEMP="+scratch, "TMP="+scratch, "CUDA_CACHE_PATH="+scratch),
 				Sandbox: LlamaSandbox(e.Exe, "", []string{model, e.APIKeyFile}, scratch, e.Port)}
+			var listed lockedWriter
+			lctx, lcancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			lerr := Run(lctx, Command{Path: c.Path, Args: []string{"--list-devices"}, Env: c.Env, Sandbox: c.Sandbox}, &listed, &listed)
+			lcancel()
+			devices := listed.b.String()
+			t.Logf("--list-devices in the sandbox (%v):\n%s", lerr, devices)
+			if os.Getenv("AISATHOME_EXPECT_GPU") == "1" && !strings.Contains(devices, "CUDA0") {
+				t.Fatal("the engine lists no CUDA device in its sandbox: CUDA does not start at low integrity here")
+			}
 			s := serveCommand(t, e, c)
 			for _, k := range []string{"", key} {
 				req, _ := http.NewRequest("GET", e.Upstream()+"/v1/models", nil)
