@@ -208,6 +208,10 @@ type Account struct {
 	// record of an acceptance from before then does not bring it back).
 	OperatorTerms  *Acceptance `json:"operator_terms,omitempty"`
 	TermsWithdrawn *time.Time  `json:"terms_withdrawn,omitempty"`
+	// Ban is a ban the operator gave with the rule broken (BanAccount, bannotice.go): when, which rule,
+	// and the one email each of its connector users may get. Nil for a ban without a rule; gone once the
+	// account is let in again.
+	Ban *AccountBan `json:"ban,omitempty"`
 }
 
 // AccountLink says that an account is user User of connector Connector.
@@ -626,11 +630,18 @@ func (s *AccountStore) SetStatus(id, status string) error {
 		}
 		a.Status, a.Held = status, status == StatusWaitlisted // only the operator waitlists an account by hand
 		if status == StatusBanned {
-			a.Keys, a.Nodes = nil, nil
-			a.clearContact()
+			a.closeForBan()
+		} else {
+			a.Ban = nil // let in again: a later ban is a new one, with its own email
 		}
 		return nil
 	})
+}
+
+// closeForBan deletes what a banned account loses: its keys, node tokens and contact address.
+func (a *Account) closeForBan() {
+	a.Keys, a.Nodes = nil, nil
+	a.clearContact()
 }
 
 // AddAccount creates the account id, active from now (operator).

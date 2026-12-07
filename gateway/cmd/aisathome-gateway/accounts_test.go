@@ -766,3 +766,33 @@ func TestAccountsHostHolds(t *testing.T) {
 		}
 	}
 }
+
+func TestBanCommandRule(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "accounts.json")
+	store, _ := gateway.OpenAccountStore(file)
+	store.SignIn("gh:1", time.Now())
+	if err := store.Link("gh:1", "boinc", "5", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		err := runAccounts(append([]string{"-file", file}, args...), &out, &bytes.Buffer{})
+		return out.String(), err
+	}
+	// Linked to a BOINC user: the ban needs the rule its email names.
+	if _, err := run("ban", "gh:1"); err == nil || !strings.Contains(err.Error(), "rule") {
+		t.Fatalf("ban without a rule: %v", err)
+	}
+	if out, err := run("ban", "gh:1", "the terms of use, 4.2: keeping prompts"); err != nil || !strings.Contains(out, "1 connector user") {
+		t.Fatalf("ban with a rule: %v %q", err, out)
+	}
+	store.Refresh()
+	a, _, _ := store.Get("gh:1")
+	if a.Status != gateway.StatusBanned || a.Ban == nil || a.Ban.Rule != "the terms of use, 4.2: keeping prompts" ||
+		len(a.Ban.Notices) != 1 || a.Ban.Notices[0].State != gateway.BanNoticePending {
+		t.Fatalf("after the ban: %s %+v", a.Status, a.Ban)
+	}
+	if _, err := run("ban", "gh:1", "the terms of use, 4.4"); err == nil {
+		t.Fatal("a second ban (a second email) was taken")
+	}
+}

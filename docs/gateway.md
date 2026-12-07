@@ -839,6 +839,7 @@ aisathome-gateway accounts node-checks [7] [n-1a2b3c4d] # answer checks and sign
 aisathome-gateway accounts node-failures [7] [n-1a2b3c4d] # how attempts ended per node and model (tier): cut, context exceeded, parse errors, failures, refusals
 aisathome-gateway accounts routing own-only       # emergency: every request, waiting ones too, only to its sender's own nodes (no stranger's node serves anything, science neither); "any" to undo
 aisathome-gateway accounts ban gh:12345           # also deletes the account's node tokens
+aisathome-gateway accounts ban gh:12345 "the terms of use, 4.2: keeping prompts" # with the rule: its BOINC users get one email ("Ban emails")
 ```
 
 **Evidence.** Every stop, hold and flag keeps what matched: a fragment of the **node's answer** (the tool call's decoded arguments with its name, the answer's text, or the stream chunk; never the request), at most 300 bytes around the match, with secrets in the formats the request redaction knows replaced by their kind (`ghp_[redacted]`, also one that only starts or ends inside the fragment), line breaks as spaces and control or format characters (escape sequences, bidirectional overrides, invalid UTF-8) as `\u` escapes; where it matched (`tool call <name>`, `answer text`, `stream`), the host of the address it names, the request id, the node and the time. A hold keeps it in its record in the accounts file; the last 200 events of every kind (`held`, `stopped` for an official installer, `flagged`) are kept in `state_dir/guard-log.json` (in memory without a `state_dir`). Both are **kept 14 days** (GDPR, data minimisation: long enough to look at a hold after a weekend): older log events are dropped on reading and saving, and a hold's evidence is removed from the accounts file (the hold stays until cleared) and never shown after that; a guard log that does not parse is deleted, not set aside. Admins only: the ops page's "Held nodes" card, `accounts nodes` and `accounts guard-log [node]` (as of the gateway's last save, every 5 s; needs `-config` with the `state_dir`, not the accounts file). The fragment can repeat what the node copied from the conversation into its answer.
@@ -1040,6 +1041,7 @@ gateway is BOINC-specific beyond the configuration.
 | `credit_hold_minutes` | How long after its last disconnect an ended pilot's credit becomes final (default 1440, a day; 10 to 20160). Until then a guard hold or the model check can still withhold it. Shorten it only where the credit counts for nothing, such as a staging gateway whose bridge grants BOINC credit 0, so that a test sees the credit reach BOINC the same hour. |
 | `hold_hours` | When one of its pilots is held (a guard stopped its answer, or the model check failed it while withholding), the connector host it ran on (BOINC's host id, from the bind) is held this long: a pilot bound to that host meanwhile is ended at its bind (`end_reason` `host held: <rule>`), its credential refused and its credit withheld, and the host's other open pilots end the same way when the hold starts. Unset: 72; `0`: until the operator clears it (`accounts host-clear`, or `node-clear` of the held pilot); at most 8760. See "Held hosts" below. |
 | `hold_users` | Off by default. On, such a hold also holds the pilot's connector user, with all of that user's hosts. |
+| `ban_notices` | Off by default. On, a ban the operator gives with the rule broken (`accounts ban <id> "<rule>"`) emails each of the account's users at this connector who has a real address, once: the rule and the appeal route. Needs `accounts.email` (the mail goes through its SMTP server) and `accounts` with `address_domain`. See "Ban emails" below. |
 | `pilot_tiers` | Optional: the kinds of pilot it brings, by the context their model serves (the node's tiers: `standard`, 16 GB cards at 81,920 tokens; `big`, 24 GB cards at 196,608). Names 1-32 lower-case letters, digits, `_` or `-`; names and contexts distinct; at most 8. A pilot is created for one tier, and the demand says how many of each are wanted ("Pilots wanted"). The gateway routes a pilot by what it announces once connected; the tier only sizes the demand. None: one kind of pilot, as before tiers. |
 | `accounts` | Optional: people link their account to the connector's users from the account page ("Linked accounts" below). `name` as people know the connector; `attach_url` (https) what machines attach to; `attach_command` the one-line attach, `{url}` and `{key}` replaced; `key_url` (https) where people find the account key to claim with (BOINC: `weak_auth.php`, which shows both keys); `terms_url` (https, optional) the connector's terms of use, which "Run on" then asks the person to accept ("Linked accounts" below); `address_domain` the domain of the pseudonymous addresses links from before 2026-12 have (mail to it should be dropped; new links get the person's own address, and an address there is refused). |
 
@@ -1063,6 +1065,8 @@ refused):
 | `GET /v1/connectors/{id}/pilots/{pid}/credit` | `{"pilot", "state", "final", "final_at", "credit", "withheld"}`: `credit` only once `final`; until then `final_at` says when (null while the pilot has not ended) |
 | `GET /v1/connectors/{id}/requests` | People's pending requests, oldest first (at most 50): `{"requests": [{"id", "kind", "created_at", …}]}`, see "Linked accounts" |
 | `POST /v1/connectors/{id}/requests/{rid}` | A request's result: `{"ok": true, "user", "key"}` (`create_link`: the user it made; `claim`: the user the account key belongs to; `key` its attach key, `<user>_<secret>`), `{"ok": true, "password"}` (`show_password`: the user's password, 8 to 128 printable ASCII characters; never stored or logged; a repeat is the same answer only within 15 minutes and before a restart, as only a digest of it is remembered), `{"ok": true}` (`set_email`) or `{"ok": false, "error": "<short reason>"}` (stored without anything that looks like an address or a key). The same answer again is accepted; another one after the first, also another key for the same user, is 409 |
+| `GET /v1/connectors/{id}/ban-notices` | Users of accounts the operator banned with a rule who have not been told yet: `{"notices": [{"user", "banned_at"}]}`; only bans of the last 7 days, and none while the connector's `ban_notices` is off ("Ban emails") |
+| `POST /v1/connectors/{id}/ban-notices/{user}` `{"email"}` | The user's address at the connector (`""` if it has none). The notice settles once: a real address gets the email now (`{"sent": true}`); a pseudonymous one (at `address_domain` or below it), none, a broken one, or a send that fails settles it unsent (`{"sent": false, "reason": "pseudonymous\|none\|invalid\|failed"}`). No pending notice (settled before, or none): 404. The address is never stored or logged |
 
 A pilot's **credential** is `pc-<12 hex>.<secret>`; its id is `p-` and the same 12 hex digits, and
 the node agent takes its node id from the credential as it does from an account's node token. It
@@ -1293,6 +1297,35 @@ memory), so a clear never meets half of a hold.
   and the host and user holds it made; `accounts host-clear <connector> host|user <id>` lifts one. The
   gateway applies a change from the command line within seconds. A hold past its time is ignored and
   dropped at the next hold.
+
+### Ban emails
+
+A ban is a person's decision (the BOINC project's terms of use, §6): no guard, model check or held host
+ever bans; they hold. When the operator bans an account **with the rule it broke**, each of its
+connector users with a real address gets **one** email, where the connector's `ban_notices` is on (off by
+default; it needs `accounts.email` and the connector's `accounts.address_domain`):
+
+```
+aisathome-gateway accounts ban gh:12345 "the terms of use, 4.2: keeping prompts"
+```
+
+- **What it says**, in one line: the account (BOINC user id) was banned on that day for breaking that
+  rule; a person decided it; to appeal, write to contact@aisathome.org within 30 days (by the date),
+  with the BOINC user id, the computer or task, and why the ban is wrong. Then the connector's
+  `terms_url`, if set. Plain text, from the sign-in mail's sender, through its SMTP server.
+- **Which address.** The gateway keeps none: the connector (the bridge, from BOINC's user table) posts
+  each listed user's address, and the gateway sends at once and forgets it. A pseudonymous address (at
+  `address_domain`, the users made for people before they gave their own) or none gets nothing.
+- **Once per ban.** The ban records its rule and one notice per connector user it is linked to
+  (`ban` in the account's record in the accounts file: `pending`, then `sent`, `failed` or
+  `no_address`). A notice leaves `pending` for good before the mail goes out; a failed send is not tried
+  again. Banning a banned account again is refused (a ban without a rule can get its rule once, later);
+  an account let in again loses the record, and a later ban is a new one. Notices of bans older than 7
+  days are no longer listed, so turning `ban_notices` on later does not mail old bans.
+- **Logs** name the connector's user id and the outcome, never the address.
+- An account linked to a connector's user can only be banned with the rule (`accounts ban <id>` alone is
+  refused for it). The BOINC account itself is closed with BOINC's own tools; send the email first, as
+  closing it may remove the address.
 
 ### Pilots wanted
 

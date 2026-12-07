@@ -12,6 +12,8 @@
 //	GET  /v1/connectors/{id}/pilots/{pid}/credit     its final credit, or not yet
 //	GET  /v1/connectors/{id}/requests                people's pending requests (connector_requests.go)
 //	POST /v1/connectors/{id}/requests/{rid}          a request's result
+//	GET  /v1/connectors/{id}/ban-notices             users of accounts banned with a rule, to be told once
+//	POST /v1/connectors/{id}/ban-notices/{user}      {"email"}: the user's address; the gateway mails it once
 //
 // Pilots as nodes: a bound pilot is a node of the account its connector user maps to
 // (account_links.go), under the same rules as any account node: no personal data, the share cap per
@@ -106,6 +108,12 @@ type Connector struct {
 	// page (connector_requests.go): create a user, claim one, attach machines. Nil: only the
 	// operator links (`accounts link`).
 	Accounts *ConnectorAccounts `json:"accounts,omitempty"`
+	// BanNotices: when the operator bans an account with the rule it broke (accounts ban <id> "<rule>"),
+	// each of its users at this connector with a real address gets one email with the rule and the
+	// appeal route (bannotice.go). The connector looks the address up; the gateway sends the mail with
+	// its sign-in mail (accounts.email) and keeps no address. Off by default; needs accounts.email and
+	// Accounts.AddressDomain (whose pseudonymous addresses get nothing).
+	BanNotices bool `json:"ban_notices,omitempty"`
 }
 
 // PilotTier is one kind of pilot a connector brings: its name and the context (tokens per request)
@@ -229,6 +237,9 @@ func newConnectorTable(cs []Connector, projects *projectTable) (*connectorTable,
 		if c.CreditHoldMinutes != 0 && (c.CreditHoldMinutes < minCreditHoldMinutes || c.CreditHoldMinutes > maxCreditHoldMinutes) {
 			return nil, fmt.Errorf("connector %q: credit_hold_minutes: %d to %d, or 0 for the default (%d)",
 				c.ID, minCreditHoldMinutes, maxCreditHoldMinutes, defaultCreditHoldMinutes)
+		}
+		if c.BanNotices && c.Accounts == nil {
+			return nil, fmt.Errorf("connector %q: ban_notices needs accounts (its address_domain)", c.ID)
 		}
 		if c.HoldHours != nil && (*c.HoldHours < 0 || *c.HoldHours > maxHoldHours) {
 			return nil, fmt.Errorf("connector %q: hold_hours: 0 (until cleared) to %d, or unset for %d", c.ID, maxHoldHours, defaultHoldHours)
@@ -398,6 +409,9 @@ func (g *Gateway) connectorRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/connectors/{id}/users/{user}/operator-terms", g.handleConnectorTerms) // chatrules.go
 	mux.HandleFunc("GET /v1/connectors/{id}/requests", g.handleRequestList)
 	mux.HandleFunc("POST /v1/connectors/{id}/requests/{rid}", g.handleRequestResult)
+	bans := &banNoticeAPI{g: g} // bannotice.go
+	mux.HandleFunc("GET /v1/connectors/{id}/ban-notices", bans.list)
+	mux.HandleFunc("POST /v1/connectors/{id}/ban-notices/{user}", bans.post)
 }
 
 const maxConnectorBody = 4 << 10

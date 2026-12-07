@@ -24,6 +24,7 @@ CREATE TABLE result (id integer NOT NULL AUTO_INCREMENT, workunitid integer NOT 
   teamid integer NOT NULL, appid integer NOT NULL, name varchar(254) NOT NULL, opaque double NOT NULL DEFAULT 0,
   sent_time integer NOT NULL DEFAULT 0, PRIMARY KEY (id),
   KEY res_app_state (appid, server_state), KEY res_wuid (workunitid));
+CREATE TABLE user (id integer NOT NULL AUTO_INCREMENT, email_addr varchar(254) NOT NULL, PRIMARY KEY (id), UNIQUE KEY (email_addr));
 `
 
 func testDB(t *testing.T) *sql.DB {
@@ -50,7 +51,7 @@ func testDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("DROP TABLE IF EXISTS result, workunit, app;" + testSchema); err != nil {
+	if _, err := db.Exec("DROP TABLE IF EXISTS result, workunit, app, user;" + testSchema); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -150,5 +151,19 @@ func TestMySQLStore(t *testing.T) {
 	}
 	if err := NewMySQL(db, 1, "pilot", "nope").Ping(ctx); err == nil {
 		t.Error("no error for a missing second app")
+	}
+}
+
+func TestMySQLUserEmail(t *testing.T) {
+	db := testDB(t)
+	if _, err := db.Exec("INSERT INTO user (id, email_addr) VALUES (5, 'crunch@example.org')"); err != nil {
+		t.Fatal(err)
+	}
+	m := NewMySQL(db, 1, "pilot")
+	if got, err := m.UserEmail(t.Context(), 5); err != nil || got != "crunch@example.org" {
+		t.Fatalf("user 5: %q %v", got, err)
+	}
+	if got, err := m.UserEmail(t.Context(), 6); err != nil || got != "" {
+		t.Fatalf("no user 6: %q %v", got, err)
 	}
 }

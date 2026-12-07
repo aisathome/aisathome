@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Apache-2.0
+package bridge
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// addrBOINC is fakeBOINC with users' addresses (the user table).
+type addrBOINC struct {
+	*fakeBOINC
+	emails map[int64]string
+}
+
+func (a *addrBOINC) UserEmail(_ context.Context, id int64) (string, error) { return a.emails[id], nil }
+
+// banGW is the gateway's ban-notice endpoints: pending users, and the addresses posted, once each.
+type banGW struct {
+	mu      sync.Mutex
+	pending []string
+	posted  map[string]string
+	off     bool // a gateway from before ban notices: 404
+}
+
+func newBanGW(t *testing.T) (*banGW, string) {
+	f := &banGW{posted: map[string]string{}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/connectors/boinc/ban-notices", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.off || r.Header.Get("Authorization") != "Bearer "+testKey {
+			jsonErr(w, 404, "404 page not found")
+			return
+		}
+		var out []map[string]string
+		for _, u := range f.pending {
+			out = append(out, map[string]string{"user": u, "banned_at": "2026-12-07T12:00:00Z"})
+		}
+		writeJ(w, 200, map[string]any{"notices": out})
+	})
+	mux.HandleFunc("POST /v1/connectors/boinc/ban-notices/{user}", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		var body struct {
+			Email string `json:"email"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		u := r.PathValue("user")
+		if _, done := f.posted[u]; done {
+			jsonErr(w, 404, "no pending ban notice for that user")
+			return
+		}
+		f.posted[u] = body.Email
+		sent := !strings.HasSuffix(body.Email, "@nomail.test") && body.Email != ""
+		writeJ(w, 200, map[string]any{"sent": sent})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return f, srv.URL
+}
+
+func TestBridgeBanNotices(t *testing.T) {
+	gw, url := newBanGW(t)
+	gw.pending = []string{"5", "6", "7", "not-boinc"}
+	store := &addrBOINC{fakeBOINC: newFakeBOINC(), emails: map[int64]string{5: "crunch@example.org", 6: "u6.x@nomail.test"}}
+	logs := &bytes.Buffer{}
+	b, err := New(testConfig(t, url), testKey, store, store.fakeBOINC, store.fakeBOINC, slog.New(slog.NewTextHandler(&lockedWriter{w: logs}, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.BanNotices(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(gw.posted) != 3 || gw.posted["5"] != "crunch@example.org" || gw.posted["6"] != "u6.x@nomail.test" || gw.posted["7"] != "" {
+		t.Fatalf("posted: %v", gw.posted)
+	}
+	// The gateway lists them again (its answer was lost): a settled one is done, not an error.
+	if err := b.BanNotices(t.Context()); err != nil {
+		t.Fatalf("a settled notice: %v", err)
+	}
+	if s := logs.String(); strings.Contains(s, "crunch@example.org") || strings.Contains(s, "nomail.test") || !strings.Contains(s, "boinc_user=5") {
+		t.Fatalf("log: %s", s)
+	}
+	// A gateway from before ban notices.
+	gw.off = true
+	if err := b.BanNotices(t.Context()); err != nil {
+		t.Fatalf("an older gateway: %v", err)
+	}
+	// A store without addresses does nothing.
+	b2, _ := New(testConfig(t, url), testKey, store.fakeBOINC, store.fakeBOINC, store.fakeBOINC, slog.New(slog.DiscardHandler))
+	gw.off, gw.pending = false, []string{"8"}
+	if err := b2.BanNotices(t.Context()); err != nil || len(gw.posted) != 3 {
+		t.Fatalf("without addresses: %v %v", err, gw.posted)
+	}
+}
