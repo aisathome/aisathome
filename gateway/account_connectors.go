@@ -43,6 +43,7 @@ type connectorCard struct {
 	Checking    string
 	CheckFailed bool // the mail with Checking's code could not be sent
 	Taken       bool
+	PilotsChat  bool // the connector lets its pilots serve chat at all yet (pilots_chat_enabled)
 }
 
 type linkRow struct {
@@ -55,6 +56,7 @@ type linkRow struct {
 	Private         bool
 	CanShowPassword bool   // made here without a chosen password
 	Password        string // its password, answered by the connector: on this page once, never stored
+	NoChat          bool   // the connector keeps this user's pilots on science (no_chat_users)
 }
 
 type requestRow struct {
@@ -151,7 +153,8 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 	for _, id := range ids {
 		c := t.byID[id]
 		card := connectorCard{ID: id, Name: c.Accounts.Name, AttachURL: c.Accounts.AttachURL, KeyURL: c.Accounts.KeyURL,
-			TermsURL: c.Accounts.TermsURL, Email: knownAddress(a), CanMail: g.email != nil, SignInWay: signInWay(a.ID)}
+			TermsURL: c.Accounts.TermsURL, Email: knownAddress(a), CanMail: g.email != nil, SignInWay: signInWay(a.ID),
+			PilotsChat: c.PilotsChatEnabled}
 		if g.email != nil {
 			card.Checking, card.CheckFailed = g.email.checks.waiting(a.ID, id, g.email.cfg.Now())
 		}
@@ -159,7 +162,8 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 			if l.Connector != id {
 				continue
 			}
-			row := linkRow{User: l.User, Key: l.AttachKey, Created: l.Via == LinkCreated, Claimed: l.Via == LinkClaimed, OwnEmail: l.OwnEmail}
+			row := linkRow{User: l.User, Key: l.AttachKey, Created: l.Via == LinkCreated, Claimed: l.Via == LinkClaimed, OwnEmail: l.OwnEmail,
+				NoChat: c.noChat[l.User]}
 			if l.AttachKey != "" && c.Accounts.AttachCommand != "" {
 				row.Command = strings.NewReplacer("{url}", c.Accounts.AttachURL, "{key}", l.AttachKey).Replace(c.Accounts.AttachCommand)
 			}
@@ -187,7 +191,6 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 			newest = false
 		}
 		d.Connectors = append(d.Connectors, card)
-		d.PilotsChat = d.PilotsChat || c.PilotsChatEnabled
 	}
 	if g.accounts != nil {
 		d.HeldHosts = heldHostRows(g.accounts.HostHolds(now), a, t)
@@ -213,7 +216,13 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 			credit = 0
 		}
 		row.Credit, row.Withheld = fmtCredit(credit), p.Withheld != ""
-		d.Pilots = append(d.Pilots, row)
+		if c := t.byID[p.Connector]; c != nil && c.Accounts != nil {
+			d.Pilots = append(d.Pilots, row) // in its connector's card
+		} else {
+			// A connector without self-service (an operator linked the user) or since removed: no card,
+			// but the pilot's history, credit and withholding still show.
+			d.OtherPilots = append(d.OtherPilots, row)
+		}
 	}
 }
 

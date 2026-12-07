@@ -191,9 +191,10 @@ func (g *Gateway) approveLink(w http.ResponseWriter, r *http.Request, account st
 		name = info.Name
 	}
 	// As on the account page: the acceptance counts only from a form that showed the line, for the
-	// current version.
+	// current version. It is recorded only once the link has its token (below): a link that expires
+	// meanwhile leaves the account as it was, its setting and its terms too.
 	terms := g.chatRulesOn() && r.FormValue("terms") == OperatorTermsVersion
-	token, nodeID, recorded, err := g.accounts.addNodeVia(account, name, time.Now(), nil, terms, ViaNodeLink)
+	token, nodeID, _, err := g.accounts.addNodeVia(account, name, time.Now(), nil, false, ViaNodeLink)
 	if !g.links.finish(l, token, nodeID, err != nil) && err == nil {
 		// The link expired while the node was being created: nobody will pick its token up.
 		if rerr := g.accounts.RevokeNode(account, nodeID); rerr != nil {
@@ -207,8 +208,13 @@ func (g *Gateway) approveLink(w http.ResponseWriter, r *http.Request, account st
 		return
 	}
 	g.log.Info("node linked", "node", nodeID, "operator", g.pseudonym(account))
-	if recorded {
-		g.sweepNodes() // the account's other nodes may answer chats now
+	if terms {
+		recorded, aerr := g.accounts.acceptOnLink(account, time.Now())
+		if aerr != nil { // the node is linked, and serves science only until the account accepts on its page
+			g.log.Warn("node linked; its operator terms not recorded", "node", nodeID, "err", aerr)
+		} else if recorded {
+			g.sweepNodes() // the account's nodes may answer chats now
+		}
 	}
 	d2, _ := g.linkData(account)
 	d2.Code, d2.Done, d2.NodeID, d2.Name = d.Code, "approved", nodeID, cleanNodeName(name)

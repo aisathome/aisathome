@@ -12,7 +12,8 @@ section: Changed
   requests with tools included; the per-key box "Run requests through nodes operated by other
   people" is gone. Every existing account starts at "Science only" and the page asks it to choose once;
   an account with a key whose box was unticked gets "Only my nodes", and the page says why.
-  `PATCH /v1/account/settings` takes `{"serve": "science" | "chat"}`; `chat_on_pilots` still works
-  and now sets the same setting. Nodes are deleted with "Delete" (and a confirmation), their ids
+  `PATCH /v1/account/settings` takes `{"serve": "science" | "chat"}` and answers whether the machines
+  serve chat now (`serves_chat`); `chat_on_pilots: false` still chooses science only, but
+  `chat_on_pilots: true`, which covered the pilots only, is refused unless chat is chosen already. Nodes are deleted with "Delete" (and a confirmation), their ids
   moved to a details line; numbers have thousands separators; "Claim" shows only before a BOINC
   account is linked, "Update the key" after. (gateway)

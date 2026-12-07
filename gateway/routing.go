@@ -58,10 +58,13 @@ type route struct {
 	// ownOnlyNow is the switch as the gateway knows it now (Gateway.ownOnlyNow), for a request that
 	// waits: turned on meanwhile, it keeps a stranger's node from the request too. nil: ownOnlyMode alone.
 	ownOnlyNow *atomic.Bool
+	// prefOnly is the requesting account's "Only my nodes" (NodePrefOnly) as last read (refreshPref, before
+	// every pick): a request that waits follows a change saved meanwhile. nil: no account.
+	prefOnly   *atomic.Bool
 	operator   string // only nodes of this operator ("" = any), e.g. a key's or front end's only_operator
 	self       string // the requesting account's operator name: its own nodes (own) may see anything it sends
 	acct       string // the requesting account ("" = none), to name its own nodes in errors
-	onlySelf   bool   // only the requester's own nodes (its preference, or past its budget), on top of operator
+	onlySelf   bool   // only the requester's own nodes (past its budget; its preference: prefOnly), on top of operator
 	preferSelf bool   // try the requester's own nodes first
 	tools      bool   // the request defines tools (an agent)
 	consent    bool   // requests with tools may reach other people's nodes: a config key's volunteer_agents, or an account key whose account allows other people's nodes (keyAccount)
@@ -85,6 +88,9 @@ type route struct {
 	pilotProbationOK bool
 	// rules: the chat rules apply to this gateway (chatrules.go).
 	rules bool
+	// anyServe: ignore what nodes' operators chose to serve (nodeRules.science). Only for working out why
+	// no node may take a request (serveBlocked), never for placing one.
+	anyServe bool
 	// afterPick, in tests only, runs after each pick of pickWait that found no node: a test makes
 	// something happen exactly between that pick and pickWait's decisions after it.
 	afterPick func()
@@ -236,7 +242,7 @@ func (rt *route) allows(n *nodeConn, now time.Time) bool {
 		return false
 	case rt.own(n):
 		return true
-	case rt.onlySelf || rt.ownOnly() || rt.pii != "":
+	case rt.selfOnly() || rt.ownOnly() || rt.pii != "":
 		return false // personal data, the emergency switch or the requester's choice: its own nodes only
 	case rt.gatedBy(n):
 		return false // the chat rules (chatrules.go): its operator has not accepted the operator terms
@@ -244,6 +250,20 @@ func (rt *route) allows(n *nodeConn, now time.Time) bool {
 		return rt.consent && (!now.Before(n.routing.probEnd) || ((n.pilot != "" || n.anon) && rt.pilotProbationOK))
 	}
 	return true
+}
+
+// selfOnly reports whether rt goes only to the requester's own nodes: past its budget, or by its
+// account's choice as last read (prefOnly).
+func (rt *route) selfOnly() bool {
+	return rt.onlySelf || (rt.prefOnly != nil && rt.prefOnly.Load())
+}
+
+// refreshPref reads the requesting account's "Where your requests run" again, for a request about to
+// look for a node: one saved while it waited holds from its next pick on.
+func (rt *route) refreshPref(accounts *AccountStore) {
+	if rt.prefOnly != nil && rt.acct != "" && accounts != nil {
+		rt.prefOnly.Store(accounts.nodePref(rt.acct) == NodePrefOnly)
+	}
 }
 
 // ownOnly reports whether the emergency switch keeps rt on its sender's own nodes.
@@ -538,6 +558,7 @@ func (g *Gateway) pickWait(ctx context.Context, rt *route, deadline time.Time) (
 		// wake is taken before pick, so a signal in between is not lost.
 		wake, last, seen := g.wakeAndKnown(rt.want)
 		freedBefore := claim == nil || claim.isFreed() // before pick looks: see pending below
+		rt.refreshPref(g.accounts)                     // "Only my nodes" saved while it waited holds now
 		if n, model := g.pick(rt); n != nil {
 			return n, model, ""
 		}
@@ -827,7 +848,7 @@ func (g *Gateway) unavailable(w http.ResponseWriter, rt *route, why string) {
 			reason = "no_allowed_node"
 			which, because := "node", "this request may not go to the nodes that are online"
 			switch {
-			case rt.onlySelf:
+			case rt.selfOnly():
 				reason = "own_nodes_only"
 				which, because = "node of your own", "your account is set to use only your own nodes: \"Where your requests run\" on your account page"
 				if rt.self != "" && g.hasOwnNodes(rt.acct) && g.ownNodesOffline(rt.self) {
@@ -843,6 +864,10 @@ func (g *Gateway) unavailable(w http.ResponseWriter, rt *route, why string) {
 				// The chat rules (chatrules.go) left no node.
 				reason = "operator_terms"
 				which, because = "node", "only nodes whose operators accepted the operator terms serve people's requests"
+			case g.serveBlocked(&loose):
+				// Science only (nodeRules.science) left no node.
+				reason = "science_only"
+				which, because = "node", "the nodes online that serve it do science only, as their operators chose"
 			case rt.tools:
 				// Name the actual reason: the account's own node being offline is not a key problem.
 				// (Its own node online but busy is counted above and gets the busy answer.)
@@ -872,7 +897,8 @@ func (g *Gateway) unavailable(w http.ResponseWriter, rt *route, why string) {
 }
 
 // rulesBlocked reports whether the chat rules alone keep rt from every connected node: only nodes
-// whose operators have not accepted the operator terms serve it.
+// whose operators have not accepted the operator terms, and chose science, chat and API, serve it. A node
+// whose operator chose science only does not count: the terms are not what keeps it (serveBlocked).
 func (g *Gateway) rulesBlocked(rt *route) bool {
 	if !rt.rules || rt.class == ClassScience {
 		return false
@@ -880,6 +906,17 @@ func (g *Gateway) rulesBlocked(rt *route) bool {
 	off := *rt
 	off.rules = false
 	return g.servesFor(&off) > 0
+}
+
+// serveBlocked reports whether the chat rules and what operators chose to serve keep rt from every
+// connected node, and some node of an operator that chose science only would take it otherwise.
+func (rs *routingState) serveBlocked(rt *route) bool {
+	if rt.class == ClassScience {
+		return false
+	}
+	off := *rt
+	off.rules, off.anyServe = false, true
+	return rs.servesFor(&off) > 0
 }
 
 // hasOwnNodes reports whether account id has registered nodes of its own (they may be offline): not a

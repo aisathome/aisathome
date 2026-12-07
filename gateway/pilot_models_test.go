@@ -266,6 +266,8 @@ func TestPilotCheckMatchesAllows(t *testing.T) {
 		"self":             {func(rt *route) { rt.self = "pseud-x" }}, // the pilot's operator: still not its own node
 		"acct":             {func(rt *route) { rt.acct = "acct-x" }},
 		"onlySelf":         {func(rt *route) { rt.onlySelf = true }},
+		"prefOnly":         {func(rt *route) { rt.prefOnly = on }},
+		"anyServe":         {func(rt *route) { rt.anyServe = true }}, // diagnostics only (serveBlocked)
 		"preferSelf":       {func(rt *route) { rt.preferSelf = true }},
 		"tools":            {func(rt *route) { rt.tools = true }, func(rt *route) { rt.tools, rt.consent = true, true }},
 		"consent":          {func(rt *route) { rt.consent = true }},

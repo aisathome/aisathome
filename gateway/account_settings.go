@@ -59,12 +59,19 @@ func (a *Account) servesChat() bool { return a.Serve == ServeChat && termsCurren
 // scienceChosen reports whether a chose science only (or kept it from migrate).
 func (a *Account) scienceChosen() bool { return a.Serve == ServeScience }
 
-// servesChat reports Account.servesChat for account id.
-func (s *AccountStore) servesChat(id string) bool {
+// serveRules is what routing needs of account id for its nodes (nodeRules): whether its machines serve
+// people's requests under the chat rules (servesChat), and whether it chose science only (as the page
+// says: scienceChosen or optedOut), which keeps its machines on science whatever the rules (an unknown
+// account: science only). With the rules on, servesChat already needs chat chosen; with them off, an
+// account that never chose either way is not held to science only.
+func (s *AccountStore) serveRules(id string) (terms, science bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a := s.f.find(id)
-	return a != nil && a.servesChat()
+	if a == nil {
+		return false, true
+	}
+	return a.servesChat(), a.scienceChosen() || a.optedOut()
 }
 
 var errServe = errors.New("serve: science or chat")
@@ -90,11 +97,13 @@ func (s *AccountStore) SetServe(id, serve string) error {
 	})
 }
 
-// ChooseServe is the account page's choice, in one write: ServeChat accepts the current operator terms
-// (version, which the form showed) anew, so no older record (a connector's, stamped earlier) stands in for
-// this choice; ServeScience withdraws them, as
-// "Science only on my nodes" did (an older gateway reading the file then serves science only too).
-func (s *AccountStore) ChooseServe(id, serve, via string, now time.Time) error {
+// ChooseServe is the account page's choice, in one write: ServeChat with accept (the form showed the
+// current operator terms and the line that choosing accepts them) accepts them anew, so no older record (a
+// connector's, stamped earlier) stands in for this choice; without accept (chat_rules_off: the form shows
+// no terms) it records no acceptance, so a later start with the rules on finds none it did not see.
+// ServeScience withdraws them, as "Science only on my nodes" did (an older gateway reading the file then
+// serves science only too).
+func (s *AccountStore) ChooseServe(id, serve, via string, accept bool, now time.Time) error {
 	if serve != ServeScience && serve != ServeChat {
 		return errServe
 	}
@@ -108,7 +117,9 @@ func (s *AccountStore) ChooseServe(id, serve, via string, now time.Time) error {
 				return errNoOperator
 			}
 			a.Serve, a.ServeAsk = serve, false
-			a.OperatorTerms = &Acceptance{Version: OperatorTermsVersion, At: now.UTC(), Via: via}
+			if accept {
+				a.OperatorTerms = &Acceptance{Version: OperatorTermsVersion, At: now.UTC(), Via: via}
+			}
 			return nil
 		}
 		a.Serve, a.ServeAsk = serve, false
