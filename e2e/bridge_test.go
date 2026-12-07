@@ -221,6 +221,19 @@ func (c *e2eClock) add(d time.Duration) {
 	c.off += d
 }
 
+// verifiedContact gives account id the contact address addr, as a sign-in that shared GitHub's verified
+// address does, and waits until the gateway has read it: the "Run on BOINC" form starts with it.
+func (a *acctRig) verifiedContact(t *testing.T, id, session, addr string) {
+	t.Helper()
+	if err := a.store.SetContact(id, addr, gateway.ContactGitHub, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the form to start with the contact address", func() bool {
+		_, page := a.get(t, "/account", session)
+		return strings.Contains(page, `name="email" value="`+addr+`" required`)
+	})
+}
+
 // e2eTermsURL is the BOINC project's terms of use, which "Run on BOINC" asks the person to accept.
 const e2eTermsURL = "https://boinc.site.test/proj/info.php#terms-of-use"
 
@@ -330,13 +343,16 @@ func TestBridgeEndToEnd(t *testing.T) {
 	sim.requireConsent = true
 	sim.mu.Unlock()
 	s2, _ := a.signIn(t, 8)
-	a.post(t, "/account/connectors/boinc/run", s2, url.Values{"name": {"Ada"}, "password": {"a long password"}, "terms": {e2eTermsURL}}.Encode())
+	a.verifiedContact(t, "gh:8", s2, "ada@example.org")
+	a.post(t, "/account/connectors/boinc/run", s2, url.Values{"email": {"ada@example.org"}, "name": {"Ada"}, "password": {"a long password"},
+		"terms": {e2eTermsURL}}.Encode())
 	if err := b.Requests(ctx); err != nil {
 		t.Fatal(err)
 	}
 	sim.mu.Lock()
-	if u := sim.users[fmt.Sprintf("%032x", 501)]; u == nil || !u.consent {
-		t.Errorf("Run on BOINC: user 501 %+v, want one made with the consent", u)
+	if u := sim.users[fmt.Sprintf("%032x", 501)]; u == nil || !u.consent || sim.emails["ada@example.org"] != u ||
+		u.hash != fmt.Sprintf("%x", md5.Sum([]byte("a long password"+"ada@example.org"))) {
+		t.Errorf("Run on BOINC: user 501 %+v, want one made at the person's address, with their password and the consent", u)
 	}
 	sim.mu.Unlock()
 	if _, page := a.get(t, "/account", s2); !strings.Contains(page, "BOINC user <strong>501</strong>") ||
@@ -345,18 +361,19 @@ func TestBridgeEndToEnd(t *testing.T) {
 	}
 
 	// "Run on BOINC" without a password, then "Show my BOINC password": the bridge derives the password it
-	// chose, BOINC takes it for that address, and the page shows it once.
+	// chose, BOINC takes it for the address the person types, and the page shows it once.
 	s3, _ := a.signIn(t, 9)
-	a.post(t, "/account/connectors/boinc/run", s3, url.Values{"name": {"Bo"}, "terms": {e2eTermsURL}}.Encode())
+	a.verifiedContact(t, "gh:9", s3, "bo@example.org")
+	a.post(t, "/account/connectors/boinc/run", s3, url.Values{"email": {"bo@example.org"}, "name": {"Bo"}, "terms": {e2eTermsURL}}.Encode())
 	if err := b.Requests(ctx); err != nil {
 		t.Fatal(err)
 	}
 	_, page := a.get(t, "/account", s3)
-	made := regexp.MustCompile(`name="user" value="(\d+)"><button class="btn secondary sm">Show my BOINC password`).FindStringSubmatch(page)
-	if made == nil {
-		t.Fatal("Show my BOINC password: no button for the new user")
+	made := regexp.MustCompile(`name="user" value="(\d+)">\s*<div class="field"><label for="show-email-boinc-\d+">`).FindStringSubmatch(page)
+	if made == nil || !strings.Contains(page, `value="bo@example.org" required maxlength="254" autocomplete="email"><button class="btn secondary sm">Show my BOINC password`) {
+		t.Fatal("Show my BOINC password: no button with the address for the new user")
 	}
-	a.post(t, "/account/connectors/boinc/password", s3, url.Values{"user": {made[1]}}.Encode())
+	a.post(t, "/account/connectors/boinc/password", s3, url.Values{"user": {made[1]}, "email": {"bo@example.org"}}.Encode())
 	if err := b.Requests(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +385,7 @@ func TestBridgeEndToEnd(t *testing.T) {
 	sim.mu.Lock()
 	u := sim.emails[m[2]]
 	sim.mu.Unlock()
-	if u == nil || u.id != 502 || u.hash != fmt.Sprintf("%x", md5.Sum([]byte(m[1]+strings.ToLower(m[2])))) {
+	if u == nil || u.id != 502 || m[2] != "bo@example.org" || u.hash != fmt.Sprintf("%x", md5.Sum([]byte(m[1]+strings.ToLower(m[2])))) {
 		t.Errorf("Show my BOINC password: the password shown does not open user 502 (%+v)", u)
 	}
 	if _, page := a.get(t, "/account", s3); strings.Contains(page, m[1]) {

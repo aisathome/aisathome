@@ -691,7 +691,10 @@ func TestRunOnBOINCRefusals(t *testing.T) {
 	if err := r.b.Requests(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[string]string{"r-0000000000000003": "claim it", "r-0000000000000004": "no address",
+	if a := r.gw.answers["r-0000000000000003"]; a.OK || a.Reason != reasonEmailTaken || !strings.Contains(a.Error, "link it with its password") {
+		t.Errorf("an address with a user already: %+v, want the reason %q", a, reasonEmailTaken)
+	}
+	for id, want := range map[string]string{"r-0000000000000004": "no address",
 		"r-0000000000000005": "BOINC's form", "r-0000000000000006": "BOINC site", "r-0000000000000007": "does not know"} {
 		a := r.gw.answers[id]
 		if a.OK || !strings.Contains(a.Error, want) {
@@ -743,6 +746,37 @@ func TestClaim(t *testing.T) {
 	}
 	if a := r.gw.answers["r-000000000000000b"]; a.OK || !strings.Contains(a.Error, "not a BOINC account key") {
 		t.Errorf("weak key: %+v", a)
+	}
+}
+
+// A claim by address and password: lookup_account.php with the hash the gateway sent; a wrong password and
+// an unknown address get the same refusal.
+func TestClaimByPassword(t *testing.T) {
+	r := newRig(t)
+	r.boinc.CreateAccount(ctx, "me@example.org", md5Hex("right pw"+"me@example.org"), "me", true)
+	r.boinc.creates = nil
+	r.gw.requests = []Request{
+		{ID: "r-0000000000000021", Kind: "claim", Email: "Me@Example.org", PasswdHash: md5Hex("right pw" + "me@example.org"), OwnEmail: true},
+		{ID: "r-0000000000000022", Kind: "claim", Email: "me@example.org", PasswdHash: md5Hex("wrong pw" + "me@example.org"), OwnEmail: true},
+		{ID: "r-0000000000000023", Kind: "claim", Email: "nobody@example.org", PasswdHash: md5Hex("x" + "nobody@example.org"), OwnEmail: true},
+		{ID: "r-0000000000000024", Kind: "claim", Email: "me@example.org", PasswdHash: "nothex"},
+	}
+	if err := r.b.Requests(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a := r.gw.answers["r-0000000000000021"]; !a.OK || a.User != "101" || !strings.HasPrefix(a.Key, "101_") {
+		t.Errorf("the right password: %+v", a)
+	}
+	for _, id := range []string{"r-0000000000000022", "r-0000000000000023"} {
+		if a := r.gw.answers[id]; a.OK || a.Error != "that email and password do not open an account of this BOINC project" {
+			t.Errorf("%s: %+v", id, a)
+		}
+	}
+	if a := r.gw.answers["r-0000000000000024"]; a.OK || !strings.Contains(a.Error, "BOINC's form") {
+		t.Errorf("a hash not in BOINC's form: %+v", a)
+	}
+	if len(r.boinc.creates) != 0 {
+		t.Errorf("a claim made accounts: %v", r.boinc.creates)
 	}
 }
 

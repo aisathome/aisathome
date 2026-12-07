@@ -47,7 +47,7 @@ func (g *Gateway) mailWorker() {
 			return
 		case m := <-g.email.queue:
 			if err := g.email.send(ctx, m); err != nil {
-				g.log.Warn("sign-in email not sent", "err", redactSMTP(err, m.to))
+				g.log.Warn("email not sent", "address_check", m.connector != "", "err", redactSMTP(err, m.to))
 			}
 		}
 	}
@@ -117,18 +117,23 @@ func (e *emailSignIn) send(ctx context.Context, m emailMsg) error {
 
 type mailBody struct {
 	Site, Code, Link, At string
+	Connector            string // an address check for this connector (emailMsg.connector)
 }
 
 // message builds the mail: the code in the subject and body, the link with its token in the
 // fragment (so it never reaches a server or a log), and the time of the request.
 func (e *emailSignIn) message(m emailMsg) ([]byte, error) {
 	d := mailBody{Site: e.site, Code: m.code, Link: e.publicURL + "/account/email#t=" + m.token,
-		At: m.at.UTC().Format("2006-01-02 15:04 UTC")}
+		At: m.at.UTC().Format("2006-01-02 15:04 UTC"), Connector: m.connector}
+	tt, ht, subject := mailText, mailHTML, e.site+" sign-in code: "+m.code
+	if m.connector != "" {
+		tt, ht, subject = addrCheckText, addrCheckHTML, e.site+" code for your "+m.connector+" address: "+m.code
+	}
 	var text, html bytes.Buffer
-	if err := mailText.Execute(&text, d); err != nil {
+	if err := tt.Execute(&text, d); err != nil {
 		return nil, err
 	}
-	if err := mailHTML.Execute(&html, d); err != nil {
+	if err := ht.Execute(&html, d); err != nil {
 		return nil, err
 	}
 	id := make([]byte, 16)
@@ -140,7 +145,7 @@ func (e *emailSignIn) message(m emailMsg) ([]byte, error) {
 	hdr := []string{
 		"From: " + e.from.String(),
 		"To: <" + m.to + ">",
-		"Subject: " + e.site + " sign-in code: " + m.code,
+		"Subject: " + subject,
 		"Date: " + m.at.UTC().Format(time.RFC1123Z),
 		"Message-ID: <" + hex.EncodeToString(id) + "@" + domain + ">",
 		"MIME-Version: 1.0",
@@ -177,6 +182,28 @@ Or open this link in the browser where you asked for the code:
 Requested {{.At}}. The code and the link work once, for 10 minutes.
 
 Only enter this code on {{.Site}}. If you didn't ask, ignore this email.
+`))
+
+// addrCheckText and addrCheckHTML are the mail that confirms an address for a connector ("Run on BOINC").
+var addrCheckText = texttemplate.Must(texttemplate.New("check").Parse(`Your code to use this address for {{.Connector}} on {{.Site}}:
+
+    {{.Code}}
+
+Enter it on your account page, where you asked for it. It works once, for 10 minutes.
+Requested {{.At}}.
+
+Someone signed in to {{.Site}} asked to give this address to our {{.Connector}} project.
+If it wasn't you, ignore this email: nothing happens without the code.
+`))
+
+var addrCheckHTML = template.Must(template.New("check").Parse(`<!doctype html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5">
+<p>Your code to use this address for {{.Connector}} on {{.Site}}:</p>
+<p style="font-size:1.6em;font-weight:bold;letter-spacing:.15em">{{.Code}}</p>
+<p>Enter it on your account page, where you asked for it. It works once, for 10 minutes. Requested {{.At}}.</p>
+<p>Someone signed in to {{.Site}} asked to give this address to our {{.Connector}} project.
+If it wasn't you, ignore this email: nothing happens without the code.</p>
+</body></html>
 `))
 
 var mailHTML = template.Must(template.New("html").Parse(`<!doctype html>

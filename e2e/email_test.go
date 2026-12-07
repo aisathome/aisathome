@@ -749,7 +749,7 @@ func TestEmailRequiresSTARTTLS(t *testing.T) {
 	defer func() { logSink = io.Discard }()
 	e := newEmailRigSMTP(t, 100, newFakeSMTP(t, true), &fakeClock{t: time.Now()}, nil)
 	e.request(t, "plain@example.org")
-	waitFor(t, func() bool { return strings.Contains(logs.String(), "sign-in email not sent") })
+	waitFor(t, func() bool { return strings.Contains(logs.String(), "email not sent") })
 	if e.smtp.count() != 0 || !strings.Contains(logs.String(), "STARTTLS") || strings.Contains(logs.String(), "plain@") {
 		t.Fatalf("mails %d, log: %s", e.smtp.count(), logs.String())
 	}
