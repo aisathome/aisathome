@@ -48,13 +48,18 @@ func init() {
 		c.Wait() // until the test kills this process (the child ends within a minute anyway)
 	case "child":
 		parent := defaultParent()
-		os.WriteFile(arg+".tmp", []byte(fmt.Sprint(parent())), 0o644)
-		os.Rename(arg+".tmp", arg)
 		tick := time.NewTicker(20 * time.Millisecond)
+		// publish replaces arg's content; the test may be reading arg at that moment, and Windows
+		// then refuses the replacement (a sharing violation): try again for a while.
+		publish := func(s string) {
+			os.WriteFile(arg+".tmp", []byte(s), 0o644)
+			for end := time.Now().Add(10 * time.Second); os.Rename(arg+".tmp", arg) != nil && time.Now().Before(end); <-tick.C {
+			}
+		}
+		publish(fmt.Sprint(parent()))
 		for end := time.Now().Add(time.Minute); time.Now().Before(end); <-tick.C {
 			if parent() == 0 {
-				os.WriteFile(arg+".tmp", []byte("gone"), 0o644)
-				os.Rename(arg+".tmp", arg)
+				publish("gone")
 				break
 			}
 		}

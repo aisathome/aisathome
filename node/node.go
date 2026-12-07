@@ -56,10 +56,10 @@ type Config struct {
 	// UpstreamTransport reaches the engine; nil = http.DefaultTransport (TCP). The BOINC pilot on
 	// Windows sets one that dials the engine's Unix socket (setup.EngineSettings.Transport).
 	UpstreamTransport http.RoundTripper `json:"-"`
-	// BeforeDone, when set, runs after an answer's last chunk and before the gateway is told it is
-	// done (the BOINC pilot records there that its task served: the wrapper may kill it at any
-	// moment after the gateway counts the answer). It must be quick.
-	BeforeDone func() `json:"-"`
+	// AfterDone, when set, runs as soon as the gateway has been sent an answer's done message (the
+	// BOINC pilot records there that its task served: on Windows the wrapper may kill it at any
+	// moment, with no time to do so later). Not when that send failed. It must be quick.
+	AfterDone func() `json:"-"`
 	// Heartbeat interval; defaults to 10 s.
 	Heartbeat time.Duration `json:"-"`
 	// HealthInterval is how often the engine's /health is checked; after 3 failures in a
@@ -819,10 +819,10 @@ func (a *Agent) handle(session, ctx context.Context, m protocol.Msg, send func(p
 		fail(errors.New("engine stream ended before the answer was complete"))
 		return
 	}
-	if a.cfg.BeforeDone != nil {
-		a.cfg.BeforeDone()
-	}
 	if send(protocol.Msg{Type: protocol.TypeDone, ReqID: m.ReqID, Usage: &u}) == nil {
+		if a.cfg.AfterDone != nil {
+			a.cfg.AfterDone()
+		}
 		a.served(u)
 	}
 }

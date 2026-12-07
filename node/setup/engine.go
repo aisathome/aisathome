@@ -123,9 +123,10 @@ func (e EngineSettings) Validate() error {
 	if e.Host == "" || e.Port <= 0 || e.Port > 65535 {
 		errs = append(errs, fmt.Errorf("bad engine address %s:%d", e.Host, e.Port))
 	}
-	// sockaddr_un holds 108 bytes with the final NUL, on Windows as on Linux.
-	if e.Socket != "" && (!strings.HasSuffix(e.Socket, ".sock") || len(e.Socket) > 107) {
-		errs = append(errs, fmt.Errorf("engine socket: a path ending in .sock, at most 107 bytes (this one has %d)", len(e.Socket)))
+	// sockaddr_un holds 108 bytes with the final NUL, on Windows as on Linux. llama-server splits
+	// --host at commas (several addresses): a path with one would be cut.
+	if e.Socket != "" && (!strings.HasSuffix(e.Socket, ".sock") || len(e.Socket) > 107 || strings.Contains(e.Socket, ",")) {
+		errs = append(errs, fmt.Errorf("engine socket: a path ending in .sock, without a comma, at most 107 bytes (this one has %d)", len(e.Socket)))
 	}
 	if e.Slots < 1 || e.CtxPerSlot < 1 {
 		errs = append(errs, fmt.Errorf("slots (%d) and context per slot (%d) must be positive", e.Slots, e.CtxPerSlot))
@@ -203,7 +204,14 @@ func (e EngineSettings) Transport() http.RoundTripper {
 	var d net.Dialer
 	return &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return d.DialContext(ctx, "unix", path)
+			c, err := d.DialContext(ctx, "unix", path)
+			var oe *net.OpError
+			if errors.As(err, &oe) {
+				// Without the path, which names the volunteer's folders: dial errors reach the
+				// task's public log and the gateway.
+				err = &net.OpError{Op: oe.Op, Net: oe.Net, Err: oe.Err}
+			}
+			return c, err
 		},
 		MaxIdleConns: 8, IdleConnTimeout: 90 * time.Second,
 	}
