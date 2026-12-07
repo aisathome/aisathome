@@ -67,7 +67,7 @@ characters, and cannot be web addresses.
 
 The gateway publishes credit in BOINC's statistics format (the files BOINC's `db_dump`
 writes) at [`/stats/`](/stats/): `tables.xml`, `user.gz` (volunteers with a username),
-`host.gz` (their nodes, by number) and `team.gz` (no teams yet). They are rebuilt at most once
+`host.gz` (their nodes and BOINC computers, by number) and `team.gz` (no teams yet). They are rebuilt at most once
 an hour. BOINC statistics sites could read them; none does yet.
 
 ## Cross-project ids and Gridcoin
@@ -115,16 +115,30 @@ after the pilot ends**, and BOINC grants it then.
 
 ### Is BOINC credit the same as the site's credit?
 
-Same formula, same count: the gateway meters a pilot's answers exactly as a node's. But it
-keeps them in the pilot's own record, not in the site's ledger, because BOINC grants that
-credit and it must be counted once. When it is final, the validator grants exactly the
-gateway's number to your BOINC host; BOINC computes none of its own. A task gets at most
-150,000.
+Same formula, same count: the gateway meters a pilot's answers exactly as a node's, into the
+pilot's own record. When it is final, the validator grants exactly the gateway's number to your
+BOINC host; BOINC computes none of its own. A task gets at most 150,000.
 
 You see it in BOINC Manager, on the BOINC project's pages and on BOINC statistics sites. If
 you linked your BOINC account on your [account page](/account), its pilots table lists each
-pilot's credit and whether it is final. It is not on the network page's leaderboard or in
-this site's statistics files.
+pilot's credit and whether it is final.
+
+### Does BOINC credit count on this site?
+
+Yes, once it is final. Within a minute, the same number is added once to this site's credit:
+your account's today and total, the totals on the [network page](/network/), and, if you set a
+username, the leaderboard and the [statistics files](#statistics-files). It counts once: a
+pilot's answers never also count as a node's. Credit that was withheld adds nothing.
+
+- **Not linked yet?** Your pilots' credit counts in the anonymous totals. When you link or claim
+  your BOINC account on your account page, it moves to your account.
+- **Your BOINC computers** appear in `host.gz` as hosts of your account, one per BOINC computer,
+  with this site's own number, not BOINC's host id.
+- **Counted when final.** It counts on the day it becomes final, like BOINC's credit on the day
+  a task is validated.
+- **The site can show a little more than BOINC.** BOINC grants credit only for a task that came
+  back successfully. If a task fails on your computer after it served answers, BOINC grants
+  nothing for it, but the answers were delivered, so this site still counts them.
 
 ### What runs on my machine?
 

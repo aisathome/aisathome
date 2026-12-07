@@ -1018,7 +1018,7 @@ key at the top, 32 letters and digits, <strong>not</strong> the weak key below i
 {{range $.Pilots}}{{if eq .Connector $c.ID}}<tr data-pilot-id="{{.ID}}"><td><code>{{.ID}}</code></td><td><span class="badge">{{.State}}</span></td><td class="mut">{{.Host}}</td>
 <td class="mut">{{.Started.Format "2006-01-02 15:04"}}</td><td class="num">{{.Served}}</td><td class="num">{{num .Requests}}</td>
 <td class="num">{{if .Withheld}}<span class="mut" data-withheld>withheld</span>{{else}}{{.Credit}}{{if not .Final}} <span class="mut small">pending</span>{{end}}{{end}}</td></tr>{{end}}{{end}}</table></div>
-<p class="hint">{{$c.Name}} grants pilot credit in its own statistics, 24 hours after a pilot ends; it is not in your nodes' credit.</p></div>
+<p class="hint" data-pilot-credit-hint>A pilot's credit is final 24 hours after it ends. {{$c.Name}} grants it then, and it counts in your credit here and, if you set a username, on the leaderboard.</p></div>
 {{else if $c.Links}}<div id="pilots"><p class="mut">No pilots yet.</p></div>{{end}}
 {{range $.HeldHosts}}<p role="alert" data-held-host="{{.Kind}}-{{.ID}}"><span class="badge off">Held</span> {{.What}} gets no new pilots
 {{.Until}}: {{.Why}}. A pilot that starts on it meanwhile stops at once and earns no credit, and the pilot that was stopped earns none

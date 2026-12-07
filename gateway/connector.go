@@ -610,11 +610,5 @@ func (g *Gateway) handlePilotCredit(w http.ResponseWriter, r *http.Request) {
 		taskError(w, err)
 		return
 	}
-	if p.Withheld == "" && g.nodeHeld(p.ID) { // a hold whose withholding write failed
-		p.Withheld = "guard hold"
-	}
-	if p.Withheld == "" { // a host hold whose withholding write failed (hostholds.go)
-		p.Withheld = hostHoldCovers(g, p, g.pilotNow())
-	}
-	writeJSON(w, http.StatusOK, p.creditView(g.pilotNow(), c.creditHold()))
+	writeJSON(w, http.StatusOK, pilotCreditNow(g, p, c.creditHold(), g.pilotNow()))
 }

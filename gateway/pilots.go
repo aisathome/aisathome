@@ -19,10 +19,10 @@
 //
 // Credit: each answer the pilot serves is metered with the ledger's formula (credit.go,
 // docs/credit.md: nothing for self-served, failed or undelivered answers) into the pilot's record,
-// capped per pilot and per account and UTC day, and never into the public ledger: pilot credit is
-// granted through the connector (BOINC's own statistics), not the gateway's /stats/ exports. It
+// capped per pilot and per account and UTC day, and never into the public ledger answer by answer. It
 // becomes final its connector's credit hold (credit_hold_minutes, a day by default) after the pilot's
-// last disconnect, once it has ended; it is withheld
+// last disconnect, once it has ended: the connector grants it then (BOINC), and the gateway adds it
+// once to the public ledger, the leaderboard and /stats/ (pilot_ledger.go). It is withheld
 // (final 0) if a guard held the pilot, and the gateway's model check (modelcheck.go), when it withholds, the same way
 // (withholdPilotCredit).
 //

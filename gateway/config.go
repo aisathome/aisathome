@@ -118,6 +118,9 @@ type Config struct {
 	// StatsRefresh, if set, replaces how often the leaderboard (a minute) and the BOINC-format
 	// exports (an hour) are rebuilt. For tests.
 	StatsRefresh time.Duration `json:"-"`
+	// PilotLedgerEvery, if set, replaces how often final pilot credit is added to the ledger (a
+	// minute; pilot_ledger.go). For tests.
+	PilotLedgerEvery time.Duration `json:"-"`
 	// TasksNow, if set, is the task queue's clock (leases, affinity). For tests.
 	TasksNow func() time.Time `json:"-"`
 	// LinkNow, if set, is the clock of nodes' links to accounts (nodelink.go: expiry, polls, limits). For tests.
