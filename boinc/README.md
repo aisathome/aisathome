@@ -326,7 +326,7 @@ What is different on Windows:
 
 **GPU check** before a Windows app version ships, and on a new driver branch: on a Windows machine
 with the card, the engine in its sandbox must list it and serve from it. Build the test binary
-anywhere (`GOOS=windows go test -c -o engine-test.exe ./node/engine`), fetch the engine and a small
+anywhere (`GOOS=windows GOARCH=amd64 go test -c -o engine-test.exe ./node/engine`), fetch the engine and a small
 model (`go run ./node/packaging/windows/fetch-llama -out <dir> -smoke-model`), and run there, in
 PowerShell: `$env:AISATHOME_LLAMA_SERVER='<dir>\llama\llama-server.exe';
 $env:AISATHOME_SMOKE_MODEL='<dir>\smoke-model.gguf'; $env:AISATHOME_EXPECT_GPU='1';
