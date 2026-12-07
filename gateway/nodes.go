@@ -904,14 +904,10 @@ func (g *Gateway) routeFor(want string, body map[string]any, acct KeyInfo, reqAc
 		g.setOwnOnly(g.accounts.Settings().OwnOnly())
 		rt.ownOnlyNow = &g.ownOnlyNow
 		if reqAcct != "" {
-			rt.self, rt.acct, rt.prefOnly = g.pseudonym(reqAcct), reqAcct, new(atomic.Bool)
-			switch g.accounts.nodePref(reqAcct) {
-			case NodePrefOnly: // on top of a front end's operator: if they differ, no node fits
-				rt.prefOnly.Store(true) // read again before every pick (refreshPref)
-			case NodePrefAny:
-			default:
-				rt.preferSelf = true
-			}
+			// Only my nodes applies on top of a front end's operator: if they differ, no node fits. Read
+			// again before every pick (refreshPref).
+			rt.self, rt.acct, rt.nodePref = g.pseudonym(reqAcct), reqAcct, new(atomic.Value)
+			rt.nodePref.Store(g.accounts.nodePref(reqAcct))
 		}
 	}
 	return rt

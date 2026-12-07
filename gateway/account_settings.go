@@ -59,9 +59,17 @@ func (a *Account) servesChat() bool { return a.Serve == ServeChat && termsCurren
 // scienceChosen reports whether a chose science only (or kept it from migrate).
 func (a *Account) scienceChosen() bool { return a.Serve == ServeScience }
 
+// scienceOnly reports whether a's machines are on science by its choice: it chose science only, or, never
+// having chosen either way, it withdrew the operator terms (optedOut, from before the merged setting). A
+// withdrawal does not undo a later choice of chat (made where no terms are shown or recorded: the API,
+// or the page with chat_rules_off): that choice then waits for the terms, not for another choice.
+func (a *Account) scienceOnly() bool {
+	return a.scienceChosen() || (a.Serve == "" && a.optedOut())
+}
+
 // serveRules is what routing needs of account id for its nodes (nodeRules): whether its machines serve
 // people's requests under the chat rules (servesChat), and whether it chose science only (as the page
-// says: scienceChosen or optedOut), which keeps its machines on science whatever the rules (an unknown
+// says: Account.scienceOnly), which keeps its machines on science whatever the rules (an unknown
 // account: science only). With the rules on, servesChat already needs chat chosen; with them off, an
 // account that never chose either way is not held to science only.
 func (s *AccountStore) serveRules(id string) (terms, science bool) {
@@ -71,7 +79,7 @@ func (s *AccountStore) serveRules(id string) (terms, science bool) {
 	if a == nil {
 		return false, true
 	}
-	return a.servesChat(), a.scienceChosen() || a.optedOut()
+	return a.servesChat(), a.scienceOnly()
 }
 
 var errServe = errors.New("serve: science or chat")

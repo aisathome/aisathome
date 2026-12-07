@@ -316,7 +316,7 @@ func (g *Gateway) handleAccountSettings(w http.ResponseWriter, r *http.Request) 
 		if !decodeTaskBody(w, r, 1<<10, &body) {
 			return
 		}
-		serve := ""
+		serve, keep := "", false
 		switch {
 		case body.Serve != nil && body.ChatOnPilots != nil:
 			apiError(w, http.StatusBadRequest, "serve or chat_on_pilots, not both")
@@ -329,7 +329,7 @@ func (g *Gateway) handleAccountSettings(w http.ResponseWriter, r *http.Request) 
 					`send {"serve": "chat"}, or choose under "What your machines serve" on your account page`)
 				return
 			}
-			serve = ServeChat // chosen already: nothing changes
+			serve, keep = ServeChat, true // chosen already: nothing to write, so nothing a concurrent save could lose
 		case body.ChatOnPilots != nil:
 			serve = ServeScience
 		}
@@ -337,11 +337,13 @@ func (g *Gateway) handleAccountSettings(w http.ResponseWriter, r *http.Request) 
 			apiError(w, http.StatusBadRequest, `serve: "science" or "chat"`)
 			return
 		}
-		if err := g.accounts.SetServe(acct, serve); err != nil {
-			apiError(w, http.StatusConflict, err.Error())
-			return
+		if !keep {
+			if err := g.accounts.SetServe(acct, serve); err != nil {
+				apiError(w, http.StatusConflict, err.Error())
+				return
+			}
+			g.sweepNodes() // connected nodes and pilots follow now, not at the next sweep
 		}
-		g.sweepNodes() // connected nodes and pilots follow now, not at the next sweep
 	}
 	a, _, ok := g.accounts.Get(acct)
 	if !ok {

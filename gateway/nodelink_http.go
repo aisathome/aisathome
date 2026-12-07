@@ -208,16 +208,18 @@ func (g *Gateway) approveLink(w http.ResponseWriter, r *http.Request, account st
 		return
 	}
 	g.log.Info("node linked", "node", nodeID, "operator", g.pseudonym(account))
+	var termsErr string
 	if terms {
 		recorded, aerr := g.accounts.acceptOnLink(account, time.Now())
 		if aerr != nil { // the node is linked, and serves science only until the account accepts on its page
 			g.log.Warn("node linked; its operator terms not recorded", "node", nodeID, "err", aerr)
+			termsErr = "Your choice of science, chat and API was not saved: your machines serve what they served before. Choose under What your machines serve on your account page."
 		} else if recorded {
 			g.sweepNodes() // the account's nodes may answer chats now
 		}
 	}
 	d2, _ := g.linkData(account)
-	d2.Code, d2.Done, d2.NodeID, d2.Name = d.Code, "approved", nodeID, cleanNodeName(name)
+	d2.Code, d2.Done, d2.NodeID, d2.Name, d2.Error = d.Code, "approved", nodeID, cleanNodeName(name), termsErr
 	g.linkPageOut(w, r, http.StatusOK, d2)
 }
 
@@ -259,7 +261,7 @@ Nodes can be linked once it is let in; the code on the node works for 10 minutes
 your nodes. It picks up its node token within a few seconds and starts; it is listed under <a href="/account#nodes">Your nodes</a>, where you can delete it.</p>
 <p id="link-confirm"><strong>One more step: confirm that it is your machine.</strong> Under <a href="/account#nodes">Your nodes</a>, press
 "This is my machine" on it. Until then it is not one of your own nodes and gets none of your personal data.</p>
-{{template "terms-created" .}}</div>
+{{if .Error}}<p role="alert" data-link-terms-failed>{{.Error}}</p>{{else}}{{template "terms-created" .}}{{end}}</div>
 {{else if eq .Done "denied"}}<div class="card" id="link-denied" role="status"><p><strong>Denied.</strong> The node gets no token and is not linked. If you did not start this
 link yourself, nothing else happened.</p><p><a href="/account">Your account</a></p></div>
 {{else}}{{if .Error}}<div class="card err" role="alert">{{.Error}}</div>{{end}}

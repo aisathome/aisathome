@@ -620,7 +620,7 @@ func (g *Gateway) handleNodePref(w http.ResponseWriter, r *http.Request) {
 			g.accountPage(w, r, http.StatusBadRequest, d)
 			return
 		}
-		g.signal() // its waiting requests look again: "Only my nodes" holds at their next pick, any node may take them now
+		g.setNodePref(id, g.accounts.nodePref(id)) // its waiting requests follow at their next pick
 	}
 	http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
 }
@@ -1028,7 +1028,7 @@ either. If you think this is a mistake, write to contact@aisathome.org.</p>{{end
 <td class="mut">{{.Started.Format "2006-01-02 15:04"}}</td><td class="num">{{.Served}}</td><td class="num">{{num .Requests}}</td>
 <td class="num">{{if .Withheld}}<span class="mut" data-withheld>withheld</span>{{else}}{{.Credit}}{{if not .Final}} <span class="mut small">pending</span>{{end}}{{end}}</td></tr>{{end}}
 {{define "other-pilots"}}<div class="card" id="other-pilots"><h3>Your other pilots</h3>
-<p class="mut">Pilots of connectors that have no card on this page. They serve what you chose above.</p>
+<p class="mut">Pilots of connectors that have no card on this page. They serve science, and chat and API only where you chose it above and their connector allows it.</p>
 <div class="table-wrap"><table><tr><th>Pilot</th><th>State</th><th>Host</th><th>Started</th><th class="num">Served</th><th class="num">Answers</th><th class="num">Credit</th></tr>
 {{range .OtherPilots}}{{template "pilot-row" .}}{{end}}</table></div>
 {{if not .Connectors}}{{template "held-hosts" .}}{{end}}</div>{{end}}
