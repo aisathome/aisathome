@@ -344,8 +344,22 @@ func (l lockedWriter) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
+// rigSlot is a new slot folder for a rig. On Windows the engine's Unix socket goes in it, and a
+// socket path has at most 107 bytes: a short folder, not t.TempDir's (which names the test).
+func rigSlot(t *testing.T) string {
+	if runtime.GOOS != "windows" {
+		return t.TempDir()
+	}
+	dir, err := os.MkdirTemp("", "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
 func newRig(t *testing.T) *rig {
-	r := &rig{t: t, gw: newGateway(t), eng: &fakeEngine{chunks: 2, chunkDelay: 5 * time.Millisecond}, slot: t.TempDir(), log: &bytes.Buffer{},
+	r := &rig{t: t, gw: newGateway(t), eng: &fakeEngine{chunks: 2, chunkDelay: 5 * time.Millisecond}, slot: rigSlot(t), log: &bytes.Buffer{},
 		dev: Device{Name: "CUDA0", Desc: "NVIDIA GeForce RTX 3090", TotalMiB: 24135, FreeMiB: 23800}}
 	write := func(name, s string) string {
 		p := filepath.Join(r.slot, name)
