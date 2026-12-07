@@ -5,6 +5,7 @@
 package gateway
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -322,6 +323,8 @@ func (g *Gateway) startBackground() {
 	g.every(keysFileCheck, g.applyCreditCorrections) // the operator's CLI asks for corrections (accounts credit-adjust)
 	g.every(taskSweepEvery, g.tasks.sweepAll)        // expired leases go back to the queue without a call
 	g.every(pilotSeenEvery, g.sweepPilots)           // pilots past their deadline end; connected ones are seen
+	// Final pilot credit goes into the ledger (pilot_ledger.go).
+	g.every(cmp.Or(g.cfg.PilotLedgerEvery, pilotLedgerEvery), func() { ledgerFinalPilots(g) })
 	g.every(connectorRequestSweep, g.sweepRequests)
 	g.every(campaignSweepEvery, func() { g.sweepCampaigns(g.tasks.now()) }) // campaign_auto_finish
 	if g.cfg.StateDir != "" {

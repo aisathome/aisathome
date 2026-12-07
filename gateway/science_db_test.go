@@ -29,7 +29,7 @@ func tables(t *testing.T, db *sql.DB) []string {
 }
 
 var wantTables = []string{"campaign_items", "campaigns", "connector_requests", "connector_requests_by_account",
-	"connector_requests_by_state", "pilot_credit_days", "pilots", "pilots_by_account", "pilots_by_state",
+	"connector_requests_by_state", "pilot_credit_days", "pilots", "pilots_by_account", "pilots_by_state", "pilots_to_ledger",
 	"results", "results_by_campaign", "results_by_time"}
 
 // A fresh database gets every migration; reopening applies none and keeps the data; a database

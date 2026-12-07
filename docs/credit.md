@@ -75,17 +75,34 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   `/stats/tables.xml`, `user.gz`, `host.gz`, `team.gz` in BOINC's `db_dump` format, named
   accounts only, rebuilt at most hourly, with an ETag (Gridcoin's scraper needs one). Node
   ids, labels, account ids and pseudonyms never appear; hosts have numeric ids. No CPIDs yet.
+  Final BOINC pilot credit is included (Pilots, below).
   The reverse proxy must route `/stats/*` to the gateway (like `/account*` and `/v1/*`).
 
 **Pilots** (connector pilots such as BOINC work units, `docs/gateway.md` "Connectors and pilots"):
 
-- **Same formula, other ledger.** Each answer a pilot serves is metered exactly as above (counted
-  by the gateway, cache decided by it, nothing for self-served, failed, blocked or undelivered
-  answers, nor in enforce mode for answers that fail a check) into **the pilot's record** in `state_dir/science.db`, not into the ledger behind
-  `/v1/stats/credit` and `/stats/`: pilot credit is granted through the connector (BOINC grants it
-  and exports it in its own statistics), so it is counted once. The record keeps `metered_credit`
-  (the formula) and `credit` (after the caps), with the requests, failed and self-served answers
-  and tokens, over every run of the work unit.
+- **Same formula, its own record first.** Each answer a pilot serves is metered exactly as above
+  (counted by the gateway, cache decided by it, nothing for self-served, failed, blocked or
+  undelivered answers, nor in enforce mode for answers that fail a check) into **the pilot's record**
+  in `state_dir/science.db`, never answer by answer into the ledger behind `/v1/stats/credit` and
+  `/stats/`. The record keeps `metered_credit` (the formula) and `credit` (after the caps), with the
+  requests, failed and self-served answers and tokens, over every run of the work unit.
+- **Into the ledger once, when final** (`gateway/pilot_ledger.go`). Within a minute of a pilot's
+  credit becoming final (below), the gateway adds that final credit, the number the connector is
+  told, once to the ledger: to the account the pilot served (its linked account, or the unclaimed
+  account its BOINC user's pilots made, which counts as anonymous) as credit granted then, so it
+  counts in that day's credit and the recent average from then on, as BOINC grants credit when it
+  validates a result. The pilot's record marks it (`ledger_at`) before the credit goes in, so a pass
+  run again or after a restart adds nothing; a crash before the ledger's save (made at once after
+  the pass) can lose a pilot's credit from the site, never count it twice. Withheld credit (final 0)
+  adds nothing. The same consent applies as for nodes: on the leaderboard and in `/stats/` only with
+  a username. The site counts the gateway's final number; BOINC grants it only for a result that
+  came back (a task that failed on the host after serving gets nothing there).
+- **BOINC hosts.** Each connector host (BOINC host id) an account's pilots ran on is one host of the
+  account in the ledger (`host:<connector>:<host id>`) and in `host.gz`, with the ledger's own number
+  like a node, never BOINC's host id. Two pilots on one BOINC host add up on that host.
+- **A claim moves it.** When a person claims a BOINC user whose unclaimed account has credit in the
+  ledger, the entry merges into the person's (totals add up, today's credit on the same UTC day,
+  recent averages decayed to the same time), and its hosts move with it.
 - **Caps.** Per pilot `max_credit_per_pilot` (default 150,000) and per account and UTC day
   `max_credit_per_account_day` (default 1,800,000, over all its pilots), set per connector; `-1`
   turns one off. The defaults are about 1.3 times what a pilot busy for its whole 4 hours, and two

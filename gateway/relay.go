@@ -423,7 +423,7 @@ func (rl *relay) commit(rec *usageRecord) {
 		rec.Credit = 0 // a node without an account earns no credit (anon.go)
 	}
 	g.checks.add(rec)
-	if n.pilot != "" { // into the pilot's record, never the public ledger (pilots.go)
+	if n.pilot != "" { // into the pilot's record; the ledger gets it once, when final (pilot_ledger.go)
 		g.pilotServed(n, rec)
 	} else if !n.anon && (rec.Outcome == "ok" || rec.Outcome == "cancelled" || rec.Outcome == outcomePreempted) && !rec.SelfServed {
 		g.grantCredit(n, rec.Credit, rec.Time)

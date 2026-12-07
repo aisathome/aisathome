@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -246,6 +247,8 @@ func TestBridgeEndToEnd(t *testing.T) {
 				AttachCommand: "boinccmd --project_attach {url} {key}", AddressDomain: "nomail.site.test", TermsURL: e2eTermsURL}}}
 		c.QueueTimeoutSec = 2
 		c.PilotsNow = clk.now
+		c.StatsRefresh = time.Millisecond
+		c.PilotLedgerEvery = 20 * time.Millisecond
 	})
 	engine := mockEngine(t, false)
 	t.Cleanup(engine.Close)
@@ -392,6 +395,13 @@ func TestBridgeEndToEnd(t *testing.T) {
 		t.Error("Show my BOINC password: shown twice")
 	}
 
+	// The pilot's answers are in its record, not in the public ledger: no tokens count twice.
+	var b0 board
+	getJSON(t, a.gw.URL+"/v1/stats/credit", &b0)
+	if b0.Total.Credit != 0 || b0.Volunteers.Count != 0 {
+		t.Fatalf("pilot answers in the public ledger before their credit is final: %+v", b0)
+	}
+
 	// BOINC has the result while the gateway still sees the pilot connected: the bridge's report
 	// ends it and drops its connection. The credit is final a day later: the file the validator
 	// reads then holds exactly the record's credit, and the bridge runs the validator on that work
@@ -426,6 +436,35 @@ func TestBridgeEndToEnd(t *testing.T) {
 	}
 	if len(sim.valid) != 1 || sim.valid[0] != sim.ids[id] {
 		t.Errorf("validator runs %v, want once on work unit %d", sim.valid, sim.ids[id])
+	}
+
+	// The same final credit reaches the site once: the person's total, the leaderboard once they set a
+	// username, and the BOINC-format files, with the BOINC host as one host of theirs.
+	a.post(t, "/account/username", s, "username=Five")
+	want := p["credit"].(float64)
+	var bd board
+	waitUntil(t, "the final pilot credit on the leaderboard", func() bool {
+		getJSON(t, a.gw.URL+"/v1/stats/credit", &bd)
+		return len(bd.Top) == 1
+	})
+	if bd.Top[0].Name != "Five" || math.Abs(bd.Top[0].Total-want) > 0.05 || bd.Top[0].Nodes != 1 {
+		t.Fatalf("leaderboard %+v, want Five with %v on one host", bd.Top, want)
+	}
+	time.Sleep(100 * time.Millisecond) // more ledger passes add nothing
+	getJSON(t, a.gw.URL+"/v1/stats/credit", &bd)
+	if math.Abs(bd.Total.Credit-want) > 0.05 || bd.Volunteers.Count != 1 {
+		t.Fatalf("total %+v, want the pilot's %v once", bd, want)
+	}
+	users, _ := gunzipURL(t, a.gw.URL+"/stats/user.gz")
+	hosts, _ := gunzipURL(t, a.gw.URL+"/stats/host.gz")
+	if !strings.Contains(users, "<name>Five</name>") || !strings.Contains(users, fmt.Sprintf("<total_credit>%f</total_credit>", want)) {
+		t.Errorf("user.gz:\n%s", users)
+	}
+	if strings.Count(hosts, "<host>") != 1 || !strings.Contains(hosts, fmt.Sprintf("<total_credit>%f</total_credit>", want)) {
+		t.Errorf("host.gz:\n%s", hosts)
+	}
+	if _, page := a.get(t, "/account", s); !strings.Contains(page, "Credit: <strong>") || !strings.Contains(page, "data-pilot-credit-hint") {
+		t.Error("the account page lacks the pilot's credit in the account's")
 	}
 }
 

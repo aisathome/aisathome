@@ -195,6 +195,8 @@ func TestClaimMergesUnclaimedAccount(t *testing.T) {
 	}
 	cxAcct, _, _ := r.g.accounts.Get(cx)
 	first := *cxAcct.FirstNode
+	// An earlier pilot's final credit is in the public ledger under the unclaimed account (pilot_ledger.go).
+	r.g.credit.grant("host:boinc:h5", cx, "", 2, time.Time{}, time.Time{}, r.clock())
 
 	r.claim("gh:42", "5")
 	q := r.onlyPending()
@@ -233,6 +235,12 @@ func TestClaimMergesUnclaimedAccount(t *testing.T) {
 	}
 	if c := r.creditDay(cx); c != 0 {
 		t.Errorf("credit left with the unclaimed account: %v", c)
+	}
+	if e := r.g.credit.account("gh:42"); e == nil || e.Total != 2 || r.g.credit.account(cx) != nil {
+		t.Errorf("ledger after the claim: %+v, want the unclaimed account's 2 moved", e)
+	}
+	if h := r.g.credit.node("host:boinc:h5"); h == nil || h.Account != "gh:42" {
+		t.Errorf("ledger host after the claim: %+v", h)
 	}
 	if pl, _, why := r.g.authPilot(cred); pl == nil || pl.account != "gh:42" || pl.tok.Operator != r.g.pseudonym("gh:42") {
 		t.Fatalf("the pilot reconnecting: %+v %s", pl, why)

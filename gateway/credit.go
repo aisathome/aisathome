@@ -201,6 +201,52 @@ func (l *creditLedger) grant(nodeID, account, operator string, c float64, accoun
 	l.dirty = true
 }
 
+// mergeAccount moves account from's credit into account to (a claim merged the unclaimed account
+// from into to: account_links.go, claimLink) and its hosts with it. Totals add up, today's credit
+// adds up on the same UTC day, and the recent averages, decayed to the later of their times, add
+// up. Nothing happens if from has no entry, so a merge retried after a crash does not move credit twice.
+func (l *creditLedger) mergeAccount(from, to string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e := l.f.Accounts[from]
+	if e == nil || from == to || to == "" {
+		return false
+	}
+	delete(l.f.Accounts, from)
+	if t := l.f.Accounts[to]; t == nil {
+		l.f.Accounts[to] = e // with from's numeric id: nobody else has it
+	} else {
+		t.Total += e.Total
+		switch {
+		case e.Day == t.Day:
+			t.Today += e.Today
+		case e.Day > t.Day:
+			t.Day, t.Today = e.Day, e.Today
+		}
+		at := max(t.AvgTime, e.AvgTime)
+		decayTo := func(avg, avgTime float64) float64 {
+			if avgTime == 0 {
+				return 0
+			}
+			return avg * math.Exp(-(at-avgTime)*math.Ln2/creditHalfLife)
+		}
+		t.Avg, t.AvgTime = decayTo(t.Avg, t.AvgTime)+decayTo(e.Avg, e.AvgTime), at
+		if !e.First.IsZero() && (t.First.IsZero() || e.First.Before(t.First)) {
+			t.First = e.First
+		}
+		if e.Last.After(t.Last) {
+			t.Last = e.Last
+		}
+	}
+	for _, n := range l.f.Nodes {
+		if n.Account == from {
+			n.Account = to
+		}
+	}
+	l.dirty = true
+	return true
+}
+
 // snapshot returns a deep copy of the ledger.
 func (l *creditLedger) snapshot() creditFile {
 	l.mu.Lock()

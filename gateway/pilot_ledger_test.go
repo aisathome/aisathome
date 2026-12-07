@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: Apache-2.0
+package gateway
+
+import (
+	"bytes"
+	"compress/gzip"
+	"io"
+	"strings"
+	"testing"
+	"time"
+)
+
+// endPilot connects and ends pilot id ("pilot: idle") an hour later.
+func (r *pilotRig) endPilotIdle(id string) {
+	r.t.Helper()
+	if ok, err := r.g.sci.pilotConnected(id, "", r.clock()); !ok || err != nil {
+		r.t.Fatalf("connect %s: %v %v", id, ok, err)
+	}
+	since := r.clock()
+	r.advance(time.Hour)
+	if err := r.g.sci.pilotDisconnected(id, "pilot: idle", since, r.clock()); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func gunzipBody(t *testing.T, f exportFile) string {
+	t.Helper()
+	z, err := gzip.NewReader(bytes.NewReader(f.body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(z)
+	return string(b)
+}
+
+// A pilot's credit reaches the public ledger once, when it is final: never answer by answer (the same
+// tokens are not also a node's credit), capped as its record is, under its account and one host per
+// connector host, then on the leaderboard and in the exports for an account with a username.
+func TestPilotCreditIntoLedgerOnceFinal(t *testing.T) {
+	r := newPilotRig(t, nil) // the boinc connector caps a pilot at 10, an account's day at 15
+	r.optIn("gh:5", "5", false)
+	if err := r.g.accounts.SetUsername("gh:5", "Cruncher"); err != nil {
+		t.Fatal(err)
+	}
+	id, cred := r.create()
+	r.bind(id, "5")
+	n := r.pilotNode(cred, 1)
+	for _, c := range []float64{4, 9} { // 13 metered, 10 after the pilot's cap
+		r.g.pilotServed(n, &usageRecord{Time: r.clock(), Outcome: "ok", Credit: c, Tokens: &creditTokens{Prompt: 10, Completion: 5}})
+	}
+	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, n.id) })
+	r.endPilotIdle(id)
+
+	ledgerFinalPilots(r.g)
+	if e := r.g.credit.account("gh:5"); e != nil {
+		t.Fatalf("in the ledger before the credit is final: %+v", e)
+	}
+	if e := r.g.credit.node(id); e != nil {
+		t.Fatalf("the pilot is a node in the ledger: %+v", e)
+	}
+	r.advance(24 * time.Hour)
+	ledgerFinalPilots(r.g)
+	ledgerFinalPilots(r.g) // a second pass adds nothing
+	e := r.g.credit.account("gh:5")
+	if e == nil || e.Total != 10 || e.TodayAt(r.clock()) != 10 {
+		t.Fatalf("account after the hold: %+v, want 10 (the pilot's cap), today", e)
+	}
+	h := r.g.credit.node("host:boinc:h5")
+	if h == nil || h.Total != 10 || h.Account != "gh:5" {
+		t.Fatalf("connector host in the ledger: %+v", h)
+	}
+	if ok, _ := r.g.sci.markLedgered(id, r.clock()); ok {
+		t.Error("a pilot already in the ledger can be marked again")
+	}
+
+	// A second pilot on the same BOINC host is the same host; one on another host is another.
+	id2, cred2 := r.create()
+	r.bind(id2, "5")
+	n2 := r.pilotNode(cred2, 1)
+	r.g.pilotServed(n2, &usageRecord{Time: r.clock(), Outcome: "ok", Credit: 2, Tokens: &creditTokens{}})
+	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, n2.id) })
+	r.endPilotIdle(id2)
+	r.advance(24 * time.Hour)
+	ledgerFinalPilots(r.g)
+	if e := r.g.credit.account("gh:5"); e.Total != 12 {
+		t.Fatalf("account after two pilots: %v", e.Total)
+	}
+	if h := r.g.credit.node("host:boinc:h5"); h.Total != 12 {
+		t.Fatalf("host after two pilots: %v", h.Total)
+	}
+
+	b := r.g.leaderboard(r.clock())
+	top := b["top"].([]boardRow)
+	if len(top) != 1 || top[0].Name != "Cruncher" || top[0].Total != 12 || top[0].Nodes != 1 {
+		t.Fatalf("leaderboard: %+v", top)
+	}
+	files := r.g.exports(r.clock())
+	users, hosts := gunzipBody(t, files["user.gz"]), gunzipBody(t, files["host.gz"])
+	if !strings.Contains(users, "<name>Cruncher</name>") || !strings.Contains(users, "<total_credit>12.000000</total_credit>") {
+		t.Errorf("user.gz:\n%s", users)
+	}
+	if strings.Count(hosts, "<host>") != 1 || !strings.Contains(hosts, "<total_credit>12.000000</total_credit>") ||
+		strings.Contains(hosts, "h5") || strings.Contains(hosts, "boinc") || strings.Contains(hosts, "p-") {
+		t.Errorf("host.gz (one host, by the ledger's number only):\n%s", hosts)
+	}
+}
+
+// Withheld credit (a guard hold, or a held host) adds nothing, and the pilot is not looked at again;
+// nor is credit that stays in the hold.
+func TestPilotLedgerWithheldAddsNothing(t *testing.T) {
+	r := newPilotRig(t, nil)
+	r.optIn("gh:5", "5", false)
+	id, cred := r.create()
+	r.bind(id, "5")
+	n := r.pilotNode(cred, 1)
+	r.g.pilotServed(n, &usageRecord{Time: r.clock(), Outcome: "ok", Credit: 3, Tokens: &creditTokens{}})
+	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, n.id) })
+	r.endPilotIdle(id)
+	if err := r.g.sci.withholdPilot(id, "guard: download-and-execute"); err != nil {
+		t.Fatal(err)
+	}
+	r.advance(24 * time.Hour)
+	ledgerFinalPilots(r.g)
+	if e := r.g.credit.account("gh:5"); e != nil {
+		t.Fatalf("withheld credit in the ledger: %+v", e)
+	}
+	if ok, _ := r.g.sci.markLedgered(id, r.clock()); ok {
+		t.Error("a withheld pilot is looked at again")
+	}
+	// A host hold that never reached the record withholds too (as the connector is told).
+	id2, cred2 := r.create()
+	r.bind(id2, "5")
+	n2 := r.pilotNode(cred2, 1)
+	r.g.pilotServed(n2, &usageRecord{Time: r.clock(), Outcome: "ok", Credit: 3, Tokens: &creditTokens{}})
+	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, n2.id) })
+	if err := r.g.accounts.HoldHost(HostHold{Connector: "boinc", Kind: HoldHost, ID: "h5", User: "5", At: r.clock(), Rule: "test", Pilot: "p-000000000000"}); err != nil {
+		t.Fatal(err)
+	}
+	r.endPilotIdle(id2)
+	r.advance(24 * time.Hour)
+	ledgerFinalPilots(r.g)
+	if e := r.g.credit.account("gh:5"); e != nil {
+		t.Fatalf("credit of a held host in the ledger: %+v", e)
+	}
+}
+
+// An unclaimed account's final pilot credit counts in the anonymous totals; when its person claims the
+// BOINC user, the entry merges into theirs with its host.
+func TestPilotLedgerUnclaimedThenMerged(t *testing.T) {
+	r := newPilotRig(t, nil)
+	id, cred := r.create()
+	r.bind(id, "8") // no account linked: the pilot makes an unclaimed one
+	n := r.pilotNode(cred, 1)
+	r.g.pilotServed(n, &usageRecord{Time: r.clock(), Outcome: "ok", Credit: 6, Tokens: &creditTokens{}})
+	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, n.id) })
+	r.endPilotIdle(id)
+	r.advance(24 * time.Hour)
+	ledgerFinalPilots(r.g)
+	p, _ := r.g.sci.pilot("boinc", id)
+	if !strings.HasPrefix(p.account, "cx:") {
+		t.Fatalf("pilot account %q, want an unclaimed one", p.account)
+	}
+	if e := r.g.credit.account(p.account); e == nil || e.Total != 6 {
+		t.Fatalf("unclaimed account in the ledger: %+v", e)
+	}
+	anon := r.g.leaderboard(r.clock())["anonymous"].(map[string]any)
+	if anon["credit"] != 6.0 || anon["count"] != 1 {
+		t.Fatalf("anonymous totals: %v", anon)
+	}
+	if err := r.g.accounts.AddAccount("gh:9", r.clock()); err != nil {
+		t.Fatal(err)
+	}
+	r.g.credit.grant("n-own", "gh:9", "", 1, time.Time{}, time.Time{}, r.clock()) // a node of its own
+	rac := r.g.credit.account(p.account).RAC(r.clock()) + r.g.credit.account("gh:9").RAC(r.clock())
+	if !r.g.credit.mergeAccount(p.account, "gh:9") || r.g.credit.mergeAccount(p.account, "gh:9") {
+		t.Fatal("merge: want it to move once")
+	}
+	if e := r.g.credit.account("gh:9"); e == nil || e.Total != 7 || e.TodayAt(r.clock()) != 7 || !near(e.RAC(r.clock()), rac, 1e-9) {
+		t.Fatalf("merged account: %+v", e)
+	}
+	if r.g.credit.account(p.account) != nil {
+		t.Error("the unclaimed account's entry outlives the merge")
+	}
+	if h := r.g.credit.node("host:boinc:h8"); h == nil || h.Account != "gh:9" {
+		t.Errorf("the host did not follow: %+v", h)
+	}
+}
