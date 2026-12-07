@@ -65,6 +65,15 @@ func run(cfgPath string, check bool, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	if cfg.PasswordSecretFile != "" {
+		secret, err := bridge.ReadSecret(cfg.PasswordSecretFile)
+		if err == nil {
+			err = b.UsePasswordSecret(secret)
+		}
+		if err != nil {
+			return fmt.Errorf("password_secret_file: %w", err)
+		}
+	}
 	// Never stage a credential where the download directory is listed.
 	lctx, lcancel := context.WithTimeout(ctx, 30*time.Second)
 	err = tools.CheckNotListed(lctx)

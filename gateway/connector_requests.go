@@ -187,6 +187,7 @@ func (s *scienceDB) addRequest(q *connRequest, now time.Time) error {
 	if err := tx.Commit(); err != nil {
 		return s.fail("request add", q.Connector, err)
 	}
+	s.shown.drop(q.Account, q.Connector) // a password still unread belongs to an older request
 	return nil
 }
 
@@ -561,6 +562,9 @@ func (g *Gateway) handleRequestResult(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		failed, err := g.sci.failRequest(q.ID, msg, now, reqPending) // a yes already taken stands
+		if failed && q.Kind == reqShowPW {
+			g.sci.shown.drop(q.Account, q.Connector) // no older password beside the refusal
+		}
 		g.answerRequest(w, c, q.ID, err, failed || q.State == reqFailed, "failed")
 		return
 	}
@@ -583,11 +587,14 @@ func (g *Gateway) handleRequestResult(w http.ResponseWriter, r *http.Request) {
 		verified := false
 		if q.State == reqPending {
 			if verified, err = g.sci.verifyRequest(q.ID, q.User, "", "", now); err == nil && verified {
-				g.sci.shown.put(q.Account, q.Connector, body.Password, now)
+				g.sci.shown.put(q.ID, q.Account, q.Connector, q.User, body.Password, now)
 				err = g.sci.completeRequest(q.ID, "", "", now)
 			}
 		}
-		g.answerRequest(w, c, q.ID, err, verified || q.State == reqVerified || q.State == reqDone, "ok")
+		// Again after the first: the same password is a retry; another one, or one the gateway no longer
+		// remembers (a restart, or after passwordShown), is a conflict.
+		same := (q.State == reqVerified || q.State == reqDone) && g.sci.shown.sameAnswer(q.ID, body.Password, now)
+		g.answerRequest(w, c, q.ID, err, verified || same, "ok")
 		return
 	}
 	if body.Password != "" {
@@ -759,11 +766,14 @@ func (g *Gateway) pseudonymousAddress(c *connector, account string) string {
 // connectorPasswordRe: a password a connector answers (show_password): printable ASCII, as BOINC wants.
 var connectorPasswordRe = regexp.MustCompile(`^[\x21-\x7e]{8,128}$`)
 
-// passwordShelf keeps a connector's answered password for an account in memory, until the account page
-// takes it (once) or passwordShown passes. A restart loses it: the person asks again.
+// passwordShelf keeps a connector's answered password for a linked user in memory, until the account
+// page takes it (once), a new request or a refusal for the same connector replaces it, or passwordShown
+// passes. A restart loses it: the person asks again. It also keeps each answer's digest for as long, so
+// that a retried answer is told from a different one.
 type passwordShelf struct {
-	mu sync.Mutex
-	m  map[string]shelvedPassword // account "|" connector
+	mu      sync.Mutex
+	m       map[string]shelvedPassword  // account "|" connector "|" user
+	answers map[string]answeredPassword // request id
 }
 
 type shelvedPassword struct {
@@ -771,16 +781,45 @@ type shelvedPassword struct {
 	until time.Time
 }
 
-func (p *passwordShelf) put(account, connector, pw string, now time.Time) {
+type answeredPassword struct {
+	sum   [32]byte
+	until time.Time
+}
+
+func shelfKey(account, connector, user string) string { return account + "|" + connector + "|" + user }
+
+// put shelves request rid's answer pw for account's user of connector.
+func (p *passwordShelf) put(rid, account, connector, user, pw string, now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.m == nil {
-		p.m = map[string]shelvedPassword{}
+		p.m, p.answers = map[string]shelvedPassword{}, map[string]answeredPassword{}
 	}
-	p.m[account+"|"+connector] = shelvedPassword{pw: pw, until: now.Add(passwordShown)}
+	p.m[shelfKey(account, connector, user)] = shelvedPassword{pw: pw, until: now.Add(passwordShown)}
+	p.answers[rid] = answeredPassword{sum: sha256.Sum256([]byte(pw)), until: now.Add(passwordShown)}
 }
 
-// expire forgets the passwords whose time is over.
+// sameAnswer: request rid was answered with pw, within passwordShown (a retry, not a conflict).
+func (p *passwordShelf) sameAnswer(rid, pw string, now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	a, ok := p.answers[rid]
+	return ok && now.Before(a.until) && a.sum == sha256.Sum256([]byte(pw))
+}
+
+// drop forgets the passwords waiting for account's users of connector.
+func (p *passwordShelf) drop(account, connector string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	prefix := account + "|" + connector + "|"
+	for k := range p.m {
+		if strings.HasPrefix(k, prefix) {
+			delete(p.m, k)
+		}
+	}
+}
+
+// expire forgets the passwords and digests whose time is over.
 func (p *passwordShelf) expire(now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -789,13 +828,18 @@ func (p *passwordShelf) expire(now time.Time) {
 			delete(p.m, k)
 		}
 	}
+	for k, v := range p.answers {
+		if !now.Before(v.until) {
+			delete(p.answers, k)
+		}
+	}
 }
 
-// take returns the password waiting for account and connector and forgets it ("" if none).
-func (p *passwordShelf) take(account, connector string, now time.Time) string {
+// take returns the password waiting for account's user of connector and forgets it ("" if none).
+func (p *passwordShelf) take(account, connector, user string, now time.Time) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	k := account + "|" + connector
+	k := shelfKey(account, connector, user)
 	v, ok := p.m[k]
 	delete(p.m, k)
 	if !ok || !now.Before(v.until) {

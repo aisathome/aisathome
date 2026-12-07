@@ -26,8 +26,13 @@ type Gateway struct {
 // NewGateway returns a client for connector id at the gateway's base URL.
 func NewGateway(base, id, key string) *Gateway {
 	return &Gateway{base: strings.TrimRight(base, "/") + "/v1/connectors/" + url.PathEscape(id), key: key,
-		http: &http.Client{Timeout: 30 * time.Second}}
+		http: &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirects}}
 }
+
+// noRedirects keeps every call where it was sent: a redirect would carry the key, and an answer
+// with a password in it, to another URL, perhaps over plain HTTP. The gateway never redirects
+// its API, so a 3xx is an error.
+func noRedirects(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // APIError is an answer other than 2xx.
 type APIError struct {

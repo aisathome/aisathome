@@ -87,6 +87,11 @@ type Config struct {
 	// InviteCodeFile holds the project's invitation code for account creation by RPC, if it has
 	// one (INVITE_CODES_RPC).
 	InviteCodeFile string `json:"invite_code_file,omitempty"`
+	// PasswordSecretFile holds a secret of at least 32 characters (one line) that the passwords of
+	// users made without one are derived from, so that "Show my BOINC password" outlives a new
+	// connector key. Without it they are derived from the connector key. Set once and never
+	// changed: a user made with it can show their password only while it stays the same.
+	PasswordSecretFile string `json:"password_secret_file,omitempty"`
 
 	// DBDSNFile holds a Go MySQL driver DSN ("user:password@tcp(host:3306)/dbname") for the
 	// project's database, best a user that may only SELECT. Without it, the bridge reads

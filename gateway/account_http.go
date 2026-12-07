@@ -962,7 +962,7 @@ Your login: <code>{{.Login}}</code>. This page shows it once; we do not keep it.
 {{else if .Login}}<p class="mut small" data-own-address>Your {{$c.Name}} login is <code data-login>{{.Login}}</code>, {{if .CanShowPassword}}with a password we made for you
 (below); {{else}}with the password you chose when you made the account, if you chose one;
 without one, attach with the command above. {{end}}That address receives no mail; you can change it to your own in your {{$c.Name}} account settings.</p>
-{{if and .CanShowPassword (not $c.Pending)}}<form method="post" action="/account/connectors/{{$c.ID}}/password" data-show-password><button class="btn secondary sm">Show my {{$c.Name}} password</button></form>{{end}}
+{{if and .CanShowPassword (not $c.Pending)}}<form method="post" action="/account/connectors/{{$c.ID}}/password" data-show-password><input type="hidden" name="user" value="{{.User}}"><button class="btn secondary sm">Show my {{$c.Name}} password</button></form>{{end}}
 {{else if .Created}}<p class="mut small">This {{$c.Name}} account uses your own email address.</p>{{end}}
 {{if .Claimed}}<p class="mut small" data-account-key-login>You can log in to the {{$c.Name}} site with your account key in place of a password.</p>{{end}}</div>{{end}}
 {{with $c.Pending}}<p role="status" data-request-pending="{{.Kind}}"><span class="badge busy">Waiting</span> {{$c.Name}} is {{.What}} (asked {{.Since.Format "15:04 UTC"}}).

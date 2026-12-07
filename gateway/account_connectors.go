@@ -319,7 +319,7 @@ func takePasswords(d *pageData, shelf *passwordShelf, account string, now time.T
 	for i := range d.Connectors {
 		for j := range d.Connectors[i].Links {
 			if l := &d.Connectors[i].Links[j]; l.CanShowPassword {
-				l.Password = shelf.take(account, d.Connectors[i].ID, now)
+				l.Password = shelf.take(account, d.Connectors[i].ID, l.User, now)
 			}
 		}
 	}
@@ -334,8 +334,9 @@ func (g *Gateway) handleConnectorPassword(w http.ResponseWriter, r *http.Request
 		return
 	}
 	a, _, _ := g.accounts.Get(id)
-	i := slices.IndexFunc(a.Links, func(l AccountLink) bool { return l.Connector == c.ID })
-	if i < 0 || a.Links[i].Via != LinkCreated || a.Links[i].OwnEmail || a.Links[i].OwnPassword || a.Links[i].CreateRequest == "" {
+	user := r.FormValue("user") // the link whose button it was
+	i := slices.IndexFunc(a.Links, func(l AccountLink) bool { return l.Connector == c.ID && l.User == user })
+	if user == "" || i < 0 || a.Links[i].Via != LinkCreated || a.Links[i].OwnEmail || a.Links[i].OwnPassword || a.Links[i].CreateRequest == "" {
 		g.formError(w, r, id, fmt.Errorf("only a %s account made here without a password has one to show; use your own password or the attach command", c.Accounts.Name))
 		return
 	}

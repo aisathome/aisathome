@@ -353,6 +353,13 @@ the same connector. It never logs a credential, an account key, a weak key, an a
 hash. The account RPCs take their parameters in the query string: the bridge calls them on the
 project's own web server, which should keep those pages out of its access log.
 
+A user made here without a chosen password gets one the bridge derives from the creation request
+(never stored; "Show my BOINC password" on the account page asks for it). `password_secret_file`
+(one line, at least 32 characters, made once and never changed) is what it derives them from, so a new
+connector key leaves them as they are; without it the connector key is, and a new key makes them
+impossible to show. Users made before the secret was set still show theirs while the connector key
+stays the same.
+
 ```json
 {
   "gateway": "https://api.example.org",
@@ -363,6 +370,7 @@ project's own web server, which should keep those pages out of its access log.
   "model": {"url": "https://huggingface.co/<repo>/resolve/<revision>/<file>.gguf", "nbytes": 14252845984, "md5": "<32 hex>"},
   "web_url": "http://apache/project/",
   "invite_code_file": "/run/bridge/invite_code",
+  "password_secret_file": "/run/bridge/password_secret",
   "db_dsn_file": "/run/bridge/db.dsn",
   "validator": "bin/pilot_validator",
   "max_granted_credit": 150000
