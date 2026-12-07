@@ -127,6 +127,18 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
   raising the bound to cover a 16 GiB cache instead (19 GiB) would have kept every 16 GB machine
   out. The cost: machines with 24 GB or more keep a 3 GiB cache (two or three agent
   conversations) rather than up to 4.8 GiB with the defaults;
+- declares a runtime the client can plan with: the work unit's `rsc_fpops_est` is 1.4e14. The
+  client estimates a task's runtime as `rsc_fpops_est` divided by the app version's projected
+  FLOPS, which the scheduler, until it has elapsed-time statistics for the host, sets from the
+  host's CPU benchmark (about 11 times its per-core `p_fpops`), not the GPU, for both tiers alike.
+  The estimate is then at most the pilot's 4 hours on any host (3.5 hours at the client's default
+  1e9, about 40 minutes at a typical 5e9); once it runs, the pilot's fraction done corrects it, and
+  after 10 results the scheduler goes by the host's real elapsed times. The value was 5e17, which
+  the client turned into 526 days on a 2-day deadline: enough to run the task ahead of the
+  volunteer's other projects' GPU work (deadline panic) and to skew their work fetch, and the
+  scheduler refused the task to any host with GPU work queued. `rsc_fpops_bound` stays 1e19, so
+  the client's time limit (`rsc_fpops_bound` over the same FLOPS) stays days above a pilot's run.
+  The template's comment has the formulas and a test checks both values;
 - connects to the gateway that its app version's `job.xml` names (never one from the work unit)
   over the node WebSocket, with the credential the work unit carries;
 - ends after 4 hours (it pauses, lets requests in flight finish, then exits 0), after 30 minutes
@@ -195,7 +207,7 @@ the task with those variables instead of its own environment, so `job.xml` sets 
 |---|---|
 | `job.xml` | the wrapper's job file (part of the app version; the same for both production apps): the production gateway |
 | `job-staging.xml` | the same job file with the staging gateway, for the staging apps' app versions (`app-version.sh --staging`) |
-| `templates/pilot_in.xml` | input template: file 0 the model, a remote sticky file from its pinned Hugging Face URL (`create_work --remote_file URL NBYTES MD5`, open name `model.gguf`); file 1 the credential (open name `credential`); one result, no quorum, 2-day deadline, 6 GiB memory bound (above) |
+| `templates/pilot_in.xml` | input template: file 0 the model, a remote sticky file from its pinned Hugging Face URL (`create_work --remote_file URL NBYTES MD5`, open name `model.gguf`); file 1 the credential (open name `credential`); one result, no quorum, 2-day deadline, 6 GiB memory bound, a runtime estimate of at most 4 hours (above) |
 | `templates/pilot_out.xml` | output template: the summary (`summary.json`, at most 64 KB) |
 | `app-version.sh` | lays out one app version for a project's `apps/` folder, unsigned |
 | `wrapper/` | builds the app's main program, BOINC's stock wrapper, reproducibly with libzip linked in, and tests it in clean distro images (below) |
