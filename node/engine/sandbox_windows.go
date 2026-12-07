@@ -3,7 +3,6 @@ package engine
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 	"unsafe"
 
@@ -134,15 +133,7 @@ func prepareSandbox(sb *Sandbox) (tok windows.Token, applied string, err error) 
 	}
 	applied = sandboxApplied
 	if len(sb.Hide) > 0 {
-		hidden := 0
-		var failed []string
-		for _, f := range sb.Hide {
-			if err := labelNoReadUp(f); err != nil {
-				failed = append(failed, fmt.Sprintf("%s: %v", filepath.Base(f), err))
-				continue
-			}
-			hidden++
-		}
+		hidden, failed := Hide(sb.Hide)
 		applied += fmt.Sprintf("; %d of %d secret files hidden", hidden, len(sb.Hide))
 		if len(failed) > 0 {
 			applied += " (not: " + strings.Join(failed, "; ") + ")"
@@ -150,4 +141,19 @@ func prepareSandbox(sb *Sandbox) (tok windows.Token, applied string, err error) 
 	}
 	tok, err = lowIntegrityToken()
 	return tok, applied, err
+}
+
+// Hide gives each file in paths the no-read-up label (Sandbox.Hide), again if it has it: the BOINC
+// client writes init_data.xml anew when the project's preferences change, and the new file has no
+// label. It returns how many it labelled and, for the others, why not, by position (never a file
+// name: the credential's physical name is its download URL's secret, and the log is public).
+func Hide(paths []string) (hidden int, failed []string) {
+	for i, f := range paths {
+		if err := labelNoReadUp(f); err != nil {
+			failed = append(failed, fmt.Sprintf("file %d: %v", i+1, err))
+			continue
+		}
+		hidden++
+	}
+	return hidden, failed
 }

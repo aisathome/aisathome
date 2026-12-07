@@ -311,6 +311,13 @@ What is different on Windows:
   pilot reaches the engine through, and CUDA in one is untested. As on Linux, the card is listed
   again inside the sandbox before the model loads: a driver whose CUDA does not start at low
   integrity ends the task at once with `no_gpu`.
+- **The engine's port is not exclusive (open).** llama-server sets `SO_REUSEADDR` on its socket
+  (upstream `server-http.cpp`), and on Windows that lets a program of another account on the same
+  machine bind the same `127.0.0.1` port and receive some of the pilot's requests, with the key.
+  It needs a hostile program already running on the volunteer's machine; the Windows installer's
+  engine has the same property. The fix is a transport the pilot alone can reach (llama-server's
+  Unix socket, which Windows has) or an upstream change to `SO_EXCLUSIVEADDRUSE`; until then
+  Windows app versions carry this risk.
 - **The key file** is created with a protected DACL with only the pilot's user (Windows ignores
   the 0600 mode); a slot folder under `%ProgramData%\BOINC` may be readable by the machine's other
   users.

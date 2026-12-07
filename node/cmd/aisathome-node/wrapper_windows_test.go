@@ -127,8 +127,11 @@ func TestWindowsWrapper(t *testing.T) {
 		if d := filepath.Dir(filepath.Join(slot, got["--model"])); d != project {
 			t.Errorf("the model's folder %s, want the project folder %s", d, project)
 		}
-		if strings.Contains(out, filepath.Dir(filepath.Dir(project))) {
-			t.Error("the wrapper's output names the data folder")
+		// What BOINC shows on the public result page: the wrapper's output and the slot's stderr.txt.
+		errTxt, _ := os.ReadFile(filepath.Join(slot, "stderr.txt"))
+		public := out + string(errTxt)
+		if strings.Contains(public, filepath.Dir(filepath.Dir(project))) {
+			t.Error("the public output names the data folder")
 		}
 		for k, v := range want {
 			if got[k] != v {
@@ -144,7 +147,7 @@ func TestWindowsWrapper(t *testing.T) {
 		if p.Network != "ok" {
 			t.Errorf("network after PrepareEnv: %s", p.Network)
 		}
-		if strings.Contains(out, "cred_abc") {
+		if strings.Contains(public, "cred_abc") {
 			t.Error("the wrapper printed the credential's physical name")
 		}
 	})

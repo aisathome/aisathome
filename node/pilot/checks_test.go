@@ -813,3 +813,20 @@ func TestSecretFiles(t *testing.T) {
 		t.Errorf("nothing there: %q", got)
 	}
 }
+
+// Unpack folders left by killed pilots go once they are old; a fresh one (another pilot unpacking
+// now) and the engine folders stay.
+func TestRemoveStaleUnpacks(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{".unpack-old", ".unpack-new", "aisathome-node-bundle-linux-amd64_abc"} {
+		os.MkdirAll(filepath.Join(dir, n, "bin"), 0o755)
+	}
+	old := time.Now().Add(-2 * staleUnpack)
+	os.Chtimes(filepath.Join(dir, ".unpack-old"), old, old)
+	removeStaleUnpacks(dir, time.Now().Add(-staleUnpack))
+	for n, want := range map[string]bool{".unpack-old": false, ".unpack-new": true, "aisathome-node-bundle-linux-amd64_abc": true} {
+		if _, err := os.Stat(filepath.Join(dir, n)); (err == nil) != want {
+			t.Errorf("%s: exists %v, want %v", n, err == nil, want)
+		}
+	}
+}
