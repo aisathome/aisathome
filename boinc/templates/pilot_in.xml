@@ -17,7 +17,31 @@
             <file_number>1</file_number>
             <open_name>credential</open_name>
         </file_ref>
-        <rsc_fpops_est>5e17</rsc_fpops_est>
+        <!--
+          Runtime estimate (boinc/README.md, "How a pilot runs"). The client estimates a task's
+          runtime as rsc_fpops_est / flops (client/result.cpp, estimated_runtime_uncorrected), where
+          flops is the app version's projected FLOPS from the scheduler. Until it has statistics
+          (over 10 results of the app version from the host, or over 100 from all hosts), it sets
+          p_fpops * (avg_ncpus + 10 * gpu_usage) (sched/sched_version.cpp, estimate_flops,
+          RTE_NO_STATS; GPU_CPU_RATIO 10): the host's CPU benchmark per core (Whetstone; 1e9 when
+          the client has not run it, client/cs_benchmark.cpp DEFAULT_FPOPS), not the GPU. Our plan
+          classes (gpu_usage 1, cpu_frac 0.1) give avg_ncpus about 1, so about 11 * p_fpops for
+          every card of both tiers: one value serves 16 GB and 24 GB pilots alike.
+          1.4e14 keeps the estimate at most the pilot's 4 h max_serve on any host with
+          p_fpops >= 1e9 (3.5 h at 1e9, 3.9 h even at avg_ncpus 0; about 40 min at a typical
+          5e9). A shorter estimate is the safe side: max_wus_in_progress_gpu 1 stops a host from
+          fetching more pilots, and the pilot's fraction done (elapsed / max_serve) corrects the
+          estimate while it runs. With statistics, the scheduler goes by the pilots' real elapsed
+          times instead. The old 5e17 gave 45.5M s (526 days) on a 2-day deadline, and the
+          scheduler refused it to any host with GPU work queued (sched/sched_check.cpp,
+          check_deadline).
+          rsc_fpops_bound: the client aborts a task after rsc_fpops_bound / flops seconds
+          (client/app.cpp, max_elapsed_time). The scheduler caps a host's flops at 250 times the
+          plan class's projection (ET_RATIO_LIMIT), about 10 * p_fpops at cpu_frac 0.1, so even a
+          host whose pilots all ended at once and a 2e10 CPU get 1e19 / 5e13 = 55 h, well above a
+          pilot's 4 h plus its drain. node/pilot/workunit_test.go checks both.
+        -->
+        <rsc_fpops_est>1.4e14</rsc_fpops_est>
         <rsc_fpops_bound>1e19</rsc_fpops_bound>
         <rsc_memory_bound>6442450944</rsc_memory_bound>
         <rsc_disk_bound>17.5e9</rsc_disk_bound>
