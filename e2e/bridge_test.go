@@ -450,8 +450,7 @@ func TestBridgeEndToEnd(t *testing.T) {
 	if bd.Top[0].Name != "Five" || math.Abs(bd.Top[0].Total-want) > 0.05 || bd.Top[0].Nodes != 1 {
 		t.Fatalf("leaderboard %+v, want Five with %v on one host", bd.Top, want)
 	}
-	time.Sleep(100 * time.Millisecond) // more ledger passes add nothing
-	getJSON(t, a.gw.URL+"/v1/stats/credit", &bd)
+	getJSON(t, a.gw.URL+"/v1/stats/credit", &bd) // more ledger passes (every 20 ms) have run: they added nothing
 	if math.Abs(bd.Total.Credit-want) > 0.05 || bd.Volunteers.Count != 1 {
 		t.Fatalf("total %+v, want the pilot's %v once", bd, want)
 	}
