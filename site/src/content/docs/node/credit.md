@@ -125,9 +125,10 @@ pilot's credit and whether it is final.
 
 ### Does BOINC credit count on this site?
 
-Yes, once it is final. Within a minute, the same number is added once to this site's credit:
-your account's today and total, the totals on the [network page](/network/), and, if you set a
-username, the leaderboard and the [statistics files](#statistics-files). It counts once: a
+Yes, once it is final. Within a minute or two, the same number is added once to this site's
+credit: your account's today and total, the totals on the [network page](/network/), and, if you
+set a username, the leaderboard. The [statistics files](#statistics-files) have it at their next
+hourly rebuild. It counts once: a
 pilot's answers never also count as a node's. Credit that was withheld adds nothing.
 
 - **Not linked yet?** Your pilots' credit counts in the anonymous totals. When you link or claim

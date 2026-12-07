@@ -91,15 +91,20 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   told, once to the ledger: to the account the pilot served (its linked account, or the unclaimed
   account its BOINC user's pilots made, which counts as anonymous) as credit granted then, so it
   counts in that day's credit and the recent average from then on, as BOINC grants credit when it
-  validates a result. The pilot's record marks it (`ledger_at`) before the credit goes in, so a pass
-  run again or after a restart adds nothing; a crash before the ledger's save (made at once after
-  the pass) can lose a pilot's credit from the site, never count it twice. Withheld credit (final 0)
-  adds nothing. The same consent applies as for nodes: on the leaderboard and in `/stats/` only with
+  validates a result. The ledger (`credit.json`) records the pilot with the credit it adds and is
+  saved; only then is the pilot's record marked (`ledger_at`), which takes it out of later passes.
+  A crash before the save loses both and the next pass adds the pilot; one after it only marks it.
+  The ledger remembers its pilots for 30 days, longer than the science database's copies go back,
+  so a restored copy adds none twice. Withheld credit (final 0) adds nothing. A connector removed
+  from the config waits the longest hold allowed (14 days) before its pilots go in. The
+  leaderboard shows it within a minute or two, `/stats/` at its next hourly rebuild. The same consent applies as for nodes: on the leaderboard and in `/stats/` only with
   a username. The site counts the gateway's final number; BOINC grants it only for a result that
   came back (a task that failed on the host after serving gets nothing there).
 - **BOINC hosts.** Each connector host (BOINC host id) an account's pilots ran on is one host of the
-  account in the ledger (`host:<connector>:<host id>`) and in `host.gz`, with the ledger's own number
-  like a node, never BOINC's host id. Two pilots on one BOINC host add up on that host.
+  account in the ledger (`host:<connector>:<host id>:<account>`; no node may take an id starting
+  with `host:`) and in `host.gz`, with the ledger's own number like a node, never BOINC's host id.
+  Two pilots on one BOINC host add up on that host; a host whose BOINC user is linked to another
+  account later starts a new host there.
 - **A claim moves it.** When a person claims a BOINC user whose unclaimed account has credit in the
   ledger, the entry merges into the person's (totals add up, today's credit on the same UTC day,
   recent averages decayed to the same time), and its hosts move with it.

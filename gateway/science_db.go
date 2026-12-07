@@ -227,7 +227,7 @@ var scienceMigrations = []string{
 	// 9: when a pilot's final credit went into the public ledger (pilot_ledger.go), so that it goes in
 	// once; NULL until then. The index holds only the ended pilots still to add.
 	`ALTER TABLE pilots ADD COLUMN ledger_at TEXT;
-	CREATE INDEX pilots_to_ledger ON pilots (ended_at, id) WHERE state = 'ended' AND ledger_at IS NULL;`,
+	CREATE INDEX pilots_to_ledger ON pilots (connector, ended_at, id) WHERE state = 'ended' AND ledger_at IS NULL;`,
 }
 
 // scienceDB is the open database.

@@ -5,13 +5,14 @@
 // credit granted at that moment: it counts in today's credit and the recent average from then, as
 // BOINC grants credit when a result is validated.
 //
-// Never twice:
+// Never twice, never lost:
 //   - a pilot's answers go into its record only, never into the ledger (relay.commit), so the same
 //     tokens are not also a node's credit;
-//   - the record's ledger_at is set before the credit goes in, in one conditional write: a pilot
-//     whose write did not change the row (another pass, or a restart that read it first) adds
-//     nothing. A crash between the write and the ledger's next save loses that pilot's credit from
-//     the site (the ledger is saved at once after a pass), never doubles it.
+//   - the ledger records the pilot (creditFile.Pilots) in the same step as the credit it adds, and is
+//     saved; only then is the pilot's record marked (ledger_at), which takes it out of later passes. A
+//     crash before the save loses both, and the next pass adds the pilot; one after it finds the pilot
+//     in the ledger and only marks it. The ledger keeps the pilot for pilotLedgerKeep, so a restored
+//     copy of the science database, whose marks are older, adds nothing either.
 //
 // The credit is what the connector is told (GET .../credit): the record's, after the caps (150,000
 // a pilot by default), 0 when withheld (a guard or model-check hold, or a held host): a withheld
@@ -19,8 +20,8 @@
 // that came back (a task that failed on the host after it served gets nothing there).
 //
 // Hosts: each connector host (BOINC's host id) the account's pilots ran on is one host in the ledger,
-// keyed "host:<connector>:<host id>", and so one host of the account in host.gz, with a number of
-// the ledger's own like a node's (never BOINC's host id). A claim that merges an unclaimed account
+// keyed "host:<connector>:<host id>:<account>", and so one host of the account in host.gz, with a
+// number of the ledger's own like a node's (never BOINC's host id). A claim that merges an unclaimed account
 // into a person's (connector_requests.go) merges its ledger entry too (creditLedger.mergeAccount).
 //
 // SPDX-License-Identifier: Apache-2.0
@@ -33,31 +34,62 @@ import (
 const (
 	// pilotLedgerEvery: how often final pilot credit is looked for.
 	pilotLedgerEvery = time.Minute
-	// pilotLedgerBatch bounds one pass; the rest wait for the next.
+	// pilotLedgerBatch bounds one connector's pilots in one pass; the rest wait for the next.
 	pilotLedgerBatch = 500
+	// pilotLedgerKeep: how long the ledger remembers which pilots it has (creditFile.Pilots): far
+	// longer than the science database's copies go back (scienceBackupsKept days), so a restored
+	// copy, whose ledger_at marks are older, adds none of them again.
+	pilotLedgerKeep = 30 * 24 * time.Hour
+	// pilotHostPrefix starts a pilot host's ledger key; no node may take an id that starts with it
+	// (nodeconn.go).
+	pilotHostPrefix = "host:"
 )
 
-// pilotsToLedger returns ended pilots whose credit has not gone into the ledger, that ended at or
-// before endedBy, oldest end first, at most limit.
-func (s *scienceDB) pilotsToLedger(endedBy time.Time, limit int) ([]*Pilot, error) {
+// ledgerConnectors lists the connectors that have ended pilots not yet in the ledger.
+func (s *scienceDB) ledgerConnectors() ([]string, error) {
+	ctx, cancel := pilotCtx()
+	defer cancel()
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT connector FROM pilots WHERE state = 'ended' AND ledger_at IS NULL`)
+	if err != nil {
+		return nil, s.fail("pilot ledger", "", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, s.fail("pilot ledger", "", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// pilotsToLedger returns connector's ended pilots not yet in the ledger whose credit is final at the
+// latest by cutoff (now less the connector's hold): their last disconnect, or their end if they never
+// connected (creditView), at or before it. Oldest end first, at most limit.
+func (s *scienceDB) pilotsToLedger(connector string, cutoff time.Time, limit int) ([]*Pilot, error) {
 	ctx, cancel := pilotCtx()
 	defer cancel()
 	rows, err := s.db.QueryContext(ctx, `SELECT `+pilotCols+` FROM pilots
-		WHERE state = 'ended' AND ledger_at IS NULL AND ended_at <= ? ORDER BY ended_at, id LIMIT ?`, ptime(endedBy), limit)
+		WHERE connector = ? AND state = 'ended' AND ledger_at IS NULL
+		AND (CASE WHEN disconnected_at IS NULL OR first_connected_at IS NULL THEN COALESCE(ended_at, created_at)
+			ELSE disconnected_at END) <= ?
+		ORDER BY ended_at, id LIMIT ?`, connector, ptime(cutoff), limit)
 	if err != nil {
-		return nil, s.fail("pilot ledger", "", err)
+		return nil, s.fail("pilot ledger", connector, err)
 	}
 	defer rows.Close()
 	var out []*Pilot
 	for rows.Next() {
 		p, err := scanPilot(rows)
 		if err != nil {
-			return nil, s.fail("pilot ledger", "", err)
+			return nil, s.fail("pilot ledger", connector, err)
 		}
 		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, s.fail("pilot ledger", "", err)
+		return nil, s.fail("pilot ledger", connector, err)
 	}
 	return out, nil
 }
@@ -89,75 +121,92 @@ func pilotCreditNow(g *Gateway, p *Pilot, hold time.Duration, now time.Time) pil
 	return p.creditView(now, hold)
 }
 
-// pilotHold is how long after its last disconnect connector id's pilots' credit becomes final (the
-// default for a connector since removed from the config).
+// pilotHold is how long after its last disconnect connector id's pilots' credit becomes final. For a
+// connector since removed from the config, the longest hold allowed: its own is not known, and credit
+// added early cannot be taken back.
 func pilotHold(t *connectorTable, id string) time.Duration {
 	if t != nil && t.byID[id] != nil {
 		return t.byID[id].creditHold()
 	}
-	return time.Duration(defaultCreditHoldMinutes) * time.Minute
+	return maxCreditHoldMinutes * time.Minute
 }
 
-// pilotLedgerHost is the ledger key of the connector host p ran on.
+// pilotLedgerHost is the ledger key of the connector host p ran on, for p's account: a host that moves
+// to another account (its connector user linked elsewhere) starts a new entry there.
 func pilotLedgerHost(p *Pilot) string {
-	if p.Host == "" {
-		return "host:" + p.Connector + ":" + p.ID // not bound: it served nothing, so this is never used
+	host := p.Host
+	if host == "" {
+		host = p.ID // not bound: it served nothing, so this is never used
 	}
-	return "host:" + p.Connector + ":" + p.Host
+	return pilotHostPrefix + p.Connector + ":" + host + ":" + p.account
 }
 
-// ledgerFinalPilots adds the credit of pilots that became final to the ledger, once each.
+// ledgerFinalPilots adds the credit of pilots that became final to the ledger, once each: the ledger
+// records each pilot with the credit it adds, is saved, and only then is the pilot's record marked
+// (ledger_at), which takes it out of later passes.
 func ledgerFinalPilots(g *Gateway) {
-	now := g.pilotNow()
-	// Nothing ends sooner than the shortest hold allowed after its end.
-	ps, err := g.sci.pilotsToLedger(now.Add(-minCreditHoldMinutes*time.Minute), pilotLedgerBatch)
-	if err != nil || len(ps) == 0 {
+	conns, err := g.sci.ledgerConnectors()
+	if err != nil || len(conns) == 0 {
 		return
 	}
 	// Not while a claim moves an unclaimed account's records and ledger entry into a person's
 	// (finishRequest): credit read for the old account would land after its entry merged.
 	g.linkMu.Lock()
 	defer g.linkMu.Unlock()
-	conns := g.connCfgs.Load()
+	tbl := g.connCfgs.Load()
+	var done []string
 	added, total := 0, 0.0
-	for _, p := range ps {
-		hold := pilotHold(conns, p.Connector)
-		if !p.creditView(now, hold).Final {
-			continue
-		}
-		// The record as it is now: a claim may have moved it to the person's account, or a hold
-		// withheld its credit, since the read.
-		cur, err := g.sci.pilot("", p.ID)
+	for _, cid := range conns {
+		hold := pilotHold(tbl, cid)
+		ps, err := g.sci.pilotsToLedger(cid, g.pilotNow().Add(-hold), pilotLedgerBatch)
 		if err != nil {
 			continue
 		}
-		cv := pilotCreditNow(g, cur, hold, now)
-		if !cv.Final {
-			continue
-		}
-		ok, err := g.sci.markLedgered(p.ID, now)
-		if err != nil || !ok {
-			continue
-		}
-		if c := *cv.Credit; c > 0 && cur.account != "" {
-			grantPilot(g, cur, c, now)
-			added++
-			total += c
+		for _, p := range ps {
+			if g.credit.hasPilot(p.ID) { // in the ledger, its mark not yet written
+				done = append(done, p.ID)
+				continue
+			}
+			now := g.pilotNow()
+			cv := pilotCreditNow(g, p, hold, now)
+			if !cv.Final {
+				continue
+			}
+			c := *cv.Credit
+			if p.account == "" {
+				c = 0
+			}
+			if grantPilot(g, p, c, now) && c > 0 {
+				added++
+				total += c
+			}
+			done = append(done, p.ID)
 		}
 	}
-	if added == 0 {
+	if len(done) == 0 {
 		return
 	}
 	if err := g.credit.save(); err != nil {
-		g.log.Warn("saving credit failed", "err", err)
+		// Not marked: the ledger in memory has them, and the next pass saves and marks them.
+		g.log.Warn("saving credit failed; pilot credit marked on a later pass", "err", err)
+		return
 	}
-	g.log.Info("final pilot credit added to the ledger", "pilots", added, "credit", total)
+	for _, id := range done {
+		if _, err := g.sci.markLedgered(id, g.pilotNow()); err != nil {
+			break // the ledger remembers them (pilotLedgerKeep); the next pass marks them
+		}
+	}
+	g.credit.prunePilots(g.pilotNow(), pilotLedgerKeep)
+	if added > 0 {
+		g.log.Info("final pilot credit added to the ledger", "pilots", added, "credit", total)
+	}
 }
 
-// grantPilot adds pilot p's final credit c to the ledger: its account and its connector host.
-func grantPilot(g *Gateway, p *Pilot, c float64, now time.Time) {
+// grantPilot records pilot p in the ledger with its final credit c, for its account and its connector
+// host; false if the ledger had it.
+func grantPilot(g *Gateway, p *Pilot, c float64, now time.Time) bool {
 	var acctSince time.Time
-	if g.accounts != nil {
+	if g.accounts != nil && p.account != "" {
 		if a, _, ok := g.accounts.Get(p.account); ok {
 			acctSince = a.Created
 		}
@@ -166,5 +215,5 @@ func grantPilot(g *Gateway, p *Pilot, c float64, now time.Time) {
 	if p.First != nil {
 		hostSince = *p.First
 	}
-	g.credit.grant(pilotLedgerHost(p), p.account, "", c, acctSince, hostSince, now)
+	return g.credit.grantPilot(p.ID, pilotLedgerHost(p), p.account, c, acctSince, hostSince, now)
 }
