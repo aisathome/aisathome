@@ -73,6 +73,11 @@ func (e *emailSignIn) send(ctx context.Context, m emailMsg) error {
 	if err != nil {
 		return err
 	}
+	return e.deliver(ctx, m.to, msg)
+}
+
+// deliver sends one built message to one address (the sign-in mail, a ban notice: bannotice.go).
+func (e *emailSignIn) deliver(ctx context.Context, to string, msg []byte) error {
 	d := net.Dialer{Timeout: smtpDialTimeout}
 	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(e.cfg.SMTPHost, strconv.Itoa(e.cfg.SMTPPort)))
 	if err != nil {
@@ -102,7 +107,7 @@ func (e *emailSignIn) send(ctx context.Context, m emailMsg) error {
 	if err := c.Mail(e.from.Address); err != nil {
 		return err
 	}
-	if err := c.Rcpt(m.to); err != nil {
+	if err := c.Rcpt(to); err != nil {
 		return err
 	}
 	w, err := c.Data()

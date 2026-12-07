@@ -38,8 +38,13 @@ const accountsUsage = `usage: aisathome-gateway accounts [-config gateway.json |
                        room, otherwise on the waitlist; for end-to-end tests of the queue
   activate <id>        let one account in now (also beyond the limit)
   waitlist <id>        move an account back to the waitlist
-  ban <id>             close an account and delete its keys and node tokens (it cannot sign
-                       up again); its connected nodes are dropped within seconds
+  ban <id> ["<rule>"]  close an account and delete its keys and node tokens (it cannot sign
+                       up again); its connected nodes are dropped within seconds. With the rule
+                       it broke (one line, e.g. "the terms of use, 4.2: keeping prompts"), each
+                       of its connector users (BOINC) with a real address gets one email with
+                       that rule and the appeal route (30 days, contact@aisathome.org), where the
+                       connector's ban_notices is on. An account linked to a connector needs the
+                       rule. Holds never send it; a ban sends it at most once
   username-clear <id>  remove an account's public username (offensive or impersonating);
                        it leaves the leaderboard and exports at their next regeneration
   contacts [id]        the addresses of accounts that asked to be emailed about important
@@ -413,11 +418,31 @@ func runAccounts(args []string, out, msg io.Writer) error {
 			return store.Unlink(a[1], a[2], a[3])
 		}
 		return store.Link(a[1], a[2], a[3], time.Now())
-	case "activate", "waitlist", "ban":
+	case "ban":
+		if len(a) == 3 {
+			if err := store.BanAccount(a[1], a[2], time.Now()); err != nil {
+				return err
+			}
+			acct, _, _ := store.Get(a[1])
+			n := 0
+			if acct.Ban != nil {
+				n = len(acct.Ban.Notices)
+			}
+			fmt.Fprintf(out, "banned; %d connector user(s) to tell by email, once, where the connector's ban_notices is on\n", n)
+			return nil
+		}
 		if err := need(1); err != nil {
 			return err
 		}
-		status := map[string]string{"activate": gateway.StatusActive, "waitlist": gateway.StatusWaitlisted, "ban": gateway.StatusBanned}[a[0]]
+		if acct, _, ok := store.Get(a[1]); ok && len(acct.Links) > 0 && acct.Status != gateway.StatusBanned {
+			return fmt.Errorf("%s is linked to a connector's user: give the rule it broke, which its email names: ban %s \"<rule>\"", a[1], a[1])
+		}
+		return store.SetStatus(a[1], gateway.StatusBanned)
+	case "activate", "waitlist":
+		if err := need(1); err != nil {
+			return err
+		}
+		status := map[string]string{"activate": gateway.StatusActive, "waitlist": gateway.StatusWaitlisted}[a[0]]
 		return store.SetStatus(a[1], status)
 	}
 	fs.Usage()

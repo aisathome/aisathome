@@ -19,7 +19,10 @@
 //     refused with the reason "email_taken"); a claim looks the user up by the account key the person
 //     gave (am_get_info.php), or by the address and password hash they gave (lookup_account.php);
 //     "Show my BOINC password" derives again the password it chose for a user made without one,
-//     checks it with lookup_account.php and answers it, never logging it.
+//     checks it with lookup_account.php and answers it, never logging it;
+//   - ban notices: for each BOINC user of an account the gateway's operator banned with a rule, it
+//     posts the user's address, which the gateway mails the rule and the appeal route once
+//     (bannotice.go).
 //
 // It reads BOINC's database and never writes it; BOINC's own tools make and cancel work units.
 // It never logs a credential, an account key, a weak key, an address or a password hash.
@@ -106,6 +109,7 @@ type counters struct {
 	created, cancelled, bound, reported, answered, credited, validated, stuck, errors int
 	held                                                                              int // pilots the gateway ended at their bind: their BOINC host or user is held
 	withheld                                                                          int // credit files that say "withheld" (the validator marks those results invalid)
+	banNotices                                                                        int // ban notices handed to the gateway
 	wanted                                                                            int
 	open                                                                              map[string]int
 }
@@ -163,6 +167,7 @@ func (b *Bridge) Step(ctx context.Context) {
 		b.lastDemand = now
 		b.part(ctx, "demand", b.Demand)
 		b.part(ctx, "credit", b.Credit)
+		b.part(ctx, "ban notices", b.BanNotices)
 		b.logStatus()
 	}
 	if now.Sub(b.lastCleanup) >= cleanupEvery {
@@ -185,7 +190,7 @@ func (b *Bridge) logStatus() {
 	b.log.Info("bridge status", "open", b.st.open, "wanted", b.st.wanted, "created", b.st.created,
 		"cancelled", b.st.cancelled, "bound", b.st.bound, "reported", b.st.reported, "answered", b.st.answered,
 		"credit_files", b.st.credited, "withheld", b.st.withheld, "held_hosts_binds", b.st.held, "validated", b.st.validated,
-		"stuck", b.st.stuck, "errors", b.st.errors)
+		"stuck", b.st.stuck, "ban_notices", b.st.banNotices, "errors", b.st.errors)
 	open := b.st.open
 	b.st = counters{open: open}
 }

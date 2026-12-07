@@ -61,6 +61,11 @@ func (g *Gateway) loadKeysLocked(cfg Config) error {
 	if len(cfg.Connectors) > 0 && g.accounts == nil {
 		return errors.New("connectors need accounts: a pilot serves as a node of an account")
 	}
+	for _, c := range cfg.Connectors {
+		if c.BanNotices && g.email == nil {
+			return fmt.Errorf("connector %q: ban_notices needs accounts.email (the mail goes through its SMTP server)", c.ID)
+		}
+	}
 	var hashed map[string]KeyInfo
 	var sum [32]byte
 	if cfg.KeysFile != "" {
