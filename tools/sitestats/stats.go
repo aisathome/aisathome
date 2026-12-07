@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"net"
 	"net/url"
 	"path"
 	"regexp"
@@ -161,7 +162,10 @@ type Aggregator struct {
 	Stats *Stats
 	State *State
 	Rand  io.Reader // the salt's source (crypto/rand)
-	seen  map[string]bool
+	// Backlog: this run left log lines unread (the read cap), so a past day may still get
+	// lines and keeps its full counts until a run catches up.
+	Backlog bool
+	seen    map[string]bool
 }
 
 // NewAggregator continues from the saved stats and state.
@@ -298,15 +302,15 @@ func (a *Aggregator) newDay(day string) {
 }
 
 // Finish ends a run: when the UTC day has changed, the old salt and hashes are destroyed even
-// without new traffic, and the past days' referring domains per page are cut to the top
-// maxPageReferrers. It also copies the hashes back into the state for the next run.
+// without new traffic, and (once no log lines wait) the past days' referring domains per page
+// and 404 paths are cut to their tops. It also copies the hashes back into the state.
 func (a *Aggregator) Finish(now time.Time) {
 	today := now.UTC().Format(time.DateOnly)
 	if a.State.Day < today {
 		a.newDay(today)
 	}
 	for key, d := range a.Stats.Days {
-		if key >= today {
+		if key >= today || a.Backlog {
 			continue // still counting
 		}
 		for _, m := range d.PageReferrers {
@@ -390,24 +394,71 @@ func normalizePath(uri string) (string, bool) {
 	return p, true
 }
 
-// shortPath is a 404's path as stored and printed: valid UTF-8, anything that does not print
-// (a terminal control, a direction mark) as "?", and cut to maxNotFoundPathLen bytes with "…".
-// The path has no query string already (normalizePath).
+// shortPath is a 404's path as stored and printed: a path segment that holds an email address,
+// an IP address, a long number or a token-like string is replaced by a placeholder (redact), the
+// rest is valid UTF-8 with anything that does not print (a terminal control, a direction mark)
+// as "?", and the whole is at most maxNotFoundPathLen bytes ("…" at the end when cut). The path
+// has no query string already (normalizePath).
 func shortPath(p string) string {
+	segs := strings.Split(p, "/")
+	for i, seg := range segs {
+		segs[i] = redact(seg)
+	}
 	p = strings.Map(func(r rune) rune {
 		if r == utf8.RuneError || !unicode.IsPrint(r) {
 			return '?'
 		}
 		return r
-	}, strings.ToValidUTF8(p, "?"))
+	}, strings.ToValidUTF8(strings.Join(segs, "/"), "?"))
 	if len(p) <= maxNotFoundPathLen {
 		return p
 	}
-	cut := maxNotFoundPathLen
+	const ellipsis = "…"
+	cut := maxNotFoundPathLen - len(ellipsis)
 	for cut > 0 && !utf8.RuneStart(p[cut]) {
 		cut--
 	}
-	return p[:cut] + "…"
+	return p[:cut] + ellipsis
+}
+
+var uuidRe = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
+// redact replaces a path segment that may say who someone is or hold a secret: "{email}" for one
+// with an "@", "{ip}" for an IP address, "{token}" for a UUID or a word (between - _ . ~ +) of 16
+// or more characters mixing letters and digits, or of 16 or more hex digits, and "{number}" for
+// a word of 7 or more digits (a phone or account number). Page slugs and dates are left alone.
+func redact(seg string) string {
+	switch {
+	case strings.Contains(seg, "@"):
+		return "{email}"
+	case net.ParseIP(seg) != nil:
+		return "{ip}"
+	case uuidRe.MatchString(seg):
+		return "{token}"
+	}
+	for _, w := range strings.FieldsFunc(seg, func(r rune) bool { return strings.ContainsRune("-_.~+", r) }) {
+		digits, letters, hex := 0, 0, 0
+		for _, r := range w {
+			switch {
+			case r >= '0' && r <= '9':
+				digits++
+				hex++
+			case r >= 'a' && r <= 'f', r >= 'A' && r <= 'F':
+				letters++
+				hex++
+			case unicode.IsLetter(r):
+				letters++
+			}
+		}
+		n := utf8.RuneCountInString(w)
+		switch {
+		case n >= 16 && (hex == n || digits > 0 && letters > 0):
+			return "{token}"
+		case n >= 7 && digits == n:
+			return "{number}"
+		}
+	}
+	return seg
 }
 
 func excluded(p string) bool {

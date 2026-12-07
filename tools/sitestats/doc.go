@@ -27,8 +27,10 @@
 //   - visitors: an estimate of unique visitors, see below;
 //   - feed: requests for the RSS feed (/devlog/rss.xml);
 //   - not_found: answers 404 to browsers that are not known bots, as one number;
-//   - not_found_paths: the same 404s by path, with the query string removed, anything that
-//     does not print replaced by "?", and cut to 100 bytes. While the UTC day runs, up to 200
+//   - not_found_paths: the same 404s by path, with the query string removed, a path segment
+//     that looks like an email address, an IP address, a long number or a token replaced by
+//     "{email}", "{ip}", "{number}" or "{token}", anything that does not print replaced by "?",
+//     and cut to 100 bytes. While the UTC day runs, up to 200
 //     paths are counted exactly (new ones beyond that go under "(other)"); once the day is
 //     over, the 50 most requested keep their names and the rest are added together under
 //     "(other)". Only the path: never who asked for it;
