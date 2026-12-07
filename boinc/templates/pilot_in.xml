@@ -36,13 +36,19 @@
           scheduler refused it to any host with GPU work queued (sched/sched_check.cpp,
           check_deadline).
           rsc_fpops_bound: the client aborts a task after rsc_fpops_bound / flops seconds
-          (client/app.cpp, max_elapsed_time). The scheduler caps a host's flops at 250 times the
-          plan class's projection (ET_RATIO_LIMIT), about 10 * p_fpops at cpu_frac 0.1, so even a
-          host whose pilots all ended at once and a 2e10 CPU get 1e19 / 5e13 = 55 h, well above a
-          pilot's 4 h plus its drain. node/pilot/workunit_test.go checks both.
+          (client/app.cpp, max_elapsed_time). With statistics, flops is about rsc_fpops_est over
+          the mean elapsed time of earlier results (scaled by the GPU's peak FLOPS against the
+          app version's mean, when the version's statistics are used), so the limit is about
+          rsc_fpops_bound / rsc_fpops_est times that mean. 1e22 (7e7 times the estimate) keeps it
+          days above a pilot's 4 h plus drain even for a host whose pilots averaged a minute, on a
+          card 10 times the mean. Statistics gathered under the old 5e17 count until they age out
+          (the ratio was 20); 1e22 gives them 2e4, 33 h in that case. Where the scheduler caps
+          flops at 250 times the plan class's projection (ET_RATIO_LIMIT; about 10 * p_fpops at
+          cpu_frac 0.1), a 2e10 CPU still gets 1e22 / 5e13 s, years.
+          node/pilot/workunit_test.go checks all of this.
         -->
         <rsc_fpops_est>1.4e14</rsc_fpops_est>
-        <rsc_fpops_bound>1e19</rsc_fpops_bound>
+        <rsc_fpops_bound>1e22</rsc_fpops_bound>
         <rsc_memory_bound>6442450944</rsc_memory_bound>
         <rsc_disk_bound>17.5e9</rsc_disk_bound>
         <delay_bound>172800</delay_bound>
