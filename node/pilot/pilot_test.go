@@ -720,6 +720,23 @@ func TestEngineFailureAfterServing(t *testing.T) {
 	}
 }
 
+// The served marker is written while the pilot runs, soon after its first answer: on Windows the
+// wrapper ends a task with TerminateProcess, and a later run must still know that this one served.
+func TestServedMarkerWhileRunning(t *testing.T) {
+	r := newRig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := r.run(ctx)
+	connected(t, r.gw)
+	r.gw.request(t, "one")
+	r.gw.until(t, "the answer to end", func() bool { return r.gw.done["one"] == protocol.TypeDone })
+	testkit.EventuallyWithin(t, 5*time.Second, "the served marker while the pilot runs, after its first answer", func() bool {
+		_, err := os.Stat(r.o.Checkpoint + ".served")
+		return err == nil
+	})
+	cancel()
+	wait(t, ch, 15*time.Second)
+}
+
 // A restarted task whose earlier run served: an engine failure now (at start, or after starting)
 // still exits 0. One that never served exits 1 (TestEngineFailure) and leaves no record.
 func TestEngineFailureAfterAnEarlierRunServed(t *testing.T) {

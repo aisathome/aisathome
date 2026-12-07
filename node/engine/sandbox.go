@@ -36,6 +36,10 @@ type Sandbox struct {
 	OwnThreads bool
 	// Port is the only TCP port the engine may bind (its 127.0.0.1 port); 0: no network rules.
 	Port int
+	// Hide: files the engine must not read though the agent's account can (Windows, where reads
+	// are not otherwise limited: each gets a no-read-up label, sandbox_windows.go). Linux ignores
+	// it: Landlock already allows only Read.
+	Hide []string
 }
 
 // LlamaSandbox is the sandbox for llama-server at exe. With libDir (the node's bundle, as the pilot

@@ -330,6 +330,9 @@ func TestBasePaths(t *testing.T) {
 		`engine sandbox: labelling C:\Users\alice\BOINC\slots\0\engine-tmp: Access is denied.`: `engine sandbox: labelling ...\engine-tmp: Access is denied.`,
 		`fork/exec C:/ProgramData/BOINC/projects/x/engine/bin/llama-server.exe: not found`:     `fork/exec ...\llama-server.exe: not found`,
 		`open \\nas\boinc\slots\1\x.gguf: denied`:                                              `open ...\x.gguf: denied`,
+		`fork/exec C:\Users\Alice Smith\BOINC\engine\llama-server.exe: not found`:              `fork/exec ...\llama-server.exe: not found`,
+		`open C:\Users\Alice Smith\BOINC\x.gguf failed`:                                        `open ...\x.gguf failed`,
+		`copy C:\a b\c to D:\e f\g`:                                                            `copy ...\c to ...\g`,
 	} {
 		if got := basePaths(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
@@ -760,5 +763,53 @@ func TestStaleLockNotRemovable(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the lock wait did not end at its deadline")
+	}
+}
+
+// The files the Windows sandbox hides from the engine: the slot's init_data.xml (the account key)
+// and the credential, with the project file a BOINC soft link leads to; never a file outside the
+// project folder, which the pilot would not have read either, nor a file that does not exist.
+func TestSecretFiles(t *testing.T) {
+	base := t.TempDir()
+	slot, project := filepath.Join(base, "slots", "0"), filepath.Join(base, "projects", "example.org_x")
+	for _, d := range []string{slot, project} {
+		os.MkdirAll(d, 0o755)
+	}
+	os.WriteFile(filepath.Join(slot, "init_data.xml"), []byte("<app_init_data/>"), 0o644)
+	os.WriteFile(filepath.Join(project, "pc_abc"), []byte(testCred+"\n"), 0o600)
+	os.WriteFile(filepath.Join(base, "home"), []byte("x"), 0o600)
+	link := func(name, target string) string {
+		p := filepath.Join(slot, name)
+		os.WriteFile(p, []byte("<soft_link>"+target+"</soft_link>\n"), 0o644)
+		return p
+	}
+	abs := func(ps ...string) []string {
+		var out []string
+		for _, p := range ps {
+			a, _ := filepath.Abs(p)
+			if r, err := filepath.EvalSymlinks(a); err == nil {
+				a = r
+			}
+			out = append(out, a)
+		}
+		return out
+	}
+	norm := func(ps []string) []string {
+		var out []string
+		for _, p := range ps {
+			out = append(out, abs(p)...)
+		}
+		return out
+	}
+	cred := link("credential", "../../projects/example.org_x/pc_abc")
+	if got, want := norm(secretFiles(slot, cred, project)), abs(filepath.Join(slot, "init_data.xml"), cred, filepath.Join(project, "pc_abc")); !slices.Equal(got, want) {
+		t.Errorf("soft link: %q, want %q", got, want)
+	}
+	out := link("out", "../../home")
+	if got, want := norm(secretFiles(slot, out, project)), abs(filepath.Join(slot, "init_data.xml"), out); !slices.Equal(got, want) {
+		t.Errorf("a link out of the project: %q, want %q", got, want)
+	}
+	if got := secretFiles(filepath.Join(base, "none"), "", project); len(got) != 0 {
+		t.Errorf("nothing there: %q", got)
 	}
 }

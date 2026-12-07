@@ -88,13 +88,28 @@ func splitWindows(s string) []string {
 	return args
 }
 
-// The Windows job files are job.xml's for Windows: the same task, flags and values, with the
-// project folder quoted (a BOINC data folder may have spaces) and joined with a backslash, and no
+// flagValues maps each "--flag value" pair of args (after the subcommand) to its value; the
+// boolean --project-dir-of-model maps to "".
+func flagValues(args []string) map[string]string {
+	got := map[string]string{}
+	for i := 1; i < len(args); i++ {
+		if args[i] == "--project-dir-of-model" || i+1 >= len(args) {
+			got[args[i]] = ""
+			continue
+		}
+		got[args[i]] = args[i+1]
+		i++
+	}
+	return got
+}
+
+// The Windows job files are job.xml's for Windows: the same task, flags and values, but the
+// project folder taken from the model's (--project-dir-of-model, so no absolute path, which could
+// name the volunteer, reaches the public result page) and the engine folder its default, and no
 // PATH (Windows finds llama-server's DLLs beside it, and the pilot completes SystemRoot itself).
 // Each names its own gateway, and the staging one differs only there.
 func TestWindowsJobFiles(t *testing.T) {
 	linux, _ := readWinJob(t, "job.xml")
-	const pd = `D:\BOINC Data\projects\aisathome.org_aisathome`
 	for name, gateway := range map[string]string{"job-windows.xml": "wss://api.aisathome.org/v1/node/connect",
 		"job-windows-staging.xml": "wss://api.staging.aisathome.org/v1/node/connect"} {
 		j, _ := readWinJob(t, name)
@@ -108,33 +123,30 @@ func TestWindowsJobFiles(t *testing.T) {
 		if strings.Contains(j.CommandLine, "boinc_resolve(credential)") {
 			t.Errorf("%s resolves the credential: the wrapper prints its physical name on the result page", name)
 		}
-		args := splitWindows(strings.ReplaceAll(j.CommandLine, "$PROJECT_DIR", pd))
-		if args[len(args)-1] != workUnitMark {
-			t.Errorf("%s does not end with %s", name, workUnitMark)
+		if strings.Contains(j.CommandLine, "$PROJECT_DIR") || strings.Contains(j.CommandLine, "$PWD") {
+			t.Errorf("%s puts an absolute path on the command line (the public result page)", name)
 		}
-		got := map[string]string{}
-		for i := 1; i+1 < len(args); i += 2 {
-			got[args[i]] = args[i+1]
+		args := splitWindows(j.CommandLine)
+		if args[0] != "pilot" || args[len(args)-1] != workUnitMark {
+			t.Errorf("%s: %q, want pilot ... %s", name, args, workUnitMark)
 		}
+		got := flagValues(args[:len(args)-1])
 		if got["--gateway"] != gateway || strings.Count(j.CommandLine, "--gateway") != 1 {
 			t.Errorf("%s: gateway %q, want %q once", name, got["--gateway"], gateway)
 		}
-		if got["--project-dir"] != pd || got["--engine-dir"] != pd+`\engine` {
-			t.Errorf("%s: with a project folder with a space: project %q, engine %q", name, got["--project-dir"], got["--engine-dir"])
+		// Every flag of job.xml with the same value, but the gateway and the two folders.
+		lf := strings.Fields(linux.CommandLine)
+		want := flagValues(lf[:len(lf)-1])
+		delete(want, "--project-dir")
+		delete(want, "--engine-dir")
+		want["--project-dir-of-model"] = ""
+		want["--gateway"] = gateway
+		if len(got) != len(want) {
+			t.Errorf("%s: flags %q, want %q", name, got, want)
 		}
-		// Every flag of job.xml, in order, with the same value but the gateway and the folders.
-		lf := strings.Fields(strings.ReplaceAll(linux.CommandLine, "$PROJECT_DIR", "/p"))
-		wf := splitWindows(strings.ReplaceAll(j.CommandLine, "$PROJECT_DIR", `\p`))
-		if len(lf) != len(wf) {
-			t.Fatalf("%s: %d arguments, job.xml %d", name, len(wf), len(lf))
-		}
-		for i := range lf {
-			l, w := lf[i], wf[i]
-			if i > 0 && (lf[i-1] == "--gateway" || lf[i-1] == "--project-dir" || lf[i-1] == "--engine-dir") {
-				continue
-			}
-			if l != w {
-				t.Errorf("%s: argument %d is %q, job.xml's %q", name, i, w, l)
+		for k, v := range want {
+			if g, ok := got[k]; !ok || g != v {
+				t.Errorf("%s: %s %q, job.xml's %q", name, k, g, v)
 			}
 		}
 	}
