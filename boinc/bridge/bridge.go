@@ -80,7 +80,9 @@ type Bridge struct {
 	tools Tools
 	rpc   RPC
 	log   *slog.Logger
-	key   []byte
+	// pwKeys derive the passwords of users made without one: the first makes new ones, and each is
+	// tried when one is shown (the password secret, then the connector key it replaced).
+	pwKeys [][]byte
 
 	// Now is the bridge's clock (tests set it).
 	Now func() time.Time
@@ -117,8 +119,22 @@ func New(cfg Config, key string, store Store, tools Tools, rpc RPC, log *slog.Lo
 		return nil, errors.New("no connector key")
 	}
 	return &Bridge{cfg: cfg, gw: NewGateway(cfg.Gateway, cfg.Connector, key), store: store, tools: tools, rpc: rpc,
-		log: log, key: []byte(key), Now: time.Now, creditNext: map[string]time.Time{}, recheckedOld: map[string]bool{}, validateNext: map[string]time.Time{}, validateBudget: 2 * time.Minute,
+		log: log, pwKeys: [][]byte{[]byte(key)}, Now: time.Now, creditNext: map[string]time.Time{}, recheckedOld: map[string]bool{}, validateNext: map[string]time.Time{}, validateBudget: 2 * time.Minute,
 		reqNext: map[string]time.Time{}}, nil
+}
+
+// UsePasswordSecret derives the passwords of users made without one from secret from now on, not
+// from the connector key, so that rotating the key leaves them as they are. Users made before keep
+// theirs: showing one tries the connector key after the secret. Call it before Run.
+func (b *Bridge) UsePasswordSecret(secret string) error {
+	if len(secret) < 32 {
+		return errors.New("password secret: at least 32 characters")
+	}
+	if secret == string(b.pwKeys[len(b.pwKeys)-1]) {
+		return errors.New("password secret: the same as the connector key")
+	}
+	b.pwKeys = [][]byte{[]byte(secret), b.pwKeys[len(b.pwKeys)-1]}
+	return nil
 }
 
 // Run steps every poll interval until ctx ends.
@@ -820,23 +836,28 @@ func (b *Bridge) showPassword(ctx context.Context, q Request) (Answer, error) {
 	if q.Email == "" || q.User == "" || !createRequestRe.MatchString(q.CreateRequest) {
 		return refuse("the request has no address, user or creation request")
 	}
-	pw := b.password(q.CreateRequest)
-	auth, err := b.rpc.LookupAccount(ctx, q.Email, md5Hex(pw+strings.ToLower(q.Email)))
-	var re *RPCError
-	if errors.As(err, &re) && (re.Num == errBadPasswd || re.Num == errDBNotFound) {
-		return refuse(passwordGone)
+	// The password a user was made with is the first of these, unless the password secret came
+	// after it: BOINC tells which is still the user's.
+	for _, key := range b.pwKeys {
+		pw := derivePassword(key, q.CreateRequest)
+		auth, err := b.rpc.LookupAccount(ctx, q.Email, md5Hex(pw+strings.ToLower(q.Email)))
+		var re *RPCError
+		if errors.As(err, &re) && (re.Num == errBadPasswd || re.Num == errDBNotFound) {
+			continue
+		}
+		if err != nil {
+			return Answer{}, err
+		}
+		a, err := b.rpc.AccountInfo(ctx, auth)
+		if err != nil {
+			return Answer{}, err
+		}
+		if strconv.FormatInt(a.ID, 10) != q.User {
+			return refuse(passwordGone) // the address has another user now
+		}
+		return Answer{OK: true, Password: pw}, nil
 	}
-	if err != nil {
-		return Answer{}, err
-	}
-	a, err := b.rpc.AccountInfo(ctx, auth)
-	if err != nil {
-		return Answer{}, err
-	}
-	if strconv.FormatInt(a.ID, 10) != q.User {
-		return refuse(passwordGone) // the address has another user now
-	}
-	return Answer{OK: true, Password: pw}, nil
+	return refuse(passwordGone)
 }
 
 // createRequestRe: a gateway request id (the create_link request a password was derived from).
@@ -867,10 +888,12 @@ func createRefusal(err error) (Answer, error) {
 	}
 }
 
-// password is the password of a user made without one: never shown, never stored, and the same
-// for the same request.
-func (b *Bridge) password(rid string) string {
-	m := hmac.New(sha256.New, b.key)
+// password is the password of a user made without one: never stored, shown only on the person's
+// request, and the same for the same request.
+func (b *Bridge) password(rid string) string { return derivePassword(b.pwKeys[0], rid) }
+
+func derivePassword(key []byte, rid string) string {
+	m := hmac.New(sha256.New, key)
 	m.Write([]byte("aisathome-bridge password\x00" + rid))
 	return hex.EncodeToString(m.Sum(nil))[:32]
 }

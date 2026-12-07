@@ -10,6 +10,9 @@ import (
 	"time"
 )
 
+// showUser is the password form of user 900's link.
+var showUser = url.Values{"user": {"900"}}
+
 // "Show my BOINC password", for a user made here without a chosen password: the connector gets the user,
 // the pseudonymous address and the request that made the user; its answer is shown on the page once and
 // written nowhere: not in the request's record, not on the next load.
@@ -22,10 +25,16 @@ func TestShowBOINCPassword(t *testing.T) {
 	if a, _, _ := r.g.accounts.Get("gh:42"); a.Links[0].CreateRequest != create || a.Links[0].OwnPassword {
 		t.Fatalf("link: %+v", a.Links[0])
 	}
-	if !strings.Contains(r.page("gh:42"), "Show my BOINC password</button>") {
-		t.Fatal("no button")
+	if !strings.Contains(r.page("gh:42"), `<input type="hidden" name="user" value="900"><button class="btn secondary sm">Show my BOINC password</button>`) {
+		t.Fatal("no button for the link")
 	}
-	if w := r.form("gh:42", "/account/connectors/boinc/password", nil); w.Code != http.StatusSeeOther {
+	if w := r.form("gh:42", "/account/connectors/boinc/password", nil); w.Code != 400 {
+		t.Errorf("without the link's user: HTTP %d", w.Code)
+	}
+	if w := r.form("gh:42", "/account/connectors/boinc/password", url.Values{"user": {"901"}}); w.Code != 400 {
+		t.Errorf("another user: HTTP %d", w.Code)
+	}
+	if w := r.form("gh:42", "/account/connectors/boinc/password", showUser); w.Code != http.StatusSeeOther {
 		t.Fatalf("password form: HTTP %d: %s", w.Code, w.Body)
 	}
 	q := r.onlyPending()
@@ -50,6 +59,11 @@ func TestShowBOINCPassword(t *testing.T) {
 	}
 	if out := r.answer(rid, map[string]any{"ok": true, "password": pw}); out["state"] != reqDone { // the same answer again
 		t.Fatalf("again: %v", out)
+	}
+	for _, body := range []map[string]any{{"ok": true, "password": "another-password-1"}, {"ok": false, "error": "not available"}} {
+		if w, _ := r.call("POST", requestsPath+"/"+rid, testConnectorKey, body, ""); w.Code != http.StatusConflict {
+			t.Errorf("a different answer after the first (%v): HTTP %d", body, w.Code)
+		}
 	}
 	stored, err := r.g.sci.request("boinc", rid)
 	if err != nil {
@@ -92,7 +106,7 @@ func TestShowBOINCPasswordRefusedAndLimited(t *testing.T) {
 	r.answer(r.onlyPending()["id"].(string), map[string]any{"ok": true, "user": "900", "key": weakKey("900")})
 	for i := 0; i < showPasswordPerDay; i++ {
 		r.advance(time.Minute) // the newest request is the one the card shows: no two at the same time
-		if w := r.form("gh:42", "/account/connectors/boinc/password", nil); w.Code != http.StatusSeeOther {
+		if w := r.form("gh:42", "/account/connectors/boinc/password", showUser); w.Code != http.StatusSeeOther {
 			t.Fatalf("request %d: HTTP %d", i, w.Code)
 		}
 		r.answer(r.onlyPending()["id"].(string), map[string]any{"ok": false, "error": "not available: the password was changed on the BOINC site"})
@@ -100,7 +114,7 @@ func TestShowBOINCPasswordRefusedAndLimited(t *testing.T) {
 	if !strings.Contains(r.page("gh:42"), "not available: the password was changed on the BOINC site") {
 		t.Error("the refusal is not on the card")
 	}
-	if w := r.form("gh:42", "/account/connectors/boinc/password", nil); w.Code != 400 || !strings.Contains(w.Body.String(), "3 times today") {
+	if w := r.form("gh:42", "/account/connectors/boinc/password", showUser); w.Code != 400 || !strings.Contains(w.Body.String(), "3 times today") {
 		t.Errorf("request %d: HTTP %d", showPasswordPerDay+1, w.Code)
 	}
 }
@@ -120,11 +134,11 @@ func TestShowBOINCPasswordOnlyForMadeHere(t *testing.T) {
 	r.addAccount("gh:3", StatusActive)
 	r.claim("gh:3", "5")
 	r.yes(r.onlyPending()["id"].(string))
-	for _, id := range []string{"gh:1", "gh:2", "gh:3"} {
+	for id, user := range map[string]string{"gh:1": "901", "gh:2": "902", "gh:3": "5"} {
 		if strings.Contains(r.page(id), "Show my BOINC password") {
 			t.Errorf("%s is offered a password", id)
 		}
-		if w := r.form(id, "/account/connectors/boinc/password", nil); w.Code != 400 {
+		if w := r.form(id, "/account/connectors/boinc/password", url.Values{"user": {user}}); w.Code != 400 {
 			t.Errorf("%s: HTTP %d", id, w.Code)
 		}
 		if l := r.pending(); len(l) != 0 {
@@ -133,22 +147,60 @@ func TestShowBOINCPasswordOnlyForMadeHere(t *testing.T) {
 	}
 }
 
-// A password waits passwordShown at most, and is taken once.
+// A password waits passwordShown at most, for its own user, and is taken once.
 func TestPasswordShelf(t *testing.T) {
 	var p passwordShelf
 	now := time.Now()
-	p.put("gh:1", "boinc", "pw-one-123", now)
-	if p.take("gh:1", "other", now) != "" || p.take("gh:1", "boinc", now) != "pw-one-123" || p.take("gh:1", "boinc", now) != "" {
-		t.Error("not taken once")
+	p.put("r-1", "gh:1", "boinc", "900", "pw-one-123", now)
+	if p.take("gh:1", "other", "900", now) != "" || p.take("gh:1", "boinc", "901", now) != "" ||
+		p.take("gh:1", "boinc", "900", now) != "pw-one-123" || p.take("gh:1", "boinc", "900", now) != "" {
+		t.Error("not taken once, by its own user")
 	}
-	p.put("gh:1", "boinc", "pw-two-123", now)
-	if p.take("gh:1", "boinc", now.Add(passwordShown)) != "" {
+	if !p.sameAnswer("r-1", "pw-one-123", now) || p.sameAnswer("r-1", "pw-other-1", now) || p.sameAnswer("r-2", "pw-one-123", now) {
+		t.Error("the answer's digest is not kept")
+	}
+	p.put("r-2", "gh:1", "boinc", "900", "pw-two-123", now)
+	if p.take("gh:1", "boinc", "900", now.Add(passwordShown)) != "" || p.sameAnswer("r-2", "pw-two-123", now.Add(passwordShown)) {
 		t.Error("kept past passwordShown")
 	}
-	p.put("gh:1", "boinc", "pw-three-123", now)
+	p.put("r-3", "gh:1", "boinc", "900", "pw-three-123", now)
+	p.put("r-4", "gh:2", "boinc", "905", "pw-four-1234", now)
+	p.drop("gh:1", "boinc")
+	if p.take("gh:1", "boinc", "900", now) != "" || p.take("gh:2", "boinc", "905", now) != "pw-four-1234" {
+		t.Error("drop: not that account's only")
+	}
+	p.put("r-5", "gh:1", "boinc", "900", "pw-five-1234", now)
 	p.expire(now.Add(passwordShown))
-	if len(p.m) != 0 {
-		t.Error("the sweep left an expired password in memory")
+	if len(p.m) != 0 || len(p.answers) != 0 {
+		t.Error("the sweep left an expired password or digest in memory")
+	}
+}
+
+// An unread password goes when a refusal or a new request for the same connector comes: the card never
+// shows an older password beside a newer answer.
+func TestShowBOINCPasswordDroppedByNewerRequests(t *testing.T) {
+	r := newLinkRig(t, nil)
+	r.addAccount("gh:42", StatusActive)
+	r.form("gh:42", "/account/connectors/boinc/run", url.Values{"name": {"Ada"}})
+	r.answer(r.onlyPending()["id"].(string), map[string]any{"ok": true, "user": "900", "key": weakKey("900")})
+	const pw = "fake-password-1234"
+	ask := func() string {
+		t.Helper()
+		r.advance(time.Minute)
+		if w := r.form("gh:42", "/account/connectors/boinc/password", showUser); w.Code != http.StatusSeeOther {
+			t.Fatalf("password form: HTTP %d: %s", w.Code, w.Body)
+		}
+		return r.onlyPending()["id"].(string)
+	}
+	r.answer(ask(), map[string]any{"ok": true, "password": pw}) // answered, unread
+	rid := ask()                                                // a new request, not yet answered
+	if strings.Contains(r.page("gh:42"), pw) {
+		t.Error("a new request left the older password to show")
+	}
+	r.g.sci.shown.put("r-older", "gh:42", "boinc", "900", pw, r.g.pilotNow()) // as if it raced the request
+	r.answer(rid, map[string]any{"ok": false, "error": "not available: the password was changed on the BOINC site"})
+	if page := r.page("gh:42"); strings.Contains(page, pw) || !strings.Contains(page, "not available") {
+		t.Error("a refusal left an older password beside it")
 	}
 }
 

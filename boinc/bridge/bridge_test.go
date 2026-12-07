@@ -589,6 +589,62 @@ func TestShowPassword(t *testing.T) {
 	}
 }
 
+// With a password secret, new users' passwords outlive a new connector key, and users made before
+// the secret can still show theirs while the key stays.
+func TestShowPasswordWithAPasswordSecret(t *testing.T) {
+	r := newRig(t)
+	old, made := "bold0123456789abcdef01@nomail.example", "bnew0123456789abcdef01@nomail.example"
+	r.gw.requests = []Request{{ID: "r-0000000000000001", Kind: "create_link", Email: old, UserName: "aisathome-old"}}
+	if err := r.b.Requests(ctx); err != nil {
+		t.Fatal(err)
+	}
+	legacy := r.b.password("r-0000000000000001")
+	secret := strings.Repeat("s", 40)
+	if r.b.UsePasswordSecret("short") == nil || r.b.UsePasswordSecret(testKey) == nil {
+		t.Fatal("a short secret, or the connector key, is taken")
+	}
+	if err := r.b.UsePasswordSecret(secret); err != nil {
+		t.Fatal(err)
+	}
+	r.gw.requests = []Request{{ID: "r-0000000000000002", Kind: "create_link", Email: made, UserName: "aisathome-new"}}
+	if err := r.b.Requests(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fresh := r.b.password("r-0000000000000002")
+	if fresh == legacy || md5Hex(fresh+made) != r.boinc.byEmail[made].passwdHash {
+		t.Fatal("the new user was not made with the secret's password")
+	}
+	show := func(b *Bridge, email, user, rid string) Answer {
+		t.Helper()
+		a, err := b.showPassword(ctx, Request{Kind: "show_password", Email: email, User: user, CreateRequest: rid})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	oldUser, newUser := r.gw.answers["r-0000000000000001"].User, r.gw.answers["r-0000000000000002"].User
+	if a := show(r.b, old, oldUser, "r-0000000000000001"); !a.OK || a.Password != legacy {
+		t.Errorf("a user made before the secret: %+v", a)
+	}
+	if a := show(r.b, made, newUser, "r-0000000000000002"); !a.OK || a.Password != fresh {
+		t.Errorf("a user made with the secret: %+v", a)
+	}
+	// A new connector key.
+	rotated, err := New(r.cfg, "another-key", r.boinc, r.boinc, r.boinc, r.b.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rotated.UsePasswordSecret(secret); err != nil {
+		t.Fatal(err)
+	}
+	if a := show(rotated, made, newUser, "r-0000000000000002"); !a.OK || a.Password != fresh {
+		t.Errorf("after a new key, a user made with the secret: %+v", a)
+	}
+	if a := show(rotated, old, oldUser, "r-0000000000000001"); a.OK || a.Error != passwordGone {
+		t.Errorf("after a new key, a user made before the secret: %+v", a)
+	}
+}
+
 func TestRunOnBOINCWithThePersonsPassword(t *testing.T) {
 	r := newRig(t)
 	ph := md5Hex("hunter22" + "me@example.org")

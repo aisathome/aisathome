@@ -351,11 +351,16 @@ func TestBridgeEndToEnd(t *testing.T) {
 	if err := b.Requests(ctx); err != nil {
 		t.Fatal(err)
 	}
-	a.post(t, "/account/connectors/boinc/password", s3, "")
+	_, page := a.get(t, "/account", s3)
+	made := regexp.MustCompile(`name="user" value="(\d+)"><button class="btn secondary sm">Show my BOINC password`).FindStringSubmatch(page)
+	if made == nil {
+		t.Fatal("Show my BOINC password: no button for the new user")
+	}
+	a.post(t, "/account/connectors/boinc/password", s3, url.Values{"user": {made[1]}}.Encode())
 	if err := b.Requests(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_, page := a.get(t, "/account", s3)
+	_, page = a.get(t, "/account", s3)
 	m := regexp.MustCompile(`data-password>([^<]+)</code>\s*Your login: <code>([^<]+)</code>`).FindStringSubmatch(page)
 	if m == nil {
 		t.Fatal("Show my BOINC password: no password on the account page")

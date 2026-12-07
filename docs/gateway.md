@@ -1061,7 +1061,7 @@ refused):
 | `POST /v1/connectors/{id}/users/{user}/operator-terms` `{"version", "accepted_at"}` | The connector's user accepted the operator terms (BOINC: the bridge, when BOINC records the user's ENROLL consent to `terms_of_use.txt`, which holds the operator terms). `version` the terms version accepted, `accepted_at` when (RFC 3339; stored as sent; at most a minute ahead of the gateway's clock, more is refused; a withdrawal is recorded after any acceptance it withdraws and never moves back, so a retried record never undoes it). An optional `country` is accepted and ignored. Recorded on the user's account, the linked one or a new unclaimed one; a record older than the account's acceptance or withdrawal changes nothing. Answer: `{"recorded", "current", "current_version", "account_kind"}`: `recorded` whether this call changed the record, `current` whether the account's acceptance is current now (its pilots serve chat only once it has also chosen science, chat and API, "What a pilot may serve"). The user's connected pilots follow within the call |
 | `GET /v1/connectors/{id}/pilots/{pid}/credit` | `{"pilot", "state", "final", "final_at", "credit", "withheld"}`: `credit` only once `final`; until then `final_at` says when (null while the pilot has not ended) |
 | `GET /v1/connectors/{id}/requests` | People's pending requests, oldest first (at most 50): `{"requests": [{"id", "kind", "created_at", …}]}`, see "Linked accounts" |
-| `POST /v1/connectors/{id}/requests/{rid}` | A request's result: `{"ok": true, "user", "key"}` (`create_link`: the user it made; `claim`: the user the account key belongs to; `key` its attach key, `<user>_<secret>`), `{"ok": true, "password"}` (`show_password`: the user's password, 8 to 128 printable ASCII characters; never stored or logged), `{"ok": true}` (`set_email`) or `{"ok": false, "error": "<short reason>"}` (stored without anything that looks like an address or a key). The same answer again is accepted; another one after the first, also another key for the same user, is 409 |
+| `POST /v1/connectors/{id}/requests/{rid}` | A request's result: `{"ok": true, "user", "key"}` (`create_link`: the user it made; `claim`: the user the account key belongs to; `key` its attach key, `<user>_<secret>`), `{"ok": true, "password"}` (`show_password`: the user's password, 8 to 128 printable ASCII characters; never stored or logged; a repeat is the same answer only within 15 minutes and before a restart, as only a digest of it is remembered), `{"ok": true}` (`set_email`) or `{"ok": false, "error": "<short reason>"}` (stored without anything that looks like an address or a key). The same answer again is accepted; another one after the first, also another key for the same user, is 409 |
 
 A pilot's **credential** is `pc-<12 hex>.<secret>`; its id is `p-` and the same 12 hex digits, and
 the node agent takes its node id from the credential as it does from an account's node token. It
@@ -1146,12 +1146,13 @@ With `accounts` set on a connector, an active account's page offers, per connect
   chosen): a `show_password` request; the connector derives the password it chose from that request's
   id, checks it with BOINC (`lookup_account.php` with the address and the password's hash, and that
   the key it returns is the user's) and answers it, or "not available" if the person changed it.
-  The gateway keeps the answer in memory only, for at most 15 minutes, and the account page shows it
-  once, with the login and where to sign in to change the password or the address. Never written to
+  The gateway keeps the answer in memory only, for at most 15 minutes or until a refusal or a new
+  request for that connector, and the account page shows it once, with the login and where to sign in to change the password or the address. Never written to
   the database or a log. At most 3 a day per account. Only the account page's own GET takes it (a
-  HEAD, a form's answer or a new key's page do not). The password depends on the connector key and
-  the address on `session_secret`: after rotating either, passwords of users made before can no
-  longer be shown ("not available"). Links from before this have no `create_request` and no button.
+  HEAD, a form's answer or a new key's page do not). The bridge derives the password from its
+  `password_secret_file` (boinc/README.md), or without one from the connector key, and the address
+  depends on `session_secret`: after rotating whichever the password came from, or `session_secret`,
+  passwords of users made before can no longer be shown ("not available"). Links from before this have no `create_request` and no button.
 
 A request waits for the connector (`GET …/requests`), which carries it out and answers (`POST
 …/requests/{rid}`). What the connector sees per kind: `create_link` the `email`, `user_name`,
