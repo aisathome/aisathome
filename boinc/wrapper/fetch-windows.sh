@@ -14,13 +14,14 @@
 # published 2025-10-14; the digest GitHub lists for the asset, checked 2026-12-07).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-pin="$(cut -d' ' -f1 "$here/expected-windows.sha256")"
-name="$(awk '{print $2}' "$here/expected-windows.sha256")"
+# tr: a Windows checkout may have given the file CRLF line ends.
+pin="$(tr -d '\r' < "$here/expected-windows.sha256" | cut -d' ' -f1)"
+name="$(tr -d '\r' < "$here/expected-windows.sha256" | awk '{print $2}')"
 url="https://github.com/BOINC/boinc/releases/download/wrapper/26019/$name"
 
 verify() {  # verify <file>: 0 when the file is the pinned wrapper
   local got
-  got="$(sha256sum "$1" | cut -d' ' -f1)"
+  got="$(sha256sum < "$1" | cut -d' ' -f1)"  # from stdin: Git Bash escapes a Windows path in the output
   if [[ "$got" == "$pin" ]]; then echo "sha256 $got: matches expected-windows.sha256"
   else echo "sha256 $got: differs from expected-windows.sha256 ($pin)" >&2; return 1; fi
 }
