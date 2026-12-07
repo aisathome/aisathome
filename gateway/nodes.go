@@ -232,6 +232,13 @@ func (s *AccountStore) addNode(id, name string, now time.Time, valid func(seq in
 // addNodeVia is addNode for a node that came by via (AccountNode.Via): ViaNodeLink for an approved link,
 // whose acceptance of the operator terms, if it records one, says so (ViaNodeLinked).
 func (s *AccountStore) addNodeVia(id, name string, now time.Time, valid func(seq int) bool, terms bool, via string) (token, nodeID string, recorded bool, err error) {
+	return s.addNodeChoosing(id, name, now, valid, terms, terms, via)
+}
+
+// addNodeChoosing is addNodeVia, where line says the form showed the line that creating the node chooses
+// chat and API, and accept that the line named the operator terms too (the chat rules on): with line alone
+// (chat_rules_off) it chooses chat and records no acceptance (Account.chooseOnNodeCreate).
+func (s *AccountStore) addNodeChoosing(id, name string, now time.Time, valid func(seq int) bool, line, accept bool, via string) (token, nodeID string, recorded bool, err error) {
 	err = s.update(func(f *AccountsFile) error {
 		a := f.find(id)
 		switch {
@@ -266,7 +273,7 @@ func (s *AccountStore) addNodeVia(id, name string, now time.Time, valid func(seq
 		if via == ViaNodeLink {
 			how = ViaNodeLinked
 		}
-		recorded = terms && a.acceptOnNodeCreate(t, how)
+		recorded = line && a.chooseOnNodeCreate(t, how, accept)
 		// The funnel's counts (funnel.go). A link that expires during its approval revokes the node
 		// again (approveLink): rare, and it stays counted.
 		d, own := f.funnelDay(t), s.isOwn(id)
@@ -288,13 +295,13 @@ func (s *AccountStore) addNodeVia(id, name string, now time.Time, valid func(seq
 	return token, nodeID, recorded, err
 }
 
-// acceptOnLink records the operator terms for account id, which approved a node's link under the line that
-// says so, once the link has the node's token (approveLink), as acceptOnNodeCreate does for a node made on
-// the account page; it reports whether anything changed.
-func (s *AccountStore) acceptOnLink(id string, now time.Time) (recorded bool, err error) {
+// chooseOnLink records chat and API, and with accept the operator terms, for account id, which approved a
+// node's link under the line that says so, once the link has the node's token (approveLink), as
+// chooseOnNodeCreate does for a node made on the account page; it reports whether anything changed.
+func (s *AccountStore) chooseOnLink(id string, now time.Time, accept bool) (recorded bool, err error) {
 	err = s.update(func(f *AccountsFile) error {
 		if a := f.find(id); a != nil {
-			recorded = a.acceptOnNodeCreate(now.UTC(), ViaNodeLinked)
+			recorded = a.chooseOnNodeCreate(now.UTC(), ViaNodeLinked, accept)
 		}
 		return nil
 	})

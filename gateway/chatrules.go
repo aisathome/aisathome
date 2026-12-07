@@ -150,17 +150,23 @@ func (a *Account) withdrawTerms(now time.Time) {
 func (a *Account) optedOut() bool { return a.TermsWithdrawn != nil && a.OperatorTerms == nil }
 
 // acceptOnNodeCreate records the operator terms for a, which is creating a node under the line that says
-// so (AccountStore.addNode, in the same write, or acceptOnLink once a link has the node's token; via says
+// so (AccountStore.addNode, in the same write, or chooseOnLink once a link has the node's token; via says
 // how: ViaNodeCreated or ViaNodeLinked), and with
 // them ServeChat, the choice that line names, unless a chose science only (that choice stands until it
 // changes it). An acceptance of the current version stays as it was. It reports whether anything changed.
 func (a *Account) acceptOnNodeCreate(now time.Time, via string) bool {
+	return a.chooseOnNodeCreate(now, via, true)
+}
+
+// chooseOnNodeCreate is acceptOnNodeCreate; without accept (chat_rules_off: the line names no terms) it
+// chooses chat and API alone and records no acceptance.
+func (a *Account) chooseOnNodeCreate(now time.Time, via string, accept bool) bool {
 	if a.Status != StatusActive || a.scienceOnly() {
 		return false
 	}
 	changed := a.Serve != ServeChat
 	a.Serve = ServeChat
-	if !a.OperatorTerms.current(OperatorTermsVersion) {
+	if accept && !a.OperatorTerms.current(OperatorTermsVersion) {
 		a.OperatorTerms, changed = &Acceptance{Version: OperatorTermsVersion, At: now.UTC(), Via: via}, true
 	}
 	return changed
@@ -210,9 +216,10 @@ func (s *AccountStore) connectorTerms(connector, user, version string, at, now t
 // account may accept or withdraw meanwhile). Kept on nodeConn (routing), guarded by routingState.mu.
 type nodeRules struct {
 	terms bool // its operator's machines serve people's requests (Account.servesChat; a config token: its terms)
-	// science: its operator chose science only (AccountStore.serveRules). It holds whether or not the
-	// chat rules apply: Science only means science only, also with chat_rules_off. A config token has no
-	// account and no such choice; a node without an account serves science only anyway (anon.go).
+	// science: its operator has not chosen science, chat and API (AccountStore.serveRules). It holds
+	// whether or not the chat rules apply: Science only means science only, also with chat_rules_off. A
+	// config token has no account and no such choice; a node without an account serves science only
+	// anyway (anon.go).
 	science bool
 }
 
@@ -438,8 +445,9 @@ const accountChatRulesTmpl = `
 {{define "terms-link"}}<a href="{{.TermsURL}}">operator terms (§6)</a>{{end}}
 {{define "terms-banner"}}{{if .TermsBanner}}<div class="card accent" id="terms-banner" role="status"><p><strong>{{if .TermsOutdated}}The operator terms changed.{{else}}Your nodes do science only for now.{{end}}</strong>
 To let them serve chat and API too, accept the operator terms under <a href="#serve">What your machines serve</a>.</p></div>{{end}}{{end}}
-{{define "terms-on-create"}}{{if .RulesOn}}{{if .ScienceOnly}}<p class="hint" id="terms-on-create">Your machines serve science only{{if .ServeAsk}} until you choose under <a href="/account#serve">What your machines serve</a>{{else}}, as you chose{{end}}; a new node does too.</p>
-{{else}}<input type="hidden" name="terms" value="{{.TermsVersion}}"><p class="hint" id="terms-on-create">By creating this node and running it you accept the {{template "terms-link" .}}, and your machines serve science, chat and API.</p>{{end}}{{end}}{{end}}
+{{define "terms-on-create"}}{{if .ScienceOnly}}<p class="hint" id="terms-on-create">Your machines serve science only{{if .ServeAsk}} until you choose under <a href="/account#serve">What your machines serve</a>{{else}}, as you chose{{end}}; a new node does too.</p>
+{{else if .RulesOn}}<input type="hidden" name="terms" value="{{.TermsVersion}}"><p class="hint" id="terms-on-create">By creating this node and running it you accept the {{template "terms-link" .}}, and your machines serve science, chat and API.</p>
+{{else}}<input type="hidden" name="terms" value="{{.TermsVersion}}"><p class="hint" id="terms-on-create">By creating this node your machines serve science, chat and API.</p>{{end}}{{end}}
 {{define "terms-created"}}{{if .RulesOn}}{{if .ServesChat}}<p class="small" id="terms-created">It serves science, chat and API, under the {{template "terms-link" .}} you accepted on {{day .TermsSince}}. You can choose science only on your account page.</p>
 {{else if .ScienceOnly}}<p class="small" id="terms-created">Your machines serve science only{{if .ServeAsk}} until you choose on your account page{{else}}, as you chose{{end}}; this node too.</p>{{end}}{{end}}{{end}}
 {{define "serve"}}<div class="card{{if .ServeAsk}} accent{{end}}" id="serve">{{if .ServeAsk}}<p role="status" data-serve-ask><strong>We simplified this. Choose what your machines serve.</strong>

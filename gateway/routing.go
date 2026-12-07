@@ -283,11 +283,14 @@ func (rs *routingState) refreshPref(rt *route, accounts *AccountStore) {
 	rt.nodePref.Store(accounts.nodePref(rt.acct))
 }
 
-// setNodePref gives account's waiting requests its "Where your requests run" just saved (after the
-// write: see refreshPref), and wakes them: "Only my nodes" holds at their next pick, and a looser
-// setting may let one go now.
-func (rs *routingState) setNodePref(account, pref string) {
+// setNodePref gives account's waiting requests its "Where your requests run" as the store holds it now,
+// read under the routing lock (after the save's write: see refreshPref), and wakes them: "Only my nodes"
+// holds at their next pick, and a looser setting may let one go now. Reading the store here, not taking
+// the value a handler saved, keeps two saves from publishing out of order: whichever comes last reads
+// the newest.
+func (rs *routingState) setNodePref(account string, accounts *AccountStore) {
 	rs.mu.Lock()
+	pref := accounts.nodePref(account)
 	for rt := range rs.waiting {
 		if rt.acct == account && rt.nodePref != nil {
 			rt.nodePref.Store(pref)
@@ -898,7 +901,7 @@ func (g *Gateway) unavailable(w http.ResponseWriter, rt *route, why string) {
 			case g.serveBlocked(&loose):
 				// Science only (nodeRules.science) left no node.
 				reason = "science_only"
-				which, because = "node", "the nodes online that serve it do science only, as their operators chose"
+				which, because = "node", "those online serve science only: their operators have not chosen science, chat and API"
 			case rt.tools:
 				// Name the actual reason: the account's own node being offline is not a key problem.
 				// (Its own node online but busy is counted above and gets the busy answer.)

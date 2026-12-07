@@ -177,7 +177,7 @@ func TestChatRulesNodeCreateAccepts(t *testing.T) {
 	if resp := a.postForm(t, "/account/operator", "serve=science", sA); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("science only: %d", resp.StatusCode)
 	}
-	if got, code, body := servedBy(t, a.rig, keyB, 1); len(got) != 0 || code != 503 || !strings.Contains(body, "do science only, as their operators chose") {
+	if got, code, body := servedBy(t, a.rig, keyB, 1); len(got) != 0 || code != 503 || !strings.Contains(body, "serve science only: their operators have not chosen science, chat and API") {
 		t.Fatalf("chat after science only: %v %d %s", got, code, body)
 	}
 	if got, _, _ := servedBy(t, a.rig, rulesSciKey, 1); got["from-"+idA] != 1 {

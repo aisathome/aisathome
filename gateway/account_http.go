@@ -552,12 +552,13 @@ func (g *Gateway) handleNodeCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	once := r.FormValue("once")
-	// Creating the node accepts the operator terms (chatrules.go) only from a form that showed the line
-	// saying so, for the current version: a form opened before (another version, or none) accepts nothing.
-	terms := g.chatRulesOn() && r.FormValue("terms") == OperatorTermsVersion
-	token, nodeID, recorded, err := g.accounts.addNode(id, r.FormValue("name"), time.Now(), func(seq int) bool {
+	// Creating the node chooses chat and API, and accepts the operator terms (chatrules.go), only from a
+	// form that showed the line saying so, for the current version: a form opened before (another version,
+	// or none) changes nothing. With chat_rules_off the line names no terms, and none are recorded.
+	line := r.FormValue("terms") == OperatorTermsVersion
+	token, nodeID, recorded, err := g.accounts.addNodeChoosing(id, r.FormValue("name"), time.Now(), func(seq int) bool {
 		return hmac.Equal([]byte(once), []byte(g.nodeFormToken(id, seq)))
-	}, terms)
+	}, line, line && g.chatRulesOn(), "")
 	if errors.Is(err, errStaleForm) {
 		http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
 		return
@@ -620,7 +621,7 @@ func (g *Gateway) handleNodePref(w http.ResponseWriter, r *http.Request) {
 			g.accountPage(w, r, http.StatusBadRequest, d)
 			return
 		}
-		g.setNodePref(id, g.accounts.nodePref(id)) // its waiting requests follow at their next pick
+		g.setNodePref(id, g.accounts) // its waiting requests follow at their next pick
 	}
 	http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
 }
