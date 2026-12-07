@@ -1,4 +1,4 @@
-// The address "Run on BOINC" gives the connector's new user: the person's real one (owner, 2026-12-07).
+// The address "Run on BOINC" gives the connector's new user: the person's real one.
 // BOINC joins a volunteer's projects by address (the cross-project id), so stats sites add up their
 // credit and Gridcoin pays it; a made-up address leaves our project out of that.
 //
