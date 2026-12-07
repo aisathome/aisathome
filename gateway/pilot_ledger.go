@@ -20,14 +20,16 @@
 // that came back (a task that failed on the host after it served gets nothing there).
 //
 // Hosts: each connector host (BOINC's host id) the account's pilots ran on is one host in the ledger,
-// keyed "host:<connector>:<host id>:<account>", and so one host of the account in host.gz, with a
-// number of the ledger's own like a node's (never BOINC's host id). A claim that merges an unclaimed account
+// keyed "<connector>:<host id>:<account>" in a map of its own (creditFile.PilotHosts), and so one
+// host of the account in host.gz, with a number of the ledger's own like a node's (never BOINC's
+// host id). A claim that merges an unclaimed account
 // into a person's (connector_requests.go) merges its ledger entry too (creditLedger.mergeAccount).
 //
 // SPDX-License-Identifier: Apache-2.0
 package gateway
 
 import (
+	"strings"
 	"time"
 )
 
@@ -36,13 +38,10 @@ const (
 	pilotLedgerEvery = time.Minute
 	// pilotLedgerBatch bounds one connector's pilots in one pass; the rest wait for the next.
 	pilotLedgerBatch = 500
-	// pilotLedgerKeep: how long the ledger remembers which pilots it has (creditFile.Pilots): far
-	// longer than the science database's copies go back (scienceBackupsKept days), so a restored
-	// copy, whose ledger_at marks are older, adds none of them again.
+	// pilotLedgerKeep: how long the ledger remembers which pilots it has (creditFile.Pilots), and
+	// at least back to the day of the oldest copy of the science database (pilotLedgerKeepFrom), so a
+	// restored copy, whose ledger_at marks are older, adds none of them again.
 	pilotLedgerKeep = 30 * 24 * time.Hour
-	// pilotHostPrefix starts a pilot host's ledger key; no node may take an id that starts with it
-	// (nodeconn.go).
-	pilotHostPrefix = "host:"
 )
 
 // ledgerConnectors lists the connectors that have ended pilots not yet in the ledger.
@@ -138,7 +137,7 @@ func pilotLedgerHost(p *Pilot) string {
 	if host == "" {
 		host = p.ID // not bound: it served nothing, so this is never used
 	}
-	return pilotHostPrefix + p.Connector + ":" + host + ":" + p.account
+	return p.Connector + ":" + host + ":" + p.account
 }
 
 // ledgerFinalPilots adds the credit of pilots that became final to the ledger, once each: the ledger
@@ -153,11 +152,10 @@ func ledgerFinalPilots(g *Gateway) {
 	// (finishRequest): credit read for the old account would land after its entry merged.
 	g.linkMu.Lock()
 	defer g.linkMu.Unlock()
-	tbl := g.connCfgs.Load()
 	var done []string
 	added, total := 0, 0.0
 	for _, cid := range conns {
-		hold := pilotHold(tbl, cid)
+		hold := pilotHold(g.connCfgs.Load(), cid)
 		ps, err := g.sci.pilotsToLedger(cid, g.pilotNow().Add(-hold), pilotLedgerBatch)
 		if err != nil {
 			continue
@@ -168,7 +166,8 @@ func ledgerFinalPilots(g *Gateway) {
 				continue
 			}
 			now := g.pilotNow()
-			cv := pilotCreditNow(g, p, hold, now)
+			// The hold as the credit endpoint has it now: a reload may have changed it since the query.
+			cv := pilotCreditNow(g, p, pilotHold(g.connCfgs.Load(), cid), now)
 			if !cv.Final {
 				continue
 			}
@@ -196,7 +195,7 @@ func ledgerFinalPilots(g *Gateway) {
 			break // the ledger remembers them (pilotLedgerKeep); the next pass marks them
 		}
 	}
-	g.credit.prunePilots(g.pilotNow(), pilotLedgerKeep)
+	g.credit.prunePilots(pilotLedgerKeepFrom(g.sci, g.pilotNow()))
 	if added > 0 {
 		g.log.Info("final pilot credit added to the ledger", "pilots", added, "credit", total)
 	}
@@ -216,4 +215,30 @@ func grantPilot(g *Gateway, p *Pilot, c float64, now time.Time) bool {
 		hostSince = *p.First
 	}
 	return g.credit.grantPilot(p.ID, pilotLedgerHost(p), p.account, c, acctSince, hostSince, now)
+}
+
+// pilotLedgerKeepFrom is the earliest time the ledger must still remember its pilots from: now less
+// pilotLedgerKeep, or the day before the oldest copy of the science database on disk if that is
+// earlier (its marks are as of that day; copies kept anywhere else are the operator's to match).
+func pilotLedgerKeepFrom(s *scienceDB, now time.Time) time.Time {
+	from := now.Add(-pilotLedgerKeep)
+	if s == nil || s.path == "" {
+		return from
+	}
+	names, err := s.backups()
+	if err != nil {
+		return time.Time{} // unknown: forget nothing
+	}
+	if len(names) == 0 {
+		return from
+	}
+	day := strings.TrimSuffix(strings.TrimPrefix(names[0], scienceBackupPrefix), scienceBackupSuffix)
+	t, err := time.Parse(time.DateOnly, day)
+	if err != nil {
+		return time.Time{}
+	}
+	if t = t.Add(-24 * time.Hour); t.Before(from) {
+		return t
+	}
+	return from
 }

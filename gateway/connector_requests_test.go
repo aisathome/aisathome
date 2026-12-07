@@ -196,8 +196,8 @@ func TestClaimMergesUnclaimedAccount(t *testing.T) {
 	cxAcct, _, _ := r.g.accounts.Get(cx)
 	first := *cxAcct.FirstNode
 	// An earlier pilot's final credit is in the public ledger under the unclaimed account (pilot_ledger.go).
-	r.g.credit.grant("host:boinc:h5:"+cx, cx, "", 2, time.Time{}, time.Time{}, r.clock())
-	r.g.credit.grant("host:boinc:h5:gh:42", "gh:42", "", 1, time.Time{}, time.Time{}, r.clock()) // the same host, already theirs
+	r.g.credit.grantPilot("p-0000000000a1", "boinc:h5:"+cx, cx, 2, time.Time{}, time.Time{}, r.clock())
+	r.g.credit.grantPilot("p-0000000000a2", "boinc:h5:gh:42", "gh:42", 1, time.Time{}, time.Time{}, r.clock()) // the same host, already theirs
 
 	r.claim("gh:42", "5")
 	q := r.onlyPending()
@@ -240,7 +240,7 @@ func TestClaimMergesUnclaimedAccount(t *testing.T) {
 	if e := r.g.credit.account("gh:42"); e == nil || e.Total != 3 || r.g.credit.account(cx) != nil {
 		t.Errorf("ledger after the claim: %+v, want 1 + the unclaimed account's 2", e)
 	}
-	if h := r.g.credit.node("host:boinc:h5:gh:42"); h == nil || h.Account != "gh:42" || h.Total != 3 || r.g.credit.node("host:boinc:h5:"+cx) != nil {
+	if h := r.g.credit.pilotHost("boinc:h5:gh:42"); h == nil || h.Account != "gh:42" || h.Total != 3 || r.g.credit.pilotHost("boinc:h5:"+cx) != nil {
 		t.Errorf("ledger host after the claim: %+v", h)
 	}
 	if pl, _, why := r.g.authPilot(cred); pl == nil || pl.account != "gh:42" || pl.tok.Operator != r.g.pseudonym("gh:42") {

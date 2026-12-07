@@ -203,15 +203,17 @@ func (g *Gateway) leaderboard(now time.Time) map[string]any {
 	}
 	var vol, anon, maint sum
 	nodesOf := map[string]int{}
-	for _, e := range snap.Nodes {
-		if e.Total <= 0 {
-			continue
-		}
-		if e.Account != "" {
-			vol.nodes++
-			nodesOf[e.Account]++
-		} else {
-			maint.nodes++
+	for _, m := range []map[string]*creditEntry{snap.Nodes, snap.PilotHosts} { // pilot hosts: pilot_ledger.go
+		for _, e := range m {
+			if e.Total <= 0 {
+				continue
+			}
+			if e.Account != "" {
+				vol.nodes++
+				nodesOf[e.Account]++
+			} else {
+				maint.nodes++
+			}
 		}
 	}
 	var rows []boardRow
@@ -343,13 +345,18 @@ func (g *Gateway) exports(now time.Time) map[string]exportFile {
 	u.WriteString("</users>\n")
 
 	type host struct {
-		id string
+		id string // a node id; "" for a pilot host (pilot_ledger.go)
 		e  *creditEntry
 	}
 	var hosts []host
 	for id, e := range snap.Nodes {
 		if _, ok := userID[e.Account]; ok && e.Account != "" && e.Total > 0 {
 			hosts = append(hosts, host{id, e})
+		}
+	}
+	for _, e := range snap.PilotHosts {
+		if _, ok := userID[e.Account]; ok && e.Account != "" && e.Total > 0 {
+			hosts = append(hosts, host{"", e})
 		}
 	}
 	sort.Slice(hosts, func(i, j int) bool { return hosts[i].e.ID < hosts[j].e.ID })

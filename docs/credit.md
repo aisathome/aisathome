@@ -94,15 +94,16 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   validates a result. The ledger (`credit.json`) records the pilot with the credit it adds and is
   saved; only then is the pilot's record marked (`ledger_at`), which takes it out of later passes.
   A crash before the save loses both and the next pass adds the pilot; one after it only marks it.
-  The ledger remembers its pilots for 30 days, longer than the science database's copies go back,
-  so a restored copy adds none twice. Withheld credit (final 0) adds nothing. A connector removed
+  The ledger (saved with `fsync`) remembers its pilots for 30 days, and at least back to the oldest
+  copy of the science database in the state directory, so restoring that copy adds none twice; a
+  copy kept elsewhere and older than that could. Withheld credit (final 0) adds nothing. A connector removed
   from the config waits the longest hold allowed (14 days) before its pilots go in. The
   leaderboard shows it within a minute or two, `/stats/` at its next hourly rebuild. The same consent applies as for nodes: on the leaderboard and in `/stats/` only with
   a username. The site counts the gateway's final number; BOINC grants it only for a result that
   came back (a task that failed on the host after serving gets nothing there).
 - **BOINC hosts.** Each connector host (BOINC host id) an account's pilots ran on is one host of the
-  account in the ledger (`host:<connector>:<host id>:<account>`; no node may take an id starting
-  with `host:`) and in `host.gz`, with the ledger's own number like a node, never BOINC's host id.
+  account in the ledger (`pilot_hosts` in `credit.json`, keyed `<connector>:<host id>:<account>`)
+  and in `host.gz`, with the ledger's own number like a node, never BOINC's host id.
   Two pilots on one BOINC host add up on that host; a host whose BOINC user is linked to another
   account later starts a new host there.
 - **A claim moves it.** When a person claims a BOINC user whose unclaimed account has credit in the

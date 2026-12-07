@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -65,7 +67,7 @@ func TestPilotCreditIntoLedgerOnceFinal(t *testing.T) {
 	if e == nil || e.Total != 10 || e.TodayAt(r.clock()) != 10 {
 		t.Fatalf("account after the hold: %+v, want 10 (the pilot's cap), today", e)
 	}
-	h := r.g.credit.node("host:boinc:h5:gh:5")
+	h := r.g.credit.pilotHost("boinc:h5:gh:5")
 	if h == nil || h.Total != 10 || h.Account != "gh:5" {
 		t.Fatalf("connector host in the ledger: %+v", h)
 	}
@@ -96,7 +98,7 @@ func TestPilotCreditIntoLedgerOnceFinal(t *testing.T) {
 	if e := r.g.credit.account("gh:5"); e.Total != 12 {
 		t.Fatalf("account after two pilots: %v", e.Total)
 	}
-	if h := r.g.credit.node("host:boinc:h5:gh:5"); h.Total != 12 {
+	if h := r.g.credit.pilotHost("boinc:h5:gh:5"); h.Total != 12 {
 		t.Fatalf("host after two pilots: %v", h.Total)
 	}
 	id3, cred3 := r.create()
@@ -107,7 +109,7 @@ func TestPilotCreditIntoLedgerOnceFinal(t *testing.T) {
 	r.endPilotIdle(id3)
 	r.advance(24 * time.Hour)
 	ledgerFinalPilots(r.g)
-	if h := r.g.credit.node("host:boinc:h6:gh:5"); h == nil || h.Total != 1 {
+	if h := r.g.credit.pilotHost("boinc:h6:gh:5"); h == nil || h.Total != 1 {
 		t.Fatalf("a pilot on another BOINC host: %+v", h)
 	}
 
@@ -203,7 +205,7 @@ func TestPilotLedgerUnclaimedThenMerged(t *testing.T) {
 	if r.g.credit.account(p.account) != nil {
 		t.Error("the unclaimed account's entry outlives the merge")
 	}
-	if h := r.g.credit.node("host:boinc:h8:gh:9"); h == nil || h.Account != "gh:9" {
+	if h := r.g.credit.pilotHost("boinc:h8:gh:9"); h == nil || h.Account != "gh:9" {
 		t.Errorf("the host did not follow: %+v", h)
 	}
 }
@@ -231,8 +233,25 @@ func TestPilotLedgerCrashBetweenWrites(t *testing.T) {
 	if ok, _ := r.g.sci.markLedgered(id, r.clock()); ok {
 		t.Error("the next pass did not mark the pilot")
 	}
+	// The pilots it has survive a restart (credit.json).
+	l := newCreditLedger()
+	l.path = r.g.credit.path
+	l.load(r.g.log)
+	if !l.hasPilot(id) || l.account("gh:5").Total != 3 || l.pilotHost("boinc:h5:gh:5").Total != 3 {
+		t.Fatalf("after a reload: pilot %v, account %+v", l.hasPilot(id), l.account("gh:5"))
+	}
+	// A copy of the science database older than pilotLedgerKeep keeps them that far back.
+	old := r.clock().Add(-40 * 24 * time.Hour)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(r.g.sci.path), backupName(old)), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.g.credit.prunePilots(pilotLedgerKeepFrom(r.g.sci, r.clock().Add(pilotLedgerKeep+time.Hour)))
+	if !r.g.credit.hasPilot(id) {
+		t.Error("the ledger forgot a pilot that a science database copy on disk has unmarked")
+	}
+	os.Remove(filepath.Join(filepath.Dir(r.g.sci.path), backupName(old)))
 	// Forgotten after pilotLedgerKeep, by then long marked.
-	r.g.credit.prunePilots(r.clock().Add(pilotLedgerKeep+time.Hour), pilotLedgerKeep)
+	r.g.credit.prunePilots(pilotLedgerKeepFrom(r.g.sci, r.clock().Add(pilotLedgerKeep+time.Hour)))
 	if r.g.credit.hasPilot(id) {
 		t.Error("the ledger keeps a pilot past pilotLedgerKeep")
 	}
