@@ -177,6 +177,9 @@ func TestBanNoticeOnlyForABanWithARule(t *testing.T) {
 	if len(r.mails()) != 0 {
 		t.Fatal("mail before the connector posted an address")
 	}
+	if err := r.g.accounts.BanAccount("gh:1", "", r.clock()); !errors.Is(err, ErrBanNeedsRule) {
+		t.Fatalf("a linked account banned without a rule: %v", err)
+	}
 	if err := r.g.accounts.BanAccount("gh:1", "x", r.clock()); err == nil {
 		t.Fatal("a one-letter rule was taken")
 	}
@@ -207,7 +210,7 @@ func TestBanNoticeOnce(t *testing.T) {
 		t.Fatalf("mails: %+v", m)
 	}
 	a, _, _ := r.g.accounts.Get("gh:1")
-	if a.Ban == nil || a.Ban.Notices[0].State != BanNoticeSent || a.Ban.Notices[0].At == nil {
+	if a.Ban == nil || a.Ban.Notices[0].State != BanNoticeSent || a.Ban.Notices[0].At == nil /* sending, then sent */ {
 		t.Fatalf("ban record: %+v", a.Ban)
 	}
 	if strings.Contains(r.log.String(), "crunch@example.org") || !strings.Contains(r.log.String(), "ban notice sent") {

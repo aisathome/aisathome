@@ -62,8 +62,12 @@ func (g *Gateway) SendBanNotice(ctx context.Context, user, email string, bannedA
 }
 
 // banNoticesPerPass bounds one pass: each post may wait on the gateway's mail server (up to 20 s), and
-// binds and reports wait behind the pass.
-const banNoticesPerPass = 5
+// binds and reports wait behind the pass. banNoticeRetry: a notice whose lookup or post failed waits this
+// long, so the ones behind it get their turn.
+const (
+	banNoticesPerPass = 2
+	banNoticeRetry    = 10 * time.Minute
+)
 
 // BanNotices hands the gateway the address of each user it lists, once, at most banNoticesPerPass a
 // pass: a notice the gateway settled meanwhile (404) is done. A gateway from before ban notices (404 on
@@ -85,27 +89,36 @@ func (b *Bridge) BanNotices(ctx context.Context) error {
 		return err
 	}
 	var errs []error
-	if len(list) > banNoticesPerPass {
-		list = list[:banNoticesPerPass] // the rest on the next passes
-	}
+	now, tried := b.Now(), 0
 	for _, n := range list {
 		id, err := strconv.ParseInt(n.User, 10, 64)
-		if err != nil || id <= 0 {
-			continue // not a BOINC user id: not this bridge's
+		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != n.User {
+			continue // not a BOINC user id as BOINC writes it ("005" is not user 5): not this bridge's
 		}
+		if t, ok := b.banNext[n.User]; ok && now.Before(t) {
+			continue
+		}
+		if tried == banNoticesPerPass {
+			break // the rest on the next passes
+		}
+		tried++
 		email, err := addrs.UserEmail(ctx, id)
 		if err != nil {
+			b.banNext[n.User] = now.Add(banNoticeRetry)
 			errs = append(errs, fmt.Errorf("ban notice for user %d: the address: %w", id, err))
 			continue
 		}
 		sent, why, err := b.gw.SendBanNotice(ctx, n.User, email, n.BannedAt)
 		switch {
 		case statusOf(err) == http.StatusNotFound:
+			delete(b.banNext, n.User)
 			continue // settled already
 		case err != nil:
+			b.banNext[n.User] = now.Add(banNoticeRetry)
 			errs = append(errs, fmt.Errorf("ban notice for user %d: %w", id, err))
 			continue
 		}
+		delete(b.banNext, n.User)
 		b.st.banNotices++
 		b.log.Info("ban notice", "boinc_user", id, "sent", sent, "why", why)
 	}

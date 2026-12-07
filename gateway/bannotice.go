@@ -7,8 +7,9 @@
 //     linked to. Holds (guards, the model check, held hosts) never ban and never mail; a ban without a
 //     rule mails nothing.
 //   - At most one per ban: a notice leaves "pending" for good in the accounts file, under its lock,
-//     before the mail goes out; a failed send, or a restart during the send, is not tried again (the
-//     owner's rule is one email, not a guaranteed one). Banning a banned account again adds
+//     before the mail goes out ("sending", then "sent" or "failed"); a failed send, or a restart during
+//     the send (it stays "sending": unknown), is not tried again (the rule is one email, not a
+//     guaranteed one). Banning a banned account again adds
 //     nothing; an account let in again loses its ban, and a later ban is a new one.
 //   - The gateway never stores a connector user's address. The connector (the bridge, which reads
 //     BOINC's database) lists the pending notices (GET .../ban-notices), looks each user's address up
@@ -53,6 +54,7 @@ const (
 // A ban notice's states.
 const (
 	BanNoticePending   = "pending"
+	BanNoticeSending   = "sending"    // handed to the mail server; stays so if the gateway stopped meanwhile
 	BanNoticeSent      = "sent"       // the mail server took it
 	BanNoticeFailed    = "failed"     // the mail server refused it or did not answer; not tried again
 	BanNoticeNoAddress = "no_address" // pseudonymous, none or not an address: nothing sent
@@ -76,7 +78,9 @@ type BanNotice struct {
 var (
 	// ErrAlreadyBanned: a ban with a rule exists; a second one would mean a second email.
 	ErrAlreadyBanned = errors.New("the account is banned already, with a rule: no second email")
-	errNoBanNotice   = errors.New("no pending ban notice for that user")
+	// ErrBanNeedsRule: the account is linked to a connector's user, whose email names the rule.
+	ErrBanNeedsRule = errors.New("the account is linked to a connector's user: give the rule it broke, which its email names")
+	errNoBanNotice  = errors.New("no pending ban notice for that user")
 )
 
 // checkBanRule: one line of 3 to maxBanRule printable characters.
@@ -92,15 +96,28 @@ func checkBanRule(rule string) error {
 // "the terms of use, 4.2: keeping prompts"), and records one pending notice per connector user it is
 // linked to. An account banned without a rule gets its rule now (still one email); one banned with a
 // rule is ErrAlreadyBanned.
+//
+// rule "" bans without one, as SetStatus does, but refuses an account linked to a connector's user
+// (ErrBanNeedsRule), decided under the file's lock, so a link that lands meanwhile is seen.
 func (s *AccountStore) BanAccount(id, rule string, now time.Time) error {
 	rule = strings.TrimSpace(rule)
-	if err := checkBanRule(rule); err != nil {
-		return err
+	if rule != "" {
+		if err := checkBanRule(rule); err != nil {
+			return err
+		}
 	}
 	return s.update(func(f *AccountsFile) error {
 		a := f.find(id)
 		if a == nil {
 			return fmt.Errorf("no account %s", id)
+		}
+		if rule == "" {
+			if len(a.Links) > 0 && a.Status != StatusBanned {
+				return ErrBanNeedsRule
+			}
+			a.Status, a.Held = StatusBanned, false
+			a.closeForBan()
+			return nil
 		}
 		if a.Status == StatusBanned && a.Ban != nil {
 			return ErrAlreadyBanned
@@ -141,7 +158,7 @@ func (s *AccountStore) pendingBanNotices(connector string, now time.Time) []pend
 }
 
 // settleBanNotice moves connector's pending notice for user of the ban at bannedAt (as the list gave it)
-// to state (sent or no_address), once: it returns the ban, or errNoBanNotice if there is no pending one
+// to state (sending or no_address), once: it returns the ban, or errNoBanNotice if there is no pending one
 // within banNoticeWindow of that ban, or the user is no longer linked to the banned account (an operator
 // who unlinks a mistaken link takes its email away too). A post for an earlier ban never settles a later
 // one, whose address the connector has not looked up yet.
@@ -169,16 +186,16 @@ func (s *AccountStore) settleBanNotice(connector, user string, bannedAt time.Tim
 	return ban, err
 }
 
-// failBanNotice marks a sent notice failed (the mail server did not take it); it is not tried again.
-func (s *AccountStore) failBanNotice(connector, user string, at time.Time) error {
+// endBanNotice moves a sending notice to state (sent, or failed: not tried again either way).
+func (s *AccountStore) endBanNotice(connector, user string, at time.Time, state string) error {
 	return s.update(func(f *AccountsFile) error {
 		for _, a := range f.Accounts {
 			if a.Ban == nil || !a.Ban.At.Equal(at) {
 				continue
 			}
 			for i := range a.Ban.Notices {
-				if n := &a.Ban.Notices[i]; n.Connector == connector && n.User == user && n.State == BanNoticeSent {
-					n.State = BanNoticeFailed
+				if n := &a.Ban.Notices[i]; n.Connector == connector && n.User == user && n.State == BanNoticeSending {
+					n.State = state
 				}
 			}
 		}
@@ -327,7 +344,7 @@ func (b *banNoticeAPI) post(w http.ResponseWriter, r *http.Request) {
 	}
 	now := g.pilotNow()
 	addr, why := realAddress(*body.Email, c.Accounts.AddressDomain)
-	state := BanNoticeSent
+	state := BanNoticeSending
 	if addr == "" {
 		state = BanNoticeNoAddress
 	}
@@ -350,11 +367,14 @@ func (b *banNoticeAPI) post(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if err := out.send(ctx, addr, msg); err != nil {
 		g.log.Warn("ban notice not sent; not tried again", "connector", c.ID, "user", user, "err", redactSMTP(err, addr))
-		if ferr := g.accounts.failBanNotice(c.ID, user, ban.At); ferr != nil {
-			g.log.Error("ban notice: failure not recorded", "connector", c.ID, "user", user, "err", ferr)
+		if ferr := g.accounts.endBanNotice(c.ID, user, ban.At, BanNoticeFailed); ferr != nil {
+			g.log.Error("ban notice: failure not recorded (stays sending)", "connector", c.ID, "user", user, "err", ferr)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"sent": false, "reason": "failed"})
 		return
+	}
+	if err := g.accounts.endBanNotice(c.ID, user, ban.At, BanNoticeSent); err != nil {
+		g.log.Error("ban notice sent, not recorded (stays sending)", "connector", c.ID, "user", user, "err", err)
 	}
 	g.log.Info("ban notice sent", "connector", c.ID, "user", user)
 	writeJSON(w, http.StatusOK, map[string]any{"sent": true})

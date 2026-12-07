@@ -101,6 +101,7 @@ type Bridge struct {
 	validateBudget time.Duration
 	passStart      time.Time
 	reqNext        map[string]time.Time // request → when to try it again
+	banNext        map[string]time.Time // BOINC user → when to try its ban notice again (bannotice.go)
 	st             counters
 }
 
@@ -125,7 +126,7 @@ func New(cfg Config, key string, store Store, tools Tools, rpc RPC, log *slog.Lo
 	}
 	return &Bridge{cfg: cfg, gw: NewGateway(cfg.Gateway, cfg.Connector, key), store: store, tools: tools, rpc: rpc,
 		log: log, pwKeys: [][]byte{[]byte(key)}, Now: time.Now, creditNext: map[string]time.Time{}, recheckedOld: map[string]bool{}, validateNext: map[string]time.Time{}, validateBudget: 2 * time.Minute,
-		reqNext: map[string]time.Time{}}, nil
+		reqNext: map[string]time.Time{}, banNext: map[string]time.Time{}}, nil
 }
 
 // UsePasswordSecret derives the passwords of users made without one from secret from now on, not

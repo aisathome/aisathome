@@ -434,10 +434,12 @@ func runAccounts(args []string, out, msg io.Writer) error {
 		if err := need(1); err != nil {
 			return err
 		}
-		if acct, _, ok := store.Get(a[1]); ok && len(acct.Links) > 0 && acct.Status != gateway.StatusBanned {
-			return fmt.Errorf("%s is linked to a connector's user: give the rule it broke, which its email names: ban %s \"<rule>\"", a[1], a[1])
+		if err := store.BanAccount(a[1], "", time.Now()); errors.Is(err, gateway.ErrBanNeedsRule) {
+			return fmt.Errorf("%w: ban %s \"<rule>\"", err, a[1])
+		} else if err != nil {
+			return err
 		}
-		return store.SetStatus(a[1], gateway.StatusBanned)
+		return nil
 	case "activate", "waitlist":
 		if err := need(1); err != nil {
 			return err
