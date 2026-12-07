@@ -131,14 +131,19 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
   client estimates a task's runtime as `rsc_fpops_est` divided by the app version's projected
   FLOPS, which the scheduler, until it has elapsed-time statistics for the host, sets from the
   host's CPU benchmark (about 11 times its per-core `p_fpops`), not the GPU, for both tiers alike.
-  The estimate is then at most the pilot's 4 hours on any host (3.5 hours at the client's default
-  1e9, about 40 minutes at a typical 5e9); once it runs, the pilot's fraction done corrects it, and
-  after 10 results the scheduler goes by the host's real elapsed times. The value was 5e17, which
+  The estimate is then at most the pilot's 4 hours on any host whose CPU benchmark is at least the
+  client's default 1e9 (3.5 hours at 1e9, about 40 minutes at a typical 5e9); once it runs, the
+  pilot's fraction done corrects it, and after 10 results the scheduler goes by the host's real elapsed times. The value was 5e17, which
   the client turned into 526 days on a 2-day deadline: enough to run the task ahead of the
   volunteer's other projects' GPU work (deadline panic) and to skew their work fetch, and the
-  scheduler refused the task to any host with GPU work queued. `rsc_fpops_bound` stays 1e19, so
-  the client's time limit (`rsc_fpops_bound` over the same FLOPS) stays days above a pilot's run.
-  The template's comment has the formulas and a test checks both values;
+  scheduler refused the task to any host with GPU work queued. Such hosts now get pilots too; one
+  that holds the task behind other work for 2 hours has it cancelled by the bridge (below), but a
+  new project has the client's highest priority, so it often starts at the client's next
+  rescheduling (hourly by default).
+  `rsc_fpops_bound` goes from 1e19 to 1e22, so the client's time limit (`rsc_fpops_bound` over the
+  same FLOPS) stays days above a pilot's run, also while the scheduler's statistics still come
+  from work units with the old estimate.
+  The template's comment has the formulas, and a test checks both values;
 - connects to the gateway that its app version's `job.xml` names (never one from the work unit)
   over the node WebSocket, with the credential the work unit carries;
 - ends after 4 hours (it pauses, lets requests in flight finish, then exits 0), after 30 minutes
