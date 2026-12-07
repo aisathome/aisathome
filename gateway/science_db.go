@@ -216,6 +216,9 @@ var scienceMigrations = []string{
 	ALTER TABLE connector_requests_7 RENAME TO connector_requests;
 	CREATE INDEX connector_requests_by_state ON connector_requests (connector, state, created_at);
 	CREATE INDEX connector_requests_by_account ON connector_requests (account, created_at);`,
+	// 8: a failed request's reason (connector_requests.go): a word the connector gave with its no, so the
+	// page can offer the next step ("email_taken": link the account that has the address); '' for none.
+	`ALTER TABLE connector_requests ADD COLUMN reason TEXT NOT NULL DEFAULT '';`,
 }
 
 // scienceDB is the open database.

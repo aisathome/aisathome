@@ -3,21 +3,26 @@
 // carries it out and answers; the gateway finishes it. Kinds:
 //
 //	create_link  "Run on BOINC": the connector creates a user (BOINC: create_account.php) with the
-//	             person's display name, a pseudonymous address (or their own) and, if they chose one,
-//	             their password's hash, and answers with the user id and its attach-only key; the
-//	             account is linked to that user. With a terms_url (ConnectorAccounts) the form asks the
-//	             person to accept the connector's terms of use, and the request carries that consent.
+//	             person's display name, their own address (one the gateway knows is theirs, or one they
+//	             confirmed with a mailed code: connector_email.go) and, if they chose one, their
+//	             password's hash, and answers with the user id and its attach-only key; the account is
+//	             linked to that user. With a terms_url (ConnectorAccounts) the form asks the person to
+//	             accept the connector's terms of use, and the request carries that consent. If the
+//	             address has a user already, the connector says no with the reason "email_taken", and
+//	             the page offers to link that user with its password (a claim).
 //	claim        "Claim a BOINC account": the person pastes their full account key (BOINC's
 //	             authenticator: it logs in to the account, unlike the weak key, which BOINC means to be
-//	             shared); the connector looks the user up by it (BOINC: am_get_info.php) and answers the
-//	             user id and its attach-only key, and the user is linked to the account, merging the
-//	             unclaimed account that user's pilots made (claimLink).
-//	show_password "Show my BOINC password", for a user the connector made without a chosen password and
-//	             with the pseudonymous address: the request names the user, the address and the
-//	             create_link request that made it; the connector derives the password it chose again,
-//	             checks it with BOINC (lookup_account.php) and answers it. The password is never
-//	             written to the database or a log: it waits in memory (passwordShelf) until the
-//	             account page shows it once, for passwordShown at most. showPasswordPerDay a day.
+//	             shared), or gives the user's address and password, sent as BOINC's password hash; the
+//	             connector looks the user up by the key (BOINC: am_get_info.php) or the address and hash
+//	             (lookup_account.php) and answers the user id and its attach-only key, and the user is
+//	             linked to the account, merging the unclaimed account that user's pilots made (claimLink).
+//	show_password "Show my BOINC password", for a user the connector made without a chosen password: the
+//	             request names the user, its address (the pseudonymous one, or the one the person types:
+//	             the gateway does not keep their own) and the create_link request that made it; the
+//	             connector derives the password it chose again, checks it with BOINC
+//	             (lookup_account.php) and answers it. The password is never written to the database or
+//	             a log: it waits in memory (passwordShelf) until the account page shows it once, for
+//	             passwordShown at most. showPasswordPerDay a day.
 //	set_email    no longer made (stock BOINC's am_set_info.php is disabled); a request left from before
 //	             is still carried out if the connector can.
 //
@@ -27,7 +32,8 @@
 // the attach key when it is done or failed (a link keeps it in the accounts file). The connector sees
 // pending requests only, and never which account asked. Finished requests are deleted after
 // connectorRequestKeep. The gateway never stores a connector user's address: the person's own one
-// passes through a pending request only, and the pseudonymous one is derived (pseudonymousAddress).
+// passes through a pending request only, and the pseudonymous one of a user made before real addresses
+// is derived (pseudonymousAddress).
 //
 // A link spans two stores, the accounts file and the science database. The steps run under
 // g.linkMu (with pilot binds, so no bind slips between them) in an order that a crash anywhere
@@ -112,17 +118,18 @@ type connRequest struct {
 	Consent                             bool   // create_link: the person accepted the connector's terms of use
 	From                                string // the unclaimed account merged (verified, done)
 	Error                               string
+	Reason                              string // failed: the connector's reason word, if it gave a known one (reasonEmailTaken)
 	Created, Updated                    time.Time
 }
 
 const reqCols = `id, connector, kind, account, state, ext_user, user_name, email, passwd_hash, attach_key, own_email,
-	consent, from_account, error, created_at, updated_at, own_password, create_request`
+	consent, from_account, error, created_at, updated_at, own_password, create_request, reason`
 
 func scanRequest(r rowScanner) (*connRequest, error) {
 	var q connRequest
 	var created, updated string
 	if err := r.Scan(&q.ID, &q.Connector, &q.Kind, &q.Account, &q.State, &q.User, &q.UserName, &q.Email, &q.PasswdHash,
-		&q.AttachKey, &q.OwnEmail, &q.Consent, &q.From, &q.Error, &created, &updated, &q.OwnPassword, &q.CreateRequest); err != nil {
+		&q.AttachKey, &q.OwnEmail, &q.Consent, &q.From, &q.Error, &created, &updated, &q.OwnPassword, &q.CreateRequest, &q.Reason); err != nil {
 		return nil, err
 	}
 	if t := parsePTime(sql.NullString{String: created, Valid: true}); t != nil {
@@ -260,11 +267,16 @@ func (s *scienceDB) verifyRequest(id, user, key, from string, now time.Time) (bo
 // failRequest fails a request in one of states with msg (shown to the person), blanking the address,
 // password hash and key. False if it was in none of them.
 func (s *scienceDB) failRequest(id, msg string, now time.Time, states ...string) (bool, error) {
+	return s.failRequestWhy(id, msg, "", now, states...)
+}
+
+// failRequestWhy is failRequest with the connector's reason word (reasonEmailTaken, or "").
+func (s *scienceDB) failRequestWhy(id, msg, reason string, now time.Time, states ...string) (bool, error) {
 	ctx, cancel := pilotCtx()
 	defer cancel()
 	in := "'" + strings.Join(states, "', '") + "'" // the constants above, never input
-	res, err := s.db.ExecContext(ctx, `UPDATE connector_requests SET state = 'failed', error = ?, email = '', passwd_hash = '',
-		attach_key = '', updated_at = ? WHERE id = ? AND state IN (`+in+`)`, msg, ptime(now), id)
+	res, err := s.db.ExecContext(ctx, `UPDATE connector_requests SET state = 'failed', error = ?, reason = ?, email = '', passwd_hash = '',
+		attach_key = '', updated_at = ? WHERE id = ? AND state IN (`+in+`)`, msg, reason, ptime(now), id)
 	if err != nil {
 		return false, s.fail("request fail", "", err)
 	}
@@ -433,11 +445,13 @@ type requestView struct {
 	Created time.Time `json:"created_at"`
 	User    string    `json:"user,omitempty"` // set_email, show_password: the connector's user
 	// AccountKey (claim): the full account key the person gave; the connector finds the user by it.
+	// A claim without one has Email and PasswdHash instead: the user's address and password.
 	AccountKey string `json:"account_key,omitempty"`
 	UserName   string `json:"user_name,omitempty"` // create_link: the display name
-	Email      string `json:"email,omitempty"`     // create_link, set_email: the address to give the user
-	// PasswdHash (create_link): MD5 hex of the person's password followed by the lower-case address
-	// (BOINC's passwd_hash), or none: then the connector picks a random password.
+	// Email (create_link, set_email): the address to give the user; (claim, show_password) the user's.
+	Email string `json:"email,omitempty"`
+	// PasswdHash (create_link, claim): MD5 hex of the person's password followed by the lower-case
+	// address (BOINC's passwd_hash); create_link without one: the connector picks the password.
 	PasswdHash string `json:"passwd_hash,omitempty"`
 	OwnEmail   bool   `json:"own_email,omitempty"` // the address is the person's own (else pseudonymous)
 	// Consent (create_link): the person accepted the connector's terms of use on the form
@@ -454,7 +468,7 @@ func (q *connRequest) view() requestView {
 	case reqCreateLink:
 		v.UserName, v.PasswdHash, v.Consent = q.UserName, q.PasswdHash, q.Consent
 	case reqClaim:
-		v.AccountKey = q.AttachKey
+		v.AccountKey, v.PasswdHash = q.AttachKey, q.PasswdHash
 	case reqSetEmail:
 		v.User = q.User
 	case reqShowPW:
@@ -525,6 +539,8 @@ func cleanRequestError(s string) string {
 //	                                                         the account key belongs to; and its attach key
 //	{"ok": true}                                             set_email (done)
 //	{"ok": false, "error": "<short text>"}                   it could not: the person sees the text
+//	{"ok": false, "error": "...", "reason": "email_taken"}  create_link: the address has a user already;
+//	                                                         the page offers to link it with its password
 //
 // The same answer again is accepted (the request as it is now); a different one after the first is a
 // conflict.
@@ -539,6 +555,7 @@ func (g *Gateway) handleRequestResult(w http.ResponseWriter, r *http.Request) {
 		Key      string `json:"key"`
 		Password string `json:"password"` // show_password only; never stored or logged
 		Error    string `json:"error"`
+		Reason   string `json:"reason"` // with ok false: a known word (reasonEmailTaken) is kept; others are ignored
 	}
 	if !decodeTaskBody(w, r, maxConnectorBody, &body) {
 		return
@@ -561,7 +578,11 @@ func (g *Gateway) handleRequestResult(w http.ResponseWriter, r *http.Request) {
 			apiError(w, http.StatusBadRequest, "error: say why, in a few words (the person sees it)")
 			return
 		}
-		failed, err := g.sci.failRequest(q.ID, msg, now, reqPending) // a yes already taken stands
+		reason := ""
+		if body.Reason == reasonEmailTaken && q.Kind == reqCreateLink {
+			reason = body.Reason
+		}
+		failed, err := g.sci.failRequestWhy(q.ID, msg, reason, now, reqPending) // a yes already taken stands
 		if failed && q.Kind == reqShowPW {
 			g.sci.shown.drop(q.Account, q.Connector) // no older password beside the refusal
 		}
@@ -587,7 +608,7 @@ func (g *Gateway) handleRequestResult(w http.ResponseWriter, r *http.Request) {
 		verified := false
 		if q.State == reqPending {
 			if verified, err = g.sci.verifyRequest(q.ID, q.User, "", "", now); err == nil && verified {
-				g.sci.shown.put(q.ID, q.Account, q.Connector, q.User, body.Password, now)
+				g.sci.shown.put(q.ID, q.Account, q.Connector, q.User, body.Password, q.Email, now)
 				err = g.sci.completeRequest(q.ID, "", "", now)
 			}
 		}
@@ -666,7 +687,7 @@ func (g *Gateway) finishRequest(q *connRequest) {
 	}
 	switch q.Kind {
 	case reqCreateLink, reqClaim:
-		link := AccountLink{AttachKey: q.AttachKey, Via: LinkClaimed}
+		link := AccountLink{AttachKey: q.AttachKey, Via: LinkClaimed, OwnEmail: q.OwnEmail}
 		if q.Kind == reqCreateLink {
 			link.Via, link.OwnEmail = LinkCreated, q.OwnEmail
 			link.CreateRequest, link.OwnPassword = q.ID, q.OwnPassword
@@ -734,6 +755,9 @@ func (g *Gateway) sweepRequests() {
 		return
 	}
 	g.sci.shown.expire(g.pilotNow()) // a password nobody came for is gone after passwordShown
+	if g.email != nil {
+		g.email.checks.expire(g.email.cfg.Now()) // a form whose code is over
+	}
 	g.linkMu.Lock()
 	defer g.linkMu.Unlock()
 	if err := g.sci.expireRequests(g.pilotNow()); err != nil {
@@ -752,11 +776,11 @@ func (g *Gateway) sweepRequests() {
 	}
 }
 
-// pseudonymousAddress is the address a connector user made for account gets unless the person gives
-// their own: "b" and 20 hex digits of a keyed hash of the connector and account, at the connector's
-// address domain. It is derived, never stored, so the account page can show it as the login without
-// the gateway keeping an address, and the same account always gets the same one (the connector can
-// recognise a retried creation). Changing session_secret changes it on the page, not at the connector.
+// pseudonymousAddress is the address a connector user made for account got before "Run on BOINC" asked
+// for the person's own (2026-12): "b" and 20 hex digits of a keyed hash of the connector and account, at
+// the connector's address domain. New users never get one; it is still derived, never stored, so the
+// account page can show such a user's login and "Show my BOINC password" can name it. Changing
+// session_secret changes it on the page, not at the connector.
 func (g *Gateway) pseudonymousAddress(c *connector, account string) string {
 	m := hmac.New(sha256.New, []byte(g.acfg.SessionSecret))
 	m.Write([]byte("connector-address|" + c.ID + "|" + account))
@@ -777,8 +801,8 @@ type passwordShelf struct {
 }
 
 type shelvedPassword struct {
-	pw    string
-	until time.Time
+	pw, login string // login: the address the request named (the person typed their own), shown beside it
+	until     time.Time
 }
 
 type answeredPassword struct {
@@ -788,14 +812,14 @@ type answeredPassword struct {
 
 func shelfKey(account, connector, user string) string { return account + "|" + connector + "|" + user }
 
-// put shelves request rid's answer pw for account's user of connector.
-func (p *passwordShelf) put(rid, account, connector, user, pw string, now time.Time) {
+// put shelves request rid's answer pw for account's user of connector, with the login it opens.
+func (p *passwordShelf) put(rid, account, connector, user, pw, login string, now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.m == nil {
 		p.m, p.answers = map[string]shelvedPassword{}, map[string]answeredPassword{}
 	}
-	p.m[shelfKey(account, connector, user)] = shelvedPassword{pw: pw, until: now.Add(passwordShown)}
+	p.m[shelfKey(account, connector, user)] = shelvedPassword{pw: pw, login: login, until: now.Add(passwordShown)}
 	p.answers[rid] = answeredPassword{sum: sha256.Sum256([]byte(pw)), until: now.Add(passwordShown)}
 }
 
@@ -835,15 +859,16 @@ func (p *passwordShelf) expire(now time.Time) {
 	}
 }
 
-// take returns the password waiting for account's user of connector and forgets it ("" if none).
-func (p *passwordShelf) take(account, connector, user string, now time.Time) string {
+// take returns the password waiting for account's user of connector and its login, and forgets them
+// ("" if none).
+func (p *passwordShelf) take(account, connector, user string, now time.Time) (pw, login string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	k := shelfKey(account, connector, user)
 	v, ok := p.m[k]
 	delete(p.m, k)
 	if !ok || !now.Before(v.until) {
-		return ""
+		return "", ""
 	}
-	return v.pw
+	return v.pw, v.login
 }

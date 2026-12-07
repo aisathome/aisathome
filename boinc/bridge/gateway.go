@@ -135,6 +135,9 @@ type Answer struct {
 	// first. Never logged; the gateway shows it to the person once and keeps it nowhere.
 	Password string `json:"password,omitempty"`
 	Error    string `json:"error,omitempty"`
+	// Reason (with OK false): a word the gateway acts on. "email_taken" (create_link): the address has a
+	// user of the project already, so the account page offers to link that user with its password.
+	Reason string `json:"reason,omitempty"`
 }
 
 func (g *Gateway) Demand(ctx context.Context) (Demand, error) {

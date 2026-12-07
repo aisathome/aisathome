@@ -33,20 +33,32 @@ type connectorCard struct {
 	Pending                     *requestRow // a request waiting for the connector
 	Failed                      *requestRow // the newest request, if it failed in the last day
 	ClaimOpen                   bool        // the claim form shows open: it was just refused, or its request failed
+	// Email is the address the forms start with: the account's own that the gateway knows (knownAddress),
+	// or "". CanMail: an address it does not know gets a code mailed to it (connector_email.go); else only
+	// a known one works. Checking: the address whose code the "Run on" form waits for. Taken: the newest
+	// "Run on" failed because the address has a user there already, so the card offers to link it.
+	Email     string
+	CanMail   bool
+	SignInWay string // how the account signs in, for the form's words: "email", "github" or "google"
+	Checking  string
+	Taken     bool
 }
 
 type linkRow struct {
 	User, Key, Command string
-	Login              string // the pseudonymous login of a user made here, while it has no own address
+	Login              string // the pseudonymous login of a user made here before real addresses (Private)
 	Created, Claimed   bool
 	OwnEmail           bool
-	CanShowPassword    bool   // made here without a chosen password, at the pseudonymous address
-	Password           string // its password, answered by the connector: on this page once, never stored
+	// Private: made here with a pseudonymous address (before 2026-12), so its credit stays out of the
+	// person's other BOINC projects; the card says how to change it.
+	Private         bool
+	CanShowPassword bool   // made here without a chosen password
+	Password        string // its password, answered by the connector: on this page once, never stored
 }
 
 type requestRow struct {
-	Kind, What, Error string
-	Since             time.Time
+	Kind, What, Error, Reason string
+	Since                     time.Time
 }
 
 // pilotRow is one pilot in the account page's list.
@@ -98,7 +110,7 @@ func requestWhat(kind, name string) string {
 	case reqCreateLink:
 		return "creating your " + name + " account"
 	case reqClaim:
-		return "checking your " + name + " account key"
+		return "checking your " + name + " account"
 	case reqShowPW:
 		return "looking up your " + name + " password"
 	default:
@@ -138,7 +150,10 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 	for _, id := range ids {
 		c := t.byID[id]
 		card := connectorCard{ID: id, Name: c.Accounts.Name, AttachURL: c.Accounts.AttachURL, KeyURL: c.Accounts.KeyURL,
-			TermsURL: c.Accounts.TermsURL}
+			TermsURL: c.Accounts.TermsURL, Email: knownAddress(a), CanMail: g.email != nil, SignInWay: signInWay(a.ID)}
+		if g.email != nil {
+			card.Checking = g.email.checks.waiting(a.ID, id, g.email.cfg.Now())
+		}
 		for _, l := range a.Links {
 			if l.Connector != id {
 				continue
@@ -147,9 +162,11 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 			if l.AttachKey != "" && c.Accounts.AttachCommand != "" {
 				row.Command = strings.NewReplacer("{url}", c.Accounts.AttachURL, "{key}", l.AttachKey).Replace(c.Accounts.AttachCommand)
 			}
-			if row.Created && !l.OwnEmail {
-				row.Login = g.pseudonymousAddress(c, a.ID)
+			if row.Created {
 				row.CanShowPassword = !l.OwnPassword && l.CreateRequest != ""
+				if !l.OwnEmail {
+					row.Login, row.Private = g.pseudonymousAddress(c, a.ID), true
+				}
 			}
 			card.Links = append(card.Links, row)
 		}
@@ -158,12 +175,13 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 			if q.Connector != id {
 				continue
 			}
-			row := &requestRow{Kind: q.Kind, What: requestWhat(q.Kind, card.Name), Error: q.Error, Since: q.Created}
+			row := &requestRow{Kind: q.Kind, What: requestWhat(q.Kind, card.Name), Error: q.Error, Reason: q.Reason, Since: q.Created}
 			switch {
 			case q.State == reqPending || q.State == reqVerified:
 				card.Pending = row
 			case newest && q.State == reqFailed && now.Sub(q.Updated) < 24*time.Hour:
-				card.Failed, card.ClaimOpen = row, q.Kind == reqClaim
+				card.Taken = q.Kind == reqCreateLink && q.Reason == reasonEmailTaken
+				card.Failed, card.ClaimOpen = row, q.Kind == reqClaim || card.Taken
 			}
 			newest = false
 		}
@@ -233,14 +251,29 @@ func (g *Gateway) connectorDone(w http.ResponseWriter, r *http.Request, c *conne
 	http.Redirect(w, r, g.acfg.PublicURL+"/account#connector-"+c.ID, http.StatusSeeOther)
 }
 
-// ownAddress checks an address a person typed for a connector user: one plain address.
-func ownAddress(s string) (string, error) {
+// ownAddress checks an address a person typed for a connector user: one plain address, not at the
+// connector's pseudonymous address domain.
+func ownAddress(s string, c *connector) (string, error) {
 	s = strings.TrimSpace(s)
 	a, err := mail.ParseAddress(s)
-	if err != nil || a.Address != s || a.Name != "" || len(s) > 254 || strings.ContainsAny(s, " <>\"") {
+	if err != nil || a.Address != s || a.Name != "" || !validEmail(s) || strings.ContainsAny(s, " <>\"") {
 		return "", errors.New("type one email address, such as name@example.org")
 	}
+	if strings.HasSuffix(strings.ToLower(s), "@"+c.Accounts.AddressDomain) {
+		return "", errors.New("that is one of our made-up addresses, which receive no mail: type your own")
+	}
 	return s, nil
+}
+
+// signInWay names how account id signs in, for the "Run on" form's words.
+func signInWay(id string) string {
+	switch {
+	case strings.HasPrefix(id, "em:"):
+		return "email"
+	case strings.HasPrefix(id, "google:"):
+		return "google"
+	}
+	return "github"
 }
 
 // displayName checks a display name for a connector user (BOINC publishes it): 1-40 printable
@@ -259,8 +292,10 @@ func displayName(s string) (string, error) {
 	return s, nil
 }
 
-// handleConnectorRun is "Run on BOINC": a create_link request with a pseudonymous address (or the
-// person's own), a display name and, if chosen, the password's hash.
+// handleConnectorRun is "Run on BOINC": a create_link request with the person's own address, a display
+// name and, if chosen, the password's hash. An address the gateway does not know is the account's waits
+// for a mailed code first (connector_email.go): the form with the code (or cancel) comes back here and
+// makes the request the first form asked for. Without mail, only a known address is taken.
 func (g *Gateway) handleConnectorRun(w http.ResponseWriter, r *http.Request) {
 	id, c, ok := g.connectorForm(w, r)
 	if !ok {
@@ -271,16 +306,32 @@ func (g *Gateway) handleConnectorRun(w http.ResponseWriter, r *http.Request) {
 		g.formError(w, r, id, fmt.Errorf("this account is linked to a %s account already", c.Accounts.Name))
 		return
 	}
-	q := &connRequest{Connector: c.ID, Kind: reqCreateLink, Account: id}
-	var err error
-	if r.FormValue("address") == "own" {
-		if q.Email, err = ownAddress(r.FormValue("email")); err != nil {
+	add := func(q *connRequest) {
+		if err := g.sci.addRequest(q, g.pilotNow()); err != nil {
 			g.formError(w, r, id, err)
 			return
 		}
-		q.OwnEmail = true
-	} else {
-		q.Email = g.pseudonymousAddress(c, id)
+		g.log.Info("connector request", "connector", c.ID, "request", q.ID, "kind", q.Kind)
+		g.connectorDone(w, r, c)
+	}
+	q := &connRequest{Connector: c.ID, Kind: reqCreateLink, Account: id, OwnEmail: true}
+	var err error
+	switch {
+	case r.FormValue("cancel") != "" && g.email != nil:
+		g.email.checks.drop(id, c.ID)
+		g.connectorDone(w, r, c)
+		return
+	case r.FormValue("code") != "" && g.email != nil:
+		if q, err = g.email.finishCheck(id, c, r.FormValue("code")); err != nil {
+			g.formError(w, r, id, err)
+			return
+		}
+		add(q)
+		return
+	}
+	if q.Email, err = ownAddress(r.FormValue("email"), c); err != nil {
+		g.formError(w, r, id, err)
+		return
 	}
 	if q.UserName, err = displayName(r.FormValue("name")); err != nil {
 		g.formError(w, r, id, err)
@@ -301,15 +352,37 @@ func (g *Gateway) handleConnectorRun(w http.ResponseWriter, r *http.Request) {
 			g.formError(w, r, id, errors.New("password: 8 to 128 characters, or none"))
 			return
 		}
-		sum := md5.Sum([]byte(pw + strings.ToLower(q.Email))) // BOINC's passwd_hash; the password itself is never kept
-		q.PasswdHash, q.OwnPassword = hex.EncodeToString(sum[:]), true
+		q.PasswdHash, q.OwnPassword = boincPasswdHash(pw, q.Email), true
 	}
-	if err := g.sci.addRequest(q, g.pilotNow()); err != nil {
+	if !verifiedAddress(g.email, a, q.Email) {
+		if g.email == nil {
+			err = fmt.Errorf("we can only give %s an address we know is yours: %s", c.Accounts.Name, knownWays(a))
+		} else if err = g.email.startCheck(id, c, q); err == nil {
+			g.connectorDone(w, r, c) // the card asks for the code
+			return
+		}
 		g.formError(w, r, id, err)
 		return
 	}
-	g.log.Info("connector request", "connector", c.ID, "request", q.ID, "kind", q.Kind)
-	g.connectorDone(w, r, c)
+	add(q)
+}
+
+// boincPasswdHash is BOINC's passwd_hash: MD5 hex of the password followed by the lower-case address.
+// The password itself is never kept.
+func boincPasswdHash(pw, email string) string {
+	sum := md5.Sum([]byte(pw + strings.ToLower(email)))
+	return hex.EncodeToString(sum[:])
+}
+
+// knownWays says which addresses account a can give a connector when the gateway cannot mail a code.
+func knownWays(a Account) string {
+	if k := knownAddress(a); k != "" {
+		return "use " + k + ", your contact address"
+	}
+	if strings.HasPrefix(a.ID, "em:") {
+		return "use the address you sign in with"
+	}
+	return "turn on your email address under You (it comes verified from your sign-in), then use it"
 }
 
 // takePasswords puts a password the connector answered (show_password) on the account page's card, and
@@ -319,15 +392,19 @@ func takePasswords(d *pageData, shelf *passwordShelf, account string, now time.T
 	for i := range d.Connectors {
 		for j := range d.Connectors[i].Links {
 			if l := &d.Connectors[i].Links[j]; l.CanShowPassword {
-				l.Password = shelf.take(account, d.Connectors[i].ID, l.User, now)
+				pw, login := shelf.take(account, d.Connectors[i].ID, l.User, now)
+				if l.Password = pw; pw != "" && login != "" {
+					l.Login = login
+				}
 			}
 		}
 	}
 }
 
 // handleConnectorPassword is "Show my BOINC password": a show_password request for a user the connector
-// made without a chosen password, at the pseudonymous address (the person's own address is not kept here,
-// and BOINC checks the password against the address). The account page shows the answer once.
+// made without a chosen password. BOINC checks the password against the user's address, which the request
+// names: the pseudonymous one, derived, or the person's own, which they type (it is not kept here). The
+// account page shows the answer once.
 func (g *Gateway) handleConnectorPassword(w http.ResponseWriter, r *http.Request) {
 	id, c, ok := g.connectorForm(w, r)
 	if !ok {
@@ -336,12 +413,20 @@ func (g *Gateway) handleConnectorPassword(w http.ResponseWriter, r *http.Request
 	a, _, _ := g.accounts.Get(id)
 	user := r.FormValue("user") // the link whose button it was
 	i := slices.IndexFunc(a.Links, func(l AccountLink) bool { return l.Connector == c.ID && l.User == user })
-	if user == "" || i < 0 || a.Links[i].Via != LinkCreated || a.Links[i].OwnEmail || a.Links[i].OwnPassword || a.Links[i].CreateRequest == "" {
+	if user == "" || i < 0 || a.Links[i].Via != LinkCreated || a.Links[i].OwnPassword || a.Links[i].CreateRequest == "" {
 		g.formError(w, r, id, fmt.Errorf("only a %s account made here without a password has one to show; use your own password or the attach command", c.Accounts.Name))
 		return
 	}
 	l := a.Links[i]
-	q := &connRequest{Connector: c.ID, Kind: reqShowPW, Account: id, User: l.User, Email: g.pseudonymousAddress(c, id),
+	email := g.pseudonymousAddress(c, id)
+	if l.OwnEmail {
+		var err error
+		if email, err = ownAddress(r.FormValue("email"), c); err != nil {
+			g.formError(w, r, id, fmt.Errorf("type the email address of your %s account: %w", c.Accounts.Name, err))
+			return
+		}
+	}
+	q := &connRequest{Connector: c.ID, Kind: reqShowPW, Account: id, User: l.User, Email: email, OwnEmail: l.OwnEmail,
 		CreateRequest: l.CreateRequest}
 	if err := g.sci.addRequest(q, g.pilotNow()); err != nil {
 		g.formError(w, r, id, err)
@@ -354,11 +439,33 @@ func (g *Gateway) handleConnectorPassword(w http.ResponseWriter, r *http.Request
 // accountKeyRe: a full account key (BOINC's authenticator: 16 random bytes in hex).
 var accountKeyRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// handleConnectorClaim is "Claim a BOINC account": a claim request with the pasted account key. Not
-// the weak key: BOINC means that one to be shared with whoever computes for the owner.
+// handleConnectorClaim is "Claim a BOINC account": a claim request with the pasted account key, or with
+// the account's address and password (sent as BOINC's password hash, which the connector checks; nothing
+// kept once it answers). Not the weak key: BOINC means that one to be shared with whoever computes for
+// the owner. The password proves the account is the person's, so the address needs no code.
 func (g *Gateway) handleConnectorClaim(w http.ResponseWriter, r *http.Request) {
 	id, c, ok := g.connectorForm(w, r)
 	if !ok {
+		return
+	}
+	if r.FormValue("way") == "password" {
+		email, err := ownAddress(r.FormValue("email"), c)
+		if err != nil {
+			g.formError(w, r, id, err)
+			return
+		}
+		pw := r.FormValue("password")
+		if pw == "" || utf8.RuneCountInString(pw) > 128 {
+			g.formError(w, r, id, fmt.Errorf("type the password of your %s account", c.Accounts.Name))
+			return
+		}
+		q := &connRequest{Connector: c.ID, Kind: reqClaim, Account: id, Email: email, PasswdHash: boincPasswdHash(pw, email), OwnEmail: true}
+		if err := g.sci.addRequest(q, g.pilotNow()); err != nil {
+			g.formError(w, r, id, err)
+			return
+		}
+		g.log.Info("connector request", "connector", c.ID, "request", q.ID, "kind", q.Kind, "by", "password")
+		g.connectorDone(w, r, c)
 		return
 	}
 	key := strings.ToLower(strings.TrimSpace(r.FormValue("key")))

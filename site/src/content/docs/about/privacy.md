@@ -105,6 +105,14 @@ can show you what you are approving. When you approve, the node and its name are
 dropped. A linked node is not treated as your own (for example for personal data) until you confirm on your account
 page that it is your machine; we record when you did.
 
+**If you run on BOINC from your account page:** we pass the email address you give, your display name and, if you
+choose one, a hash of your password to our BOINC project, which makes the account; we keep none of them once it has
+answered (at most a day if it does not). If the address is not one we already know is yours (your opt-in email address,
+or the address you sign in with), we first email it a code, and hold what you filled in, in memory, until you enter it
+(at most 10 minutes). Linking a BOINC account you already have with its email and password works the same way, without
+the code. Your account keeps only the BOINC user id and its weak account key, which can attach machines and nothing
+else.
+
 **If you run a node without an account:** its node token (as a hash), a random node id, when it was registered and last
 connected, what it served (as for any node), holds and model-check results. No name, email address or account. Your IP
 address is used in memory to limit registrations and nodes per address, and is not stored.
@@ -229,6 +237,7 @@ A hold is temporary. Bans, of users or of node operators, are decided by a perso
 | Saved chats | until you delete them or your account |
 | Account, choices, usage and pilot records | as long as your account exists |
 | A code to link a node, and what the node reported with it | at most 10 minutes, in memory |
+| "Run on BOINC": the address, display name and password hash you give | until our BOINC project answers (at most a day); while a code to confirm the address is out, at most 10 minutes, in memory |
 | Node without an account | deleted 24 hours after it was started if it never connected, 24 hours after a hold, otherwise 90 days after it last connected, or at once when you link it to an account |
 | Opt-in email address | until you turn it off, we ban the account, or you delete it |
 | Server process logs (gateway) | 14 days, no message text, no IP addresses |

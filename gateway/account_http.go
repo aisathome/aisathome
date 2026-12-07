@@ -959,33 +959,53 @@ chose above (now: <span data-pilots-serve>{{if $.ServesChat}}science, chat and A
 {{if .Password}}<div class="card accent" role="status" data-boinc-password><p>Your {{$c.Name}} password: <code class="key" data-password>{{.Password}}</code>
 Your login: <code>{{.Login}}</code>. This page shows it once; we do not keep it.</p>
 <p>Sign in at <a href="{{$c.AttachURL}}">{{$c.AttachURL}}</a>, then change your password or email in your {{$c.Name}} account settings.</p></div>
-{{else if .Login}}<p class="mut small" data-own-address>Your {{$c.Name}} login is <code data-login>{{.Login}}</code>, {{if .CanShowPassword}}with a password we made for you
-(below); {{else}}with the password you chose when you made the account, if you chose one;
-without one, attach with the command above. {{end}}That address receives no mail; you can change it to your own in your {{$c.Name}} account settings.</p>
-{{if and .CanShowPassword (not $c.Pending)}}<form method="post" action="/account/connectors/{{$c.ID}}/password" data-show-password><input type="hidden" name="user" value="{{.User}}"><button class="btn secondary sm">Show my {{$c.Name}} password</button></form>{{end}}
-{{else if .Created}}<p class="mut small">This {{$c.Name}} account uses your own email address.</p>{{end}}
+{{else if .Private}}<div class="card" role="note" data-private-address><p><strong>This {{$c.Name}} account uses a private address, so credit won't join your other {{$c.Name}} projects.</strong>
+Its login is <code data-login>{{.Login}}</code>, which receives no mail. To give it the email of your other {{$c.Name}} projects:</p>
+<ol><li>{{if .CanShowPassword}}Show your {{$c.Name}} password with the button below.{{else}}Have the password you chose when you made the account at hand.{{end}}</li>
+<li>Sign in at <a href="{{$c.AttachURL}}">{{$c.AttachURL}}</a> with that login and password.</li>
+<li>Change the email address in your {{$c.Name}} account settings.</li>
+<li>Back here, update the key below with your new email and the password, so the attach command stays right.</li></ol>
+{{if and .CanShowPassword (not $c.Pending)}}<form method="post" action="/account/connectors/{{$c.ID}}/password" data-show-password><input type="hidden" name="user" value="{{.User}}"><button class="btn secondary sm">Show my {{$c.Name}} password</button></form>{{end}}</div>
+{{else if .Created}}<p class="mut small" data-own-email>This {{$c.Name}} account uses your own email address{{if .CanShowPassword}}, with a password we made for you (below);
+{{$c.Name}}'s own password reset works for it too{{end}}.</p>
+{{if and .CanShowPassword (not $c.Pending)}}<form class="form" method="post" action="/account/connectors/{{$c.ID}}/password" data-show-password><input type="hidden" name="user" value="{{.User}}">
+<div class="field"><label for="show-email-{{$c.ID}}-{{.User}}">Its email address ({{$c.Name}} checks the password against it; we do not keep it)</label>
+<div class="row"><input id="show-email-{{$c.ID}}-{{.User}}" type="email" name="email" value="{{$c.Email}}" required maxlength="254" autocomplete="email"><button class="btn secondary sm">Show my {{$c.Name}} password</button></div></div></form>{{end}}{{end}}
 {{if .Claimed}}<p class="mut small" data-account-key-login>You can log in to the {{$c.Name}} site with your account key in place of a password.</p>{{end}}</div>{{end}}
 {{with $c.Pending}}<p role="status" data-request-pending="{{.Kind}}"><span class="badge busy">Waiting</span> {{$c.Name}} is {{.What}} (asked {{.Since.Format "15:04 UTC"}}).
 Reload this page in a few seconds.</p>{{end}}
 {{with $c.Failed}}<p role="alert" data-request-failed="{{.Kind}}"><span class="badge off">Did not work</span> {{.What}}: {{.Error}}.</p>{{end}}
-{{if and (not $c.Pending) (not $c.Links)}}<form class="form" method="post" action="/account/connectors/{{$c.ID}}/run"><h4>Run on {{$c.Name}}</h4>
+{{if and (not $c.Pending) (not $c.Links)}}{{if $c.Checking}}<form class="form" method="post" action="/account/connectors/{{$c.ID}}/run" data-address-check><h4>Run on {{$c.Name}}: confirm your email</h4>
+<p>We sent a code to <strong data-checking>{{$c.Checking}}</strong>. Type it here to make your {{$c.Name}} account with that address; it works for 10 minutes.</p>
+<div class="field"><label for="check-code-{{$c.ID}}">Code from the email</label>
+<div class="row"><input id="check-code-{{$c.ID}}" name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="6"><button class="btn">Confirm</button></div></div>
+<div class="actions"><button class="btn ghost sm" name="cancel" value="1" formnovalidate>Use another address</button></div></form>
+{{else}}<form class="form" method="post" action="/account/connectors/{{$c.ID}}/run" data-run-form><h4>Run on {{$c.Name}}</h4>
 <p>We make a {{$c.Name}} account for you and show you how to attach your machine.</p>
-<fieldset class="field"><legend>Email address at {{$c.Name}}</legend>
-<label class="check"><input type="radio" name="address" value="pseudonymous" checked><span>A made-up address, so {{$c.Name}} never
-learns yours (we do not store it either)</span></label>
-<label class="check"><input type="radio" name="address" value="own"><span>My own address (needed for one cross-project id and Gridcoin;
-we pass it on and delete it here)</span></label>
-<input type="email" name="email" maxlength="254" autocomplete="email" aria-label="Your own email address"></fieldset>
+<div class="field"><label for="run-email-{{$c.ID}}">Email address</label>
+<input id="run-email-{{$c.ID}}" type="email" name="email" value="{{$c.Email}}" required maxlength="254" autocomplete="email">
+<p class="hint" data-email-note>Our {{$c.Name}} project will have this email. Use the same email as your other {{$c.Name}} projects so your credit adds up.
+{{if $c.CanMail}}{{if $c.Email}}For another address, we{{else if eq $c.SignInWay "email"}}The address you sign in with works at once; for another, we{{else}}We{{end}} email a code first, to check it is yours.
+{{else if $c.Email}}We can only use an address we know is yours, such as this one.{{else if eq $c.SignInWay "email"}}We can only use an address we know is yours: the one you sign in with.
+{{else}}We can only use an address we know is yours: turn on your email address under You first (it comes verified from your sign-in).{{end}}</p></div>
 <div class="field"><label for="run-name-{{$c.ID}}">Display name (public in {{$c.Name}}'s statistics; empty: a made-up one)</label>
 <input id="run-name-{{$c.ID}}" name="name" maxlength="40"></div>
 <div class="field"><label for="run-pw-{{$c.ID}}">Password for the {{$c.Name}} site and BOINC Manager (optional, 8 or more characters)</label>
 <input id="run-pw-{{$c.ID}}" type="password" name="password" maxlength="128" autocomplete="new-password">
-<p class="hint" data-password-note>Choose one now if you want to log in to the {{$c.Name}} site later (statistics, Gridcoin). Only {{$c.Name}} keeps it,
-as a hash; we keep nothing. Without one, you attach with a command, and this page can show you the one we made.</p></div>
+<p class="hint" data-password-note>Only {{$c.Name}} keeps it, as a hash; we keep nothing. Without one, we make one for you: this page can show it,
+and {{$c.Name}}'s own password reset works too, since the account has your email.</p></div>
 {{with $c.TermsURL}}<label class="check" data-connector-terms><input type="checkbox" name="terms" value="{{.}}" required><span>I accept the
 <a href="{{.}}">{{$c.Name}} project's terms of use</a>.</span></label>{{end}}
-{{template "pilots-will-serve" $}}<div class="actions"><button class="btn">Run on {{$c.Name}}</button></div></form>{{end}}
+{{template "pilots-will-serve" $}}<div class="actions"><button class="btn">Run on {{$c.Name}}</button></div></form>{{end}}{{end}}
 {{if not $c.Pending}}<details class="more" id="claim-{{$c.ID}}"{{if $c.ClaimOpen}} open{{end}}><summary>{{if $c.Links}}Changed your {{$c.Name}} password or email? Update the key{{else}}Already have a {{$c.Name}} account? Claim it{{end}}</summary>
+<form class="form" method="post" action="/account/connectors/{{$c.ID}}/claim" data-claim-password><input type="hidden" name="way" value="password">
+<p>{{if $c.Taken}}<strong data-email-taken>Our {{$c.Name}} project already has an account with that email.</strong> If it is yours, link it with its password.
+{{else if $c.Links}}Changed your email or password at {{$c.Name}}? Type the new ones.{{else}}Link it with its email and password.{{end}} {{$c.Name}} checks them; we keep neither.</p>
+<div class="field"><label for="claim-email-{{$c.ID}}">Email at {{$c.Name}}</label>
+<input id="claim-email-{{$c.ID}}" type="email" name="email" value="{{$c.Email}}" required maxlength="254" autocomplete="email"></div>
+<div class="field"><label for="claim-pw-{{$c.ID}}">{{$c.Name}} password</label>
+<div class="row"><input id="claim-pw-{{$c.ID}}" type="password" name="password" required maxlength="128" autocomplete="current-password"><button class="btn secondary">{{if $c.Links}}Update{{else}}Link{{end}}</button></div></div></form>
+<p class="mut small">Or with your {{$c.Name}} account key:</p>
 <form class="form" method="post" action="/account/connectors/{{$c.ID}}/claim">
 <p>{{if $c.Links}}A new password or email at {{$c.Name}} changes the key in the command above. Paste your{{else}}Machines that already crunch for AIs@home on {{$c.Name}} keep their work under an unclaimed account until you claim it. Paste your{{end}}
 {{$c.Name}} account key{{if $c.KeyURL}} from <a href="{{$c.KeyURL}}">this page</a> (signed in to {{$c.Name}}){{end}}: the

@@ -136,8 +136,9 @@ type ConnectorAccounts struct {
 	// them, and the request carries the consent to the connector, which passes it on (BOINC:
 	// create_account.php records it, as a project with account_creation_rpc_require_consent asks).
 	TermsURL string `json:"terms_url,omitempty"`
-	// AddressDomain: a user the connector creates for a person gets a pseudonymous address at this
-	// domain unless they give their own ("nomail.aisathome.org"; mail to it should be dropped).
+	// AddressDomain: the domain of the pseudonymous addresses users made for people before 2026-12 have
+	// ("nomail.aisathome.org"; mail to it should be dropped). New users get the person's own address
+	// (connector_email.go), never one here.
 	AddressDomain string `json:"address_domain"`
 }
 

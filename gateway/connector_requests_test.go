@@ -60,6 +60,39 @@ func (r *pilotRig) form(id, path string, v url.Values) *httptest.ResponseRecorde
 	return w
 }
 
+// testAddress is the verified contact address run gives account id.
+func testAddress(id string) string { return strings.NewReplacer(":", "-").Replace(id) + "@example.org" }
+
+// run posts account id's "Run on BOINC" form with v, and the account's verified contact address
+// (testAddress, which it gives the account first) unless v has an email.
+func (r *pilotRig) run(id string, v url.Values) *httptest.ResponseRecorder {
+	r.t.Helper()
+	if v == nil {
+		v = url.Values{}
+	}
+	if v.Get("email") == "" {
+		if err := r.g.accounts.SetContact(id, testAddress(id), ContactGitHub, r.clock()); err != nil {
+			r.t.Fatal(err)
+		}
+		v.Set("email", testAddress(id))
+	}
+	return r.form(id, "/account/connectors/boinc/run", v)
+}
+
+// legacyLink links account id to connector user user as "Run on BOINC" did before real addresses: made
+// here with the pseudonymous address, with or without the person's own password.
+func (r *pilotRig) legacyLink(id, user string, ownPassword bool) {
+	r.t.Helper()
+	if err := r.g.accounts.EditForTest(func(f *AccountsFile) error {
+		a := f.find(id)
+		a.Links = append(a.Links, AccountLink{Connector: "boinc", User: user, Linked: r.clock(), AttachKey: weakKey(user), Via: LinkCreated,
+			CreateRequest: "r-000000000000" + user, OwnPassword: ownPassword})
+		return nil
+	}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
 // page is account id's account page.
 func (r *pilotRig) page(id string) string {
 	r.t.Helper()
@@ -384,7 +417,7 @@ func TestWaitlistedCanLink(t *testing.T) {
 	}
 	// Run on BOINC for another waitlisted account.
 	r.addAccount("gh:8", StatusWaitlisted)
-	if w := r.form("gh:8", "/account/connectors/boinc/run", nil); w.Code != http.StatusSeeOther {
+	if w := r.run("gh:8", nil); w.Code != http.StatusSeeOther {
 		t.Fatalf("waitlisted run: HTTP %d", w.Code)
 	}
 	r.answer(r.onlyPending()["id"].(string), map[string]any{"ok": true, "user": "800", "key": weakKey("800")})
@@ -397,22 +430,21 @@ func TestWaitlistedCanLink(t *testing.T) {
 	}
 }
 
-// "Run on BOINC": the connector gets a pseudonymous address (derived, never stored), the display
-// name and the password's hash, and links the user it made; the page shows the attach command and
-// the login. An own address passes through the pending request only.
-// No address is kept anywhere once the requests are done.
+// "Run on BOINC": the connector gets the person's own address (one the gateway knows is theirs), the
+// display name and the password's hash, and links the user it made; the page shows the attach command.
+// The address passes through the pending request only: none is kept anywhere once the requests are done.
 func TestRunOnConnector(t *testing.T) {
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:42", StatusActive)
-	if w := r.form("gh:42", "/account/connectors/boinc/run", url.Values{"name": {"Ada"}, "password": {"correct horse"}}); w.Code != http.StatusSeeOther {
+	if w := r.run("gh:42", url.Values{"name": {"Ada"}, "password": {"correct horse"}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("run form: HTTP %d: %s", w.Code, w.Body)
 	}
 	q := r.onlyPending()
-	addr := r.g.pseudonymousAddress(r.g.connector("boinc"), "gh:42")
+	addr := testAddress("gh:42")
 	sum := md5.Sum([]byte("correct horse" + addr))
 	if q["kind"] != reqCreateLink || q["email"] != addr || q["user_name"] != "Ada" || q["passwd_hash"] != hex.EncodeToString(sum[:]) ||
-		q["own_email"] != nil || q["consent"] != nil || !strings.HasSuffix(addr, "@nomail.test") || strings.Contains(addr, "42") {
-		t.Fatalf("create_link as the connector sees it: %v (address %s)", q, addr)
+		q["own_email"] != true || q["consent"] != nil {
+		t.Fatalf("create_link as the connector sees it: %v", q)
 	}
 	if !strings.Contains(r.page("gh:42"), "is creating your BOINC account") {
 		t.Error("the page does not say it is waiting")
@@ -426,65 +458,77 @@ func TestRunOnConnector(t *testing.T) {
 	}
 	r.answer(q["id"].(string), map[string]any{"ok": true, "user": "900", "key": weakKey("900")})
 	a, _, _ := r.g.accounts.Get("gh:42")
-	if len(a.Links) != 1 || a.Links[0].User != "900" || a.Links[0].Via != LinkCreated || a.Links[0].OwnEmail || a.Links[0].AttachKey != weakKey("900") {
+	if len(a.Links) != 1 || a.Links[0].User != "900" || a.Links[0].Via != LinkCreated || !a.Links[0].OwnEmail || a.Links[0].AttachKey != weakKey("900") ||
+		!a.Links[0].OwnPassword {
 		t.Fatalf("link: %+v", a.Links)
 	}
 	page := r.page("gh:42")
-	for _, want := range []string{"boinccmd --project_attach https://boinc.test/proj/ " + weakKey("900"), addr} {
+	for _, want := range []string{"boinccmd --project_attach https://boinc.test/proj/ " + weakKey("900"), "This BOINC account uses your own email address."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
-	if strings.Contains(page, "Run on BOINC</button>") {
-		t.Error("a linked account is offered Run on BOINC again")
+	if strings.Contains(page, "Run on BOINC</button>") || strings.Contains(page, "@nomail.test") || strings.Contains(page, "data-private-address") ||
+		strings.Contains(page, "Show my BOINC password") {
+		t.Error("a linked account is offered Run on BOINC again, a made-up address, or a password it chose itself")
 	}
-	if w := r.form("gh:42", "/account/connectors/boinc/run", nil); w.Code != 400 {
+	if w := r.run("gh:42", nil); w.Code != 400 {
 		t.Errorf("run again: HTTP %d", w.Code)
-	}
-
-	if page := r.page("gh:42"); !strings.Contains(page, "in your BOINC account settings") || strings.Contains(page, "data-account-key-login") {
-		t.Error("the page does not say how to use one's own address")
 	}
 	if w := r.form("gh:42", "/account/connectors/boinc/email", url.Values{"user": {"900"}, "email": {"ada@example.org"}}); w.Code != http.StatusNotFound &&
 		w.Code != http.StatusMethodNotAllowed {
 		t.Errorf("the set_email form is still there: HTTP %d", w.Code)
 	}
 
-	// Another account with its own address from the start; the connector says no once, then yes.
+	// Another account: bad forms; a form from before (a made-up address, no email) and an address the
+	// gateway does not know (no mail to check it: only known addresses) are refused. The connector says
+	// no once, then yes.
 	r.addAccount("gh:43", StatusActive)
-	for _, v := range []url.Values{{"address": {"own"}, "email": {"not an address"}}, {"address": {"own"}, "email": {"Ada <ada@example.org>"}},
+	for _, v := range []url.Values{{"email": {"not an address"}}, {"email": {"Ada <ada@example.org>"}}, {"email": {"x@nomail.test"}},
 		{"name": {"me@example.org"}}, {"password": {"short"}}} {
-		if w := r.form("gh:43", "/account/connectors/boinc/run", v); w.Code != 400 {
+		if w := r.run("gh:43", v); w.Code != 400 {
 			t.Errorf("run form %v: HTTP %d", v, w.Code)
 		}
 	}
-	r.form("gh:43", "/account/connectors/boinc/run", url.Values{"address": {"own"}, "email": {"bob@example.org"}})
+	if w := r.form("gh:43", "/account/connectors/boinc/run", url.Values{"address": {"pseudonymous"}, "name": {"Bo"}}); w.Code != 400 {
+		t.Errorf("a made-up address: HTTP %d", w.Code)
+	}
+	if w := r.run("gh:43", url.Values{"email": {"bob@example.org"}}); w.Code != 400 ||
+		!strings.Contains(w.Body.String(), "we can only give BOINC an address we know is yours: use gh-43@example.org, your contact address") {
+		t.Errorf("an address the gateway does not know: HTTP %d %s", w.Code, w.Body)
+	}
+	if l := r.pending(); len(l) != 0 {
+		t.Fatalf("refused forms made requests: %v", l)
+	}
+	r.run("gh:43", url.Values{"email": {"GH-43@Example.org"}}) // the contact address, as typed
 	q = r.onlyPending()
-	if q["email"] != "bob@example.org" || q["own_email"] != true || !strings.HasPrefix(q["user_name"].(string), "aisathome-") || q["passwd_hash"] != nil {
+	if q["email"] != "GH-43@Example.org" || q["own_email"] != true || !strings.HasPrefix(q["user_name"].(string), "aisathome-") || q["passwd_hash"] != nil {
 		t.Fatalf("own address: %v", q)
 	}
 	r.answer(q["id"].(string), map[string]any{"ok": false, "error": "email\taddress already in use\n"})
 	r.advance(time.Second)
-	if page := r.page("gh:43"); !strings.Contains(page, "email address already in use") {
-		t.Error("the page does not show the connector's reason")
+	if page := r.page("gh:43"); !strings.Contains(page, "email address already in use") || strings.Contains(page, "data-email-taken") {
+		t.Error("the page does not show the connector's reason, or says the address has an account without the reason")
 	}
-	r.form("gh:43", "/account/connectors/boinc/run", url.Values{"address": {"own"}, "email": {"bob@example.org"}})
+	r.run("gh:43", nil)
 	r.answer(r.onlyPending()["id"].(string), map[string]any{"ok": true, "user": "901", "key": weakKey("901")})
-	if a, _, _ := r.g.accounts.Get("gh:43"); len(a.Links) != 1 || !a.Links[0].OwnEmail {
+	if a, _, _ := r.g.accounts.Get("gh:43"); len(a.Links) != 1 || !a.Links[0].OwnEmail || a.Links[0].OwnPassword {
 		t.Fatalf("own-address link: %+v", a.Links)
 	}
-	if page := r.page("gh:43"); strings.Contains(page, "@nomail.test") || strings.Contains(page, "data-own-address") {
-		t.Error("an own-address user is shown a pseudonymous login")
+	if page := r.page("gh:43"); strings.Contains(page, "@nomail.test") || strings.Contains(page, "data-private-address") || !strings.Contains(page, "Show my BOINC password") {
+		t.Error("an own-address user is shown a made-up login, or not offered the password made for it")
 	}
 
-	// Nothing kept: no address, password hash or key in any request, no address in the accounts file.
+	// Nothing kept: no address, password hash or key in any request, no address in a link.
 	var n int
 	r.g.sci.db.QueryRow(`SELECT COUNT(*) FROM connector_requests WHERE email != '' OR passwd_hash != '' OR attach_key != ''`).Scan(&n)
 	if n != 0 {
 		t.Errorf("%d requests keep an address, password hash or key", n)
 	}
-	if raw := statusText(r.g.accounts.Snapshot()); strings.Contains(raw, "@") {
-		t.Error("an address in the accounts file")
+	for _, id := range []string{"gh:42", "gh:43"} {
+		if a, _, _ := r.g.accounts.Get(id); strings.Contains(statusText(a.Links), "@") {
+			t.Errorf("an address in %s's links", id)
+		}
 	}
 }
 
@@ -493,7 +537,7 @@ func TestRunOnConnector(t *testing.T) {
 func TestCreateLinkMergesPlaceholder(t *testing.T) {
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:42", StatusActive)
-	r.form("gh:42", "/account/connectors/boinc/run", nil)
+	r.run("gh:42", nil)
 	q := r.onlyPending()
 	pid, _ := r.create()
 	r.bind(pid, "900") // the user ran a pilot before the answer came
@@ -516,7 +560,8 @@ func TestConnectorRequestRules(t *testing.T) {
 		c.Connectors[1].Accounts = &ConnectorAccounts{Name: "Other", AttachURL: "https://o.test/", AddressDomain: "o.test"}
 	})
 	r.addAccount("gh:42", StatusActive)
-	r.form("gh:42", "/account/connectors/boinc/run", url.Values{"address": {"own"}, "email": {"ada@example.org"}})
+	r.g.accounts.SetContact("gh:42", "ada@example.org", ContactGitHub, r.clock()) // a verified address
+	r.run("gh:42", url.Values{"email": {"ada@example.org"}})
 	q := r.onlyPending()
 	for _, key := range []string{"", otherConnectorKey, testProjectKey} {
 		if w, _ := r.call("GET", requestsPath, key, nil, ""); w.Code != 401 {
@@ -733,14 +778,14 @@ func TestRunOnConnectorAsksForTheTerms(t *testing.T) {
 	}
 	// No box ticked, or a box from a form that linked to other terms.
 	for _, v := range []url.Values{{"name": {"Ada"}}, {"name": {"Ada"}, "terms": {"on"}}, {"name": {"Ada"}, "terms": {"https://boinc.test/proj/old-terms"}}} {
-		if w := r.form("gh:42", "/account/connectors/boinc/run", v); w.Code != 400 || !strings.Contains(w.Body.String(), "terms of use") {
+		if w := r.run("gh:42", v); w.Code != 400 || !strings.Contains(w.Body.String(), "terms of use") {
 			t.Errorf("run form %v: HTTP %d", v, w.Code)
 		}
 	}
 	if qs, err := r.g.sci.requests("boinc", reqPending, "", 10); err != nil || len(qs) != 0 {
 		t.Fatalf("a request without the consent: %v %v", qs, err)
 	}
-	if w := r.form("gh:42", "/account/connectors/boinc/run", url.Values{"name": {"Ada"}, "terms": {terms}}); w.Code != http.StatusSeeOther {
+	if w := r.run("gh:42", url.Values{"name": {"Ada"}, "terms": {terms}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("run form: HTTP %d: %s", w.Code, w.Body)
 	}
 	if q := r.onlyPending(); q["kind"] != reqCreateLink || q["consent"] != true {
@@ -1058,7 +1103,8 @@ func TestClaimNeedsTheAccountKey(t *testing.T) {
 	// The connector's error text keeps nothing the person sent.
 	r.advance(time.Second)
 	r.addAccount("gh:43", StatusActive)
-	r.form("gh:43", "/account/connectors/boinc/run", url.Values{"address": {"own"}, "email": {"bob@example.org"}, "password": {"a long password"}})
+	r.g.accounts.SetContact("gh:43", "bob@example.org", ContactGitHub, r.clock()) // a verified address
+	r.run("gh:43", url.Values{"email": {"bob@example.org"}, "password": {"a long password"}})
 	q = r.onlyPending()
 	msg := "address bob@example.org in use (hash " + q["passwd_hash"].(string) + ", other x@y.z, key " + strings.Repeat("ab", 16) + ")"
 	r.answer(q["id"].(string), map[string]any{"ok": false, "error": msg})
@@ -1189,10 +1235,9 @@ func TestConnectorReview2(t *testing.T) {
 		t.Fatalf("the pilot belongs to %q after the sweep", p.account)
 	}
 
-	// A reclaim of a user made by Run on BOINC stops showing the made-up login.
+	// A reclaim of a user made by Run on BOINC with a made-up address stops showing the made-up login.
 	r.addAccount("gh:43", StatusActive)
-	r.form("gh:43", "/account/connectors/boinc/run", nil)
-	r.answer(r.onlyPending()["id"].(string), map[string]any{"ok": true, "user": "430", "key": weakKey("430")})
+	r.legacyLink("gh:43", "430", false)
 	if !strings.Contains(r.page("gh:43"), "data-login") {
 		t.Fatal("no login shown for a pseudonymous user")
 	}
@@ -1208,7 +1253,8 @@ func TestConnectorReview2(t *testing.T) {
 func TestRequestWALRetry(t *testing.T) {
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:42", StatusActive)
-	r.form("gh:42", "/account/connectors/boinc/run", url.Values{"address": {"own"}, "email": {"ada@example.org"}})
+	r.g.accounts.SetContact("gh:42", "ada@example.org", ContactGitHub, r.clock()) // a verified address
+	r.run("gh:42", url.Values{"email": {"ada@example.org"}})
 	rid := r.onlyPending()["id"].(string)
 	reader, err := sql.Open("sqlite", r.g.sci.path)
 	if err != nil {

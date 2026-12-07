@@ -15,10 +15,11 @@
 //     writes it into a file and runs the project's validator on that work unit, which reads it
 //     (BOINC grants it as the result's credit);
 //   - people's requests: "Run on BOINC" makes a BOINC user with create_account.php and answers
-//     its id and weak (attach-only) key from am_get_info.php; a claim looks the user up by the
-//     account key the person gave (am_get_info.php); "Show my BOINC password" derives again the
-//     password it chose for a user made without one, checks it with lookup_account.php and answers
-//     it, never logging it.
+//     its id and weak (attach-only) key from am_get_info.php (an address that has a user already is
+//     refused with the reason "email_taken"); a claim looks the user up by the account key the person
+//     gave (am_get_info.php), or by the address and password hash they gave (lookup_account.php);
+//     "Show my BOINC password" derives again the password it chose for a user made without one,
+//     checks it with lookup_account.php and answers it, never logging it.
 //
 // It reads BOINC's database and never writes it; BOINC's own tools make and cancel work units.
 // It never logs a credential, an account key, a weak key, an address or a password hash.
@@ -779,6 +780,9 @@ func (b *Bridge) Requests(ctx context.Context) error {
 
 func refuse(msg string) (Answer, error) { return Answer{OK: false, Error: msg}, nil }
 
+// reasonEmailTaken: create_link's address has a user already (Answer.Reason).
+const reasonEmailTaken = "email_taken"
+
 // carryOut does one request. An error means try again later; a refusal is an Answer.
 func (b *Bridge) carryOut(ctx context.Context, q Request) (Answer, error) {
 	switch q.Kind {
@@ -805,6 +809,9 @@ func (b *Bridge) carryOut(ctx context.Context, q Request) (Answer, error) {
 		}
 		return Answer{OK: true, User: strconv.FormatInt(a.ID, 10), Key: a.WeakAuth}, nil
 	case "claim":
+		if q.AccountKey == "" && q.Email != "" {
+			return b.claimByPassword(ctx, q)
+		}
 		if !accountKeyRe.MatchString(q.AccountKey) {
 			return refuse("that is not a BOINC account key (32 hex digits from the Account keys page)")
 		}
@@ -824,6 +831,27 @@ func (b *Bridge) carryOut(ctx context.Context, q Request) (Answer, error) {
 	default:
 		return refuse("the bridge does not know this kind of request")
 	}
+}
+
+// claimByPassword finds the user a claim names by its address and password hash (lookup_account.php) and
+// answers its id and weak key. Which of the two was wrong is not said.
+func (b *Bridge) claimByPassword(ctx context.Context, q Request) (Answer, error) {
+	if !md5Re.MatchString(q.PasswdHash) {
+		return refuse("the password hash is not in BOINC's form")
+	}
+	auth, err := b.rpc.LookupAccount(ctx, q.Email, q.PasswdHash)
+	var re *RPCError
+	if errors.As(err, &re) && (re.Num == errBadPasswd || re.Num == errDBNotFound) {
+		return refuse("that email and password do not open an account of this BOINC project")
+	}
+	if err != nil {
+		return Answer{}, err
+	}
+	a, err := b.rpc.AccountInfo(ctx, auth)
+	if err != nil {
+		return Answer{}, err
+	}
+	return Answer{OK: true, User: strconv.FormatInt(a.ID, 10), Key: a.WeakAuth}, nil
 }
 
 // passwordGone is the answer when the derived password no longer opens the user: the person changed it.
@@ -872,7 +900,8 @@ func createRefusal(err error) (Answer, error) {
 	}
 	switch re.Num {
 	case errDBNotUnique, errNonuniqueEmail:
-		return refuse("this address already has a BOINC account on this project; claim it with its account key instead")
+		return Answer{OK: false, Reason: reasonEmailTaken,
+			Error: "our BOINC project already has an account with this email; if it is yours, link it with its password"}, nil
 	case errBadEmailAddr:
 		return refuse("BOINC refused the address")
 	case errBadUserName:
