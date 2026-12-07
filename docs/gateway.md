@@ -1317,9 +1317,9 @@ aisathome-gateway accounts ban gh:12345 "the terms of use, 4.2: keeping prompts"
   each listed user's address, and the gateway sends at once and forgets it. A pseudonymous address (at
   `address_domain`, the users made for people before they gave their own) or none gets nothing.
 - **Once per ban.** The ban records its rule and one notice per connector user it is linked to
-  (`ban` in the account's record in the accounts file: `pending`, then `sent`, `failed` or
-  `no_address`). A notice leaves `pending` for good before the mail goes out; a failed send is not tried
-  again. Banning a banned account again is refused (a ban without a rule can get its rule once, later);
+  (`ban` in the account's record in the accounts file: `pending`, then `sending` and `sent` or
+  `failed`, or `no_address`). A notice leaves `pending` for good before the mail goes out; a failed send
+  is not tried again, nor one the gateway stopped during (it stays `sending`). Banning a banned account again is refused (a ban without a rule can get its rule once, later);
   an account let in again loses the record, and a later ban is a new one. Notices of bans older than 7
   days are no longer listed, so turning `ban_notices` on later does not mail old bans.
 - **Logs** name the connector's user id and the outcome, never the address.
