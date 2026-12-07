@@ -8,12 +8,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/aisathome/aisathome/internal/testkit"
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // An accounts file from before the merged settings: every account starts at science only and is asked
@@ -314,7 +320,7 @@ func TestServeChoicesAgreeInTheFile(t *testing.T) {
 		a.Serve, a.OperatorTerms = ServeChat, &Acceptance{Version: OperatorTermsVersion, At: early, Via: "boinc"}
 		return nil
 	})
-	if err := r.g.accounts.ChooseServe("gh:1", ServeChat, ViaAccountPage, time.Now()); err != nil {
+	if err := r.g.accounts.ChooseServe("gh:1", ServeChat, ViaAccountPage, true, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if a, _, _ := r.g.accounts.Get("gh:1"); a.OperatorTerms.Via != ViaAccountPage || !a.OperatorTerms.At.After(early) {
@@ -352,7 +358,260 @@ func TestLinkedCardUpdatesTheKey(t *testing.T) {
 	r.yes(r.onlyPending()["id"].(string))
 	page = r.page("gh:1")
 	if strings.Contains(page, "Claim it") || !strings.Contains(page, "Changed your BOINC password or email? Update the key") ||
-		!strings.Contains(page, `data-copy="attach-boinc-5"`) || !strings.Contains(page, `id="attach-boinc-5"`) {
+		!strings.Contains(page, `data-copy="attach-boinc:5"`) || !strings.Contains(page, `id="attach-boinc:5"`) {
 		t.Error("the linked card")
+	}
+}
+
+// accountNode is a connected node of account id serving "deep" with one slot, its rules as the sweep
+// computes them. It returns the node as connected.
+func (r *pilotRig) accountNode(id string) *nodeConn {
+	r.t.Helper()
+	token, nodeID, _, err := r.g.accounts.addNode(id, "", time.Now(), nil, false)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	n := &nodeConn{id: nodeID, token: token, operator: r.g.pseudonym(id), account: id, pending: map[string]*pendingReq{},
+		closed: make(chan struct{}), models: []protocol.ModelInfo{{Name: "m", Roles: []string{"deep"}, Slots: 1}}}
+	n.routing.rules = r.g.rulesFor(id, NodeToken{})
+	r.g.addNodeForTest(n)
+	return n
+}
+
+// chatAllowed reports whether a chat request of account from may go to n now.
+func (r *pilotRig) chatAllowed(from string, n *nodeConn) bool {
+	rt := r.g.routeFor("deep", map[string]any{}, KeyInfo{}, from, false)
+	rt.class = ClassChat
+	var ok bool
+	r.g.editRoutingForTest(func(*routingView) { ok = rt.allows(n, time.Now()) })
+	return ok
+}
+
+// "Only my nodes" saved while a request waits for its first node holds at its next pick (review of #217):
+// the slot of a stranger's node that frees afterwards does not get it. Saved the other way, the request
+// may go to any node at once.
+func TestWaitingRequestFollowsWhereRequestsRun(t *testing.T) {
+	for _, toOnly := range []bool{true, false} {
+		t.Run(map[bool]string{true: "to only my nodes", false: "to anywhere"}[toOnly], func(t *testing.T) {
+			r := newLinkRig(t, nil)
+			r.addAccount("gh:1", StatusActive)
+			r.addAccount("gh:2", StatusActive)
+			r.g.accounts.EditForTest(func(f *AccountsFile) error {
+				a := f.find("gh:2")
+				a.Serve, a.OperatorTerms = ServeChat, &Acceptance{Version: OperatorTermsVersion, At: r.clock()}
+				if !toOnly {
+					f.find("gh:1").NodePref = NodePrefOnly
+				}
+				return nil
+			})
+			n := r.accountNode("gh:2")
+			n.mu.Lock()
+			n.inflight = 1 // busy
+			n.mu.Unlock()
+			rt := r.g.routeFor("deep", map[string]any{}, KeyInfo{}, "gh:1", false)
+			rt.class = ClassChat
+			got := make(chan *nodeConn, 1)
+			go func() {
+				n, _, _ := r.g.pickWait(t.Context(), rt, time.Now().Add(testkit.D(2*time.Second)))
+				got <- n
+			}()
+			testkit.Eventually(t, "the request to wait", func() bool { return r.g.queued.Load() == 1 })
+			pref := NodePrefOnly
+			if !toOnly {
+				pref = NodePrefAny
+			}
+			r.form("gh:1", "/account/nodes/pref", url.Values{"form": {"where"}, "pref": {pref}})
+			n.mu.Lock()
+			n.inflight = 0
+			n.mu.Unlock()
+			r.g.signal()
+			if p := <-got; toOnly && p != nil {
+				t.Fatal("a request waiting when the account chose only its own nodes went to a stranger's node")
+			} else if !toOnly && p != n {
+				t.Fatalf("got %v, want the stranger's node once any node may take it", p)
+			}
+		})
+	}
+}
+
+// Science only means science only with chat_rules_off too (review of #217): a standalone node of an
+// account that chose science only serves nobody's chat but its owner's, as its pilots do; one that never
+// chose is not held to it, as before. The form shows no operator terms with the rules off, so choosing
+// chat there records no acceptance: a later start with the rules on finds none.
+func TestScienceOnlyWithChatRulesOff(t *testing.T) {
+	r := newLinkRig(t, func(c *Config) { c.ChatRulesOff = true })
+	for _, id := range []string{"gh:1", "gh:2", "gh:3"} {
+		r.addAccount(id, StatusActive)
+	}
+	r.g.accounts.EditForTest(func(f *AccountsFile) error {
+		a := f.find("gh:2")
+		a.Serve, a.OperatorTerms = ServeScience, &Acceptance{Version: OperatorTermsVersion, At: r.clock()}
+		return nil
+	})
+	science := r.accountNode("gh:2")
+	if r.chatAllowed("gh:1", science) {
+		t.Error("a node of an account that chose science only got another account's chat")
+	}
+	if !r.chatAllowed("gh:1", r.accountNode("gh:3")) {
+		t.Error("a node of an account that never chose refused chat with the rules off")
+	}
+	if !r.chatAllowed("gh:2", science) {
+		t.Error("its owner's own chat was refused")
+	}
+	if w := r.form("gh:2", "/account/operator", url.Values{"serve": {"chat"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("choosing chat with the rules off: HTTP %d", w.Code)
+	}
+	a, _, _ := r.g.accounts.Get("gh:2")
+	if a.Serve != ServeChat || a.OperatorTerms == nil || a.OperatorTerms.Via == ViaAccountPage {
+		t.Fatalf("chat chosen on a form without the terms: serve %q, terms %+v (want the earlier record untouched)", a.Serve, a.OperatorTerms)
+	}
+	r.g.sweepNodes()
+	if !r.chatAllowed("gh:1", science) {
+		t.Error("a node of an account that chose chat refused chat with the rules off")
+	}
+	r.form("gh:2", "/account/operator", url.Values{"serve": {"science"}})
+	r.g.sweepNodes()
+	if r.chatAllowed("gh:1", science) {
+		t.Error("science only chosen again: the node still got another account's chat")
+	}
+	r.form("gh:3", "/account/operator", url.Values{"serve": {"chat"}})
+	if a, _, _ := r.g.accounts.Get("gh:3"); a.Serve != ServeChat || a.OperatorTerms != nil {
+		t.Errorf("chat chosen on a form without the terms recorded an acceptance: %+v", a.OperatorTerms)
+	}
+	if !strings.Contains(r.page("gh:3"), `<span class="badge on">Science, chat and API</span>`) ||
+		!strings.Contains(r.page("gh:2"), `<span class="badge off">Science only</span>`) {
+		t.Error("the page's badge does not say what the nodes serve")
+	}
+}
+
+// A model served only by nodes whose operators chose science only is refused for that reason, not for the
+// operator terms they accepted (review of #217).
+func TestScienceOnlyRefusalSaysSo(t *testing.T) {
+	r := newLinkRig(t, nil)
+	r.addAccount("gh:1", StatusActive)
+	r.addAccount("gh:2", StatusActive)
+	r.g.accounts.EditForTest(func(f *AccountsFile) error {
+		a := f.find("gh:2")
+		a.Serve, a.OperatorTerms = ServeScience, &Acceptance{Version: OperatorTermsVersion, At: r.clock()}
+		return nil
+	})
+	r.accountNode("gh:2")
+	rt := r.g.routeFor("deep", map[string]any{}, KeyInfo{}, "gh:1", false)
+	rt.class = ClassChat
+	w := httptest.NewRecorder()
+	r.g.unavailable(w, rt, timedOut)
+	if w.Code != 503 || !strings.Contains(w.Body.String(), "do science only, as their operators chose") ||
+		strings.Contains(w.Body.String(), "accepted the operator terms") {
+		t.Fatalf("HTTP %d %s", w.Code, w.Body)
+	}
+}
+
+// A link that expires while its approval creates the node leaves the account as it was: the node is
+// revoked, and neither the setting nor the operator terms are recorded (review of #217), so the account's
+// other machines do not start serving chat on an approval that failed. A link that does not expire records
+// both.
+func TestExpiredLinkApprovalRecordsNothing(t *testing.T) {
+	var expire atomic.Bool
+	r := newLinkRig(t, func(c *Config) {
+		c.LinkNow = func() time.Time {
+			if expire.Load() && calledFrom("(*nodeLinks).finish") {
+				return time.Now().Add(time.Hour)
+			}
+			return time.Now()
+		}
+	})
+	r.addAccount("gh:1", StatusActive)
+	approve := func() *httptest.ResponseRecorder {
+		_, code, err := r.g.links.start("198.51.100.7", LinkInfo{Name: "rig"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := r.g.links.lookup("gh:1", "192.0.2.1", code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.form("gh:1", "/link", url.Values{"action": {"approve"}, "code": {code}, "link": {v.ID},
+			"once": {r.g.linkFormToken("gh:1", v.ID)}, "terms": {OperatorTermsVersion}, "name": {"rig"}})
+	}
+	expire.Store(true)
+	if w := approve(); w.Code != http.StatusBadRequest {
+		t.Fatalf("an approval that outlived its link: HTTP %d", w.Code)
+	}
+	if a, _, _ := r.g.accounts.Get("gh:1"); len(a.Nodes) != 0 || a.Serve != "" || a.OperatorTerms != nil {
+		t.Fatalf("the failed approval left: nodes %d, serve %q, terms %+v", len(a.Nodes), a.Serve, a.OperatorTerms)
+	}
+	expire.Store(false)
+	if w := approve(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "link-approved") {
+		t.Fatalf("an approval: HTTP %d", w.Code)
+	}
+	if a, _, _ := r.g.accounts.Get("gh:1"); len(a.Nodes) != 1 || !a.servesChat() || a.OperatorTerms.Via != ViaNodeLinked {
+		t.Fatalf("after an approval: nodes %d, serve %q, terms %+v", len(a.Nodes), a.Serve, a.OperatorTerms)
+	}
+}
+
+// calledFrom reports whether a function whose name ends in fn is on the caller's stack.
+func calledFrom(fn string) bool {
+	pc := make([]uintptr, 16)
+	frames := runtime.CallersFrames(pc[:runtime.Callers(2, pc)])
+	for {
+		f, more := frames.Next()
+		if strings.HasSuffix(f.Function, fn) {
+			return true
+		}
+		if !more {
+			return false
+		}
+	}
+}
+
+// A connector card says what its own pilots serve (review of #217): science only while that connector
+// does not let pilots chat, whatever another connector does, and for a linked user it keeps on science
+// (no_chat_users). The Copy target names connector and user unambiguously: connector ids hold no ':'.
+func TestConnectorCardSaysWhatItsPilotsServe(t *testing.T) {
+	for _, chat := range []bool{false, true} {
+		r := newLinkRig(t, func(c *Config) {
+			c.Connectors[0].PilotsChatEnabled = chat
+			c.Connectors[1].PilotsChatEnabled = true // no card: it must not speak for the card's connector
+		})
+		r.addAccount("gh:1", StatusActive)
+		r.g.accounts.EditForTest(func(f *AccountsFile) error {
+			a := f.find("gh:1")
+			a.Serve, a.OperatorTerms = ServeChat, &Acceptance{Version: OperatorTermsVersion, At: r.clock()}
+			a.Links = []AccountLink{{Connector: "boinc", User: "900", AttachKey: "900_k", Linked: r.clock()},
+				{Connector: "boinc", User: "gpu-42", AttachKey: "k2", Linked: r.clock()}}
+			return nil
+		})
+		page := r.page("gh:1")
+		if want := map[bool]string{false: "science only", true: "science, chat and API"}[chat]; !strings.Contains(page, "data-pilots-serve>"+want+"<") {
+			t.Errorf("pilots_chat_enabled %v: the card does not say %q", chat, want)
+		}
+		if strings.Contains(page, "data-pilots-science-only") == chat {
+			t.Errorf("pilots_chat_enabled %v: the science-only note", chat)
+		}
+		if strings.Contains(page, "data-link-science-only") != chat || strings.Count(page, "data-link-science-only") > 1 {
+			t.Errorf("pilots_chat_enabled %v: the no_chat_users user's note", chat)
+		}
+		if !strings.Contains(page, `id="attach-boinc:gpu-42"`) || !strings.Contains(page, `data-copy="attach-boinc:gpu-42"`) {
+			t.Error("the Copy target")
+		}
+	}
+}
+
+// Pilots of a connector without self-service (an operator linked the user; no card) still show on the
+// account page, with their credit (review of #217).
+func TestPilotsWithoutACardShow(t *testing.T) {
+	r := newPilotRig(t, nil) // its connectors have no accounts section: no card
+	r.addAccount("gh:1", StatusActive)
+	if err := r.g.accounts.Link("gh:1", "boinc", "5", r.clock()); err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := r.create()
+	r.bind(pid, "5")
+	page := r.page("gh:1")
+	if !strings.Contains(page, `id="other-pilots"`) || !strings.Contains(page, `data-pilot-id="`+pid+`"`) {
+		t.Fatal("the operator-linked pilot is not on the account page")
+	}
+	if strings.Contains(page, `id="connector-boinc"`) {
+		t.Error("a card for a connector without self-service")
 	}
 }

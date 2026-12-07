@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -285,6 +286,19 @@ func (s *AccountStore) addNodeVia(id, name string, now time.Time, valid func(seq
 		recorded = false
 	}
 	return token, nodeID, recorded, err
+}
+
+// acceptOnLink records the operator terms for account id, which approved a node's link under the line that
+// says so, once the link has the node's token (approveLink), as acceptOnNodeCreate does for a node made on
+// the account page; it reports whether anything changed.
+func (s *AccountStore) acceptOnLink(id string, now time.Time) (recorded bool, err error) {
+	err = s.update(func(f *AccountsFile) error {
+		if a := f.find(id); a != nil {
+			recorded = a.acceptOnNodeCreate(now.UTC(), ViaNodeLinked)
+		}
+		return nil
+	})
+	return recorded && err == nil, err
 }
 
 // RevokeNode deletes a node token. account "" finds the node in any account (operator).
@@ -826,7 +840,7 @@ func (rs *routingState) applySweep(conns []*nodeConn, st []sweepState, probation
 		}
 		if n.account != "" {
 			r := st[i].rules
-			cleared = cleared || (r.terms && !n.routing.rules.terms)
+			cleared = cleared || (r.terms && !n.routing.rules.terms) || (!r.science && n.routing.rules.science)
 			n.routing.rules = r
 		}
 	}
@@ -890,10 +904,10 @@ func (g *Gateway) routeFor(want string, body map[string]any, acct KeyInfo, reqAc
 		g.setOwnOnly(g.accounts.Settings().OwnOnly())
 		rt.ownOnlyNow = &g.ownOnlyNow
 		if reqAcct != "" {
-			rt.self, rt.acct = g.pseudonym(reqAcct), reqAcct
+			rt.self, rt.acct, rt.prefOnly = g.pseudonym(reqAcct), reqAcct, new(atomic.Bool)
 			switch g.accounts.nodePref(reqAcct) {
 			case NodePrefOnly: // on top of a front end's operator: if they differ, no node fits
-				rt.onlySelf = true
+				rt.prefOnly.Store(true) // read again before every pick (refreshPref)
 			case NodePrefAny:
 			default:
 				rt.preferSelf = true

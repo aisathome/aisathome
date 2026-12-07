@@ -620,6 +620,7 @@ func (g *Gateway) handleNodePref(w http.ResponseWriter, r *http.Request) {
 			g.accountPage(w, r, http.StatusBadRequest, d)
 			return
 		}
+		g.signal() // its waiting requests look again: "Only my nodes" holds at their next pick, any node may take them now
 	}
 	http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
 }
@@ -691,13 +692,13 @@ type pageData struct {
 
 	chatRulesPage // operator terms and the rule for people who chat (chatrules.go)
 
-	// Connectors with accounts (account_connectors.go): a card each, the account's pilots, and
-	// whether any of them lets pilots serve chat at all yet.
-	Connectors []connectorCard
-	Pilots     []pilotRow
-	PilotsChat bool
-	HeldHosts  []heldHostRow // the account's connector hosts and users that are held (hostholds.go)
-	Copy       bool          // a linked connector user's attach command is on the page: its Copy button's script
+	// Connectors with accounts (account_connectors.go): a card each, with the account's pilots of it;
+	// the pilots of connectors without a card (OtherPilots) show in a list of their own.
+	Connectors  []connectorCard
+	Pilots      []pilotRow
+	OtherPilots []pilotRow
+	HeldHosts   []heldHostRow // the account's connector hosts and users that are held (hostholds.go)
+	Copy        bool          // a linked connector user's attach command is on the page: its Copy button's script
 }
 
 type nodeRow struct {
@@ -926,7 +927,7 @@ If you did not set it up yourself, delete it.</span>{{else if .Confirmed}}<span 
 <div class="field"><label for="nodename">Name (optional, only you see it)</label>
 <div class="row"><input id="nodename" name="name" maxlength="40"><button class="btn secondary">Add a node</button></div></div>
 {{template "terms-on-create" .}}</form>{{end}}</div>
-{{if or .Connectors .Pilots}}{{template "connectors" .}}{{end}}</section>
+{{if or .Connectors .Pilots}}{{template "connectors" .}}{{end}}{{if .OtherPilots}}{{template "other-pilots" .}}{{end}}</section>
 {{end}}
 {{if or .NewKey .NewNode}}<script>`+secretScript+`</script>
 {{else if .SignedIn}}{{if .Copy}}<script>`+copyScript+`</script>{{end}}<form method="post" action="/account/logout"><button class="btn ghost">Sign out</button></form>{{end}}
@@ -949,12 +950,12 @@ See <a href="/about/privacy/">Privacy</a>.</p></div>{{end}}
 above for your machines{{else}}science only, as your machines do{{end}}; you can change it above at any time.</p>{{end}}
 {{define "connectors"}}{{range $c := .Connectors}}<div class="card" id="connector-{{$c.ID}}"><h3>{{$c.Name}}</h3>
 <p class="mut">Your GPU can serve through the {{$c.Name}} client too: a pilot is a {{$c.Name}} task that runs your GPU as a node. Pilots serve what you
-chose above (now: <span data-pilots-serve>{{if $.ServesChat}}science, chat and API{{else}}science only{{end}}</span>) and earn {{$c.Name}} credit.{{if not $.PilotsChat}} <span data-pilots-science-only>For now they serve science only, whatever you choose.</span>{{end}}</p>
-{{range $c.Links}}<div class="link" data-link-user="{{.User}}"><p>Linked to {{$c.Name}} user <strong>{{.User}}</strong>{{if .Claimed}} (claimed){{end}}.</p>
+chose above (now: <span data-pilots-serve>{{if and $.ServesChat $c.PilotsChat}}science, chat and API{{else}}science only{{end}}</span>) and earn {{$c.Name}} credit.{{if not $c.PilotsChat}} <span data-pilots-science-only>For now they serve science only, whatever you choose.</span>{{end}}</p>
+{{range $c.Links}}<div class="link" data-link-user="{{.User}}"><p>Linked to {{$c.Name}} user <strong>{{.User}}</strong>{{if .Claimed}} (claimed){{end}}.{{if and .NoChat $c.PilotsChat}} <span data-link-science-only>Its pilots serve science only for now, whatever you choose.</span>{{end}}</p>
 {{if .Key}}{{if .Command}}<p>To attach a machine with {{$c.Name}} installed, run:</p>
-<code class="key" id="attach-{{$c.ID}}-{{.User}}" data-attach-command>{{.Command}}</code>{{else}}<p>To attach a machine, add the project <code>{{$c.AttachURL}}</code> with this key:</p>
-<code class="key" id="attach-{{$c.ID}}-{{.User}}" data-attach-key>{{.Key}}</code>{{end}}
-<div class="actions"><button type="button" class="btn secondary sm" data-copy="attach-{{$c.ID}}-{{.User}}" hidden>Copy</button><span class="mut small" role="status" aria-live="polite"></span></div>
+<code class="key" id="attach-{{$c.ID}}:{{.User}}" data-attach-command>{{.Command}}</code>{{else}}<p>To attach a machine, add the project <code>{{$c.AttachURL}}</code> with this key:</p>
+<code class="key" id="attach-{{$c.ID}}:{{.User}}" data-attach-key>{{.Key}}</code>{{end}}
+<div class="actions"><button type="button" class="btn secondary sm" data-copy="attach-{{$c.ID}}:{{.User}}" hidden>Copy</button><span class="mut small" role="status" aria-live="polite"></span></div>
 <p class="hint">The key in it can only attach machines to this {{$c.Name}} account. Keep it to yourself anyway.</p>{{end}}
 {{if .Password}}<div class="card accent" role="status" data-boinc-password><p>Your {{$c.Name}} password: <code class="key" data-password>{{.Password}}</code>
 Your login: <code>{{.Login}}</code>. This page shows it once; we do not keep it.</p>
@@ -1015,15 +1016,22 @@ key at the top, 32 letters and digits, <strong>not</strong> the weak key below i
 <div class="row"><input id="claim-key-{{$c.ID}}" type="password" name="key" required maxlength="64" autocomplete="off" spellcheck="false"><button class="btn secondary">{{if $c.Links}}Update{{else}}Claim{{end}}</button></div></div>{{if not $c.Links}}{{template "pilots-will-serve" $}}{{end}}</form></details>{{end}}
 {{if $.Pilots}}<div id="pilots"><h4>Your pilots</h4>
 <div class="table-wrap"><table><tr><th>Pilot</th><th>State</th><th>Host</th><th>Started</th><th class="num">Served</th><th class="num">Answers</th><th class="num">Credit</th></tr>
-{{range $.Pilots}}{{if eq .Connector $c.ID}}<tr data-pilot-id="{{.ID}}"><td><code>{{.ID}}</code></td><td><span class="badge">{{.State}}</span></td><td class="mut">{{.Host}}</td>
-<td class="mut">{{.Started.Format "2006-01-02 15:04"}}</td><td class="num">{{.Served}}</td><td class="num">{{num .Requests}}</td>
-<td class="num">{{if .Withheld}}<span class="mut" data-withheld>withheld</span>{{else}}{{.Credit}}{{if not .Final}} <span class="mut small">pending</span>{{end}}{{end}}</td></tr>{{end}}{{end}}</table></div>
+{{range $.Pilots}}{{if eq .Connector $c.ID}}{{template "pilot-row" .}}{{end}}{{end}}</table></div>
 <p class="hint" data-pilot-credit-hint>A pilot's credit is final 24 hours after it ends. {{$c.Name}} grants it then, and it counts in your credit here and, if you set a username, on the leaderboard.</p></div>
 {{else if $c.Links}}<div id="pilots"><p class="mut">No pilots yet.</p></div>{{end}}
-{{range $.HeldHosts}}<p role="alert" data-held-host="{{.Kind}}-{{.ID}}"><span class="badge off">Held</span> {{.What}} gets no new pilots
-{{.Until}}: {{.Why}}. A pilot that starts on it meanwhile stops at once and earns no credit, and the pilot that was stopped earns none
-either. If you think this is a mistake, write to contact@aisathome.org.</p>{{end}}
+{{template "held-hosts" $}}
 </div>{{end}}{{end}}
+{{define "held-hosts"}}{{range .HeldHosts}}<p role="alert" data-held-host="{{.Kind}}-{{.ID}}"><span class="badge off">Held</span> {{.What}} gets no new pilots
+{{.Until}}: {{.Why}}. A pilot that starts on it meanwhile stops at once and earns no credit, and the pilot that was stopped earns none
+either. If you think this is a mistake, write to contact@aisathome.org.</p>{{end}}{{end}}
+{{define "pilot-row"}}<tr data-pilot-id="{{.ID}}"><td><code>{{.ID}}</code></td><td><span class="badge">{{.State}}</span></td><td class="mut">{{.Host}}</td>
+<td class="mut">{{.Started.Format "2006-01-02 15:04"}}</td><td class="num">{{.Served}}</td><td class="num">{{num .Requests}}</td>
+<td class="num">{{if .Withheld}}<span class="mut" data-withheld>withheld</span>{{else}}{{.Credit}}{{if not .Final}} <span class="mut small">pending</span>{{end}}{{end}}</td></tr>{{end}}
+{{define "other-pilots"}}<div class="card" id="other-pilots"><h3>Your other pilots</h3>
+<p class="mut">Pilots of connectors that have no card on this page. They serve what you chose above.</p>
+<div class="table-wrap"><table><tr><th>Pilot</th><th>State</th><th>Host</th><th>Started</th><th class="num">Served</th><th class="num">Answers</th><th class="num">Credit</th></tr>
+{{range .OtherPilots}}{{template "pilot-row" .}}{{end}}</table></div>
+{{if not .Connectors}}{{template "held-hosts" .}}{{end}}</div>{{end}}
 {{define "secret"}}<h1 id="secret-title">{{.Title}}</h1>
 <div class="card accent"><p><strong>You will not see this again.</strong> Copy it now and keep it somewhere safe: only a hash
 of it is stored, so nobody can show it to you later.</p>

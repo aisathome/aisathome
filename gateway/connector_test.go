@@ -920,8 +920,10 @@ func TestPilotDemandUnconnected(t *testing.T) {
 	}
 }
 
-// An account's own API key reads and sets its opt-in to chat and API on its pilots (off by default);
-// other keys cannot.
+// An account's own API key reads and sets what its machines serve (science only by default); other keys
+// cannot. The name from before the merged setting, chat_on_pilots, covered the pilots only (review of
+// #217): true is refused while the account has not chosen chat, since it would now put prompts on its nodes
+// too and end the page's question, and its answer is what the machines serve now, not the choice alone.
 func TestAccountSettingsAPI(t *testing.T) {
 	r := newPilotRig(t, nil)
 	r.g.accounts.AddAccount("gh:7", r.clock())
@@ -929,17 +931,44 @@ func TestAccountSettingsAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out := r.want(200, "GET", "/v1/account/settings", key, nil); out["chat_on_pilots"] != false {
+	if out := r.want(200, "GET", "/v1/account/settings", key, nil); out["chat_on_pilots"] != false || out["serve"] != ServeScience {
 		t.Fatalf("default: %v", out)
 	}
+	// Migrated: science only, asked, with an acceptance of the current terms kept.
+	r.g.accounts.EditForTest(func(f *AccountsFile) error {
+		a := f.find("gh:7")
+		a.Serve, a.ServeAsk = ServeScience, true
+		a.OperatorTerms = &Acceptance{Version: OperatorTermsVersion, At: r.clock(), Via: ViaNodeCreated}
+		return nil
+	})
+	if w, _ := r.call("PATCH", "/v1/account/settings", key, map[string]any{"chat_on_pilots": true}, ""); w.Code != 409 ||
+		!strings.Contains(w.Body.String(), `{\"serve\": \"chat\"}`) {
+		t.Fatalf("pilots-only opt-in on an account that chose science: HTTP %d %s", w.Code, w.Body)
+	}
+	if a, _, _ := r.g.accounts.Get("gh:7"); a.Serve != ServeScience || !a.ServeAsk || a.servesChat() {
+		t.Fatalf("a refused pilots-only opt-in changed the account: %+v", a)
+	}
+	// The new name chooses for all the machines, with the kept terms.
+	if out := r.want(200, "PATCH", "/v1/account/settings", key, map[string]any{"serve": "chat"}); out["serve"] != ServeChat ||
+		out["serves_chat"] != true || out["chat_on_pilots"] != true {
+		t.Fatalf("serve chat: %v", out)
+	}
+	if a, _, _ := r.g.accounts.Get("gh:7"); a.Serve != ServeChat || a.ServeAsk {
+		t.Error("the setting is not in the accounts file")
+	}
 	if out := r.want(200, "PATCH", "/v1/account/settings", key, map[string]any{"chat_on_pilots": true}); out["chat_on_pilots"] != true {
-		t.Fatalf("on: %v", out)
+		t.Fatalf("chat_on_pilots true once chat is chosen: %v", out)
 	}
-	if a, _, _ := r.g.accounts.Get("gh:7"); a.Serve != ServeChat {
-		t.Error("the switch is not in the accounts file")
-	}
-	if out := r.want(200, "PATCH", "/v1/account/settings", key, map[string]any{"chat_on_pilots": false}); out["chat_on_pilots"] != false {
+	if out := r.want(200, "PATCH", "/v1/account/settings", key, map[string]any{"chat_on_pilots": false}); out["chat_on_pilots"] != false || out["serve"] != ServeScience {
 		t.Fatalf("off: %v", out)
+	}
+	// Off withdrew the terms: on again is refused, and the new name says chat is chosen but not served.
+	if w, _ := r.call("PATCH", "/v1/account/settings", key, map[string]any{"chat_on_pilots": true}, ""); w.Code != 409 {
+		t.Fatalf("on after off: HTTP %d, want a refusal, not a success that serves nothing", w.Code)
+	}
+	if out := r.want(200, "PATCH", "/v1/account/settings", key, map[string]any{"serve": "chat"}); out["serve"] != ServeChat ||
+		out["serves_chat"] != false || out["chat_on_pilots"] != false {
+		t.Fatalf("serve chat without current terms: %v", out)
 	}
 	r.want(400, "PATCH", "/v1/account/settings", key, map[string]any{})
 	for _, k := range []string{"", testProjectKey, testConnectorKey} {

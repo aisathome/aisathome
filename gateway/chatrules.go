@@ -148,7 +148,8 @@ func (a *Account) withdrawTerms(now time.Time) {
 func (a *Account) optedOut() bool { return a.TermsWithdrawn != nil && a.OperatorTerms == nil }
 
 // acceptOnNodeCreate records the operator terms for a, which is creating a node under the line that says
-// so (AccountStore.addNode, in the same write; via says how: ViaNodeCreated or ViaNodeLinked), and with
+// so (AccountStore.addNode, in the same write, or acceptOnLink once a link has the node's token; via says
+// how: ViaNodeCreated or ViaNodeLinked), and with
 // them ServeChat, the choice that line names, unless a chose science only (that choice stands until it
 // changes it). An acceptance of the current version stays as it was. It reports whether anything changed.
 func (a *Account) acceptOnNodeCreate(now time.Time, via string) bool {
@@ -207,6 +208,10 @@ func (s *AccountStore) connectorTerms(connector, user, version string, at, now t
 // account may accept or withdraw meanwhile). Kept on nodeConn (routing), guarded by routingState.mu.
 type nodeRules struct {
 	terms bool // its operator's machines serve people's requests (Account.servesChat; a config token: its terms)
+	// science: its operator chose science only (AccountStore.serveRules). It holds whether or not the
+	// chat rules apply: Science only means science only, also with chat_rules_off. A config token has no
+	// account and no such choice; a node without an account serves science only anyway (anon.go).
+	science bool
 }
 
 // rulesFor works out a node's nodeRules: from its account (account nodes and pilots), or from its config
@@ -217,7 +222,7 @@ func (g *Gateway) rulesFor(account string, tok NodeToken) nodeRules {
 	switch {
 	case isAnon(account): // a node without an account never accepts them (anon.go)
 	case account != "" && g.accounts != nil:
-		r.terms = g.accounts.servesChat(account)
+		r.terms, r.science = g.accounts.serveRules(account)
 	case account == "":
 		r.terms = termsFinal() && tok.OperatorTerms == OperatorTermsVersion
 	}
@@ -227,11 +232,15 @@ func (g *Gateway) rulesFor(account string, tok NodeToken) nodeRules {
 // chatRulesOn reports whether the rules apply (they do unless the config turns them off).
 func (g *Gateway) chatRulesOn() bool { return !g.cfg.ChatRulesOff }
 
-// gatedBy reports whether the chat rules keep rt from n. Only for people's requests on nodes that are not
-// the requester's own (route.allows checks those first).
+// gatedBy reports whether what n's operator chose to serve, or the chat rules, keep rt from n. Only for
+// people's requests on nodes that are not the requester's own (route.allows checks those first). Science
+// only holds with the rules off too (nodeRules.science); the operator terms only with them on.
 // Called with the routing lock held (n.routing); takes no lock itself.
 func (rt *route) gatedBy(n *nodeConn) bool {
-	return rt.rules && rt.class != ClassScience && !n.routing.rules.terms
+	if rt.class == ClassScience {
+		return false
+	}
+	return (n.routing.rules.science && !rt.anyServe) || (rt.rules && !n.routing.rules.terms)
 }
 
 // chatView says, for an account's node row, whether the node serves people's requests and why not.
@@ -354,7 +363,8 @@ func (g *Gateway) handleOperatorTerms(w http.ResponseWriter, r *http.Request) {
 	case serve == ServeChat && a.Status != StatusActive:
 		msg = "Your account can serve chat and API once it is let in."
 	default:
-		err = g.accounts.ChooseServe(id, serve, ViaAccountPage, time.Now())
+		// The terms count as accepted only from a form that showed them (the rules on).
+		err = g.accounts.ChooseServe(id, serve, ViaAccountPage, g.chatRulesOn(), time.Now())
 	}
 	if err != nil {
 		g.log.Error("serve setting not recorded", "err", err)

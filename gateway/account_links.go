@@ -295,8 +295,13 @@ func (s *AccountStore) setLinkOwnEmail(id, connector, user string) error {
 // handleAccountSettings serves GET and PATCH /v1/account/settings for an account's own API key:
 // {"serve": "science" | "chat"}, what the account's machines serve, its nodes and pilots alike (the account
 // page's "What your machines serve"; chat serves people's requests once the operator terms are accepted on
-// the page). {"chat_on_pilots": bool}, from before the merged setting, stays as another name for it: true is
-// "chat", false "science".
+// the page). The answer says what was chosen ("serve") and whether its machines serve people's requests now
+// ("serves_chat": not while the current terms are not accepted, with the chat rules on).
+//
+// {"chat_on_pilots": bool} is the name from before the merged setting, when it covered the pilots only:
+// false still chooses science only (less than it asked for, never more), but true is refused unless the
+// account chose chat already, since it would now put people's prompts on the account's nodes too and end
+// the page's question for it. Its answer's "chat_on_pilots" is "serves_chat".
 func (g *Gateway) handleAccountSettings(w http.ResponseWriter, r *http.Request) {
 	_, acct, ok := g.authenticate(r)
 	if !ok || acct == "" {
@@ -319,7 +324,12 @@ func (g *Gateway) handleAccountSettings(w http.ResponseWriter, r *http.Request) 
 		case body.Serve != nil:
 			serve = *body.Serve
 		case body.ChatOnPilots != nil && *body.ChatOnPilots:
-			serve = ServeChat
+			if a, _, ok := g.accounts.Get(acct); !ok || a.Serve != ServeChat {
+				apiError(w, http.StatusConflict, `chat_on_pilots now sets what all your machines serve, your nodes too: `+
+					`send {"serve": "chat"}, or choose under "What your machines serve" on your account page`)
+				return
+			}
+			serve = ServeChat // chosen already: nothing changes
 		case body.ChatOnPilots != nil:
 			serve = ServeScience
 		}
@@ -342,5 +352,9 @@ func (g *Gateway) handleAccountSettings(w http.ResponseWriter, r *http.Request) 
 	if a.Serve == ServeChat {
 		serve = ServeChat
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"serve": serve, "chat_on_pilots": serve == ServeChat})
+	serves := a.servesChat()
+	if !g.chatRulesOn() { // no operator terms: the choice alone
+		serves = serve == ServeChat
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"serve": serve, "serves_chat": serves, "chat_on_pilots": serves})
 }
