@@ -395,6 +395,19 @@ func (g *Gateway) handleOperatorTerms(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, g.acfg.PublicURL+"/account#serve", http.StatusSeeOther)
 }
 
+// nodeFormLine reads a node form's (creating a node, approving a link) line that it chooses chat and API:
+// line says the form showed it, accept that it named the current operator terms too. With the rules on
+// the line is the terms version; with them off it is serve=chat and names no terms. A form from the
+// other mode counts for nothing, so a page opened while the rules were off never stands for consent to
+// terms it did not show.
+func nodeFormLine(r *http.Request, rulesOn bool) (line, accept bool) {
+	if rulesOn {
+		line = r.FormValue("terms") == OperatorTermsVersion
+		return line, line
+	}
+	return r.FormValue("serve") == ServeChat, false
+}
+
 // chatRulesData fills the account page's parts for the serve setting and the chat rules.
 func (g *Gateway) chatRulesData(d *pageData) {
 	a := d.Account
@@ -447,14 +460,14 @@ const accountChatRulesTmpl = `
 To let them serve chat and API too, accept the operator terms under <a href="#serve">What your machines serve</a>.</p></div>{{end}}{{end}}
 {{define "terms-on-create"}}{{if .ScienceOnly}}<p class="hint" id="terms-on-create">Your machines serve science only{{if .ServeAsk}} until you choose under <a href="/account#serve">What your machines serve</a>{{else}}, as you chose{{end}}; a new node does too.</p>
 {{else if .RulesOn}}<input type="hidden" name="terms" value="{{.TermsVersion}}"><p class="hint" id="terms-on-create">By creating this node and running it you accept the {{template "terms-link" .}}, and your machines serve science, chat and API.</p>
-{{else}}<input type="hidden" name="terms" value="{{.TermsVersion}}"><p class="hint" id="terms-on-create">By creating this node your machines serve science, chat and API.</p>{{end}}{{end}}
+{{else}}<input type="hidden" name="serve" value="chat"><p class="hint" id="terms-on-create">By creating this node your machines serve science, chat and API.</p>{{end}}{{end}}
 {{define "terms-created"}}{{if .RulesOn}}{{if .ServesChat}}<p class="small" id="terms-created">It serves science, chat and API, under the {{template "terms-link" .}} you accepted on {{day .TermsSince}}. You can choose science only on your account page.</p>
 {{else if .ScienceOnly}}<p class="small" id="terms-created">Your machines serve science only{{if .ServeAsk}} until you choose on your account page{{else}}, as you chose{{end}}; this node too.</p>{{end}}{{end}}{{end}}
 {{define "serve"}}<div class="card{{if .ServeAsk}} accent{{end}}" id="serve">{{if .ServeAsk}}<p role="status" data-serve-ask><strong>We simplified this. Choose what your machines serve.</strong>
 One setting now covers your nodes and your BOINC pilots{{if .RulesOn}}; until you choose, they serve science only{{end}}.</p>{{end}}<div class="card-head"><h2>What your machines serve</h2>{{if .ServesChat}}<span class="badge on">Science, chat and API</span>{{else}}<span class="badge off">Science only</span>{{end}}</div>
 <p>One setting for your nodes and your BOINC pilots. Science is work for research projects and carries no personal data.</p>
 {{if .TermsDraft}}<p role="status"><strong>The operator terms are a draft.</strong> Your machines serve science only until the final terms are published.</p>{{end}}
-<form class="form" method="post" action="/account/operator"><input type="hidden" name="version" value="{{.TermsVersion}}">
+<form class="form" method="post" action="/account/operator">{{if .RulesOn}}<input type="hidden" name="version" value="{{.TermsVersion}}">{{end}}
 <fieldset class="field"><legend class="sr-only">What your machines serve</legend>
 <label class="check"><input type="radio" name="serve" value="science"{{if not .ChoseChat}} checked{{end}}><span>Science only</span></label>
 <label class="check"><input type="radio" name="serve" value="chat"{{if .ChoseChat}} checked{{end}}><span>Science, chat and API: people's prompts are processed on your GPU too</span></label></fieldset>

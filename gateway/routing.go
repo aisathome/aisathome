@@ -68,7 +68,7 @@ type route struct {
 	onlySelf   bool   // only the requester's own nodes (past its budget; its preference: nodePref), on top of operator
 	preferSelf bool   // try the requester's own nodes first (besides an account's nodePref)
 	tools      bool   // the request defines tools (an agent)
-	consent    bool   // requests with tools may reach other people's nodes: a config key's volunteer_agents, or an account key whose account allows other people's nodes (keyAccount)
+	consent    bool   // requests with tools may reach other people's nodes: a config key's volunteer_agents, or an account key whose account allows other people's nodes (keyAccount; then consentPref)
 	need       int    // context tokens: estimated prompt plus max_tokens
 	needMin    int    // prompt plus minOutputRoom: enough when no node fits need
 	exclude    map[string]bool
@@ -89,6 +89,9 @@ type route struct {
 	pilotProbationOK bool
 	// rules: the chat rules apply to this gateway (chatrules.go).
 	rules bool
+	// consentPref: consent is an account key's, which follows the account's "Where your requests run"
+	// (anything but "Only my nodes"): read from nodePref as it is now (consents), not as at authentication.
+	consentPref bool
 	// anyServe: ignore what nodes' operators chose to serve (nodeRules.science). Only for working out why
 	// no node may take a request (serveBlocked), never for placing one.
 	anyServe bool
@@ -248,7 +251,7 @@ func (rt *route) allows(n *nodeConn, now time.Time) bool {
 	case rt.gatedBy(n):
 		return false // the chat rules (chatrules.go): its operator has not accepted the operator terms
 	case rt.tools: // agents on volunteer nodes: consent, and the node's account past probation
-		return rt.consent && (!now.Before(n.routing.probEnd) || ((n.pilot != "" || n.anon) && rt.pilotProbationOK))
+		return rt.consents() && (!now.Before(n.routing.probEnd) || ((n.pilot != "" || n.anon) && rt.pilotProbationOK))
 	}
 	return true
 }
@@ -257,6 +260,15 @@ func (rt *route) allows(n *nodeConn, now time.Time) bool {
 // account's choice as last read (nodePref).
 func (rt *route) selfOnly() bool {
 	return rt.onlySelf || rt.nodePrefIs(NodePrefOnly)
+}
+
+// consents reports whether rt's requests with tools may reach other people's nodes: an account key's
+// consent as its account's setting is now (consentPref), else consent.
+func (rt *route) consents() bool {
+	if rt.consentPref && rt.nodePref != nil {
+		return !rt.nodePrefIs(NodePrefOnly)
+	}
+	return rt.consent
 }
 
 // prefersSelf reports whether rt tries the requester's own nodes first.
@@ -911,7 +923,7 @@ func (g *Gateway) unavailable(w http.ResponseWriter, rt *route, why string) {
 						"your own node is offline, and no other node serving %q may take them. Start your node, or try again later", want))
 					return
 				}
-				if !rt.consent {
+				if !rt.consents() {
 					reason = "tools_no_consent"
 					apiError(w, http.StatusServiceUnavailable, fmt.Sprintf("no node may run agents for this key right now: "+
 						"requests with tools from it go only to your own node, and none serving %q is online. "+

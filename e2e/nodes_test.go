@@ -33,6 +33,7 @@ var (
 	nodeTokenRe = regexp.MustCompile(`nt-(n-[0-9a-f]{8})\.[A-Za-z0-9_-]{43}`)
 	nodeOnceRe  = regexp.MustCompile(`action="/account/nodes"><input type="hidden" name="once" value="([0-9a-f]+)"`)
 	nodeTermsRe = regexp.MustCompile(`<input type="hidden" name="terms" value="([^"]+)">`)
+	nodeServeRe = regexp.MustCompile(`<input type="hidden" name="serve" value="chat"><p class="hint" id="terms-on-create">`) // the line with chat_rules_off
 )
 
 // addNode adds a node on the account page the way a browser does; it returns the token and
@@ -47,6 +48,9 @@ func (a *acctRig) addNode(t *testing.T, session, name string) (token, id, page s
 	form := "once=" + once + "&name=" + name
 	if m := nodeTermsRe.FindStringSubmatch(page); m != nil { // the line that creating the node accepts the terms
 		form += "&terms=" + url.QueryEscape(m[1])
+	}
+	if nodeServeRe.MatchString(page) {
+		form += "&serve=chat"
 	}
 	_, page = a.post(t, "/account/nodes", session, form)
 	if m := nodeTokenRe.FindStringSubmatch(page); m != nil {

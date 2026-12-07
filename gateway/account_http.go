@@ -555,10 +555,10 @@ func (g *Gateway) handleNodeCreate(w http.ResponseWriter, r *http.Request) {
 	// Creating the node chooses chat and API, and accepts the operator terms (chatrules.go), only from a
 	// form that showed the line saying so, for the current version: a form opened before (another version,
 	// or none) changes nothing. With chat_rules_off the line names no terms, and none are recorded.
-	line := r.FormValue("terms") == OperatorTermsVersion
+	line, accept := nodeFormLine(r, g.chatRulesOn())
 	token, nodeID, recorded, err := g.accounts.addNodeChoosing(id, r.FormValue("name"), time.Now(), func(seq int) bool {
 		return hmac.Equal([]byte(once), []byte(g.nodeFormToken(id, seq)))
-	}, line, line && g.chatRulesOn(), "")
+	}, line, accept, "")
 	if errors.Is(err, errStaleForm) {
 		http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
 		return
