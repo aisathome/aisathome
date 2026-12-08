@@ -813,6 +813,11 @@ var accountTmpl = newPage("account", template.FuncMap{
 	"secretView": func(title, secret string) map[string]string {
 		return map[string]string{"Title": title, "Secret": secret}
 	},
+	// willServe: what a connector's pilots will serve (pilots-will-serve): chat as the account chose,
+	// only while the connector lets its pilots chat.
+	"willServe": func(chat, pilotsChat bool) map[string]bool {
+		return map[string]bool{"Chat": chat, "PilotsChat": pilotsChat}
+	},
 }, `{{template "head" .}}{{template "top" .}}
 {{if .Error}}<div class="card err" role="alert">{{.Error}}</div>{{end}}
 {{if not .SignedIn}}
@@ -849,9 +854,9 @@ appears; come back to this page to check.</p></div>
 {{else}}<div class="card"><p>Your account is on hold: the maintainer lets it in by hand. You can write to
 <a href="mailto:contact@aisathome.org">contact@aisathome.org</a>.</p></div>{{end}}
 {{template "contact" .}}
-{{if or .Connectors .Pilots}}<p class="mut" data-waitlist-pilots>While you wait you can already run on BOINC: link or claim your BOINC account
+{{if or .Connectors .Pilots .OtherPilots}}<p class="mut" data-waitlist-pilots>While you wait you can already run on BOINC: link or claim your BOINC account
 below and manage your pilots. The chat, the API and keys open when your account is let in.</p>
-{{template "serve" .}}{{template "connectors" .}}{{end}}
+{{template "serve" .}}{{template "connectors" .}}{{if .OtherPilots}}{{template "other-pilots" .}}{{end}}{{end}}
 {{else if eq .Account.Status "banned"}}
 <h1>Account closed</h1>
 <div class="card"><p>This account can no longer use AIs@home.</p></div>
@@ -947,8 +952,9 @@ You agreed on {{day .ContactSince}}{{with .ContactFrom}} (the address is from {{
 {{else}}<p class="mut">Not available for this account.</p>{{end}}{{end}}
 <p class="mut small">Never shown publicly and never sent to nodes. Turning it off deletes the address at once.
 See <a href="/about/privacy/">Privacy</a>.</p></div>{{end}}
-{{define "pilots-will-serve"}}<p class="hint" data-pilots-will-serve>Your pilots will serve {{if .ServesChat}}science, chat and API, as you chose
-above for your machines{{else}}science only, as your machines do{{end}}; you can change it above at any time.</p>{{end}}
+{{define "pilots-will-serve"}}<p class="hint" data-pilots-will-serve>Your pilots will serve {{if not .PilotsChat}}science only for now, whatever you choose
+above.{{else if .Chat}}science, chat and API, as you chose above for your machines; you can change it above at any time.{{else}}science
+only, as your machines do; you can change it above at any time.{{end}}</p>{{end}}
 {{define "connectors"}}{{range $c := .Connectors}}<div class="card" id="connector-{{$c.ID}}"><h3>{{$c.Name}}</h3>
 <p class="mut">Your GPU can serve through the {{$c.Name}} client too: a pilot is a {{$c.Name}} task that runs your GPU as a node. Pilots serve what you
 chose above (now: <span data-pilots-serve>{{if and $.ServesChat $c.PilotsChat}}science, chat and API{{else}}science only{{end}}</span>) and earn {{$c.Name}} credit.{{if not $c.PilotsChat}} <span data-pilots-science-only>For now they serve science only, whatever you choose.</span>{{end}}</p>
@@ -999,7 +1005,7 @@ Check the address and use another one, or try again in a few minutes.</p>{{else}
 and {{$c.Name}}'s own password reset works too, since the account has your email.</p></div>
 {{with $c.TermsURL}}<label class="check" data-connector-terms><input type="checkbox" name="terms" value="{{.}}" required><span>I accept the
 <a href="{{.}}">{{$c.Name}} project's terms of use</a>.</span></label>{{end}}
-{{template "pilots-will-serve" $}}<div class="actions"><button class="btn">Run on {{$c.Name}}</button></div></form>{{end}}{{end}}
+{{template "pilots-will-serve" (willServe $.ServesChat $c.PilotsChat)}}<div class="actions"><button class="btn">Run on {{$c.Name}}</button></div></form>{{end}}{{end}}
 {{if not $c.Pending}}<details class="more" id="claim-{{$c.ID}}"{{if $c.ClaimOpen}} open{{end}}><summary>{{if $c.Links}}Changed your {{$c.Name}} password or email? Update the key{{else}}Already have a {{$c.Name}} account? Claim it{{end}}</summary>
 <form class="form" method="post" action="/account/connectors/{{$c.ID}}/claim" data-claim-password><input type="hidden" name="way" value="password">
 <p>{{if $c.Taken}}<strong data-email-taken>Our {{$c.Name}} project already has an account with that email.</strong> If it is yours, link it with its password.
@@ -1014,7 +1020,7 @@ and {{$c.Name}}'s own password reset works too, since the account has your email
 {{$c.Name}} account key{{if $c.KeyURL}} from <a href="{{$c.KeyURL}}">this page</a> (signed in to {{$c.Name}}){{end}}: the
 key at the top, 32 letters and digits, <strong>not</strong> the weak key below it. {{$c.Name}} checks it, and we keep it only until then.</p>
 <div class="field"><label for="claim-key-{{$c.ID}}">{{$c.Name}} account key</label>
-<div class="row"><input id="claim-key-{{$c.ID}}" type="password" name="key" required maxlength="64" autocomplete="off" spellcheck="false"><button class="btn secondary">{{if $c.Links}}Update{{else}}Claim{{end}}</button></div></div>{{if not $c.Links}}{{template "pilots-will-serve" $}}{{end}}</form></details>{{end}}
+<div class="row"><input id="claim-key-{{$c.ID}}" type="password" name="key" required maxlength="64" autocomplete="off" spellcheck="false"><button class="btn secondary">{{if $c.Links}}Update{{else}}Claim{{end}}</button></div></div>{{if not $c.Links}}{{template "pilots-will-serve" (willServe $.ServesChat $c.PilotsChat)}}{{end}}</form></details>{{end}}
 {{if $.Pilots}}<div id="pilots"><h4>Your pilots</h4>
 <div class="table-wrap"><table><tr><th>Pilot</th><th>State</th><th>Host</th><th>Started</th><th class="num">Served</th><th class="num">Answers</th><th class="num">Credit</th></tr>
 {{range $.Pilots}}{{if eq .Connector $c.ID}}{{template "pilot-row" .}}{{end}}{{end}}</table></div>

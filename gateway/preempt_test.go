@@ -4,6 +4,7 @@ package gateway
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -193,6 +194,38 @@ func TestPreemptingRequestWaitsForItsClaimPastItsDeadline(t *testing.T) {
 				t.Fatal("still waiting after the slot was freed")
 			}
 		})
+	}
+}
+
+// A request that preempted science on a stranger's node, whose account then chose "Only my nodes", no
+// longer waits for that slot past its deadline (review of #221): it may not use the slot any more.
+func TestPreemptClaimDroppedWhenItsNodeIsNoLongerAllowed(t *testing.T) {
+	s := newStickyRig(t)
+	s.g.cfg.PreemptAfterSec = 1
+	a := s.node("a", "op", 0)
+	sr := s.runScience(a, time.Now())
+	defer s.endScience(sr)
+	rt := classRoute(ClassAgent, "", 0)
+	rt.self, rt.nodePref = "me", &atomic.Value{}
+	rt.nodePref.Store(NodePrefAny)
+	got := make(chan picked, 1)
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	go func() {
+		n, _, why := s.g.pickWait(t.Context(), rt, deadline)
+		got <- picked{n, why}
+	}()
+	if s.waitStopped(sr) != sr {
+		t.Fatal("not preempted")
+	}
+	s.g.editRoutingForTest(func(*routingView) { rt.nodePref.Store(NodePrefOnly) }) // as setNodePref stores it
+	s.g.signal()
+	select {
+	case r := <-got:
+		if r.n != nil || r.why != timedOut {
+			t.Fatalf("got %v %s, want a timeout", r.n, r.why)
+		}
+	case <-time.After(time.Until(deadline) + testkit.D(time.Second)):
+		t.Fatal("still waiting past its deadline for a slot on a node it may no longer use")
 	}
 }
 

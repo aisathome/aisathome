@@ -328,3 +328,29 @@ func TestAcceptOnNodeCreate(t *testing.T) {
 		t.Fatal("renewed after switching back")
 	}
 }
+
+// A link approved before the account withdrew does not record its choice over that withdrawal, even when
+// the account chose chat and API again (without accepting) in between; an approval after it does.
+func TestLinkChoiceAfterWithdrawal(t *testing.T) {
+	finalTerms(t)
+	s := testStore(t)
+	now := time.Now().UTC()
+	s.SignIn("gh:8", now)
+	s.SetStatus("gh:8", StatusActive)
+	approved := now.Add(-time.Second)
+	if err := s.WithdrawOperatorTerms("gh:8"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ChooseServe("gh:8", ServeChat, ViaAccountPage, false, now); err != nil {
+		t.Fatal(err)
+	}
+	if recorded, err := s.chooseOnLink("gh:8", approved, true); err != nil || recorded {
+		t.Fatalf("an approval from before the withdrawal: recorded %v err %v", recorded, err)
+	}
+	if s.operatorTerms("gh:8") {
+		t.Fatal("the approval from before the withdrawal restored the acceptance")
+	}
+	if recorded, err := s.chooseOnLink("gh:8", time.Now().Add(time.Second), true); err != nil || !recorded || !s.operatorTerms("gh:8") {
+		t.Fatalf("an approval after the withdrawal: recorded %v err %v", recorded, err)
+	}
+}

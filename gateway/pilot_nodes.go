@@ -20,12 +20,19 @@ type pilotLogin struct {
 	conn        *connector
 	first       time.Time // its account's probation start
 	scienceOnly bool
+	byChoice    bool // science only by its account's choice alone (pilotByChoice)
 }
 
 // pilotScienceOnly reports whether a pilot of connector c's user serves science only (connector.go):
 // unless its account opted in (chatOn), c lets its pilots serve chat and the user is not in no_chat_users.
 func pilotScienceOnly(c *connector, user string, chatOn bool) bool {
 	return c.noChat[user] || !chatOn || !c.PilotsChatEnabled
+}
+
+// pilotByChoice reports whether such a pilot serves science only by its account's choice alone: c and
+// no_chat_users would let it serve chat (route.anyServe looks past that choice, as for nodes).
+func pilotByChoice(c *connector, user string, chatOn bool) bool {
+	return !chatOn && !c.noChat[user] && c.PilotsChatEnabled
 }
 
 // authPilot resolves a pilot credential. A pilot connects only once bound, before its deadline,
@@ -64,7 +71,7 @@ func (g *Gateway) authPilot(cred string) (*pilotLogin, int, string) {
 	// credential, and one copied in transit must not receive personal data.
 	tok := NodeToken{Operator: g.pseudonym(p.account), NodeID: p.ID}
 	return &pilotLogin{tok: tok, account: p.account, pilot: p, conn: c, first: first,
-		scienceOnly: pilotScienceOnly(c, p.User, chatOn)}, 0, ""
+		scienceOnly: pilotScienceOnly(c, p.User, chatOn), byChoice: pilotByChoice(c, p.User, chatOn)}, 0, ""
 }
 
 // pilotReasons are the close reasons a pilot sends (node/pilot) that its record keeps; any other

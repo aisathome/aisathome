@@ -67,6 +67,9 @@ type nodeRouting struct {
 	// scienceOnly: the pilot serves only science requests (connector.go); updated by sweepNodes when
 	// its account's switch or the connector's settings change.
 	scienceOnly bool
+	// byChoice: a pilot science only by its account's choice alone (pilotByChoice), which
+	// route.anyServe looks past; updated with scienceOnly.
+	byChoice bool
 	// registering: a pilot registered but not yet routable, until its record is checked once more
 	// (a report during its handshake ends it).
 	registering bool

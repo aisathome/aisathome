@@ -298,10 +298,12 @@ func (s *AccountStore) addNodeChoosing(id, name string, now time.Time, valid fun
 // chooseOnLink records chat and API, and with accept the operator terms, for account id, which approved a
 // node's link under the line that says so, once the link has the node's token (approveLink), as
 // chooseOnNodeCreate does for a node made on the account page; it reports whether anything changed.
-func (s *AccountStore) chooseOnLink(id string, now time.Time, accept bool) (recorded bool, err error) {
+// approved is when the approval came in: a withdrawal the account made since then stands, and the
+// approval's choice is not recorded over it.
+func (s *AccountStore) chooseOnLink(id string, approved time.Time, accept bool) (recorded bool, err error) {
 	err = s.update(func(f *AccountsFile) error {
-		if a := f.find(id); a != nil {
-			recorded = a.chooseOnNodeCreate(now.UTC(), ViaNodeLinked, accept)
+		if a := f.find(id); a != nil && (a.TermsWithdrawn == nil || !a.TermsWithdrawn.After(approved)) {
+			recorded = a.chooseOnNodeCreate(approved.UTC(), ViaNodeLinked, accept)
 		}
 		return nil
 	})
@@ -775,6 +777,7 @@ func (g *Gateway) sweepNodes() {
 			c := g.connector(n.connector)
 			st[i].live = st[i].live && c != nil
 			st[i].scienceOnly = c == nil || pilotScienceOnly(c, n.extUser, chatOn)
+			st[i].byChoice = c != nil && pilotByChoice(c, n.extUser, chatOn)
 		case n.account != "":
 			st[i].first, st[i].unconfirmed, st[i].live = g.accounts.nodeLive(keyHash(n.token))
 		}
@@ -813,6 +816,7 @@ type sweepState struct {
 	first       time.Time
 	unconfirmed bool
 	scienceOnly bool
+	byChoice    bool
 	rules       nodeRules
 }
 
@@ -843,7 +847,7 @@ func (rs *routingState) applySweep(conns []*nodeConn, st []sweepState, probation
 		}
 		if n.pilot != "" {
 			cleared = cleared || (n.routing.scienceOnly && !st[i].scienceOnly)
-			n.routing.scienceOnly = st[i].scienceOnly
+			n.routing.scienceOnly, n.routing.byChoice = st[i].scienceOnly, st[i].byChoice
 		}
 		if n.account != "" {
 			r := st[i].rules

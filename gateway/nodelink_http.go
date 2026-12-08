@@ -194,7 +194,8 @@ func (g *Gateway) approveLink(w http.ResponseWriter, r *http.Request, account st
 	// current version. It is recorded only once the link has its token (below): a link that expires
 	// meanwhile leaves the account as it was, its setting and its terms too.
 	line, accept := nodeFormLine(r, g.chatRulesOn()) // with chat_rules_off it names no terms: none recorded
-	token, nodeID, _, err := g.accounts.addNodeVia(account, name, time.Now(), nil, false, ViaNodeLink)
+	approved := time.Now()
+	token, nodeID, _, err := g.accounts.addNodeVia(account, name, approved, nil, false, ViaNodeLink)
 	if !g.links.finish(l, token, nodeID, err != nil) && err == nil {
 		// The link expired while the node was being created: nobody will pick its token up.
 		if rerr := g.accounts.RevokeNode(account, nodeID); rerr != nil {
@@ -210,7 +211,7 @@ func (g *Gateway) approveLink(w http.ResponseWriter, r *http.Request, account st
 	g.log.Info("node linked", "node", nodeID, "operator", g.pseudonym(account))
 	var termsErr string
 	if line {
-		recorded, aerr := g.accounts.chooseOnLink(account, time.Now(), accept)
+		recorded, aerr := g.accounts.chooseOnLink(account, approved, accept)
 		if aerr != nil { // the node is linked, and serves science only until the account accepts on its page
 			g.log.Warn("node linked; its operator terms not recorded", "node", nodeID, "err", aerr)
 			termsErr = "Your choice of science, chat and API was not saved: your machines serve what they served before. Choose under What your machines serve on your account page."
