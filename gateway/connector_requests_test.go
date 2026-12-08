@@ -196,8 +196,8 @@ func TestClaimMergesUnclaimedAccount(t *testing.T) {
 	cxAcct, _, _ := r.g.accounts.Get(cx)
 	first := *cxAcct.FirstNode
 	// An earlier pilot's final credit is in the public ledger under the unclaimed account (pilot_ledger.go).
-	r.g.credit.grantPilot("p-0000000000a1", "boinc:h5:"+cx, cx, 2, time.Time{}, time.Time{}, r.clock())
-	r.g.credit.grantPilot("p-0000000000a2", "boinc:h5:gh:42", "gh:42", 1, time.Time{}, time.Time{}, r.clock()) // the same host, already theirs
+	r.g.credit.grantPilot("p-0000000000a1", "boinc:h5:"+cx, cx, 2, time.Time{}, time.Time{}, r.clock(), r.clock())
+	r.g.credit.grantPilot("p-0000000000a2", "boinc:h5:gh:42", "gh:42", 1, time.Time{}, time.Time{}, r.clock(), r.clock()) // the same host, already theirs
 
 	r.claim("gh:42", "5")
 	q := r.onlyPending()

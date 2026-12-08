@@ -166,6 +166,33 @@ func TestPilotLedgerWithheldAddsNothing(t *testing.T) {
 	if e := r.g.credit.account("gh:5"); e != nil {
 		t.Fatalf("credit of a held host in the ledger: %+v", e)
 	}
+	// The ledger's 0 is written to the record first: lifting the hold later does not make the credit
+	// endpoint answer the original amount while the site keeps 0.
+	if p, _ := r.g.sci.pilot("boinc", id2); p == nil || p.Withheld == "" || !r.ledgerMarked(id2) {
+		t.Fatalf("held pilot after the pass: %+v marked %v, want withheld in its record and marked", p, r.ledgerMarked(id2))
+	}
+}
+
+// Credit that becomes final just before UTC midnight counts in that day's credit, even when the pass
+// that adds it runs just after.
+func TestPilotLedgerCreditOnTheDayItBecameFinal(t *testing.T) {
+	r := newPilotRig(t, nil)
+	r.optIn("gh:5", "5", false)
+	id, cred := r.create()
+	r.bind(id, "5")
+	n := r.pilotNode(cred, 1)
+	r.g.pilotServed(n, &usageRecord{Time: r.clock(), Outcome: "ok", Credit: 4, Tokens: &creditTokens{}})
+	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, n.id) })
+	r.endPilotIdle(id)
+	p, _ := r.g.sci.pilot("boinc", id)
+	finalAt := *pilotCreditNow(r.g, p, pilotHold(r.g.connCfgs.Load(), "boinc"), r.clock()).FinalAt
+	midnight := finalAt.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	r.advance(midnight.Add(time.Minute).Sub(r.clock()))
+	ledgerFinalPilots(r.g)
+	e := r.g.credit.account("gh:5")
+	if e == nil || e.Total != 4 || e.Day != utcDay(finalAt) || e.TodayAt(r.clock()) != 0 || e.TodayAt(finalAt) != 4 {
+		t.Fatalf("account %+v, want 4 on %s (when it became final), none on %s", e, utcDay(finalAt), utcDay(r.clock()))
+	}
 }
 
 // An unclaimed account's final pilot credit counts in the anonymous totals; when its person claims the
@@ -210,35 +237,87 @@ func TestPilotLedgerUnclaimedThenMerged(t *testing.T) {
 	}
 }
 
-// A crash after the ledger took a pilot but before its record was marked: the next pass marks it and
-// adds nothing. One before the ledger was saved loses both, and the pilot is added then.
-func TestPilotLedgerCrashBetweenWrites(t *testing.T) {
-	r := newPilotRig(t, nil)
-	r.optIn("gh:5", "5", false)
+// endedUnmarkedPilot makes a pilot of gh:5 on host h5 that served credit c, ended, with its hold
+// passed: final, not yet in the ledger.
+func (r *pilotRig) endedUnmarkedPilot(c float64) string {
+	r.t.Helper()
 	id, cred := r.create()
 	r.bind(id, "5")
 	n := r.pilotNode(cred, 1)
-	r.g.pilotServed(n, &usageRecord{Time: r.clock(), Outcome: "ok", Credit: 3, Tokens: &creditTokens{}})
+	r.g.pilotServed(n, &usageRecord{Time: r.clock(), Outcome: "ok", Credit: c, Tokens: &creditTokens{}})
 	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, n.id) })
 	r.endPilotIdle(id)
 	r.advance(24 * time.Hour)
-	p, _ := r.g.sci.pilot("boinc", id)
-	if !grantPilot(r.g, p, 3, r.clock()) || grantPilot(r.g, p, 3, r.clock()) {
-		t.Fatal("grantPilot: want the pilot taken once")
+	return id
+}
+
+// ledgerMarked reports whether pilot id's record carries its ledger mark.
+func (r *pilotRig) ledgerMarked(id string) bool {
+	r.t.Helper()
+	var at *string
+	if err := r.g.sci.db.QueryRow(`SELECT ledger_at FROM pilots WHERE id = ?`, id).Scan(&at); err != nil {
+		r.t.Fatal(err)
 	}
-	ledgerFinalPilots(r.g) // the record is not marked yet
-	if e := r.g.credit.account("gh:5"); e == nil || e.Total != 3 {
-		t.Fatalf("after the interrupted pass and the next: %+v, want 3 once", e)
-	}
-	if ok, _ := r.g.sci.markLedgered(id, r.clock()); ok {
-		t.Error("the next pass did not mark the pilot")
-	}
-	// The pilots it has survive a restart (credit.json).
+	return at != nil
+}
+
+// restartLedger reads the ledger back from credit.json, as a restart does: what was not saved is gone.
+func (r *pilotRig) restartLedger() {
+	r.t.Helper()
 	l := newCreditLedger()
 	l.path = r.g.credit.path
 	l.load(r.g.log)
-	if !l.hasPilot(id) || l.account("gh:5").Total != 3 || l.pilotHost("boinc:h5:gh:5").Total != 3 {
-		t.Fatalf("after a reload: pilot %v, account %+v", l.hasPilot(id), l.account("gh:5"))
+	r.g.credit.mu.Lock()
+	r.g.credit.f, r.g.credit.dirty = l.f, false
+	r.g.credit.mu.Unlock()
+}
+
+// A crash after the ledger was saved but before the pilot's record was marked: after the restart the
+// next pass marks it and adds nothing. A failed save (the crash before it) leaves the record unmarked,
+// so after the restart, which loses what the save did not write, the next pass adds the pilot once.
+func TestPilotLedgerCrashBetweenWrites(t *testing.T) {
+	r := newPilotRig(t, nil)
+	r.optIn("gh:5", "5", false)
+	id := r.endedUnmarkedPilot(3)
+	p, _ := r.g.sci.pilot("boinc", id)
+	if !grantPilot(r.g, p, 3, r.clock(), r.clock()) || grantPilot(r.g, p, 3, r.clock(), r.clock()) {
+		t.Fatal("grantPilot: want the pilot taken once")
+	}
+	if err := r.g.credit.save(); err != nil {
+		t.Fatal(err)
+	}
+	r.restartLedger() // the crash: saved, not marked
+	ledgerFinalPilots(r.g)
+	if e := r.g.credit.account("gh:5"); e == nil || e.Total != 3 {
+		t.Fatalf("after the interrupted pass and the next: %+v, want 3 once", e)
+	}
+	if !r.ledgerMarked(id) {
+		t.Error("the next pass did not mark the pilot")
+	}
+
+	// The save fails (here: its directory is gone; a failed directory sync counts the same): the pass
+	// must not mark the pilot it took, since a restart loses it from the ledger.
+	id2 := r.endedUnmarkedPilot(2)
+	path := r.g.credit.path
+	r.g.credit.path = filepath.Join(t.TempDir(), "gone", "credit.json")
+	ledgerFinalPilots(r.g)
+	if r.ledgerMarked(id2) {
+		t.Fatal("a pilot was marked although the ledger that took it was not saved")
+	}
+	r.g.credit.path = path
+	r.restartLedger()
+	if r.g.credit.hasPilot(id2) || r.g.credit.account("gh:5").Total != 3 {
+		t.Fatalf("the unsaved grant survived the restart: %+v", r.g.credit.account("gh:5"))
+	}
+	ledgerFinalPilots(r.g)
+	ledgerFinalPilots(r.g)
+	if e := r.g.credit.account("gh:5"); e.Total != 5 || !r.ledgerMarked(id2) {
+		t.Fatalf("after the restart: %+v marked %v, want 5 (the lost pilot added once) and marked", e, r.ledgerMarked(id2))
+	}
+	// The pilots it has survive a restart (credit.json).
+	r.restartLedger()
+	if !r.g.credit.hasPilot(id) || !r.g.credit.hasPilot(id2) || r.g.credit.pilotHost("boinc:h5:gh:5").Total != 5 {
+		t.Fatalf("after a reload: account %+v", r.g.credit.account("gh:5"))
 	}
 	// A copy of the science database older than pilotLedgerKeep keeps them that far back.
 	old := r.clock().Add(-40 * 24 * time.Hour)
