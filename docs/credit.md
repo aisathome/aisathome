@@ -91,14 +91,17 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   told, once to the ledger: to the account the pilot served (its linked account, or the unclaimed
   account its BOINC user's pilots made, which counts as anonymous) as credit granted then: it counts
   in the credit of the UTC day it became final (also when the pass that adds it runs just after
-  midnight) and in the recent average from then on, as BOINC grants credit when it
+  midnight, unless the account's day has already moved on: then in the new day) and in the recent
+  average from then on, as BOINC grants credit when it
   validates a result. The ledger (`credit.json`) records the pilot with the credit it adds and is
   saved; only then is the pilot's record marked (`ledger_at`), which takes it out of later passes.
   A crash before the save loses both and the next pass adds the pilot; one after it only marks it.
   The ledger (saved with `fsync` of the file and its directory; a failed sync is a failed save) remembers its pilots for 30 days, and at least back to the oldest
   copy of the science database in the state directory, so restoring that copy adds none twice; a
-  copy kept elsewhere and older than that could. Withheld credit (final 0) adds nothing; a hold whose withholding write had failed is written to
-  the pilot's record first, so the connector is told the same 0 even after the hold is lifted. A connector removed
+  copy kept elsewhere and older than that could. Withheld credit (final 0) adds nothing. A hold the pilot's record does not have yet (its write
+  failed) is written to the record before that 0 is final, for the connector and the ledger alike,
+  so neither changes once the hold is lifted; while that write fails, or while the gateway holds every
+  node because its unrecorded holds overflowed, the credit is not final yet. A connector removed
   from the config waits the longest hold allowed (14 days) before its pilots go in. The
   leaderboard shows it within a minute or two, `/stats/` at its next hourly rebuild. The same consent applies as for nodes: on the leaderboard and in `/stats/` only with
   a username. The site counts the gateway's final number; BOINC grants it only for a result that

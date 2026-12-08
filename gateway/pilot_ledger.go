@@ -17,8 +17,8 @@
 //
 // The credit is what the connector is told (GET .../credit): the record's, after the caps (150,000
 // a pilot by default), 0 when withheld (a guard or model-check hold, or a held host): a withheld
-// pilot adds nothing. A hold whose withholding write failed (pilotCreditNow) is written to the record
-// before the ledger takes the 0, so the two never disagree once the hold is lifted. The site counts the gateway's final number; BOINC grants it only for a result
+// pilot adds nothing. A hold the record does not have yet is written to it before that 0 is final
+// (pilotCreditNow), so the two never disagree once the hold is lifted. The site counts the gateway's final number; BOINC grants it only for a result
 // that came back (a task that failed on the host after it served gets nothing there).
 //
 // Hosts: each connector host (BOINC's host id) the account's pilots ran on is one host in the ledger,
@@ -109,17 +109,50 @@ func (s *scienceDB) markLedgered(id string, now time.Time) (bool, error) {
 	return n == 1, nil
 }
 
-// pilotCreditNow is p's credit as its connector is told it at now (hold: its connector's): withheld
-// also when the pilot's node hold, or a host hold that covers it, has not reached its record (a
-// failed write).
+// pilotCreditNow is p's credit as its connector is told it at now (hold: its connector's), and as the
+// ledger takes it: withheld also when the pilot's node hold, or a host hold that covers it, has not
+// reached its record (a failed withholding write). Such a final 0 is written to the record before it
+// is told, so it stays 0 once the hold is lifted and the connector and the ledger never disagree; if
+// that write fails, the credit is not final yet. Nor is it while the only hold is the overflowed set
+// of unrecorded holds, which holds every node until a restart (nodes.go): writing that would withhold
+// every pilot for good.
 func pilotCreditNow(g *Gateway, p *Pilot, hold time.Duration, now time.Time) pilotCredit {
-	if p.Withheld == "" && g.nodeHeld(p.ID) { // a hold whose withholding write failed
-		p.Withheld = "guard hold"
+	recorded := p.Withheld
+	why, unsure := "", false
+	if recorded == "" {
+		why, unsure = pilotHeldOutsideRecord(g, p, now)
+		p.Withheld = why
 	}
-	if p.Withheld == "" { // a host hold whose withholding write failed (hostholds.go)
-		p.Withheld = hostHoldCovers(g, p, now)
+	v := p.creditView(now, hold)
+	if !v.Final || recorded != "" {
+		return v
 	}
-	return p.creditView(now, hold)
+	if why != "" {
+		if err := g.sci.withholdPilot(p.ID, why); err != nil {
+			v.Final, v.Credit = false, nil
+		}
+		return v
+	}
+	if unsure {
+		v.Final, v.Credit = false, nil
+	}
+	return v
+}
+
+// pilotHeldOutsideRecord is why p is held although its record does not say so (its node's guard hold,
+// or a host hold that covers it), or "" with unsure when only the overflowed unrecorded holds hold it.
+func pilotHeldOutsideRecord(g *Gateway, p *Pilot, now time.Time) (why string, unsure bool) {
+	if g.accounts == nil {
+		if g.nodeHeld(p.ID) {
+			return "guard hold", false
+		}
+	} else {
+		if g.unrec.hasExact(p.ID) || g.accounts.isHeld(p.ID) {
+			return "guard hold", false
+		}
+		unsure = g.unrec.overflowed()
+	}
+	return hostHoldCovers(g, p, now), unsure
 }
 
 // pilotHold is how long after its last disconnect connector id's pilots' credit becomes final. For a
@@ -168,25 +201,21 @@ func ledgerFinalPilots(g *Gateway) {
 				continue
 			}
 			now := g.pilotNow()
-			recorded := p.Withheld
 			// The hold as the credit endpoint has it now: a reload may have changed it since the query.
 			cv := pilotCreditNow(g, p, pilotHold(g.connCfgs.Load(), cid), now)
 			if !cv.Final {
 				continue
 			}
-			// Withheld only by a hold whose withholding write failed: write it now, so the record (and
-			// the credit endpoint) keep the 0 the ledger records, even once the hold is cleared. If
-			// that fails too, the pilot waits for a later pass.
-			if recorded == "" && cv.Withheld != "" {
-				if err := g.sci.withholdPilot(p.ID, cv.Withheld); err != nil {
-					continue
-				}
-			}
 			c := *cv.Credit
 			if p.account == "" {
 				c = 0
 			}
-			if grantPilot(g, p, c, *cv.FinalAt, now) && c > 0 {
+			// Final once the hold after its last disconnect has passed and it has ended.
+			finalAt := *cv.FinalAt
+			if p.Ended != nil && p.Ended.After(finalAt) {
+				finalAt = *p.Ended
+			}
+			if grantPilot(g, p, c, finalAt, now) && c > 0 {
 				added++
 				total += c
 			}

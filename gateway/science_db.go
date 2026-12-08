@@ -394,7 +394,9 @@ func (s *scienceDB) backup(now time.Time) (bool, error) {
 			return false, fmt.Errorf("science database copy: %w", err)
 		}
 		if err := syncDir(dir); err != nil {
-			return true, fmt.Errorf("science database copy: %w", err)
+			// Not durable: removed, so the next check writes it again before older copies are pruned.
+			os.Remove(final)
+			return false, fmt.Errorf("science database copy: %w", err)
 		}
 		wrote = true
 	} else if err != nil {
