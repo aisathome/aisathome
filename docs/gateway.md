@@ -517,7 +517,13 @@ crash), and once a UTC day the gateway writes a clean copy beside it, `science-Y
 (`VACUUM INTO`), keeping the two newest, so every snapshot also holds a consistent copy that opens
 on its own. To restore one: stop the gateway, replace `science.db` with the copy, delete
 `science.db-wal` and `science.db-shm`, restore the accounts file from the same snapshot (a connector
-request the copy holds as verified is finished against it at start), start it. Tasks are not in it: they stay one JSON file each. A
+request the copy holds as verified is finished against it at start), start it. The credit ledger
+(`credit.json`) is not part of it: a claim made after the copy was taken has already moved the
+unclaimed account's pilot credit and hosts to the claimant there, and a restore leaves them with that
+person even if someone else then claims the restored BOINC user. Check the gateway log for claims
+since the copy (`connector user linked` with `merged=true`) and, for each, move that credit back by hand while the
+gateway is stopped, or restore `credit.json` from the same snapshot too (credit added since is then
+lost, except pilot credit, which the next passes add again). Tasks are not in it: they stay one JSON file each. A
 failed read or write answers 503 "science records unavailable, try again" and logs `science
 database failed` with the operation, the project and the cause (a full disk, a damaged file), never
 a record's content.

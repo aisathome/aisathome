@@ -393,7 +393,9 @@ func (s *scienceDB) backup(now time.Time) (bool, error) {
 			os.Remove(tmp)
 			return false, fmt.Errorf("science database copy: %w", err)
 		}
-		syncDir(dir)
+		if err := syncDir(dir); err != nil {
+			return true, fmt.Errorf("science database copy: %w", err)
+		}
 		wrote = true
 	} else if err != nil {
 		return false, fmt.Errorf("science database copy: %w", err)
@@ -447,11 +449,16 @@ func syncFile(path string) error {
 	return errors.Join(err, f.Close())
 }
 
-func syncDir(dir string) {
-	if d, err := os.Open(dir); err == nil {
-		d.Sync()
-		d.Close()
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
 	}
+	err = d.Sync()
+	if cerr := d.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // backupScience is the gateway's hourly check for today's copy.

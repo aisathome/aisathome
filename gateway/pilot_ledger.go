@@ -2,8 +2,9 @@
 // connector's hold after its last disconnect, once it has ended), it is added once to the ledger
 // behind the leaderboard and the BOINC-format exports (credit.go, credit_http.go), for the account
 // the pilot served (a linked account, or the unclaimed one its connector user's pilots made), as
-// credit granted at that moment: it counts in today's credit and the recent average from then, as
-// BOINC grants credit when a result is validated.
+// credit granted when it became final: it counts in that UTC day's credit (even when the pass that
+// adds it runs just after midnight) and in the recent average from the pass, as BOINC grants credit
+// when a result is validated.
 //
 // Never twice, never lost:
 //   - a pilot's answers go into its record only, never into the ledger (relay.commit), so the same
@@ -16,7 +17,8 @@
 //
 // The credit is what the connector is told (GET .../credit): the record's, after the caps (150,000
 // a pilot by default), 0 when withheld (a guard or model-check hold, or a held host): a withheld
-// pilot adds nothing. The site counts the gateway's final number; BOINC grants it only for a result
+// pilot adds nothing. A hold whose withholding write failed (pilotCreditNow) is written to the record
+// before the ledger takes the 0, so the two never disagree once the hold is lifted. The site counts the gateway's final number; BOINC grants it only for a result
 // that came back (a task that failed on the host after it served gets nothing there).
 //
 // Hosts: each connector host (BOINC's host id) the account's pilots ran on is one host in the ledger,
@@ -166,16 +168,25 @@ func ledgerFinalPilots(g *Gateway) {
 				continue
 			}
 			now := g.pilotNow()
+			recorded := p.Withheld
 			// The hold as the credit endpoint has it now: a reload may have changed it since the query.
 			cv := pilotCreditNow(g, p, pilotHold(g.connCfgs.Load(), cid), now)
 			if !cv.Final {
 				continue
 			}
+			// Withheld only by a hold whose withholding write failed: write it now, so the record (and
+			// the credit endpoint) keep the 0 the ledger records, even once the hold is cleared. If
+			// that fails too, the pilot waits for a later pass.
+			if recorded == "" && cv.Withheld != "" {
+				if err := g.sci.withholdPilot(p.ID, cv.Withheld); err != nil {
+					continue
+				}
+			}
 			c := *cv.Credit
 			if p.account == "" {
 				c = 0
 			}
-			if grantPilot(g, p, c, now) && c > 0 {
+			if grantPilot(g, p, c, *cv.FinalAt, now) && c > 0 {
 				added++
 				total += c
 			}
@@ -202,8 +213,8 @@ func ledgerFinalPilots(g *Gateway) {
 }
 
 // grantPilot records pilot p in the ledger with its final credit c, for its account and its connector
-// host; false if the ledger had it.
-func grantPilot(g *Gateway, p *Pilot, c float64, now time.Time) bool {
+// host, counted on finalAt's day; false if the ledger had it.
+func grantPilot(g *Gateway, p *Pilot, c float64, finalAt, now time.Time) bool {
 	var acctSince time.Time
 	if g.accounts != nil && p.account != "" {
 		if a, _, ok := g.accounts.Get(p.account); ok {
@@ -214,7 +225,7 @@ func grantPilot(g *Gateway, p *Pilot, c float64, now time.Time) bool {
 	if p.First != nil {
 		hostSince = *p.First
 	}
-	return g.credit.grantPilot(p.ID, pilotLedgerHost(p), p.account, c, acctSince, hostSince, now)
+	return g.credit.grantPilot(p.ID, pilotLedgerHost(p), p.account, c, acctSince, hostSince, finalAt, now)
 }
 
 // pilotLedgerKeepFrom is the earliest time the ledger must still remember its pilots from: now less

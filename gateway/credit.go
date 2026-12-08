@@ -119,8 +119,13 @@ func (e *creditEntry) RAC(now time.Time) float64 {
 	return decayAverage(e.Avg, e.AvgTime, now)
 }
 
-func (e *creditEntry) add(c float64, since, now time.Time) {
-	day := utcDay(now)
+// add grants c at now, counted in the credit of at's UTC day (at: now, or for a pilot the moment its
+// credit became final, which may be just before midnight while the grant is just after).
+func (e *creditEntry) add(c float64, since, at, now time.Time) {
+	if at.IsZero() || at.After(now) {
+		at = now
+	}
+	day := utcDay(at)
 	switch {
 	case e.Day < day:
 		e.Day, e.Today = day, 0
@@ -183,11 +188,12 @@ func (l *creditLedger) grant(nodeID, account, operator string, c float64, accoun
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.grantLocked(l.f.Nodes, nodeID, account, operator, c, accountSince, nodeSince, now)
+	l.grantLocked(l.f.Nodes, nodeID, account, operator, c, accountSince, nodeSince, now, now)
 }
 
 // grantPilot adds pilot id's final credit c as grant does, unless the ledger has it already; false then.
-func (l *creditLedger) grantPilot(id, hostKey, account string, c float64, accountSince, hostSince, now time.Time) bool {
+// It counts in the credit of finalAt's UTC day: when the credit became final, not when a pass saw it.
+func (l *creditLedger) grantPilot(id, hostKey, account string, c float64, accountSince, hostSince, finalAt, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if _, done := l.f.Pilots[id]; done {
@@ -195,7 +201,7 @@ func (l *creditLedger) grantPilot(id, hostKey, account string, c float64, accoun
 	}
 	l.f.Pilots[id] = now.UTC()
 	if c > 0 && !math.IsNaN(c) && !math.IsInf(c, 0) {
-		l.grantLocked(l.f.PilotHosts, hostKey, account, "", c, accountSince, hostSince, now)
+		l.grantLocked(l.f.PilotHosts, hostKey, account, "", c, accountSince, hostSince, finalAt, now)
 	}
 	l.dirty = true
 	return true
@@ -221,7 +227,7 @@ func (l *creditLedger) prunePilots(from time.Time) {
 	}
 }
 
-func (l *creditLedger) grantLocked(nodes map[string]*creditEntry, nodeID, account, operator string, c float64, accountSince, nodeSince, now time.Time) {
+func (l *creditLedger) grantLocked(nodes map[string]*creditEntry, nodeID, account, operator string, c float64, accountSince, nodeSince, at, now time.Time) {
 	owner := l.f.Operators
 	key := operator
 	if account != "" {
@@ -236,7 +242,7 @@ func (l *creditLedger) grantLocked(nodes map[string]*creditEntry, nodeID, accoun
 		}
 		owner[key] = e
 	}
-	e.add(c, accountSince, now)
+	e.add(c, accountSince, at, now)
 	n := nodes[nodeID]
 	if n == nil {
 		n = &creditEntry{ID: l.f.NextHostID}
@@ -247,7 +253,7 @@ func (l *creditLedger) grantLocked(nodes map[string]*creditEntry, nodeID, accoun
 	if account == "" {
 		n.Operator = operator
 	}
-	n.add(c, nodeSince, now)
+	n.add(c, nodeSince, at, now)
 	l.dirty = true
 }
 
@@ -405,11 +411,16 @@ func (l *creditLedger) save() error {
 	}
 	// Synced, file and directory: the pilot marks written after a save (pilot_ledger.go) must not
 	// outlive the credit they stand for in a power loss.
+	// A failed directory sync is a failed save: the rename may not survive a power loss, so the
+	// ledger stays dirty and the pilots it took stay unmarked until a later save syncs.
 	if err := writeFileAtomic(l.path, raw); err != nil {
 		l.markDirty()
 		return err
 	}
-	syncDir(filepath.Dir(l.path))
+	if err := syncDir(filepath.Dir(l.path)); err != nil {
+		l.markDirty()
+		return err
+	}
 	return nil
 }
 
