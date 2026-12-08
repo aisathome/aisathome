@@ -140,7 +140,7 @@ func (s *AccountStore) ClearHostHold(connector, kind, id string) error {
 	})
 }
 
-// mergeHostHolds adds holds to the file's (the first hold of a host stands; a later one may only make
+// mergeHostHolds adds holds to the file's (the first hold of a host stands while in force; a later one may only make
 // it last longer) and drops the holds that have run out by at.
 func (f *AccountsFile) mergeHostHolds(holds []HostHold, at time.Time) {
 	// A hold that ran out is kept a while longer: the credit endpoint still reads it for pilots that ran
@@ -150,7 +150,9 @@ func (f *AccountsFile) mergeHostHolds(holds []HostHold, at time.Time) {
 		found := false
 		for i := range f.HostHolds {
 			q := &f.HostHolds[i]
-			if !q.same(h) {
+			// One that ran out before h is kept as it is (hostHoldCovers reads it for the pilots that
+			// ran during it): extending it would cover the time between the two as well.
+			if !q.same(h) || !q.active(h.At) {
 				continue
 			}
 			found = true
