@@ -199,6 +199,26 @@ func TestPilotLedgerWaitsOutOverflowedHolds(t *testing.T) {
 	}
 }
 
+// A new hold on a host whose earlier hold ran out is a hold of its own: a pilot that ran between the
+// two is not covered, and its credit goes in.
+func TestPilotLedgerHoldGapNotCovered(t *testing.T) {
+	r := newPilotRig(t, nil)
+	r.optIn("gh:5", "5", false)
+	until := r.clock().Add(time.Minute)
+	if err := r.g.accounts.HoldHost(HostHold{Connector: "boinc", Kind: HoldHost, ID: "h5", User: "5", At: r.clock(), Until: &until, Rule: "test", Pilot: "p-000000000000"}); err != nil {
+		t.Fatal(err)
+	}
+	r.advance(time.Hour) // the hold ran out
+	id := r.endedUnmarkedPilot(3)
+	if err := r.g.accounts.HoldHost(HostHold{Connector: "boinc", Kind: HoldHost, ID: "h5", User: "5", At: r.clock(), Rule: "test", Pilot: "p-000000000001"}); err != nil {
+		t.Fatal(err)
+	}
+	ledgerFinalPilots(r.g)
+	if e := r.g.credit.account("gh:5"); e == nil || e.Total != 3 || !r.ledgerMarked(id) {
+		t.Fatalf("a pilot between two holds: %+v, want 3", e)
+	}
+}
+
 // Credit that becomes final just before UTC midnight counts in that day's credit, even when the pass
 // that adds it runs just after.
 func TestPilotLedgerCreditOnTheDayItBecameFinal(t *testing.T) {

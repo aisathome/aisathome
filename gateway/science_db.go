@@ -406,6 +406,12 @@ func (s *scienceDB) backup(now time.Time) (bool, error) {
 	if err != nil {
 		return wrote, fmt.Errorf("science database copies: %w", err)
 	}
+	// Older copies go only once the directory's entries are durable (the newest copy's included).
+	if len(all) > scienceBackupsKept {
+		if err := syncDir(dir); err != nil {
+			return wrote, fmt.Errorf("science database copies: %w", err)
+		}
+	}
 	for len(all) > scienceBackupsKept {
 		if err := os.Remove(filepath.Join(dir, all[0])); err != nil {
 			return wrote, fmt.Errorf("science database copies: %w", err)

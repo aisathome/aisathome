@@ -124,18 +124,15 @@ func pilotCreditNow(g *Gateway, p *Pilot, hold time.Duration, now time.Time) pil
 		p.Withheld = why
 	}
 	v := p.creditView(now, hold)
-	if !v.Final || recorded != "" {
+	if recorded != "" || (why == "" && !unsure) {
 		return v
 	}
-	if why != "" {
-		if err := g.sci.withholdPilot(p.ID, why); err != nil {
-			v.Final, v.Credit = false, nil
-		}
+	// A hold outside the record is told (withheld) only once it is final and written: a connector
+	// may act on "withheld" alone, and an unwritten one can still be lifted.
+	if v.Final && why != "" && g.sci.withholdPilot(p.ID, why) == nil {
 		return v
 	}
-	if unsure {
-		v.Final, v.Credit = false, nil
-	}
+	v.Final, v.Credit, v.Withheld = false, nil, ""
 	return v
 }
 
@@ -200,6 +197,12 @@ func ledgerFinalPilots(g *Gateway) {
 				done = append(done, p.ID)
 				continue
 			}
+			// The record as it is now: the credit endpoint may have written a withholding since the
+			// batch was read (pilotCreditNow), and the hold behind it may have been lifted since.
+			p, err := g.sci.pilot(cid, p.ID)
+			if err != nil {
+				continue
+			}
 			now := g.pilotNow()
 			// The hold as the credit endpoint has it now: a reload may have changed it since the query.
 			cv := pilotCreditNow(g, p, pilotHold(g.connCfgs.Load(), cid), now)
@@ -210,10 +213,16 @@ func ledgerFinalPilots(g *Gateway) {
 			if p.account == "" {
 				c = 0
 			}
-			// Final once the hold after its last disconnect has passed and it has ended.
+			// Final once the hold after its last disconnect has passed and it has ended; never dated more
+			// than two passes back, so a hold shortened by a reload, or a pass that did not run for a
+			// while, puts no credit on a day it was not yet final (the original case: final just before
+			// midnight, the pass just after).
 			finalAt := *cv.FinalAt
 			if p.Ended != nil && p.Ended.After(finalAt) {
 				finalAt = *p.Ended
+			}
+			if floor := now.Add(-2 * pilotLedgerEvery); finalAt.Before(floor) {
+				finalAt = floor
 			}
 			if grantPilot(g, p, c, finalAt, now) && c > 0 {
 				added++
