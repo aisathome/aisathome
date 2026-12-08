@@ -120,12 +120,17 @@ func (e *creditEntry) RAC(now time.Time) float64 {
 }
 
 // add grants c at now, counted in the credit of at's UTC day (at: now, or for a pilot the moment its
-// credit became final, which may be just before midnight while the grant is just after).
+// credit became final, which may be just before midnight while the grant is just after). If the
+// entry's day has already moved past it (another grant after midnight), it counts in now's day: the
+// entry keeps one day only, and credit is never left out of every day.
 func (e *creditEntry) add(c float64, since, at, now time.Time) {
 	if at.IsZero() || at.After(now) {
 		at = now
 	}
 	day := utcDay(at)
+	if e.Day > day {
+		day = utcDay(now)
+	}
 	switch {
 	case e.Day < day:
 		e.Day, e.Today = day, 0
@@ -172,6 +177,8 @@ type creditLedger struct {
 	path   string
 	dirty  bool
 	saveMu sync.Mutex
+	// syncDir syncs the ledger's directory after the rename; nil: syncDir (tests make it fail).
+	syncDir func(dir string) error
 }
 
 func newCreditLedger() *creditLedger {
@@ -417,7 +424,11 @@ func (l *creditLedger) save() error {
 		l.markDirty()
 		return err
 	}
-	if err := syncDir(filepath.Dir(l.path)); err != nil {
+	sync := syncDir
+	if l.syncDir != nil {
+		sync = l.syncDir
+	}
+	if err := sync(filepath.Dir(l.path)); err != nil {
 		l.markDirty()
 		return err
 	}

@@ -671,6 +671,21 @@ func (u *unrecordedHolds) has(id string) bool {
 	return ok || u.full
 }
 
+// hasExact is has without the overflow: whether node id itself has an unrecorded hold.
+func (u *unrecordedHolds) hasExact(id string) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	_, ok := u.m[id]
+	return ok
+}
+
+// overflowed reports whether the set overflowed, so every node is held until restart.
+func (u *unrecordedHolds) overflowed() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.full
+}
+
 func (u *unrecordedHolds) list() []NodeHold {
 	u.mu.Lock()
 	defer u.mu.Unlock()

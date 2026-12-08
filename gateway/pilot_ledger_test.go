@@ -173,6 +173,32 @@ func TestPilotLedgerWithheldAddsNothing(t *testing.T) {
 	}
 }
 
+// While the unrecorded holds have overflowed (every node held until a restart), no credit is final:
+// a 0 written then would withhold every pilot for good. After the restart it goes in as earned.
+func TestPilotLedgerWaitsOutOverflowedHolds(t *testing.T) {
+	r := newPilotRig(t, nil)
+	r.optIn("gh:5", "5", false)
+	id := r.endedUnmarkedPilot(3)
+	r.g.unrec.mu.Lock()
+	r.g.unrec.full = true
+	r.g.unrec.mu.Unlock()
+	p, _ := r.g.sci.pilot("boinc", id)
+	if cv := pilotCreditNow(r.g, p, pilotHold(r.g.connCfgs.Load(), "boinc"), r.clock()); cv.Final {
+		t.Fatalf("credit final while every node is held: %+v", cv)
+	}
+	ledgerFinalPilots(r.g)
+	if p, _ := r.g.sci.pilot("boinc", id); r.g.credit.account("gh:5") != nil || r.ledgerMarked(id) || p.Withheld != "" {
+		t.Fatalf("pilot taken or withheld during the overflow: %+v marked %v", p, r.ledgerMarked(id))
+	}
+	r.g.unrec.mu.Lock()
+	r.g.unrec.full = false
+	r.g.unrec.mu.Unlock()
+	ledgerFinalPilots(r.g)
+	if e := r.g.credit.account("gh:5"); e == nil || e.Total != 3 {
+		t.Fatalf("after the overflow: %+v, want 3", e)
+	}
+}
+
 // Credit that becomes final just before UTC midnight counts in that day's credit, even when the pass
 // that adds it runs just after.
 func TestPilotLedgerCreditOnTheDayItBecameFinal(t *testing.T) {
@@ -314,9 +340,22 @@ func TestPilotLedgerCrashBetweenWrites(t *testing.T) {
 	if e := r.g.credit.account("gh:5"); e.Total != 5 || !r.ledgerMarked(id2) {
 		t.Fatalf("after the restart: %+v marked %v, want 5 (the lost pilot added once) and marked", e, r.ledgerMarked(id2))
 	}
+	// The rename goes through but the directory sync fails: still a failed save, nothing marked; the
+	// next pass saves again and marks it, adding it once.
+	id3 := r.endedUnmarkedPilot(1)
+	r.g.credit.syncDir = func(string) error { return os.ErrPermission }
+	ledgerFinalPilots(r.g)
+	if r.ledgerMarked(id3) {
+		t.Fatal("a pilot was marked although the ledger's directory sync failed")
+	}
+	r.g.credit.syncDir = nil
+	ledgerFinalPilots(r.g)
+	if e := r.g.credit.account("gh:5"); e.Total != 6 || !r.ledgerMarked(id3) {
+		t.Fatalf("after the failed sync and the next pass: %+v marked %v, want 6 and marked", e, r.ledgerMarked(id3))
+	}
 	// The pilots it has survive a restart (credit.json).
 	r.restartLedger()
-	if !r.g.credit.hasPilot(id) || !r.g.credit.hasPilot(id2) || r.g.credit.pilotHost("boinc:h5:gh:5").Total != 5 {
+	if !r.g.credit.hasPilot(id) || !r.g.credit.hasPilot(id2) || !r.g.credit.hasPilot(id3) || r.g.credit.pilotHost("boinc:h5:gh:5").Total != 6 {
 		t.Fatalf("after a reload: account %+v", r.g.credit.account("gh:5"))
 	}
 	// A copy of the science database older than pilotLedgerKeep keeps them that far back.
