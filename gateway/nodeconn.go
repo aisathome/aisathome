@@ -412,7 +412,8 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 	n := &nodeConn{id: hello.NodeID, operator: operator, token: token, account: account, ip: ip, anon: isAnon(account),
 		agent: cleanAgent(hello.Agent), proto: proto, since: time.Now(), models: hello.Models, conn: c, pending: map[string]*pendingReq{}, lastSeen: time.Now(), closed: make(chan struct{})}
 	if pl != nil {
-		n.pilot, n.connector, n.extUser, n.deadline, n.routing.scienceOnly = pl.pilot.ID, pl.conn.ID, pl.pilot.User, pl.pilot.Deadline, pl.scienceOnly
+		n.pilot, n.connector, n.extUser, n.deadline = pl.pilot.ID, pl.conn.ID, pl.pilot.User, pl.pilot.Deadline
+		n.routing = nodeRouting{scienceOnly: pl.scienceOnly, byChoice: pl.byChoice} // n is new: nothing else set yet
 		n.extHost = pl.pilot.Host
 	}
 	if err := n.send(ctx, protocol.Msg{Type: protocol.TypeWelcome, GatewayID: g.cfg.GatewayID, Protocol: protocol.LegacyVersion,
@@ -488,7 +489,7 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 		case !live || c == nil:
 			why = "this pilot's account is closed"
 		default:
-			g.pilotRouted(n, first.Add(g.acfg.probation), pilotScienceOnly(c, n.extUser, chatOn))
+			g.pilotRouted(n, first.Add(g.acfg.probation), pilotScienceOnly(c, n.extUser, chatOn), pilotByChoice(c, n.extUser, chatOn))
 		}
 		g.sweepMu.Unlock()
 		if why != "" { // not under sweepMu: a close handshake may take seconds
@@ -627,11 +628,11 @@ func (rs *routingState) register(n *nodeConn, pilot bool, probEnd time.Time, max
 }
 
 // pilotRouted makes a registered pilot routable (registering ends), with its record read again: when
-// its probation ends and whether it serves only science.
-func (rs *routingState) pilotRouted(n *nodeConn, probEnd time.Time, scienceOnly bool) {
+// its probation ends and whether it serves only science (byChoice: by its account's choice alone).
+func (rs *routingState) pilotRouted(n *nodeConn, probEnd time.Time, scienceOnly, byChoice bool) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	n.routing.probEnd, n.routing.scienceOnly = probEnd, scienceOnly
+	n.routing.probEnd, n.routing.scienceOnly, n.routing.byChoice = probEnd, scienceOnly, byChoice
 	n.routing.registering = false
 }
 

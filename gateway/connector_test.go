@@ -499,7 +499,13 @@ func TestPilotRouting(t *testing.T) {
 	check("science-only pilot, chat", chat, false)
 	check("science-only pilot, agent", agent, false)
 	check("science-only pilot, personal data", pii, false)
-	pilot.routing.scienceOnly = false
+	// serveBlocked's question (anyServe) looks past the account's choice, and only past that.
+	looser := &route{class: ClassChat, anyServe: true}
+	check("science-only pilot by the connector, any serve", looser, false)
+	pilot.routing.byChoice = true
+	check("science-only pilot by its account's choice, chat", chat, false)
+	check("science-only pilot by its account's choice, any serve", looser, true)
+	pilot.routing.scienceOnly, pilot.routing.byChoice = false, false
 	check("chat pilot, chat", chat, true)
 	check("chat pilot, personal data", pii, false)
 	check("pilot in probation, agent", agent, false)
@@ -1254,5 +1260,29 @@ func TestPilotReportedDropsOnDatabaseError(t *testing.T) {
 	}
 	if err := <-closed; websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
 		t.Fatalf("the reported pilot was not dropped: %v", err)
+	}
+}
+
+// A pilot is science only by its account's choice alone only when the connector would let it chat.
+func TestPilotByChoice(t *testing.T) {
+	c := &connector{noChat: map[string]bool{"9": true}}
+	c.PilotsChatEnabled = true
+	for _, tc := range []struct {
+		user           string
+		chatOn, chatEn bool
+		want           bool
+	}{
+		{"1", false, true, true},   // the account chose science only
+		{"1", true, true, false},   // it chose chat: not science only at all
+		{"9", false, true, false},  // no_chat_users keeps it on science anyway
+		{"1", false, false, false}, // pilots_chat_enabled off keeps it on science anyway
+	} {
+		c.PilotsChatEnabled = tc.chatEn
+		if got := pilotByChoice(c, tc.user, tc.chatOn); got != tc.want {
+			t.Errorf("%+v: %v", tc, got)
+		}
+		if pilotByChoice(c, tc.user, tc.chatOn) && !pilotScienceOnly(c, tc.user, tc.chatOn) {
+			t.Errorf("%+v: by choice but not science only", tc)
+		}
 	}
 }

@@ -351,8 +351,20 @@ func TestLinkedCardUpdatesTheKey(t *testing.T) {
 		a.Serve, a.OperatorTerms = ServeChat, &Acceptance{Version: OperatorTermsVersion, At: r.clock(), Via: ViaNodeCreated}
 		return nil
 	})
-	if n := strings.Count(r.page("gh:1"), "Your pilots will serve science, chat and API, as you chose"); n != 2 {
-		t.Errorf("the Run and Claim forms say what pilots will serve %d times, want 2", n)
+	// This connector's pilots serve science only (pilots_chat_enabled off): the forms do not promise chat
+	// (review of #221); with it on they follow the account's choice.
+	if n := strings.Count(r.page("gh:1"), "Your pilots will serve science only for now, whatever you choose"); n != 2 {
+		t.Errorf("pilots_chat_enabled off: the Run and Claim forms say what pilots will serve %d times, want 2", n)
+	}
+	on := newLinkRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled = true })
+	on.addAccount("gh:1", StatusActive)
+	on.g.accounts.EditForTest(func(f *AccountsFile) error {
+		a := f.find("gh:1")
+		a.Serve, a.OperatorTerms = ServeChat, &Acceptance{Version: OperatorTermsVersion, At: on.clock(), Via: ViaNodeCreated}
+		return nil
+	})
+	if n := strings.Count(on.page("gh:1"), "Your pilots will serve science, chat and API, as you chose"); n != 2 {
+		t.Errorf("pilots_chat_enabled on: the Run and Claim forms say what pilots will serve %d times, want 2", n)
 	}
 	r.claim("gh:1", "5")
 	r.yes(r.onlyPending()["id"].(string))
@@ -412,7 +424,7 @@ func TestWaitingRequestFollowsWhereRequestsRun(t *testing.T) {
 			var own *nodeConn
 			if c.to == NodePrefOwn {
 				own = r.accountNode("gh:1")
-				nodes = []*nodeConn{own, stranger} // its own freed first: the save woke the request already
+				nodes = []*nodeConn{own, stranger} // both free at once (below): only the preference picks its own
 			}
 			for _, n := range nodes {
 				n.mu.Lock()
@@ -433,11 +445,15 @@ func TestWaitingRequestFollowsWhereRequestsRun(t *testing.T) {
 			if only != (c.to == NodePrefOnly) {
 				t.Fatalf("the save did not reach the waiting request: only my nodes %v", only)
 			}
-			for _, n := range nodes {
-				n.mu.Lock()
-				n.inflight = 0
-				n.mu.Unlock()
-			}
+			// Freed together under the routing lock, so no pick (the save woke the request already) sees
+			// one free and the other busy: "My nodes first" must choose its own over a free stranger's.
+			r.g.editRoutingForTest(func(*routingView) {
+				for _, n := range nodes {
+					n.mu.Lock()
+					n.inflight = 0
+					n.mu.Unlock()
+				}
+			})
 			r.g.signal()
 			p := <-got
 			switch c.to {
@@ -672,6 +688,11 @@ func TestPilotsWithoutACardShow(t *testing.T) {
 	}
 	if strings.Contains(page, `id="connector-boinc"`) {
 		t.Error("a card for a connector without self-service")
+	}
+	// A waitlisted account may run such pilots too (runsPilots): its page lists them (review of #221).
+	r.g.accounts.SetStatus("gh:1", StatusWaitlisted)
+	if page := r.page("gh:1"); !strings.Contains(page, "You are on the waitlist") || !strings.Contains(page, `data-pilot-id="`+pid+`"`) {
+		t.Error("the operator-linked pilot is not on the waitlisted account's page")
 	}
 }
 

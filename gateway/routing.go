@@ -92,7 +92,7 @@ type route struct {
 	// consentPref: consent is an account key's, which follows the account's "Where your requests run"
 	// (anything but "Only my nodes"): read from nodePref as it is now (consents), not as at authentication.
 	consentPref bool
-	// anyServe: ignore what nodes' operators chose to serve (nodeRules.science). Only for working out why
+	// anyServe: ignore what nodes' operators chose to serve (nodeRules.science; a pilot's byChoice). Only for working out why
 	// no node may take a request (serveBlocked), never for placing one.
 	anyServe bool
 	// afterPick, in tests only, runs after each pick of pickWait that found no node: a test makes
@@ -240,8 +240,8 @@ func (rt *route) allows(n *nodeConn, now time.Time) bool {
 		return false
 	case n.anon && (rt.class != ClassScience || !n.routing.admitted):
 		return false // a node without an account: science only, and only once the model check admitted it (anon.go)
-	case n.pilot != "" && (n.routing.registering || !now.Before(n.deadline) || (n.routing.scienceOnly && rt.class != ClassScience)):
-		return false // a pilot still registering, past its deadline, or without chat (connector.go)
+	case n.pilot != "" && (n.routing.registering || !now.Before(n.deadline) || (n.routing.scienceOnly && rt.class != ClassScience && !(rt.anyServe && n.routing.byChoice))):
+		return false // a pilot still registering, past its deadline, or without chat (connector.go; anyServe: its account's choice aside)
 	case rt.operator != "" && n.operator != rt.operator:
 		return false
 	case rt.own(n):
@@ -293,6 +293,14 @@ func (rs *routingState) refreshPref(rt *route, accounts *AccountStore) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	rt.nodePref.Store(accounts.nodePref(rt.acct))
+}
+
+// mayUse reports whether rt may still see node n (route.allows, under the routing lock): a preempted
+// slot (sciRun) on a node rt may no longer use, since "Only my nodes" was saved, keeps rt no longer.
+func (rs *routingState) mayUse(rt *route, n *nodeConn) bool {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return rt.allows(n, time.Now())
 }
 
 // setNodePref gives account's waiting requests its "Where your requests run" as the store holds it now,
@@ -605,6 +613,9 @@ func (g *Gateway) pickWait(ctx context.Context, rt *route, deadline time.Time) (
 		wake, last, seen := g.wakeAndKnown(rt.want)
 		freedBefore := claim == nil || claim.isFreed() // before pick looks: see pending below
 		g.refreshPref(rt, g.accounts)                  // "Where your requests run" saved while it waited holds now
+		if claim != nil && !claim.isFreed() && !g.mayUse(rt, claim.n) {
+			claim, freedBefore = nil, true // its slot is not this request's any more: no wait past the deadline for it
+		}
 		if n, model := g.pick(rt); n != nil {
 			return n, model, ""
 		}
