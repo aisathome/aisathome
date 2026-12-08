@@ -3,7 +3,7 @@ title: Terms of use
 description: "Terms for using the AIs@home chat and API and for running a node: an experiment, not confidential, acceptable use, what node operators agree to."
 ---
 
-*Last changed: 2026-11-24.*
+*Last changed: 2026-12-08.*
 
 AIs@home is a volunteer-run, non-commercial experiment: open-weight AI models (currently
 Qwen3.8 27B) running on volunteers' GPUs instead of a big company's data centre. It is run
@@ -140,6 +140,12 @@ breach of these terms. Nothing here limits rights you have under mandatory law.
 We may change these terms. We will post the new version here with its date. If you keep
 using the service after that, the new terms apply.
 
-## 12. Contact
+## 12. Law and disputes
+
+Norwegian law applies to these terms. A dispute goes to the court for JFR Holding AS's registered office, unless the
+mandatory law of the country where you live gives you the right to go to your own courts; nothing here takes away
+rights that law gives you. Please write to us first: most things can be sorted out by email.
+
+## 13. Contact
 
 contact@aisathome.org

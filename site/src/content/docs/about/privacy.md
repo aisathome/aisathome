@@ -3,7 +3,7 @@ title: Privacy
 description: Who handles your data on AIs@home and its BOINC project, and what a volunteer's GPU can see.
 ---
 
-*Last changed: 2026-11-28.*
+*Last changed: 2026-12-08.*
 
 AIs@home is an experiment: open-weight AI running on volunteers' GPUs instead of a big company's data centre. This page
 covers the chat (chat.aisathome.org), the API, the website, running a node, and our BOINC project
@@ -173,15 +173,43 @@ eu-north-1). It stores what every BOINC project stores:
 - **Your tasks:** which tasks your computers ran, their results and the credit they earned. A task's log goes to our
   server with the result; it holds no one's chat.
 - **Public:** your screen name, credit, team, country if you give one, and your forum posts, as on every BOINC
-  project. Your computers are listed publicly only if your BOINC preferences allow it.
+  project. On the project's web pages your computers are listed only if your BOINC preferences allow it; the
+  statistics files below list every computer, without your name unless those preferences show your computers.
+- **Forum moderation:** if you report a post or a moderator hides one, the BOINC server keeps that with the post, and
+  a report is emailed to the moderators.
+- **An account on aisathome.org for your pilots.** When your first pilot runs, the gateway creates an account for you
+  on aisathome.org, linked to your BOINC user id (not your email address). It holds your pilots' records and the chat
+  switch. You can claim it on aisathome.org with your BOINC account key; until then nobody signs in to it.
 
 **Statistics exports and your CPID.** Like every BOINC project, we publish daily statistics files (users, teams,
-computers) that statistics sites and Gridcoin copy. The user file has your screen name, credit, team and a
-cross-project id (CPID), a hash made from a random id and your email address. With your own email address, the same
-CPID appears on every project you use, so statistics sites can add up your credit; with a made-up nomail address it is
-ours only. We publish these files because volunteers want their credit counted across projects (our legitimate
-interest, GDPR Art. 6(1)(f)). If you don't want that, switch your BOINC account to a made-up address, or write to us.
-Copies already taken by statistics sites are theirs; after you delete your account, our files list it as deleted.
+computers) at boinc.aisathome.org/aisathome/stats/, which statistics sites (such as Free-DC and BOINCstats) and
+Gridcoin copy. **They list every account, not only those who opt in**: BOINC's consent switch for the statistics files
+is off on our project.
+
+- **The user file:** for every account, its id, screen name, when it was created, its credit, its team, its country
+  and web address if given, whether it has a profile, and a cross-project id (CPID): a hash made from a random id and
+  your email address. With your own email address, the same CPID appears on every project you use, so statistics
+  sites can add up your credit; with an address under nomail.aisathome.org it is ours only.
+- **The computer file:** every computer, with its credit, processor, operating system, memory, disk, network speed,
+  time zone, when it first and last contacted us, a few other details the BOINC client reports, and a cross-project
+  computer id. It names the account a computer belongs to only if your BOINC preferences show your computers. It has
+  no computer names and no IP addresses.
+- **The team file:** teams and their credit.
+
+We publish these files because volunteers want their credit counted across projects (our legitimate interest, GDPR
+Art. 6(1)(f)). If you don't want to be recognisable in them, use a made-up screen name and an address under
+nomail.aisathome.org, keep "show my computers" off, or object by writing to us (below). Copies already taken by
+statistics sites are theirs. After we delete your account, the next day's files no longer show its name or a CPID
+linked to your email address; earlier files we keep 7 days, not public.
+
+**Email from the BOINC project.** The project sends email only for what you ask for or need: a password reset, the
+forum notifications you choose, and a report of a post to the moderators. It goes out through Amazon SES (Amazon Web
+Services, Stockholm region) from noreply@aisathome.org. Addresses under nomail.aisathome.org get none. If an address
+bounces or marks our mail as spam, SES keeps it on its suppression list.
+
+**Ban notices.** If a person bans an account for breaking our terms and its BOINC account has a real email address,
+our bridge reads that address from the BOINC database and passes it to the gateway, which sends one email with the
+rule and how to appeal, through Amazon SES, and does not keep the address.
 
 **Our server logs** on the BOINC server: web access logs and error logs, kept 14 days. While the project is
 invitation-only, the error log also records the email address of each new account next to its invitation code.
@@ -195,7 +223,9 @@ invitation-only, the error log also records the email address of each new accoun
 | Node without an account (token hash, node id, times, holds, model-check results) | (b) the terms accepted when the node is started; (f) legitimate interest in preventing abuse |
 | Opt-in email about changes and outages | (a) your consent, which you can withdraw at any time |
 | BOINC account, computers, tasks and IP addresses on the BOINC server | (b) contract: taking part in the project |
-| BOINC statistics exports with CPIDs | (f) legitimate interest: credit counted across projects, as BOINC volunteers expect |
+| BOINC statistics exports (every account and computer, with CPIDs) | (f) legitimate interest: credit counted across projects, as BOINC volunteers expect; you can object (Art. 21) |
+| BOINC email (password resets, the forum notifications you choose, reports to moderators) | (b) contract: taking part in the project |
+| Ban notice to a banned BOINC account | (f) legitimate interest: telling a person why they were banned and how to appeal |
 | Server logs on both servers | (f) legitimate interest: security and running the service |
 | Evidence of a safety check (part of a node's stopped or flagged answer, 14 days) | (f) legitimate interest: security, protecting users from malicious nodes and telling a real attack from a false alarm; limited to at most 300 characters, with known secret formats removed, for 14 days |
 | Visitor statistics (counts) | (f) legitimate interest: knowing whether anyone reads the site |
@@ -243,7 +273,8 @@ A hold is temporary. Bans, of users or of node operators, are decided by a perso
 | Server process logs (gateway) | 14 days, no message text, no IP addresses |
 | BOINC account, computers and forum posts | until you delete your account |
 | BOINC web access and error logs | 14 days |
-| BOINC public statistics files | as long as your BOINC account exists; then it is listed as deleted |
+| BOINC public statistics files | as long as your BOINC account exists; after we delete it, the next day's files no longer show its name or email-based CPID; earlier files 7 days, not public |
+| A BOINC address for a ban notice | not stored by the gateway: used once to send the email |
 | Backups (both servers) | 7 days |
 | Visitor statistics | daily counts only; raw log lines about a minute, in memory |
 
