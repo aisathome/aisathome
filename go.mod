@@ -4,11 +4,11 @@ go 1.27.4
 
 require (
 	fyne.io/systray v1.12.2
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/ulikunitz/xz v0.5.18
 	golang.org/x/sys v0.50.0
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
