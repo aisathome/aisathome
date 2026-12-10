@@ -1173,11 +1173,11 @@ func TestTieredDemandGoesOnPastAFailingTier(t *testing.T) {
 	}
 }
 
-// The chat headroom: each chat pilot's work unit is assigned to the BOINC user the gateway picked, in
+// The chat headroom: each chat pilot's work unit is assigned to the BOINC host the gateway picked, in
 // the demand's chat tier; ordinary pilots stay for any host.
-func TestDemandCreatesChatPilotsForTheirUser(t *testing.T) {
+func TestDemandCreatesChatPilotsForTheirHost(t *testing.T) {
 	r := tiered(t)
-	r.gw.chatUsers = []string{"42", "43"}
+	r.gw.chatHosts = []string{"42", "43"}
 	r.gw.demand = Demand{Wanted: 1, Tiers: map[string]TierDemand{"big": {Wanted: 1}, "standard": {}},
 		Chat: ChatDemand{Wanted: 2, Tier: "standard"}}
 	if err := r.b.Demand(ctx); err != nil {
@@ -1186,22 +1186,22 @@ func TestDemandCreatesChatPilotsForTheirUser(t *testing.T) {
 	got := map[string]string{}
 	for _, id := range r.gw.ids() {
 		p := r.gw.pilots[id]
-		got[p.Tier+"/"+p.TargetUser] = fmt.Sprintf("%s %d", r.boinc.jobs[id].App, r.boinc.targets[id])
+		got[p.Tier+"/"+p.TargetHost] = fmt.Sprintf("%s %d", r.boinc.jobs[id].App, r.boinc.targets[id])
 	}
 	want := map[string]string{"big/": "pilot 0", "standard/42": "pilot_std 42", "standard/43": "pilot_std 43"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("work units %v, want %v", got, want)
 	}
-	// Nobody left to target: the gateway says no (409), which is no error.
+	// Nothing left to target: the gateway says no (409), which is no error.
 	r.gw.demand = Demand{Tiers: map[string]TierDemand{"big": {}, "standard": {}}, Chat: ChatDemand{Wanted: 1, Tier: "standard"}}
 	if err := r.b.Demand(ctx); err != nil {
-		t.Fatalf("no chat user: %v", err)
+		t.Fatalf("no chat host: %v", err)
 	}
 	if len(r.gw.ids()) != 3 {
 		t.Errorf("pilots %v", r.gw.ids())
 	}
 	// A chat tier the bridge does not have: an error, nothing made.
-	r.gw.chatUsers = []string{"44"}
+	r.gw.chatHosts = []string{"44"}
 	r.gw.demand = Demand{Tiers: map[string]TierDemand{"big": {}, "standard": {}}, Chat: ChatDemand{Wanted: 1, Tier: "huge"}}
 	if err := r.b.Demand(ctx); err == nil || !strings.Contains(err.Error(), `"huge"`) {
 		t.Errorf("unknown chat tier: %v", err)
@@ -1211,19 +1211,35 @@ func TestDemandCreatesChatPilotsForTheirUser(t *testing.T) {
 	}
 }
 
-// A chat pilot whose target is no BOINC user id gets no work unit (it could go to any host), and ends.
-func TestChatPilotWithoutABOINCUser(t *testing.T) {
-	for _, u := range []string{"", "0", "-3", "x7"} {
+// A chat pilot whose target is no BOINC host id gets no work unit (it could go to any host), and ends.
+func TestChatPilotWithoutABOINCHost(t *testing.T) {
+	for _, h := range []string{"", "0", "-3", "x7"} {
 		r := newRig(t)
-		r.gw.chatUsers = []string{u}
+		r.gw.chatHosts = []string{h}
 		r.gw.demand = Demand{Chat: ChatDemand{Wanted: 1}}
 		if err := r.b.Demand(ctx); err == nil {
-			t.Errorf("target %q: no error", u)
+			t.Errorf("target %q: no error", h)
 		}
 		id := r.gw.ids()[0]
 		if _, made := r.boinc.works[id]; made || len(r.boinc.staged) != 0 || r.gw.reported[id] != "error" {
-			t.Errorf("target %q: works %v, staged %d, reported %q", u, r.boinc.works, len(r.boinc.staged), r.gw.reported[id])
+			t.Errorf("target %q: works %v, staged %d, reported %q", h, r.boinc.works, len(r.boinc.staged), r.gw.reported[id])
 		}
+	}
+}
+
+// A chat pilot whose create_work failed after making the work unit is cancelled and ended: its
+// assignment may be missing, and BOINC would then never send it.
+func TestChatPilotCreateWorkFailedAfterInserting(t *testing.T) {
+	r := newRig(t)
+	r.boinc.createWorkThenFail = true
+	r.gw.chatHosts = []string{"42"}
+	r.gw.demand = Demand{Chat: ChatDemand{Wanted: 1}}
+	if err := r.b.Demand(ctx); err == nil {
+		t.Fatal("no error")
+	}
+	id := r.gw.ids()[0]
+	if !slices.Equal(r.boinc.cancelled, []string{id}) || r.gw.reported[id] != "cancelled" {
+		t.Errorf("cancelled %v, reported %q", r.boinc.cancelled, r.gw.reported[id])
 	}
 }
 
@@ -1231,7 +1247,7 @@ func TestChatPilotWithoutABOINCUser(t *testing.T) {
 // ordinary pilot is never cancelled for the chat list.
 func TestDemandCancelsTheNamedChatPilots(t *testing.T) {
 	r := newRig(t)
-	r.gw.chatUsers = []string{"42", "43"}
+	r.gw.chatHosts = []string{"42", "43"}
 	r.gw.demand = Demand{Wanted: 1, Chat: ChatDemand{Wanted: 2}}
 	if err := r.b.Demand(ctx); err != nil {
 		t.Fatal(err)
@@ -1247,5 +1263,39 @@ func TestDemandCancelsTheNamedChatPilots(t *testing.T) {
 	}
 	if r.gw.reported[ids[1]] != "cancelled" || r.gw.reported[ids[2]] != "" {
 		t.Errorf("reported %v", r.gw.reported)
+	}
+}
+
+// -check wants enable_assignment in config.xml while the connector lets pilots serve chat (or with
+// target_host): BOINC never sends assigned work without it.
+func TestCheckWantsAssignmentForChatPilots(t *testing.T) {
+	r := newRig(t)
+	for _, p := range []string{"bin/create_work", "bin/cancel_jobs", "bin/dir_hier_path"} {
+		os.MkdirAll(filepath.Join(r.cfg.ProjectDir, "bin"), 0o755)
+		os.WriteFile(filepath.Join(r.cfg.ProjectDir, p), []byte("#!/bin/sh\n"), 0o755)
+	}
+	conf := func(s string) {
+		os.WriteFile(filepath.Join(r.cfg.ProjectDir, "config.xml"), []byte("<boinc><config>"+s+"</config></boinc>"), 0o644)
+	}
+	conf("")
+	if err := r.b.Check(ctx); err != nil {
+		t.Fatalf("no chat: %v", err)
+	}
+	r.gw.demand = Demand{Chat: ChatDemand{Enabled: true}}
+	for _, c := range []struct {
+		xml string
+		ok  bool
+	}{
+		{"", false},
+		{"<enable_assignment>0</enable_assignment>", false},
+		{"<enable_assignment>x</enable_assignment>", false},
+		{"<enable_assignment>1</enable_assignment>", true},
+		{"<enable_assignment> 1 </enable_assignment>", true},
+		{"<enable_assignment/>", true},
+	} {
+		conf(c.xml)
+		if err := r.b.Check(ctx); (err == nil) != c.ok {
+			t.Errorf("%q: %v", c.xml, err)
+		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -52,7 +53,7 @@ type Config struct {
 	Tiers []Tier `json:"tiers,omitempty"`
 	// TargetHost, if set, assigns every work unit to this BOINC host (create_work --target_host;
 	// the project needs enable_assignment). For a bridge that feeds one test host; it wins over a
-	// chat pilot's target user.
+	// chat pilot's target host.
 	TargetHost int64 `json:"target_host,omitempty"`
 	// DeadlineHours: the deadline a new pilot gets at the gateway, after which its credential is
 	// refused (default 60). An unsent work unit whose pilot has less than MinRunwayHours left is
@@ -356,6 +357,25 @@ func projectDB(projectDir string) (dbSettings, error) {
 		d.Host += ":3306"
 	}
 	return d, nil
+}
+
+// assignmentEnabled reports whether the project's config.xml turns on assigned work
+// (<enable_assignment/>, or a non-zero integer in <enable_assignment>), as BOINC's parse_bool reads it.
+// Without it the scheduler never sends a work unit made with --target_host.
+func assignmentEnabled(projectDir string) (bool, error) {
+	b, err := os.ReadFile(filepath.Join(projectDir, "config.xml"))
+	if err != nil {
+		return false, err
+	}
+	if regexp.MustCompile(`<enable_assignment\s*/>`).Match(b) {
+		return true, nil
+	}
+	m := regexp.MustCompile(`<enable_assignment>\s*([^<]*?)\s*</enable_assignment>`).FindSubmatch(b)
+	if m == nil {
+		return false, nil
+	}
+	n, err := strconv.ParseInt(string(m[1]), 0, 64)
+	return err == nil && n != 0, nil
 }
 
 func xmlUnescape(s string) string {

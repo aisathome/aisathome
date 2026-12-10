@@ -84,7 +84,7 @@ type Connector struct {
 	LegacyTrustedUsers []string `json:"trusted_users,omitempty"`
 	// ChatHeadroom: pilots to keep for chat, agents and API calls (demand), counted only while
 	// PilotsChatEnabled and some account opted in (pilotsMayChat). They are chat pilots, each for one
-	// opted-in user's machines (connector_chat.go).
+	// host of an opted-in user (connector_chat.go).
 	ChatHeadroom int `json:"chat_headroom,omitempty"`
 	// SessionsPerSlot: science sessions one GPU slot keeps busy (they alternate model calls with
 	// their own tools). Default 2.
@@ -460,20 +460,20 @@ func (g *Gateway) handlePilotCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	target := ""
+	var target chatHost
 	if body.Chat {
 		var err error
-		if target, err = pickChatUser(g, c); err != nil {
+		if target, err = pickChatHost(g, c, now); err != nil {
 			taskError(w, err)
 			return
 		}
 	}
-	p, cred, err := g.sci.createPilot(c.ID, tier, target, body.Deadline, c.MaxPilots, c.MintPerHour, now)
+	p, cred, err := g.sci.createPilot(c.ID, tier, target.user, target.host, body.Deadline, c.MaxPilots, c.MintPerHour, now)
 	if err != nil {
 		taskError(w, err)
 		return
 	}
-	g.log.Info("pilot created", "connector", c.ID, "pilot", p.ID, "tier", p.Tier, "chat", p.TargetUser != "", "deadline", p.Deadline)
+	g.log.Info("pilot created", "connector", c.ID, "pilot", p.ID, "tier", p.Tier, "chat", p.TargetHost != "", "deadline", p.Deadline)
 	writeJSON(w, http.StatusCreated, map[string]any{"pilot": g.pilotView(p), "credential": cred})
 }
 
@@ -572,10 +572,10 @@ func (g *Gateway) handlePilotBind(w http.ResponseWriter, r *http.Request) {
 		taskError(w, err)
 		return
 	}
-	if p.TargetUser != "" && p.User != p.TargetUser {
-		// The connector did not keep the chat pilot to its user's machines. It serves chat only if this
-		// user's account opted in, as any pilot does; the connector's targeting is what to fix.
-		g.log.Warn("chat pilot bound to another user than its target", "connector", c.ID, "pilot", pid)
+	if p.TargetHost != "" && (p.User != p.TargetUser || p.Host != p.TargetHost) {
+		// The connector did not keep the chat pilot to its target host (a test bridge's target_host
+		// does that). It serves chat only if this user's account opted in, as any pilot does.
+		g.log.Warn("chat pilot bound to another host than its target", "connector", c.ID, "pilot", pid)
 	}
 	g.log.Info("pilot bound", "connector", c.ID, "pilot", pid)
 	writeJSON(w, http.StatusOK, map[string]any{"pilot": g.pilotView(p)})

@@ -80,13 +80,13 @@ func TestExecToolsCreateWork(t *testing.T) {
 	}
 }
 
-// A chat pilot's work unit is assigned to its BOINC user; a test bridge's one host wins over it.
-func TestExecToolsCreateWorkTargetUser(t *testing.T) {
+// A chat pilot's work unit is assigned to its BOINC host; a test bridge's one host wins over it.
+func TestExecToolsCreateWorkTargetHost(t *testing.T) {
 	cfg := fakeProject(t, "")
 	if err := NewExecTools(cfg).CreateWork(ctx, "p-0123456789ab", "f", cfg.tiers()[0], 42); err != nil {
 		t.Fatal(err)
 	}
-	if got := argsLog(t, cfg); !strings.Contains(got, "--passthrough_child\n--target_user\n42\n--remote_file\n") || strings.Contains(got, "--target_host") {
+	if got := argsLog(t, cfg); !strings.Contains(got, "--passthrough_child\n--target_host\n42\n--remote_file\n") {
 		t.Errorf("create_work args:\n%s", got)
 	}
 	cfg.TargetHost = 17
@@ -94,8 +94,8 @@ func TestExecToolsCreateWorkTargetUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, second, _ := strings.Cut(argsLog(t, cfg), "--\n") // the log has both runs
-	if got := second; !strings.Contains(got, "--target_host\n17\n") || strings.Contains(got, "--target_user") {
-		t.Errorf("create_work args with target_host:\n%s", got)
+	if !strings.Contains(second, "--target_host\n17\n--remote_file") || strings.Count(second, "--target_host") != 1 {
+		t.Errorf("create_work args with target_host:\n%s", second)
 	}
 }
 

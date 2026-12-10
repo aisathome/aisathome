@@ -27,7 +27,7 @@
 // (withholdPilotCredit).
 //
 // The records live in the science database (science_db.go, migration 2; the tier, migration 5; a chat
-// pilot's target user, migration 10).
+// pilot's target, migration 10).
 //
 // SPDX-License-Identifier: Apache-2.0
 package gateway
@@ -119,8 +119,10 @@ type Pilot struct {
 	ID        string `json:"id"`
 	Connector string `json:"connector"`
 	Tier      string `json:"tier,omitempty"` // the connector's pilot tier it was created for (connector.go)
-	// TargetUser: a chat pilot's connector user, whose machines alone may take it (connector_chat.go).
+	// TargetUser and TargetHost: a chat pilot's connector user and host, which alone may take it
+	// (connector_chat.go).
 	TargetUser  string       `json:"target_user,omitempty"`
+	TargetHost  string       `json:"target_host,omitempty"`
 	State       string       `json:"state"`
 	Deadline    time.Time    `json:"deadline"`
 	User        string       `json:"user,omitempty"`
@@ -166,7 +168,7 @@ func parsePTime(s sql.NullString) *time.Time {
 const pilotCols = `id, connector, state, deadline, ext_user, ext_host, ext_team, account, created_at, bound_at,
 	first_connected_at, connected_at, disconnected_at, seen_at, ended_at, close_reason, end_reason, connections,
 	served_ms, requests, failed, self_served, prompt_tokens, cached_tokens, completion_tokens, metered, credit,
-	withheld, agent, tier, target_user`
+	withheld, agent, tier, target_user, target_host`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -177,7 +179,7 @@ func scanPilot(r rowScanner) (*Pilot, error) {
 	err := r.Scan(&p.ID, &p.Connector, &p.State, &deadline, &p.User, &p.Host, &p.Team, &p.account, &created, &bound,
 		&first, &conn, &disc, &seen, &ended, &p.CloseReason, &p.EndReason, &p.Connections, &p.servedMs, &p.Requests,
 		&p.Failed, &p.SelfServed, &p.Tokens.Prompt, &p.Tokens.Cached, &p.Tokens.Completion, &p.Metered, &p.Credit,
-		&p.Withheld, &p.Agent, &p.Tier, &p.TargetUser)
+		&p.Withheld, &p.Agent, &p.Tier, &p.TargetUser, &p.TargetHost)
 	if err != nil {
 		return nil, err
 	}
@@ -202,9 +204,9 @@ func pilotCtx() (context.Context, context.CancelFunc) {
 
 // createPilot adds a pilot of tier ("" without tiers) for connector with deadline, unless the
 // connector already has max pilots that have not ended, or created mint pilots in the last hour. A
-// chat pilot has its target user (connector_chat.go), any other "". It returns the record and the
-// credential (shown once).
-func (s *scienceDB) createPilot(connector, tier, target string, deadline time.Time, max, mint int, now time.Time) (*Pilot, string, error) {
+// chat pilot has its target user and host (connector_chat.go), any other "". It returns the record and
+// the credential (shown once).
+func (s *scienceDB) createPilot(connector, tier, targetUser, targetHost string, deadline time.Time, max, mint int, now time.Time) (*Pilot, string, error) {
 	ctx, cancel := pilotCtx()
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -231,8 +233,9 @@ func (s *scienceDB) createPilot(connector, tier, target string, deadline time.Ti
 		if id, cred, err = newPilotCredential(); err != nil {
 			return nil, "", err
 		}
-		res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO pilots (id, connector, cred_sha256, state, deadline, created_at, tier, target_user)
-			VALUES (?, ?, ?, 'created', ?, ?, ?, ?)`, id, connector, keyHash(cred), ptime(deadline), ptime(now), tier, target)
+		res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO pilots (id, connector, cred_sha256, state, deadline, created_at, tier,
+			target_user, target_host) VALUES (?, ?, ?, 'created', ?, ?, ?, ?, ?)`, id, connector, keyHash(cred), ptime(deadline), ptime(now),
+			tier, targetUser, targetHost)
 		if err != nil {
 			return nil, "", s.fail("pilot create", connector, err)
 		}
@@ -320,7 +323,7 @@ func (s *scienceDB) pilotCounts(connector string, now time.Time) (map[string]map
 	ctx, cancel := pilotCtx()
 	defer cancel()
 	rows, err := s.db.QueryContext(ctx, `SELECT tier, CASE WHEN state = 'bound' AND bound_at <= ? THEN ? ELSE state END AS st,
-		COUNT(*) FROM pilots WHERE connector = ? AND state != 'ended' AND target_user = '' GROUP BY tier, st`,
+		COUNT(*) FROM pilots WHERE connector = ? AND state != 'ended' AND target_host = '' GROUP BY tier, st`,
 		ptime(now.Add(-pilotConnectWindow)), pilotUnconnected, connector)
 	if err != nil {
 		return nil, 0, s.fail("pilot counts", connector, err)

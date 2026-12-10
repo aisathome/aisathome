@@ -1051,7 +1051,7 @@ gateway is BOINC-specific beyond the configuration.
 | `max_deadline_hours` | A pilot's deadline at most this far ahead (default 336). |
 | `pilots_chat_enabled` | Off by default: its pilots serve **science only**. On, the pilots of accounts that chose science, chat and API also serve people's requests. See below. |
 | `no_chat_users` | Its users (connector ids) whose pilots serve science only, whatever else says, an account's setting too: Science United's account, whose hosts cannot reach a person's switch. |
-| `chat_headroom` | Pilots to keep for people's requests, counted only while `pilots_chat_enabled` and at least one account chose science, chat and API (with the operator terms accepted, while the chat rules apply). They are **chat pilots**, each made for one such account's connector user, whose machines alone may take it ("Chat pilots" below), so the headroom never lands on a volunteer who chose science only. |
+| `chat_headroom` | Pilots to keep for people's requests, counted only while `pilots_chat_enabled` and at least one account chose science, chat and API (with the operator terms accepted, while the chat rules apply). They are **chat pilots**, each made for one host of such an account's connector user, which alone may take it ("Chat pilots" below), so the headroom never lands on a volunteer who chose science only. |
 | `sessions_per_slot` | Science sessions one GPU slot keeps busy (default 2: a session alternates model calls with its own tools). |
 | `unsent_buffer` | Created pilots no machine has taken yet, at most (default 2). |
 | `max_credit_per_pilot`, `max_credit_per_account_day` | Credit caps (default 150,000 and 1,800,000; `-1`: none). See `docs/credit.md`. |
@@ -1073,7 +1073,7 @@ refused):
 | Call | What |
 |---|---|
 | `GET /v1/connectors/{id}/demand` | How many pilots to create now (`pilots_wanted`), how many unsent ones to cancel (`cancel_unsent`), the `unsent_buffer`, and the numbers behind them (below); with `pilot_tiers`, the same per tier in `tiers` |
-| `POST /v1/connectors/{id}/pilots` `{"deadline": "<RFC 3339>", "tier": "<name>", "chat": false}` | Create a pilot: `{"pilot": {...}, "credential": "pc-…"}`, 201. The credential is shown only here; only its SHA-256 is stored. `tier` is one of `pilot_tiers` (none given: the largest, so a connector from before tiers keeps working; an unknown one, or any for a connector without tiers, 400); the record keeps it as `tier`. `"chat": true` makes a chat pilot, with the user it is for as `target_user` (409 when no user may have one; "Chat pilots" below). 409 at `max_pilots`, 429 over `mint_per_hour` |
+| `POST /v1/connectors/{id}/pilots` `{"deadline": "<RFC 3339>", "tier": "<name>", "chat": false}` | Create a pilot: `{"pilot": {...}, "credential": "pc-…"}`, 201. The credential is shown only here; only its SHA-256 is stored. `tier` is one of `pilot_tiers` (none given: the largest, so a connector from before tiers keeps working; an unknown one, or any for a connector without tiers, 400); the record keeps it as `tier`. `"chat": true` makes a chat pilot, with the host it is for as `target_user` and `target_host` (409 when there is none; "Chat pilots" below). 409 at `max_pilots`, 429 over `mint_per_hour` |
 | `GET /v1/connectors/{id}/pilots?state=&limit=` | Its pilots, newest first (`limit` 1-500, default 100) |
 | `GET /v1/connectors/{id}/pilots/{pid}` | One pilot: `tier` (with `pilot_tiers`), state, deadline, user/host/team, `account` (`linked` or `unclaimed`, never which), times, `close_reason`, `end_reason`, `connections`, `served_seconds`, `requests` (answers that went to the client, whole or in part), `failed` (the others), `self_served`, `tokens`, `metered_credit`, `credit`, `withheld`, `agent` |
 | `POST /v1/connectors/{id}/pilots/{pid}/bind` `{"user", "host", "team"}` | Who runs it: the connector's own ids (1-64 letters, digits, `.`, `_`, `:` or `-`; never an address). Binding again with the same ids changes nothing; other ids, or an ended pilot, get 409. Answer: `{"pilot": {...}}`; when the host (or, with `hold_users`, the user) is held, the pilot is ended at once (`state` `ended`, `end_reason` `host held: <rule>`, `withheld` set): the bind still succeeds, since BOINC has already sent the work unit |
@@ -1384,30 +1384,35 @@ A project's `min_node_ctx` narrows `have` to the slots of nodes with that much c
 **Chat pilots.** The chat headroom is not asked for as pilots any machine may take: the BOINC
 scheduler would send those to any host whose card fits, a science-only volunteer's too, where they
 serve no chat and only take the GPU. Instead `POST …/pilots` with `"chat": true` makes a chat pilot:
-the gateway picks a connector user of an account that may serve chat now and records it as the
-pilot's `target_user`; the connector hands the pilot to that user's machines only (the BOINC bridge:
-`create_work --target_user`, BOINC's assigned work). The pick spreads them: the user with the fewest
-open chat pilots, then the one whose last chat pilot is oldest (none first). With nobody to pick, or
-`pilots_chat_enabled` off, the create is refused (409). The demand counts chat pilots apart, in
-`chat`, and leaves them out of `target`, `pilots_wanted`, `cancel_unsent`, `unsent_buffer` and the
-tiers:
+the gateway picks a target host and records it as the pilot's `target_user` and `target_host`; the
+connector hands the pilot to that host only (the BOINC bridge: `create_work --target_host`, BOINC's
+assigned work). A target is a host that ran a pilot (one connected) in the last 30 days, whose
+user's account may serve chat now, and that no hold covers: it has passed the pilot's own checks
+once, which matters because BOINC's assigned work skips the scheduler's checks of RAM, disk and
+deadline. An account that opted in but whose machines never ran a pilot gets science pilots first,
+and those serve chat on its machines too. The pick spreads them: the host with the fewest open chat
+pilots, then the one whose last chat pilot is oldest (none first), then the one seen last. With no
+target, or `pilots_chat_enabled` off, the create is refused (409). The demand counts chat pilots
+apart, in `chat`, and leaves them out of `target`, `pilots_wanted`, `cancel_unsent`,
+`unsent_buffer` and the tiers:
 
 ```
-chat.pilots        = chat pilots after the cut above
-chat.outstanding   = open chat pilots whose user may still have one, not unconnected; of those
+chat.pilots        = chat pilots after the cut above (none without a target host)
+chat.outstanding   = open chat pilots whose target may still have one, not unconnected; of those
                      unsent, the oldest beyond chat.pilots go to chat.cancel
-chat.cancel        = also those unsent whose user may no longer have one, and those unsent for
-                     90 minutes while another such user has none (its machines are off or busy:
-                     the next goes to the other user)
+chat.cancel        = also those unsent whose target may no longer have one, and those unsent for
+                     90 minutes while another target host has none (its host is off or busy: the
+                     next goes to the other host)
 chat.pilots_wanted = min(max(0, chat.pilots − chat.outstanding), what mint_per_hour and max_pilots
                      leave after pilots_wanted)
 chat.tier          = the tier to make them in: the smallest ("" without tiers)
 ```
 
-`chat.cancel` lists pilot ids; `chat.users` counts the users a chat pilot may go to. Chat pilots count
-in `pilots` and against `max_pilots` and `mint_per_hour` as any pilot does. None of this is a privacy
+`chat.cancel` lists pilot ids; `chat.hosts` counts the target hosts. Chat pilots count in `pilots`
+and against `max_pilots` and `mint_per_hour` as any pilot does. None of this is a privacy
 rule: a pilot serves chat only on a machine whose account opted in, whoever its connector sent it to
-(a chat pilot bound to another user serves science only, and the gateway logs it).
+(a chat pilot bound to another user serves science only, and the gateway logs a chat pilot bound to
+another host than its target).
 
 **With `pilot_tiers`** the same numbers are worked out per tier, so the connector creates pilots
 that can serve what is waiting:

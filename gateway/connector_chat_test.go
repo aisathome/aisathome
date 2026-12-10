@@ -8,11 +8,23 @@ import (
 	"time"
 )
 
+// ranPilot has a pilot of user run on its host "h"+user (bind, connect) and end: that host has run a
+// pilot, as a chat pilot's target must have.
+func (r *pilotRig) ranPilot(user string) {
+	r.t.Helper()
+	id, _ := r.create()
+	r.bind(id, user)
+	if ok, err := r.g.sci.pilotConnected(id, "aisathome-node/0.7.0", r.clock()); !ok || err != nil {
+		r.t.Fatalf("connect: %v %v", ok, err)
+	}
+	r.want(200, "POST", pilotsPath+"/"+id+"/reported", testConnectorKey, map[string]any{"outcome": "success"})
+}
+
 // chatRig: chat on the boinc connector's pilots, one pilot of headroom, two users opted in ("6", "7")
-// and one whose account chose science only ("5").
+// and one whose account chose science only ("5"), each with a host that ran a pilot.
 func chatRig(t *testing.T) *pilotRig {
 	r := newPilotRig(t, func(c *Config) {
-		c.Connectors[0].MaxPilots, c.Connectors[0].MintPerHour, c.Connectors[0].UnsentBuffer = 6, 20, 2
+		c.Connectors[0].MaxPilots, c.Connectors[0].MintPerHour, c.Connectors[0].UnsentBuffer = 6, 40, 2
 		c.Connectors[0].PilotsChatEnabled, c.Connectors[0].ChatHeadroom = true, 1
 	})
 	r.optIn("gh:7", "7", true)
@@ -23,6 +35,9 @@ func chatRig(t *testing.T) *pilotRig {
 	if err := r.g.accounts.Link("gh:5", "boinc", "5", r.clock()); err != nil {
 		t.Fatal(err)
 	}
+	for _, u := range []string{"5", "6", "7"} {
+		r.ranPilot(u)
+	}
 	return r
 }
 
@@ -31,11 +46,14 @@ func (r *pilotRig) chatDemand() map[string]any {
 	return r.want(200, "GET", "/v1/connectors/boinc/demand", testConnectorKey, nil)["chat"].(map[string]any)
 }
 
-// createChat makes a chat pilot; it returns its id, credential and target user.
+// createChat makes a chat pilot; it returns its id, credential and target user (its host is "h"+user).
 func (r *pilotRig) createChat() (string, string, string) {
 	r.t.Helper()
 	out := r.want(201, "POST", pilotsPath, testConnectorKey, map[string]any{"deadline": r.clock().Add(48 * time.Hour), "chat": true})
 	p := out["pilot"].(map[string]any)
+	if p["target_host"] != "h"+p["target_user"].(string) {
+		r.t.Fatalf("chat pilot's target: %v", p)
+	}
 	return p["id"].(string), out["credential"].(string), p["target_user"].(string)
 }
 
@@ -47,13 +65,14 @@ func cancelled(d map[string]any) []string {
 	return out
 }
 
-// The chat headroom is made of chat pilots, each for one opted-in user; the demand counts them apart
-// from the others, and the next one goes to the user who had one least recently.
+// The chat headroom is made of chat pilots, each for one host of an opted-in user that ran a pilot; the
+// demand counts them apart from the others, and the next one goes to the host that had one least
+// recently.
 func TestChatPilots(t *testing.T) {
 	r := chatRig(t)
 	d := r.chatDemand()
-	if dnum(d, "pilots") != 1 || dnum(d, "pilots_wanted") != 1 || dnum(d, "users") != 2 || len(cancelled(d)) != 0 {
-		t.Fatalf("one chat pilot of headroom, two users: %v", d)
+	if dnum(d, "pilots") != 1 || dnum(d, "pilots_wanted") != 1 || dnum(d, "hosts") != 2 || len(cancelled(d)) != 0 {
+		t.Fatalf("one chat pilot of headroom, two hosts: %v", d)
 	}
 	// An ordinary pilot is no chat pilot: it has no target, and covers no headroom.
 	if id, _ := r.create(); id == "" {
@@ -66,7 +85,7 @@ func TestChatPilots(t *testing.T) {
 	if ua != "6" {
 		t.Fatalf("first chat pilot for user %q, want 6 (none had one; by id)", ua)
 	}
-	if p, _ := r.g.sci.pilot("boinc", a); p.TargetUser != "6" {
+	if p, _ := r.g.sci.pilot("boinc", a); p.TargetUser != "6" || p.TargetHost != "h6" {
 		t.Fatalf("record: %+v", p)
 	}
 	full := r.want(200, "GET", "/v1/connectors/boinc/demand", testConnectorKey, nil)
@@ -135,7 +154,7 @@ func TestChatPilotsFollowTheOptIn(t *testing.T) {
 	if err := r.g.accounts.SetServe("gh:6", ServeScience); err != nil {
 		t.Fatal(err)
 	}
-	if d := r.chatDemand(); !slices.Equal(cancelled(d), []string{a}) || dnum(d, "users") != 1 || dnum(d, "pilots_wanted") != 1 {
+	if d := r.chatDemand(); !slices.Equal(cancelled(d), []string{a}) || dnum(d, "hosts") != 1 || dnum(d, "pilots_wanted") != 1 {
 		t.Fatalf("its user opted out: %v", d)
 	}
 	if _, _, u := r.createChat(); u != "7" {
@@ -155,12 +174,12 @@ func TestChatPilotsFollowTheOptIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Its unsent chat pilot (not cancelled yet) counts again; 6's is still to be cancelled.
-	if d := r.chatDemand(); dnum(d, "users") != 1 || dnum(d, "outstanding") != 1 || !slices.Equal(cancelled(d), []string{a}) {
+	if d := r.chatDemand(); dnum(d, "hosts") != 1 || dnum(d, "outstanding") != 1 || !slices.Equal(cancelled(d), []string{a}) {
 		t.Fatalf("opted in again: %v", d)
 	}
 	cfg := r.g.cfg
 	cfg.Connectors = testConnectors()
-	cfg.Connectors[0].MaxPilots, cfg.Connectors[0].MintPerHour, cfg.Connectors[0].ChatHeadroom = 6, 20, 1
+	cfg.Connectors[0].MaxPilots, cfg.Connectors[0].MintPerHour, cfg.Connectors[0].ChatHeadroom = 6, 40, 1
 	r.g.Reload(cfg)
 	if w, _ := r.call("POST", pilotsPath, testConnectorKey, map[string]any{"deadline": r.clock().Add(48 * time.Hour), "chat": true}, ""); w.Code != http.StatusConflict {
 		t.Fatalf("chat pilot with pilots_chat_enabled off: HTTP %d", w.Code)
@@ -200,6 +219,7 @@ func TestChatPilotOnAScienceOnlyHost(t *testing.T) {
 func TestChatPilotTier(t *testing.T) {
 	r := pilotTierRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled, c.Connectors[0].ChatHeadroom = true, 1 })
 	r.optIn("gh:6", "6", true)
+	r.ranPilot("6")
 	if d := r.chatDemand(); d["tier"] != "standard" {
 		t.Fatalf("%v", d)
 	}
@@ -212,4 +232,47 @@ func TestChatPilotTier(t *testing.T) {
 		t.Fatalf("chat pilot in the tier's numbers: %v", d)
 	}
 	r.want(400, "POST", pilotsPath, testConnectorKey, map[string]any{"deadline": r.clock().Add(48 * time.Hour), "chat": true, "tier": "huge"})
+}
+
+// A chat pilot's target is a host that ran a pilot in the last chatHostDays and that no hold covers: an
+// opted-in user whose machines never ran one gets none, nor does a held host.
+func TestChatPilotHosts(t *testing.T) {
+	r := newPilotRig(t, func(c *Config) {
+		c.Connectors[0].MaxPilots, c.Connectors[0].MintPerHour = 6, 40
+		c.Connectors[0].PilotsChatEnabled, c.Connectors[0].ChatHeadroom = true, 1
+	})
+	r.optIn("gh:6", "6", true)
+	if d := r.chatDemand(); dnum(d, "opt_ins") != 1 || dnum(d, "hosts") != 0 || dnum(d, "pilots") != 0 {
+		t.Fatalf("opted in, no host ran a pilot: %v", d)
+	}
+	if w, _ := r.call("POST", pilotsPath, testConnectorKey, map[string]any{"deadline": r.clock().Add(48 * time.Hour), "chat": true}, ""); w.Code != http.StatusConflict {
+		t.Fatalf("chat pilot without a host: HTTP %d", w.Code)
+	}
+	// Bound but never connected: not yet.
+	id, _ := r.create()
+	r.bind(id, "6")
+	if d := r.chatDemand(); dnum(d, "hosts") != 0 {
+		t.Fatalf("a host whose pilot never connected: %v", d)
+	}
+	r.ranPilot("6")
+	if d := r.chatDemand(); dnum(d, "hosts") != 1 || dnum(d, "pilots") != 1 {
+		t.Fatalf("a host that ran a pilot: %v", d)
+	}
+	// Held: none.
+	until := r.clock().Add(24 * time.Hour)
+	if err := r.g.accounts.HoldHost(HostHold{Connector: "boinc", Kind: HoldHost, ID: "h6", User: "6", Rule: "model-check",
+		Pilot: id, At: r.clock(), Until: &until}); err != nil {
+		t.Fatal(err)
+	}
+	if d := r.chatDemand(); dnum(d, "hosts") != 0 {
+		t.Fatalf("a held host: %v", d)
+	}
+	if err := r.g.accounts.ClearHostHold("boinc", HoldHost, "h6"); err != nil {
+		t.Fatal(err)
+	}
+	// Its last pilot connected longer ago than chatHostDays: none.
+	r.advance(chatHostDays*24*time.Hour + time.Minute)
+	if d := r.chatDemand(); dnum(d, "hosts") != 0 {
+		t.Fatalf("a host that ran a pilot %d days ago: %v", chatHostDays, d)
+	}
 }
