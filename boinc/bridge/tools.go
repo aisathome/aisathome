@@ -82,7 +82,7 @@ func legacyGatewayArg(c Config) string {
 	return ""
 }
 
-func (t *ExecTools) CreateWork(ctx context.Context, name, credentialFile string, tier Tier) error {
+func (t *ExecTools) CreateWork(ctx context.Context, name, credentialFile string, tier Tier, targetUser int64) error {
 	if !appNameRe.MatchString(tier.App) {
 		return fmt.Errorf("create_work: app %q", tier.App)
 	}
@@ -93,8 +93,15 @@ func (t *ExecTools) CreateWork(ctx context.Context, name, credentialFile string,
 		// <cmdline> after it. The gateway is the app version's own (its signed job.xml), never
 		// the work unit's: only a bridge with the legacy pilot_gateway still repeats it.
 		"--command_line", "--passthrough_child" + legacyGatewayArg(t.cfg) + tierArg(tier)}
-	if t.cfg.TargetHost > 0 {
+	// Assigned work (the project's config.xml needs <enable_assignment>): create_work leaves the work
+	// unit without a result, and the scheduler makes one only for a host of the target (BOINC's
+	// sched/sched_assign.cpp), so no other host can get it. A test bridge's one host wins over a chat
+	// pilot's user: create_work takes one target.
+	switch {
+	case t.cfg.TargetHost > 0:
 		args = append(args, "--target_host", strconv.FormatInt(t.cfg.TargetHost, 10))
+	case targetUser > 0:
+		args = append(args, "--target_user", strconv.FormatInt(targetUser, 10))
 	}
 	// Input files in the template's order: 0 the model (remote, sticky), 1 the credential.
 	args = append(args, "--remote_file", tier.Model.URL, strconv.FormatInt(tier.Model.NBytes, 10), tier.Model.MD5,

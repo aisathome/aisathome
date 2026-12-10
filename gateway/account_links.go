@@ -98,18 +98,34 @@ func (s *AccountStore) pilotAccountState(id, connector, user string) (first time
 // (route.gatedBy). While there is none, no pilot of connector can serve chat: the demand keeps no chat
 // headroom and a request does not wait for one (connector.pilotsMayChat).
 func (s *AccountStore) pilotChatOptIns(connector string, noChat map[string]bool, terms bool) int {
+	n, _ := s.pilotChatUsers(connector, noChat, terms)
+	return n
+}
+
+// pilotChatUsers is pilotChatOptIns with those accounts' users of connector outside noChat, sorted: the
+// users whose machines a chat pilot may be sent to (connector_chat.go).
+func (s *AccountStore) pilotChatUsers(connector string, noChat map[string]bool, terms bool) (int, []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
+	var users []string
 	for _, a := range s.f.Accounts {
 		if a.Serve != ServeChat || !runsPilots(a.Status) || (terms && !a.servesChat()) {
 			continue
 		}
-		if slices.ContainsFunc(a.Links, func(l AccountLink) bool { return l.Connector == connector && !noChat[l.User] }) {
+		found := false
+		for _, l := range a.Links {
+			if l.Connector == connector && !noChat[l.User] {
+				users = append(users, l.User)
+				found = true
+			}
+		}
+		if found {
 			n++
 		}
 	}
-	return n
+	slices.Sort(users)
+	return n, users
 }
 
 var errLinkTaken = errors.New("that connector user is linked to another account")

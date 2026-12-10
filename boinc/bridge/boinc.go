@@ -132,8 +132,9 @@ type Tools interface {
 	// Unstage removes a staged input file that no work unit uses.
 	Unstage(ctx context.Context, name string) error
 	// CreateWork makes a pilot's work unit, named after the pilot, in the tier's app with its model
-	// and the staged credential file.
-	CreateWork(ctx context.Context, name, credentialFile string, tier Tier) error
+	// and the staged credential file. targetUser, if not 0, is the only BOINC user whose hosts may get
+	// it (a chat pilot's; BOINC's assigned work).
+	CreateWork(ctx context.Context, name, credentialFile string, tier Tier, targetUser int64) error
 	// Cancel cancels a work unit (its unsent result is not sent).
 	Cancel(ctx context.Context, name string) error
 	// Validate runs the validator for app on one of its work units, whose credit file is written.

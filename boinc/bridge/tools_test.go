@@ -55,7 +55,7 @@ func TestExecToolsCreateWork(t *testing.T) {
 	if err := tl.Stage(ctx, "pc-p-0123456789ab-ff", []byte("x")); err == nil {
 		t.Error("staged over an existing file")
 	}
-	if err := tl.CreateWork(ctx, "p-0123456789ab", "pc-p-0123456789ab-ff", cfg.tiers()[0]); err != nil {
+	if err := tl.CreateWork(ctx, "p-0123456789ab", "pc-p-0123456789ab-ff", cfg.tiers()[0], 0); err != nil {
 		t.Fatal(err)
 	}
 	want := strings.Join([]string{"--appname", "pilot", "--wu_name", "p-0123456789ab", "--batch", "2",
@@ -80,10 +80,29 @@ func TestExecToolsCreateWork(t *testing.T) {
 	}
 }
 
+// A chat pilot's work unit is assigned to its BOINC user; a test bridge's one host wins over it.
+func TestExecToolsCreateWorkTargetUser(t *testing.T) {
+	cfg := fakeProject(t, "")
+	if err := NewExecTools(cfg).CreateWork(ctx, "p-0123456789ab", "f", cfg.tiers()[0], 42); err != nil {
+		t.Fatal(err)
+	}
+	if got := argsLog(t, cfg); !strings.Contains(got, "--passthrough_child\n--target_user\n42\n--remote_file\n") || strings.Contains(got, "--target_host") {
+		t.Errorf("create_work args:\n%s", got)
+	}
+	cfg.TargetHost = 17
+	if err := NewExecTools(cfg).CreateWork(ctx, "p-0123456789ab", "f", cfg.tiers()[0], 42); err != nil {
+		t.Fatal(err)
+	}
+	_, second, _ := strings.Cut(argsLog(t, cfg), "--\n") // the log has both runs
+	if got := second; !strings.Contains(got, "--target_host\n17\n") || strings.Contains(got, "--target_user") {
+		t.Errorf("create_work args with target_host:\n%s", got)
+	}
+}
+
 func TestExecToolsCreateWorkInTheTiersApp(t *testing.T) {
 	cfg := fakeProject(t, "")
 	tier := Tier{Name: "standard", App: "pilot_std", Model: RemoteFile{URL: "https://example.org/q3.gguf", NBytes: 13146393504, MD5: strings.Repeat("b", 32)}}
-	if err := NewExecTools(cfg).CreateWork(ctx, "p-0123456789ab", "pc-p-0123456789ab-ff", tier); err != nil {
+	if err := NewExecTools(cfg).CreateWork(ctx, "p-0123456789ab", "pc-p-0123456789ab-ff", tier, 0); err != nil {
 		t.Fatal(err)
 	}
 	got := argsLog(t, cfg)
@@ -94,7 +113,7 @@ func TestExecToolsCreateWorkInTheTiersApp(t *testing.T) {
 		!strings.Contains(got, "--remote_file\nhttps://example.org/q3.gguf\n13146393504\n"+strings.Repeat("b", 32)+"\npc-p-0123456789ab-ff\n") {
 		t.Errorf("create_work args for the standard tier:\n%s", got)
 	}
-	if err := NewExecTools(cfg).CreateWork(ctx, "p-0123456789ab", "f", Tier{App: "-x"}); err == nil {
+	if err := NewExecTools(cfg).CreateWork(ctx, "p-0123456789ab", "f", Tier{App: "-x"}, 0); err == nil {
 		t.Error("create_work with an odd app name")
 	}
 }
@@ -104,14 +123,14 @@ func TestExecToolsCreateWorkInTheTiersApp(t *testing.T) {
 func TestExecToolsCreateWorkGateway(t *testing.T) {
 	cfg := fakeProject(t, "")
 	tier := Tier{Name: "big", App: "pilot", Model: RemoteFile{URL: "https://example.org/m.gguf", NBytes: 1, MD5: strings.Repeat("b", 32)}}
-	if err := NewExecTools(cfg).CreateWork(ctx, "p-0123456789ab", "f", tier); err != nil {
+	if err := NewExecTools(cfg).CreateWork(ctx, "p-0123456789ab", "f", tier, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := argsLog(t, cfg); !strings.Contains(got, "--command_line\n--passthrough_child --tier big\n") || strings.Contains(got, "--gateway") {
 		t.Errorf("a work unit names a gateway:\n%s", got)
 	}
 	cfg.PilotGateway = "wss://gw.example/v1/node/connect"
-	if err := NewExecTools(cfg).CreateWork(ctx, "p-0123456789ab", "f", tier); err != nil {
+	if err := NewExecTools(cfg).CreateWork(ctx, "p-0123456789ab", "f", tier, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := argsLog(t, cfg); !strings.Contains(got, "--command_line\n--passthrough_child --gateway wss://gw.example/v1/node/connect --tier big\n") {
@@ -132,7 +151,7 @@ func TestExecToolsRefusesOddPaths(t *testing.T) {
 	}
 	// A failing program: its output is in the error, shortened.
 	os.WriteFile(filepath.Join(cfg.ProjectDir, "bin", "create_work"), []byte("#!/bin/sh\necho 'no such template' >&2\nexit 1\n"), 0o755)
-	err := NewExecTools(cfg).CreateWork(ctx, "p-0123456789ab", "f", cfg.tiers()[0])
+	err := NewExecTools(cfg).CreateWork(ctx, "p-0123456789ab", "f", cfg.tiers()[0], 0)
 	if err == nil || !strings.Contains(err.Error(), "no such template") {
 		t.Errorf("create_work failure: %v", err)
 	}

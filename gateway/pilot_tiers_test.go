@@ -229,7 +229,10 @@ func TestPilotDemandTiers(t *testing.T) {
 		r.sessions("lab", testProjectKey, "p2m-v7", 3)
 		r.sessions("short", shortProjectKey, "other", 2)
 		d := r.demandNow()
-		if tierNum(t, d, "big", "target") != 2 || tierNum(t, d, "standard", "target") != 2 || dnum(d, "pilots_wanted") != 4 {
+		// The chat headroom is a chat pilot of the smallest tier, outside the tiers' numbers.
+		chat := d["chat"].(map[string]any)
+		if tierNum(t, d, "big", "target") != 2 || tierNum(t, d, "standard", "target") != 1 || dnum(d, "pilots_wanted") != 3 ||
+			dnum(chat, "pilots_wanted") != 1 || chat["tier"] != "standard" {
 			t.Fatalf("%v", d)
 		}
 		checkSums(t, d)
@@ -397,7 +400,7 @@ func TestScienceDBTierMigration(t *testing.T) {
 	if err != nil || p.Tier != "" {
 		t.Fatalf("old pilot: %+v %v", p, err)
 	}
-	p, _, err = s.createPilot("boinc", "standard", time.Now().Add(time.Hour), 5, 5, time.Now())
+	p, _, err = s.createPilot("boinc", "standard", "", time.Now().Add(time.Hour), 5, 5, time.Now())
 	if err != nil || p.Tier != "standard" {
 		t.Fatalf("new pilot: %+v %v", p, err)
 	}

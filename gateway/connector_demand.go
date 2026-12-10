@@ -9,12 +9,30 @@
 //	chat pilots    = chat_headroom while pilots_chat_enabled and some account opted in to chat and
 //	                 API on its pilots of this connector, with the operator terms accepted under the
 //	                 chat rules (opt_ins), else 0
-//	target   = min(science pilots + chat pilots, max_pilots, the spend cap if one is set)
+//	min(science pilots + chat pilots, max_pilots, the spend cap if one is set) is what may be had: a cut
+//	takes the chat pilots first (headroom is spare capacity; science waiting is not), then science's
+//	target  = the science pilots left
 //	outstanding = this connector's pilots that have not ended (created, bound, connected, disconnected),
 //	              but those bound pilotConnectWindow ago that never connected ("unconnected")
 //	pilots_wanted = min(max(0, target − outstanding), unsent_buffer − unsent, mint_per_hour left,
 //	              max_pilots − outstanding − unconnected)
 //	cancel_unsent = min(unsent, max(0, outstanding − target))
+//
+// The chat pilots are their own kind (connector_chat.go): each is made for one opted-in user's machines
+// ("chat": true at creation), and "chat" in the answer has their numbers. target, outstanding, unsent,
+// pilots_wanted and cancel_unsent above, and the tiers below, count only the other pilots, so the chat
+// headroom is never asked for as pilots any machine may take. The chat pilots' own:
+//
+//	chat.pilots        = the chat pilots left after the cut above
+//	chat.outstanding   = those that count (chatPlan: their user may still have one, not unconnected, and
+//	                     the oldest unsent beyond chat.pilots, or unsent chatUnsentWindow while another
+//	                     user has none, cancelled)
+//	chat.pilots_wanted = min(max(0, chat.pilots − chat.outstanding), what mint_per_hour and max_pilots
+//	                     leave after pilots_wanted); not bounded by unsent_buffer
+//	chat.cancel        = the ids of the unsent chat pilots to cancel
+//	chat.tier          = the tier to create them in (the smallest), "" without tiers
+//
+// They count in "pilots" (by state) and against max_pilots and mint_per_hour as any pilot does.
 //
 // An unconnected pilot is not supply: its machine took it and has not connected for half an hour
 // (vanished, off, or busy with other work). It still holds its credential and may yet connect, so
@@ -44,7 +62,7 @@
 //     (min_node_ctx) first, each on the slots with the least context that clears its floor;
 //   - what is left of a project's sessions needs pilots of the smallest tier whose ctx clears its
 //     floor (none clears it: no pilot asked for); per tier, ceil(sessions left / sessions_per_slot);
-//     chat headroom goes to the smallest tier;
+//     chat pilots are made in the smallest tier, outside these numbers;
 //   - max_pilots and the spend cap cut the total target as above, taken from the smallest tiers first:
 //     what only a larger tier can do keeps its pilots;
 //   - each tier's outstanding pilots cover its own target; a larger tier's surplus covers a smaller
@@ -110,10 +128,15 @@ type demandScience struct {
 }
 
 type demandChat struct {
-	Enabled  bool `json:"enabled"`
-	OptIns   int  `json:"opt_ins"` // accounts whose pilots may serve chat by their opt-in and terms (pilotChatOptIns)
-	Headroom int  `json:"headroom"`
-	Pilots   int  `json:"pilots"`
+	Enabled     bool     `json:"enabled"`
+	OptIns      int      `json:"opt_ins"` // accounts whose pilots may serve chat by their opt-in and terms (pilotChatOptIns)
+	Users       int      `json:"users"`   // their users of this connector: a chat pilot may go to one of them
+	Headroom    int      `json:"headroom"`
+	Pilots      int      `json:"pilots"`      // the chat target, after the caps
+	Tier        string   `json:"tier"`        // the tier chat pilots are made in ("" without tiers)
+	Outstanding int      `json:"outstanding"` // chat pilots that count toward Pilots (chatPlan)
+	Wanted      int      `json:"pilots_wanted"`
+	Cancel      []string `json:"cancel"` // unsent chat pilots to cancel
 }
 
 // nodeCtx is the most context any of n's models announces; 0 when one announces none (assumed to fit
@@ -246,7 +269,11 @@ func (c *connector) tierIndex(name string) int {
 
 // demand is c's pilots-wanted answer as of now.
 func (g *Gateway) demand(c *connector, now time.Time) (*pilotDemand, error) {
-	byTier, recent, err := g.sci.pilotCounts(c.ID, now)
+	byTier, recent, err := g.sci.pilotCounts(c.ID, now) // all but the chat pilots
+	if err != nil {
+		return nil, err
+	}
+	chatOpen, err := g.sci.openChatPilots(c.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -269,21 +296,33 @@ func (g *Gateway) demand(c *connector, now time.Time) (*pilotDemand, error) {
 		stale[i] += by[pilotUnconnected]
 		unconnected += by[pilotUnconnected]
 	}
-	d.Pilots["outstanding"] = outstanding
 	d.Pilots[pilotUnconnected] = unconnected
+	allOut, allUnconn := outstanding, unconnected // with the chat pilots: for max_pilots
+	for _, p := range chatOpen {
+		if pilotUnconnectedAt(p, now) {
+			d.Pilots[pilotUnconnected]++
+			allUnconn++
+		} else {
+			d.Pilots[p.State]++
+			allOut++
+		}
+	}
+	d.Pilots["outstanding"] = allOut
 	var sci []int
 	d.Science, sci = g.scienceDemand(c, now)
+	var users []string
 	d.Chat = demandChat{Enabled: c.PilotsChatEnabled, Headroom: c.ChatHeadroom}
-	if c.PilotsChatEnabled && g.accounts != nil {
-		d.Chat.OptIns = g.accounts.pilotChatOptIns(c.ID, c.noChat, g.chatRulesOn())
+	if len(c.tiers) > 0 {
+		d.Chat.Tier = c.tiers[0].Name // chat: the smallest tier
 	}
-	if d.Chat.OptIns > 0 { // without one no pilot of c could serve chat (pilotsMayChat)
-		d.Chat.Pilots = c.ChatHeadroom
+	d.Chat.OptIns, users = chatUsers(g, c)
+	d.Chat.Users = len(users)
+	chat := 0
+	if len(users) > 0 { // without one no pilot of c could serve chat (pilotsMayChat)
+		chat = c.ChatHeadroom
 	}
 	target := slices.Clone(sci)
-	target[0] += d.Chat.Pilots // chat: the smallest tier
-	d.Target = d.Science.Pilots + d.Chat.Pilots
-	limit := d.Target
+	limit := d.Science.Pilots + chat
 	if limit > c.MaxPilots {
 		limit, d.CappedBy = c.MaxPilots, "max_pilots"
 	}
@@ -292,12 +331,17 @@ func (g *Gateway) demand(c *connector, now time.Time) (*pilotDemand, error) {
 			limit, d.CappedBy = max(l, 0), "spend"
 		}
 	}
-	for i, cut := 0, d.Target-limit; i < nt && cut > 0; i++ { // the smallest tiers give way first
+	cut := d.Science.Pilots + chat - limit
+	k := min(cut, chat) // the chat headroom gives way first
+	chat -= k
+	cut -= k
+	for i := 0; i < nt && cut > 0; i++ { // then the smallest tiers
 		k := min(cut, target[i])
 		target[i] -= k
 		cut -= k
 	}
-	d.Target = limit
+	d.Target = limit - chat
+	d.Chat.Pilots = chat
 	// Each tier's outstanding pilots cover its own target; a larger tier's surplus then covers a
 	// smaller tier's need.
 	left, need := make([]int, nt), make([]int, nt)
@@ -313,7 +357,7 @@ func (g *Gateway) demand(c *connector, now time.Time) (*pilotDemand, error) {
 		}
 	}
 	d.MintLeft = max(0, c.MintPerHour-recent)
-	room := min(max(0, c.UnsentBuffer-unsentAll), d.MintLeft, max(0, c.MaxPilots-outstanding-unconnected))
+	room := min(max(0, c.UnsentBuffer-unsentAll), d.MintLeft, max(0, c.MaxPilots-allOut-allUnconn))
 	wanted, cancel := make([]int, nt), make([]int, nt)
 	for i := nt - 1; i >= 0; i-- { // the largest tier first
 		wanted[i] = min(need[i], room)
@@ -322,6 +366,10 @@ func (g *Gateway) demand(c *connector, now time.Time) (*pilotDemand, error) {
 		cancel[i] = min(unsent[i], left[i])
 		d.CancelUnsent += cancel[i]
 	}
+	var supply int
+	supply, d.Chat.Cancel = chatPlan(chatOpen, users, chat, now)
+	d.Chat.Outstanding = supply
+	d.Chat.Wanted = max(0, min(chat-supply, d.MintLeft-d.Wanted, c.MaxPilots-allOut-allUnconn-d.Wanted))
 	if len(c.tiers) > 0 {
 		d.Tiers = map[string]*demandTier{}
 		for i, t := range c.tiers {

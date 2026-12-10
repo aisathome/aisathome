@@ -6,7 +6,8 @@
 //   - demand: it asks how many pilots are wanted, creates each at the gateway, stages the pilot's
 //     credential as a work-unit input file and makes a work unit with the pilot's name
 //     (create_work); unsent work units the gateway no longer wants, and those too close to the
-//     pilot's deadline, are cancelled (cancel_jobs) and reported;
+//     pilot's deadline, are cancelled (cancel_jobs) and reported; chat pilots (the gateway's chat
+//     headroom) are each assigned to the opted-in BOINC user the gateway picked (--target_user);
 //   - binds and ends: once BOINC sends a work unit, it tells the gateway which BOINC user, host
 //     and team run it; once BOINC has the result (or gave up on it), it reports the outcome, which
 //     ends the pilot; a sent pilot that never connects (its host vanished, say) is cancelled and
@@ -316,7 +317,7 @@ func (b *Bridge) Demand(ctx context.Context) error {
 		return err
 	}
 	plan, perr := b.tierPlan(d)
-	b.st.wanted = d.Wanted
+	b.st.wanted = d.Wanted + d.Chat.Wanted
 	created, err := b.gw.Pilots(ctx, pilotCreated) // newest first: the newest are cancelled first
 	if err != nil {
 		return err
@@ -329,6 +330,10 @@ func (b *Bridge) Demand(ctx context.Context) error {
 	runway := time.Duration(b.cfg.MinRunwayHours) * time.Hour
 	errs := []error{perr}
 	cancelled := map[string]int{} // by tier
+	chatCancel := map[string]bool{}
+	for _, id := range d.Chat.Cancel {
+		chatCancel[id] = true
+	}
 	for _, p := range created {
 		j, ok := jobs[p.ID]
 		if !ok || !j.unsent() {
@@ -337,14 +342,22 @@ func (b *Bridge) Demand(ctx context.Context) error {
 		// The work unit's app says its tier, whatever the pilot's record says.
 		t, _ := b.cfg.tierOfApp(j.App)
 		short := p.Deadline.Sub(now) < runway
-		if !short && cancelled[t.Name] >= plan[t.Name].CancelUnsent {
+		switch {
+		case short:
+		case p.TargetUser != "": // a chat pilot: the gateway names those to cancel
+			if !chatCancel[p.ID] {
+				continue
+			}
+		case cancelled[t.Name] >= plan[t.Name].CancelUnsent:
 			continue
 		}
 		if err := b.tools.Cancel(ctx, p.ID); err != nil {
 			errs = append(errs, fmt.Errorf("cancel %s: %w", p.ID, err))
 			continue
 		}
-		cancelled[t.Name]++
+		if p.TargetUser == "" {
+			cancelled[t.Name]++
+		}
 		b.st.cancelled++
 		// BOINC may have sent it between the look and cancel_jobs, which cancels the work unit
 		// anyway. A host has it then: the pilot is not ended here; Sync binds it, and reports it when
@@ -357,17 +370,22 @@ func (b *Bridge) Demand(ctx context.Context) error {
 			continue
 		}
 		why := "not wanted"
-		if short {
+		switch {
+		case short:
 			why = "too close to its deadline"
+		case p.TargetUser != "":
+			why = "chat pilot not wanted"
 		}
 		errs = append(errs, b.report(ctx, p.ID, "cancelled", why))
 	}
+	full := false
 create:
 	for _, t := range b.cfg.tiers() {
 		for i := 0; i < plan[t.Name].Wanted; i++ {
-			if err := b.createPilot(ctx, t); err != nil {
+			if err := b.createPilot(ctx, t, false); err != nil {
 				if s := statusOf(err); s == http.StatusConflict || s == http.StatusTooManyRequests {
 					b.log.Info("bridge: no more pilots now", "why", err)
+					full = true
 					break create // the connector is full: no tier gets more
 				}
 				errs = append(errs, err)
@@ -375,7 +393,36 @@ create:
 			}
 		}
 	}
+	if d.Chat.Wanted > 0 && !full {
+		errs = append(errs, b.createChatPilots(ctx, d.Chat))
+	}
 	return errors.Join(errs...)
+}
+
+// createChatPilots creates the chat pilots the demand asks for, in its chat tier's app, each for the
+// BOINC user the gateway picked. Their tier must be one of the bridge's (with tiers in its config) or
+// "" (without).
+func (b *Bridge) createChatPilots(ctx context.Context, cd ChatDemand) error {
+	var t Tier
+	var ok bool
+	if len(b.cfg.Tiers) == 0 {
+		t, ok = b.cfg.tiers()[0], cd.Tier == ""
+	} else {
+		t, ok = b.tierByName(cd.Tier)
+	}
+	if !ok {
+		return fmt.Errorf("demand: the gateway wants chat pilots of tier %q, which this bridge does not have", cd.Tier)
+	}
+	for i := 0; i < cd.Wanted; i++ {
+		if err := b.createPilot(ctx, t, true); err != nil {
+			if s := statusOf(err); s == http.StatusConflict || s == http.StatusTooManyRequests {
+				b.log.Info("bridge: no more chat pilots now", "why", err)
+				return nil
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 // tierPlan is what the demand asks of each of the bridge's tiers: pilots to create and unsent ones
@@ -414,20 +461,29 @@ func (b *Bridge) tierByName(name string) (Tier, bool) {
 	return Tier{}, false
 }
 
-// createPilot creates one pilot of tier t and its work unit in t's app. A pilot whose work unit
-// could not be made is reported as an error, which ends it (the orphan sweep in Sync would, a few
-// minutes later).
-func (b *Bridge) createPilot(ctx context.Context, t Tier) error {
-	p, cred, err := b.gw.CreatePilot(ctx, b.Now().Add(time.Duration(b.cfg.DeadlineHours)*time.Hour), t.Name)
+// createPilot creates one pilot of tier t (with chat, a chat pilot) and its work unit in t's app. A
+// pilot whose work unit could not be made is reported as an error, which ends it (the orphan sweep in
+// Sync would, a few minutes later). A chat pilot's work unit is assigned to its target user (BOINC's
+// user id), so that only that user's hosts get it; one without a target that is a BOINC user id is
+// ended before anything is staged.
+func (b *Bridge) createPilot(ctx context.Context, t Tier, chat bool) error {
+	p, cred, err := b.gw.CreatePilot(ctx, b.Now().Add(time.Duration(b.cfg.DeadlineHours)*time.Hour), t.Name, chat)
 	if err != nil {
 		return err
+	}
+	var target int64
+	if chat {
+		if target, err = strconv.ParseInt(p.TargetUser, 10, 64); err != nil || target <= 0 {
+			return errors.Join(fmt.Errorf("chat pilot %s: target user %q is not a BOINC user id", p.ID, p.TargetUser),
+				b.report(ctx, p.ID, "error", "no target user"))
+		}
 	}
 	// The credential's file name is unguessable: input files are served by name.
 	file := "pc-" + p.ID + "-" + randHex(16)
 	if err := b.tools.Stage(ctx, file, []byte(cred+"\n")); err != nil {
 		return errors.Join(fmt.Errorf("pilot %s: %w", p.ID, err), b.report(ctx, p.ID, "error", "credential not staged"))
 	}
-	if err := b.tools.CreateWork(ctx, p.ID, file, t); err != nil {
+	if err := b.tools.CreateWork(ctx, p.ID, file, t, target); err != nil {
 		// create_work may have inserted the work unit before it failed (a timeout, say). Only a work
 		// unit that is not there lets go of the credential and the pilot; if the look fails, the
 		// orphan sweep in Sync decides later.
@@ -444,6 +500,10 @@ func (b *Bridge) createPilot(ctx context.Context, t Tier) error {
 		return errors.Join(fmt.Errorf("pilot %s: %w", p.ID, err), uerr, b.report(ctx, p.ID, "error", "no work unit made"))
 	}
 	b.st.created++
+	if chat {
+		b.log.Info("chat pilot created", "pilot", p.ID, "tier", t.Name, "app", t.App, "boinc_user", target, "deadline", p.Deadline)
+		return nil
+	}
 	b.log.Info("pilot created", "pilot", p.ID, "tier", t.Name, "app", t.App, "deadline", p.Deadline)
 	return nil
 }
