@@ -96,14 +96,14 @@ void validate_handler_usage() {
     );
 }
 
-// pilot_name: the work unit name of a result "<work unit>_<n>", if it is a pilot's
-// ("p-" and 12 lower-case hex digits).
-bool pilot_name(const char* result_name, std::string& wu) {
-    const char* us = strrchr(result_name, '_');
-    if (!us || us == result_name) return false;
-    wu.assign(result_name, us - result_name);
-    if (wu.size() != 14 || wu.compare(0, 2, "p-") != 0) return false;
-    for (size_t i = 2; i < wu.size(); i++) {
+// pilot_name reports whether a work unit's name is a pilot's ("p-" and 12 lower-case hex digits).
+// The work unit's name, not its result's: the transitioner names a result "<work unit>_<n>", but the
+// scheduler names one it makes for assigned work (create_work --target_host, the bridge's chat
+// pilots) "<work unit>_<pid>_<time>_<seq>" (sched/sched_assign.cpp, send_assigned_job).
+bool pilot_name(const char* wu) {
+    size_t n = strlen(wu);
+    if (n != 14 || strncmp(wu, "p-", 2) != 0) return false;
+    for (size_t i = 2; i < n; i++) {
         char c = wu[i];
         if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
     }
@@ -152,13 +152,13 @@ int read_credit(const std::string& path, double& credit, bool& withheld, std::st
     return 0;
 }
 
-// pilot_credit: the credit for a result (0, credit set; withheld true when the gateway withheld it),
-// or why to wait (ERR_NOT_FOUND: no file yet; ERR_XML_PARSE: a file that is neither one
+// pilot_credit: the credit for a result of work unit wu (0, credit set; withheld true when the gateway
+// withheld it), or why to wait (ERR_NOT_FOUND: no file yet; ERR_XML_PARSE: a file that is neither one
 // non-negative number nor "withheld").
-int pilot_credit(const RESULT& result, double& credit, bool& withheld) {
-    std::string wu;
+int pilot_credit(const RESULT& result, const WORKUNIT& workunit, double& credit, bool& withheld) {
+    std::string wu = workunit.name;
     withheld = false;
-    if (!pilot_name(result.name, wu)) {
+    if (!pilot_name(workunit.name)) {
         credit = 0;
         log_messages.printf(MSG_NORMAL, "[RESULT#%lu %s] not a pilot's: no credit\n", result.id, result.name);
         return 0;
@@ -187,13 +187,13 @@ int pilot_credit(const RESULT& result, double& credit, bool& withheld) {
 // The first is canonical and valid with the bridge's credit, or, when the gateway withheld it,
 // invalid with no canonical result; any other (there should be none) is invalid, so a work unit
 // never earns twice. Without the file: an error, changing nothing.
-int check_set(std::vector<RESULT>& results, WORKUNIT&, DB_ID_TYPE& canonicalid, double&, bool& retry) {
+int check_set(std::vector<RESULT>& results, WORKUNIT& wu, DB_ID_TYPE& canonicalid, double&, bool& retry) {
     retry = false;
     canonicalid = 0;
     if (results.empty()) return 0;
     double credit;
     bool withheld;
-    int retval = pilot_credit(results[0], credit, withheld);
+    int retval = pilot_credit(results[0], wu, credit, withheld);
     if (retval) return retval;
     retval = claim_result(results[0].id);
     if (retval == ERR_DB_NOT_UNIQUE) {
