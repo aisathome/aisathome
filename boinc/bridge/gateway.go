@@ -60,14 +60,16 @@ type Demand struct {
 	// Tiers is the demand per pilot tier, when the connector has pilot_tiers (the totals above are
 	// their sums).
 	Tiers map[string]TierDemand `json:"tiers,omitempty"`
-	// Chat is the chat pilots' demand: pilots kept for people's requests, each for one user whose
-	// account opted in to chat. The numbers above and Tiers leave them out.
+	// Chat is the chat pilots' demand: pilots kept for people's requests, each for one host of a user
+	// whose account opted in to chat. The numbers above and Tiers leave them out.
 	Chat ChatDemand `json:"chat"`
 }
 
 // ChatDemand is the chat pilots' part of the demand (absent from a gateway before chat pilots: none).
 type ChatDemand struct {
-	Wanted int `json:"pilots_wanted"`
+	// Enabled: the connector lets its pilots serve chat (pilots_chat_enabled).
+	Enabled bool `json:"enabled"`
+	Wanted  int  `json:"pilots_wanted"`
 	// Cancel lists the unsent chat pilots to cancel (their user opted out, nobody took them, or more
 	// than the headroom).
 	Cancel []string `json:"cancel"`
@@ -94,8 +96,10 @@ type Pilot struct {
 	Team     string    `json:"team"`
 	Created  time.Time `json:"created_at"`
 	Tier     string    `json:"tier"`
-	// TargetUser: a chat pilot's BOINC user, whose hosts alone may get its work unit ("" for any other).
+	// TargetUser and TargetHost: a chat pilot's BOINC user and host; that host alone may get its work
+	// unit ("" for any other pilot).
 	TargetUser string `json:"target_user"`
+	TargetHost string `json:"target_host"`
 	// EndReason: why it ended, once it has ("host held: model check" when the bind found its BOINC
 	// host held).
 	EndReason string `json:"end_reason"`
@@ -161,7 +165,7 @@ func (g *Gateway) Demand(ctx context.Context) (Demand, error) {
 }
 
 // CreatePilot creates a pilot of tier ("" for a connector without pilot_tiers), with chat a chat
-// pilot (the gateway picks its target user); the credential is in the answer only.
+// pilot (the gateway picks its target host); the credential is in the answer only.
 func (g *Gateway) CreatePilot(ctx context.Context, deadline time.Time, tier string, chat bool) (Pilot, string, error) {
 	var out struct {
 		Pilot      Pilot  `json:"pilot"`

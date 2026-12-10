@@ -1,5 +1,5 @@
-// Chat pilots: the connector's pilots kept for people's requests (chat_headroom), each for one connector
-// user whose account chose science, chat and API for its machines.
+// Chat pilots: the connector's pilots kept for people's requests (chat_headroom), each for one machine
+// of a connector user whose account chose science, chat and API for its machines.
 //
 // A pilot serves chat, agents and API calls only on a machine whose account opted in (connector.go), but
 // the connector cannot tell which machine takes an ordinary pilot: the BOINC scheduler sends it to any
@@ -8,16 +8,23 @@
 //
 //	POST /v1/connectors/{id}/pilots {"deadline", "tier", "chat": true}
 //
-// picks a target user (pickChatUser) among the opted-in accounts' users of the connector and records it
-// on the pilot (target_user). The connector must hand the pilot to that user's machines only (the BOINC
-// bridge: create_work --target_user, BOINC's assigned work), and the demand counts these pilots apart
-// from the others (chatPlan, in connector_demand.go): they cover the chat headroom and nothing else, and
-// their unsent ones are not in unsent_buffer (chat_headroom bounds them).
+// picks a target (pickChatHost) and records it on the pilot (target_user, target_host). The connector
+// must hand the pilot to that host only (the BOINC bridge: create_work --target_host, BOINC's assigned
+// work), and the demand counts these pilots apart from the others (chatPlan, in connector_demand.go):
+// they cover the chat headroom and nothing else, and their unsent ones are not in unsent_buffer
+// (chat_headroom bounds them).
 //
-// The pick spreads the pilots: a user with fewer open chat pilots first, then the one whose last chat
-// pilot is oldest (never: first), then by id. A chat pilot nobody took within chatUnsentWindow, while
-// another opted-in user has none, is cancelled (its user's machines may be off), and the next goes to
-// that other user.
+// The targets are hosts, not users: a host one of whose pilots connected in the last chatHostDays (so
+// it has passed the pilot's own checks of card, model, speed and memory once; BOINC's assigned work
+// skips the scheduler's feasibility checks of RAM, disk and deadline, and two hosts of one user could
+// each be sent the same work unit), whose user's account may serve chat now, and which no hold covers.
+// A user who opted in but whose machines never ran a pilot gets science pilots first; those serve
+// chat on its machines too.
+//
+// The pick spreads the pilots: a host with fewer open chat pilots first, then the one whose last chat
+// pilot is oldest (never: first), then the one that connected a pilot last. A chat pilot nobody took
+// within chatUnsentWindow, while another target host has none, is cancelled (its host may be off),
+// and the next goes to that other host.
 //
 // Nothing here is a privacy rule: a pilot bound to a user whose account no longer opts in (or did not:
 // a connector that ignored the target) serves science only, as any pilot does (pilotScienceOnly).
@@ -28,27 +35,39 @@ package gateway
 import (
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 )
 
-// chatUnsentWindow: a chat pilot not taken this long after its creation stops counting as headroom
-// while another opted-in user has no chat pilot, and is cancelled. Its user's machines ask the
-// scheduler at least hourly (the BOINC project's next_rpc_delay) when they are on; with half an hour on
-// top, one that did not take it is off or has its GPU busy.
-const chatUnsentWindow = 90 * time.Minute
+const (
+	// chatUnsentWindow: a chat pilot not taken this long after its creation stops counting as headroom
+	// while another target host has no chat pilot, and is cancelled. A host that is on asks the
+	// scheduler at least hourly (the BOINC project's next_rpc_delay); with half an hour on top, one that
+	// did not take it is off or has its GPU busy.
+	chatUnsentWindow = 90 * time.Minute
+	// chatHostDays: a host is a chat pilot's target only if one of its pilots connected this recently.
+	chatHostDays = 30
+)
 
-// chatTargetStat is one target user's chat pilots: how many have not ended, and when the last was made.
-type chatTargetStat struct {
-	open int
-	last time.Time
+// chatHost is a host a chat pilot may go to, with its chat pilots: how many have not ended, and when
+// the last was made.
+type chatHost struct {
+	user, host string
+	connected  time.Time // its last pilot's first connection
+	open       int
+	last       time.Time
 }
+
+func (h chatHost) key() string { return h.user + "\x00" + h.host }
+
+func chatKey(p *Pilot) string { return p.TargetUser + "\x00" + p.TargetHost }
 
 // openChatPilots lists connector's chat pilots that have not ended, oldest first.
 func (s *scienceDB) openChatPilots(connector string) ([]*Pilot, error) {
 	ctx, cancel := pilotCtx()
 	defer cancel()
 	rows, err := s.db.QueryContext(ctx, `SELECT `+pilotCols+` FROM pilots
-		WHERE connector = ? AND target_user != '' AND state != 'ended' ORDER BY created_at, id LIMIT ?`, connector, pilotListMax)
+		WHERE connector = ? AND target_host != '' AND state != 'ended' ORDER BY created_at, id`, connector)
 	if err != nil {
 		return nil, s.fail("chat pilots", connector, err)
 	}
@@ -67,65 +86,107 @@ func (s *scienceDB) openChatPilots(connector string) ([]*Pilot, error) {
 	return out, nil
 }
 
-// chatTargets returns, per target user of connector's chat pilots, how many have not ended and when the
-// last was created.
-func (s *scienceDB) chatTargets(connector string) (map[string]chatTargetStat, error) {
+// pilotHosts lists connector's hosts of users in users with a pilot that connected since, each with
+// its chat pilots' numbers.
+func (s *scienceDB) pilotHosts(connector string, users []string, since time.Time) ([]chatHost, error) {
+	if len(users) == 0 {
+		return nil, nil
+	}
 	ctx, cancel := pilotCtx()
 	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `SELECT target_user, SUM(state != 'ended'), MAX(created_at) FROM pilots
-		WHERE connector = ? AND target_user != '' GROUP BY target_user`, connector)
-	if err != nil {
-		return nil, s.fail("chat targets", connector, err)
+	args := []any{connector, ptime(since)}
+	for _, u := range users {
+		args = append(args, u)
 	}
-	defer rows.Close()
-	out := map[string]chatTargetStat{}
+	rows, err := s.db.QueryContext(ctx, `SELECT ext_user, ext_host, MAX(first_connected_at) FROM pilots
+		WHERE connector = ? AND first_connected_at > ? AND ext_host != '' AND ext_user IN (?`+strings.Repeat(",?", len(users)-1)+`)
+		GROUP BY ext_user, ext_host`, args...)
+	if err != nil {
+		return nil, s.fail("chat hosts", connector, err)
+	}
+	var hosts []chatHost
 	for rows.Next() {
-		var user, last string
-		var open int
-		if err := rows.Scan(&user, &open, &last); err != nil {
-			return nil, s.fail("chat targets", connector, err)
+		var h chatHost
+		var t string
+		if err := rows.Scan(&h.user, &h.host, &t); err != nil {
+			rows.Close()
+			return nil, s.fail("chat hosts", connector, err)
 		}
-		st := chatTargetStat{open: open}
-		if t, err := time.Parse(pilotTimeFmt, last); err == nil {
-			st.last = t
+		if p, err := time.Parse(pilotTimeFmt, t); err == nil {
+			h.connected = p
 		}
-		out[user] = st
+		hosts = append(hosts, h)
 	}
+	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, s.fail("chat targets", connector, err)
+		return nil, s.fail("chat hosts", connector, err)
 	}
-	return out, nil
-}
-
-// chatUsers is c's connector users that a chat pilot may go to now: those of accounts whose pilots may
-// serve chat (pilotChatUsers), none while c's pilots serve science only.
-func chatUsers(g *Gateway, c *connector) (int, []string) {
-	if !c.PilotsChatEnabled || g.accounts == nil {
-		return 0, nil
-	}
-	return g.accounts.pilotChatUsers(c.ID, c.noChat, g.chatRulesOn())
-}
-
-// pickChatUser picks the target user of a new chat pilot of c (see the file's comment), or fails with
-// 409 when no user may have one.
-func pickChatUser(g *Gateway, c *connector) (string, error) {
-	_, users := chatUsers(g, c)
-	if len(users) == 0 {
-		return "", terr(http.StatusConflict, "no chat pilot now: no account with a user of this connector chose science, chat and API")
-	}
-	stats, err := g.sci.chatTargets(c.ID)
+	stats, err := s.db.QueryContext(ctx, `SELECT target_user, target_host, SUM(state != 'ended'), MAX(created_at) FROM pilots
+		WHERE connector = ? AND target_host != '' GROUP BY target_user, target_host`, connector)
 	if err != nil {
-		return "", err
+		return nil, s.fail("chat hosts", connector, err)
 	}
-	return slices.MinFunc(users, func(a, b string) int {
-		sa, sb := stats[a], stats[b]
-		switch {
-		case sa.open != sb.open:
-			return sa.open - sb.open
-		case !sa.last.Equal(sb.last):
-			return sa.last.Compare(sb.last)
+	defer stats.Close()
+	at := map[string]int{}
+	for i, h := range hosts {
+		at[h.key()] = i
+	}
+	for stats.Next() {
+		var h chatHost
+		var last string
+		if err := stats.Scan(&h.user, &h.host, &h.open, &last); err != nil {
+			return nil, s.fail("chat hosts", connector, err)
 		}
-		return 0 // users is sorted and MinFunc keeps the first of equals
+		if i, ok := at[h.key()]; ok {
+			hosts[i].open = h.open
+			if p, err := time.Parse(pilotTimeFmt, last); err == nil {
+				hosts[i].last = p
+			}
+		}
+	}
+	return hosts, stats.Err()
+}
+
+// chatHosts is what a chat pilot of c may go to now: the number of accounts whose pilots may serve
+// chat (pilotChatUsers), and their users' hosts that ran a pilot lately and are not held. None while
+// c's pilots serve science only.
+func chatHosts(g *Gateway, c *connector, now time.Time) (int, []chatHost, error) {
+	if !c.PilotsChatEnabled || g.accounts == nil {
+		return 0, nil, nil
+	}
+	n, users := g.accounts.pilotChatUsers(c.ID, c.noChat, g.chatRulesOn())
+	hosts, err := g.sci.pilotHosts(c.ID, users, now.Add(-chatHostDays*24*time.Hour))
+	if err != nil {
+		return 0, nil, err
+	}
+	hosts = slices.DeleteFunc(hosts, func(h chatHost) bool {
+		_, held := heldHost(g, c.ID, h.user, h.host, now)
+		return held
+	})
+	return n, hosts, nil
+}
+
+// pickChatHost picks the target of a new chat pilot of c (see the file's comment), or fails with 409
+// when there is none.
+func pickChatHost(g *Gateway, c *connector, now time.Time) (chatHost, error) {
+	_, hosts, err := chatHosts(g, c, now)
+	if err != nil {
+		return chatHost{}, err
+	}
+	if len(hosts) == 0 {
+		return chatHost{}, terr(http.StatusConflict,
+			"no chat pilot now: no host of an account that chose science, chat and API ran a pilot in the last %d days", chatHostDays)
+	}
+	return slices.MinFunc(hosts, func(a, b chatHost) int {
+		switch {
+		case a.open != b.open:
+			return a.open - b.open
+		case !a.last.Equal(b.last):
+			return a.last.Compare(b.last)
+		case !a.connected.Equal(b.connected):
+			return b.connected.Compare(a.connected) // the one seen last first
+		}
+		return strings.Compare(a.key(), b.key())
 	}), nil
 }
 
@@ -135,25 +196,28 @@ func pilotUnconnectedAt(p *Pilot, now time.Time) bool {
 	return p.State == PilotBound && p.Bound != nil && !p.Bound.After(now.Add(-pilotConnectWindow))
 }
 
-// chatPlan decides, for c's open chat pilots (oldest first) and the users a chat pilot may go to now,
+// chatPlan decides, for c's open chat pilots (oldest first) and the hosts a chat pilot may go to now,
 // which pilots count toward a chat target of target and which unsent ones to cancel:
-//   - one whose target user may no longer have one (opted out, terms, no_chat_users, chat off) counts
-//     for nothing, and is cancelled while unsent;
-//   - one unsent for chatUnsentWindow is cancelled while some such user has no chat pilot;
+//   - one whose target may no longer have one (its user opted out, the terms, no_chat_users, chat off,
+//     a hold) counts for nothing, and is cancelled while unsent;
+//   - one unsent for chatUnsentWindow is cancelled while some such host has no chat pilot;
 //   - one bound that never connected (pilotUnconnectedAt) counts for nothing;
 //   - the rest count, and the oldest unsent ones beyond the target are cancelled: a chat pilot waits for
-//     one user's machines, so the one that waited longest is the least likely to be taken.
-func chatPlan(open []*Pilot, users []string, target int, now time.Time) (supply int, cancel []string) {
+//     one host, so the one that waited longest is the least likely to be taken.
+func chatPlan(open []*Pilot, hosts []chatHost, target int, now time.Time) (supply int, cancel []string) {
 	cancel = []string{} // the answer lists none as [], not null
-	busy := map[string]bool{}
-	for _, p := range open {
-		busy[p.TargetUser] = true
+	ok, busy := map[string]bool{}, map[string]bool{}
+	for _, h := range hosts {
+		ok[h.key()] = true
 	}
-	free := slices.ContainsFunc(users, func(u string) bool { return !busy[u] })
+	for _, p := range open {
+		busy[chatKey(p)] = true
+	}
+	free := slices.ContainsFunc(hosts, func(h chatHost) bool { return !busy[h.key()] })
 	var unsent []string // counted, oldest first
 	for _, p := range open {
 		switch {
-		case !slices.Contains(users, p.TargetUser):
+		case !ok[chatKey(p)]:
 			if p.State == PilotCreated {
 				cancel = append(cancel, p.ID)
 			}

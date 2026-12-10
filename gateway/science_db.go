@@ -228,10 +228,11 @@ var scienceMigrations = []string{
 	// once; NULL until then. The index holds only the ended pilots still to add.
 	`ALTER TABLE pilots ADD COLUMN ledger_at TEXT;
 	CREATE INDEX pilots_to_ledger ON pilots (connector, ended_at, id) WHERE state = 'ended' AND ledger_at IS NULL;`,
-	// 10: a chat pilot's target user (connector_chat.go): the connector user whose machines alone may take
+	// 10: a chat pilot's target (connector_chat.go): the connector user and the host that alone may take
 	// it. '' for every other pilot, and for all made before.
 	`ALTER TABLE pilots ADD COLUMN target_user TEXT NOT NULL DEFAULT '';
-	CREATE INDEX pilots_by_target ON pilots (connector, target_user) WHERE target_user != '';`,
+	ALTER TABLE pilots ADD COLUMN target_host TEXT NOT NULL DEFAULT '';
+	CREATE INDEX pilots_by_target ON pilots (connector, target_user, target_host) WHERE target_host != '';`,
 }
 
 // scienceDB is the open database.

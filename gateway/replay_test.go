@@ -483,7 +483,7 @@ func TestReplayRateKeysPilotsOnTheirHost(t *testing.T) {
 	}
 	t.Cleanup(func() { sci.close() })
 	pilot := func(host string) string {
-		p, _, err := sci.createPilot("boinc", "", "", now.Add(48*time.Hour), 10, 100, now)
+		p, _, err := sci.createPilot("boinc", "", "", "", now.Add(48*time.Hour), 10, 100, now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -628,7 +628,7 @@ func TestReplayHostFromTheStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { sci.close() })
-	p, _, _ := sci.createPilot("boinc", "", "", now.Add(48*time.Hour), 10, 100, now)
+	p, _, _ := sci.createPilot("boinc", "", "", "", now.Add(48*time.Hour), 10, 100, now)
 	sci.bindPilot("boinc", p.ID, "5", "11", "", "", now)
 	mc := &modelChecker{replay: rp, th: modelcheck.DefaultThresholds, st: ModelCheckState{Nodes: map[string]*ModelCheckNode{
 		p.ID: {Node: p.ID, Checks: []ModelCheckResult{{Verdict: modelcheck.Fail}, {Verdict: modelcheck.Fail}}}}}}

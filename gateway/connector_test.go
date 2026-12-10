@@ -839,6 +839,10 @@ func TestPilotDemand(t *testing.T) {
 	if err := r.g.accounts.AcceptOperatorTerms("gh:6", OperatorTermsVersion, ViaAccountPage, r.clock()); err != nil {
 		t.Fatal(err)
 	}
+	if d = demand(); num(d, "target") != 2 || num(d["chat"].(map[string]any), "pilots") != 0 {
+		t.Fatalf("headroom with an account opted in whose machines never ran a pilot: %v", d)
+	}
+	r.ranPilot("6") // a chat pilot's target: a host that ran one
 	// The headroom is chat pilots, apart from the others: never pilots any machine may take
 	// (connector_chat.go).
 	chat := func(d map[string]any) map[string]any { return d["chat"].(map[string]any) }
