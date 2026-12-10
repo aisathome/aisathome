@@ -964,8 +964,8 @@ chose above (now: <span data-pilots-serve>{{if and $.ServesChat $c.PilotsChat}}s
 <code class="key" id="attach-{{$c.ID}}:{{.User}}" data-attach-key>{{.Key}}</code>{{end}}
 <div class="actions"><button type="button" class="btn secondary sm" data-copy="attach-{{$c.ID}}:{{.User}}" hidden>Copy</button><span class="mut small" role="status" aria-live="polite"></span></div>
 <p class="hint">The key in it can only attach machines to this {{$c.Name}} account. Keep it to yourself anyway.</p>
-<p class="hint" data-first-download>The first task on a machine downloads the app and the model, about 15 GB, once. While it downloads, it can look
-stuck for 5 to 30 minutes, depending on your connection. Later tasks start in about a minute. <a href="/node/credit/#what-runs-on-my-machine">What runs on my machine</a>.</p>{{end}}
+<p class="hint" data-first-download>The first task on a machine downloads the app and the model, about 15 GB, once (a 24 GB card can get both
+tiers' models). While it downloads, it can look stuck for 5 to 30 minutes, depending on your connection. Later tasks start in about a minute. <a href="/node/credit/#what-runs-on-my-machine">What runs on my machine</a>.</p>{{end}}
 {{if .Password}}<div class="card accent" role="status" data-boinc-password><p>Your {{$c.Name}} password: <code class="key" data-password>{{.Password}}</code>
 Your login: <code>{{.Login}}</code>. This page shows it once; we do not keep it.</p>
 <p>Sign in at <a href="{{$c.AttachURL}}">{{$c.AttachURL}}</a>, then change your password or email in your {{$c.Name}} account settings.</p></div>

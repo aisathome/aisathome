@@ -251,7 +251,7 @@ func TestClaimMergesUnclaimedAccount(t *testing.T) {
 	}
 	page := r.page("gh:42")
 	for _, want := range []string{"boinccmd --project_attach https://boinc.test/proj/ " + weakKey("5"), "(claimed)", pid, "Science only</span>",
-		"log in to the BOINC site with your account key", "The first task on a machine downloads the app and the model, about 15 GB, once."} {
+		"log in to the BOINC site with your account key", "The first task on a machine downloads the app and the model, about 15 GB, once (a 24 GB card"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("account page lacks %q", want)
 		}
