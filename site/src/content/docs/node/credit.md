@@ -148,8 +148,9 @@ pilot's answers never also count as a node's. Credit that was withheld adds noth
 - **About 15 GB to download, once.** The first task on a machine downloads the app (about
   0.5 GB) and the model from Hugging Face: about 14.3 GB for the 24 GB tier, about 13.1 GB for
   the 16 GB tier. While it downloads, the task can look stuck for 5 to 30 minutes, depending on
-  your connection. BOINC keeps the files, so later tasks start in about a minute.
-- **Disk:** about 17.5 GB free on a 24 GB card, 16.5 GB on a 16 GB card.
+  your connection. BOINC keeps the files, so later tasks start in about a minute. A 24 GB card
+  can also get 16 GB tier tasks; the first of those downloads that tier's model too.
+- **Disk:** BOINC lets a task use up to about 17.5 GB, so leave that much free for it.
 - **A checked model file.** Before the engine starts, the pilot checks the file against its
   pinned SHA-256. Any other file ends the task.
 - **A speed test** before it first serves on a card: at least 20 tokens a second after a
