@@ -839,23 +839,30 @@ func TestPilotDemand(t *testing.T) {
 	if err := r.g.accounts.AcceptOperatorTerms("gh:6", OperatorTermsVersion, ViaAccountPage, r.clock()); err != nil {
 		t.Fatal(err)
 	}
-	if d = demand(); num(d, "target") != 4 || num(d, "pilots_wanted") != 1 || num(d["chat"].(map[string]any), "opt_ins") != 1 {
-		t.Fatalf("headroom with chat on (target 4, 2 outstanding, buffer 3 - 2 unsent): %v", d)
+	// The headroom is chat pilots, apart from the others: never pilots any machine may take
+	// (connector_chat.go).
+	chat := func(d map[string]any) map[string]any { return d["chat"].(map[string]any) }
+	if d = demand(); num(d, "target") != 2 || num(d, "pilots_wanted") != 0 || num(chat(d), "opt_ins") != 1 ||
+		num(chat(d), "pilots") != 2 || num(chat(d), "pilots_wanted") != 2 {
+		t.Fatalf("headroom with chat on (science target 2, 2 outstanding; 2 chat pilots): %v", d)
 	}
 	// Bound pilots no longer count as unsent: the buffer frees.
 	ps, _ := r.g.sci.pilots("boinc", PilotCreated, 10)
 	r.bind(ps[0].ID, "5")
-	if d = demand(); num(d, "pilots_wanted") != 2 {
+	if d = demand(); num(d, "pilots_wanted") != 0 || num(chat(d), "pilots_wanted") != 2 {
 		t.Fatalf("one bound, one unsent: %v", d)
 	}
-	// max_pilots and the spend cap bound the target; above it, unsent ones are to be cancelled.
+	// max_pilots and the spend cap bound the target, the chat headroom first; above it, unsent ones are
+	// to be cancelled.
 	cfg.Connectors[0].MaxPilots = 3
 	r.g.Reload(cfg)
-	if d = demand(); num(d, "target") != 3 || d["capped_by"] != "max_pilots" || num(d, "pilots_wanted") != 1 {
+	if d = demand(); num(d, "target") != 2 || d["capped_by"] != "max_pilots" || num(d, "pilots_wanted") != 0 ||
+		num(chat(d), "pilots") != 1 || num(chat(d), "pilots_wanted") != 1 {
 		t.Fatalf("max_pilots 3: %v", d)
 	}
 	r.g.spendCap = func(c string) (int, bool) { return 1, c == "boinc" }
-	if d = demand(); num(d, "target") != 1 || d["capped_by"] != "spend" || num(d, "pilots_wanted") != 0 || num(d, "cancel_unsent") != 1 {
+	if d = demand(); num(d, "target") != 1 || d["capped_by"] != "spend" || num(d, "pilots_wanted") != 0 || num(d, "cancel_unsent") != 1 ||
+		num(chat(d), "pilots") != 0 {
 		t.Fatalf("spend cap 1: %v", d)
 	}
 	r.g.spendCap = nil

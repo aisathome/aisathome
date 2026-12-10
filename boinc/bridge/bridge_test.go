@@ -1172,3 +1172,80 @@ func TestTieredDemandGoesOnPastAFailingTier(t *testing.T) {
 		}
 	}
 }
+
+// The chat headroom: each chat pilot's work unit is assigned to the BOINC user the gateway picked, in
+// the demand's chat tier; ordinary pilots stay for any host.
+func TestDemandCreatesChatPilotsForTheirUser(t *testing.T) {
+	r := tiered(t)
+	r.gw.chatUsers = []string{"42", "43"}
+	r.gw.demand = Demand{Wanted: 1, Tiers: map[string]TierDemand{"big": {Wanted: 1}, "standard": {}},
+		Chat: ChatDemand{Wanted: 2, Tier: "standard"}}
+	if err := r.b.Demand(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, id := range r.gw.ids() {
+		p := r.gw.pilots[id]
+		got[p.Tier+"/"+p.TargetUser] = fmt.Sprintf("%s %d", r.boinc.jobs[id].App, r.boinc.targets[id])
+	}
+	want := map[string]string{"big/": "pilot 0", "standard/42": "pilot_std 42", "standard/43": "pilot_std 43"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("work units %v, want %v", got, want)
+	}
+	// Nobody left to target: the gateway says no (409), which is no error.
+	r.gw.demand = Demand{Tiers: map[string]TierDemand{"big": {}, "standard": {}}, Chat: ChatDemand{Wanted: 1, Tier: "standard"}}
+	if err := r.b.Demand(ctx); err != nil {
+		t.Fatalf("no chat user: %v", err)
+	}
+	if len(r.gw.ids()) != 3 {
+		t.Errorf("pilots %v", r.gw.ids())
+	}
+	// A chat tier the bridge does not have: an error, nothing made.
+	r.gw.chatUsers = []string{"44"}
+	r.gw.demand = Demand{Tiers: map[string]TierDemand{"big": {}, "standard": {}}, Chat: ChatDemand{Wanted: 1, Tier: "huge"}}
+	if err := r.b.Demand(ctx); err == nil || !strings.Contains(err.Error(), `"huge"`) {
+		t.Errorf("unknown chat tier: %v", err)
+	}
+	if len(r.gw.ids()) != 3 {
+		t.Errorf("pilots %v", r.gw.ids())
+	}
+}
+
+// A chat pilot whose target is no BOINC user id gets no work unit (it could go to any host), and ends.
+func TestChatPilotWithoutABOINCUser(t *testing.T) {
+	for _, u := range []string{"", "0", "-3", "x7"} {
+		r := newRig(t)
+		r.gw.chatUsers = []string{u}
+		r.gw.demand = Demand{Chat: ChatDemand{Wanted: 1}}
+		if err := r.b.Demand(ctx); err == nil {
+			t.Errorf("target %q: no error", u)
+		}
+		id := r.gw.ids()[0]
+		if _, made := r.boinc.works[id]; made || len(r.boinc.staged) != 0 || r.gw.reported[id] != "error" {
+			t.Errorf("target %q: works %v, staged %d, reported %q", u, r.boinc.works, len(r.boinc.staged), r.gw.reported[id])
+		}
+	}
+}
+
+// Unsent chat pilots are cancelled when the gateway names them, never by the tiers' counts; an
+// ordinary pilot is never cancelled for the chat list.
+func TestDemandCancelsTheNamedChatPilots(t *testing.T) {
+	r := newRig(t)
+	r.gw.chatUsers = []string{"42", "43"}
+	r.gw.demand = Demand{Wanted: 1, Chat: ChatDemand{Wanted: 2}}
+	if err := r.b.Demand(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ids := r.gw.ids() // ordinary, chat 42, chat 43
+	r.clk.add(time.Minute)
+	r.gw.demand = Demand{CancelUnsent: 1, Chat: ChatDemand{Cancel: []string{ids[1]}}}
+	if err := r.b.Demand(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.boinc.cancelled, []string{ids[1], ids[0]}) {
+		t.Fatalf("cancelled %v, want the named chat pilot %s and the ordinary %s", r.boinc.cancelled, ids[1], ids[0])
+	}
+	if r.gw.reported[ids[1]] != "cancelled" || r.gw.reported[ids[2]] != "" {
+		t.Errorf("reported %v", r.gw.reported)
+	}
+}

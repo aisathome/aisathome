@@ -34,11 +34,13 @@ type boincSim struct {
 	mu     sync.Mutex
 	jobs   map[string]bridge.Job
 	staged map[string][]byte
-	works  map[string]string   // work unit → credential file
-	models map[string]string   // work unit → its model's URL
-	users  map[string]*simUser // by account key
-	ids    map[string]int64    // work unit ids
-	valid  []int64             // work units the validator ran on
+	works  map[string]string // work unit → credential file
+	models map[string]string // work unit → its model's URL
+	// targets: work unit → the BOINC user it is assigned to (create_work --target_user; 0: any host).
+	targets map[string]int64
+	users   map[string]*simUser // by account key
+	ids     map[string]int64    // work unit ids
+	valid   []int64             // work units the validator ran on
 	// creditDir, if set, is where the validator reads the bridge's credit files: one that says
 	// "withheld" makes the result invalid, as the pilot validator does (boinc/validator).
 	creditDir string
@@ -101,10 +103,14 @@ func (s *boincSim) Unstage(_ context.Context, name string) error {
 	return nil
 }
 
-func (s *boincSim) CreateWork(_ context.Context, name, cred string, t bridge.Tier) error {
+func (s *boincSim) CreateWork(_ context.Context, name, cred string, t bridge.Tier, targetUser int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.works[name] = cred
+	if s.targets == nil {
+		s.targets = map[string]int64{}
+	}
+	s.targets[name] = targetUser
 	s.ids[name] = int64(len(s.ids) + 1)
 	if s.models == nil {
 		s.models = map[string]string{}
@@ -641,5 +647,82 @@ func TestBridgeTiersEndToEnd(t *testing.T) {
 		if p := a.pilotRecord(t, id); p["state"] != gateway.PilotEnded {
 			t.Errorf("pilot %s (%v) not cancelled: %v", id, p["tier"], p["state"])
 		}
+	}
+}
+
+// TestBridgeChatPilotsEndToEnd: the chat headroom becomes work units assigned to an opted-in BOINC user
+// (create_work --target_user), never work units any host may take; none while nobody opted in, and the
+// unsent one is cancelled when its user opts out.
+func TestBridgeChatPilotsEndToEnd(t *testing.T) {
+	a := newAcctRigNodes(t, 100, nil, func(c *gateway.Config) {
+		c.Connectors = []gateway.Connector{{ID: "boinc", KeySHA256: []string{sha(connectorKey)}, MaxPilots: 3,
+			PilotsChatEnabled: true, ChatHeadroom: 1,
+			PilotTiers: []gateway.PilotTier{{Name: "standard", Ctx: 81920}, {Name: "big", Ctx: 196608}}}}
+	})
+	ctx := context.Background()
+	sim := newBoincSim()
+	big := bridge.RemoteFile{URL: "https://models.test/iq4.gguf", NBytes: 14252845984, MD5: strings.Repeat("a", 32)}
+	std := bridge.RemoteFile{URL: "https://models.test/q3.gguf", NBytes: 13146393504, MD5: strings.Repeat("b", 32)}
+	cfg := bridge.Config{Gateway: a.gw.URL, Connector: "boinc", KeyFile: "unused", Batch: 1, ProjectDir: t.TempDir(),
+		Tiers:  []bridge.Tier{{Name: "big", App: "pilot", Model: big}, {Name: "standard", App: "pilot_std", Model: std}},
+		WebURL: "http://boinc.test/proj/"}
+	b, err := bridge.New(cfg, connectorKey, sim, sim, sim, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatUsers := func() float64 {
+		return a.connector(t, "GET", "/demand", nil)["chat"].(map[string]any)["users"].(float64)
+	}
+	// Chat on pilots, but nobody opted in: no pilot at all (there is no science either).
+	if err := b.Demand(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sim.works) != 0 {
+		t.Fatalf("work units with nobody opted in: %v", sim.works)
+	}
+	// BOINC user 42's account chooses science, chat and API, with the operator terms.
+	now := time.Now()
+	for _, err := range []error{a.store.AddAccount("gh:42", now), a.store.Link("gh:42", "boinc", "42", now),
+		a.store.SetServe("gh:42", gateway.ServeChat), a.store.AcceptOperatorTerms("gh:42", gateway.OperatorTermsVersion, gateway.ViaAccountPage, now)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitUntil(t, "the gateway to read the opt-in", func() bool { return chatUsers() == 1 })
+	if err := b.Demand(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sim.works) != 1 {
+		t.Fatalf("work units: %v, want the one chat pilot", sim.works)
+	}
+	var id string
+	for id = range sim.works {
+	}
+	if sim.targets[id] != 42 || sim.jobs[id].App != "pilot_std" || sim.models[id] != std.URL {
+		t.Fatalf("chat pilot's work unit: target %d, app %q, model %q", sim.targets[id], sim.jobs[id].App, sim.models[id])
+	}
+	if p := a.pilotRecord(t, id); p["target_user"] != "42" || p["tier"] != "standard" {
+		t.Fatalf("chat pilot's record: %v", p)
+	}
+	// The headroom is met: nothing more.
+	if err := b.Demand(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sim.works) != 1 {
+		t.Fatalf("work units %v, want 1", sim.works)
+	}
+	// 42 goes back to science only: its unsent chat pilot is cancelled, and none is made.
+	if err := a.store.SetServe("gh:42", gateway.ServeScience); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the gateway to read the opt-out", func() bool { return chatUsers() == 0 })
+	if err := b.Demand(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if p := a.pilotRecord(t, id); p["state"] != gateway.PilotEnded || sim.jobs[id].ErrorMask&bridge.WUErrorCancelled == 0 {
+		t.Fatalf("after the opt-out: %v, work unit %+v", p, sim.jobs[id])
+	}
+	if len(sim.works) != 1 {
+		t.Fatalf("work units %v after the opt-out", sim.works)
 	}
 }

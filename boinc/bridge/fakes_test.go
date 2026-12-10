@@ -39,9 +39,11 @@ type fakeGW struct {
 	heldHost map[string]string // BOINC host → why the gateway holds it: a bind to it ends the pilot
 	reported map[string]string
 	createSt int // answer POST .../pilots with this status instead
-	answerSt int // answer POST .../requests/{rid} with this status instead
-	n        int
-	now      func() time.Time
+	// chatUsers: the target users of the next chat pilots, in turn; none left answers 409.
+	chatUsers []string
+	answerSt  int // answer POST .../requests/{rid} with this status instead
+	n         int
+	now       func() time.Time
 }
 
 func newFakeGW(t *testing.T, now func() time.Time) (*fakeGW, string) {
@@ -70,6 +72,7 @@ func newFakeGW(t *testing.T, now func() time.Time) (*fakeGW, string) {
 		var body struct {
 			Deadline time.Time `json:"deadline"`
 			Tier     string    `json:"tier"`
+			Chat     bool      `json:"chat"`
 		}
 		if json.NewDecoder(r.Body).Decode(&body) != nil || body.Deadline.IsZero() {
 			jsonErr(w, 400, "deadline")
@@ -86,6 +89,13 @@ func newFakeGW(t *testing.T, now func() time.Time) (*fakeGW, string) {
 		f.n++
 		id := fmt.Sprintf("p-%012x", f.n)
 		p := &Pilot{ID: id, State: pilotCreated, Deadline: body.Deadline, Created: f.now(), Tier: body.Tier}
+		if body.Chat {
+			if len(f.chatUsers) == 0 {
+				jsonErr(w, 409, "no account opted in to chat")
+				return
+			}
+			p.TargetUser, f.chatUsers = f.chatUsers[0], f.chatUsers[1:]
+		}
 		f.pilots[id] = p
 		f.order = append(f.order, id)
 		cred := fmt.Sprintf("pc-%012x.secret-%040d", f.n, f.n)
@@ -190,6 +200,7 @@ type fakeBOINC struct {
 	staged        map[string][]byte
 	works         map[string]string // work unit → credential file
 	models        map[string]string // work unit → its model's URL
+	targets       map[string]int64  // work unit → the BOINC user it is assigned to (0: any)
 	validatedApps []string          // Validate's apps
 	validatedFor  map[int64]string  // Validate's app by work unit id
 	cancelled     []string
@@ -340,9 +351,13 @@ func (f *fakeBOINC) Unstage(_ context.Context, name string) error {
 	return nil
 }
 
-func (f *fakeBOINC) CreateWork(_ context.Context, name, cred string, t Tier) error {
+func (f *fakeBOINC) CreateWork(_ context.Context, name, cred string, t Tier, targetUser int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.targets == nil {
+		f.targets = map[string]int64{}
+	}
+	f.targets[name] = targetUser
 	if f.createWorkThenFail {
 		f.works[name] = cred
 		f.putJob(name, Job{App: t.App})

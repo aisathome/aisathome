@@ -51,7 +51,8 @@ type Config struct {
 	// unit's model always fits the hosts BOINC may send it to.
 	Tiers []Tier `json:"tiers,omitempty"`
 	// TargetHost, if set, assigns every work unit to this BOINC host (create_work --target_host;
-	// the project needs enable_assignment). For a bridge that feeds one test host.
+	// the project needs enable_assignment). For a bridge that feeds one test host; it wins over a
+	// chat pilot's target user.
 	TargetHost int64 `json:"target_host,omitempty"`
 	// DeadlineHours: the deadline a new pilot gets at the gateway, after which its credential is
 	// refused (default 60). An unsent work unit whose pilot has less than MinRunwayHours left is

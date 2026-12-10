@@ -60,6 +60,19 @@ type Demand struct {
 	// Tiers is the demand per pilot tier, when the connector has pilot_tiers (the totals above are
 	// their sums).
 	Tiers map[string]TierDemand `json:"tiers,omitempty"`
+	// Chat is the chat pilots' demand: pilots kept for people's requests, each for one user whose
+	// account opted in to chat. The numbers above and Tiers leave them out.
+	Chat ChatDemand `json:"chat"`
+}
+
+// ChatDemand is the chat pilots' part of the demand (absent from a gateway before chat pilots: none).
+type ChatDemand struct {
+	Wanted int `json:"pilots_wanted"`
+	// Cancel lists the unsent chat pilots to cancel (their user opted out, nobody took them, or more
+	// than the headroom).
+	Cancel []string `json:"cancel"`
+	// Tier is the tier to create them in ("" without tiers).
+	Tier string `json:"tier"`
 }
 
 // TierDemand is one tier's part of the demand.
@@ -81,6 +94,8 @@ type Pilot struct {
 	Team     string    `json:"team"`
 	Created  time.Time `json:"created_at"`
 	Tier     string    `json:"tier"`
+	// TargetUser: a chat pilot's BOINC user, whose hosts alone may get its work unit ("" for any other).
+	TargetUser string `json:"target_user"`
 	// EndReason: why it ended, once it has ("host held: model check" when the bind found its BOINC
 	// host held).
 	EndReason string `json:"end_reason"`
@@ -145,9 +160,9 @@ func (g *Gateway) Demand(ctx context.Context) (Demand, error) {
 	return d, g.call(ctx, "GET", "/demand", nil, &d)
 }
 
-// CreatePilot creates a pilot of tier ("" for a connector without pilot_tiers); the credential
-// is in the answer only.
-func (g *Gateway) CreatePilot(ctx context.Context, deadline time.Time, tier string) (Pilot, string, error) {
+// CreatePilot creates a pilot of tier ("" for a connector without pilot_tiers), with chat a chat
+// pilot (the gateway picks its target user); the credential is in the answer only.
+func (g *Gateway) CreatePilot(ctx context.Context, deadline time.Time, tier string, chat bool) (Pilot, string, error) {
 	var out struct {
 		Pilot      Pilot  `json:"pilot"`
 		Credential string `json:"credential"`
@@ -155,6 +170,9 @@ func (g *Gateway) CreatePilot(ctx context.Context, deadline time.Time, tier stri
 	body := map[string]any{"deadline": deadline.UTC().Format(time.RFC3339)}
 	if tier != "" {
 		body["tier"] = tier
+	}
+	if chat {
+		body["chat"] = true
 	}
 	err := g.call(ctx, "POST", "/pilots", body, &out)
 	if err == nil && (out.Pilot.ID == "" || out.Credential == "") {
