@@ -56,10 +56,20 @@ static void fail(const char* what, const char* name) {
 // One result: wait (error, nothing changed) or canonical and valid with the credit.
 static DB_ID_TYPE next_id = 100;
 
-static void check(const char* name, bool wait, double credit) {
-    std::vector<RESULT> rs{result(next_id++, name)};
+// workunit: the work unit named wu_name, or, without one, the result name's up to its last '_' (as the
+// transitioner names results).
+static WORKUNIT workunit(const char* result_name, const char* wu_name = NULL) {
     WORKUNIT wu;
     wu.clear();
+    std::string n = wu_name ? wu_name : result_name;
+    if (!wu_name) n = n.substr(0, n.rfind('_'));
+    strncpy(wu.name, n.c_str(), sizeof(wu.name) - 1);
+    return wu;
+}
+
+static void check(const char* name, bool wait, double credit, const char* wu_name = NULL) {
+    std::vector<RESULT> rs{result(next_id++, name)};
+    WORKUNIT wu = workunit(name, wu_name);
     DB_ID_TYPE canonical = 99;
     double dummy = 0;
     bool retry = true;
@@ -82,10 +92,9 @@ static void check(const char* name, bool wait, double credit) {
 }
 
 // One result whose credit the gateway withheld: claimed, invalid, no canonical result, no credit.
-static void check_withheld(const char* name) {
+static void check_withheld(const char* name, const char* wu_name = NULL) {
     std::vector<RESULT> rs{result(next_id++, name), result(next_id++, name)};
-    WORKUNIT wu;
-    wu.clear();
+    WORKUNIT wu = workunit(name, wu_name);
     DB_ID_TYPE canonical = 99;
     double dummy = 0;
     bool retry = true;
@@ -147,13 +156,16 @@ int main() {
     check("p-0000000000a5_0", true, 0);         // a control character in the reason
     check("p-0000000000a6_0", true, 0);         // two lines
     check("p-0000000000a7_0", true, 0);         // a number, then more
+    // Assigned work (a chat pilot): the scheduler names the result "<work unit>_<pid>_<time>_<seq>".
+    check("p-0123456789ab_4242_1765400000_0", false, 1234.5, "p-0123456789ab");
+    check_withheld("p-0000000000a1_4242_1765400000_1", "p-0000000000a1");
+    check("p-000000000001_4242_1765400000_2", true, 0, "p-000000000001"); // no file yet
 
     // A result an earlier, interrupted run claimed: nothing granted, nothing changed.
     {
         std::vector<RESULT> rs{result(500, "p-0123456789ab_0")};
         claimed.push_back(500);
-        WORKUNIT w;
-        w.clear();
+        WORKUNIT w = workunit("p-0123456789ab_0");
         DB_ID_TYPE c = 0;
         double d;
         bool rt;
@@ -166,8 +178,7 @@ int main() {
 
     // Two results (there should never be): the first is canonical, the second invalid.
     std::vector<RESULT> two{result(1, "p-0123456789ab_0"), result(2, "p-0123456789ab_1")};
-    WORKUNIT wu;
-    wu.clear();
+    WORKUNIT wu = workunit("p-0123456789ab_0");
     DB_ID_TYPE canonical = 0;
     double dummy;
     bool retry;
