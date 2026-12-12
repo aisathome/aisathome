@@ -2,9 +2,12 @@
 package gateway
 
 import (
+	"encoding/json"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A config key the gateway does not know is an error that names every such key by its path and
@@ -63,5 +66,47 @@ func TestExampleConfigParses(t *testing.T) {
 	}
 	if _, err := ParseConfig(raw); err != nil {
 		t.Error(err)
+	}
+}
+
+// ParseConfig compares the file's keys with the fields of the config's types, so a type that reads
+// its JSON itself (UnmarshalJSON) is checked by its fields too. That is right for NodeToken, whose
+// object form is its fields. A new such type whose JSON has other keys than its fields would make
+// ParseConfig refuse a config the gateway reads: this test fails when one appears below Config, so
+// whoever adds it decides how its keys are checked.
+func TestConfigTypesReadByFields(t *testing.T) {
+	unmarshaler := reflect.TypeFor[json.Unmarshaler]()
+	byFields := map[reflect.Type]bool{reflect.TypeFor[NodeToken](): true}
+	opaque := map[reflect.Type]bool{reflect.TypeFor[time.Time](): true} // a string in JSON: nothing to compare
+	seen := map[reflect.Type]bool{}
+	var walk func(t reflect.Type, path string)
+	walk = func(typ reflect.Type, path string) {
+		switch typ.Kind() {
+		case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Array:
+			walk(typ.Elem(), path)
+			return
+		case reflect.Struct:
+		default:
+			return
+		}
+		if seen[typ] {
+			return
+		}
+		seen[typ] = true
+		if reflect.PointerTo(typ).Implements(unmarshaler) && !byFields[typ] && !opaque[typ] {
+			t.Errorf("%s (%s) has its own UnmarshalJSON: say in this test whether its JSON object has its fields' keys", path, typ)
+		}
+		if opaque[typ] {
+			return
+		}
+		for i := range typ.NumField() {
+			if f := typ.Field(i); f.Tag.Get("json") != "-" {
+				walk(f.Type, path+"."+f.Name)
+			}
+		}
+	}
+	walk(reflect.TypeFor[Config](), "Config")
+	if !seen[reflect.TypeFor[NodeToken]()] {
+		t.Error("NodeToken was not reached: the walk is broken")
 	}
 }
