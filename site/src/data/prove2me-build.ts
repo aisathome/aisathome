@@ -3,23 +3,21 @@
 // from the gateway of the domain it builds for, so each deploy's page without JavaScript, and the browser's page before
 // the gateway answers, carry the records as they were at the build. The browser then reads the same records live.
 //
-//   P2M_RECORDS unset or "gateway"   fetch from https://<PUBLIC_DOMAIN>; if that fails, the committed copy (below)
-//   P2M_RECORDS=snapshot             the committed copy, no fetch (a build that must not depend on the network)
-//   P2M_RECORDS=<path>               a records file of the same shape (the browser tests build from their fixture)
+//   P2M_RECORDS unset or "gateway"   fetch from https://api.<PUBLIC_DOMAIN>; if that fails, the build fails
+//   P2M_RECORDS=<path>               a records file of the same shape (the tests, CI and an offline build)
 //
-// The committed copy, science/prove2me-records.json, is only the fallback for a build that cannot reach the gateway;
-// such a build says so on stderr and on the page (the status block's time line). `npm run records` refreshes it.
+// There is no committed copy to fall back on (2026-12-12): one went stale within days and grew the repository's history
+// with every refresh, and a deploy that cannot read the gateway keeps the site it serves rather than publish old records.
+// The build reads the gateway's API host, not the site's: staging's site sits behind a password, its API does not.
 //
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from 'node:fs';
-import snapshot from './science/prove2me-records.json';
-import { parseTasks } from './prove2me-current';
-import { fetchRecords, parseCampaigns, parseResults, type Records } from './prove2me-records';
+import { TASKS_URL, parseTasks } from './prove2me-current';
+import { CAMPAIGNS_URL, RESULTS_URL, fetchRecords, parseCampaigns, parseResults, type Records } from './prove2me-records';
 import { domain } from './site';
 
-/** Where the build's records came from: the gateway, the committed copy (the gateway did not answer, or by choice), or
- * a file named by P2M_RECORDS. */
-export type RecordsFrom = 'gateway' | 'snapshot' | 'file';
+/** Where the build's records came from: the gateway, or a file named by P2M_RECORDS. */
+export type RecordsFrom = 'gateway' | 'file';
 export interface BuildRecords {
 	records: Records;
 	from: RecordsFrom;
@@ -32,7 +30,7 @@ export function withoutServed(r: Records): Records {
 	return { ...r, tasks: { ...r.tasks, tasks: r.tasks.tasks.map(({ served_by: _, ...t }) => t) } };
 }
 
-/** A records file (the committed copy, a test fixture): each list as one page of the gateway's answer. Null when it is
+/** A records file (a test fixture, an offline build's): each list as one page of the gateway's answer. Null when it is
  * not one. */
 export function recordsOf(d: unknown): Records | null {
 	const v = d as { campaigns?: unknown; results?: unknown; tasks?: unknown };
@@ -45,7 +43,7 @@ export function recordsOf(d: unknown): Records | null {
 /** A URL's JSON from the gateway at `base`, within `ms`; throws on an HTTP error, a timeout or a body that is not JSON. */
 const getFrom = (base: string, ms: number) => async (url: string) => {
 	const ctl = new AbortController();
-	const timer = setTimeout(() => ctl.abort(), ms);
+	const timer = setTimeout(() => ctl.abort(new Error(`no answer within ${ms / 1000} s`)), ms);
 	try {
 		const res = await fetch(base + url, { signal: ctl.signal, headers: { accept: 'application/json', 'user-agent': 'aisathome-site-build' } });
 		if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -55,25 +53,48 @@ const getFrom = (base: string, ms: number) => async (url: string) => {
 	}
 };
 
-/** The build's records as `env` asks (see above); `get` fetches from the gateway (tests pass their own). */
+/** Why a fetch failed, in a line: its message and, for a network error, the cause Node gives (ENOTFOUND, ECONNREFUSED). */
+export function causeOf(e: unknown): string {
+	if (!(e instanceof Error)) return String(e);
+	const c = e.cause;
+	const more = c instanceof Error ? ((c as Error & { code?: string }).code ?? c.message) : c ? String(c) : '';
+	return more && more !== e.message ? `${e.message} (${more})` : e.message;
+}
+
+/** The gateway the build reads (see above). */
+export const gatewayOf = (env: Record<string, string | undefined>) => `https://api.${env.PUBLIC_DOMAIN || domain}`;
+
+/** The build's records as `env` asks (see above); `get` fetches a path from the gateway (tests pass their own). Throws,
+ * naming the URL and the cause, when the gateway does not answer with its records: the build fails. */
 export async function loadRecords(
 	env: Record<string, string | undefined> = process.env,
-	get: (url: string) => Promise<unknown> = getFrom(`https://${env.PUBLIC_DOMAIN || domain}`, 20000),
-	warn: (msg: string) => void = (m) => console.warn(m),
+	get: (url: string) => Promise<unknown> = getFrom(gatewayOf(env), 20000),
 ): Promise<BuildRecords> {
 	const want = env.P2M_RECORDS ?? '';
-	const saved = recordsOf(snapshot);
-	if (!saved) throw new Error('prove2me: the committed records copy (science/prove2me-records.json) is not a records file');
-	if (want === 'snapshot') return { records: saved, from: 'snapshot' };
 	if (want && want !== 'gateway') {
 		const r = recordsOf(JSON.parse(readFileSync(want, 'utf8')));
 		if (!r) throw new Error(`prove2me: P2M_RECORDS=${want} is not a records file`);
 		return { records: r, from: 'file' };
 	}
-	const live = await fetchRecords(get).catch(() => null);
+	const base = gatewayOf(env);
+	let failed: string | null = null;
+	const live = await fetchRecords(async (url) => {
+		try {
+			return await get(url);
+		} catch (e) {
+			failed ??= `${base}${url}: ${causeOf(e)}`;
+			throw e;
+		}
+	}).catch((e) => {
+		failed ??= `${base}: ${causeOf(e)}`;
+		return null;
+	});
 	if (live) return { records: live, from: 'gateway' };
-	warn(`prove2me: the gateway's records did not answer the build; the page carries the committed copy of ${saved.updated} (science/prove2me-records.json)`);
-	return { records: saved, from: 'snapshot' };
+	const what = failed ?? `${base}: an answer that is not the gateway's records (${[CAMPAIGNS_URL, RESULTS_URL, TASKS_URL].join(', ')})`;
+	throw new Error(
+		`prove2me: the build could not read the gateway's public records from ${what}. ` +
+			'The site is built from the gateway it serves: deploy again once it answers, or set P2M_RECORDS to a records file for an offline build (site/README.md).',
+	);
 }
 
 let once: Promise<BuildRecords> | null = null;

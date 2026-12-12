@@ -3,16 +3,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import snapshot from '../src/data/science/prove2me-records.json';
+import nov27 from './fixtures/prove2me-records-2026-11-27.json';
 import { asciiFallback, texText } from '../src/data/tex-text';
 import { plainTitle } from '../src/data/prove2me-view';
 import { font, theoremCardPNG, wrap } from '../src/data/og-card';
 import { pngSize } from '../scripts/seo-checks.mjs';
 
-/** Every title in the committed records copy that has TeX. */
+/** Every title in the records of 2026-11-27 (tests/fixtures) that has TeX. */
 const titles = (() => {
 	const out = new Set<string>();
-	JSON.stringify(snapshot, (k, v) => {
+	JSON.stringify(nov27, (k, v) => {
 		if (k === 'title' && typeof v === 'string' && v.includes('$')) out.add(v);
 		return v;
 	});

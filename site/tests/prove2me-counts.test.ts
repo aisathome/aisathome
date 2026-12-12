@@ -8,7 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import raw from '../src/data/science/prove2me.json';
-import snapshot from '../src/data/science/prove2me-records.json';
+import nov27 from './fixtures/prove2me-records-2026-11-27.json';
 import type { Prove2me } from '../src/data/prove2me';
 import { historyOf, liveSummary, scienceView, type History, type Records } from '../src/data/prove2me-records';
 import { recordsOf } from '../src/data/prove2me-build';
@@ -122,7 +122,7 @@ function rawProofs(hist: History, r: Records) {
 /** The records as the live page will find them: newer than the build's, one rejected proof accepted since, and one
  * accepted proof recorded as a reuse since (as N18's backfill did on 2026-11-28, between a build and a live read). */
 function newerRecords(): Records {
-	const r = recordsOf(snapshot)!;
+	const r = recordsOf(nov27)!;
 	const rejected = r.results.find((x) => x.state === 'rejected')!;
 	const proof = r.results.find((x) => x.state === 'accepted' && !x.reuse && x.campaign === 't12')!;
 	return {
@@ -135,7 +135,7 @@ function newerRecords(): Records {
 }
 
 test('the build’s render: one count of proofs on the theorems page, the prove2me page, the home page and /science/', () => {
-	const r = recordsOf(snapshot)!;
+	const r = recordsOf(nov27)!;
 	const v = theoremsView(h, r);
 	// the parts as pages/science/prove2me/theorems/index.astro renders them
 	const c = checkTheoremsPage({
@@ -184,7 +184,7 @@ test('the live redraw: the page’s script draws the same one count from newer r
 	// the gateway: its public records, page by page as it answers them
 	const answer = (u: string) => {
 		const path = new URL(u, 'https://x').pathname;
-		const raw = snapshot as unknown as { campaigns: object; results: object; tasks: object };
+		const raw = nov27 as unknown as { campaigns: object; results: object; tasks: object };
 		if (path === '/v1/projects/prove2me/campaigns') return { ...raw.campaigns, campaigns: live.campaigns };
 		if (path === '/v1/projects/prove2me/results') return { ...raw.results, results: live.results };
 		if (path === '/v1/tasks') return raw.tasks;
@@ -209,7 +209,7 @@ test('the live redraw: the page’s script draws the same one count from newer r
 			rows: page.kids['[data-th-rows]'].innerHTML,
 		});
 		// the newer records moved the counts: one proof more (accepted since), one fewer (now a reuse), one reuse more
-		const built = theoremsView(h, recordsOf(snapshot)!).counts;
+		const built = theoremsView(h, recordsOf(nov27)!).counts;
 		assert.equal(c.n, rawProofs(h, live));
 		assert.equal(c.n, built.proofs);
 		assert.equal(c.reused, built.reused + 1);
@@ -222,7 +222,7 @@ test('the live redraw: the page’s script draws the same one count from newer r
 });
 
 test('the checker catches the old mix: a KPI or a chart that counts a reuse as a proof fails', () => {
-	const v = theoremsView(h, recordsOf(snapshot)!);
+	const v = theoremsView(h, recordsOf(nov27)!);
 	const good: TheoremsPage = {
 		headline: headlineHTML(v, MODEL), kpis: theoremKpisHTML(v).html, chart: acceptedChartSVG(v.series!), bars: trialBarsSVG(v.perTrial),
 		costs: costsHTML(v), count: listCountText(v), rows: theoremRowsHTML(v, new Set()),

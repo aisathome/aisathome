@@ -1,11 +1,12 @@
-// The proved theorems page (prove2me-theorems.ts) on fixed data: the committed records copy (the gateway's public
-// records with the reuse backfill applied) and the build's history. The expected numbers are counted from the raw
+// The proved theorems page (prove2me-theorems.ts) on fixed data: the records of 2026-11-27 (the gateway's public
+// records with the reuse backfill applied, tests/fixtures) and the build's history. The expected numbers are counted from the raw
 // records here, not from the page's own functions.
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import raw from '../src/data/science/prove2me.json';
-import snapshot from '../src/data/science/prove2me-records.json';
+import nov27 from './fixtures/prove2me-records-2026-11-27.json';
 import type { Prove2me } from '../src/data/prove2me';
 import { historyOf, type Records } from '../src/data/prove2me-records';
 import { loadRecords, recordsOf } from '../src/data/prove2me-build';
@@ -19,8 +20,8 @@ import { pngSize } from '../scripts/seo-checks.mjs';
 const h = historyOf(raw as unknown as Prove2me);
 type RawResult = { item: string; campaign: string | null; state: string; labels: Record<string, string>; reuse?: { name: string } | null };
 type RawTask = { labels: Record<string, string>; model_min?: number | null; started_at?: string | null; steps?: number | null };
-const snap = snapshot as unknown as { results: { results: RawResult[] }; tasks: { tasks: RawTask[] } };
-const live = () => recordsOf(snapshot)!;
+const snap = nov27 as unknown as { results: { results: RawResult[] }; tasks: { tasks: RawTask[] } };
+const live = () => recordsOf(nov27)!;
 const trialNo = (c: string | null) => Number(/^t(\d+)/.exec(c ?? '')?.[1] ?? 0);
 
 test('a reuse is a reuse: listed and marked, never a proof by the model nor in the costs', () => {
@@ -77,15 +78,14 @@ test('the three costs come from the records: the tasks’ model minutes over the
 	assert.match(selectionText(v), new RegExp(`of the ${v.counts.selected.tried} open leaves tried`));
 });
 
-test('without the gateway: the build falls back on the committed copy and the page still has every number', async () => {
-	const warned: string[] = [];
-	const b = await loadRecords({}, async () => { throw new Error('ECONNREFUSED'); }, (m) => warned.push(m));
-	assert.equal(b.from, 'snapshot');
-	assert.equal(warned.length, 1);
+test('from a records file: the page has every number, as of the build; without the gateway the build fails', async () => {
+	const b = await loadRecords({ P2M_RECORDS: fileURLToPath(new URL('./fixtures/prove2me-records-2026-11-27.json', import.meta.url)) }, async () => assert.fail('the gateway was asked'));
+	assert.equal(b.from, 'file');
 	const v = theoremsView(h, b.records);
 	assert.ok(v.theorems.length > 50);
 	assert.ok(v.costs.median && v.costs.recent.perProof !== null && v.costs.overall.perProof !== null);
-	assert.match(updatedText(v, 'saved'), /^From a saved copy of the gateway’s records of /);
+	assert.match(updatedText(v, 'build'), /^As of the site’s build, /);
+	await assert.rejects(loadRecords({}, async () => { throw new Error('ECONNREFUSED'); }), /could not read the gateway's public records/);
 	// the history alone (no records at all) still renders
 	const bare = theoremsView(h, null);
 	assert.equal(bare.source, 'build');

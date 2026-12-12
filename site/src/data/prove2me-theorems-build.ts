@@ -1,5 +1,5 @@
 // The proved theorems as the build sees them (pages/science/prove2me/theorems/): the same records the prove2me page
-// builds from (prove2me-build.ts: the gateway's, or the committed copy when the build cannot reach it), so the list,
+// builds from (prove2me-build.ts: the gateway's, or a records file the build was given), so the list,
 // each theorem's page, its share card and the JSON export are made from one read. The browser reads the records again.
 // SPDX-License-Identifier: Apache-2.0
 import { buildRecords, type RecordsFrom } from './prove2me-build';

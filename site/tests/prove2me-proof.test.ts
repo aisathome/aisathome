@@ -1,11 +1,11 @@
-// A proved theorem's tasks (prove2me-proof.ts) on fixed data: the committed records copy and the build's history. The
+// A proved theorem's tasks (prove2me-proof.ts) on fixed data: the records of 2026-11-27 (tests/fixtures) and the build's history. The
 // leaf's tasks are the trial list's (the prove2me page's), counted here from the raw records; who served each task comes
 // from the gateway's `served_by` only, by public name or the kind of GPU, a dash when it is not recorded.
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import raw from '../src/data/science/prove2me.json';
-import snapshot from '../src/data/science/prove2me-records.json';
+import nov27 from './fixtures/prove2me-records-2026-11-27.json';
 import type { Prove2me } from '../src/data/prove2me';
 import { builtDetail, historyOf, type Records } from '../src/data/prove2me-records';
 import { recordsOf, withoutServed } from '../src/data/prove2me-build';
@@ -15,9 +15,9 @@ import { proofLeaf, proofTasksHTML, servedSummary } from '../src/data/prove2me-p
 
 const p2m = raw as unknown as Prove2me;
 const h = historyOf(p2m);
-const live = () => recordsOf(snapshot)!;
+const live = () => recordsOf(nov27)!;
 type RawTask = { id: string; role: string | null; steps: number | null; labels: Record<string, string> };
-const rawTasks = (snapshot as unknown as { tasks: { tasks: RawTask[] } }).tasks.tasks;
+const rawTasks = (nov27 as unknown as { tasks: { tasks: RawTask[] } }).tasks.tasks;
 const LEAF = 'p2m-057d7f';
 const TRIAL = 15;
 const mine = rawTasks.filter((t) => t.labels.trial === `t${TRIAL}` && t.labels.leaf === LEAF);
@@ -37,9 +37,9 @@ test('served_by is read as the gateway sends it; anything else is dropped, the t
 		[{ name: 7, class: 'volunteer', nodes: 1, requests: 1 }], [{ class: 'volunteer', nodes: 1, requests: 1 }]])
 		assert.equal(servedOf(bad), null, JSON.stringify(bad));
 	const page = { updated: '2026-11-28T10:00:00Z', tasks: [
-		{ ...snapshot.tasks.tasks[0], id: 'a', served_by: ok },
-		{ ...snapshot.tasks.tasks[0], id: 'b', served_by: [{ name: 'x<y', class: 'volunteer', nodes: 1, requests: 1 }] },
-		{ ...snapshot.tasks.tasks[0], id: 'c' },
+		{ ...nov27.tasks.tasks[0], id: 'a', served_by: ok },
+		{ ...nov27.tasks.tasks[0], id: 'b', served_by: [{ name: 'x<y', class: 'volunteer', nodes: 1, requests: 1 }] },
+		{ ...nov27.tasks.tasks[0], id: 'c' },
 	] };
 	const v = parseTasks(page)!;
 	assert.deepEqual(v.tasks.map((t) => [t.id, t.served_by]), [['a', ok], ['b', null], ['c', undefined]]);
@@ -65,7 +65,7 @@ test('a proof’s tasks are the trial list’s: every task of the leaf in its tr
 	assert.match(html, /<details class="p2m-tasks" data-leaf-tasks="[^"]+" open>/);
 	assert.match(html, /<th scope="col">Served by<\/th>/);
 	assert.match(html, /data-leaf-plan=/); // its outlines and holes, as on the prove2me page
-	// the snapshot predates served_by: a dash for every task, never a guess, and the line says why
+	// the records predate served_by: a dash for every task, never a guess, and the line says why
 	assert.equal([...html.matchAll(/class="served none"/g)].length, rows.length);
 	assert.doesNotMatch(html, /class="served" /);
 	assert.match(html, /data-th-served="none">No record of which GPU served these tasks/);
@@ -130,6 +130,6 @@ test('the build never names anyone: its records lose served_by, its copy says th
 	assert.doesNotMatch(html, /ada/);
 	assert.match(html, /data-th-served="later">Which GPU served each task shows here once the page has read the gateway’s records\./);
 	assert.match(html, /class="served none" data-served="" title="Shown once the page has read the gateway’s records">–/);
-	// the committed fallback copy holds none either
-	assert.ok((snapshot as unknown as { tasks: { tasks: object[] } }).tasks.tasks.every((t) => !('served_by' in t)));
+	// the fixed records hold none either
+	assert.ok((nov27 as unknown as { tasks: { tasks: object[] } }).tasks.tasks.every((t) => !('served_by' in t)));
 });

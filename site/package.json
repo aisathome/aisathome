@@ -9,8 +9,7 @@
     "astro": "astro",
     "check": "node scripts/check-dist.mjs",
     "typecheck": "astro check",
-    "test": "node scripts/test.mjs",
-    "records": "node scripts/prove2me-records.mjs"
+    "test": "node scripts/test.mjs"
   },
   "dependencies": {
     "@astrojs/sitemap": "3.7.7",
