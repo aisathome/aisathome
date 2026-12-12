@@ -30,6 +30,9 @@ func TestConfigKeysDocumented(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if strings.Count(string(raw), "`")%2 != 0 { // else prose after the odd one would count as code
+			t.Fatalf("%s has an odd number of backticks: one is not closed", path)
+		}
 		for i, part := range strings.Split(string(raw), "`") { // odd parts are inside backticks (a fence's too)
 			if i%2 == 1 {
 				code.WriteString(part)
