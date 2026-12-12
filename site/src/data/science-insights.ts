@@ -4,7 +4,8 @@
 // (the page works without JavaScript); the browser renders it again from the gateway's when that
 // is newer, so both use this one function.
 import { compact, dayLabel, shortDay, type Science } from './science-model';
-import { esc, howToRead, nowSection, plural, progress, rowsTable, updated } from './science-render';
+import { esc } from './html';
+import { howToRead, nowSection, plural, progress, rowsTable, updated } from './science-render';
 import { insights, SMALL_SAMPLE, type Insights, type Rate, type TypeStats } from './science-stats';
 
 const SMALL_TITLE = `Fewer than ${SMALL_SAMPLE}: a count, not a rate`;

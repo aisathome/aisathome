@@ -26,6 +26,7 @@
 // Pure functions and one HTML renderer (every value escaped) for the build and the browser alike.
 //
 // SPDX-License-Identifier: Apache-2.0
+import { esc } from './html';
 import type { LeafDetail, Outline, TaskRow } from './prove2me-live';
 import { attemptOf, closedByText, failWord, inplaceStanding, isStaleCancel, outlineRefusal, provesLeaf, staleCancelReason, tryWord } from './prove2me-outcomes';
 
@@ -430,7 +431,6 @@ export function leafPlan(d: LeafDetail, doc: OutlineHoles[] = [], reuse?: string
 	return { summary: leafSummary(views, d.rows, reuse), outlines: [...views].reverse() };
 }
 
-const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 /** The outlines as HTML: per outline a heading line (name, state, cost) and a list of its holes. With `summary`, the
  * leaf's line first (the trials' history; "Working on now" has it on the leaf's own line). */

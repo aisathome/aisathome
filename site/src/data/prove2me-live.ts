@@ -12,6 +12,7 @@
 // with cache re-reads says "at least".
 //
 // SPDX-License-Identifier: Apache-2.0
+import { esc } from './html';
 import type { CurrentLeaf } from './prove2me';
 import type { ServedRow } from './prove2me-current';
 import { attemptOf, inplaceStanding, provesLeaf, resultLabel as outcomeWords } from './prove2me-outcomes';
@@ -289,7 +290,6 @@ export const compact = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v
 
 // ---- the per-leaf task table (one renderer for the build and the browser: an HTML string, every value escaped)
 
-const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const exact = (v: number) => new Intl.NumberFormat('en').format(v);
 
 /** A task's role: Outline, Hole N, In place (the holes left in the outline's file, one task), Assembly. */

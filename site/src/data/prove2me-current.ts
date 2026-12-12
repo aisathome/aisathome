@@ -26,6 +26,7 @@
 // data, so the browser's bundle stays small.
 //
 // SPDX-License-Identifier: Apache-2.0
+import { esc } from './html';
 import type { QueueTask, QueueView } from './prove2me-live';
 import type { TaskTableRow } from './task-table';
 import type { HoleInfo, OutlineHoles } from './prove2me-outlines';
@@ -381,7 +382,6 @@ export function probeRound(v: TasksView, doc: CurrentDoc): { trial: string; forT
 // ---- Markdown-light (the trial's description): paragraphs, `code`, **strong**, *em*, [text](https://...). Everything
 // is escaped first, so the result is safe as HTML in the build and in the browser.
 
-const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 function inline(t: string): string {
 	return t

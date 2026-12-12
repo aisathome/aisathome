@@ -11,12 +11,12 @@
 // the build's HTML never holds them, so a username cleared on the gateway is gone with its next list.
 //
 // SPDX-License-Identifier: Apache-2.0
+import { esc } from './html';
 import type { ServedRow } from './prove2me-current';
 import { taskTableHTML } from './prove2me-live';
 import { leafPlan, leafPlanHTML } from './prove2me-outlines';
 import { trialDetails, type DetailLeaf, type History, type Records, type TrialDetail } from './prove2me-records';
 
-const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 /** The leaf's own list in the trial that proved it: the trial's list as the prove2me page has it (the build's `built`
  * lists, the gateway's campaign over them when `live` has it), its row of this leaf; null without one. */

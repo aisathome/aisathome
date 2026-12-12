@@ -6,12 +6,12 @@
 // from trial 6 on come from the gateway's GET /v1/tasks (prove2me-current.ts taskTableRows).
 //
 // SPDX-License-Identifier: Apache-2.0
+import { esc } from './html';
 import type { TaskShow, TaskTableOptions, TaskTableRow } from './task-table';
 import { cancelReason, closedByText, inplaceStanding, kindOf, taskRef, tryWord, type Attempt } from './prove2me-outcomes';
 
 export { taskRef };
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** A trial label's place in time: trial N's outline probes ("6p") come just before trial N. */

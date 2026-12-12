@@ -1,10 +1,9 @@
 // The rows, "Working on now" and "How to read this" of /science/tauceti/ as HTML, from normalized
 // data (science.ts); science-insights.ts puts the page together. Sections whose numbers are missing
 // are left out rather than shown as dashes or zeros.
+import { esc } from './html';
 import { ago, compact, dayLabel, exact, isoDay, shortDay, type Active, type Now, type NowTask, type PR, type Science, type Task } from './science-model';
 
-export const esc = (s: unknown) =>
-	String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 /** Tau Ceti's text, verbatim: escaped, with `code` spans as code. */
 const verbatim = (s: string) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 const attrs = (a: Record<string, string | number>) =>

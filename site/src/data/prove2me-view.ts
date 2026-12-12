@@ -4,6 +4,7 @@
 // the gateway's records, prove2me-records.ts) alike, so the two never say different things.
 //
 // SPDX-License-Identifier: Apache-2.0
+import { esc } from './html';
 import { FROZEN_THROUGH, day, hhmm, theoremURL } from './prove2me-current';
 import { compact, fromStatic, leafDetail, leafOutcomeLabel, leafOutcomes, leafRoleLabel, taskTableHTML, type Outline, type StaticTask } from './prove2me-live';
 import { leafPlan, leafPlanHTML } from './prove2me-outlines';
@@ -12,7 +13,6 @@ import type { Kpis, LeavesView, ScienceView, SubRec, TrialDetail, TrialSum } fro
 import { shortSpan, tokTitleOf } from './prove2me-trials';
 import { texText } from './tex-text';
 
-const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const safe = (u: string | undefined | null) => (u && theoremURL.test(u) ? u : '');
 const andList = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 const link = (url: string | null | undefined, text: string, attrs = '') => (safe(url) ? `<a href="${esc(url)}"${attrs}>${esc(text)}</a>` : `<span${attrs}>${esc(text)}</span>`);

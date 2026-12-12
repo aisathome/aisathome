@@ -15,6 +15,7 @@
 // outlines), so the block shows counts, never a percentage of a whole. Pure functions; the page draws them.
 //
 // SPDX-License-Identifier: Apache-2.0
+import { esc } from './html';
 import { isLiveTrial, type PublicTask } from './prove2me-current';
 import { campaignRuns, trialOf, type Campaign, type History, type Records } from './prove2me-records';
 
@@ -277,10 +278,9 @@ export function queueBarHTML(v: StatusView): { bar: string; labels: string } {
 				.filter((k) => x[k] > 0)
 				.map((k) => `<span class="seg q-${k}" data-part="${k}" style="flex-grow: ${x[k]}"></span>`)
 				.join('');
-			return `<span class="grp grp-${i % 2}" data-trial="${escAttr(x.label)}" style="flex-grow: ${x.running + x.queued}">${segs}</span>`;
+			return `<span class="grp grp-${i % 2}" data-trial="${esc(x.label)}" style="flex-grow: ${x.running + x.queued}">${segs}</span>`;
 		})
 		.join('');
-	const labels = q.map((x) => `<span data-trial="${escAttr(x.label)}" style="flex-grow: ${x.running + x.queued}">${escAttr(`${shortName(x.label)} · ${x.running + x.queued}`)}</span>`).join('');
+	const labels = q.map((x) => `<span data-trial="${esc(x.label)}" style="flex-grow: ${x.running + x.queued}">${esc(`${shortName(x.label)} · ${x.running + x.queued}`)}</span>`).join('');
 	return { bar, labels };
 }
-const escAttr = (v: string) => v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);

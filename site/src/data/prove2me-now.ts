@@ -10,6 +10,7 @@
 // escaped.
 //
 // SPDX-License-Identifier: Apache-2.0
+import { esc } from './html';
 import { day, submissionText, theoremURL, trialQueue, type CurrentDoc, type TasksView } from './prove2me-current';
 import { leafTokensText, liveLeaves, taskTableHTML, type LiveLeaf } from './prove2me-live';
 import { leafPlan, leafPlanHTML, type LeafPlan } from './prove2me-outlines';
@@ -18,7 +19,6 @@ import { lazyHTML, leafIdHTML } from './prove2me-view';
 import { nowDocs, type Records } from './prove2me-records';
 import { benchName, isBench } from './prove2me-status';
 
-const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const andList = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 const roleLabel: Record<string, string> = { calibration: 'Calibration', open: 'Open', comparison: 'Comparison' };
 

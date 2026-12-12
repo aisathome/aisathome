@@ -8,6 +8,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { esc } from './html';
+
 export type TaskState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 
 export interface TaskTableRow {
@@ -63,7 +65,6 @@ export interface TaskTableOptions {
 	selects: { key: string; title: string; all: string; values: (rows: TaskTableRow[]) => [string, string][]; initial?: (rows: TaskTableRow[]) => string }[];
 }
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const exact = (v: number) => new Intl.NumberFormat('en').format(v);
 export const compactNum = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${Math.round(v / 1e3)}k` : String(Math.round(v)));
 const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
