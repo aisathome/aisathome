@@ -4,10 +4,24 @@ For operators of a gateway (the project server). Volunteers who want to run a no
 [the site's node docs](https://aisathome.org/node/) instead. The protocol between gateway and
 nodes is in `protocol/PROTOCOL.md`.
 
+The config file is JSON (`-config gateway.json`). **A key the gateway does not know is an error**: it
+does not start, and a reload (SIGHUP) keeps the config in use, with every such key named in the
+message by its path (`accounts.emial`, `keys.*.rmp`, `projects[1].qouta`; `*` stands for an API key or
+node token, which the message never shows). So a misspelt setting never becomes its default without a
+word. `aisathome-gateway -config gateway.json -check` reads the file the same way, says `config ok` or
+names the keys, and exits without starting anything: run a new release with it against the config in
+use before the release replaces the running gateway. It checks the file's JSON and its keys, not the
+values (those are checked at start). Removed fields that are still accepted and ignored are listed
+under "Volunteer nodes".
+
 Config fields beyond the example (`examples/gateway.json`):
 
 | Field | What |
 |---|---|
+| `gateway_id` | The gateway's name for itself: sent to every node in the `welcome` message (`protocol/PROTOCOL.md`) and written in the log line at start. Any text. |
+| `max_nodes_per_token` | The most node connections at once with one node token. Default 8. |
+| `default_max_tokens`, `max_max_tokens` | `default_max_tokens` (16384) becomes the `max_tokens` of a request that sets neither `max_tokens` nor `max_completion_tokens`, so one request cannot generate, or think, until a volunteer's context is full; `-1` turns it off. `max_max_tokens` (32768) is the most a client may ask for: a higher `max_tokens` or `max_completion_tokens` is lowered to it. |
+| `first_chunk_timeout_seconds`, `idle_timeout_seconds` | How long a node may stay silent before an answer's first chunk (330) and between two chunks (150) before the gateway ends the request there; before any output the request is retried on another node ("When a node fails in the middle of an answer" below). Keep them slightly longer than the node agent's own engine timeouts. |
 | `state_dir` | Directory for state that survives restarts (daily token budgets, the credit ledger `credit.json` and the daily history `history.json`, saved every 5 s and on shutdown; the guard log `guard-log.json`, below, saved likewise; the task queues; the science database `science.db`, below). Without it a restart gives every key a fresh day and forgets credit, and the science records live in memory. A corrupt budgets file is logged and ignored; a corrupt ledger is set aside as `credit.json.bad`. |
 | `site_stats_file` | The site statistics file `tools/sitestats` writes on the same host (daily aggregates only), read for the funnel card on `/account/ops`: visitors, views of the node pages (`/node/`, `/node/windows/`, `/node/install/`, `/node/binaries/`) and install starts (fetches of `/node.sh`). Read-only, reread when it changes. Absent or unreadable: the card shows the gateway's own counts and says why the site's are missing. |
 | `node_release_url` | GitHub's API address of the node's latest release, `https://api.github.com/repos/aisathome/aisathome/releases/latest`, served at `GET /v1/node/release` for the website's Windows download ("The latest node release" below). Unauthenticated: no token. Absent: off, and that endpoint answers 503 (the site shows the release it was built with). Read at start. |
@@ -18,7 +32,9 @@ Config fields beyond the example (`examples/gateway.json`):
 | `guard_official_installers` | Install scripts whose download piped into a shell (`curl … \| sh`, `sh -c "$(curl …)"`) stops a node's answer as any other but does **not hold the node** (see "Guards" below): `"host"` (with its subdomains) or `"host/path"` (that path and below), https only, written as `guard_known_addresses`. Absent: the built-in list, from each project's own install page: `sh.rustup.rs`, `astral.sh/uv`, `astral.sh/ruff`, `raw.githubusercontent.com/nvm-sh/nvm`, `deno.land/install.sh`, `deno.land/install.ps1`, `bun.sh/install`, `bun.sh/install.ps1`, `raw.githubusercontent.com/homebrew/install`, `elan.lean-lang.org`, `raw.githubusercontent.com/leanprover/elan`, `install.python-poetry.org`; `[]` turns it off (every such answer holds its node again); a list replaces it. Read at start. |
 | `keys_file` | Per-user API keys, managed with `aisathome-gateway keys` (use absolute paths: relative ones resolve from the working directory). The gateway rereads it every 2 s, so no restart or reload is needed. |
 
-Keys in `api_keys` and `keys` (in the config, in clear) still work and reload on SIGHUP.
+Keys in `api_keys` and `keys` (in the config, in clear) still work and reload on SIGHUP. An
+entry of `keys` names the key's `user` and may limit it: `rpm` (requests per minute), `concurrent`
+(requests in flight) and `tokens_per_day` (weighted tokens per UTC day); absent or `0` is no limit.
 The keys file stores only a SHA-256 hash and a short prefix of each key:
 
 ```bash
@@ -666,7 +682,9 @@ applies that user's limits (and, for signed-in accounts, the account's budget). 
 accepted **only** on the private listener `frontend_addr` (e.g. `":8081"`), never on the
 public one, so a leaked key can neither pose as other users nor be used as an ordinary key.
 Point Open WebUI at `http://<gateway>:8081/v1` over a private network and never publish that
-port. The front-end key's `only_operator` also binds the accounts it carries.
+port. The front-end key's `only_operator` also binds the accounts it carries. Its `user_limits`
+(`rpm`, `concurrent`, `tokens_per_day`, as for a key) are the limits of each user behind it who has no
+account; without `user_limits` those users have none.
 
 With accounts, Open WebUI logs users in from headers set by the gateway's
 `/account/auth` (`X-Auth-Email`, `X-Auth-Role`). That is safe only if the reverse proxy
@@ -678,7 +696,11 @@ that proxy; the deployment's Caddyfile does both, and its browser tests check it
 An `accounts` section turns on sign-in with GitHub, Google and/or email, up to `max_keys` API
 keys per account and a waitlist beyond the active-account limit. Set `file`, `public_url`,
 `session_secret` (32+ characters) and at least one way to sign in; a provider is on when
-both its client id and secret are set:
+both its client id and secret are set. `limits` (`rpm`, `concurrent`, `tokens_per_day`, as for a key)
+are every account's limits, over its chat and all its keys together. `cookie_domain` (`aisathome.org`)
+is the domain the session cookie is set for, so a chat on another host of that domain sees the
+session; `chat_url` is where the pages' Chat link and a sign-in started from the chat
+(`next=chat`) lead, and without it there is no such link:
 
 | Provider | Fields | Redirect URI to register |
 |---|---|---|

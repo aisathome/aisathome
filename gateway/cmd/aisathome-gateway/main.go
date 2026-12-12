@@ -1,13 +1,13 @@
 // Command aisathome-gateway runs an AIs@home project gateway. "aisathome-gateway keys"
 // manages per-user API keys in the keys file; "aisathome-gateway project-key" makes a key for
-// a science project.
+// a science project. "aisathome-gateway -config gateway.json -check" reads the config file, names the
+// keys the gateway does not know, and exits.
 //
 // SPDX-License-Identifier: Apache-2.0
 package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -44,10 +44,19 @@ func main() {
 	}
 	addr := flag.String("addr", ":8080", "listen address")
 	cfgPath := flag.String("config", "gateway.json", "config file (JSON)")
+	check := flag.Bool("check", false, "read the config file, name the keys the gateway does not know, then exit")
 	flag.Parse()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	cfg, err := loadConfig(*cfgPath)
+	if *check { // the file's JSON and keys only: nothing is opened or started
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("config ok")
+		return
+	}
 	if err != nil {
 		log.Error("config", "err", err)
 		os.Exit(1)
@@ -124,7 +133,7 @@ func loadConfig(path string) (gateway.Config, error) {
 	if err != nil {
 		return cfg, fmt.Errorf("reading %s: %w", path, err)
 	}
-	if err := json.Unmarshal(b, &cfg); err != nil {
+	if cfg, err = gateway.ParseConfig(b); err != nil {
 		return cfg, fmt.Errorf("parsing %s: %w", path, err)
 	}
 	return cfg, nil
