@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0
+package gateway
+
+import (
+	"os"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/aisathome/aisathome/gateway/internal/jsonkeys"
+)
+
+// configDocs are the documents that describe the gateway's config file: docs/gateway.md, and
+// docs/modelcheck.md for model_check.
+var configDocs = []string{"../docs/gateway.md", "../docs/modelcheck.md"}
+
+// TestConfigKeysDocumented: every key the gateway reads from its config file (each json tag below
+// Config) is named in the docs, so a setting cannot exist only in the code. A key counts as named
+// when its own name (the last part of its path) stands as a whole word in code: between backticks or
+// in a fenced block, as `idle_timeout_seconds`, `accounts.admins` or "admins": [...] in an example.
+// That is deliberately no more than a name check: it cannot tell two keys of the same name apart
+// (`id`, `file`), nor say whether the text is right; it catches the key nobody wrote down.
+//
+// A new key fails here until it is documented; there is no list of exceptions to add it to.
+func TestConfigKeysDocumented(t *testing.T) {
+	var code strings.Builder
+	for _, path := range configDocs {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, part := range strings.Split(string(raw), "`") { // odd parts are inside backticks (a fence's too)
+			if i%2 == 1 {
+				code.WriteString(part)
+				code.WriteByte('\n')
+			}
+		}
+	}
+	words := map[string]bool{}
+	for _, w := range regexp.MustCompile(`[A-Za-z0-9_]+`).FindAllString(code.String(), -1) {
+		words[w] = true
+	}
+	keys := jsonkeys.Keys(reflect.TypeFor[Config]())
+	if len(keys) < 100 {
+		t.Fatalf("only %d config keys found: the list is broken", len(keys))
+	}
+	for _, k := range keys {
+		if name := k[strings.LastIndexAny(k, ".]")+1:]; !words[name] {
+			t.Errorf("config key %s is not in %s: describe it there, naming it in backticks (`%s`)", k, strings.Join(configDocs, " or "), name)
+		}
+	}
+}

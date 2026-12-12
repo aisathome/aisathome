@@ -5,7 +5,12 @@ package gateway
 
 import (
 	"encoding/json"
+	"fmt"
+	"reflect"
+	"strings"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/jsonkeys"
 )
 
 // Config holds gateway settings. In M1 keys and tokens come from a config file; accounts and
@@ -129,6 +134,26 @@ type Config struct {
 	AnonNow func() time.Time `json:"-"`
 	// PilotsNow, if set, is the pilots' clock (deadlines, credit hold, caps). For tests.
 	PilotsNow func() time.Time `json:"-"`
+}
+
+// ParseConfig reads a config file's JSON. A key that Config has no field for is an error naming
+// every such key by its path ("accounts.emial", "keys.*.rmp", "projects[1].qouta"; a map's keys, API
+// keys and node tokens, are written "*" and never shown), so a misspelt setting never becomes its
+// default without a word. Removed fields that are still accepted (removed.go) are fields, not unknown.
+func ParseConfig(raw []byte) (Config, error) {
+	var cfg Config
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return Config{}, err
+	}
+	unknown, err := jsonkeys.Unknown(raw, reflect.TypeFor[Config]())
+	if err != nil {
+		return Config{}, err
+	}
+	if len(unknown) > 0 {
+		return Config{}, fmt.Errorf("config keys the gateway does not know: %s (check the spelling, or remove them; docs/gateway.md names every key)",
+			strings.Join(unknown, ", "))
+	}
+	return cfg, nil
 }
 
 // NodeToken authorises node connections. In JSON it is either a plain operator id (any
