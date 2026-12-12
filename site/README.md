@@ -51,8 +51,14 @@ page says the server is coming soon; setting `invite` in `src/data/discord.ts` (
 expires) makes it send visitors on to the server. `npm run check` checks both.
 
 prove2me (`/science/prove2me/`): built from `src/data/science/prove2me.json` (committed, exported from
-the trial records, public fields only), which stays the history (trials 1 to 5 are frozen there) and
-the fallback. In the browser the headline numbers, the submissions, the trials table and each trial's
+the trial records, public fields only), which stays the history (trials 1 to 5 are frozen there),
+and from the gateway's public records, which every build reads (`src/data/prove2me-build.ts`): from
+`https://api.<PUBLIC_DOMAIN>` by default, and the build fails, naming the URL and the cause, when the
+gateway does not answer with them. There is no committed copy to fall back on, so a deploy that cannot
+reach the gateway stops and the site it serves stays as it was. `P2M_RECORDS=<file>` builds from a
+records file instead, without the network: the tests and CI use `tests/fixtures/` (`-2026-11-18`, the
+browser tests'; `-2026-11-27`, cut down from the gateway's records of that day, the unit tests' and CI's
+site job's). In the browser the headline numbers, the submissions, the trials table and each trial's
 list from trial 6 on, the home page's prove2me line and the `/science/` card come from the gateway's
 public campaigns, results and tasks (`/v1/projects/prove2me/campaigns`, `/results`, `/v1/tasks`;
 `src/data/prove2me-records.ts`, drawn by `prove2me-view.ts` for the build and the browser alike), and

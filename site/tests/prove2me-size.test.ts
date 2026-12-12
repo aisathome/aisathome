@@ -3,12 +3,12 @@
 // accepted proof. Now what comes from the records is fixed in size but for one short row per trial and a point per
 // accepted proof in the chart: "Working on now" is at most NOW_CAP lines a campaign, the submissions the newest few.
 // Here the page's parts from the records (prove2me-page.ts overviewParts, what the page carries) are measured with the
-// committed records, and with those records twice over: every trial from trial 6 on run again as a new trial, with new
+// records of 2026-11-27 (tests/fixtures), and with those records twice over: every trial from trial 6 on run again as a new trial, with new
 // leaves, tasks and results (a running one running again, so twice the campaigns at work).
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import snapshot from '../src/data/science/prove2me-records.json';
+import nov27 from './fixtures/prove2me-records-2026-11-27.json';
 import { recordsOf } from '../src/data/prove2me-build';
 import { computeFrom, overviewParts } from '../src/data/prove2me-page';
 import { NOW_CAP, nowBlocksHTML } from '../src/data/prove2me-now';
@@ -53,7 +53,7 @@ const bytes = (rec: Records) => {
 };
 
 test('the prove2me page: a row per trial and a point per proof more with twice the trials, nothing per leaf', () => {
-	const one = recordsOf(snapshot)!;
+	const one = recordsOf(nov27)!;
 	const two = twice(one);
 	const a = bytes(one);
 	const b = bytes(two.rec);
@@ -70,7 +70,7 @@ test('the prove2me page: a row per trial and a point per proof more with twice t
 });
 
 test('"Working on now" on the prove2me page: a line per leaf linking to its page, which has its runs', () => {
-	const p = computeFrom(recordsOf(snapshot)!, 'file');
+	const p = computeFrom(recordsOf(nov27)!, 'file');
 	const now = overviewParts(p).now;
 	const lines = [...now.matchAll(/<li [^>]*data-leaf-id="(p2m-[0-9a-f]+)"[^>]*>([\s\S]*?)<\/li>/g)];
 	assert.ok(lines.length > 0);
@@ -82,7 +82,7 @@ test('"Working on now" on the prove2me page: a line per leaf linking to its page
 });
 
 test('a leaf id links its page only when the build made one: a leaf of a campaign started after the build is plain text', () => {
-	const p = computeFrom(recordsOf(snapshot)!, 'file');
+	const p = computeFrom(recordsOf(nov27)!, 'file');
 	// the leaves with a page: every one tried or queued and every accepted one (theorems/[leaf].astro builds exactly these)
 	for (const id of [...p.leaves.keys(), ...p.provedPages]) assert.ok(p.leafPages.includes(id), `${id}: in leafPages`);
 	assert.equal(new Set(p.leafPages).size, p.leafPages.length);

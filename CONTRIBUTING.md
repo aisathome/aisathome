@@ -60,7 +60,8 @@ python3 scripts/changelog.py check            # your changelog.d/ fragment
 cd harness && python3 -m unittest discover -s tests -t . && \
   uv run --no-project --with-requirements requirements-dev.txt sh -c 'ruff check . && mypy'
 
-cd site && npm ci && npm test && npm run typecheck && npm run build && npm run check
+cd site && npm ci && npm test && npm run typecheck && \
+  P2M_RECORDS=tests/fixtures/prove2me-records-2026-11-27.json npm run build && npm run check
 
 # the node's setup page and the website's pages in a browser (Playwright; once: playwright install
 # chromium), against site/dist built from the tests' fixed records, as CI builds it

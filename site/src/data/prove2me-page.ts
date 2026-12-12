@@ -55,7 +55,7 @@ export function computeFrom(rec: Records, recFrom: RecordsFrom) {
 	const lv = leavesView(hist, rec);
 	// The status block's build copy: the queue, the open benchmarks and trials and the submissions from the records; the
 	// browser adds the network and refreshes the rest.
-	const st: StatusView = { ...statusView(rec, null)!, source: 'build', saved: recFrom === 'snapshot' };
+	const st: StatusView = { ...statusView(rec, null)!, source: 'build' };
 	const frozenTrials = trials.filter((tr) => tr.trial <= FROZEN_THROUGH);
 	const builtDetails: TrialDetail[] = trialDetails(
 		p2m.trials.filter((tr) => tr.trial > FROZEN_THROUGH).map((tr) => builtDetail(p2m, hist, tr.trial)).filter((d): d is TrialDetail => !!d),
@@ -164,7 +164,7 @@ export function computeFrom(rec: Records, recFrom: RecordsFrom) {
 	};
 }
 
-// The gateway's records as the build fetched them (or its committed copy when the gateway did not answer the build).
+// The gateway's records as the build fetched them.
 const compute = async () => {
 	const { records, from } = await buildRecords();
 	const p = computeFrom(records, from);
