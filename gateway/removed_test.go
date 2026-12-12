@@ -2,7 +2,6 @@
 package gateway
 
 import (
-	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -31,8 +30,8 @@ func TestRemovedTrustFieldsStart(t *testing.T) {
 			"min_trust": "trusted"},
 		"connectors": [{"id": "boinc", "key_sha256": ["` + keyHash(testConnectorKey) + `"], "max_pilots": 1, "trusted_users": ["1", "not a valid user id!"]}]
 	}`
-	var cfg Config
-	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+	cfg, err := ParseConfig([]byte(raw)) // as the gateway reads its file: a removed field is no unknown key
+	if err != nil {
 		t.Fatal(err)
 	}
 	var logs strings.Builder

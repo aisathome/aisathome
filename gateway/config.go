@@ -5,7 +5,13 @@ package gateway
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/jsonkeys"
 )
 
 // Config holds gateway settings. In M1 keys and tokens come from a config file; accounts and
@@ -129,6 +135,33 @@ type Config struct {
 	AnonNow func() time.Time `json:"-"`
 	// PilotsNow, if set, is the pilots' clock (deadlines, credit hold, caps). For tests.
 	PilotsNow func() time.Time `json:"-"`
+}
+
+// ParseConfig reads a config file's JSON. A key that Config has no field for is an error naming
+// every such key by its path ("accounts.emial", "keys.*.rmp", "projects[1].daily_tokns"), so a misspelt
+// setting never becomes its default without a word. The error is safe to log: a map's keys (API keys
+// and node tokens) are written "*", and an unknown key whose name is no setting's, which could be a
+// secret at the wrong place, is written by its length only (jsonkeys.Unknown). Removed fields that
+// are still accepted (removed.go) are fields, not unknown. A value of the wrong type is reported
+// together with the unknown keys, not instead of them.
+func ParseConfig(raw []byte) (Config, error) {
+	unknown, err := jsonkeys.Unknown(raw, reflect.TypeFor[Config]())
+	if err != nil {
+		return Config{}, err
+	}
+	var errs []error
+	var cfg Config
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		errs = append(errs, err)
+	}
+	if len(unknown) > 0 {
+		errs = append(errs, fmt.Errorf("config keys the gateway does not know: %s (check the spelling, or remove them; docs/gateway.md names every key)",
+			strings.Join(unknown, ", ")))
+	}
+	if len(errs) > 0 {
+		return Config{}, errors.Join(errs...)
+	}
+	return cfg, nil
 }
 
 // NodeToken authorises node connections. In JSON it is either a plain operator id (any
