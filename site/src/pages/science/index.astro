@@ -98,6 +98,7 @@ const cards = [
 <script>
 	// prove2me's card, live: the build's history with the gateway's records (prove2me-records.ts), on load and every
 	// minute while the page is visible; without them the card keeps what it shows.
+	import { setHTML, trusted } from '../../data/html';
 	import { liveSummary, type History } from '../../data/prove2me-records';
 	import { cardNumbersHTML, cardStatus, showBuiltDays } from '../../data/prove2me-view';
 	import { day, hhmm } from '../../data/prove2me-current';
@@ -110,7 +111,7 @@ const cards = [
 			if (!known) return;
 			const v = await liveSummary(known.history);
 			if (!v) return;
-			card.querySelector<HTMLElement>('[data-card-numbers]')!.innerHTML = cardNumbersHTML(v); // every value escaped
+			setHTML(card.querySelector<HTMLElement>('[data-card-numbers]')!, trusted(cardNumbersHTML(v))); // every value escaped
 			card.querySelector<HTMLElement>('[data-project-status]')!.textContent = cardStatus(v);
 			const asOf = card.querySelector<HTMLElement>('[data-card-asof]');
 			if (asOf) asOf.textContent = `Live, updated ${day(v.updated)}, ${hhmm(v.updated)}. `;

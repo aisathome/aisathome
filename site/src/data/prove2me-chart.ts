@@ -6,7 +6,7 @@
 // page's charts (pressure-chart.ts): gridlines at 0, half and the top, the first and last date under the plot, a title
 // per point. Real dates only: the line stops at the data's time, nothing is projected.
 // SPDX-License-Identifier: Apache-2.0
-import { esc } from './html';
+import { esc, html, setHTML, trusted } from './html';
 import type { ScienceView } from './prove2me-records';
 import { plainTitle } from './prove2me-view';
 import { nice } from './pressure-chart';
@@ -146,7 +146,7 @@ export function mountAcceptedChart(fig: HTMLElement | null): { update: (v: Scien
 		series = null;
 	}
 	const draw = () => {
-		if (box && series && box.clientWidth > 0) box.innerHTML = acceptedChartSVG(series, box.clientWidth);
+		if (box && series && box.clientWidth > 0) setHTML(box, trusted(acceptedChartSVG(series, box.clientWidth)));
 	};
 	draw();
 	let frame = 0;
@@ -160,12 +160,12 @@ export function mountAcceptedChart(fig: HTMLElement | null): { update: (v: Scien
 		fig.dataset.source = 'live';
 		fig.hidden = !series;
 		if (!series) {
-			box.innerHTML = '';
-			if (rows) rows.innerHTML = '';
+			setHTML(box, html``);
+			if (rows) setHTML(rows, html``);
 			return;
 		}
 		draw(); // after unhiding: a hidden figure has no width
-		if (rows) rows.innerHTML = acceptedRowsHTML(series); // every value escaped
+		if (rows) setHTML(rows, trusted(acceptedRowsHTML(series))); // every value escaped
 	};
 	/** The build's series from elsewhere than the figure (the prove2me page's known file): drawn at the real width, unless
 	 * the figure has a series already (inline, or the gateway's). */
