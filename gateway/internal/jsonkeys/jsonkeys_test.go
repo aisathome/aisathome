@@ -69,9 +69,15 @@ func TestUnknown(t *testing.T) {
 		{"a map's key is never named", `{"keys":{"sk-secret":{"prot":1}}}`, []string{"keys.*.prot"}},
 		{"array elements by index", `{"list":[{"host":"h"},{"hsot":"h"}]}`, []string{"list[1].hsot"}},
 		{"a type with its own UnmarshalJSON, object form", `{"tokens":{"sk-secret":{"operator":"o","node":"n"}}}`, []string{"tokens.*.node"}},
-		{"fields tagged - and unexported fields are no keys", `{"Every":1,"Clock":1,"hidden":"x","every":2}`,
-			[]string{"Clock", "Every", "every", "hidden"}},
-		{"all of them, sorted", `{"zzz":1,"mail":{"b":1,"a":1},"aaa":1}`, []string{"aaa", "mail.a", "mail.b", "zzz"}},
+		{"a key the type has elsewhere is named: it is misplaced", `{"host":"h","mail":{"operator":"o"}}`, []string{"host", "mail.operator"}},
+		{"a name that is no setting's could be a secret: not shown", `{"sk-Secret-Key-1":"dev","keys":{"k":{"host":"h","tok-0123456789abcdef":{}}}}`,
+			[]string{"<unknown key, 15 characters>", "keys.*.<unknown key, 20 characters>"}},
+		{"fields tagged - and unexported fields are no keys", `{"Every":1,"Clock":1,"hidden":"x"}`,
+			[]string{"<unknown key, 5 characters>", "<unknown key, 5 characters>", "<unknown key, 6 characters>"}},
+		{"every occurrence of a repeated key", `{"keys":{"k":{"prot":1}},"keys":{},"mail":{"hots":1},"mail":{"host":"h"}}`,
+			[]string{"keys.*.prot", "mail.hots"}},
+		{"letter case as encoding/json folds it: a dotted capital I is no i", `{"mail":{"HOST":"h","portſ":1,"hİst":"x"}}`,
+			[]string{"mail.hİst", "mail.portſ"}},
 		{"a value of another shape is encoding/json's to refuse", `{"mail":"x","list":{"a":1},"name":{"a":1}}`, nil},
 	} {
 		got, err := Unknown([]byte(c.in), reflect.TypeFor[doc]())
@@ -83,8 +89,10 @@ func TestUnknown(t *testing.T) {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 	}
-	if _, err := Unknown([]byte(`{"name":`), reflect.TypeFor[doc]()); err == nil {
-		t.Error("broken JSON: no error")
+	for _, broken := range []string{`{"name":`, `{"name":"n"} {"nmae":"n"}`, `{"name":"n"}]`, ``} {
+		if _, err := Unknown([]byte(broken), reflect.TypeFor[doc]()); err == nil {
+			t.Errorf("%q: no error", broken)
+		}
 	}
 	if got, _ := Unknown([]byte(`{"nmae":1}`), reflect.TypeFor[*doc]()); !slices.Equal(got, []string{"nmae"}) {
 		t.Errorf("pointer to struct: got %q", got)
