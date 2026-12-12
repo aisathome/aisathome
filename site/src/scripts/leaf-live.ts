@@ -3,6 +3,7 @@
 // the build's functions (prove2me-leaf.ts), each in place of the build's copy of it; the runs they do not have stay as
 // built. The status line from all of them. When the gateway does not answer, the page keeps what it shows.
 // SPDX-License-Identifier: Apache-2.0
+import { setHTML, trusted } from '../data/html';
 import { fetchRecords, getJSON, type History } from '../data/prove2me-records';
 import { leafHistoryHTML, leafRuns, leafStatusHTML, type LeafRun } from '../data/prove2me-leaf';
 import { hhmm } from '../data/prove2me-current';
@@ -36,7 +37,7 @@ export function liveLeaf() {
 				(a, b) => (a.start ?? '').localeCompare(b.start ?? '') || a.trial - b.trial,
 			);
 			if (status) {
-				status.innerHTML = leafStatusHTML(runs); // every value escaped (prove2me-leaf.ts)
+				setHTML(status, trusted(leafStatusHTML(runs))); // every value escaped (prove2me-leaf.ts)
 				status.dataset.source = 'live';
 			}
 			if (box) {
@@ -46,7 +47,7 @@ export function liveLeaf() {
 				const tpl = document.createElement('template');
 				const parts = [...runs].reverse().map((r) => {
 					if (!liveIds.has(r.campaign) && old.has(r.campaign)) return old.get(r.campaign)!;
-					tpl.innerHTML = leafHistoryHTML([r]); // escaped (prove2me-leaf.ts)
+					setHTML(tpl, trusted(leafHistoryHTML([r]))); // escaped (prove2me-leaf.ts)
 					const s = tpl.content.firstElementChild as HTMLElement;
 					if (open.has(r.campaign)) s.querySelectorAll<HTMLDetailsElement>('details[data-leaf-tasks]').forEach((d) => (d.open = true));
 					return s;

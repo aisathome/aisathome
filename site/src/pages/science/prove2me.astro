@@ -288,6 +288,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 </StarlightPage>
 
 <script>
+	import { html, setHTML, trusted } from '../../data/html';
 	import { compareLeaves, leafFirstDir, type LeafKeys, type LeafSort, type LeafSortKey } from '../../data/prove2me-live';
 	import { attachTaskTable, taskAnchor, taskTableHTML, workText, type TaskTableRow } from '../../data/task-table';
 	import { p2mTaskOptions, taskResult, type LeafInfo } from '../../data/prove2me-tasks';
@@ -365,7 +366,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 				recordLoad = null; // the next opening asks again
 				return null;
 			}));
-	const LOADING = '<p class="p2m-lazy-note" role="status">Loading…</p>';
+	const LOADING = html`<p class="p2m-lazy-note" role="status">Loading…</p>`;
 	/** Draw a section that opened into its place (`slot`, a .p2m-lazy): at once when its data is here, else "Loading…"
 	 * (one line where the link was, so nothing jumps) until it is. With nothing to draw it says so and keeps the record
 	 * page's link. `after` wires what was drawn. */
@@ -376,7 +377,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 		if (out instanceof Promise) {
 			slot.dataset.lazyState = 'loading';
 			slot.setAttribute('aria-busy', 'true');
-			slot.innerHTML = LOADING;
+			setHTML(slot, LOADING);
 			out = await out.catch(() => null);
 			slot.removeAttribute('aria-busy');
 		}
@@ -392,7 +393,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 			slot.replaceChildren(p);
 			return;
 		}
-		slot.innerHTML = out; // every value escaped (prove2me-view.ts, prove2me-now.ts, task-table.ts)
+		setHTML(slot, trusted(out)); // every value escaped (prove2me-view.ts, prove2me-now.ts, task-table.ts)
 		slot.dataset.lazyState = 'done';
 		after?.();
 	}
@@ -579,8 +580,8 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 		// the whole queue: a part per benchmark and per trial (its running tasks, then its waiting ones), its name under it
 		const bar = queueBarHTML(v);
 		statusBox.querySelector<HTMLElement>('[data-st-queue]')!.hidden = !bar.bar;
-		statusBox.querySelector('[data-st-bar]')!.innerHTML = bar.bar; // escaped (prove2me-status.ts)
-		statusBox.querySelector('[data-st-qlabels]')!.innerHTML = bar.labels;
+		setHTML(statusBox.querySelector('[data-st-bar]')!, trusted(bar.bar)); // escaped (prove2me-status.ts)
+		setHTML(statusBox.querySelector('[data-st-qlabels]')!, trusted(bar.labels));
 		const lines = statusBox.querySelector<HTMLElement>('[data-st-trials]')!;
 		lines.replaceChildren(
 			...tx.lines.map((t, i) => {
@@ -603,7 +604,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 	const acceptedChart = mountAcceptedChart(document.querySelector<HTMLElement>('[data-p2m-chart]'));
 	const fromHTML = (html: string) => {
 		const tpl = document.createElement('template');
-		tpl.innerHTML = html; // every value escaped (prove2me-view.ts)
+		setHTML(tpl, trusted(html)); // every value escaped (prove2me-view.ts)
 		return tpl.content.firstElementChild as HTMLElement;
 	};
 	/** The trial whose proof of each leaf prove2me accepted (showRecords), for a bench's line ("Already proved"). */
@@ -617,23 +618,23 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 		acceptedChart.update(v);
 		const head = document.querySelector<HTMLElement>('[data-p2m-headline]');
 		if (head) {
-			head.innerHTML = headlineStripHTML(v, known.model); // escaped (prove2me-view.ts)
+			setHTML(head, trusted(headlineStripHTML(v, known.model))); // escaped (prove2me-view.ts)
 			head.dataset.source = 'live';
 		}
 		const kpis = document.querySelector<HTMLElement>('[data-p2m-kpis]');
 		if (kpis) {
 			const k = kpisHTML(v.kpis);
-			kpis.innerHTML = k.html;
+			setHTML(kpis, trusted(k.html));
 			kpis.style.setProperty('--kpis', String(k.n));
 			kpis.dataset.source = 'live';
 		}
 		const small = document.querySelector<HTMLElement>('[data-p2m-small]');
-		if (small) small.innerHTML = smallNumbersHTML(v, known.f01Tasks ?? undefined, (a) => known.aliasIds[a] ?? a);
+		if (small) setHTML(small, trusted(smallNumbersHTML(v, known.f01Tasks ?? undefined, (a) => known.aliasIds[a] ?? a)));
 		const subs = document.querySelector<HTMLElement>('[data-p2m-submissions]');
 		if (subs) {
-			subs.querySelector('tbody')!.innerHTML = submissionRowsHTML(v, SUBS_SHOWN); // every value escaped (prove2me-view.ts)
+			setHTML(subs.querySelector('tbody')!, trusted(submissionRowsHTML(v, SUBS_SHOWN))); // every value escaped (prove2me-view.ts)
 			const all = document.querySelector<HTMLElement>('[data-p2m-subs-all]');
-			if (all) all.innerHTML = submissionsAllHTML(v);
+			if (all) setHTML(all, trusted(submissionsAllHTML(v)));
 			fitSubmissions();
 			subs.dataset.source = 'live';
 		}
@@ -671,7 +672,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 			rowsBox.replaceChildren(...rows);
 			if (focused) rowsBox.querySelector<HTMLElement>(`:scope > [data-p2m-trial="${focused}"] > summary`)?.focus({ preventScroll: true });
 			const all = trialsBox.querySelector<HTMLElement>('[data-p2m-trials-all]');
-			if (all) all.innerHTML = trialsFootHTML(v); // escaped (prove2me-view.ts)
+			if (all) setHTML(all, trusted(trialsFootHTML(v))); // escaped (prove2me-view.ts)
 			trialsBox.dataset.source = 'live';
 		}
 		openTrial(false);
@@ -709,7 +710,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 			return a ? `${a.closest<HTMLElement>('[data-now-trial]')?.dataset.nowTrial}|${a.getAttribute('href')}` : '';
 		})();
 		// every value escaped (prove2me-now.ts); one line per leaf, linking to its page (2026-11-29)
-		tpl.innerHTML = nowBlocksHTML(docs, tasks, { ...ctx, compact: true });
+		setHTML(tpl, trusted(nowBlocksHTML(docs, tasks, { ...ctx, compact: true })));
 		const blocks = [...tpl.content.children] as HTMLElement[];
 		const asof = nowBox.querySelector<HTMLElement>('[data-now-asof]')!;
 		nowBox.append(probes); // out of the old blocks before they go
@@ -742,8 +743,8 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 		const card = document.querySelector<HTMLElement>('[data-p2m-scorecard]');
 		if (card) {
 			const sc = leafScoreHTML(v); // escaped (prove2me-view.ts)
-			card.querySelector('tbody')!.innerHTML = sc.body;
-			card.querySelector('tfoot')!.innerHTML = sc.foot;
+			setHTML(card.querySelector('tbody')!, trusted(sc.body));
+			setHTML(card.querySelector('tfoot')!, trusted(sc.foot));
 			card.dataset.source = 'live';
 		}
 		document.querySelectorAll<HTMLElement>('[data-p2m-leaf-total]').forEach((e) => (e.textContent = String(v.all.leaves)));
@@ -752,9 +753,9 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 		// the list only while it is open (drawn again when it opens)
 		if (!leafList?.open) return;
 		const filters = leafList.querySelector<HTMLElement>('[data-p2m-filters]');
-		if (filters) filters.innerHTML = leafFiltersHTML(v);
+		if (filters) setHTML(filters, trusted(leafFiltersHTML(v)));
 		const body = leafList.querySelector<HTMLElement>('[data-p2m-leaf-table] tbody');
-		if (body) body.innerHTML = leafRowsHTML(v);
+		if (body) setHTML(body, trusted(leafRowsHTML(v)));
 		reapplyLeaves();
 	};
 	const loadNow = async () => {

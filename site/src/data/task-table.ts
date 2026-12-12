@@ -8,7 +8,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { esc } from './html';
+import { esc, setHTML, trusted } from './html';
 
 export type TaskState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 
@@ -266,7 +266,7 @@ export function attachTaskTable(box: HTMLElement, o: TaskTableOptions, rows: Tas
 			const b = body();
 			if (!b) return;
 			all = mergeRows(rows, live);
-			b.innerHTML = bodyHTML(all, o, new Set(live.map((r) => r.id)));
+			setHTML(b, trusted(bodyHTML(all, o, new Set(live.map((r) => r.id)))));
 			fillSelects();
 			apply();
 		},

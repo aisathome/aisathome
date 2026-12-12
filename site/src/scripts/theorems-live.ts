@@ -2,6 +2,7 @@
 // and every minute while the tab is visible, the page's parts drawn again with the build's renderers
 // (prove2me-theorems.ts). When the gateway does not answer, the page keeps what it shows.
 // SPDX-License-Identifier: Apache-2.0
+import { setHTML, trusted } from '../data/html';
 import { mountAcceptedChart } from '../data/prove2me-chart';
 import { fetchRecords, getJSON, type History, type Records } from '../data/prove2me-records';
 import { proofLeaf, proofTasksHTML } from '../data/prove2me-proof';
@@ -23,7 +24,7 @@ function drawTasks(live: Records, v: TheoremsView, known: Known) {
 	if (!box || !known.leaf) return;
 	const t = v.theorems.find((x) => x.leaf === known.leaf);
 	if (t?.kind === 'reuse') {
-		box.innerHTML = '';
+		box.replaceChildren();
 		box.dataset.source = 'live';
 		return;
 	}
@@ -31,7 +32,7 @@ function drawTasks(live: Records, v: TheoremsView, known: Known) {
 	const l = proofLeaf(known.history, live, [], { leaf: t.leaf, trial: t.trial });
 	if (!l) return;
 	const open = box.querySelector<HTMLDetailsElement>('details[data-leaf-tasks]')?.open;
-	box.innerHTML = proofTasksHTML(l); // every value escaped (prove2me-live.ts, prove2me-outlines.ts)
+	setHTML(box, trusted(proofTasksHTML(l))); // every value escaped (prove2me-live.ts, prove2me-outlines.ts)
 	box.dataset.source = 'live';
 	const table = box.querySelector<HTMLDetailsElement>('details[data-leaf-tasks]');
 	if (table && open !== undefined) table.open = open;
@@ -43,7 +44,7 @@ function mountBars(bars: TrialBar[]) {
 	const box = fig?.querySelector<HTMLElement>('[data-th-bars-svg]');
 	let data = bars;
 	const draw = () => {
-		if (box && data.length && box.clientWidth > 0) box.innerHTML = trialBarsSVG(data, box.clientWidth);
+		if (box && data.length && box.clientWidth > 0) setHTML(box, trusted(trialBarsSVG(data, box.clientWidth)));
 	};
 	draw();
 	let frame = 0;
@@ -58,7 +59,7 @@ function mountBars(bars: TrialBar[]) {
 		fig.dataset.source = 'live';
 		draw();
 		const rows = fig.querySelector<HTMLElement>('[data-th-bars-rows]');
-		if (rows) rows.innerHTML = trialBarRowsHTML(next);
+		if (rows) setHTML(rows, trusted(trialBarRowsHTML(next)));
 	};
 }
 
@@ -66,7 +67,7 @@ function draw(v: TheoremsView, known: Known) {
 	const set = (sel: string, html: string) => {
 		const e = document.querySelector<HTMLElement>(sel);
 		if (e) {
-			e.innerHTML = html; // every value escaped (prove2me-theorems.ts)
+			setHTML(e, trusted(html)); // every value escaped (prove2me-theorems.ts)
 			e.dataset.source = 'live';
 		}
 	};
