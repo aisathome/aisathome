@@ -53,6 +53,7 @@ type doc struct {
 }
 
 func TestUnknown(t *testing.T) {
+	_ = doc{}.hidden // an unexported field is no key: the cases below ask for it by name
 	for _, c := range []struct {
 		name, in string
 		want     []string
