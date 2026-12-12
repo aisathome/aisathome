@@ -5,6 +5,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -137,21 +138,28 @@ type Config struct {
 }
 
 // ParseConfig reads a config file's JSON. A key that Config has no field for is an error naming
-// every such key by its path ("accounts.emial", "keys.*.rmp", "projects[1].qouta"; a map's keys, API
-// keys and node tokens, are written "*" and never shown), so a misspelt setting never becomes its
-// default without a word. Removed fields that are still accepted (removed.go) are fields, not unknown.
+// every such key by its path ("accounts.emial", "keys.*.rmp", "projects[1].daily_tokns"), so a misspelt
+// setting never becomes its default without a word. The error is safe to log: a map's keys (API keys
+// and node tokens) are written "*", and an unknown key whose name is no setting's, which could be a
+// secret at the wrong place, is written by its length only (jsonkeys.Unknown). Removed fields that
+// are still accepted (removed.go) are fields, not unknown. A value of the wrong type is reported
+// together with the unknown keys, not instead of them.
 func ParseConfig(raw []byte) (Config, error) {
-	var cfg Config
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return Config{}, err
-	}
 	unknown, err := jsonkeys.Unknown(raw, reflect.TypeFor[Config]())
 	if err != nil {
 		return Config{}, err
 	}
+	var errs []error
+	var cfg Config
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		errs = append(errs, err)
+	}
 	if len(unknown) > 0 {
-		return Config{}, fmt.Errorf("config keys the gateway does not know: %s (check the spelling, or remove them; docs/gateway.md names every key)",
-			strings.Join(unknown, ", "))
+		errs = append(errs, fmt.Errorf("config keys the gateway does not know: %s (check the spelling, or remove them; docs/gateway.md names every key)",
+			strings.Join(unknown, ", ")))
+	}
+	if len(errs) > 0 {
+		return Config{}, errors.Join(errs...)
 	}
 	return cfg, nil
 }
