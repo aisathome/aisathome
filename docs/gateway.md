@@ -684,7 +684,8 @@ public one, so a leaked key can neither pose as other users nor be used as an or
 Point Open WebUI at `http://<gateway>:8081/v1` over a private network and never publish that
 port. The front-end key's `only_operator` also binds the accounts it carries. Its `user_limits`
 (`rpm`, `concurrent`, `tokens_per_day`, as for a key) are the limits of each user behind it who has no
-account; without `user_limits` those users have none.
+account; without `user_limits` those users have none of their own. The front-end key's own `rpm` and
+`concurrent` still hold for all of them together.
 
 With accounts, Open WebUI logs users in from headers set by the gateway's
 `/account/auth` (`X-Auth-Email`, `X-Auth-Role`). That is safe only if the reverse proxy
