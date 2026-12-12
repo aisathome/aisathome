@@ -6,6 +6,7 @@
 // page's charts (pressure-chart.ts): gridlines at 0, half and the top, the first and last date under the plot, a title
 // per point. Real dates only: the line stops at the data's time, nothing is projected.
 // SPDX-License-Identifier: Apache-2.0
+import { esc } from './html';
 import type { ScienceView } from './prove2me-records';
 import { plainTitle } from './prove2me-view';
 import { nice } from './pressure-chart';
@@ -29,7 +30,6 @@ export interface AcceptedSeries {
 
 const DAY = 86400000;
 const ms = (iso: string) => Date.parse(iso.length === 10 ? `${iso}T00:00:00Z` : iso);
-const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** "25 Nov" in UTC. */
 export const shortDay = (iso: string) => {

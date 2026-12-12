@@ -6,6 +6,7 @@
 // (theorems/[leaf].astro); this is the page of every other leaf, drawn by the build and again in the browser from the
 // gateway's records (scripts/leaf-live.ts) with the same functions.
 // SPDX-License-Identifier: Apache-2.0
+import { esc } from './html';
 import { FROZEN_THROUGH, day, trialQueue, type TasksView } from './prove2me-current';
 import { liveLeaves, taskTableHTML } from './prove2me-live';
 import { leafPlan, leafPlanHTML } from './prove2me-outlines';
@@ -15,7 +16,6 @@ import { benchName } from './prove2me-status';
 import { pageLeaf } from './prove2me-theorems';
 import { leafIdHTML, type FrozenTrial } from './prove2me-view';
 
-const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 /** A run's state, and a leaf's: the best of its runs, a run going on first. */
 export type LeafState = 'running' | 'queued' | 'proved' | 'reused' | 'not_proved' | 'stopped';

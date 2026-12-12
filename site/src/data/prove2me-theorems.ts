@@ -11,6 +11,7 @@
 // not prove2me's acceptance and is not counted here (the prove2me page has it, labelled as ours).
 //
 // SPDX-License-Identifier: Apache-2.0
+import { esc } from './html';
 import { FROZEN_THROUGH, day, hhmm, theoremURL } from './prove2me-current';
 import { compact } from './prove2me-live';
 import { acceptedSeries, type AcceptedSeries } from './prove2me-chart';
@@ -196,7 +197,6 @@ export function theoremsView(h: History, live: Records | null): TheoremsView {
 
 // ---- the renderers (HTML strings, every value escaped)
 
-const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 /** GPU-hours as the page writes them: two decimals under 10, one above. */
 export const gpuH = (h: number | null) => (h === null || !Number.isFinite(h) ? '–' : h < 10 ? h.toFixed(2) : h.toFixed(1));
 const trials = (a: number, b: number) => (a === b ? `trial ${a}` : `trials ${a} to ${b}`);

@@ -1,10 +1,8 @@
 // The dev log as an RSS 2.0 feed (/devlog/rss.xml): title, link, date and summary per post.
 // Written by hand: no dependency for a few lines of XML.
 import type { APIRoute } from 'astro';
+import { esc } from '../../data/html';
 import { posts, postURL, feed } from '../../data/devlog';
-
-const esc = (s: string) =>
-	s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 
 export const GET: APIRoute = async ({ site }) => {
 	const base = (site?.href ?? 'https://aisathome.org/').replace(/\/$/, '');
