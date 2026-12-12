@@ -237,14 +237,10 @@ test('the queue bar as HTML: a part per trial or bench, alternating, escaped', (
 	assert.deepEqual(queueBarHTML(builtStatus(h)), { bar: '', labels: '' });
 });
 
-test('the build’s copy from the records: the queue and the lines, as of the build; a saved copy says so', () => {
+test('the build’s copy from the records: the queue and the lines, as of the build', () => {
 	const v = { ...statusView(withBench(), null)!, source: 'build' as const };
 	const tx = statusTexts(v, at);
 	assert.equal(tx.lines.length, 2);
 	assert.match(tx.queue, /^16 tasks in the queue/);
 	assert.equal(tx.updated, 'As of the gateway’s records at the site’s last build, 18 Nov, 14:58 UTC. The page refreshes it every minute when it can reach the gateway.');
-	assert.equal(
-		statusTexts({ ...v, saved: true }, at).updated,
-		'As of a saved copy of the gateway’s records, 18 Nov, 14:58 UTC: the gateway did not answer the site’s last build. The page refreshes it every minute when it can reach the gateway.',
-	);
 });

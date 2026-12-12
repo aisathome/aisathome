@@ -15,8 +15,8 @@ uses for a reuse (kind reuse, reuses, relation), by the result's public id with 
 --gateway picks the gateway (default https://api.aisathome.org; staging:
 https://api.staging.aisathome.org). The key is read from --key-file and sent only in the
 Authorization header; nothing here prints it. A run changes only what differs, so a second run
-changes nothing. --records rewrites a file of the gateway's public records (the site's committed copy,
-site/src/data/science/prove2me-records.json) as the gateway answers after the backfill: every
+changes nothing. --records rewrites a file of the gateway's public records (a site test fixture,
+site/tests/fixtures/prove2me-records-*.json) as the gateway answers after the backfill: every
 result gets `reuse` (null when it has none). Standard library only.
 """
 

@@ -61,10 +61,9 @@ export const isBench = (label: string | undefined) => BENCH_LABEL.test(label ?? 
 export const benchName = (label: string) => `Bench ${label.replace(/^bench-/, '')}`;
 
 export interface StatusView {
-	/** live: the browser's, from the gateway now; build: the records the site's build fetched (or, `saved`, its committed
-	 * copy when the gateway did not answer the build), else the build's history alone (no queue). */
+	/** live: the browser's, from the gateway now; build: the records the site's build fetched, else the build's history
+	 * alone (no queue). */
 	source: 'build' | 'live';
-	saved?: boolean;
 	/** The newest time of the data shown (ISO). */
 	updated: string;
 	/** Every open trial, oldest first; empty when none is open. */
@@ -249,9 +248,7 @@ export function statusTexts(v: StatusView, now: Date = new Date()) {
 	const asOf =
 		v.queue === null
 			? `As of the site’s last build, ${shortDay(v.updated)}, ${hm}.`
-			: v.saved
-				? `As of a saved copy of the gateway’s records, ${shortDay(v.updated)}, ${hm}: the gateway did not answer the site’s last build.`
-				: `As of the gateway’s records at the site’s last build, ${shortDay(v.updated)}, ${hm}.`;
+			: `As of the gateway’s records at the site’s last build, ${shortDay(v.updated)}, ${hm}.`;
 	const updated =
 		v.source === 'build'
 			? v.nodes

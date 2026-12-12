@@ -661,9 +661,10 @@ jobs:
     container: docker.io/library/node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
     env:
       ASTRO_TELEMETRY_DISABLED: "1"
-      # the committed prove2me records (site/src/data/prove2me-build.ts), not the live gateway's: CI
-      # does not depend on production, and a run checks the same pages each time
-      P2M_RECORDS: snapshot
+      # fixed prove2me records (site/src/data/prove2me-build.ts), not the live gateway's: CI does not
+      # depend on production, and a run checks the same pages each time. Without P2M_RECORDS the build
+      # reads the gateway and fails when it cannot.
+      P2M_RECORDS: tests/fixtures/prove2me-records-2026-11-27.json
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

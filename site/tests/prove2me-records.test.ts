@@ -315,7 +315,7 @@ test('the submissions table: newest trial first, the newest submission first wit
 
 test('a reuse the gateway records: N18 (trial 9) imports a theorem another prover had proved, so it is a reuse, not a proof by the model', async () => {
 	const { recordsOf } = await import('../src/data/prove2me-build');
-	const snap = (await import('../src/data/science/prove2me-records.json')).default;
+	const snap = (await import('./fixtures/prove2me-records-2026-11-27.json')).default;
 	const raw18 = (snap as { results: { results: { item: string }[] } }).results.results.find((r) => r.item === 'p2m-faf1e3')!;
 	// the gateway's reuse record decides, whatever the labels say (a writer from before the record called it a proof)
 	const asProof = { ...raw18, labels: { alias: 'N18', kind: 'proof', trial: 't9' } };
@@ -331,7 +331,7 @@ test('a reuse the gateway records: N18 (trial 9) imports a theorem another prove
 	const odd = parseResults({ results: [{ ...noRecord, reuse: { name: 'X.y', url: 'https://evil.example/x', author: 'two words' } }, { ...noRecord, id: 'r-2', reuse: { url: 'https://prove2.me/theorems/896d696c-1e18-4de1-b5bd-ab3d52a97871' } }] })!.items;
 	assert.deepEqual(odd[0].reuse, { name: 'X.y' });
 	assert.equal(odd[1].reuse, null);
-	// the page's numbers from the committed records (after the backfill): N02, N05 and N18 are reuses, not proofs
+	// the page's numbers from the records of 2026-11-27 (after the backfill): N02, N05 and N18 are reuses, not proofs
 	const live = recordsOf(snap)!;
 	const v = scienceView(h, live);
 	const reuses = v.submissions.filter((s) => s.kind === 'reuse').map((s) => s.alias).sort();
