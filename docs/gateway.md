@@ -6,9 +6,10 @@ nodes is in `protocol/PROTOCOL.md`.
 
 The config file is JSON (`-config gateway.json`). **A key the gateway does not know is an error**: it
 does not start, and a reload (SIGHUP) keeps the config in use, with every such key named in the
-message by its path (`accounts.emial`, `keys.*.rmp`, `projects[1].qouta`; `*` stands for an API key or
-node token, which the message never shows). So a misspelt setting never becomes its default without a
-word. `aisathome-gateway -config gateway.json -check` reads the file the same way, says `config ok` or
+message by its path (`accounts.emial`, `keys.*.rmp`, `projects[1].daily_tokns`; `*` stands for an API key or
+node token, which the message never shows; an unknown key whose name is nowhere near a setting's could
+be a secret at the wrong place, so only its length is shown: `keys.*.<unknown key, 19 characters>`). So
+a misspelt setting never becomes its default without a word. `aisathome-gateway -config gateway.json -check` reads the file the same way, says `config ok` or
 names the keys, and exits without starting anything: run a new release with it against the config in
 use before the release replaces the running gateway. It checks the file's JSON and its keys, not the
 values (those are checked at start). Removed fields that are still accepted and ignored are listed

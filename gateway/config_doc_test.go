@@ -19,7 +19,8 @@ var configDocs = []string{"../docs/gateway.md", "../docs/modelcheck.md"}
 // Config) is named in the docs, so a setting cannot exist only in the code. A key counts as named
 // when its own name (the last part of its path) stands as a whole word in code: between backticks or
 // in a fenced block, as `idle_timeout_seconds`, `accounts.admins` or "admins": [...] in an example.
-// That is deliberately no more than a name check: it cannot tell two keys of the same name apart
+// A word runs over letters, digits, "_", "-" and "/", so the "operator" of /operator-terms or the
+// "rpm" of the flag -rpm name no key. That is deliberately no more than a name check: it cannot tell two keys of the same name apart
 // (`id`, `file`), nor say whether the text is right; it catches the key nobody wrote down.
 //
 // A new key fails here until it is documented; there is no list of exceptions to add it to.
@@ -41,7 +42,7 @@ func TestConfigKeysDocumented(t *testing.T) {
 		}
 	}
 	words := map[string]bool{}
-	for _, w := range regexp.MustCompile(`[A-Za-z0-9_]+`).FindAllString(code.String(), -1) {
+	for _, w := range regexp.MustCompile(`[A-Za-z0-9_/-]+`).FindAllString(code.String(), -1) {
 		words[w] = true
 	}
 	keys := jsonkeys.Keys(reflect.TypeFor[Config]())

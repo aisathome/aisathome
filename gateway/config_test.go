@@ -34,12 +34,12 @@ func TestParseConfigUnknownKeys(t *testing.T) {
 		"keys": {"sk-secret-key": {"user": "bob", "rmp": 3}},
 		"node_tokens": {"tok-secret": {"operator": "op", "node": "n1"}},
 		"accounts": {"file": "a.json", "emial": {}, "limits": {"tokens_a_day": 1}},
-		"projects": [{"id": "lab"}, {"id": "lab2", "qouta": 1}]
+		"projects": [{"id": "lab"}, {"id": "lab2", "daily_tokns": 1}]
 	}`))
 	if err == nil {
 		t.Fatal("unknown keys: no error")
 	}
-	for _, want := range []string{"queue_timeout_second ", "keys.*.rmp", "node_tokens.*.node", "accounts.emial", "accounts.limits.tokens_a_day", "projects[1].qouta"} {
+	for _, want := range []string{"queue_timeout_second ", "keys.*.rmp", "node_tokens.*.node", "accounts.emial", "accounts.limits.tokens_a_day", "projects[1].daily_tokns"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the error does not name %s: %v", want, err)
 		}
@@ -50,8 +50,26 @@ func TestParseConfigUnknownKeys(t *testing.T) {
 		}
 	}
 
+	// A key that is no setting's name could be a secret at the wrong place: only its length is shown.
+	_, err = ParseConfig([]byte(`{"keys": {"sk-a": {"user": "bob", "sk-Other-Secret-Key": {"user": "eve"}}}, "tok-0123456789abcdef": "op"}`))
+	if err == nil || !strings.Contains(err.Error(), "keys.*.<unknown key, 19 characters>") || !strings.Contains(err.Error(), "<unknown key, 20 characters>") ||
+		strings.Contains(err.Error(), "sk-Other") || strings.Contains(err.Error(), "tok-0123") {
+		t.Errorf("a secret as a key: got %v", err)
+	}
+	// A repeated key: encoding/json reads both objects into the same map, so the first one counts.
+	if _, err := ParseConfig([]byte(`{"keys": {"sk-a": {"user": "bob", "only_operatr": "me"}}, "keys": {}}`)); err == nil || !strings.Contains(err.Error(), "keys.*.only_operatr") {
+		t.Errorf("a misspelt key in the first of two keys objects: got %v", err)
+	}
+	// encoding/json does not read "node_İd" into node_id, so it is unknown, not a bound token.
+	if _, err := ParseConfig([]byte(`{"node_tokens": {"tok": {"operator": "op", "node_\u0130d": "n1"}}}`)); err == nil || !strings.Contains(err.Error(), "node_tokens.*.node_") {
+		t.Errorf("a key that differs by more than letter case: got %v", err)
+	}
+
 	if _, err := ParseConfig([]byte(`{"max_queued": "many"}`)); err == nil || strings.Contains(err.Error(), "does not know") {
 		t.Errorf("a value of the wrong type: got %v, want encoding/json's error", err)
+	}
+	if _, err := ParseConfig([]byte(`{"max_queued": "many", "state_dri": "s"}`)); err == nil || !strings.Contains(err.Error(), "max_queued") || !strings.Contains(err.Error(), "state_dri") {
+		t.Errorf("a wrong type and a misspelt key: got %v, want both named", err)
 	}
 	if _, err := ParseConfig([]byte(`{"max_queued": `)); err == nil {
 		t.Error("broken JSON: no error")
