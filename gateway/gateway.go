@@ -386,7 +386,7 @@ func (g *Gateway) startBackground() {
 		sample = time.Minute
 	}
 	g.every(sample, func() { g.hist.sample(g.nodesOnline(), time.Now()) })
-	g.every(pressureSampleEvery, func() { g.press.sample(g.pressureNow(), time.Now()) })
+	g.every(pressureSampleEvery, func() { g.press.sample(g.pressureNow(nil), time.Now()) })
 	if g.mc != nil {
 		g.mcStart()
 	}

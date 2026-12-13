@@ -426,14 +426,14 @@ func TestPressureNowMinNodeCtx(t *testing.T) {
 		g.addNodeForTest(&nodeConn{id: id, operator: "op-" + id, pending: map[string]*pendingReq{}, closed: make(chan struct{}),
 			models: []protocol.ModelInfo{{Name: "m-" + id, Roles: []string{"agent"}, Slots: 1, Ctx: ctx}}})
 	}
-	if s := g.pressureNow(); s.Slots != 2 || s.ScienceSlots != 1 {
+	if s := g.pressureNow(nil); s.Slots != 2 || s.ScienceSlots != 1 {
 		t.Fatalf("slots %d, science slots %d: want 2 and 1", s.Slots, s.ScienceSlots)
 	}
 	// A node's slots count only as far as its model with the context has them.
 	g.editRoutingForTest(func(rs *routingView) {
 		rs.node["big"].models = append(rs.node["big"].models, protocol.ModelInfo{Name: "m-q3", Roles: []string{"agent"}, Slots: 8, Ctx: 81920})
 	})
-	if s := g.pressureNow(); s.Slots != 9 || s.ScienceSlots != 1 {
+	if s := g.pressureNow(nil); s.Slots != 9 || s.ScienceSlots != 1 {
 		t.Fatalf("with an 8-slot small model beside: slots %d, science slots %d: want 9 and 1", s.Slots, s.ScienceSlots)
 	}
 }

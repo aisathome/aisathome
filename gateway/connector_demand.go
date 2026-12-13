@@ -40,15 +40,15 @@
 // BOINC bridge after unconnected_minutes), which ends it.
 //
 // "Unsent" are created pilots no machine has taken yet (not bound). The science number is the one
-// runner autoscaling starts from, seen from the other side: there, demand is open tasks bounded by
-// GPU slots; here, pilots are bounded by what runners can feed. Neither grows the other from
-// nothing: the runner pool's minimum size seeds both.
+// runner autoscaling starts from, seen from the other side: there, reach (below) is open
+// tasks bounded by the GPU slots online and those pilots can still bring; here, pilots are bounded by
+// what runners can feed. So open tasks bring runners, whose waiting workers bring pilots.
 //
 // A worker waiting at its runner's slot gate (harness slotgate.py: the project's leased model tasks
 // fill per_slot × the slots online) claims nothing, so without a word it would not count, and no
 // pilot could be asked for while any GPU is online: the slots would cap the sessions that count at
 // what they already serve. The gate says it waits (a claim with waiting, tasks_http.go), and such a
-// worker counts as active. It does not feed runner autoscaling, whose demand (pressure.go) counts
+// worker counts as active. It does not feed runner autoscaling, whose reach (below) counts
 // no workers: a waiting worker asks for GPUs, never for more runners. The sessions need no cap of
 // their own by the tasks not yet leased: a leased task beyond the slots online waits for one too,
 // and the sessions the slots serve are taken off as "have".
@@ -338,10 +338,148 @@ func (g *Gateway) handleConnectorDemand(w http.ResponseWriter, r *http.Request) 
 	if c == nil {
 		return
 	}
-	d, err := g.demand(c, g.pilotNow())
+	now := g.pilotNow()
+	g.press.asked.Store(c.ID, now) // a connector that asks brings pilots (reach, below)
+	d, err := g.demand(c, now)
 	if err != nil {
 		taskError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, d)
+}
+
+// Reach: the science capacity a runner pool can be sized by, the GPUs pilots can still bring included
+// (GET /v1/stats/pressure: now.pilot_slots and now.reach; pressureNow).
+//
+// demand (pressure.go) is min(open tasks, the science slots online). A runner pool sized by it never
+// outgrows the GPUs online, while pilots are asked for (above) only for the sessions runner workers could
+// feed beyond those slots: each side sized itself by the other, so neither grew, and tasks waited while
+// every GPU online was busy and no pilot was wanted. reach counts the slots the connectors can still
+// bring too, in sessions, as the pilots' demand counts them:
+//
+//	pilot_slots = Σ over the connectors whose pilots may serve a public project with open tasks:
+//	              coming + room (a pilot is one slot), where
+//	              coming = its pilots created (unsent) or bound and not connected yet (not unconnected)
+//	              room   = min(max_pilots − its pilots not ended, mint_per_hour − those created in the
+//	                       last hour, the spend cap − its pilots not ended)
+//	              and 0 for a connector that brings none now: it has not asked for its demand for
+//	              connectorLiveFor (no bridge runs), or a pilot of it was unsent for pilotUnsentStale
+//	              in the last pilotStaleHold and none was bound since (no machine takes its pilots)
+//	reach       = Σ per project min(open tasks, spo × its science slots online
+//	                                 + Σ sessions_per_slot × pilot slots of the connectors that may serve it)
+//	              capped by spo × the slots of the nodes the projects with work may use
+//	              + Σ sessions_per_slot × pilot_slots
+//	spo         = the largest sessions_per_slot of the connectors (defaultSessionsPerSlot without one)
+//
+// Runners sized by reach (ceil(reach / workers per runner)) grow with the open tasks up to the GPUs that
+// can still come; their workers wait at their slot gates, the demand above asks for pilots, and the
+// pilots that connect are slots online. When no pilot can come, reach is the sessions of the slots online
+// alone. The hold after pilots were left unsent keeps a runner pool from growing for pilots again and
+// again where no machine takes them (the connector cancels the unsent ones once the waiting workers are
+// gone, which alone would clear the signal within minutes); a pilot bound ends it at once. unsent_buffer
+// paces the creation of pilots and caps none, so it is not counted.
+
+const (
+	// pilotUnsentStale: a pilot unsent this long says no machine takes the connector's pilots now. A
+	// machine that asks for work takes one within minutes.
+	pilotUnsentStale = 30 * time.Minute
+	// pilotStaleHold: after that, the connector brings no pilot to reach for this long, unless one is bound.
+	pilotStaleHold = 3 * time.Hour
+	// connectorLiveFor: a connector that has not asked for its demand this long brings no pilot to reach.
+	// The BOINC bridge asks every minute.
+	connectorLiveFor = 10 * time.Minute
+)
+
+// pilotReach is the pilot slots one connector can still bring now (pilotsToCome).
+type pilotReach struct {
+	c     *connector
+	slots int
+}
+
+// connectorAsked reports whether connector id asked for its demand in the connectorLiveFor before now.
+func (p *pressure) connectorAsked(id string, now time.Time) bool {
+	v, ok := p.asked.Load(id)
+	return ok && now.Sub(v.(time.Time)) < connectorLiveFor
+}
+
+// pilotsToCome is how many pilots c can still bring now: coming + room (Reach, above), 0 when it brings
+// none. spend is the gateway's spend cap (nil: none). It reads the science database; the caller holds
+// no lock.
+func (c *connector) pilotsToCome(sci *scienceDB, spend func(string) (int, bool), press *pressure, now time.Time) int {
+	if c.MaxPilots <= 0 || !press.connectorAsked(c.ID, now) {
+		return 0
+	}
+	since := now.Add(-pilotStaleHold)
+	stale, bound, err := sci.unsentRecord(c.ID, now, since)
+	if err != nil || (stale.After(since) && bound.Before(stale)) {
+		return 0 // no machine took its pilots lately
+	}
+	byTier, recent, err := sci.pilotCounts(c.ID, now) // all but the chat pilots
+	if err != nil {
+		return 0
+	}
+	chat, err := sci.openChatPilots(c.ID)
+	if err != nil {
+		return 0
+	}
+	taken, coming := len(chat), 0 // pilots not ended (each holds a place under max_pilots), those on their way
+	for _, by := range byTier {
+		for st, n := range by {
+			taken += n
+			if st == PilotCreated || st == PilotBound { // bound: not yet unconnected (pilotCounts)
+				coming += n
+			}
+		}
+	}
+	room := min(max(0, c.MaxPilots-taken), max(0, c.MintPerHour-recent))
+	if spend != nil {
+		if l, ok := spend(c.ID); ok {
+			room = min(room, max(0, l-taken))
+		}
+	}
+	return coming + room
+}
+
+// reaches lists t's connectors that can still bring pilots now, with how many (pilotsToCome). A nil
+// table or database: none.
+func (t *connectorTable) reaches(sci *scienceDB, spend func(string) (int, bool), press *pressure, now time.Time) []pilotReach {
+	if t == nil || sci == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(t.byID))
+	for id := range t.byID {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	var out []pilotReach
+	for _, id := range ids {
+		if n := t.byID[id].pilotsToCome(sci, spend, press, now); n > 0 {
+			out = append(out, pilotReach{t.byID[id], n})
+		}
+	}
+	return out
+}
+
+// serves reports whether pr's pilots may serve the science route rt (a project's agent requests): its
+// rules allow a pilot of pr's connector (as the demand above asks), and some tier of it, if it has tiers,
+// has the context the project asks of a node.
+func (pr pilotReach) serves(rt *route, now time.Time) bool {
+	if !rt.allows(pr.c.pilotProbe(now, false), now) {
+		return false
+	}
+	return len(pr.c.tiers) == 0 || slices.ContainsFunc(pr.c.tiers, func(t PilotTier) bool { return ctxClears(t.Ctx, rt.minCtx) })
+}
+
+// sessionsPerSlot is spo (Reach, above): the science sessions one slot online counts for in reach.
+func (t *connectorTable) sessionsPerSlot() int {
+	s := 0
+	if t != nil {
+		for _, c := range t.byID {
+			s = max(s, c.SessionsPerSlot)
+		}
+	}
+	if s == 0 {
+		return defaultSessionsPerSlot
+	}
+	return s
 }
