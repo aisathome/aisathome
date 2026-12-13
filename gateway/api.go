@@ -464,7 +464,7 @@ func (g *Gateway) chatExecute(w http.ResponseWriter, r *http.Request, job *chatJ
 		// its own account. An account's node is only flagged (guard.Guard.FlagOnly), unless no person
 		// approves the requester's tool calls (a project's or an unattended key).
 		var gd *guard.Guard
-		if !rt.own(n) {
+		if !g.isOwn(rt, n) {
 			gd = guard.New(job.reqText, g.knownSrc)
 			gd.Installers = g.installs
 			gd.FlagOnly = flagOnlyNode(n) && !req.unattended
