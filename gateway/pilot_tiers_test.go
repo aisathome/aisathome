@@ -376,11 +376,8 @@ func TestPilotDemandRemovedTier(t *testing.T) {
 
 // A science database from before tiers (version 3) gets the column; its pilots have none.
 func TestScienceDBTierMigration(t *testing.T) {
-	all := scienceMigrations
-	defer func() { scienceMigrations = all }()
 	dir := t.TempDir()
-	scienceMigrations = all[:3]
-	s, err := openScienceDB(dir)
+	s, err := openScienceDBWith(dir, scienceMigrations[:3])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,12 +386,11 @@ func TestScienceDBTierMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.close()
-	scienceMigrations = all
 	if s, err = openScienceDB(dir); err != nil {
 		t.Fatal(err)
 	}
 	defer s.close()
-	if v, _ := s.schemaVersion(); v != len(all) {
+	if v, _ := s.schemaVersion(); v != len(scienceMigrations) {
 		t.Fatalf("version %d", v)
 	}
 	p, err := s.pilot("boinc", "p-000000000001")

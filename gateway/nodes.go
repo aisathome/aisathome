@@ -278,7 +278,7 @@ func (s *AccountStore) addNodeChoosing(id, name string, now time.Time, valid fun
 		if via == ViaNodeLink {
 			how = ViaNodeLinked
 		}
-		recorded = line && a.chooseOnNodeCreate(t, how, accept)
+		recorded = line && a.chooseOnNodeCreate(t, how, accept, s.terms)
 		// The funnel's counts (funnel.go). A link that expires during its approval revokes the node
 		// again (approveLink): rare, and it stays counted.
 		d, own := f.funnelDay(t), s.isOwn(id)
@@ -308,7 +308,7 @@ func (s *AccountStore) addNodeChoosing(id, name string, now time.Time, valid fun
 func (s *AccountStore) chooseOnLink(id string, approved time.Time, accept bool) (recorded bool, err error) {
 	err = s.update(func(f *AccountsFile) error {
 		if a := f.find(id); a != nil && (a.TermsWithdrawn == nil || !a.TermsWithdrawn.After(approved)) {
-			recorded = a.chooseOnNodeCreate(approved.UTC(), ViaNodeLinked, accept)
+			recorded = a.chooseOnNodeCreate(approved.UTC(), ViaNodeLinked, accept, s.terms)
 		}
 		return nil
 	})

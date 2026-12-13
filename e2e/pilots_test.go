@@ -75,7 +75,7 @@ func (a *acctRig) pilotRecord(t *testing.T, id string) map[string]any {
 func (a *acctRig) runPilot(ctx context.Context, cred string, engine string) *node.Agent {
 	ag := node.New(node.Config{Token: cred, GatewayURL: "ws" + strings.TrimPrefix(a.gw.URL, "http") + "/v1/node/connect",
 		Upstream: engine, HealthInterval: 50 * time.Millisecond,
-		Models: []protocol.ModelInfo{{Name: "qwen3.8-27b-q4", Roles: []string{"deep"}, Slots: 1, Ctx: 32768}}}, quiet())
+		Models: []protocol.ModelInfo{{Name: "qwen3.8-27b-q4", Roles: []string{"deep"}, Slots: 1, Ctx: 32768}}}, a.logger())
 	go ag.Run(ctx)
 	return ag
 }

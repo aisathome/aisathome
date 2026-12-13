@@ -139,6 +139,12 @@ type Config struct {
 	AnonNow func() time.Time `json:"-"`
 	// PilotsNow, if set, is the pilots' clock (deadlines, credit hold, caps). For tests.
 	PilotsNow func() time.Time `json:"-"`
+	// CampaignSweepEvery, if set, replaces how often idle campaigns are looked for (five minutes;
+	// campaigns_auto.go). For tests.
+	CampaignSweepEvery time.Duration `json:"-"`
+	// OperatorTermsVersion, if set, stands in for the operator terms version the code holds
+	// (OperatorTermsVersion, chatrules.go), for this gateway and its accounts store. For tests.
+	OperatorTermsVersion string `json:"-"`
 }
 
 // ParseConfig reads a config file's JSON. A key that Config has no field for is an error naming

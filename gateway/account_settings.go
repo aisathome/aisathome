@@ -53,8 +53,11 @@ func (f *AccountsFile) migrate() {
 // servesChat is the one rule for what account a's machines serve under the chat rules (chatrules.go):
 // people's requests (chat, agents, API) as well as science only if it chose ServeChat and has accepted the
 // current operator terms. Its nodes (nodeRules.terms), its pilots (the same, and pilotScienceOnly), the
-// node rows and the account page all read it here.
-func (a *Account) servesChat() bool { return a.Serve == ServeChat && termsCurrent(a.OperatorTerms) }
+// node rows and the account page all read it here. version is the operator terms version in force
+// (AccountStore.terms, Config.termsVersion).
+func (a *Account) servesChat(version string) bool {
+	return a.Serve == ServeChat && termsCurrent(a.OperatorTerms, version)
+}
 
 // scienceChosen reports whether a chose science only (or kept it from migrate).
 func (a *Account) scienceChosen() bool { return a.Serve == ServeScience }
@@ -79,7 +82,7 @@ func (s *AccountStore) serveRules(id string) (terms, science bool) {
 	if a == nil {
 		return false, true
 	}
-	return a.servesChat(), a.Serve != ServeChat
+	return a.servesChat(s.terms), a.Serve != ServeChat
 }
 
 var errServe = errors.New("serve: science or chat")
@@ -126,7 +129,7 @@ func (s *AccountStore) ChooseServe(id, serve, via string, accept bool, now time.
 			}
 			a.Serve, a.ServeAsk = serve, false
 			if accept {
-				a.OperatorTerms = &Acceptance{Version: OperatorTermsVersion, At: now.UTC(), Via: via}
+				a.OperatorTerms = &Acceptance{Version: s.terms, At: now.UTC(), Via: via}
 			}
 			return nil
 		}

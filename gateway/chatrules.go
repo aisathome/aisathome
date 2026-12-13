@@ -25,6 +25,7 @@
 package gateway
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -35,9 +36,14 @@ import (
 // OperatorTermsVersion is the version of the operator terms a node's account must have accepted. A new
 // version needs a new acceptance: change it only together with the text below.
 //
-// A version starting with "draft-" never counts as accepted (termsFinal): a draft is no contract. It is a
-// variable only so that tests can stand in other versions.
-var OperatorTermsVersion = "2026-11-19"
+// A version starting with "draft-" never counts as accepted (termsFinal): a draft is no contract. Tests
+// stand in other versions with Config.OperatorTermsVersion; the gateway reads the one in force with
+// Config.termsVersion, the accounts store with AccountStore.terms.
+const OperatorTermsVersion = "2026-11-19"
+
+// termsVersion is the operator terms version in force: OperatorTermsVersion, or the config's stand-in
+// (tests).
+func (c *Config) termsVersion() string { return cmp.Or(c.OperatorTermsVersion, OperatorTermsVersion) }
 
 // The operator terms as the account page shows them above the tick: the section "Requests your node
 // answers" of the operator terms of 2026-11-19, word for word.
@@ -74,8 +80,8 @@ var OperatorTermsText = func() string {
 const UserRule = "Don't put personal data (yours or other people's) into chats: answers are computed on volunteers' machines. " +
 	"If you need a GDPR-compliant or EU-hosted service for personal data, use an established provider."
 
-// termsFinal reports whether the current operator terms are final: a draft is accepted by nobody.
-func termsFinal() bool { return !strings.HasPrefix(OperatorTermsVersion, "draft-") }
+// termsFinal reports whether the operator terms of version are final: a draft is accepted by nobody.
+func termsFinal(version string) bool { return !strings.HasPrefix(version, "draft-") }
 
 // How an acceptance was recorded (Acceptance.Via).
 const (
@@ -99,7 +105,9 @@ func (a *Acceptance) current(version string) bool { return a != nil && a.Version
 
 // termsCurrent reports whether a counts as an acceptance of the operator terms now: of the current
 // version, and that version final.
-func termsCurrent(a *Acceptance) bool { return termsFinal() && a.current(OperatorTermsVersion) }
+func termsCurrent(a *Acceptance, version string) bool {
+	return termsFinal(version) && a.current(version)
+}
 
 // ---------------------------------------------------------------- the accounts file
 
@@ -153,16 +161,16 @@ func (a *Account) optedOut() bool { return a.TermsWithdrawn != nil && a.Operator
 // (AccountStore.addNode, in the same write, or chooseOnLink once a link has the node's token; via says
 // how: ViaNodeCreated or ViaNodeLinked): ServeChat, the choice that line names, unless a chose science
 // only (that choice stands until it changes it), and with accept the operator terms too. Without accept
-// (chat_rules_off: the line names no terms) it records no acceptance. An acceptance of the current
-// version stays as it was. It reports whether anything changed.
-func (a *Account) chooseOnNodeCreate(now time.Time, via string, accept bool) bool {
+// (chat_rules_off: the line names no terms) it records no acceptance. An acceptance of version, the one
+// in force (AccountStore.terms), stays as it was. It reports whether anything changed.
+func (a *Account) chooseOnNodeCreate(now time.Time, via string, accept bool, version string) bool {
 	if a.Status != StatusActive || a.scienceOnly() {
 		return false
 	}
 	changed := a.Serve != ServeChat
 	a.Serve = ServeChat
-	if accept && !a.OperatorTerms.current(OperatorTermsVersion) {
-		a.OperatorTerms, changed = &Acceptance{Version: OperatorTermsVersion, At: now.UTC(), Via: via}, true
+	if accept && !a.OperatorTerms.current(version) {
+		a.OperatorTerms, changed = &Acceptance{Version: version, At: now.UTC(), Via: via}, true
 	}
 	return changed
 }
@@ -172,7 +180,7 @@ func (s *AccountStore) operatorTerms(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a := s.f.find(id)
-	return a != nil && termsCurrent(a.OperatorTerms)
+	return a != nil && termsCurrent(a.OperatorTerms, s.terms)
 }
 
 // connectorTerms records that connector's user accepted the operator terms (version) at at, on the
@@ -199,7 +207,7 @@ func (s *AccountStore) connectorTerms(connector, user, version string, at, now t
 		if (a.OperatorTerms == nil || !at.Before(a.OperatorTerms.At)) && (a.TermsWithdrawn == nil || at.After(*a.TermsWithdrawn)) {
 			a.OperatorTerms, applied = &Acceptance{Version: version, At: at.UTC(), Via: viaConnector + connector}, true
 		}
-		terms = termsCurrent(a.OperatorTerms)
+		terms = termsCurrent(a.OperatorTerms, s.terms)
 		return nil
 	})
 	return unclaimed, applied, terms, err
@@ -228,7 +236,8 @@ func (g *Gateway) rulesFor(account string, tok NodeToken) nodeRules {
 	case account != "" && g.accounts != nil:
 		r.terms, r.science = g.accounts.serveRules(account)
 	case account == "":
-		r.terms = termsFinal() && tok.OperatorTerms == OperatorTermsVersion
+		v := g.cfg.termsVersion()
+		r.terms = termsFinal(v) && tok.OperatorTerms == v
 	}
 	return r
 }
@@ -326,7 +335,7 @@ func (g *Gateway) handleConnectorTerms(w http.ResponseWriter, r *http.Request) {
 		kind = "unclaimed"
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"recorded": applied, "current": terms,
-		"current_version": OperatorTermsVersion, "account_kind": kind})
+		"current_version": g.cfg.termsVersion(), "account_kind": kind})
 }
 
 // connectorClockSkew: how far ahead of the gateway's clock a connector's accepted_at may be.
@@ -368,7 +377,7 @@ func (g *Gateway) handleOperatorTerms(w http.ResponseWriter, r *http.Request) {
 		msg = "A closed account cannot change this."
 	case serve != ServeChat && serve != ServeScience:
 		msg = "Choose science only, or science, chat and API."
-	case serve == ServeChat && g.chatRulesOn() && r.FormValue("version") != OperatorTermsVersion:
+	case serve == ServeChat && g.chatRulesOn() && r.FormValue("version") != g.cfg.termsVersion():
 		msg = "The operator terms changed while the page was open. Read them again, then choose."
 	case serve == ServeChat && a.Status != StatusActive:
 		msg = "Your account can serve chat and API once it is let in."
@@ -394,10 +403,10 @@ func (g *Gateway) handleOperatorTerms(w http.ResponseWriter, r *http.Request) {
 // line says the form showed it, accept that it named the current operator terms too. With the rules on
 // the line is the terms version; with them off it is serve=chat and names no terms. A form from the
 // other mode counts for nothing, so a page opened while the rules were off never stands for consent to
-// terms it did not show.
-func nodeFormLine(r *http.Request, rulesOn bool) (line, accept bool) {
+// terms it did not show. version is the operator terms version in force.
+func nodeFormLine(r *http.Request, rulesOn bool, version string) (line, accept bool) {
 	if rulesOn {
-		line = r.FormValue("terms") == OperatorTermsVersion
+		line = r.FormValue("terms") == version
 		return line, line
 	}
 	return r.FormValue("serve") == ServeChat, false
@@ -408,14 +417,15 @@ func (g *Gateway) chatRulesData(d *pageData) {
 	a := d.Account
 	d.RulesOn = g.chatRulesOn()
 	d.TermsIntro, d.TermsPoints, d.TermsClose = operatorTermsIntro, operatorTermsPoints, operatorTermsClose
-	d.TermsVersion, d.TermsDraft = OperatorTermsVersion, !termsFinal()
-	d.TermsAccepted = a.OperatorTerms.current(OperatorTermsVersion)
+	v := g.cfg.termsVersion()
+	d.TermsVersion, d.TermsDraft = v, !termsFinal(v)
+	d.TermsAccepted = a.OperatorTerms.current(v)
 	d.TermsOutdated = a.OperatorTerms != nil && !d.TermsAccepted
 	d.TermsURL = OperatorTermsURL
 	d.ScienceOnly = a.scienceOnly()
 	d.ChoseChat = a.Serve == ServeChat && !d.ScienceOnly
 	d.ServeAsk = a.ServeAsk
-	d.ServesChat = a.servesChat()
+	d.ServesChat = a.servesChat(v)
 	if !d.RulesOn { // no operator terms: the choice alone
 		d.ServesChat = d.ChoseChat
 	}

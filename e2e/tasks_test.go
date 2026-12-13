@@ -391,7 +391,7 @@ func (l *queueGateway) restart(t *testing.T) {
 	if err := l.g.Close(); err != nil {
 		t.Fatal(err)
 	}
-	g, err := gateway.New(l.cfg, quiet())
+	g, err := gateway.New(l.cfg, quiet(t))
 	if err != nil {
 		t.Fatal(err)
 	}

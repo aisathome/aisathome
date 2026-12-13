@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -95,6 +96,7 @@ type rig struct {
 	front    *httptest.Server // the private listener for front-end (forward_users) keys
 	usageLog string
 	cancel   context.CancelFunc
+	logs     io.Writer // where its gateway and node agents log: the test's captureLogs buffer, or nowhere
 }
 
 // keysCheck is how often a rig's gateway reads its keys file and its accounts file again and applies
@@ -127,14 +129,15 @@ func newRigCfg(t *testing.T, mod func(*gateway.Config), engines ...*httptest.Ser
 	if mod != nil {
 		mod(&cfg)
 	}
-	g, err := gateway.New(cfg, quiet())
+	logs := testLogs(t)
+	g, err := gateway.New(cfg, logTo(logs))
 	if err != nil {
 		t.Fatal(err)
 	}
 	gw := httptest.NewServer(g.Handler())
 	front := httptest.NewServer(g.FrontendHandler())
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &rig{g: g, gw: gw, front: front, usageLog: usage, cancel: cancel}
+	r := &rig{g: g, gw: gw, front: front, usageLog: usage, cancel: cancel, logs: logs}
 	t.Cleanup(func() { cancel(); gw.Close(); front.Close(); g.Close() })
 	for i, e := range engines {
 		r.startNode(ctx, fmt.Sprintf("node-%d", i), "node-token", e, 2)
@@ -143,12 +146,35 @@ func newRigCfg(t *testing.T, mod func(*gateway.Config), engines ...*httptest.Ser
 	return r
 }
 
-// logSink receives all gateway and node logs (debug level); tests that check for leaks
-// swap in a buffer.
-var logSink io.Writer = io.Discard
+// captureLogs gives test t a buffer that receives every log line (debug level) of the gateways and node
+// agents it starts afterwards: tests that check for leaks call it before they build their rig. Each test
+// has its own buffer, so no test reads (or misses) another's lines.
+func captureLogs(t *testing.T) *syncBuf {
+	logs := &syncBuf{}
+	captured.Store(t, logs)
+	t.Cleanup(func() { captured.Delete(t) })
+	return logs
+}
 
-func quiet() *slog.Logger {
-	return slog.New(slog.NewTextHandler(logSink, &slog.HandlerOptions{Level: slog.LevelDebug}))
+// captured holds captureLogs' buffers by test (*testing.T → *syncBuf).
+var captured sync.Map
+
+// testLogs is where test t's gateways and node agents log: its captureLogs buffer, or nowhere.
+func testLogs(t *testing.T) io.Writer {
+	if b, ok := captured.Load(t); ok {
+		return b.(*syncBuf)
+	}
+	return io.Discard
+}
+
+// quiet is the logger for a gateway or node agent of test t (testLogs).
+func quiet(t *testing.T) *slog.Logger { return logTo(testLogs(t)) }
+
+// logger is the logger for the rig's gateway and node agents (rig.logs).
+func (r *rig) logger() *slog.Logger { return logTo(r.logs) }
+
+func logTo(w io.Writer) *slog.Logger {
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelDebug}))
 }
 
 // health answers the engine's /health endpoint; mocks call it first. /slots answers as
@@ -177,7 +203,7 @@ func (r *rig) startNodeCfg(ctx context.Context, cfg node.Config) {
 	if cfg.HealthInterval == 0 {
 		cfg.HealthInterval = 50 * time.Millisecond
 	}
-	go node.New(cfg, quiet()).Run(ctx)
+	go node.New(cfg, r.logger()).Run(ctx)
 }
 
 func (r *rig) waitNodes(t *testing.T, n int) {

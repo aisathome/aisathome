@@ -41,9 +41,7 @@ func chatHeaders(t *testing.T, r *rig, key string, stream bool, content string) 
 // An operator key gets the node and the request id, streamed or not; every attempt is logged
 // with the same request id and node; ordinary keys get neither header.
 func TestServedByOnlyForOperatorKeys(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	r := servedByRig(t, mockEngine(t, false))
 	for _, stream := range []bool{false, true} {
 		h := chatHeaders(t, r, "operator-key", stream, "hi")

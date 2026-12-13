@@ -110,7 +110,7 @@ func (s *AccountStore) pilotChatUsers(connector string, noChat map[string]bool, 
 	n := 0
 	var users []string
 	for _, a := range s.f.Accounts {
-		if a.Serve != ServeChat || !runsPilots(a.Status) || (terms && !a.servesChat()) {
+		if a.Serve != ServeChat || !runsPilots(a.Status) || (terms && !a.servesChat(s.terms)) {
 			continue
 		}
 		found := false
@@ -370,7 +370,7 @@ func (g *Gateway) handleAccountSettings(w http.ResponseWriter, r *http.Request) 
 	if a.Serve == ServeChat {
 		serve = ServeChat
 	}
-	serves := a.servesChat()
+	serves := a.servesChat(g.cfg.termsVersion())
 	if !g.chatRulesOn() { // no operator terms: the choice alone
 		serves = serve == ServeChat
 	}

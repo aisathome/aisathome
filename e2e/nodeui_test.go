@@ -42,7 +42,7 @@ func (r *rig) startAgent(ctx context.Context, id string, engine *httptest.Server
 		GatewayURL:     "ws" + strings.TrimPrefix(r.gw.URL, "http") + "/v1/node/connect",
 		HealthInterval: 50 * time.Millisecond,
 		Models:         []protocol.ModelInfo{{Name: "qwen3.8-27b-q4", Roles: []string{"deep"}, Slots: slots, Ctx: 32768}}}
-	a := node.New(cfg, quiet())
+	a := node.New(cfg, r.logger())
 	go a.Run(ctx)
 	return a
 }

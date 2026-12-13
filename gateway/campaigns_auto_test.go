@@ -293,9 +293,7 @@ func TestCampaignAutoFinishSweepsAfterRestart(t *testing.T) {
 
 // The gateway's background loop runs the sweep (real clock, an idle time of about a second).
 func TestCampaignAutoFinishLoop(t *testing.T) {
-	defer func(d time.Duration) { campaignSweepEvery = d }(campaignSweepEvery)
-	campaignSweepEvery = 20 * time.Millisecond
-	g := newTestGateway(t, Config{StateDir: t.TempDir(), Projects: []Project{{ID: "prove2me", KeySHA256: []string{keyHash(testProjectKey)},
+	g := newTestGateway(t, Config{StateDir: t.TempDir(), CampaignSweepEvery: 20 * time.Millisecond, Projects: []Project{{ID: "prove2me", KeySHA256: []string{keyHash(testProjectKey)},
 		CampaignAutoFinish: &CampaignAutoFinish{Labels: []string{"trial"}, IdleHours: 1.0 / 3600}}}})
 	defer g.Close()
 	if _, _, err := g.sci.putCampaign(&Campaign{Project: "prove2me", ID: "t11", Status: CampaignRunning}, nil, time.Now().Add(-time.Hour), nil); err != nil {

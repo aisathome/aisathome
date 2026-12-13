@@ -103,7 +103,7 @@ func TestNodeRecoversFromSilentLink(t *testing.T) {
 			GatewayURL: "ws://" + proxy.ln.Addr().String() + "/v1/node/connect", Heartbeat: 100 * time.Millisecond,
 			HealthInterval: 50 * time.Millisecond, PingInterval: 100 * time.Millisecond, PingTimeout: 400 * time.Millisecond,
 			Watchdog: -1, // the link itself must recover; the watchdog is the last resort
-			Models:   []protocol.ModelInfo{{Name: "qwen3.8-27b-q4", Roles: []string{"deep"}, Slots: 2}}}, quiet()).Run(ctx)
+			Models:   []protocol.ModelInfo{{Name: "qwen3.8-27b-q4", Roles: []string{"deep"}, Slots: 2}}}, quiet(t)).Run(ctx)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	r.waitNodes(t, 1)

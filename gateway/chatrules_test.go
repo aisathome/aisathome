@@ -9,15 +9,7 @@ import (
 	"time"
 )
 
-// finalTerms stands in a final operator terms version for one test (the code's is a draft).
-func finalTerms(t *testing.T) {
-	old := OperatorTermsVersion
-	OperatorTermsVersion = "test-final-1"
-	t.Cleanup(func() { OperatorTermsVersion = old })
-}
-
 func TestRulesFor(t *testing.T) {
-	finalTerms(t)
 	g := newStickyRig(t).g
 	for _, c := range []struct {
 		name  string
@@ -38,27 +30,26 @@ func TestRulesFor(t *testing.T) {
 // A draft of the operator terms is accepted by nobody: not on the account page, not by config, not by a
 // connector. Only the requester's own nodes serve people's requests until the final text ships.
 func TestDraftTermsNeverCount(t *testing.T) {
-	old := OperatorTermsVersion
-	OperatorTermsVersion = "draft-2026-12-01"
-	t.Cleanup(func() { OperatorTermsVersion = old })
+	const draft = "draft-2026-12-01"
 	s, err := OpenAccountStore(filepath.Join(t.TempDir(), "accounts.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.terms = draft // as a gateway with that version in force sets it
 	now := time.Now()
 	s.SignIn("gh:1", now)
 	s.SetStatus("gh:1", StatusActive)
-	if err := s.AcceptOperatorTerms("gh:1", OperatorTermsVersion, ViaAccountPage, now); err != nil {
+	if err := s.AcceptOperatorTerms("gh:1", draft, ViaAccountPage, now); err != nil {
 		t.Fatal(err)
 	}
 	if s.operatorTerms("gh:1") {
 		t.Fatal("an acceptance of the draft counts")
 	}
-	if _, applied, terms, _ := s.connectorTerms("boinc", "42", OperatorTermsVersion, now, now); !applied || terms {
+	if _, applied, terms, _ := s.connectorTerms("boinc", "42", draft, now, now); !applied || terms {
 		t.Fatalf("connector, draft: applied %v terms %v", applied, terms)
 	}
-	g := newStickyRig(t).g
-	if g.rulesFor("", NodeToken{OperatorTerms: OperatorTermsVersion}).terms {
+	g := newStickyRigCfg(t, Config{OperatorTermsVersion: draft}).g
+	if g.rulesFor("", NodeToken{OperatorTerms: draft}).terms {
 		t.Fatal("a config token naming the draft counts")
 	}
 }
@@ -122,7 +113,6 @@ func TestChatRulesPilotNotOwn(t *testing.T) {
 }
 
 func TestOperatorTermsPersist(t *testing.T) {
-	finalTerms(t)
 	path := filepath.Join(t.TempDir(), "accounts.json")
 	s, err := OpenAccountStore(path)
 	if err != nil {
@@ -163,7 +153,6 @@ func TestOperatorTermsPersist(t *testing.T) {
 }
 
 func TestConnectorTermsMapsTheUser(t *testing.T) {
-	finalTerms(t)
 	s, err := OpenAccountStore(filepath.Join(t.TempDir(), "accounts.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -202,7 +191,6 @@ func TestConnectorTermsMapsTheUser(t *testing.T) {
 
 // A withdrawal is not undone by a connector resending an acceptance from before it.
 func TestConnectorTermsAfterWithdrawal(t *testing.T) {
-	finalTerms(t)
 	s, err := OpenAccountStore(filepath.Join(t.TempDir(), "accounts.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -227,7 +215,7 @@ func TestConnectorTermsAfterWithdrawal(t *testing.T) {
 
 // The approved text, word for word where the tests can see it, and its version is final.
 func TestOperatorTermsText(t *testing.T) {
-	if !termsFinal() || OperatorTermsVersion != "2026-11-19" {
+	if !termsFinal(OperatorTermsVersion) || OperatorTermsVersion != "2026-11-19" {
 		t.Fatalf("version %q", OperatorTermsVersion)
 	}
 	for _, want := range []string{
@@ -332,7 +320,6 @@ func TestAcceptOnNodeCreate(t *testing.T) {
 // A link approved before the account withdrew does not record its choice over that withdrawal, even when
 // the account chose chat and API again (without accepting) in between; an approval after it does.
 func TestLinkChoiceAfterWithdrawal(t *testing.T) {
-	finalTerms(t)
 	s := testStore(t)
 	now := time.Now().UTC()
 	s.SignIn("gh:8", now)

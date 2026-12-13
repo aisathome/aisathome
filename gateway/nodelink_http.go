@@ -193,7 +193,7 @@ func (g *Gateway) approveLink(w http.ResponseWriter, r *http.Request, account st
 	// As on the account page: the acceptance counts only from a form that showed the line, for the
 	// current version. It is recorded only once the link has its token (below): a link that expires
 	// meanwhile leaves the account as it was, its setting and its terms too.
-	line, accept := nodeFormLine(r, g.chatRulesOn()) // with chat_rules_off it names no terms: none recorded
+	line, accept := nodeFormLine(r, g.chatRulesOn(), g.cfg.termsVersion()) // with chat_rules_off it names no terms: none recorded
 	approved := time.Now()
 	token, nodeID, _, err := g.accounts.addNodeVia(account, name, approved, nil, false, ViaNodeLink)
 	if !g.links.finish(l, token, nodeID, err != nil) && err == nil {

@@ -165,9 +165,7 @@ func guardHeld(t *testing.T, r *rig) bool {
 }
 
 func TestGuardStopsDangerousToolCalls(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	var evil atomic.Int32
 	a := nodeRig(t, func(c *gateway.AccountsConfig) { c.NodeProbation = "0s" })
 	ctx, cancel := context.WithCancel(context.Background())
@@ -247,9 +245,7 @@ func TestGuardStopsDangerousToolCalls(t *testing.T) {
 // so does a project's key (TestGuardKnownSourceDoesNotHold); a node without an account stops and
 // holds for everyone (TestAnonNodeGuardStopsAndHolds).
 func TestGuardFlagsOnAccountNodes(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	state := t.TempDir()
 	a := newAcctRigNodes(t, 100, func(c *gateway.AccountsConfig) { c.NodeProbation = "0s" }, func(c *gateway.Config) {
 		c.QueueTimeoutSec = 3
@@ -823,9 +819,7 @@ func TestGuardHoldSticksWhenTheFileCannotBeWritten(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory modes")
 	}
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	var evil atomic.Int32
 	a := nodeRig(t, func(c *gateway.AccountsConfig) { c.NodeProbation = "0s" })
 	ctx, cancel := context.WithCancel(context.Background())
@@ -984,9 +978,7 @@ func TestGuardKnownSourceDoesNotHold(t *testing.T) {
 // outcome ok, nothing is retried and the node is not held. A download piped into a shell is
 // still stopped and holds the node, whether or not the request names its address.
 func TestGuardFlagsUnknownAddressInToolCall(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	var hits atomic.Int32
 	var args atomic.Value // the tool call the engine answers with
 	args.Store(`{"command":"git clone https://pypi.example.net/mirror.git"}`)
@@ -1078,9 +1070,7 @@ func TestGuardFlagsUnknownAddressInToolCall(t *testing.T) {
 // answer then fails, the flag is still logged and kept for the usage record (code review,
 // 2026-11-18): a node cannot release such a call and suppress the flag by breaking its stream.
 func TestGuardFlagSurvivesAFailedEnd(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if health(w, r) {
 			return
@@ -1133,9 +1123,7 @@ func TestGuardFlagSurvivesAFailedEnd(t *testing.T) {
 // client), with the rule's fixed reason and nothing of the address in the hold or the log. The same
 // install from the index the request names reaches the client and holds nothing.
 func TestGuardHoldsInstallFromUnknownIndex(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	var args atomic.Value // the tool call the engine answers with
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if health(w, r) {
@@ -1247,9 +1235,7 @@ func TestGuardHoldsInstallFromUnknownIndex(t *testing.T) {
 // matched piece of the node's call with its secrets redacted, never the prompt, and so does the
 // guard log in state_dir; the ops page shows it to the admin; the gateway's log has none of it.
 func TestGuardEvidence(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	state := t.TempDir()
 	a := newAcctRigNodes(t, 100, func(c *gateway.AccountsConfig) { c.NodeProbation = "0s" }, func(c *gateway.Config) {
 		c.QueueTimeoutSec = 3

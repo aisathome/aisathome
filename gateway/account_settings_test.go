@@ -58,8 +58,8 @@ func TestMigrateSettings(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, _, _ := s.Get("gh:1")
-			if got.Serve != ServeScience || !got.ServeAsk || got.servesChat() || got.PilotChatOn {
-				t.Errorf("serve %q, ask %v, serves chat %v, pilot_chat_on %v: want science only, asked", got.Serve, got.ServeAsk, got.servesChat(), got.PilotChatOn)
+			if got.Serve != ServeScience || !got.ServeAsk || got.servesChat(OperatorTermsVersion) || got.PilotChatOn {
+				t.Errorf("serve %q, ask %v, serves chat %v, pilot_chat_on %v: want science only, asked", got.Serve, got.ServeAsk, got.servesChat(OperatorTermsVersion), got.PilotChatOn)
 			}
 			if got.NodePref != c.wantPref || got.PrefFromKeys != c.fromKeys {
 				t.Errorf("node pref %q (from keys %v), want %q (%v)", got.NodePref, got.PrefFromKeys, c.wantPref, c.fromKeys)
@@ -114,15 +114,15 @@ func TestMigratedAccountIsAsked(t *testing.T) {
 	if _, _, _, err := r.g.accounts.addNode("gh:1", "n", time.Now(), nil, true); err != nil {
 		t.Fatal(err)
 	}
-	if a, _, _ := r.g.accounts.Get("gh:1"); a.servesChat() || !a.ServeAsk {
+	if a, _, _ := r.g.accounts.Get("gh:1"); a.servesChat(OperatorTermsVersion) || !a.ServeAsk {
 		t.Errorf("a node made before the choice: %+v", a)
 	}
 	r.form("gh:1", "/account/operator", url.Values{"serve": {"chat"}, "version": {OperatorTermsVersion}})
 	r.form("gh:2", "/account/operator", url.Values{"serve": {"science"}})
 	for id, chat := range map[string]bool{"gh:1": true, "gh:2": false} {
 		a, _, _ := r.g.accounts.Get(id)
-		if a.ServeAsk || a.servesChat() != chat {
-			t.Errorf("%s after choosing: ask %v, serves chat %v", id, a.ServeAsk, a.servesChat())
+		if a.ServeAsk || a.servesChat(OperatorTermsVersion) != chat {
+			t.Errorf("%s after choosing: ask %v, serves chat %v", id, a.ServeAsk, a.servesChat(OperatorTermsVersion))
 		}
 		page := r.page(id)
 		if strings.Contains(page, "We simplified this") || strings.Index(page, `id="serve"`) < strings.Index(page, "you-title") {
@@ -190,8 +190,8 @@ func TestServesOneSourceOfTruth(t *testing.T) {
 				})
 				a, _, _ := r.g.accounts.Get(id)
 				want := serve == ServeChat && terms != nil && terms.Version == OperatorTermsVersion
-				if a.servesChat() != want {
-					t.Fatalf("%s: servesChat %v, want %v", id, a.servesChat(), want)
+				if a.servesChat(OperatorTermsVersion) != want {
+					t.Fatalf("%s: servesChat %v, want %v", id, a.servesChat(OperatorTermsVersion), want)
 				}
 				node := r.g.rulesFor(id, NodeToken{}).terms
 				var pilot bool
@@ -239,7 +239,7 @@ func TestChooseServeOnThePage(t *testing.T) {
 		t.Fatalf("a stale form changed the setting: %+v", a)
 	}
 	r.form("gh:1", "/account/operator", url.Values{"serve": {"chat"}, "version": {OperatorTermsVersion}})
-	if a, _, _ := r.g.accounts.Get("gh:1"); !a.servesChat() {
+	if a, _, _ := r.g.accounts.Get("gh:1"); !a.servesChat(OperatorTermsVersion) {
 		t.Fatalf("chat chosen: %+v", a)
 	}
 	r.form("gh:1", "/account/operator", url.Values{"serve": {"science"}})
@@ -264,7 +264,7 @@ func TestChooseServeOnThePage(t *testing.T) {
 	if _, _, recorded, err := r.g.accounts.addNode("gh:2", "n", time.Now(), nil, true); err != nil || !recorded {
 		t.Fatal(recorded, err)
 	}
-	if a, _, _ := r.g.accounts.Get("gh:2"); a.Serve != ServeChat || !a.servesChat() {
+	if a, _, _ := r.g.accounts.Get("gh:2"); a.Serve != ServeChat || !a.servesChat(OperatorTermsVersion) {
 		t.Errorf("a first node did not choose chat: %+v", a)
 	}
 }
@@ -478,7 +478,7 @@ func TestWaitingRequestFollowsWhereRequestsRun(t *testing.T) {
 // operator terms its operator may well have accepted (review of #221).
 func TestNoChatWhyScienceOnly(t *testing.T) {
 	n := &nodeConn{id: "n-1", routing: nodeRouting{rules: nodeRules{terms: true, science: true}}}
-	if why := noChatWhy(&route{class: ClassChat}, n, time.Now()); why != whyScience {
+	if why := noChatWhy(&route{class: ClassChat}, n, time.Now(), OperatorTermsVersion); why != whyScience {
 		t.Fatalf("why %q, want %q", why, whyScience)
 	}
 }
@@ -619,7 +619,7 @@ func TestExpiredLinkApprovalRecordsNothing(t *testing.T) {
 	if w := approve(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "link-approved") {
 		t.Fatalf("an approval: HTTP %d", w.Code)
 	}
-	if a, _, _ := r.g.accounts.Get("gh:1"); len(a.Nodes) != 1 || !a.servesChat() || a.OperatorTerms.Via != ViaNodeLinked {
+	if a, _, _ := r.g.accounts.Get("gh:1"); len(a.Nodes) != 1 || !a.servesChat(OperatorTermsVersion) || a.OperatorTerms.Via != ViaNodeLinked {
 		t.Fatalf("after an approval: nodes %d, serve %q, terms %+v", len(a.Nodes), a.Serve, a.OperatorTerms)
 	}
 }
