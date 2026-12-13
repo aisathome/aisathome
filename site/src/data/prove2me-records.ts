@@ -15,7 +15,7 @@
 // Pure functions, no data: the page's script and the home page's import them without the build's JSON.
 //
 // SPDX-License-Identifier: Apache-2.0
-import { FROZEN_THROUGH, TRIAL_LABEL, fetchAllTasks, theoremURL, trialQueue, walkPages, type CurrentDoc, type PublicTask, type TasksView } from './prove2me-current';
+import { FROZEN_THROUGH, TRIAL_LABEL, fetchAllTasks, theoremURL, trialQueue, walkPages, type CurrentDoc, type Walk, type PublicTask, type TasksView } from './prove2me-current';
 import { fromStatic, leafDetail, liveLeaves, type LeafDetail, type Outline, type StaticTask } from './prove2me-live';
 import { leafPlan } from './prove2me-outlines';
 import { provesLeaf } from './prove2me-outcomes';
@@ -87,10 +87,11 @@ const campaignID = /^[A-Za-z0-9._-]{1,64}$/;
 const resultStates = ['pending', 'accepted', 'rejected', 'error'];
 
 /** One page of GET .../campaigns, or null when it is not one; a campaign that is not what it should be is left out. */
-export function parseCampaigns(d: unknown): { items: Campaign[] } | null {
+export function parseCampaigns(d: unknown): { items: Campaign[]; dropped: number } | null {
 	const v = d as { campaigns?: unknown };
 	if (!v || !Array.isArray(v.campaigns)) return null;
-	const items = (v.campaigns as Campaign[])
+	const all = v.campaigns as Campaign[];
+	const items = all
 		.filter(
 			(c) =>
 				c && isStr(c.id) && campaignID.test(c.id) && ['preparing', 'running', 'finished'].includes(c.status) && optTime(c.started_at) &&
@@ -109,7 +110,7 @@ export function parseCampaigns(d: unknown): { items: Campaign[] } | null {
 				.filter((i) => i && isStr(i.id) && isLabels(i.labels ?? {}))
 				.map((i) => ({ id: i.id, title: isStr(i.title) ? i.title : '', url: theoremURL.test(i.url ?? '') ? i.url : '', role: isStr(i.role) ? i.role : 'open', labels: i.labels ?? {} })),
 		}));
-	return { items };
+	return { items, dropped: all.length - items.length };
 }
 
 const author = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -142,11 +143,12 @@ function withReuse(r: ExtResult): ExtResult {
 
 /** One page of GET .../results, or null when it is not one; a result that is not what it should be is left out, one the
  * gateway records as a reuse marked as one (withReuse). */
-export function parseResults(d: unknown): { items: ExtResult[] } | null {
+export function parseResults(d: unknown): { items: ExtResult[]; dropped: number } | null {
 	const v = d as { results?: unknown };
 	if (!v || !Array.isArray(v.results)) return null;
-	const items = (v.results as ExtResult[])
-		.filter((r) => r && isStr(r.id) && resultStates.includes(r.state) && isTime(r.submitted_at) && optTime(r.verdict_at) && isLabels(r.labels))
+	const all = v.results as ExtResult[];
+	const kept = all.filter((r) => r && isStr(r.id) && resultStates.includes(r.state) && isTime(r.submitted_at) && optTime(r.verdict_at) && isLabels(r.labels));
+	const items = kept
 		.map((r) => ({
 			id: r.id,
 			campaign: isStr(r.campaign) ? r.campaign : null,
@@ -161,15 +163,16 @@ export function parseResults(d: unknown): { items: ExtResult[] } | null {
 			verdict_at: r.verdict_at ?? null,
 		}))
 		.map(withReuse);
-	return { items };
+	return { items, dropped: all.length - kept.length };
 }
 
-/** Campaigns, results and tasks, every page of each; null when any of them fails (the page keeps what it shows). */
-export async function fetchRecords(get: (url: string) => Promise<unknown>, tasksURL?: string): Promise<Records | null> {
+/** Campaigns, results and tasks, every page of each; null when any of them fails (the page keeps what it shows). With
+ * `walk.whole` (the build) a list that cannot be read whole throws, naming the page and why (walkPages). */
+export async function fetchRecords(get: (url: string) => Promise<unknown>, tasksURL?: string, walk: Walk = {}): Promise<Records | null> {
 	const [c, r, t] = await Promise.all([
-		walkPages(get, CAMPAIGNS_URL, parseCampaigns),
-		walkPages(get, RESULTS_URL, parseResults),
-		fetchAllTasks(get, tasksURL),
+		walkPages(get, CAMPAIGNS_URL, parseCampaigns, walk),
+		walkPages(get, RESULTS_URL, parseResults, walk),
+		fetchAllTasks(get, tasksURL, walk),
 	]);
 	if (!c || !r || !t) return null;
 	return { updated: t.updated, campaigns: c.items, results: r.items, tasks: t };
