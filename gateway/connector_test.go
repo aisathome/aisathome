@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/aisathome/aisathome/gateway/internal/guard"
+	"github.com/aisathome/aisathome/gateway/internal/privacy"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -468,7 +469,7 @@ func TestPilotCredentialRules(t *testing.T) {
 		t.Fatalf("former trusted user's pilot: %+v", pl)
 	}
 	n := r.pilotNode(cred3, 1)
-	if (&route{class: ClassChat, pii: piiEmail}).allows(n, r.clock()) {
+	if (&route{class: ClassChat, pii: privacy.PIIEmail}).allows(n, r.clock()) {
 		t.Error("personal data reached a former trusted user's pilot")
 	}
 	if (&route{class: ClassChat}).allows(n, r.clock()) {
@@ -488,7 +489,7 @@ func TestPilotRouting(t *testing.T) {
 	agent := &route{class: ClassAgent, tools: true, consent: true}
 	sciTools := &route{class: ClassScience, tools: true, consent: true, project: "lab"}
 	sciToolsOK := &route{class: ClassScience, tools: true, consent: true, project: "lab", pilotProbationOK: true}
-	pii := &route{class: ClassChat, pii: piiEmail}
+	pii := &route{class: ClassChat, pii: privacy.PIIEmail}
 	check := func(what string, rt *route, want bool) {
 		t.Helper()
 		if got := rt.allows(pilot, now); got != want {
@@ -520,7 +521,7 @@ func TestPilotRouting(t *testing.T) {
 	check("pilot past probation, agent with consent", agent, true)
 	check("pilot past probation, agent without consent", &route{class: ClassAgent, tools: true}, false)
 	// The own-node exemption is not for pilots: the connector made the link, not the person.
-	own := &route{class: ClassChat, pii: piiEmail, self: pilot.operator}
+	own := &route{class: ClassChat, pii: privacy.PIIEmail, self: pilot.operator}
 	check("own-account pilot, personal data", own, false)
 	check("own-account pilot, only my own nodes", &route{class: ClassChat, self: pilot.operator, onlySelf: true}, false)
 	ownNode := &nodeConn{id: "n-00000002", operator: pilot.operator, account: "cx:1", routing: nodeRouting{probEnd: now}}
@@ -1003,13 +1004,13 @@ func TestPilotCredentialRedacted(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "the pilot uses " + cred + " to connect"}}}
-	red := newRedactor()
-	red.redactBody(body)
+	red := privacy.NewRedactor()
+	red.RedactBody(body)
 	if strings.Contains(statusText(body), cred[3:]) {
 		t.Fatal("a pilot credential reached the node's copy of the request")
 	}
 	glued := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "token_" + cred}}}
-	newRedactor().redactBody(glued)
+	privacy.NewRedactor().RedactBody(glued)
 	if strings.Contains(statusText(glued), cred[3:]) {
 		t.Fatal("a pilot credential glued to a word reached the node")
 	}

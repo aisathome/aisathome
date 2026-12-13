@@ -6,7 +6,7 @@
 //
 // The evidence is a fragment of the node's answer, never of the request: at most guard.MaxFragment bytes
 // of the text the rule read (a tool call's decoded arguments, the answer's text, or a stream chunk)
-// around the match, with secrets in well-known formats redacted (secretPatterns, as in requests)
+// around the match, with secrets in well-known formats redacted (privacy.SecretSpans, as in requests)
 // and control and format characters escaped. It is kept with the hold record (the accounts file)
 // and in a bounded log of recent stops and flags (state_dir/guard-log.json), each for evidenceKeep
 // (14 days), and shown to admins only (/account/ops, `accounts nodes`, `accounts guard-log`). The
@@ -31,6 +31,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/aisathome/aisathome/gateway/internal/guard"
+	"github.com/aisathome/aisathome/gateway/internal/privacy"
 )
 
 // GuardEvidence is what a guard matched in a node's answer (see the top of this file).
@@ -146,11 +147,9 @@ func redactWindow(text string, start, end int) string {
 	region := text[lo:hi]
 	type span struct{ s, e int }
 	var spans []span
-	for _, p := range secretPatterns {
-		for _, m := range p.FindAllStringIndex(region, -1) {
-			if s, e := lo+m[0], lo+m[1]; s < end && e > start {
-				spans = append(spans, span{s, e})
-			}
+	for _, m := range privacy.SecretSpans(region) {
+		if s, e := lo+m[0], lo+m[1]; s < end && e > start {
+			spans = append(spans, span{s, e})
 		}
 	}
 	if len(spans) == 0 {
@@ -180,7 +179,7 @@ func redacted(secret string) string {
 	if strings.HasPrefix(secret, "-----BEGIN") {
 		return "[private key redacted]"
 	}
-	return typePrefix(secret) + "[redacted]"
+	return privacy.TypePrefix(secret) + "[redacted]"
 }
 
 // escapeFragment makes a fragment one line of printable text: line breaks and tabs become spaces,

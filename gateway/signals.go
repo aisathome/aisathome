@@ -31,6 +31,8 @@ import (
 	"math"
 	"strings"
 	"unicode"
+
+	"github.com/aisathome/aisathome/gateway/internal/count"
 )
 
 // answerSignals are one answer's signals (usageRecord.Signals).
@@ -126,11 +128,11 @@ func (s *textStats) degenerate() bool {
 
 // badCall reports whether a tool call is malformed: no name, or arguments that are not a JSON
 // object (empty arguments count as "{}").
-func badCall(c *toolCall) bool {
-	if strings.TrimSpace(c.name) == "" {
+func badCall(c *count.ToolCall) bool {
+	if strings.TrimSpace(c.Name) == "" {
 		return true
 	}
-	a := strings.TrimSpace(c.args)
+	a := strings.TrimSpace(c.Args)
 	if a == "" {
 		return false
 	}
@@ -139,8 +141,8 @@ func badCall(c *toolCall) bool {
 
 // signalsOf computes the signals of the output o (all the node generated) of an answer whose
 // output tokens were out over durMs, with reasoning tokens (-1 = not counted).
-func signalsOf(o *genOut, out, reasoning int, durMs int64) *answerSignals {
-	s := &answerSignals{Finish: o.finish}
+func signalsOf(o *count.Output, out, reasoning int, durMs int64) *answerSignals {
+	s := &answerSignals{Finish: o.Finish}
 	if durMs > 0 && out > 0 {
 		s.TPS = math.Round(float64(out)/(float64(durMs)/1000)*10) / 10
 	}
@@ -148,14 +150,14 @@ func signalsOf(o *genOut, out, reasoning int, durMs int64) *answerSignals {
 		s.Reasoning = reasoning
 	}
 	var text strings.Builder
-	text.WriteString(o.reasoning.String())
-	text.WriteString(o.content.String())
-	for _, c := range o.calls {
+	text.WriteString(o.Reasoning.String())
+	text.WriteString(o.Content.String())
+	for _, c := range o.Calls {
 		s.ToolCalls++
 		if badCall(c) {
 			s.BadCalls++
 		}
-		text.WriteString(c.args)
+		text.WriteString(c.Args)
 	}
 	s.Text = measureText(text.String())
 	s.Degenerate = s.Text.degenerate()

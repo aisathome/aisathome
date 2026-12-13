@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/privacy"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -126,11 +127,13 @@ func TestSessionBindsPlaceholderNonce(t *testing.T) {
 // review round 2, 2026-11-09).
 func TestSessionBindsPlaceholderPadding(t *testing.T) {
 	ph := func(others int) string { // the placeholder of fakeKey after others earlier secrets
-		r := newRedactor()
+		stop := make([]any, 0, others+1) // stop sequences are redacted in order
 		for i := 0; i < others; i++ {
-			r.byPH[fmt.Sprintf("ph-%d", i)] = "secret"
+			stop = append(stop, fmt.Sprintf("sk-proj-%032d", i))
 		}
-		return r.placeholder(fakeKey)
+		body := map[string]any{"stop": append(stop, fakeKey)}
+		privacy.NewRedactor().RedactBody(body)
+		return body["stop"].([]any)[others].(string)
 	}
 	p99, p100 := ph(98), ph(99)
 	if !strings.Contains(p99, "99X") || !strings.Contains(p100, "100X") || len(p99) != len(p100) {
@@ -290,10 +293,10 @@ func TestChatPrepareSessionModel(t *testing.T) {
 	}
 	// The node answered with the 16 GB model, remembered as meterRecord does (bindSession).
 	reasoning, answer := "Induction on n.", strings.Repeat("Here is the step. ", 40)
-	mt := newMeter(forNode(first.req.body), first.req.conv, nil)
-	<-mt.ready
-	mt.chunk([]byte(fmt.Sprintf(`{"choices":[{"delta":{"reasoning_content":%q,"content":%q}}]}`, reasoning, answer)))
-	_, tail := mt.output()
+	mt := newMeter(privacy.ForNode(first.req.body), first.req.conv, nil)
+	mt.Wait()
+	mt.Chunk([]byte(fmt.Sprintf(`{"choices":[{"delta":{"reasoning_content":%q,"content":%q}}]}`, reasoning, answer)))
+	_, tail := mt.Text()
 	g.bindSession(keyHash("alice"), mt, tail, modelQ3, time.Now())
 	// The next request carries the answer and a new user message (the template drops the
 	// answer's reasoning then), or a tool result (it keeps it).
@@ -324,10 +327,10 @@ func TestChatPrepareSessionModel(t *testing.T) {
 	if !strings.Contains(keyed.req.conv.prompt, "AISX") || strings.Contains(keyed.req.conv.prompt, fakeKey) {
 		t.Fatalf("the test needs a redacted prompt: %q", keyed.req.conv.prompt)
 	}
-	mt = newMeter(forNode(keyed.req.body), keyed.req.conv, nil)
-	<-mt.ready
-	mt.chunk([]byte(fmt.Sprintf(`{"choices":[{"delta":{"content":%q}}]}`, answer)))
-	_, tail = mt.output()
+	mt = newMeter(privacy.ForNode(keyed.req.body), keyed.req.conv, nil)
+	mt.Wait()
+	mt.Chunk([]byte(fmt.Sprintf(`{"choices":[{"delta":{"content":%q}}]}`, answer)))
+	_, tail = mt.Text()
 	g.bindSession(keyHash("alice"), mt, tail, modelQ3, time.Now())
 	body := map[string]any{"model": "deep", "messages": []any{
 		map[string]any{"role": "user", "content": withKey},
@@ -354,10 +357,10 @@ func TestSessionSwitchInToolLoopHolds(t *testing.T) {
 	user := map[string]any{"role": "user", "content": long}
 	answer := func(job *chatJob, chunk string, m protocol.ModelInfo) {
 		t.Helper()
-		mt := newMeter(forNode(job.req.body), job.req.conv, nil)
-		<-mt.ready
-		mt.chunk([]byte(chunk))
-		_, tail := mt.output()
+		mt := newMeter(privacy.ForNode(job.req.body), job.req.conv, nil)
+		mt.Wait()
+		mt.Chunk([]byte(chunk))
+		_, tail := mt.Text()
 		g.bindSession(keyHash("alice"), mt, tail, m, time.Now())
 	}
 	prep := func(model string, msgs ...any) *chatJob {

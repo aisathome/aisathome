@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/privacy"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -158,7 +159,7 @@ func TestPickStickyPolicyFirst(t *testing.T) {
 		set  func(s *stickyRig, rt *route, holder *nodeConn)
 	}{
 		{"own-only switch", func(s *stickyRig, rt *route, h *nodeConn) { rt.ownOnlyMode = true }},
-		{"personal data", func(s *stickyRig, rt *route, h *nodeConn) { rt.pii = piiEmail }},
+		{"personal data", func(s *stickyRig, rt *route, h *nodeConn) { rt.pii = privacy.PIIEmail }},
 		{"own nodes only", func(s *stickyRig, rt *route, h *nodeConn) { rt.onlySelf = true }},
 		{"prefers own nodes", func(s *stickyRig, rt *route, h *nodeConn) { rt.preferSelf = true }},
 		{"only operator", func(s *stickyRig, rt *route, h *nodeConn) { rt.operator = "me" }},
@@ -328,7 +329,7 @@ func BenchmarkConvPrint(b *testing.B) {
 	body := map[string]any{"messages": msgs}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		if p := c.print(forNode(body)); len(p.hashes) < 1000 {
+		if p := c.print(privacy.ForNode(body)); len(p.hashes) < 1000 {
 			b.Fatal(len(p.prompt))
 		}
 	}
@@ -400,7 +401,7 @@ func TestPersonalDataOnlyToOwnNode(t *testing.T) {
 	own := s.node("own", "me", 0)
 	rt := s.piiRoute("gh:1")
 	rt.who, rt.conv = "alice", s.g.pcache.blockHashes(prompt+"next")
-	if rt.pii != piiEmail || rt.preferSelf {
+	if rt.pii != privacy.PIIEmail || rt.preferSelf {
 		t.Fatalf("route: pii %q, preferSelf %v", rt.pii, rt.preferSelf)
 	}
 	if n, _ := s.g.pick(rt); n != own {

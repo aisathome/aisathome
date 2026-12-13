@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/privacy"
 )
 
 func TestRulesFor(t *testing.T) {
@@ -78,8 +80,8 @@ func TestChatRulesAllow(t *testing.T) {
 		{"api", route{rules: true, class: ClassAgent, self: "op-own"}, []string{"accepted", "own"}},
 		{"science is not affected", route{rules: true, class: ClassScience}, []string{"accepted", "noterms", "own"}},
 		{"rules off", route{class: ClassChat}, []string{"accepted", "noterms", "own"}},
-		{"personal data: the requester's own node only", route{rules: true, pii: piiEmail, class: ClassChat, self: "op-own"}, []string{"own"}},
-		{"personal data without an account: none", route{pii: piiEmail, class: ClassChat}, nil},
+		{"personal data: the requester's own node only", route{rules: true, pii: privacy.PIIEmail, class: ClassChat, self: "op-own"}, []string{"own"}},
+		{"personal data without an account: none", route{pii: privacy.PIIEmail, class: ClassChat}, nil},
 	} {
 		var got []string
 		s.g.editRoutingForTest(func(*routingView) {

@@ -15,6 +15,8 @@ import (
 	"hash/maphash"
 	"sync"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/count"
 )
 
 const (
@@ -50,15 +52,25 @@ func newPrefixCache() *prefixCache {
 // before the node is chosen, for routing and then for credit.
 type convPrint struct {
 	prompt string
-	args   templateArgs
+	args   count.Args
 	hashes []uint64 // blockHashes(prompt)
 	ids    []int32  // the prompt's tokens, with a tokenizer: counted once, for routing and credit
 }
 
-// print renders and hashes nb, the request as a node gets it (forNode).
+// newMeter starts metering nb (count.NewMeter); cp is its conversation if already rendered (nil =
+// render it).
+func newMeter(nb map[string]any, cp *convPrint, tok *Tokenizer) *count.Meter {
+	var r *count.Rendered
+	if cp != nil {
+		r = &count.Rendered{Prompt: cp.prompt, Args: cp.args, Hashes: cp.hashes, IDs: cp.ids}
+	}
+	return count.NewMeter(nb, r, tok)
+}
+
+// print renders and hashes nb, the request as a node gets it (privacy.ForNode).
 func (c *prefixCache) print(nb map[string]any) *convPrint {
 	p := &convPrint{}
-	p.prompt, p.args = renderPrompt(nb)
+	p.prompt, p.args = count.RenderPrompt(nb)
 	p.hashes = c.blockHashes(p.prompt)
 	return p
 }

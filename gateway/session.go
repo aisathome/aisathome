@@ -14,7 +14,7 @@
 // reappears in a later prompt in one of three forms: with its reasoning (a tool result follows
 // and the client sends the reasoning back), with empty reasoning (a client that does not), or
 // without (a new user message follows: the template drops earlier turns' reasoning); all three
-// are kept. Secret placeholders (privacy.go) carry a nonce that changes with every request; they
+// are kept. Secret placeholders (internal/privacy) carry a nonce that changes with every request; they
 // are hashed in a form without it, so a conversation with a hidden credential keeps its session.
 // The gateway keeps no text: per requester, the length and two hashes of each form of each
 // answered conversation, with the model that answered.
@@ -55,8 +55,8 @@ const (
 )
 
 // placeholderRe matches a secret placeholder's body after its kind prefix ("AISX" + 4 hex + 2-3
-// digits + "X" padding to the secret's length, privacy.go). Nonce and number change from request
-// to request for the same secret, and with them the padding: number 100 is one digit longer
+// digits + "X" padding to the secret's length, internal/privacy). Nonce and number change from
+// request to request for the same secret, and with them the padding: number 100 is one digit longer
 // than 99, so one "X" shorter.
 var placeholderRe = regexp.MustCompile(`AISX[0-9a-f]{4}[0-9]{2,3}X*`)
 

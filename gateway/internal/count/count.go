@@ -1,15 +1,18 @@
-// Token counts by the gateway (credit): the prompt is the request the gateway
-// forwarded, rendered with the model's chat template (Qwen3.8's chat_template.jinja, rewritten
-// here in Go); the output is the text, reasoning and tool calls the gateway relayed. Nodes
-// report their own counts too; with a tokenizer configured those are only recorded for
+// Package count holds the gateway's own token counts (credit): the prompt is the request the
+// gateway forwarded, rendered with the model's chat template (Qwen3.8's chat_template.jinja,
+// rewritten here in Go); the output is the text, reasoning and tool calls the gateway relayed.
+// Nodes report their own counts too; with a tokenizer configured those are only recorded for
 // comparison, never used for credit.
 //
 // The rendering follows the template closely but is not a Jinja engine: tool definitions are
 // written with sorted keys (as the node receives them from the gateway), and images count as
 // their three marker tokens. Small differences cost a token or two per message.
 //
+// The gateway records what a Meter gathers (usage, credit, the prefix cache); this package only
+// renders the prompt and gathers the output.
+//
 // SPDX-License-Identifier: Apache-2.0
-package gateway
+package count
 
 import (
 	"bytes"
@@ -19,13 +22,6 @@ import (
 	"github.com/aisathome/aisathome/gateway/internal/tokenizer"
 )
 
-// Tokenizer is the gateway's own tokenizer (gateway/internal/tokenizer), read from the model's
-// tokenizer.json.
-type Tokenizer = tokenizer.Tokenizer
-
-// LoadTokenizer reads a tokenizer.json. wantSHA, if set, must match the file's SHA-256 (hex).
-func LoadTokenizer(path, wantSHA string) (*Tokenizer, error) { return tokenizer.Load(path, wantSHA) }
-
 const (
 	effortXHigh = "Reasoning effort is set to xhigh. Please think carefully through the task, validate key assumptions, consider plausible alternatives, and prioritize correctness, consistency, and clarity in the final answer."
 	effortLow   = "Reasoning effort is set to low. Keep your thinking brief and focused, moving directly to the conclusion without unnecessary elaboration."
@@ -33,9 +29,9 @@ const (
 	toolsTail   = "\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>"
 )
 
-// templateArgs are the chat template's switches a request may set (chat_template_kwargs, or
+// Args are the chat template's switches a request may set (chat_template_kwargs, or
 // reasoning_effort at the top level).
-type templateArgs struct {
+type Args struct {
 	thinking, preserve bool
 	effort             string
 }
@@ -46,8 +42,8 @@ type templateArgs struct {
 // chat_template_kwargs replace the server's per key. A boolean preserve_reasoning becomes the
 // template's preserve_thinking; a preserve_thinking in the request is passed as given and wins
 // (the template preserves only on exactly true, or when it is undefined).
-func argsOf(body map[string]any) templateArgs {
-	a := templateArgs{thinking: true, preserve: false, effort: "xhigh"}
+func argsOf(body map[string]any) Args {
+	a := Args{thinking: true, preserve: false, effort: "xhigh"}
 	if e, ok := body["reasoning_effort"].(string); ok {
 		a.effort = e
 	}
@@ -68,9 +64,9 @@ func argsOf(body map[string]any) templateArgs {
 	return a
 }
 
-// renderPrompt renders the messages and tools of body as the node's engine does, with the
+// RenderPrompt renders the messages and tools of body as the node's engine does, with the
 // generation prompt for the assistant's answer.
-func renderPrompt(body map[string]any) (string, templateArgs) {
+func RenderPrompt(body map[string]any) (string, Args) {
 	a := argsOf(body)
 	var b strings.Builder
 	instr := ""
@@ -138,7 +134,7 @@ func renderPrompt(body map[string]any) (string, templateArgs) {
 				b.WriteString("<|im_start|>assistant\n" + content)
 			}
 			calls, _ := m["tool_calls"].([]any)
-			var cs []toolCall
+			var cs []ToolCall
 			for _, c := range calls {
 				cm, _ := c.(map[string]any)
 				if f, ok := cm["function"].(map[string]any); ok {
@@ -151,7 +147,7 @@ func renderPrompt(body map[string]any) (string, templateArgs) {
 						args = string(mustJSON(o))
 					}
 				}
-				cs = append(cs, toolCall{name: name, args: args})
+				cs = append(cs, ToolCall{Name: name, Args: args})
 			}
 			b.WriteString(renderCalls(content, cs))
 			b.WriteString("<|im_end|>\n")
@@ -199,22 +195,22 @@ func renderContent(c any) string {
 	return ""
 }
 
-type toolCall struct{ name, args string }
+type ToolCall struct{ Name, Args string }
 
 // renderCalls writes tool calls as the template does: one <parameter> per argument, strings
 // as they are and other values as JSON.
-func renderCalls(content string, calls []toolCall) string {
+func renderCalls(content string, calls []ToolCall) string {
 	var b strings.Builder
 	for i, c := range calls {
 		switch {
 		case i > 0:
-			b.WriteString("\n<tool_call>\n<function=" + c.name + ">\n")
+			b.WriteString("\n<tool_call>\n<function=" + c.Name + ">\n")
 		case strings.TrimSpace(content) != "":
-			b.WriteString("\n\n<tool_call>\n<function=" + c.name + ">\n")
+			b.WriteString("\n\n<tool_call>\n<function=" + c.Name + ">\n")
 		default:
-			b.WriteString("<tool_call>\n<function=" + c.name + ">\n")
+			b.WriteString("<tool_call>\n<function=" + c.Name + ">\n")
 		}
-		for _, kv := range orderedObject(c.args) {
+		for _, kv := range orderedObject(c.Args) {
 			v := kv.raw
 			var s string
 			if json.Unmarshal(v, &s) == nil {
@@ -255,6 +251,8 @@ func orderedObject(s string) []keyRaw {
 	}
 	return out
 }
+
+func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 
 // pyJSON writes v as Jinja's tojson does (Python's separators ", " and ": ", no HTML
 // escaping), with keys sorted as encoding/json sends them to the node.
@@ -305,19 +303,30 @@ func pyJSONRaw(raw []byte) string {
 // answer: max_tokens is capped at 32,768).
 const maxMetered = 1 << 20
 
-// meter collects what one request costs the node: the rendered prompt (tokenized in the
+// Meter collects what one request costs the node: the rendered prompt (tokenized in the
 // background while the node works) and the output the gateway relays.
-type meter struct {
+type Meter struct {
 	ready     chan struct{}
-	prompt    string
-	args      templateArgs
-	hashes    []uint64 // the prompt's block hashes, when rendered before routing (nil = not)
-	promptIDs []int32  // with a tokenizer
-	forms     []string // an ended answer's conversation as later prompts start (conversations), once metered
+	Prompt    string
+	args      Args
+	Hashes    []uint64 // the prompt's block hashes, when rendered before routing (nil = not)
+	PromptIDs []int32  // with a tokenizer
+	Forms     []string // an ended answer's conversation as later prompts start (Conversations), once metered
 	prefill   *prefill // the request ends with an assistant message the engine continues, or nil
 
-	genOut // all the output the node sent
+	Output // all the output the node sent
 }
+
+// Wait waits until the prompt is rendered and, with a tokenizer, counted. Prompt, Hashes and
+// PromptIDs may be read after it.
+func (m *Meter) Wait() { <-m.ready }
+
+// Thinking reports whether the request's answer starts with thinking (enable_thinking).
+func (m *Meter) Thinking() bool { return m.args.thinking }
+
+// HasPrefill reports whether body ends with an assistant message the engine continues
+// (prefillOf).
+func HasPrefill(body map[string]any) bool { return prefillOf(body) != nil }
 
 // prefill is a request's last message when it is the assistant's (opencode's notice at its step
 // limit, for one): llama-server continues that message (prefill_assistant, its default) instead
@@ -362,39 +371,48 @@ func prefillOf(body map[string]any) *prefill {
 	return p
 }
 
-// genOut is generated output (reasoning, answer, tool calls) gathered from streamed chunks.
-type genOut struct {
-	reasoning, content strings.Builder
-	calls              []*toolCall
+// Output is generated output (reasoning, answer, tool calls) gathered from streamed chunks.
+type Output struct {
+	Reasoning, Content strings.Builder
+	Calls              []*ToolCall
 	size               int
-	finish             string // the last finish_reason the node sent (signals.go)
+	Finish             string // the last finish_reason the node sent (the gateway's signals.go)
 }
 
-// empty: no generated text at all.
-func (m *genOut) empty() bool {
-	return m.reasoning.Len() == 0 && m.content.Len() == 0 && len(m.calls) == 0
+// Empty: no generated text at all.
+func (m *Output) Empty() bool {
+	return m.Reasoning.Len() == 0 && m.Content.Len() == 0 && len(m.Calls) == 0
 }
 
-// newMeter starts metering nb; cp is its conversation if already rendered (nil = render it).
-func newMeter(nb map[string]any, cp *convPrint, tok *Tokenizer) *meter {
-	m := &meter{ready: make(chan struct{}), prefill: prefillOf(nb)}
+// Rendered is a request's prompt rendered before metering starts (the gateway renders and
+// hashes each request once, for routing and credit).
+type Rendered struct {
+	Prompt string
+	Args   Args
+	Hashes []uint64 // the prompt's block hashes, kept in the meter for the gateway
+	IDs    []int32  // the prompt's tokens, or nil
+}
+
+// NewMeter starts metering nb; cp is its conversation if already rendered (nil = render it).
+func NewMeter(nb map[string]any, cp *Rendered, tok *tokenizer.Tokenizer) *Meter {
+	m := &Meter{ready: make(chan struct{}), prefill: prefillOf(nb)}
 	if cp != nil {
-		m.prompt, m.args, m.hashes, m.promptIDs = cp.prompt, cp.args, cp.hashes, cp.ids
+		m.Prompt, m.args, m.Hashes, m.PromptIDs = cp.Prompt, cp.Args, cp.Hashes, cp.IDs
 	}
 	go func() {
 		defer close(m.ready)
 		if cp == nil {
-			m.prompt, m.args = renderPrompt(nb)
+			m.Prompt, m.args = RenderPrompt(nb)
 		}
-		if tok != nil && m.promptIDs == nil {
-			m.promptIDs = tok.Encode(m.prompt)
+		if tok != nil && m.PromptIDs == nil {
+			m.PromptIDs = tok.Encode(m.Prompt)
 		}
 	}()
 	return m
 }
 
-// chunk takes the generated text of one streamed chunk.
-func (m *genOut) chunk(data []byte) {
+// Chunk takes the generated text of one streamed chunk.
+func (m *Output) Chunk(data []byte) {
 	if m.size > maxMetered {
 		return
 	}
@@ -419,24 +437,24 @@ func (m *genOut) chunk(data []byte) {
 	}
 	for _, ch := range c.Choices {
 		if f := finishOf(ch.FinishReason); f != "" {
-			m.finish = f
+			m.Finish = f
 		}
 	}
 	// The bound counts the text kept, not the chunk: logprobs (top_logprobs 20 is about 1.5 kB
 	// a token) stopped the count of a long answer after some 700 tokens.
 	for _, ch := range c.Choices {
-		m.content.WriteString(ch.Delta.Content)
-		m.reasoning.WriteString(ch.Delta.ReasoningContent)
+		m.Content.WriteString(ch.Delta.Content)
+		m.Reasoning.WriteString(ch.Delta.ReasoningContent)
 		m.size += len(ch.Delta.Content) + len(ch.Delta.ReasoningContent)
 		for _, tc := range ch.Delta.ToolCalls {
 			if tc.Index < 0 || tc.Index > 255 {
 				continue
 			}
-			for len(m.calls) <= tc.Index {
-				m.calls = append(m.calls, &toolCall{})
+			for len(m.Calls) <= tc.Index {
+				m.Calls = append(m.Calls, &ToolCall{})
 			}
-			m.calls[tc.Index].name += tc.Function.Name
-			m.calls[tc.Index].args += tc.Function.Arguments
+			m.Calls[tc.Index].Name += tc.Function.Name
+			m.Calls[tc.Index].Args += tc.Function.Arguments
 			m.size += len(tc.Function.Name) + len(tc.Function.Arguments)
 		}
 	}
@@ -456,41 +474,41 @@ func finishOf(raw json.RawMessage) string {
 	return "other"
 }
 
-// output is what the model generated after the prompt (reasoning, the end of thinking, the
+// Text is what the model generated after the prompt (reasoning, the end of thinking, the
 // answer and its tool calls), and next is how the answer reappears in the next prompt of the
 // conversation (for the cache).
-func (m *meter) output() (gen, next string) {
-	return m.render(&m.genOut, true)
+func (m *Meter) Text() (gen, next string) {
+	return m.render(&m.Output, true)
 }
 
-// conversations is the conversation, the answer included, in each form a later prompt of it can
-// start with (session.go): next as output gives it (a tool result follows, and the client sends
-// the reasoning back); with empty reasoning (a client that does not send it back: the template
-// renders an empty thinking part); and once a new user message follows, without the thinking
-// part at all, as the template drops earlier turns' reasoning unless reasoning is preserved:
-// the reasoning of every assistant turn, not only this answer's (in a tool loop the earlier
-// answers since the last user message carry theirs in this prompt, and lose it then too).
+// Conversations is the conversation, the answer included, in each form a later prompt of it can
+// start with (the gateway's session.go): next as Text gives it (a tool result follows, and the
+// client sends the reasoning back); with empty reasoning (a client that does not send it back: the
+// template renders an empty thinking part); and once a new user message follows, without the
+// thinking part at all, as the template drops earlier turns' reasoning unless reasoning is
+// preserved: the reasoning of every assistant turn, not only this answer's (in a tool loop the
+// earlier answers since the last user message carry theirs in this prompt, and lose it then too).
 // Duplicates may occur.
-func (m *meter) conversations(next string) []string {
-	out := []string{m.prompt + next}
-	calls := make([]toolCall, len(m.calls))
-	for k, c := range m.calls {
+func (m *Meter) Conversations(next string) []string {
+	out := []string{m.Prompt + next}
+	calls := make([]ToolCall, len(m.Calls))
+	for k, c := range m.Calls {
 		calls[k] = *c
 	}
-	content := m.content.String()
+	content := m.Content.String()
 	answer := strings.TrimSpace(content) + renderCalls(content, calls) + "<|im_end|>\n"
 	if m.args.thinking {
-		out = append(out, m.prompt+"\n</think>\n\n"+answer)
+		out = append(out, m.Prompt+"\n</think>\n\n"+answer)
 	}
 	const start = "<|im_start|>assistant\n"
-	if i := strings.LastIndex(m.prompt, start); !m.args.preserve && i >= 0 {
-		out = append(out, withoutReasoning(m.prompt[:i+len(start)])+answer)
+	if i := strings.LastIndex(m.Prompt, start); !m.args.preserve && i >= 0 {
+		out = append(out, withoutReasoning(m.Prompt[:i+len(start)])+answer)
 	}
 	return out
 }
 
 // withoutReasoning is a rendered conversation with each assistant turn's thinking part removed,
-// as renderPrompt renders turns before the last user message (<think>, the reasoning, and the
+// as RenderPrompt renders turns before the last user message (<think>, the reasoning, and the
 // </think> with the blank line after it).
 func withoutReasoning(p string) string {
 	const open, end = "<|im_start|>assistant\n<think>\n", "\n</think>\n\n"
@@ -514,24 +532,24 @@ func withoutReasoning(p string) string {
 	return b.String()
 }
 
-// generated is o as the engine generated it after this prompt, for counting: as render gives it,
+// Generated is o as the engine generated it after this prompt, for counting: as render gives it,
 // but after a prefill without the prefill streamed back and without an end of thinking the
 // prompt already holds.
-func (m *meter) generated(o *genOut, closeThink bool) string {
+func (m *Meter) Generated(o *Output, closeThink bool) string {
 	p := m.prefill
 	if p == nil {
 		gen, _ := m.render(o, closeThink)
 		return gen
 	}
-	calls := make([]toolCall, len(o.calls))
-	for i, c := range o.calls {
+	calls := make([]ToolCall, len(o.Calls))
+	for i, c := range o.Calls {
 		calls[i] = *c
 	}
-	gen := m.generatedReasoning(o)
+	gen := m.GeneratedReasoning(o)
 	if p.thinking && closeThink {
 		gen += "\n</think>\n\n"
 	}
-	all := o.content.String()
+	all := o.Content.String()
 	content, ok := strings.CutPrefix(all, p.content)
 	if !ok && p.parts != "" {
 		content = strings.TrimPrefix(all, p.parts)
@@ -539,30 +557,30 @@ func (m *meter) generated(o *genOut, closeThink bool) string {
 	return gen + content + renderCalls(all, calls)
 }
 
-// generatedReasoning is o's reasoning without a continued message's reasoning streamed back.
-func (m *meter) generatedReasoning(o *genOut) string {
+// GeneratedReasoning is o's reasoning without a continued message's reasoning streamed back.
+func (m *Meter) GeneratedReasoning(o *Output) string {
 	if m.prefill == nil {
-		return o.reasoning.String()
+		return o.Reasoning.String()
 	}
-	return strings.TrimPrefix(o.reasoning.String(), m.prefill.reasoning)
+	return strings.TrimPrefix(o.Reasoning.String(), m.prefill.reasoning)
 }
 
 // render is o as the model generated it after this prompt. closeThink: the end of thinking
 // was generated (an answer that broke off during its reasoning has none yet).
-func (m *meter) render(o *genOut, closeThink bool) (gen, next string) {
-	calls := make([]toolCall, len(o.calls))
-	for i, c := range o.calls {
+func (m *Meter) render(o *Output, closeThink bool) (gen, next string) {
+	calls := make([]ToolCall, len(o.Calls))
+	for i, c := range o.Calls {
 		calls[i] = *c
 	}
-	content := o.content.String()
+	content := o.Content.String()
 	tc := renderCalls(content, calls)
 	think, thinkNext := "", ""
 	if m.args.thinking {
-		think = o.reasoning.String()
+		think = o.Reasoning.String()
 		if closeThink {
 			think += "\n</think>\n\n"
 		}
-		thinkNext = strings.TrimSpace(o.reasoning.String()) + "\n</think>\n\n"
+		thinkNext = strings.TrimSpace(o.Reasoning.String()) + "\n</think>\n\n"
 	}
 	return think + content + tc, thinkNext + strings.TrimSpace(content) + tc + "<|im_end|>\n"
 }

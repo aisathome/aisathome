@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/aisathome/aisathome/gateway/internal/guard"
+	"github.com/aisathome/aisathome/gateway/internal/privacy"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -53,7 +54,7 @@ func TestGuardChecksAssembledLegacyFunctionCall(t *testing.T) {
 // an entry that is not a plain host or host/path stops the gateway at start.
 func TestGuardKnownAddressesConfig(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	req := requestText(map[string]any{"messages": []any{map[string]any{"role": "user", "content": "fix it"}}})
+	req := privacy.RequestText(map[string]any{"messages": []any{map[string]any{"role": "user", "content": "fix it"}}})
 	call := `{"url":"https://github.com/leanprover-community/mathlib4"}`
 	other := `{"url":"https://docs.example.org/a"}`
 	for _, c := range []struct {

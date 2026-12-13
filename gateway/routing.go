@@ -53,7 +53,7 @@ func (rs *routingState) signal() {
 type route struct {
 	want        string
 	model       string // only nodes serving this model name: the session's (session.go); "" = any serving want
-	pii         string // the kind of personal data found (piiKind): only the requester's own nodes; "" = none
+	pii         string // the kind of personal data found (privacy.PIIKind): only the requester's own nodes; "" = none
 	ownOnlyMode bool   // the operator's emergency switch (RoutingOwnOnly): only the requester's own nodes
 	// ownOnlyNow is the switch as the gateway knows it now (Gateway.ownOnlyNow), for a request that
 	// waits: turned on meanwhile, it keeps a stranger's node from the request too. nil: ownOnlyMode alone.
@@ -990,10 +990,10 @@ func (g *Gateway) hasOwnNodes(id string) bool {
 	return g.accounts != nil && id != "" && g.accounts.confirmedNodes(id)
 }
 
-// personalDataError refuses a request that looks like it carries personal data (piiKind) when none of
-// the requester's own nodes can take it: every other node is a stranger's. The user rule of the terms,
-// and what was found, so a false positive can be told apart (never the value). 400: sending it again
-// changes nothing, so clients do not retry.
+// personalDataError refuses a request that looks like it carries personal data (privacy.PIIKind)
+// when none of the requester's own nodes can take it: every other node is a stranger's. The user
+// rule of the terms, and what was found, so a false positive can be told apart (never the value).
+// 400: sending it again changes nothing, so clients do not retry.
 func personalDataError(w http.ResponseWriter, kind string) {
 	writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{
 		"message": fmt.Sprintf("This looks like personal data (%s). Personal data isn't allowed in chats on AIs@home: "+

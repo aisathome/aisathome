@@ -1,6 +1,11 @@
+// Package privacy is what the gateway does to a request before a node sees it, and to the answer
+// on its way back: it strips who asked (ForNode), replaces credentials in well-known formats with
+// placeholders and restores them in answers where that is safe (Redactor, Restorer), and finds
+// personal data that keeps a request on the requester's own nodes (PIIKind). It needs nothing of
+// the gateway's own types; the gateway decides what to do with what it finds.
+//
 // SPDX-License-Identifier: Apache-2.0
-
-package gateway
+package privacy
 
 import (
 	"crypto/rand"
@@ -28,7 +33,7 @@ var nodeParams = map[string]bool{
 	"repeat_last_n": true, "logit_bias": true, "logprobs": true, "top_logprobs": true, "n": true,
 	"tools": true, "tool_choice": true, "parallel_tool_calls": true, "response_format": true,
 	"chat_template_kwargs": true, "reasoning_effort": true, "grammar": true, "json_schema": true,
-	// thinking limits, checked by checkReasoningBudget before a request is routed
+	// thinking limits, checked by the gateway's checkReasoningBudget before a request is routed
 	"thinking_budget_tokens": true, "reasoning_budget_tokens": true, "reasoning_budget_message": true,
 }
 
@@ -39,14 +44,14 @@ var messageFields = map[string]bool{
 }
 
 // templateKwargs are the chat_template_kwargs a node may see: the template switches the
-// gateway renders itself (argsOf). Other keys change nothing in the rendered prompt, so they
-// stay at the gateway like any other field a client adds.
+// gateway renders itself (argsOf, gateway/internal/count). Other keys change nothing in the
+// rendered prompt, so they stay at the gateway like any other field a client adds.
 var templateKwargs = map[string]bool{
 	"enable_thinking": true, "preserve_thinking": true, "preserve_reasoning": true, "reasoning_effort": true,
 }
 
-// forNode returns a copy of the request body with only the fields a node may see.
-func forNode(body map[string]any) map[string]any {
+// ForNode returns a copy of the request body with only the fields a node may see.
+func ForNode(body map[string]any) map[string]any {
 	out := make(map[string]any, len(body))
 	for k, v := range body {
 		if nodeParams[k] {
@@ -99,9 +104,9 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{35}\b`),                                            // Google API key
 	regexp.MustCompile(`\bhf_[A-Za-z0-9]{30,}\b`),                                               // Hugging Face
 	regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}`), // JWT
-	// The credentials the gateway issues (their grammar is package protocol's), each tested in
-	// TestIssuedCredentialsRedacted: API keys "ak-<secret>" (newAPIKey, KeysFile.Add), and a node
-	// token from the config that runs "nt-" and its secret together; node tokens
+	// The credentials the gateway issues (their grammar is package protocol's), each tested in the
+	// gateway's TestIssuedCredentialsRedacted: API keys "ak-<secret>" (newAPIKey, KeysFile.Add),
+	// and a node token from the config that runs "nt-" and its secret together; node tokens
 	// "nt-<node id>.<secret>" (newNodeToken) of an account's node ("n-<8 hex>") and of a node without
 	// an account ("a-<8 hex>", RegisterAnon); and pilot credentials "pc-<12 hex>.<secret>"
 	// (newPilotCredential). Those with an id are matched also glued to a word.
@@ -133,13 +138,24 @@ var secretPatterns = []*regexp.Regexp{
 		`|https://(?:canary\.|ptb\.)?discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_\-]{30,}`),
 }
 
-// redactor replaces secrets with per-request placeholders and restores them. Its mapping
+// SecretSpans returns where secretPatterns match in s, as start and end offsets: pattern by
+// pattern in the order of secretPatterns, and within one pattern in the order of the text.
+// Matches of different patterns may overlap.
+func SecretSpans(s string) [][]int {
+	var spans [][]int
+	for _, p := range secretPatterns {
+		spans = append(spans, p.FindAllStringIndex(s, -1)...)
+	}
+	return spans
+}
+
+// Redactor replaces secrets with per-request placeholders and restores them. Its mapping
 // lives only in memory for one request and is never logged or sent to a node.
 //
 // Placeholders keep the secret's format ("sk-proj-AISX7f3a01XXXX..." for "sk-proj-AbCd..."):
 // a model handles them like any other key. Obviously marked placeholders ("[[SECRET_1]]")
 // made the model refuse to repeat or write them (measured 2026-10-09).
-type redactor struct {
+type Redactor struct {
 	nonce     string
 	byValue   map[string]string // secret → placeholder
 	byPH      map[string]string // placeholder → secret
@@ -153,16 +169,23 @@ type redactor struct {
 // make every streamed chunk expensive).
 const maxRedactions = 256
 
-func newRedactor() *redactor {
+func NewRedactor() *Redactor {
 	b := make([]byte, 2)
 	rand.Read(b)
-	return &redactor{nonce: hex.EncodeToString(b), byValue: map[string]string{}, byPH: map[string]string{}}
+	return &Redactor{nonce: hex.EncodeToString(b), byValue: map[string]string{}, byPH: map[string]string{}}
 }
 
-func (r *redactor) active() bool { return len(r.byPH) > 0 }
+func (r *Redactor) Active() bool { return len(r.byPH) > 0 }
 
-// restoring reports whether answers need rewriting at all.
-func (r *redactor) restoring() bool { return r.restoreOn && r.active() }
+// Overflow reports whether the request held more secrets than maxRedactions: it must not be
+// forwarded.
+func (r *Redactor) Overflow() bool { return r.overflow }
+
+// SetRestore sets whether secrets are put back into answer text (KeyInfo.RestoreSecrets).
+func (r *Redactor) SetRestore(on bool) { r.restoreOn = on }
+
+// Restoring reports whether answers need rewriting at all.
+func (r *Redactor) Restoring() bool { return r.restoreOn && r.Active() }
 
 // typePrefixRe matches the fixed marker that names a secret's kind. The placeholder keeps
 // only this marker, never any of the random part.
@@ -171,13 +194,13 @@ var typePrefixRe = regexp.MustCompile(`^(?:sk-(?:proj-|ant-)?|gh[pousr]_|github_
 	`|gl(?:pat|dt|rt|ptt|soat)-|npm_|pypi-|gsk_|r8_|xai-|SG\.|ya29\.|do[opr]_v1_|shp(?:at|ca|pa|ss)_|hv[sb]\.|lin_api_|sbp_|tskey-|AGE-SECRET-KEY-1` +
 	`|https://hooks\.slack\.com/[a-z]+/|https://(?:canary\.|ptb\.)?discord(?:app)?\.com/api/webhooks/)`)
 
-// typePrefix is the part of a secret that names its kind ("sk-proj-", "ghp_", "AKIA").
-func typePrefix(s string) string { return typePrefixRe.FindString(s) }
+// TypePrefix is the part of a secret that names its kind ("sk-proj-", "ghp_", "AKIA").
+func TypePrefix(s string) string { return typePrefixRe.FindString(s) }
 
 // pemArmour finds a private key block's BEGIN and END lines (as the secret pattern matches them).
 var pemArmour = regexp.MustCompile(`-----(?:BEGIN|END) [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`)
 
-func (r *redactor) placeholder(secret string) string {
+func (r *Redactor) placeholder(secret string) string {
 	n := len(r.byPH) + 1
 	if strings.HasPrefix(secret, "-----BEGIN") { // private key block: keep the armour, nothing between it
 		// Built from the two armour lines alone: a block on one line (a JSON key file's "\n", an .env value)
@@ -192,14 +215,14 @@ func (r *redactor) placeholder(secret string) string {
 		}
 		return armour[0] + sep + fmt.Sprintf("AISX%s%02dREDACTEDKEY", r.nonce, n) + sep + armour[len(armour)-1]
 	}
-	ph := typePrefix(secret) + fmt.Sprintf("AISX%s%02d", r.nonce, n)
+	ph := TypePrefix(secret) + fmt.Sprintf("AISX%s%02d", r.nonce, n)
 	if pad := len(secret) - len(ph); pad > 0 {
 		ph += strings.Repeat("X", pad)
 	}
 	return ph
 }
 
-func (r *redactor) redactText(s string) string {
+func (r *Redactor) redactText(s string) string {
 	for _, p := range secretPatterns {
 		s = p.ReplaceAllStringFunc(s, func(secret string) string {
 			if ph, ok := r.byValue[secret]; ok {
@@ -238,7 +261,7 @@ const maxHeld = 64 << 10
 const tailLen = 300
 
 // matcher returns a regexp that matches this request's placeholders.
-func (r *redactor) matcher() *regexp.Regexp {
+func (r *Redactor) matcher() *regexp.Regexp {
 	if r.re == nil {
 		alts := make([]string, 0, len(r.byPH))
 		for ph := range r.byPH {
@@ -249,14 +272,14 @@ func (r *redactor) matcher() *regexp.Regexp {
 	return r.re
 }
 
-// restore puts secrets back into a complete text field, if the field allows it.
-func (r *redactor) restore(s string) string { return r.restoreField(false, "", s) }
+// Restore puts secrets back into a complete text field, if the field allows it.
+func (r *Redactor) Restore(s string) string { return r.restoreField(false, "", s) }
 
 // restoreField restores the placeholders in s, the rest of a text field, unless the field
 // (seen: its earlier text already had a marker; tail: the end of its earlier text) has
 // anything URL-like.
-func (r *redactor) restoreField(seen bool, tail, s string) string {
-	if !r.restoreOn || !r.active() || seen || !strings.Contains(s, "AISX"+r.nonce) || urlish.MatchString(tail+s) {
+func (r *Redactor) restoreField(seen bool, tail, s string) string {
+	if !r.restoreOn || !r.Active() || seen || !strings.Contains(s, "AISX"+r.nonce) || urlish.MatchString(tail+s) {
 		return s
 	}
 	return r.matcher().ReplaceAllStringFunc(s, func(ph string) string { return r.byPH[ph] })
@@ -266,14 +289,14 @@ func (r *redactor) restoreField(seen bool, tail, s string) string {
 var bodyTextFields = []string{"messages", "tools", "tool_choice", "stop", "response_format", "grammar", "json_schema", "chat_template_kwargs",
 	"reasoning_budget_message"}
 
-// requestText is the text of a request that the client wrote, for the guards' address check
+// RequestText is the text of a request that the client wrote, for the guards' address check
 // (guard.RequestText, over the fields a node sees).
-func requestText(body map[string]any) string { return guard.RequestText(body, bodyTextFields) }
+func RequestText(body map[string]any) string { return guard.RequestText(body, bodyTextFields) }
 
-// redactBody replaces secrets in every string a node will see: all message fields
+// RedactBody replaces secrets in every string a node will see: all message fields
 // (content, earlier reasoning, tool calls and results), tool definitions, stop sequences and
 // response formats. It modifies body in place.
-func (r *redactor) redactBody(body map[string]any) {
+func (r *Redactor) RedactBody(body map[string]any) {
 	for _, k := range bodyTextFields {
 		if v, ok := body[k]; ok {
 			body[k] = r.redactValue(v)
@@ -281,7 +304,7 @@ func (r *redactor) redactBody(body map[string]any) {
 	}
 }
 
-func (r *redactor) redactValue(v any) any {
+func (r *Redactor) redactValue(v any) any {
 	switch x := v.(type) {
 	case string:
 		return r.redactText(x)
@@ -312,7 +335,7 @@ func (r *redactor) redactValue(v any) any {
 
 // partialStart returns the index from which s ends in what could still become one of this
 // request's placeholders (so it must be held back until the next chunk), or len(s).
-func (r *redactor) partialStart(s string) int {
+func (r *Redactor) partialStart(s string) int {
 	for i := max(0, len(s)-r.maxLen+1); i < len(s); i++ {
 		t := s[i:]
 		for ph := range r.byPH {
@@ -324,25 +347,25 @@ func (r *redactor) partialStart(s string) int {
 	return len(s)
 }
 
-// restorer restores placeholders in a stream of chat.completion.chunk objects (text fields
+// Restorer restores placeholders in a stream of chat.completion.chunk objects (text fields
 // only). A placeholder can be split across chunks, so text that may be the start of one is
 // held back per field until it is complete or the stream ends.
-type restorer struct {
-	r       *redactor
+type Restorer struct {
+	r       *Redactor
 	pending map[string]string // "choice/field" → held-back text
 	seen    map[string]bool   // URL-like text has appeared in the field
 	tail    map[string]string // end of the field's emitted text
 }
 
-func newRestorer(r *redactor) *restorer {
-	return &restorer{r: r, pending: map[string]string{}, seen: map[string]bool{}, tail: map[string]string{}}
+func NewRestorer(r *Redactor) *Restorer {
+	return &Restorer{r: r, pending: map[string]string{}, seen: map[string]bool{}, tail: map[string]string{}}
 }
 
-// chunk rewrites one streamed chunk: out goes to the client, and orig is the same chunk as
+// Chunk rewrites one streamed chunk: out goes to the client, and orig is the same chunk as
 // the node wrote it (placeholders, not secrets), cut to the text out releases. Text held back
 // is in neither: orig is what of the node's answer reached the client (credit). Unparseable
 // chunks pass through unchanged.
-func (s *restorer) chunk(raw []byte) (out, orig []byte) {
+func (s *Restorer) Chunk(raw []byte) (out, orig []byte) {
 	var c map[string]any
 	if json.Unmarshal(raw, &c) != nil {
 		return raw, raw
@@ -408,7 +431,7 @@ func (s *restorer) chunk(raw []byte) (out, orig []byte) {
 // the node wrote it and restored. Once a placeholder appears, the rest of the field is held
 // until it ends (or exceeds maxHeld): whether it may be restored depends on what follows it
 // too.
-func (s *restorer) take(key, text string, final bool) (node, restored string) {
+func (s *Restorer) take(key, text string, final bool) (node, restored string) {
 	raw := s.pending[key] + text
 	if final {
 		delete(s.pending, key)
@@ -432,9 +455,9 @@ func (s *restorer) take(key, text string, final bool) (node, restored string) {
 	return out, out // before a placeholder (or with them all kept): nothing to restore
 }
 
-// flush returns a chunk carrying all held-back text, restored and as the node wrote it, or
+// Flush returns a chunk carrying all held-back text, restored and as the node wrote it, or
 // nil (for the end of a stream without a finish_reason).
-func (s *restorer) flush() (out, orig []byte) {
+func (s *Restorer) Flush() (out, orig []byte) {
 	if len(s.pending) == 0 {
 		return nil, nil
 	}
@@ -466,27 +489,27 @@ func (s *restorer) flush() (out, orig []byte) {
 
 // ---------------------------------------------------------------- personal data
 
-// piiPatterns flag requests that carry personal data; such requests go to the requester's own
-// nodes only, or are refused (routing.go). The text itself is not changed: names and addresses
-// cannot be found reliably, and rewriting them would degrade answers.
+// piiPatterns flag requests that carry personal data; such requests go to the requester's own nodes
+// only, or are refused (the gateway's routing.go). The text itself is not changed: names and
+// addresses cannot be found reliably, and rewriting them would degrade answers.
 var (
 	emailRe = regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b`)
 	digitRe = regexp.MustCompile(`\b\d(?:[ \-]?\d){10,18}\b`)
 	ibanRe  = regexp.MustCompile(`\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b`)
 )
 
-// hasPII reports whether any message text contains personal data (piiKind).
-func hasPII(body map[string]any) bool { return piiKind(body) != "" }
+// hasPII reports whether any message text contains personal data (PIIKind).
+func hasPII(body map[string]any) bool { return PIIKind(body) != "" }
 
-// The kinds piiKind names, for the error message and the refusal log (never the value).
+// The kinds PIIKind names, for the error message and the refusal log (never the value).
 const (
-	piiEmail = "an email address"
+	PIIEmail = "an email address"
 	piiCard  = "a payment card number"
 	piiIBAN  = "an IBAN"
 	piiFnr   = "a Norwegian national identity number"
 )
 
-// piiKind is the kind of the first personal data found in the message texts ("" = none): an
+// PIIKind is the kind of the first personal data found in the message texts ("" = none): an
 // email address, a payment card number (13 to 19 digits and Luhn), an IBAN (mod 97) or a
 // Norwegian national identity number (a birth date and mod 11).
 //
@@ -496,14 +519,14 @@ const (
 // real card is never missed (review of 21f1ddd: an issuer table and any "/" did): a number
 // in a fraction of two long numbers, a decimal's digits, a negative number, and a 13-digit number
 // that starts with 1 (a millisecond timestamp; no network issues 13-digit cards there).
-func piiKind(body map[string]any) string {
+func PIIKind(body map[string]any) string {
 	kind := ""
 	eachText(body, func(s string) {
 		if kind != "" {
 			return
 		}
 		if emailRe.MatchString(s) {
-			kind = piiEmail
+			kind = PIIEmail
 			return
 		}
 		for _, loc := range digitRe.FindAllStringIndex(s, -1) {

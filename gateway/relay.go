@@ -16,7 +16,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/count"
 	"github.com/aisathome/aisathome/gateway/internal/guard"
+	"github.com/aisathome/aisathome/gateway/internal/privacy"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -34,8 +36,8 @@ type chatReq struct {
 	project      string         // the science project, or ""
 	task         string         // the project's task the request names (nodework.go), or ""
 	discarded    []discardRef   // earlier answers its prompt threw away (discard.go): in its first usage record
-	body         map[string]any // redacted; forNode picks what a node may see
-	red          *redactor
+	body         map[string]any // redacted; privacy.ForNode picks what a node may see
+	red          *privacy.Redactor
 	conv         *convPrint // body as a node gets it, rendered and hashed (routing and credit)
 	arrived      time.Time  // when its body was read, for the time to its first token (pressure.go); zero = not counted
 	firstSeen    bool       // its first generated token came, on any attempt
@@ -60,12 +62,12 @@ type relay struct {
 	req   *chatReq
 	n     *nodeConn
 	model string
-	gd    *guard.Guard // checks the answer (internal/guard), or nil
-	rest  *restorer    // puts secrets back into a streamed answer, or nil
+	gd    *guard.Guard      // checks the answer (internal/guard), or nil
+	rest  *privacy.Restorer // puts secrets back into a streamed answer, or nil
 
 	reqID     string
-	raw       []byte // the request as the node got it
-	mt        *meter // the gateway's own token counts, for credit
+	raw       []byte       // the request as the node got it
+	mt        *count.Meter // the gateway's own token counts, for credit
 	maxTokens int
 	maxChunks int
 	maxBytes  int // what the node may send in all (chunk data), streaming or not (maxCollected bounds a non-streaming answer further)
@@ -102,7 +104,7 @@ type relay struct {
 // answer (internal/guard); a stopped tool call returns a *guard.Error.
 func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *nodeConn, model string, gd *guard.Guard) (started bool, err error) {
 	reqID := newID()
-	nb := forNode(req.body) // only the fields a node may see
+	nb := privacy.ForNode(req.body) // only the fields a node may see
 	nb["model"] = model
 	nb["stream"] = true
 	nb["stream_options"] = map[string]any{"include_usage": true}
@@ -130,8 +132,8 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 	// collected) and work. About one token per chunk, with room for role and usage chunks.
 	rl.maxChunks = 2*rl.maxTokens + 256
 	rl.maxBytes = streamBudget(rl.maxChunks, nb["logprobs"] == true || nb["n_probs"] != nil)
-	if req.red.restoring() {
-		rl.rest = newRestorer(req.red)
+	if req.red.Restoring() {
+		rl.rest = privacy.NewRestorer(req.red)
 	}
 
 	p := g.newPending(n)
@@ -400,7 +402,7 @@ func (rl *relay) meter(outcome string, u protocol.Usage, estimated bool) *usageR
 		Tools: hasTools(req.body), Class: req.class, Project: req.project, Task: req.task}
 	rl.g.meterRecord(rec, rl.mt, &rl.sent, n, req.who, u, rl.maxTokens, rec.Time)
 	if outcome == "ok" { // before the end goes out: the next prompt shows whether the client kept it (discard.go)
-		rl.g.discards.answered(keyHash(req.who), rl.mt.prompt, rl.mt.forms, n.id, n.operator, rec.ReqID, rec.Time)
+		rl.g.discards.answered(keyHash(req.who), rl.mt.Prompt, rl.mt.Forms, n.id, n.operator, rec.ReqID, rec.Time)
 	}
 	return rec
 }
@@ -418,7 +420,7 @@ func (rl *relay) commit(rec *usageRecord) {
 	g, n, req := rl.g, rl.n, rl.req
 	rec.Discarded, req.discarded = req.discarded, nil
 	rl.final = rec
-	rec.Signals = signalsOf(&rl.mt.genOut, rec.facts.out, rec.facts.reasoning, rec.Usage.DurationMs)
+	rec.Signals = signalsOf(&rl.mt.Output, rec.facts.out, rec.facts.reasoning, rec.Usage.DurationMs)
 	g.checkAnswer(rec, req.body, rl.maxTokens) // in enforce mode a failed answer's credit is voided here
 	if n.anon {
 		rec.Credit = 0 // a node without an account earns no credit (anon.go)
@@ -438,7 +440,7 @@ func (rl *relay) commit(rec *usageRecord) {
 	}
 	g.countLive(req, rec) // the named task's live count (tasks_live.go)
 	g.served.add(rec)     // and who served it (tasks_served.go)
-	if rec.Outcome == outcomeBlocked || rec.SelfServed || (rec.Outcome == outcomePreempted && rl.sent.empty()) {
+	if rec.Outcome == outcomeBlocked || rec.SelfServed || (rec.Outcome == outcomePreempted && rl.sent.Empty()) {
 		return // the user never got the answer (a preempted one is sent again), or it came from the account's own node
 	}
 	// Budgets are charged from what the gateway itself saw, so a node cannot drain them.
@@ -446,7 +448,7 @@ func (rl *relay) commit(rec *usageRecord) {
 	bu.PromptTokens = min(bu.PromptTokens, len(rl.raw)/3+256)
 	bu.CachedTokens = min(bu.CachedTokens, bu.PromptTokens)
 	bu.CompletionTokens = min(bu.CompletionTokens, rl.relayedChars/2+16) // by characters, not chunks
-	if rec.Outcome == "failed" && rl.sent.empty() {
+	if rec.Outcome == "failed" && rl.sent.Empty() {
 		// Nothing of it reached the client: charged only if the request ends with this attempt, not
 		// if it is redone on another node (redo.go; chatExecute settles it).
 		req.unsent = weighted(bu)
@@ -511,7 +513,7 @@ func (rl *relay) send(data []byte) error {
 	rl.started = true
 	out, orig := data, data
 	if rl.rest != nil {
-		out, orig = rl.rest.chunk(data) // orig: only the text the restorer released
+		out, orig = rl.rest.Chunk(data) // orig: only the text the restorer released
 	}
 	if err := rl.writeSSE(out); err != nil {
 		return err
@@ -522,7 +524,7 @@ func (rl *relay) send(data []byte) error {
 
 // delivered notes a piece of the answer, as the node sent it, as having reached the client.
 func (rl *relay) delivered(data []byte) {
-	rl.sent.chunk(data)
+	rl.sent.Chunk(data)
 	if hasText(data) {
 		rl.sent.chunks++
 		rl.sentChars += textLen(data)
@@ -580,7 +582,7 @@ func (rl *relay) onChunk(m protocol.Msg) error {
 			g.press.firstToken(req.class, time.Since(req.arrived), time.Now())
 		}
 	}
-	rl.mt.chunk(m.Data)
+	rl.mt.Chunk(m.Data)
 	rl.replay.chunk(m.Data) // its first positions' probabilities, as the node sent them
 	rl.chunks++
 	rl.collectedBytes += len(m.Data)
@@ -775,7 +777,7 @@ func (rl *relay) deliverEnd(released [][]byte, ans map[string]any) error {
 		}
 	}
 	if rl.rest != nil {
-		if f, orig := rl.rest.flush(); f != nil {
+		if f, orig := rl.rest.Flush(); f != nil {
 			if err := rl.writeSSE(f); err != nil {
 				return err
 			}

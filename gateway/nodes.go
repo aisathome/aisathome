@@ -30,6 +30,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/aisathome/aisathome/gateway/internal/guard"
+	"github.com/aisathome/aisathome/gateway/internal/privacy"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -979,7 +980,7 @@ func (g *Gateway) routeFor(want string, body map[string]any, acct KeyInfo, reqAc
 	if hasTools(body) {
 		rt.tools = true
 	}
-	rt.pii = piiKind(body) // personal data: only the requester's own nodes, or refused (routing.go)
+	rt.pii = privacy.PIIKind(body) // personal data: only the requester's own nodes, or refused (routing.go)
 	rt.rules = g.chatRulesOn()
 	if g.accounts != nil {
 		g.setOwnOnly(g.accounts.Settings().OwnOnly())

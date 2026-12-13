@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/count"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -70,21 +71,21 @@ func (g *Gateway) grantCredit(n *nodeConn, c float64, now time.Time) {
 // delivered is the part of an answer that reached the client: what a cancelled answer earns
 // credit for (2026-10-18: no credit if no value is delivered).
 type delivered struct {
-	genOut
+	count.Output
 	chunks int // chunks with generated text, for credit from node-reported counts
 }
 
 // meterRecord fills in the tokens credit is based on and the credit (relay.commit grants it). nodeU is what
 // the node reported (clamped); it is used only when the gateway has no tokenizer. sent is what
 // reached the client.
-func (g *Gateway) meterRecord(rec *usageRecord, mt *meter, sent *delivered, n *nodeConn, who string, nodeU protocol.Usage, maxTokens int, now time.Time) {
-	<-mt.ready
-	_, next := mt.output()
+func (g *Gateway) meterRecord(rec *usageRecord, mt *count.Meter, sent *delivered, n *nodeConn, who string, nodeU protocol.Usage, maxTokens int, now time.Time) {
+	mt.Wait()
+	_, next := mt.Text()
 	ended := rec.Outcome == "ok"
 	var t creditTokens
 	if g.tok != nil {
 		rec.Counted = "gateway"
-		t.Prompt = len(mt.promptIDs)
+		t.Prompt = len(mt.PromptIDs)
 	} else {
 		rec.Counted = "node"
 		t.Prompt = nodeU.PromptTokens
@@ -93,21 +94,21 @@ func (g *Gateway) meterRecord(rec *usageRecord, mt *meter, sent *delivered, n *n
 	if ended {
 		tail = next
 	}
-	matched := g.pcache.servedHashed(n.id, keyHash(who), mt.hashes, mt.prompt, tail, now, rec.Outcome != outcomeBlocked)
+	matched := g.pcache.servedHashed(n.id, keyHash(who), mt.Hashes, mt.Prompt, tail, now, rec.Outcome != outcomeBlocked)
 	if ended {
-		mt.forms = mt.conversations(tail)
-		g.binds.bind(keyHash(who), mt.forms, n.modelInfo(rec.Model), now)
+		mt.Forms = mt.Conversations(tail)
+		g.binds.bind(keyHash(who), mt.Forms, n.modelInfo(rec.Model), now)
 	}
 	if g.tok != nil {
 		b := 0
-		for _, id := range mt.promptIDs {
+		for _, id := range mt.PromptIDs {
 			if b += g.tok.TokenBytes(id); b > matched {
 				break
 			}
 			t.Cached++
 		}
-	} else if len(mt.prompt) > 0 {
-		t.Cached = int(float64(t.Prompt) * float64(matched) / float64(len(mt.prompt)))
+	} else if len(mt.Prompt) > 0 {
+		t.Cached = int(float64(t.Prompt) * float64(matched) / float64(len(mt.Prompt)))
 	}
 	t.Cached = min(t.Cached, t.Prompt)
 	rec.Tokens = &t
@@ -116,25 +117,25 @@ func (g *Gateway) meterRecord(rec *usageRecord, mt *meter, sent *delivered, n *n
 
 // bindSession records that model m answered the conversation mt metered (tail: the answer as
 // the next prompt shows it after a tool result), so that the session stays on m (session.go).
-func (g *Gateway) bindSession(who string, mt *meter, tail string, m protocol.ModelInfo, now time.Time) {
-	g.binds.bind(who, mt.conversations(tail), m, now)
+func (g *Gateway) bindSession(who string, mt *count.Meter, tail string, m protocol.ModelInfo, now time.Time) {
+	g.binds.bind(who, mt.Conversations(tail), m, now)
 }
 
 // countOutput sets rec's completion tokens and credit. An answer that ended counts all the
 // node generated and its end of turn. A cancelled one counts only what reached the client, and
 // earns nothing if nothing did (not even for its prompt). Failed and blocked answers are
 // metered in full and earn nothing.
-func (g *Gateway) countOutput(rec *usageRecord, mt *meter, sent *delivered, nodeU protocol.Usage, maxTokens int) {
+func (g *Gateway) countOutput(rec *usageRecord, mt *count.Meter, sent *delivered, nodeU protocol.Usage, maxTokens int) {
 	// A preempted answer counts as a cancelled one: the node is credited for what reached the client.
 	ended, cancelled := rec.Outcome == "ok", rec.Outcome == "cancelled" || rec.Outcome == outcomePreempted
-	out, closeThink := &mt.genOut, true
+	out, closeThink := &mt.Output, true
 	if cancelled {
-		out = &sent.genOut
-		closeThink = out.content.Len() > 0 || len(out.calls) > 0
+		out = &sent.Output
+		closeThink = out.Content.Len() > 0 || len(out.Calls) > 0
 	}
 	t := *rec.Tokens
 	rec.facts.reasoning = -1
-	gen := mt.generated(out, closeThink)
+	gen := mt.Generated(out, closeThink)
 	if g.tok != nil {
 		t.Completion = g.tok.Count(gen)
 		if ended {
@@ -142,8 +143,8 @@ func (g *Gateway) countOutput(rec *usageRecord, mt *meter, sent *delivered, node
 		}
 		rec.facts.out = t.Completion
 		t.Completion = min(t.Completion, maxTokens+1)
-		if mt.args.thinking {
-			rec.facts.reasoning = g.tok.Count(mt.generatedReasoning(out))
+		if mt.Thinking() {
+			rec.facts.reasoning = g.tok.Count(mt.GeneratedReasoning(out))
 		}
 	} else {
 		t.Completion = nodeU.CompletionTokens
@@ -155,7 +156,7 @@ func (g *Gateway) countOutput(rec *usageRecord, mt *meter, sent *delivered, node
 	rec.Tokens = &t
 	rec.Credit = 0
 	// A continued message streamed back is the client's own text: delivering only that is nothing.
-	if (ended || (cancelled && !sent.empty() && gen != "")) && !rec.SelfServed {
+	if (ended || (cancelled && !sent.Empty() && gen != "")) && !rec.SelfServed {
 		rec.Credit = math.Round(t.credit()*1e6) / 1e6
 	}
 }

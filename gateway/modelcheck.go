@@ -56,6 +56,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway/internal/guard"
+	"github.com/aisathome/aisathome/gateway/internal/privacy"
 	"github.com/aisathome/aisathome/node/modelcheck"
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -1019,26 +1020,27 @@ func probeRouteLocked(n *nodeConn, model string, r *mcRef, projects *projectTabl
 }
 
 // shapeReachesNodes checks that a request shape holds nothing the gateway keeps from a node: only
-// fields (and message fields, and template switches) a node may see (forNode), no credential the
-// gateway would replace (redactor), and no personal data (piiKind), which reaches only the
-// requester's own nodes. A shape taken from a client's request (`modelcheck shape -listen`) has not
-// been through those; the probe is not changed to fit, as its reference was recorded with the shape.
+// fields (and message fields, and template switches) a node may see (privacy.ForNode), no
+// credential the gateway would replace (privacy.Redactor), and no personal data (privacy.PIIKind),
+// which reaches only the requester's own nodes. A shape taken from a client's request (`modelcheck
+// shape -listen`) has not been through those; the probe is not changed to fit, as its reference was
+// recorded with the shape.
 func shapeReachesNodes(s modelcheck.Shape) error {
 	fields, err := s.Fields()
 	if err != nil {
 		return err
 	}
 	a, _ := json.Marshal(fields)
-	b, _ := json.Marshal(forNode(fields))
+	b, _ := json.Marshal(privacy.ForNode(fields))
 	if string(a) != string(b) {
 		return errors.New("the request shape has fields a node never sees (take it from a request as a node got it, or drop them)")
 	}
-	red := newRedactor()
-	red.redactBody(forNode(fields))
-	if red.active() {
+	red := privacy.NewRedactor()
+	red.RedactBody(privacy.ForNode(fields))
+	if red.Active() {
 		return errors.New("the request shape holds a credential, which the gateway keeps from nodes")
 	}
-	if kind := piiKind(fields); kind != "" {
+	if kind := privacy.PIIKind(fields); kind != "" {
 		return fmt.Errorf("the request shape holds personal data (%s), which reaches only its sender's own nodes", kind)
 	}
 	return nil

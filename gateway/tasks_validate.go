@@ -19,7 +19,7 @@ var (
 	// publicSecret: key-shaped text (secretLike without its long-run rule: public text quotes long
 	// Lean names). A key's body may hold '_' and '-' (base64url), so they count after the prefix.
 	// A node token is "nt-<node id>.<secret>" (package protocol; a config token's id is free-form); an
-	// account node's ("nt-n-<8 hex>.") and a node's without an account ("nt-a-<8 hex>.", as privacy.go
+	// account node's ("nt-n-<8 hex>.") and a node's without an account ("nt-a-<8 hex>.", as internal/privacy
 	// matches them) count even right after a letter or digit, and so does a connector pilot's
 	// credential, "pc-<12 hex>.<secret>".
 	publicSecret = regexp.MustCompile(`(?i:\b(?:ak|sk|ghp|gho|ghs|ghu|github_pat|xox[abp])[-_][a-z0-9_-]{8})` +

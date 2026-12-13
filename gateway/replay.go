@@ -46,6 +46,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/count"
 	"github.com/aisathome/aisathome/gateway/internal/guard"
 	"github.com/aisathome/aisathome/node/modelcheck"
 )
@@ -590,7 +591,7 @@ func (rp *replayChecker) capture(n *nodeConn, trust nodeTrust, model, class, pro
 	if rp == nil || class != ClassScience || project == "" || rp.trusted(n, trust) || rp.sourceFor(model) == nil {
 		return nil
 	}
-	if (nb["n_probs"] == nil && nb["logprobs"] != true) || prefillOf(nb) != nil {
+	if (nb["n_probs"] == nil && nb["logprobs"] != true) || count.HasPrefill(nb) {
 		return nil // no probabilities; or an assistant message the engine continues, streamed back first
 	}
 	if promptTokens <= 0 {

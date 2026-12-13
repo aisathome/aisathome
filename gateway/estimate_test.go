@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/privacy"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -89,7 +90,7 @@ func TestEstimateRealSessions(t *testing.T) {
 	hidden, wasRefused := 0, 0
 	for _, s := range loadRealPrompts(t).Sessions {
 		for _, r := range s.Rows {
-			cp := g.pcache.print(forNode(fieldBody(s.ToolsBytes, r.System, r.User, r.Assistant, r.Calls, r.Reasoning, r.Tool, r.Tools, r.Hidden)))
+			cp := g.pcache.print(privacy.ForNode(fieldBody(s.ToolsBytes, r.System, r.User, r.Assistant, r.Calls, r.Reasoning, r.Tool, r.Tools, r.Hidden)))
 			got := promptEstimate(cp)
 			if got < r.Real {
 				t.Fatalf("estimate %d under the real %d: a request would overflow its node", got, r.Real)
@@ -138,9 +139,9 @@ func TestEstimateCountsWithTokenizer(t *testing.T) {
 		t.Fatalf("need %d, needMin %d; want %d and room", job.rt.need, job.rt.needMin, want)
 	}
 	m := newMeter(nil, job.req.conv, g.tok)
-	<-m.ready
-	if len(m.promptIDs) != len(ids) || &m.promptIDs[0] != &job.req.conv.ids[0] {
-		t.Fatalf("credit counted the prompt again, or differently: %d tokens", len(m.promptIDs))
+	m.Wait()
+	if len(m.PromptIDs) != len(ids) || &m.PromptIDs[0] != &job.req.conv.ids[0] {
+		t.Fatalf("credit counted the prompt again, or differently: %d tokens", len(m.PromptIDs))
 	}
 }
 
