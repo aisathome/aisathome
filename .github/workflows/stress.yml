@@ -123,6 +123,16 @@ jobs:
             target: FuzzGuardStream
           - package: gateway/internal/guard
             target: FuzzCheckToolCall
+          - package: gateway/internal/privacy
+            target: FuzzRedactText
+          - package: gateway/internal/privacy
+            target: FuzzRedactBody
+          - package: gateway/internal/privacy
+            target: FuzzRestorer
+          - package: gateway/internal/count
+            target: FuzzRenderPrompt
+          - package: gateway/internal/count
+            target: FuzzMeter
     env:
       PKG: ${{ matrix.package }}
       TARGET: ${{ matrix.target }}
