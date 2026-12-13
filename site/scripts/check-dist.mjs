@@ -35,6 +35,8 @@ for (const f of html) {
 			errors.push(`${page}: broken link ${url}`);
 		}
 	}
+	// A time is written once with its zone: hhmm (prove2me-current.ts) already ends in UTC.
+	if (/\bUTC\s+UTC\b/.test(text)) errors.push(`${page}: "UTC UTC" (hhmm already ends in UTC)`);
 	// Absolute links to the dev log on our own domain must resolve too (posts may link that way).
 	for (const [, url] of text.matchAll(/\shref="https:\/\/(?:www\.|staging\.)?aisathome\.org(\/devlog\/[^"#?]*)/g)) {
 		if (!existsSync(join(dist, url)) && !existsSync(join(dist, url, 'index.html'))) errors.push(`${page}: broken dev log link ${url}`);

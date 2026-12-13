@@ -46,7 +46,7 @@ const known = { leaf, src: knownFile.path, runs: built };
 >
 	<p class="th-kicker">prove2me leaf · {leaf}{facts.alias && facts.alias !== leaf ? ` (${facts.alias} in the trials)` : ''}</p>
 	<p class="lf-status" data-lf-status data-source="build" set:html={leafStatusHTML(runs)} />
-	<p class="th-updated" data-lf-updated data-th-updated data-source="build">As of {day(rec.updated)}, {hhmm(rec.updated)} UTC: a copy from the site’s last build.</p>
+	<p class="th-updated" data-lf-updated data-th-updated data-source="build">As of {day(rec.updated)}, {hhmm(rec.updated)}: a copy from the site’s last build.</p>
 	<p class="th-updated th-pending" data-th-pending role="status" set:html={builtLabelHTML(rec.updated)} />
 	<script is:inline type="application/json" data-lf-known set:html={JSON.stringify(known).replace(/</g, '\\u003c')} />
 
