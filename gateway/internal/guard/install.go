@@ -15,7 +15,7 @@
 // list get past it.
 //
 // SPDX-License-Identifier: Apache-2.0
-package gateway
+package guard
 
 import (
 	"encoding/json"
@@ -45,8 +45,8 @@ var registryDefaults = []string{
 	"repo.anaconda.com",
 }
 
-var registryAddrs = func() knownAddrs {
-	k, err := parseKnownAddrs(registryDefaults)
+var registryAddrs = func() Addrs {
+	k, err := ParseKnownAddrs(registryDefaults)
 	if err != nil {
 		panic(err)
 	}
@@ -708,7 +708,7 @@ func editTexts(args string, vals map[string][]string) []string {
 // an edit of a dependency's address alone holds no key).
 //
 // It returns the unknown host and the source that names it ("" if none), for the evidence.
-func installSourceHit(name, args, req string, known knownAddrs) (host, src string) {
+func installSourceHit(name, args, req string, known Addrs) (host, src string) {
 	var srcs strings.Builder
 	add := func(words []string) {
 		for _, w := range words {

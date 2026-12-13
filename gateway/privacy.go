@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/aisathome/aisathome/gateway/internal/guard"
 )
 
 // ---------------------------------------------------------------- identity stripping
@@ -249,8 +251,8 @@ var bodyTextFields = []string{"messages", "tools", "tool_choice", "stop", "respo
 	"reasoning_budget_message"}
 
 // requestText is the text of a request that the client wrote, for the guards' address check
-// (guard's requestTextOf, over the fields a node sees).
-func requestText(body map[string]any) string { return requestTextOf(body, bodyTextFields) }
+// (guard.RequestText, over the fields a node sees).
+func requestText(body map[string]any) string { return guard.RequestText(body, bodyTextFields) }
 
 // redactBody replaces secrets in every string a node will see: all message fields
 // (content, earlier reasoning, tool calls and results), tool definitions, stop sequences and

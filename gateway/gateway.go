@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway/internal/failures"
+	"github.com/aisathome/aisathome/gateway/internal/guard"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -69,8 +70,8 @@ type Gateway struct {
 	keysSum       [32]byte // hash of the keys file last read; guarded by keysMu
 	lim           *limiter
 	held          sync.Map        // node id → NodeHold: held by a guard, without an accounts file
-	knownSrc      knownAddrs      // sources the guards know without the request (guard.go)
-	installs      knownAddrs      // official installers: stopped, not held (guard_official.go)
+	knownSrc      guard.Addrs     // sources the guards know without the request (internal/guard)
+	installs      guard.Addrs     // official installers: stopped, not held (internal/guard/official.go)
 	glog          guardLog        // recent guard events with their evidence (guard_evidence.go)
 	mc            *modelChecker   // the model check of nodes (modelcheck.go); nil when off
 	unrec         unrecordedHolds // guard holds the accounts file has not recorded yet
@@ -172,16 +173,16 @@ func New(cfg Config, log *slog.Logger) (*Gateway, error) {
 		cfg.PreemptAfterSec = 1
 	}
 	if cfg.GuardKnownAddresses == nil {
-		cfg.GuardKnownAddresses = defaultKnownAddrs
+		cfg.GuardKnownAddresses = guard.DefaultKnownAddrs
 	}
-	known, err := parseKnownAddrs(cfg.GuardKnownAddresses)
+	known, err := guard.ParseKnownAddrs(cfg.GuardKnownAddresses)
 	if err != nil {
 		return nil, err
 	}
 	if cfg.GuardOfficialInstallers == nil {
-		cfg.GuardOfficialInstallers = defaultInstallers
+		cfg.GuardOfficialInstallers = guard.DefaultInstallers
 	}
-	installs, err := parseAddrList("guard_official_installers", cfg.GuardOfficialInstallers)
+	installs, err := guard.ParseAddrList("guard_official_installers", cfg.GuardOfficialInstallers)
 	if err != nil {
 		return nil, err
 	}

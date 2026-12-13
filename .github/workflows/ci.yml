@@ -142,7 +142,8 @@ jobs:
         run: |
           set -o pipefail
           {
-            go test -count=1 -run '^(TestGuardInstallSourceIsLinear|TestPipedInterpreterLinear|TestGuardAddressCheckIsLinear|TestCountingIsBounded)$' ./gateway
+            go test -count=1 -run '^(TestGuardInstallSourceIsLinear|TestPipedInterpreterLinear|TestGuardAddressCheckIsLinear)$' ./gateway/internal/guard
+            go test -count=1 -run '^TestCountingIsBounded$' ./gateway
             go test -count=1 -run '^(TestModelcheckEndToEnd|TestModelcheckCannotCheck)$' ./node/cmd/aisathome-node
             go test -count=1 -run '^TestBuiltins$' ./node/modelcheck
           } 2>&1 | tee "$RUNNER_TEMP/cpu.log"

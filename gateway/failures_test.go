@@ -17,6 +17,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/aisathome/aisathome/gateway/internal/failures"
+	"github.com/aisathome/aisathome/gateway/internal/guard"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -200,7 +201,7 @@ func TestAttemptKinds(t *testing.T) {
 		want string
 	}{
 		{live, errPreempted, kindPreempted},
-		{live, &guardError{}, kindBlocked},
+		{live, &guard.Error{}, kindBlocked},
 		{live, errGatewayBusy, kindGatewayBusy},
 		{live, errClientSlow, kindCancelled},
 		{gone, errors.New("node disconnected"), kindCancelled},

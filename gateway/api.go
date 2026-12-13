@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/aisathome/aisathome/gateway/internal/guard"
 )
 
 // Request bodies: at most maxBody each, bodyBudget reserved across all requests at once
@@ -458,14 +460,14 @@ func (g *Gateway) chatExecute(w http.ResponseWriter, r *http.Request, job *chatJ
 			failed = nil
 		}
 		rt.exclude[n.id] = true // by id: not again once it reconnected either
-		// Answers from every node but the requester's own are checked (guard.go); a pilot's even for
-		// its own account. An account's node is only flagged (guard.flagOnly), unless no person
+		// Answers from every node but the requester's own are checked (internal/guard); a pilot's even for
+		// its own account. An account's node is only flagged (guard.Guard.FlagOnly), unless no person
 		// approves the requester's tool calls (a project's or an unattended key).
-		var gd *guard
+		var gd *guard.Guard
 		if !rt.own(n) {
-			gd = newGuard(job.reqText, g.knownSrc)
-			gd.installers = g.installs
-			gd.flagOnly = flagOnlyNode(n) && !req.unattended
+			gd = guard.New(job.reqText, g.knownSrc)
+			gd.Installers = g.installs
+			gd.FlagOnly = flagOnlyNode(n) && !req.unattended
 		}
 		// A node that failed it is remembered for the client's retry by run itself (relay.blame), before
 		// the client can learn of the failure.
@@ -484,7 +486,7 @@ func (g *Gateway) chatExecute(w http.ResponseWriter, r *http.Request, job *chatJ
 			deadline = later(deadline, time.Now().Add(30*time.Second))
 			continue
 		}
-		var flagged *guardError
+		var flagged *guard.Error
 		if errors.As(err, &flagged) && !started {
 			// Not one byte of the stopped answer went out. No other node is sent it instead: there is
 			// no node it may go to unchecked (there were trusted nodes for that until 2026-11-20).
@@ -525,7 +527,7 @@ func (g *Gateway) chatExecute(w http.ResponseWriter, r *http.Request, job *chatJ
 // runOutcome is how an attempt that ended (or whose output began) ended, for the pressure
 // statistics; a client that left is told apart where the request ends (chatExecute).
 func runOutcome(err error) string {
-	var flagged *guardError
+	var flagged *guard.Error
 	switch {
 	case err == nil:
 		return pressOK

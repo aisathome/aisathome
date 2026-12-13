@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package gateway
+package guard
 
 import (
 	"bufio"
@@ -179,8 +179,8 @@ func TestGuardSurvey(t *testing.T) {
 			}
 		}
 		if h := unknownHost(text, req, known); h != "" {
-			counts[fmt.Sprintf("%-22s            %-16s %s", ruleUnknownURL, view, tool)]++
-			hits = append(hits, hit{run, ruleUnknownURL, tool, view, h, -1})
+			counts[fmt.Sprintf("%-22s            %-16s %s", RuleUnknownURL, view, tool)]++
+			hits = append(hits, hit{run, RuleUnknownURL, tool, view, h, -1})
 		}
 		for _, w := range surveyWords.FindAllString(text, -1) {
 			words[view+" "+w]++
@@ -192,7 +192,7 @@ func TestGuardSurvey(t *testing.T) {
 		views := surveyViews(c.tool, c.args)
 		match(c.run, c.tool, "raw", views["raw"], c.req)
 		match(c.run, c.tool, "decoded", views["decoded"], c.req)
-		if r := checkToolCall(c.tool, c.args, c.req, known).rule; r != "" {
+		if r := CheckToolCall(c.tool, c.args, c.req, known).Rule; r != "" {
 			stopped[r+" ("+c.tool+")"]++
 		}
 	}, func(run, text string) {
@@ -208,7 +208,7 @@ func TestGuardSurvey(t *testing.T) {
 	t.Logf("%d runs, %d tool calls %v; %d read outputs, %d bytes", runs, calls, tools, files, fileChars)
 	t.Logf("matches:\n%s", strings.Join(lines, "\n"))
 	t.Logf("words: %v", words)
-	t.Logf("calls checkToolCall stops: %v", stopped)
+	t.Logf("calls CheckToolCall stops: %v", stopped)
 	if out := os.Getenv("GUARD_SURVEY_OUT"); out != "" {
 		b, _ := json.MarshalIndent(map[string]any{"runs": runs, "calls": calls, "tools": tools, "stopped": stopped,
 			"matches": lines, "words": words, "read_outputs": files, "read_output_bytes": fileChars}, "", " ")
@@ -250,11 +250,13 @@ func surveyViews(name, args string) map[string]string {
 	return map[string]string{"raw": name + "\n" + args, "decoded": name + "\n" + dec.String()}
 }
 
+// surveySecret is anything long enough to be a key or a token: broader than the gateway's own
+// secret patterns, which this package cannot see, so a clip shows less, never more.
+var surveySecret = regexp.MustCompile(`[A-Za-z0-9_+/=-]{24,}`)
+
 // surveyClip keeps a match short and on one line, without anything that looks like a secret.
 func surveyClip(m string) string {
-	for _, p := range secretPatterns {
-		m = p.ReplaceAllString(m, "[secret]")
-	}
+	m = surveySecret.ReplaceAllString(m, "[secret]")
 	if len(m) > 90 {
 		m = m[:45] + " ... " + m[len(m)-40:]
 	}

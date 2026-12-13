@@ -127,7 +127,7 @@ func assemble(id, model string, chunks []json.RawMessage, u protocol.Usage, logp
 		}
 		msg["tool_calls"] = tcs
 	}
-	if legacy != nil { // in the shape it came in (guard.go checks it as a call)
+	if legacy != nil { // in the shape it came in (the guard checks it as a call)
 		msg["function_call"] = map[string]any{"name": legacy.name, "arguments": legacy.args.String()}
 	}
 	if (len(calls) > 0 || legacy != nil) && content.Len() == 0 {

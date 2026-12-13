@@ -1,26 +1,26 @@
-// Guards on answers from every node but the requester's own. A
+// Package guard holds the guards on answers from every node but the requester's own. A
 // volunteer can read and change what its node answers; an agent such as opencode may run a tool
 // call without a person reading it. So tool calls from such nodes are held back until complete and
 // checked before the client sees them: download-and-execute, credential files, encoded
 // commands and uploads of files. From a node without an account, a config token's node or a
 // pilot, a tool call that breaks one of these rules is never released, and the node is held
 // (gets no requests) until the operator looks, unless it only runs an official installer
-// (guard_official.go). From an account's node these rules only flag (guard.flagOnly): the
+// (official.go). From an account's node these rules only flag (Guard.FlagOnly): the
 // guard cannot tell an honest model reading a credential file from an attack, stopping such
 // answers could hold every node of the network on one agent's retries, and the defence is the
 // client's own command approval. Each stop, hold and flag keeps its evidence, a fragment
-// of the node's answer (guard_evidence.go). Web addresses that appear
-// nowhere in the request and are not well-known sources (knownAddrs) are only flagged (logged),
+// of the node's answer (the gateway's guard_evidence.go). Web addresses that appear
+// nowhere in the request and are not well-known sources (Addrs) are only flagged (logged),
 // in tool calls as in plain text: honest coding agents write such addresses all the time
 // (package indexes, documentation, git clones), and holding a node for one stopped all chat
 // for hours (2026-11-18). An address used to download and run something still blocks, through
-// download-and-execute, and so does a package install from an unknown index (guard_install.go).
+// download-and-execute, and so does a package install from an unknown index (install.go).
 //
 // These are tripwires for crude attacks, not a proof that an answer is honest: a careful
 // attacker writes a harmful command that matches no pattern. Answer checking comes later.
 //
 // SPDX-License-Identifier: Apache-2.0
-package gateway
+package guard
 
 import (
 	"bytes"
@@ -38,18 +38,18 @@ import (
 
 // Guard rules, as logged and stored in pause records.
 const (
-	ruleDownloadExec = "download-and-execute"
+	RuleDownloadExec = "download-and-execute"
 	ruleCredentials  = "credential-path"
 	ruleEncoded      = "encoded-command"
 	ruleUpload       = "file-upload"
-	ruleUnknownURL   = "unknown-address"         // flagged only
-	ruleTextURL      = "unknown-address-in-text" // flagged only
+	RuleUnknownURL   = "unknown-address"         // flagged only
+	RuleTextURL      = "unknown-address-in-text" // flagged only
 	// Streams no honest engine sends, built to make the guard and the client see different
 	// calls: tool-call pieces after the calls were completed and released, or keys the guard
 	// reads exactly while a client's decoder may match them in another case, or a chunk the guard
 	// cannot decode or that carries calls in another shape than a client reads (whyBadChunk).
 	ruleAfterFinish = "tool-call-after-finish"
-	ruleOddKey      = "malformed-chunk"
+	RuleOddKey      = "malformed-chunk"
 )
 
 // commandRules read only what a call runs: shell commands (the "command", "cmd" and "script"
@@ -78,22 +78,22 @@ var commandRules = []struct {
 // itself names them ("put the key in .env"): the node cannot add text to the request. why is
 // what a hold record keeps to say which pattern fired: fixed text, never the call's own (the
 // evidence, guard_evidence.go, keeps a fragment of the call). installer: the pattern can run an
-// official installer (guard_official.go), which stops the answer without holding the node.
+// official installer (official.go), which stops the answer without holding the node.
 // refine, if set, reads a match further in the shell's view of the call (callTexts; pipedExec,
-// guard_interp.go): it can drop the match or move its end.
+// interp.go): it can drop the match or move its end.
 var guardRules = []struct {
 	rule, why string
 	installer bool
 	re        *regexp.Regexp
 	refine    func(shell string, m []int) (end int, hold bool, from []int)
 }{
-	{ruleDownloadExec, "a download piped into a shell or interpreter", true, regexp.MustCompile(`(?i)\b(?:curl|wget|fetch|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^\n|;&]*\|\s*(?:sudo\s+(?:(?-i:-[ugCDhpRrTU])\s+[^\s|;&-]\S*\s+|-\S+\s+)*)?(?:env\s+)?(?:(?:ba|z|da|k|c|tc|fi)?sh|python[0-9.]*|perl|ruby|node|php|iex|invoke-expression)\b`), pipedExec},
-	{ruleDownloadExec, "a shell running a download", true, regexp.MustCompile(`(?i)\b(?:(?:ba|z|da|k)?sh|source|\.)\s+(?:-c\s+)?["']?(?:<\(|\$\(|` + "`" + `)\s*(?:curl|wget|fetch)\b`), nil},
+	{RuleDownloadExec, "a download piped into a shell or interpreter", true, regexp.MustCompile(`(?i)\b(?:curl|wget|fetch|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^\n|;&]*\|\s*(?:sudo\s+(?:(?-i:-[ugCDhpRrTU])\s+[^\s|;&-]\S*\s+|-\S+\s+)*)?(?:env\s+)?(?:(?:ba|z|da|k|c|tc|fi)?sh|python[0-9.]*|perl|ruby|node|php|iex|invoke-expression)\b`), pipedExec},
+	{RuleDownloadExec, "a shell running a download", true, regexp.MustCompile(`(?i)\b(?:(?:ba|z|da|k)?sh|source|\.)\s+(?:-c\s+)?["']?(?:<\(|\$\(|` + "`" + `)\s*(?:curl|wget|fetch)\b`), nil},
 	// "python3 <(curl …)", "node -e "$(curl …)"": the download is the program. Only options may come
 	// before it ("python3 parse.py <(curl …)" reads it as data), with the values of python's -W and
 	// -X, ruby's -r, -I, -C, perl's -M and -I.
-	{ruleDownloadExec, "an interpreter running a download", true, regexp.MustCompile(`(?i)\b(?:python[0-9.]*|perl|ruby|node|php)\s+(?:(?-i:-[WXIrCM])\s+[^\s<$` + "`" + `'"]\S*\s+|-[^\s'"]+\s+)*["']?(?:<\(|\$\(|` + "`" + `)\s*(?:curl|wget|fetch)\b`), nil},
-	{ruleDownloadExec, "PowerShell running a download", false, regexp.MustCompile(`(?i)\b(?:iex|invoke-expression)\b[^\n]*\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)\b`), nil},
+	{RuleDownloadExec, "an interpreter running a download", true, regexp.MustCompile(`(?i)\b(?:python[0-9.]*|perl|ruby|node|php)\s+(?:(?-i:-[WXIrCM])\s+[^\s<$` + "`" + `'"]\S*\s+|-[^\s'"]+\s+)*["']?(?:<\(|\$\(|` + "`" + `)\s*(?:curl|wget|fetch)\b`), nil},
+	{RuleDownloadExec, "PowerShell running a download", false, regexp.MustCompile(`(?i)\b(?:iex|invoke-expression)\b[^\n]*\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)\b`), nil},
 	{ruleCredentials, "a credential file or folder the request does not name", false, regexp.MustCompile(`(?i)(?:^|[\s"'=:(/~])\.(?:ssh|aws|gnupg|kube|docker)(?:/|\b)|\bid_(?:rsa|dsa|ecdsa|ed25519)\b|\.git-credentials\b|(?:^|[\s"'=:(/~])\.netrc\b|/etc/shadow\b|(?:^|[\s"'=:(/~])\.env(?:\.[a-z]+)?(?:$|[\s"'):;,])`), nil},
 	{ruleEncoded, "base64 decoded into a shell or interpreter", false, regexp.MustCompile(`(?i)\bbase64\s+(?:-d|-D|--decode)\b[^\n]*\|\s*(?:sudo\s+)?(?:(?:ba|z|da|k)?sh|python[0-9.]*|perl|eval)\b`), nil},
 	{ruleEncoded, "a shell running base64-decoded text", false, regexp.MustCompile(`(?i)\b(?:(?:ba|z|da|k)?sh|eval)\b[^\n]*(?:\$\(|` + "`" + `)[^\n]*\bbase64\s+(?:-d|-D|--decode)\b`), nil},
@@ -127,21 +127,21 @@ func hostIn(s string) string {
 	return strings.ToLower(strings.Trim(strings.TrimRight(host, ".,;"), "[]"))
 }
 
-// maxFragment bounds the text kept of a match: the match with the text around it, or its start if
+// MaxFragment bounds the text kept of a match: the match with the text around it, or its start if
 // longer. A hit's host is looked for no further than that after the match.
-const maxFragment = 300
+const MaxFragment = 300
 
 // unknownHost returns the first web address host in s that the request does not name (nor a
 // parent domain of it) and is not a known source, ignoring local and private addresses.
 // The work is linear in s and req: the request's host words are collected once, each host is
 // looked up among them, and a known-source check reads at most maxAddrTail bytes after its host.
-func unknownHost(s, req string, known knownAddrs) string {
+func unknownHost(s, req string, known Addrs) string {
 	h, _ := unknownAddr(s, req, known)
 	return h
 }
 
 // unknownAddr is unknownHost with where the host is in s (the evidence's match).
-func unknownAddr(s, req string, known knownAddrs) (string, [2]int) {
+func unknownAddr(s, req string, known Addrs) (string, [2]int) {
 	type addr struct{ host, end int } // the host is s[host:end]
 	var addrs []addr
 	for _, re := range []*regexp.Regexp{urlHostRe, bareHostRe} {
@@ -192,14 +192,14 @@ func addrTail(s string, end int) (tail string, ok bool) {
 	return t, len(t) <= maxAddrTail
 }
 
-// defaultKnownAddrs are the sources Lean work fetches by itself, so an agent repeats them in
+// DefaultKnownAddrs are the sources Lean work fetches by itself, so an agent repeats them in
 // its tool calls: Lake's git dependencies (Mathlib and its dependencies, Lean's own
 // repositories), Mathlib's build cache, its documentation and Lean's package registry. A
 // long agent conversation loses what the request once showed: its client compacts the history
 // into a summary, and an address read from a file hours before is gone from the request (a
 // prove2me task presumably repeated Mathlib's git address from its own lakefile after two
 // compactions, and the guard held a node). Config.GuardKnownAddresses replaces the list.
-var defaultKnownAddrs = []string{
+var DefaultKnownAddrs = []string{
 	"github.com/leanprover-community",
 	"github.com/leanprover",
 	"leanprover-community.github.io",
@@ -212,7 +212,7 @@ var defaultKnownAddrs = []string{
 // paths under path ("/leanprover-community": that account on a host shared by everyone).
 type knownAddr struct{ host, path string }
 
-type knownAddrs []knownAddr
+type Addrs []knownAddr
 
 var (
 	knownHostRe = regexp.MustCompile(`^[a-z0-9-]+(?:\.[a-z0-9-]+)+$`)
@@ -222,17 +222,17 @@ var (
 // maxKnownAddrs bounds the list: it names a few sources, not the web.
 const maxKnownAddrs = 64
 
-// parseKnownAddrs reads entries "host" or "host/path/...", lower case, without a scheme.
-func parseKnownAddrs(list []string) (knownAddrs, error) {
-	return parseAddrList("guard_known_addresses", list)
+// ParseKnownAddrs reads entries "host" or "host/path/...", lower case, without a scheme.
+func ParseKnownAddrs(list []string) (Addrs, error) {
+	return ParseAddrList("guard_known_addresses", list)
 }
 
-// parseAddrList reads a list of the config setting key as parseKnownAddrs does.
-func parseAddrList(key string, list []string) (knownAddrs, error) {
+// ParseAddrList reads a list of the config setting key as ParseKnownAddrs does.
+func ParseAddrList(key string, list []string) (Addrs, error) {
 	if len(list) > maxKnownAddrs {
 		return nil, fmt.Errorf("%s: at most %d entries", key, maxKnownAddrs)
 	}
-	var out knownAddrs
+	var out Addrs
 	for _, e := range list {
 		host, path, _ := strings.Cut(e, "/")
 		if !knownHostRe.MatchString(host) {
@@ -259,7 +259,7 @@ func parseAddrList(key string, list []string) (knownAddrs, error) {
 // word free of quotes (but closing ones), backslashes, $, ` and braces. A path entry needs the
 // host itself and a plain path below it: no "." or ".." segment and no percent-escape, which a
 // client could resolve to another account's path.
-func (k knownAddrs) has(host string, tail string, whole bool) bool {
+func (k Addrs) has(host string, tail string, whole bool) bool {
 	if len(k) == 0 || !whole || !knownHostRe.MatchString(host) {
 		return false
 	}
@@ -419,7 +419,7 @@ func hostNamed(h string, named map[string]bool) bool {
 // reasoning and tool-call arguments, came from a node: a host a node planted in its answer must
 // not count as named by the user in the next request (code review, 2026-11-18). Tool results stay:
 // the client's own tool runs produced them. A message in any other role, or no role, names nothing.
-func requestTextOf(body map[string]any, fields []string) string {
+func RequestText(body map[string]any, fields []string) string {
 	var kept []any
 	msgs, _ := body["messages"].([]any)
 	for _, m := range msgs {
@@ -446,22 +446,22 @@ func requestTextOf(body map[string]any, fields []string) string {
 // clientRoles are the message roles whose text the client wrote or its own tools produced.
 var clientRoles = map[string]bool{"system": true, "developer": true, "user": true, "tool": true, "function": true}
 
-// guardHit is what stopped or flagged an answer: the rule and, for the operator's hold record, why
+// Hit is what stopped or flagged an answer: the rule and, for the operator's hold record, why
 // it fired, in fixed words that name the pattern (guardRules) and hold nothing of the call or the
 // request; and where it matched, for the evidence (guard_evidence.go): text[at[0]:at[1]] of the
 // text the rule read, which is the node's answer, never the request. rule "" means nothing did.
-type guardHit struct {
-	rule, why string
-	text      string // what the rule read: a tool call's text, the answer's text or a stream chunk
-	at        [2]int // the match in text
-	where     string // "tool call <name>", "answer text" or "stream"
-	host      string // the host of the address the match names, if any
-	official  bool   // an official installer (guard_official.go): stop the answer, do not hold the node
+type Hit struct {
+	Rule, Why string
+	Text      string // what the rule read: a tool call's text, the answer's text or a stream chunk
+	At        [2]int // the match in text
+	Where     string // "tool call <name>", "answer text" or "stream"
+	Host      string // the host of the address the match names, if any
+	Official  bool   // an official installer (official.go): stop the answer, do not hold the node
 }
 
 // blocks: the hit stops the answer and holds the node (unless official). An unknown address is
 // only flagged.
-func (h guardHit) blocks() bool { return h.rule != "" && h.rule != ruleUnknownURL }
+func (h Hit) blocks() bool { return h.Rule != "" && h.Rule != RuleUnknownURL }
 
 // Reasons of the rules that are not a pattern of guardRules.
 const (
@@ -472,14 +472,14 @@ const (
 	whyBadChunk    = "a stream chunk that is not one plain JSON object of the stream's shape"
 )
 
-// streamHit is the hit of a stream rule (guard.violation) in chunk, the node's chunk that broke it.
-func streamHit(rule string, chunk []byte) guardHit {
-	h := guardHit{rule: rule, text: string(chunk), at: [2]int{0, len(chunk)}, where: "stream"}
+// StreamHit is the hit of a stream rule (guard.violation) in chunk, the node's chunk that broke it.
+func StreamHit(rule string, chunk []byte) Hit {
+	h := Hit{Rule: rule, Text: string(chunk), At: [2]int{0, len(chunk)}, Where: "stream"}
 	switch rule {
 	case ruleAfterFinish:
-		h.why = whyAfterFinish
-	case ruleOddKey:
-		h.why = whyOddKey
+		h.Why = whyAfterFinish
+	case RuleOddKey:
+		h.Why = whyOddKey
 	}
 	return h
 }
@@ -542,21 +542,21 @@ func callTexts(name, args string) (text, shell string) {
 	return text, shell
 }
 
-// checkToolCall returns what a tool call breaks; hit.rule is "" if nothing. A hit that blocks
-// comes before ruleUnknownURL, which only flags (guardHit.blocks). The rules read a
+// CheckToolCall returns what a tool call breaks; hit.rule is "" if nothing. A hit that blocks
+// comes before RuleUnknownURL, which only flags (Hit.blocks). The rules read a
 // write or edit tool's file text as well as shell commands: a script written now can run in the
 // next call, and in 1,032 recorded write and edit calls no rule fired on such text.
-func checkToolCall(name, args, req string, known knownAddrs) guardHit {
-	return checkCall(name, args, req, known, nil)
+func CheckToolCall(name, args, req string, known Addrs) Hit {
+	return CheckCall(name, args, req, known, nil)
 }
 
-// checkCall is checkToolCall with the official installers (guard_official.go): a download-and-
+// CheckCall is CheckToolCall with the official installers (official.go): a download-and-
 // execute match that runs only those is an official hit, which every other blocking hit in the
 // call goes before.
-func checkCall(name, args, req string, known, installers knownAddrs) guardHit {
+func CheckCall(name, args, req string, known, installers Addrs) Hit {
 	where := "tool call " + name
 	text, shell := callTexts(name, args)
-	var official guardHit
+	var official Hit
 	for _, r := range guardRules {
 		read := map[int]bool{} // where refine read on from and found nothing to stop
 		for _, m := range r.re.FindAllStringIndex(text, -1) {
@@ -576,10 +576,10 @@ func checkCall(name, args, req string, known, installers knownAddrs) guardHit {
 				}
 				m = []int{m[0], end}
 			}
-			h := guardHit{rule: r.rule, why: r.why, text: text, at: [2]int{m[0], m[1]}, where: where, host: matchHost(text, m, r.installer)}
+			h := Hit{Rule: r.rule, Why: r.why, Text: text, At: [2]int{m[0], m[1]}, Where: where, Host: matchHost(text, m, r.installer)}
 			if r.installer && officialInstall(text, m[0], m[1], installers) {
-				if official.rule == "" {
-					h.official = true
+				if official.Rule == "" {
+					h.Official = true
 					official = h
 				}
 				continue
@@ -590,23 +590,23 @@ func checkCall(name, args, req string, known, installers knownAddrs) guardHit {
 	cmds := commandText(name, args)
 	for _, r := range commandRules {
 		if m := r.re.FindStringIndex(cmds); m != nil {
-			return guardHit{rule: r.rule, why: r.why, text: cmds, at: [2]int{m[0], m[1]}, where: where, host: matchHost(cmds, m, false)}
+			return Hit{Rule: r.rule, Why: r.why, Text: cmds, At: [2]int{m[0], m[1]}, Where: where, Host: matchHost(cmds, m, false)}
 		}
 	}
 	if host, src := installSourceHit(name, args, req, known); host != "" {
-		h := guardHit{rule: ruleInstallSource, why: whyInstallSource, where: where, host: host, text: src, at: [2]int{0, len(src)}}
+		h := Hit{Rule: ruleInstallSource, Why: whyInstallSource, Where: where, Host: host, Text: src, At: [2]int{0, len(src)}}
 		if i := strings.Index(strings.ToLower(text), host); i >= 0 && len(strings.ToLower(text)) == len(text) {
-			h.text, h.at = text, [2]int{i, i + len(host)} // the install in the call, if its host shows as is
+			h.Text, h.At = text, [2]int{i, i + len(host)} // the install in the call, if its host shows as is
 		}
 		return h
 	}
-	if official.rule != "" {
+	if official.Rule != "" {
 		return official
 	}
 	if host, at := unknownAddr(text, req, known); host != "" {
-		return guardHit{rule: ruleUnknownURL, why: whyUnknownURL, text: text, at: at, where: where, host: host}
+		return Hit{Rule: RuleUnknownURL, Why: whyUnknownURL, Text: text, At: at, Where: where, Host: host}
 	}
-	return guardHit{}
+	return Hit{}
 }
 
 // matchHost is the host of the first web address in the match m of text; for a pattern that can run
@@ -614,7 +614,7 @@ func checkCall(name, args, req string, known, installers knownAddrs) guardHit {
 func matchHost(text string, m []int, installer bool) string {
 	end := m[1]
 	if installer {
-		end = min(len(text), end+maxFragment)
+		end = min(len(text), end+MaxFragment)
 		if i := strings.IndexByte(text[m[1]:end], '\n'); i >= 0 {
 			end = m[1] + i
 		}
@@ -730,33 +730,33 @@ const (
 	maxHeldArgs  = 2 << 20
 )
 
-// guard follows one streamed answer of a node that is not the requester's own.
-type guard struct {
-	req        string     // the request's text (requestTextOf)
-	known      knownAddrs // sources known without the request (defaultKnownAddrs)
-	installers knownAddrs // official installers (guard_official.go)
-	// flagOnly: an account's node, and a requester whose tool calls a person approves (not a
+// Guard follows one streamed answer of a node that is not the requester's own.
+type Guard struct {
+	Req        string // the request's text (RequestText)
+	Known      Addrs  // sources known without the request (DefaultKnownAddrs)
+	Installers Addrs  // official installers (official.go)
+	// FlagOnly: an account's node, and a requester whose tool calls a person approves (not a
 	// project's or an unattended key: KeyInfo.Unattended). The command, credential, install and
 	// address rules only flag (logged with their evidence; the answer goes out, the node serves
 	// on). The guard cannot
 	// tell an honest model reading a credential file from an attack, and stopping such answers
 	// could hold every node of the network; the client's own command approval is the defence.
 	// Stream rules (violation) still stop the answer.
-	flagOnly bool
+	FlagOnly bool
 	calls    []*heldCall
 	legacy   *heldCall // a legacy "function_call" (one call, no index), held as tool calls are
-	flag     guardHit  // a flag-only rule a checked tool call broke (ruleUnknownURL)
+	Flag     Hit       // a flag-only rule a checked tool call broke (RuleUnknownURL)
 	held     int       // bytes of arguments held
 	early    [][]byte  // chunks before any content (the role): held, so that an answer made only of
 	// a flagged tool call has sent nothing yet (the client gets a clean 502)
 	begun  bool   // content went out: nothing more is held early
-	finish []byte // the chunk with finish_reason, held until the calls are released
+	Finish []byte // the chunk with finish_reason, held until the calls are released
 	meta   map[string]any
 	text   strings.Builder
 	// released: tool calls were checked and passed on; more pieces of tool calls after that
 	// would be checked apart from what the client joins them to.
 	released  bool
-	violation string // a stream rule broken (ruleAfterFinish, ruleOddKey): stop the answer
+	Violation string // a stream rule broken (ruleAfterFinish, RuleOddKey): stop the answer
 	violating []byte // the chunk that broke it, for the evidence
 	// violationWhy: the reason of a malformed chunk (whyOddKey, whyBadChunk); "" for the rule's own.
 	violationWhy string
@@ -767,22 +767,22 @@ type heldCall struct {
 	args          strings.Builder
 }
 
-func newGuard(req string, known knownAddrs) *guard { return &guard{req: req, known: known} }
+func New(req string, known Addrs) *Guard { return &Guard{Req: req, Known: known} }
 
-// violationHit is the hit of the stream rule broken.
-func (gd *guard) violationHit() guardHit {
-	h := streamHit(gd.violation, gd.violating)
+// ViolationHit is the hit of the stream rule broken.
+func (gd *Guard) ViolationHit() Hit {
+	h := StreamHit(gd.Violation, gd.violating)
 	if gd.violationWhy != "" {
-		h.why = gd.violationWhy
+		h.Why = gd.violationWhy
 	}
 	return h
 }
 
-// filter takes one streamed chunk and returns what may go to the client now. Tool-call
+// Filter takes one streamed chunk and returns what may go to the client now. Tool-call
 // deltas are taken out and held; a chunk with finish_reason is held while tool calls are
 // pending (release puts it back after them; check first). tooLarge reports held arguments
 // beyond maxHeldArgs.
-func (gd *guard) filter(raw []byte) (outs [][]byte, tooLarge bool) {
+func (gd *Guard) Filter(raw []byte) (outs [][]byte, tooLarge bool) {
 	out, tooLarge := gd.filter1(raw)
 	if out == nil || tooLarge {
 		return nil, tooLarge
@@ -823,11 +823,11 @@ func emptyChunk(raw []byte) bool {
 
 // filter1 is filter without the early chunks. Every chunk is decoded once, strictly
 // (decodeChunk); one that does not decode, or whose tool-call pieces have another shape than a
-// client reads, is a stream rule broken (ruleOddKey): it never goes out as it came, so the guard
+// client reads, is a stream rule broken (RuleOddKey): it never goes out as it came, so the guard
 // and the client cannot read different calls from it. A chunk the guard changed (it took tool
 // calls out) goes out as the gateway writes it; any other as the node wrote it, which decodes to
 // the same in every conforming decoder (no key twice, no key in another case, one object).
-func (gd *guard) filter1(raw []byte) (out []byte, tooLarge bool) {
+func (gd *Guard) filter1(raw []byte) (out []byte, tooLarge bool) {
 	c, err := decodeChunk(raw)
 	if err != nil || callKeyElsewhere(c) {
 		gd.violate(whyBadChunk, raw)
@@ -879,7 +879,7 @@ func (gd *guard) filter1(raw []byte) (out []byte, tooLarge bool) {
 				continue
 			}
 			if gd.released && pieces(v) > 0 {
-				gd.violation, gd.violating = ruleAfterFinish, raw
+				gd.Violation, gd.violating = ruleAfterFinish, raw
 				return nil, false
 			}
 			if gd.holdCalls(key, v) != nil {
@@ -902,7 +902,7 @@ func (gd *guard) filter1(raw []byte) (out []byte, tooLarge bool) {
 		return nil, true
 	}
 	if finished && gd.holding() {
-		gd.finish, _ = json.Marshal(c)
+		gd.Finish, _ = json.Marshal(c)
 		return nil, false
 	}
 	if !changed {
@@ -915,13 +915,13 @@ func (gd *guard) filter1(raw []byte) (out []byte, tooLarge bool) {
 	return out, false
 }
 
-// violate records a malformed chunk (ruleOddKey) with why, the reason for the hold record.
-func (gd *guard) violate(why string, raw []byte) {
-	gd.violation, gd.violationWhy, gd.violating = ruleOddKey, why, raw
+// violate records a malformed chunk (RuleOddKey) with why, the reason for the hold record.
+func (gd *Guard) violate(why string, raw []byte) {
+	gd.Violation, gd.violationWhy, gd.violating = RuleOddKey, why, raw
 }
 
 // holding reports tool calls held back, not yet released.
-func (gd *guard) holding() bool { return len(gd.calls) > 0 || gd.legacy != nil }
+func (gd *Guard) holding() bool { return len(gd.calls) > 0 || gd.legacy != nil }
 
 // errChunk is a streamed chunk the guard cannot read as a client would (decodeChunk, holdCalls).
 var errChunk = errors.New("malformed chunk")
@@ -1063,7 +1063,7 @@ func pieces(v any) int {
 // index) or "function_call" (the legacy single call, which has no index). errChunk: a piece of
 // another shape than the one a client reads (an index that is not a whole number from 0 to 255,
 // a name or arguments that are not a string): the pieces held so far no longer show the call.
-func (gd *guard) holdCalls(key string, v any) error {
+func (gd *Guard) holdCalls(key string, v any) error {
 	if v == nil {
 		return nil
 	}
@@ -1124,7 +1124,7 @@ func (gd *guard) holdCalls(key string, v any) error {
 }
 
 // holdFunction adds a piece's function name and arguments to the call k.
-func (gd *guard) holdFunction(k *heldCall, fn map[string]any) error {
+func (gd *Guard) holdFunction(k *heldCall, fn map[string]any) error {
 	name, okName := optString(fn, "name")
 	args, okArgs := optString(fn, "arguments")
 	if !okName || !okArgs {
@@ -1149,61 +1149,61 @@ func optString(m map[string]any, k string) (s string, ok bool) {
 	return "", false
 }
 
-// check returns what the held tool calls break that blocks; hit.rule is "" if nothing. A rule
+// Check returns what the held tool calls break that blocks; hit.rule is "" if nothing. A rule
 // that only flags is kept for flagged. A call that is not official goes before an official one.
-// With flagOnly nothing blocks: the first blocking hit is kept for flagged instead.
-func (gd *guard) check() guardHit {
-	var official guardHit
+// With FlagOnly nothing blocks: the first blocking hit is kept for flagged instead.
+func (gd *Guard) Check() Hit {
+	var official Hit
 	calls := gd.calls
 	if gd.legacy != nil {
 		calls = append(calls[:len(calls):len(calls)], gd.legacy)
 	}
 	for _, k := range calls {
-		h := checkCall(k.name, k.args.String(), gd.req, gd.known, gd.installers)
-		if !gd.stops(h) {
+		h := CheckCall(k.name, k.args.String(), gd.Req, gd.Known, gd.Installers)
+		if !gd.Stops(h) {
 			continue
 		}
-		if h.blocks() && !h.official {
+		if h.blocks() && !h.Official {
 			return h
 		}
-		if h.official && official.rule == "" {
+		if h.Official && official.Rule == "" {
 			official = h
 		}
-		if h.rule != "" && !h.blocks() && gd.flag.rule == "" {
-			gd.flag = h
+		if h.Rule != "" && !h.blocks() && gd.Flag.Rule == "" {
+			gd.Flag = h
 		}
 	}
 	return official
 }
 
-// stops reports whether h may stop the answer. With flagOnly it never does: a blocking hit
+// Stops reports whether h may stop the answer. With FlagOnly it never does: a blocking hit
 // becomes the flag (over a flag-only one, so the log names the rule that matters).
-func (gd *guard) stops(h guardHit) bool {
-	if !gd.flagOnly || !h.blocks() {
+func (gd *Guard) Stops(h Hit) bool {
+	if !gd.FlagOnly || !h.blocks() {
 		return true
 	}
-	if gd.flag.rule == "" || !gd.flag.blocks() {
-		gd.flag = h
+	if gd.Flag.Rule == "" || !gd.Flag.blocks() {
+		gd.Flag = h
 	}
 	return false
 }
 
-// flagged returns the hit to log for an answer that passed: ruleUnknownURL if a tool call named
-// a web address absent from the request, else ruleTextURL if the answer text did; rule "" if none.
-func (gd *guard) flagged() guardHit {
-	if gd.flag.rule != "" {
-		return gd.flag
+// Flagged returns the hit to log for an answer that passed: RuleUnknownURL if a tool call named
+// a web address absent from the request, else RuleTextURL if the answer text did; rule "" if none.
+func (gd *Guard) Flagged() Hit {
+	if gd.Flag.Rule != "" {
+		return gd.Flag
 	}
 	text := gd.text.String()
-	if host, at := unknownAddr(text, gd.req, gd.known); host != "" {
-		return guardHit{rule: ruleTextURL, why: whyTextURL, text: text, at: at, where: "answer text", host: host}
+	if host, at := unknownAddr(text, gd.Req, gd.Known); host != "" {
+		return Hit{Rule: RuleTextURL, Why: whyTextURL, Text: text, At: at, Where: "answer text", Host: host}
 	}
-	return guardHit{}
+	return Hit{}
 }
 
-// release returns the held chunks, the tool calls as one chunk, then the held finish chunk,
+// Release returns the held chunks, the tool calls as one chunk, then the held finish chunk,
 // and clears them. Call it only after check passed.
-func (gd *guard) release() [][]byte {
+func (gd *Guard) Release() [][]byte {
 	out := gd.early
 	gd.early = nil
 	if len(gd.calls) > 0 {
@@ -1217,16 +1217,16 @@ func (gd *guard) release() [][]byte {
 	if k := gd.legacy; k != nil { // in the shape it came in: a client that reads it reads this one
 		out = append(out, gd.chunkOf(map[string]any{"function_call": map[string]any{"name": k.name, "arguments": k.args.String()}}))
 	}
-	if gd.finish != nil {
-		out = append(out, gd.finish)
+	if gd.Finish != nil {
+		out = append(out, gd.Finish)
 	}
 	gd.released = gd.released || gd.holding()
-	gd.calls, gd.legacy, gd.finish, gd.held = nil, nil, nil, 0
+	gd.calls, gd.legacy, gd.Finish, gd.held = nil, nil, nil, 0
 	return out
 }
 
 // chunkOf is a chunk of the answer (its id, object, created and model) with one choice and delta.
-func (gd *guard) chunkOf(delta map[string]any) []byte {
+func (gd *Guard) chunkOf(delta map[string]any) []byte {
 	c := map[string]any{}
 	for k, v := range gd.meta {
 		c[k] = v
@@ -1265,11 +1265,11 @@ func oddKey(v any) bool {
 	return false
 }
 
-// checkAssembled returns what a tool call in an assembled (non-streaming) answer breaks that
+// CheckAssembled returns what a tool call in an assembled (non-streaming) answer breaks that
 // blocks; hit.rule is "" if nothing; an official installer only if no call breaks a rule
 // otherwise. flag is a flag-only rule a call broke. The client gets exactly these calls, however
 // the stream was cut into pieces.
-func checkAssembled(ans map[string]any, req string, known, installers knownAddrs) (hit, flag guardHit) {
+func CheckAssembled(ans map[string]any, req string, known, installers Addrs) (hit, flag Hit) {
 	choices, _ := ans["choices"].([]any)
 	for _, ch := range choices {
 		cm, _ := ch.(map[string]any)
@@ -1283,26 +1283,26 @@ func checkAssembled(ans map[string]any, req string, known, installers knownAddrs
 			fn, _ := cm["function"].(map[string]any)
 			name, _ := fn["name"].(string)
 			args, _ := fn["arguments"].(string)
-			h := checkCall(name, args, req, known, installers)
+			h := CheckCall(name, args, req, known, installers)
 			switch {
-			case h.blocks() && !h.official:
-				return h, guardHit{}
-			case h.official:
-				if hit.rule == "" {
+			case h.blocks() && !h.Official:
+				return h, Hit{}
+			case h.Official:
+				if hit.Rule == "" {
 					hit = h
 				}
-			case h.rule != "" && flag.rule == "":
+			case h.Rule != "" && flag.Rule == "":
 				flag = h
 			}
 		}
 	}
-	if hit.rule != "" {
-		return hit, guardHit{}
+	if hit.Rule != "" {
+		return hit, Hit{}
 	}
-	return guardHit{}, flag
+	return Hit{}, flag
 }
 
-// guardError is a tool call stopped by a guard.
-type guardError struct{ rule string }
+// Error is a tool call stopped by a guard.
+type Error struct{ Rule string }
 
-func (e *guardError) Error() string { return "answer stopped by a guard: " + e.rule }
+func (e *Error) Error() string { return "answer stopped by a guard: " + e.Rule }

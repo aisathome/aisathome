@@ -18,6 +18,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/aisathome/aisathome/gateway/internal/guard"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -671,7 +672,7 @@ func TestPilotCredit(t *testing.T) {
 	}
 	// Withheld (a guard held the pilot): final 0, with the reason.
 	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, n.id) }) // test nodes have no connection to close
-	r.g.holdNode(n2, guardHit{rule: "download-and-execute", why: "x"}, "req")
+	r.g.holdNode(n2, guard.Hit{Rule: "download-and-execute", Why: "x"}, "req")
 	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, n2.id) })
 	r.want(200, "POST", pilotsPath+"/"+id2+"/reported", testConnectorKey, map[string]any{"outcome": "success"})
 	r.advance(24 * time.Hour)

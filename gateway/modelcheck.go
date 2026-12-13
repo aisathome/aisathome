@@ -55,6 +55,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/guard"
 	"github.com/aisathome/aisathome/node/modelcheck"
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -1076,7 +1077,7 @@ func (g *Gateway) mcProbe(n *nodeConn, model string, r *mcRef, id string) {
 	if hold != "" {
 		// Outside mc.mu (holding takes other locks); the node counts as running until it is held,
 		// so the scheduler does not take the hold as cleared meanwhile.
-		g.holdNode(n, guardHit{rule: ruleModelCheck, why: hold}, "")
+		g.holdNode(n, guard.Hit{Rule: ruleModelCheck, Why: hold}, "")
 		mc.mu.Lock()
 		mc.running[n.id] = false
 		mc.mu.Unlock()

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/guard"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -60,9 +61,9 @@ func TestHeldNodeIsNotOnline(t *testing.T) {
 	h2.paused = true
 
 	at := time.Now()
-	s.g.holdNode(h, guardHit{rule: "file-upload", why: "netcat sending a file to a host and port"}, "req-1")
-	s.g.holdNode(h, guardHit{rule: "credential-path"}, "req-2") // the first hold stands, as in the accounts file
-	s.g.holdNode(h2, guardHit{rule: "download-and-execute"}, "req-3")
+	s.g.holdNode(h, guard.Hit{Rule: "file-upload", Why: "netcat sending a file to a host and port"}, "req-1")
+	s.g.holdNode(h, guard.Hit{Rule: "credential-path"}, "req-2") // the first hold stands, as in the accounts file
+	s.g.holdNode(h2, guard.Hit{Rule: "download-and-execute"}, "req-3")
 
 	w := httptest.NewRecorder()
 	s.g.handleStats(w, httptest.NewRequest("GET", "/v1/stats", nil))
@@ -108,7 +109,7 @@ func TestHeldNodeIsNotOnline(t *testing.T) {
 // Only held nodes: nothing can answer, and the warning says so.
 func TestOnlyHeldNodesWarnNoNodes(t *testing.T) {
 	s := newStickyRig(t)
-	s.g.holdNode(s.node("h", "vol", 0), guardHit{rule: "file-upload"}, "req")
+	s.g.holdNode(s.node("h", "vol", 0), guard.Hit{Rule: "file-upload"}, "req")
 	found := false
 	for _, w := range s.g.healthOf("lab", time.Now()) {
 		found = found || w.Rule == ruleNoNodes
@@ -179,7 +180,7 @@ func TestSweepKeepsHold(t *testing.T) {
 			n := s.node("n-sweepheld", "vol", 0)
 			var once sync.Once
 			hook := func() { // the periodic sweep may run it too: the hold is set once, by whichever comes first
-				once.Do(func() { s.g.holdNode(n, guardHit{rule: "file-upload"}, "req") })
+				once.Do(func() { s.g.holdNode(n, guard.Hit{Rule: "file-upload"}, "req") })
 			}
 			s.g.sweepHook.Store(&hook)
 			defer s.g.sweepHook.Store(nil)
