@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 const fakeKey = "sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
@@ -484,6 +486,7 @@ func TestIssuedCredentialsRedacted(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, pilot, _ := newPilotCredential()
+	configNode := protocol.NodeTokenPrefix + strings.TrimPrefix(apiKey, protocol.APIKeyPrefix) // "nt-" and a secret, run together, from the config
 	for name, c := range map[string]struct {
 		tok   string
 		glued bool
@@ -491,6 +494,7 @@ func TestIssuedCredentialsRedacted(t *testing.T) {
 		"API key": {apiKey, false}, "keys file key": {fileKey, false},
 		"account node token": {accountNode, true}, "anonymous node token": {anonNode, true},
 		"registered anonymous node token": {registered, true}, "pilot credential": {pilot, true},
+		"config node token": {configNode, false},
 	} {
 		secret := c.tok[len(c.tok)-30:]
 		contexts := []string{"my token is " + c.tok + " ok", "TOKEN=" + c.tok, `{"token":"` + c.tok + `"}`, "https://x.example/?t=" + c.tok + "&a=1"}
