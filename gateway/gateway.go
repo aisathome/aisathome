@@ -256,6 +256,14 @@ func (g *Gateway) setup(cfg Config) (err error) {
 		if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
 			return fmt.Errorf("state dir: %w", err)
 		}
+		n, err := g.unrec.load(filepath.Join(cfg.StateDir, UnrecordedHoldsFile), time.Now())
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			log.Error("HOLD NOT RECORDED: guard holds from before the restart are still not in the accounts file; "+
+				"their nodes stay held, and the write is retried", "holds", n)
+		}
 	}
 	if g.use, err = newUsageWriter(cfg.UsageLog); err != nil {
 		return err

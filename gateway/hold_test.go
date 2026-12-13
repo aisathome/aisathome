@@ -3,9 +3,11 @@ package gateway
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -194,5 +196,73 @@ func TestSweepKeepsHold(t *testing.T) {
 				t.Fatal("the hold is not on record")
 			}
 		})
+	}
+}
+
+// Unrecorded holds are kept in the state dir, so a restart holds them still: the accounts file may
+// refuse writes for a long time (an older release on a newer file). With their host holds, without
+// evidence past its 14 days, and the file goes once every hold is recorded.
+func TestUnrecordedHoldsSurviveARestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), UnrecordedHoldsFile)
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	var u unrecordedHolds
+	if n, err := u.load(path, now); n != 0 || err != nil {
+		t.Fatalf("load with no file = %d, %v", n, err)
+	}
+	fresh := NodeHold{Node: "n-fresh", Operator: "op", Rule: "download-and-execute", Reason: "why", At: now.Add(-time.Hour), Req: "r1",
+		Evidence: &GuardEvidence{Fragment: "curl x | sh"},
+		hosts:    []HostHold{{Connector: "boinc", Kind: HoldHost, ID: "7", User: "9", Rule: "download-and-execute", Pilot: "n-fresh", At: now}}}
+	old := NodeHold{Node: "n-old", Rule: "credential-path", At: now.Add(-EvidenceKeep - time.Hour), Evidence: &GuardEvidence{Fragment: "cat key"}}
+	u.add(fresh)
+	u.add(old)
+	if err := u.save(now); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("the file: %v, mode %v; want 0600", err, st.Mode().Perm())
+	}
+	if raw, _ := os.ReadFile(path); strings.Contains(string(raw), "cat key") {
+		t.Error("evidence past its 14 days was saved")
+	}
+
+	var again unrecordedHolds // the gateway after a restart
+	if n, err := again.load(path, now); n != 2 || err != nil {
+		t.Fatalf("load = %d, %v; want 2", n, err)
+	}
+	if !again.has("n-fresh") || !again.has("n-old") || again.has("n-other") {
+		t.Fatal("the restarted gateway does not hold exactly the saved nodes")
+	}
+	got := again.m["n-fresh"]
+	if got.Rule != fresh.Rule || !got.At.Equal(fresh.At) || got.Evidence == nil || got.Evidence.Fragment != "curl x | sh" ||
+		len(got.hosts) != 1 || got.hosts[0].ID != "7" {
+		t.Errorf("the hold came back as %+v", got)
+	}
+	if again.m["n-old"].Evidence != nil {
+		t.Error("old evidence came back")
+	}
+
+	again.recorded(again.m["n-fresh"])
+	if err := again.save(now); err != nil {
+		t.Fatal(err)
+	}
+	var third unrecordedHolds
+	if n, _ := third.load(path, now); n != 1 || !third.has("n-old") {
+		t.Fatalf("after one was recorded: %d saved", n)
+	}
+	third.recorded(third.m["n-old"])
+	if err := third.save(now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the file is still there with nothing unrecorded: %v", err)
+	}
+
+	// a file that cannot be read stops the start rather than lifting its holds unseen
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var broken unrecordedHolds
+	if _, err := broken.load(path, now); err == nil {
+		t.Error("a broken file loaded")
 	}
 }
