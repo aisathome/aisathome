@@ -15,10 +15,11 @@ import (
 	"errors"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/aisathome/aisathome/internal/atomicfile"
 )
 
 const (
@@ -221,27 +222,4 @@ func printable(s string) string {
 	return string(b)
 }
 
-// writeFileAtomic replaces path with data so that readers (and a crash) see either the old
-// or the new file, never a partial one: write a temporary file next to it, then rename.
-// A copy of the gateway's own (gateway/keys.go), so that this package needs nothing from it.
-func writeFileAtomic(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp") // mode 0600
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
-	if err != nil {
-		os.Remove(tmp)
-	}
-	return err
-}
+func writeFileAtomic(path string, data []byte) error { return atomicfile.Write(path, data, 0o600) }

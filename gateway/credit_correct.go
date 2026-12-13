@@ -197,12 +197,7 @@ func AddCreditCorrection(stateDir, node string, credit float64, reason string, n
 	if err != nil {
 		return c, err
 	}
-	tmp := path + "." + c.ID + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
-		return c, err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
+	if err := writeFileAtomic(path, append(raw, '\n')); err != nil {
 		return c, err
 	}
 	return c, nil

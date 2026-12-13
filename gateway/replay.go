@@ -1201,10 +1201,7 @@ func (rp *replayChecker) save() error {
 	rp.dirty = false
 	rp.mu.Unlock()
 	if err == nil {
-		tmp := rp.path + ".tmp"
-		if err = os.WriteFile(tmp, b, 0o600); err == nil {
-			err = os.Rename(tmp, rp.path)
-		}
+		err = writeFileAtomic(rp.path, b)
 	}
 	if err != nil {
 		rp.mu.Lock()

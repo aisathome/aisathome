@@ -503,12 +503,7 @@ func (mc *modelChecker) saveChecks() error {
 	if err != nil {
 		return err
 	}
-	tmp := mc.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		mc.markDirty()
-		return err
-	}
-	if err := os.Rename(tmp, mc.path); err != nil {
+	if err := writeFileAtomic(mc.path, b); err != nil {
 		mc.markDirty()
 		return err
 	}

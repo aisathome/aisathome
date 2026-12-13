@@ -50,6 +50,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aisathome/aisathome/internal/atomicfile"
 )
 
 const (
@@ -739,29 +741,13 @@ func withheldLine(reason string) string {
 // withheldReasonMax bounds the reason in a credit file (the validator reads at most 255 bytes).
 const withheldReasonMax = 120
 
-// writeCredit writes a credit file whole (a temporary file renamed), so the validator never reads
-// half of one: content and a newline.
+// writeCredit writes a credit file whole (internal/atomicfile: a temporary file ".<name>.*.tmp",
+// flushed and renamed), so the validator never reads half of one: content and a newline.
 func writeCredit(dir, name, content string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp := filepath.Join(dir, "."+name+".tmp")
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	_, err = f.WriteString(content + "\n")
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp, filepath.Join(dir, name))
-	}
-	if err != nil {
-		os.Remove(tmp)
+	if err := atomicfile.Write(filepath.Join(dir, name), []byte(content+"\n"), 0o644); err != nil {
 		return fmt.Errorf("credit file %s: %w", name, err)
 	}
 	return nil

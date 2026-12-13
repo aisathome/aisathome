@@ -57,6 +57,7 @@ import (
 
 	"github.com/ulikunitz/xz"
 
+	"github.com/aisathome/aisathome/internal/atomicfile"
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/node/engine"
 	"github.com/aisathome/aisathome/node/setup"
@@ -1418,13 +1419,7 @@ func writeSummary(path string, s Summary, log *slog.Logger) {
 
 // writeFile replaces path's content. BOINC's soft-link files are resolved by the wrapper
 // (boinc_resolve in job.xml), so path is the real file.
-func writeFile(path string, b []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
+func writeFile(path string, b []byte) error { return atomicfile.Write(path, b, 0o644) }
 
 func touch(path string) error {
 	if path == "" {
