@@ -156,3 +156,17 @@ func TestRestartNeeded(t *testing.T) {
 		t.Fatalf("a start-time field counted as a change: %v", got)
 	}
 }
+
+// A test interval of zero or less is none (time.NewTicker would panic on it in a background goroutine).
+func TestInterval(t *testing.T) {
+	for _, c := range []struct{ set, want time.Duration }{{0, time.Minute}, {-time.Second, time.Minute}, {time.Second, time.Second}} {
+		if got := interval(c.set, time.Minute); got != c.want {
+			t.Errorf("interval(%v) = %v, want %v", c.set, got, c.want)
+		}
+	}
+	g, err := New(Config{StateDir: t.TempDir(), CampaignSweepEvery: -time.Second, KeysFileCheck: -1}, quietLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Close()
+}
