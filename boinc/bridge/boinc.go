@@ -9,6 +9,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // BOINC's result and work-unit states, from db/boinc_db_types.h in BOINC's source
@@ -74,18 +76,18 @@ func (j Job) unsent() bool {
 }
 
 // reported says whether the work unit is done for the gateway, and with which outcome
-// ("success", "error", "cancelled" or "expired", the gateway's names).
+// (protocol.PilotOutcomes).
 func (j Job) reported() (string, bool) {
 	if j.HasResult && j.ServerState == ServerStateOver {
 		switch j.Outcome {
 		case OutcomeSuccess:
-			return "success", true
+			return protocol.OutcomeSuccess, true
 		case OutcomeNoReply:
-			return "expired", true
+			return protocol.OutcomeExpired, true
 		case OutcomeDidntNeed:
-			return "cancelled", true
+			return protocol.OutcomeCancelled, true
 		default: // couldn't send, client error, validate error, client detached
-			return "error", true
+			return protocol.OutcomeError, true
 		}
 	}
 	if j.HasResult && j.ServerState == ServerStateInProgress {
@@ -94,10 +96,10 @@ func (j Job) reported() (string, bool) {
 		return "", false
 	}
 	if j.ErrorMask&WUErrorCancelled != 0 {
-		return "cancelled", true
+		return protocol.OutcomeCancelled, true
 	}
 	if j.ErrorMask != 0 {
-		return "error", true
+		return protocol.OutcomeError, true
 	}
 	return "", false
 }

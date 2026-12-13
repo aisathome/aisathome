@@ -76,7 +76,8 @@
 // counts as the largest tier. So a connector that names no tier creates only largest-tier pilots for
 // the whole pilots_wanted, which serve every tier's need, and its cancel_unsent is only largest-tier
 // surplus. The answer's top-level numbers are the sums; "tiers" has each tier's.
-// Without pilot_tiers there is one kind of pilot and the answer has no "tiers".
+// Without pilot_tiers there is one kind of pilot and the answer has no "tiers". The answer is
+// protocol.Demand.
 //
 // SPDX-License-Identifier: Apache-2.0
 package gateway
@@ -88,56 +89,6 @@ import (
 
 	"github.com/aisathome/aisathome/protocol"
 )
-
-// pilotDemand is the demand answer.
-type pilotDemand struct {
-	Connector    string                 `json:"connector"`
-	Wanted       int                    `json:"pilots_wanted"`
-	CancelUnsent int                    `json:"cancel_unsent"`
-	UnsentBuffer int                    `json:"unsent_buffer"`
-	Target       int                    `json:"target"`
-	CappedBy     string                 `json:"capped_by,omitempty"` // "max_pilots", "spend" or "" (none)
-	MaxPilots    int                    `json:"max_pilots"`
-	MintLeft     int                    `json:"mint_left"` // pilots it may still create this hour
-	Pilots       map[string]int         `json:"pilots"`    // not ended, by state, and "outstanding"
-	Science      demandScience          `json:"science"`
-	Chat         demandChat             `json:"chat"`
-	Tiers        map[string]*demandTier `json:"tiers,omitempty"` // with pilot_tiers: per tier
-	At           time.Time              `json:"at"`
-}
-
-// demandTier is one pilot tier's part of the demand.
-type demandTier struct {
-	Ctx          int `json:"ctx"`
-	Target       int `json:"target"`
-	Wanted       int `json:"pilots_wanted"`
-	CancelUnsent int `json:"cancel_unsent"`
-	Outstanding  int `json:"outstanding"`
-	Unsent       int `json:"unsent"`
-	Unconnected  int `json:"unconnected"` // not in Outstanding
-}
-
-type demandScience struct {
-	OpenTasks       int `json:"open_tasks"`
-	Workers         int `json:"runner_workers"`
-	Waiting         int `json:"runner_workers_waiting"` // of Workers: waiting at their slot gate for a model slot
-	Sessions        int `json:"sessions"`               // Σ min(open tasks, workers)
-	SlotsOnline     int `json:"slots_online"`           // GPU slots science may use now, this connector's pilots left out
-	SessionsPerSlot int `json:"sessions_per_slot"`
-	Pilots          int `json:"pilots"`
-}
-
-type demandChat struct {
-	Enabled     bool     `json:"enabled"`
-	OptIns      int      `json:"opt_ins"` // accounts whose pilots may serve chat by their opt-in and terms (pilotChatOptIns)
-	Hosts       int      `json:"hosts"`   // their users' hosts that may get a chat pilot (chatHosts)
-	Headroom    int      `json:"headroom"`
-	Pilots      int      `json:"pilots"`      // the chat target, after the caps
-	Tier        string   `json:"tier"`        // the tier chat pilots are made in ("" without tiers)
-	Outstanding int      `json:"outstanding"` // chat pilots that count toward Pilots (chatPlan)
-	Wanted      int      `json:"pilots_wanted"`
-	Cancel      []string `json:"cancel"` // unsent chat pilots to cancel
-}
 
 // nodeCtx is the most context any of n's models announces; 0 when one announces none (assumed to fit
 // anything, as in fits). Caller holds g.mu.
@@ -157,8 +108,8 @@ func ctxClears(ctx, floor int) bool { return floor <= 0 || ctx == 0 || ctx >= fl
 
 // scienceDemand computes the science part of c's demand from the projects, their queues and the
 // nodes connected now, with the science pilots per tier of c (one entry without tiers).
-func (g *Gateway) scienceDemand(c *connector, now time.Time) (demandScience, []int) {
-	d := demandScience{SessionsPerSlot: c.SessionsPerSlot}
+func (g *Gateway) scienceDemand(c *connector, now time.Time) (protocol.DemandScience, []int) {
+	d := protocol.DemandScience{SessionsPerSlot: c.SessionsPerSlot}
 	type proj struct {
 		rt       *route
 		sessions int
@@ -268,7 +219,7 @@ func (c *connector) tierIndex(name string) int {
 }
 
 // demand is c's pilots-wanted answer as of now.
-func (g *Gateway) demand(c *connector, now time.Time) (*pilotDemand, error) {
+func (g *Gateway) demand(c *connector, now time.Time) (*protocol.Demand, error) {
 	byTier, recent, err := g.sci.pilotCounts(c.ID, now) // all but the chat pilots
 	if err != nil {
 		return nil, err
@@ -278,7 +229,7 @@ func (g *Gateway) demand(c *connector, now time.Time) (*pilotDemand, error) {
 		return nil, err
 	}
 	nt := max(len(c.tiers), 1)
-	d := &pilotDemand{Connector: c.ID, MaxPilots: c.MaxPilots, UnsentBuffer: c.UnsentBuffer, Pilots: map[string]int{}, At: now.UTC()}
+	d := &protocol.Demand{Connector: c.ID, MaxPilots: c.MaxPilots, UnsentBuffer: c.UnsentBuffer, Pilots: map[string]int{}, At: now.UTC()}
 	out, unsent, stale := make([]int, nt), make([]int, nt), make([]int, nt) // per tier
 	outstanding, unsentAll, unconnected := 0, 0, 0
 	for _, st := range pilotStates[:len(pilotStates)-1] { // all but ended
@@ -307,10 +258,10 @@ func (g *Gateway) demand(c *connector, now time.Time) (*pilotDemand, error) {
 			allOut++
 		}
 	}
-	d.Pilots["outstanding"] = allOut
+	d.Pilots[protocol.DemandOutstanding] = allOut
 	var sci []int
 	d.Science, sci = g.scienceDemand(c, now)
-	d.Chat = demandChat{Enabled: c.PilotsChatEnabled, Headroom: c.ChatHeadroom}
+	d.Chat = protocol.DemandChat{Enabled: c.PilotsChatEnabled, Headroom: c.ChatHeadroom}
 	if len(c.tiers) > 0 {
 		d.Chat.Tier = c.tiers[0].Name // chat: the smallest tier
 	}
@@ -373,9 +324,9 @@ func (g *Gateway) demand(c *connector, now time.Time) (*pilotDemand, error) {
 	d.Chat.Outstanding = supply
 	d.Chat.Wanted = max(0, min(chat-supply, d.MintLeft-d.Wanted, c.MaxPilots-allOut-allUnconn-d.Wanted))
 	if len(c.tiers) > 0 {
-		d.Tiers = map[string]*demandTier{}
+		d.Tiers = map[string]protocol.DemandTier{}
 		for i, t := range c.tiers {
-			d.Tiers[t.Name] = &demandTier{Ctx: t.Ctx, Target: target[i], Wanted: wanted[i], CancelUnsent: cancel[i],
+			d.Tiers[t.Name] = protocol.DemandTier{Ctx: t.Ctx, Target: target[i], Wanted: wanted[i], CancelUnsent: cancel[i],
 				Outstanding: out[i], Unsent: unsent[i], Unconnected: stale[i]}
 		}
 	}

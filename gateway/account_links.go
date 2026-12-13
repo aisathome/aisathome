@@ -16,6 +16,8 @@ import (
 	"net/http"
 	"slices"
 	"time"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // linkOwner returns the account linked to connector's user, or nil.
@@ -134,7 +136,7 @@ var errLinkTaken = errors.New("that connector user is linked to another account"
 // linked to one account only; an unclaimed account holding it is claimed from the account page instead
 // (claimLink merges it).
 func (s *AccountStore) Link(id, connector, user string, now time.Time) error {
-	if !extIDRe.MatchString(user) || !projectID.MatchString(connector) {
+	if !protocol.ValidExtID(user) || !protocol.ValidConnectorID(connector) {
 		return errors.New("connector: lower-case letters, digits, dashes; user: 1-64 letters, digits, '.', '_', ':' or '-'")
 	}
 	return s.update(func(f *AccountsFile) error {

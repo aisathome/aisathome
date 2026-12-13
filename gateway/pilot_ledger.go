@@ -33,6 +33,8 @@ package gateway
 import (
 	"strings"
 	"time"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 const (
@@ -116,7 +118,7 @@ func (s *scienceDB) markLedgered(id string, now time.Time) (bool, error) {
 // that write fails, the credit is not final yet. Nor is it while the only hold is the overflowed set
 // of unrecorded holds, which holds every node until a restart (nodes.go): writing that would withhold
 // every pilot for good.
-func pilotCreditNow(g *Gateway, p *Pilot, hold time.Duration, now time.Time) pilotCredit {
+func pilotCreditNow(g *Gateway, p *Pilot, hold time.Duration, now time.Time) protocol.PilotCredit {
 	recorded := p.Withheld
 	why, unsure := "", false
 	if recorded == "" {

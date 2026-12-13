@@ -21,6 +21,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 const testKey = "ck-test-connector-key-0123456789abcdefghijkl"
@@ -88,7 +90,7 @@ func newFakeGW(t *testing.T, now func() time.Time) (*fakeGW, string) {
 		}
 		f.n++
 		id := fmt.Sprintf("p-%012x", f.n)
-		p := &Pilot{ID: id, State: pilotCreated, Deadline: body.Deadline, Created: f.now(), Tier: body.Tier}
+		p := &Pilot{ID: id, State: protocol.PilotCreated, Deadline: body.Deadline, Created: f.now(), Tier: body.Tier}
 		if body.Chat {
 			if len(f.chatHosts) == 0 {
 				jsonErr(w, 409, "no host of an account opted in to chat")
@@ -122,9 +124,9 @@ func newFakeGW(t *testing.T, now func() time.Time) (*fakeGW, string) {
 			return
 		}
 		f.binds[p.ID] = [3]string{b.User, b.Host, b.Team}
-		p.State, p.User, p.Host, p.Team = pilotBound, b.User, b.Host, b.Team
+		p.State, p.User, p.Host, p.Team = protocol.PilotBound, b.User, b.Host, b.Team
 		if why, ok := f.heldHost[b.Host]; ok {
-			p.State, p.EndReason = pilotEnded, "host held: "+why
+			p.State, p.EndReason = protocol.PilotEnded, "host held: "+why
 		}
 		writeJ(w, 200, map[string]any{"pilot": p})
 	}))

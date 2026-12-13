@@ -101,6 +101,34 @@ account (above).
 `register` answers HTTP 429 when the address or the network registered too many nodes, and 503 when the
 pool for nodes without an account is full, closed, or the gateway has no model check to admit them.
 
+## Connector API
+
+A **connector** (the BOINC bridge is the first) brings machines to the network in bounded serving sessions,
+**pilots**, each of which connects as a node with a pilot credential (above). It talks to the gateway over
+HTTPS on `/v1/connectors/<connector id>` with its own key (`Authorization: Bearer <key>`); a body is JSON of at
+most 4 KiB, and an answer other than 2xx is `{"error": {"message", "type"}}`. Go types in `connector.go`, the
+one definition the gateway and the bridge use; what each call does is in `docs/gateway.md`, "Connectors and
+pilots".
+
+| call | body | answer |
+|---|---|---|
+| `GET /demand` | none | `Demand`: pilots to create and unsent ones to cancel, per tier and for chat pilots |
+| `POST /pilots` | `deadline`, `tier`, `chat` | `NewPilot` (201): `pilot` and its `credential`, given once; 409 at `max_pilots`, 429 over `mint_per_hour` |
+| `GET /pilots?state=&limit=` | none | `PilotList`, newest first, `limit` 1 to 500 (default 100) |
+| `GET /pilots/<pid>` | none | `PilotAnswer` |
+| `POST /pilots/<pid>/bind` | `user`, `host`, `team` (the connector's ids) | `PilotAnswer`; `ended` at once (`end_reason` `host held: <rule>`) for a held host or user |
+| `POST /pilots/<pid>/reported` | `outcome`: `success`, `error`, `cancelled` or `expired` | `PilotAnswer`: the pilot has ended |
+| `GET /pilots/<pid>/credit` | none | `PilotCredit`: `final`, `final_at`, `credit` (once final), `withheld` |
+| `GET /requests` | none | `RequestList`: people's pending requests (`create_link`, `claim`, `show_password`, `set_email`), at most 50 |
+| `POST /requests/<rid>` | `RequestAnswer`: `ok` and `user`, `key`, `password`, or `error` and `reason` (`email_taken`) | `RequestResult` |
+| `GET /ban-notices` | none | `BanNoticeList` |
+| `POST /ban-notices/<user>` | `banned_at`, `email` | `BanNoticeResult`: `sent`, or `reason` |
+
+A pilot's states are `created`, `bound`, `connected`, `disconnected` and `ended`. A pilot id is `p-<12 hex>`, a
+request id `r-<16 hex>`. `testdata/connector/` holds one of each body and answer as it goes over the wire:
+the gateway's tests write the answers from its handlers, and the bridge's tests check that it sends exactly
+the bodies and decodes the answers.
+
 ## Gateway behaviour (reference implementation)
 
 - **Routing:** users may name a node model or a **role** (`fast`, `deep`, `agent`). The

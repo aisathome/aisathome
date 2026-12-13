@@ -37,6 +37,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 const (
@@ -133,24 +135,19 @@ func (s *AccountStore) BanAccount(id, rule string, now time.Time) error {
 	})
 }
 
-// pendingBan is a notice as the connector sees it: whom, and when the ban was.
-type pendingBan struct {
-	User     string    `json:"user"`
-	BannedAt time.Time `json:"banned_at"`
-}
-
-// pendingBanNotices lists connector's pending notices of bans within banNoticeWindow of now.
-func (s *AccountStore) pendingBanNotices(connector string, now time.Time) []pendingBan {
+// pendingBanNotices lists connector's pending notices of bans within banNoticeWindow of now, as the
+// connector sees them: whom, and when the ban was.
+func (s *AccountStore) pendingBanNotices(connector string, now time.Time) []protocol.BanNotice {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := []pendingBan{}
+	out := []protocol.BanNotice{}
 	for _, a := range s.f.Accounts {
 		if a.Status != StatusBanned || a.Ban == nil || now.Sub(a.Ban.At) >= banNoticeWindow {
 			continue
 		}
 		for _, n := range a.Ban.Notices {
 			if n.Connector == connector && n.State == BanNoticePending && s.f.linkOwner(connector, n.User) == a {
-				out = append(out, pendingBan{User: n.User, BannedAt: a.Ban.At})
+				out = append(out, protocol.BanNotice{User: n.User, BannedAt: a.Ban.At})
 			}
 		}
 	}
@@ -301,11 +298,11 @@ func (b *banNoticeAPI) list(w http.ResponseWriter, r *http.Request) {
 	if c == nil {
 		return
 	}
-	notices := []pendingBan{}
+	notices := []protocol.BanNotice{}
 	if b.on(c) {
 		notices = g.accounts.pendingBanNotices(c.ID, g.pilotNow())
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"notices": notices})
+	writeJSON(w, http.StatusOK, protocol.BanNoticeList{Notices: notices})
 }
 
 // post serves POST /v1/connectors/{id}/ban-notices/{user}, {"email", "banned_at"}: the user's address
@@ -320,14 +317,14 @@ func (b *banNoticeAPI) post(w http.ResponseWriter, r *http.Request) {
 	}
 	user := r.PathValue("user")
 	var body struct {
-		Email    *string   `json:"email"`
-		BannedAt time.Time `json:"banned_at"`
+		protocol.BanNoticeRequest
+		Email *string `json:"email"` // in place of BanNoticeRequest.Email: a body without "email" is refused
 	}
 	if !decodeTaskBody(w, r, maxConnectorBody, &body) {
 		return
 	}
 	switch {
-	case !extIDRe.MatchString(user):
+	case !protocol.ValidExtID(user):
 		apiError(w, http.StatusBadRequest, "user: the connector's own id, 1-64 letters, digits, '.', '_', ':' or '-'")
 		return
 	case body.Email == nil:
@@ -359,7 +356,7 @@ func (b *banNoticeAPI) post(w http.ResponseWriter, r *http.Request) {
 	}
 	if addr == "" {
 		g.log.Info("ban notice: no real address, nothing sent", "connector", c.ID, "user", user, "address", why)
-		writeJSON(w, http.StatusOK, map[string]any{"sent": false, "reason": why})
+		writeJSON(w, http.StatusOK, protocol.BanNoticeResult{Sent: false, Reason: why})
 		return
 	}
 	msg := banMessage(out.from, addr, banMailText(c.Accounts.Name, user, ban, c.Accounts.TermsURL), now)
@@ -370,12 +367,12 @@ func (b *banNoticeAPI) post(w http.ResponseWriter, r *http.Request) {
 		if ferr := g.accounts.endBanNotice(c.ID, user, ban.At, BanNoticeFailed); ferr != nil {
 			g.log.Error("ban notice: failure not recorded (stays sending)", "connector", c.ID, "user", user, "err", ferr)
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"sent": false, "reason": "failed"})
+		writeJSON(w, http.StatusOK, protocol.BanNoticeResult{Sent: false, Reason: "failed"})
 		return
 	}
 	if err := g.accounts.endBanNotice(c.ID, user, ban.At, BanNoticeSent); err != nil {
 		g.log.Error("ban notice sent, not recorded (stays sending)", "connector", c.ID, "user", user, "err", err)
 	}
 	g.log.Info("ban notice sent", "connector", c.ID, "user", user)
-	writeJSON(w, http.StatusOK, map[string]any{"sent": true})
+	writeJSON(w, http.StatusOK, protocol.BanNoticeResult{Sent: true})
 }

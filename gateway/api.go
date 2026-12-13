@@ -19,6 +19,7 @@ import (
 
 	"github.com/aisathome/aisathome/gateway/internal/guard"
 	"github.com/aisathome/aisathome/gateway/internal/privacy"
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // Request bodies: at most maxBody each, bodyBudget reserved across all requests at once
@@ -563,7 +564,7 @@ func contextError(w http.ResponseWriter, detail string) {
 }
 
 func apiError(w http.ResponseWriter, code int, msg string) {
-	writeJSON(w, code, map[string]any{"error": map[string]any{"message": msg, "type": http.StatusText(code)}})
+	writeJSON(w, code, protocol.ErrorBody{Error: protocol.ErrorDetail{Message: msg, Type: http.StatusText(code)}})
 }
 
 // budgetError: the daily budget is used up; wait is the number of seconds until it resets.

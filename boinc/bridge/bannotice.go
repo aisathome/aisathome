@@ -17,6 +17,8 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // Addresses reads BOINC users' email addresses (the user table's email_addr). The MySQL store has it;
@@ -37,27 +39,19 @@ func (m *MySQL) UserEmail(ctx context.Context, id int64) (string, error) {
 }
 
 // BanNotice is one pending notice (GET .../ban-notices).
-type BanNotice struct {
-	User     string    `json:"user"`
-	BannedAt time.Time `json:"banned_at"`
-}
+type BanNotice = protocol.BanNotice
 
 // BanNotices lists the users to tell about their ban (none while the connector's ban_notices is off).
 func (g *Gateway) BanNotices(ctx context.Context) ([]BanNotice, error) {
-	var out struct {
-		Notices []BanNotice `json:"notices"`
-	}
-	return out.Notices, g.call(ctx, "GET", "/ban-notices", nil, &out)
+	var out protocol.BanNoticeList
+	return out.Notices, g.call(ctx, "GET", protocol.ConnectorBanNoticesPath, nil, &out)
 }
 
 // SendBanNotice posts user's address ("" for none); the gateway mails it once. It returns whether
 // the mail went out, and why not.
 func (g *Gateway) SendBanNotice(ctx context.Context, user, email string, bannedAt time.Time) (bool, string, error) {
-	var out struct {
-		Sent   bool   `json:"sent"`
-		Reason string `json:"reason"`
-	}
-	err := g.call(ctx, "POST", "/ban-notices/"+url.PathEscape(user), map[string]any{"email": email, "banned_at": bannedAt}, &out)
+	var out protocol.BanNoticeResult
+	err := g.call(ctx, "POST", protocol.ConnectorPath(protocol.ConnectorBanNoticePath, user), protocol.BanNoticeRequest{Email: email, BannedAt: bannedAt}, &out)
 	return out.Sent, out.Reason, err
 }
 

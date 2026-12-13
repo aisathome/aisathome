@@ -1,7 +1,8 @@
 // Connectors: an outside system that brings machines to the
 // network in bounded serving sessions, pilots (pilots.go). BOINC's bridge is the first; nothing here
 // knows BOINC beyond the configuration. A connector exists only in the gateway config, has its own
-// keys (by SHA-256) and an optional address allowlist, and its key opens only its own endpoints:
+// keys (by SHA-256) and an optional address allowlist, and its key opens only its own endpoints (their
+// paths, bodies and answers are defined in protocol/connector.go, which the BOINC bridge uses too):
 //
 //	GET  /v1/connectors/{id}/demand                  how many pilots to create now (the formula below)
 //	POST /v1/connectors/{id}/pilots                  create a pilot: {"deadline", "tier", "chat"} → id and credential (once)
@@ -47,6 +48,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // Connector is an outside system that brings pilots (Config.Connectors).
@@ -126,8 +129,6 @@ type PilotTier struct {
 
 // maxPilotTiers caps a connector's pilot tiers.
 const maxPilotTiers = 8
-
-var pilotTierRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 // ConnectorAccounts is what the account page offers for a connector's users. Nothing in it is
 // specific to BOINC: the BOINC project's values are in docs/gateway.md.
@@ -226,7 +227,7 @@ func newConnectorTable(cs []Connector, projects *projectTable) (*connectorTable,
 	t := &connectorTable{byID: map[string]*connector{}}
 	seen := map[string]bool{}
 	for _, c := range cs {
-		if !projectID.MatchString(c.ID) {
+		if !protocol.ValidConnectorID(c.ID) {
 			return nil, fmt.Errorf("connector %q: id must be 1-32 lower-case letters, digits or dashes", c.ID)
 		}
 		if t.byID[c.ID] != nil {
@@ -292,7 +293,7 @@ func newConnectorTable(cs []Connector, projects *projectTable) (*connectorTable,
 			cc.allow = append(cc.allow, p.Masked())
 		}
 		for _, u := range c.NoChatUsers {
-			if !extIDRe.MatchString(u) {
+			if !protocol.ValidExtID(u) {
 				return nil, fmt.Errorf("connector %q: user %q: 1-64 letters, digits, '.', '_', ':' or '-'", c.ID, u)
 			}
 			cc.noChat[u] = true
@@ -314,7 +315,7 @@ func newConnectorTable(cs []Connector, projects *projectTable) (*connectorTable,
 			return nil, fmt.Errorf("connector %q: pilot_tiers: at most %d", c.ID, maxPilotTiers)
 		}
 		for i, pt := range c.PilotTiers {
-			if !pilotTierRe.MatchString(pt.Name) || pt.Ctx <= 0 {
+			if !protocol.ValidTierName(pt.Name) || pt.Ctx <= 0 {
 				return nil, fmt.Errorf("connector %q: pilot_tiers: %q: a name of 1-32 lower-case letters, digits, '_' or '-', and ctx > 0", c.ID, pt.Name)
 			}
 			for _, o := range c.PilotTiers[:i] {
@@ -400,22 +401,24 @@ func (g *Gateway) connectorFor(w http.ResponseWriter, r *http.Request) *connecto
 }
 
 func (g *Gateway) connectorRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/connectors/{id}/demand", g.handleConnectorDemand)
-	mux.HandleFunc("POST /v1/connectors/{id}/pilots", g.handlePilotCreate)
-	mux.HandleFunc("GET /v1/connectors/{id}/pilots", g.handlePilotList)
-	mux.HandleFunc("GET /v1/connectors/{id}/pilots/{pid}", g.handlePilotGet)
-	mux.HandleFunc("POST /v1/connectors/{id}/pilots/{pid}/bind", g.handlePilotBind)
-	mux.HandleFunc("POST /v1/connectors/{id}/pilots/{pid}/reported", g.handlePilotReported)
-	mux.HandleFunc("GET /v1/connectors/{id}/pilots/{pid}/credit", g.handlePilotCredit)
-	mux.HandleFunc("POST /v1/connectors/{id}/users/{user}/operator-terms", g.handleConnectorTerms) // chatrules.go
-	mux.HandleFunc("GET /v1/connectors/{id}/requests", g.handleRequestList)
-	mux.HandleFunc("POST /v1/connectors/{id}/requests/{rid}", g.handleRequestResult)
+	// route is the pattern of a connector's call: its method, and its path under /v1/connectors/{id}.
+	route := func(method, path string) string { return method + " " + protocol.ConnectorPrefix + "{id}" + path }
+	mux.HandleFunc(route("GET", protocol.ConnectorDemandPath), g.handleConnectorDemand)
+	mux.HandleFunc(route("POST", protocol.ConnectorPilotsPath), g.handlePilotCreate)
+	mux.HandleFunc(route("GET", protocol.ConnectorPilotsPath), g.handlePilotList)
+	mux.HandleFunc(route("GET", protocol.ConnectorPilotPath), g.handlePilotGet)
+	mux.HandleFunc(route("POST", protocol.ConnectorBindPath), g.handlePilotBind)
+	mux.HandleFunc(route("POST", protocol.ConnectorReportedPath), g.handlePilotReported)
+	mux.HandleFunc(route("GET", protocol.ConnectorCreditPath), g.handlePilotCredit)
+	mux.HandleFunc(route("POST", "/users/{user}/operator-terms"), g.handleConnectorTerms) // chatrules.go; no connector here calls it
+	mux.HandleFunc(route("GET", protocol.ConnectorRequestsPath), g.handleRequestList)
+	mux.HandleFunc(route("POST", protocol.ConnectorRequestPath), g.handleRequestResult)
 	bans := &banNoticeAPI{g: g} // bannotice.go
-	mux.HandleFunc("GET /v1/connectors/{id}/ban-notices", bans.list)
-	mux.HandleFunc("POST /v1/connectors/{id}/ban-notices/{user}", bans.post)
+	mux.HandleFunc(route("GET", protocol.ConnectorBanNoticesPath), bans.list)
+	mux.HandleFunc(route("POST", protocol.ConnectorBanNoticePath), bans.post)
 }
 
-const maxConnectorBody = 4 << 10
+const maxConnectorBody = protocol.ConnectorBodyMax
 
 // pilotNow is the pilots' clock (tests set Config.PilotsNow).
 func (g *Gateway) pilotNow() time.Time {
@@ -430,11 +433,7 @@ func (g *Gateway) handlePilotCreate(w http.ResponseWriter, r *http.Request) {
 	if c == nil {
 		return
 	}
-	var body struct {
-		Deadline time.Time `json:"deadline"`
-		Tier     string    `json:"tier"`
-		Chat     bool      `json:"chat"` // a chat pilot, for one opted-in user's machines (connector_chat.go)
-	}
+	var body protocol.PilotCreateRequest // Chat: for one opted-in user's machines (connector_chat.go)
 	if !decodeTaskBody(w, r, maxConnectorBody, &body) {
 		return
 	}
@@ -474,7 +473,7 @@ func (g *Gateway) handlePilotCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.log.Info("pilot created", "connector", c.ID, "pilot", p.ID, "tier", p.Tier, "chat", p.TargetHost != "", "deadline", p.Deadline)
-	writeJSON(w, http.StatusCreated, map[string]any{"pilot": g.pilotView(p), "credential": cred})
+	writeJSON(w, http.StatusCreated, protocol.NewPilot{Pilot: g.pilotView(p), Credential: cred})
 }
 
 func (g *Gateway) handlePilotList(w http.ResponseWriter, r *http.Request) {
@@ -482,16 +481,16 @@ func (g *Gateway) handlePilotList(w http.ResponseWriter, r *http.Request) {
 	if c == nil {
 		return
 	}
-	state := r.URL.Query().Get("state")
+	state := r.URL.Query().Get(protocol.PilotListState)
 	if state != "" && !slices.Contains(pilotStates, state) {
 		apiError(w, http.StatusBadRequest, "state: "+strings.Join(pilotStates, ", "))
 		return
 	}
-	limit := 100
-	if v := r.URL.Query().Get("limit"); v != "" {
+	limit := protocol.PilotListDefault
+	if v := r.URL.Query().Get(protocol.PilotListLimit); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > pilotListMax {
-			apiError(w, http.StatusBadRequest, fmt.Sprintf("limit: 1 to %d", pilotListMax))
+		if err != nil || n < 1 || n > protocol.PilotListMax {
+			apiError(w, http.StatusBadRequest, fmt.Sprintf("limit: 1 to %d", protocol.PilotListMax))
 			return
 		}
 		limit = n
@@ -501,11 +500,11 @@ func (g *Gateway) handlePilotList(w http.ResponseWriter, r *http.Request) {
 		taskError(w, err)
 		return
 	}
-	out := make([]*Pilot, len(ps))
+	out := protocol.PilotList{Pilots: make([]protocol.Pilot, len(ps))}
 	for i, p := range ps {
-		out[i] = g.pilotView(p)
+		out.Pilots[i] = g.pilotView(p)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"pilots": out})
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (g *Gateway) handlePilotGet(w http.ResponseWriter, r *http.Request) {
@@ -518,18 +517,18 @@ func (g *Gateway) handlePilotGet(w http.ResponseWriter, r *http.Request) {
 		taskError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"pilot": g.pilotView(p)})
+	writeJSON(w, http.StatusOK, protocol.PilotAnswer{Pilot: g.pilotView(p)})
 }
 
-// pilotView fills in what a pilot's account is (linked or unclaimed), never which.
-func (g *Gateway) pilotView(p *Pilot) *Pilot {
+// pilotView is p as its connector sees it, with what its account is (linked or unclaimed), never which.
+func (g *Gateway) pilotView(p *Pilot) protocol.Pilot {
 	if p.account != "" && g.accounts != nil {
-		p.AccountKind = "linked"
+		p.AccountKind = protocol.PilotAccountLinked
 		if a, _, ok := g.accounts.Get(p.account); ok && a.Status == StatusUnclaimed {
-			p.AccountKind = "unclaimed"
+			p.AccountKind = protocol.PilotAccountUnclaimed
 		}
 	}
-	return p
+	return p.Pilot
 }
 
 func (g *Gateway) handlePilotBind(w http.ResponseWriter, r *http.Request) {
@@ -537,15 +536,11 @@ func (g *Gateway) handlePilotBind(w http.ResponseWriter, r *http.Request) {
 	if c == nil {
 		return
 	}
-	var body struct {
-		User string `json:"user"`
-		Host string `json:"host"`
-		Team string `json:"team"`
-	}
+	var body protocol.PilotBindRequest
 	if !decodeTaskBody(w, r, maxConnectorBody, &body) {
 		return
 	}
-	if !extIDRe.MatchString(body.User) || !extIDRe.MatchString(body.Host) || (body.Team != "" && !extIDRe.MatchString(body.Team)) {
+	if !protocol.ValidExtID(body.User) || !protocol.ValidExtID(body.Host) || (body.Team != "" && !protocol.ValidExtID(body.Team)) {
 		apiError(w, http.StatusBadRequest, "user and host (team optional): the connector's own ids, 1-64 letters, digits, '.', '_', ':' or '-'")
 		return
 	}
@@ -578,7 +573,7 @@ func (g *Gateway) handlePilotBind(w http.ResponseWriter, r *http.Request) {
 		g.log.Warn("chat pilot bound to another host than its target", "connector", c.ID, "pilot", pid)
 	}
 	g.log.Info("pilot bound", "connector", c.ID, "pilot", pid)
-	writeJSON(w, http.StatusOK, map[string]any{"pilot": g.pilotView(p)})
+	writeJSON(w, http.StatusOK, protocol.PilotAnswer{Pilot: g.pilotView(p)})
 }
 
 func (g *Gateway) handlePilotReported(w http.ResponseWriter, r *http.Request) {
@@ -586,9 +581,7 @@ func (g *Gateway) handlePilotReported(w http.ResponseWriter, r *http.Request) {
 	if c == nil {
 		return
 	}
-	var body struct {
-		Outcome string `json:"outcome"`
-	}
+	var body protocol.PilotReportRequest
 	if !decodeTaskBody(w, r, maxConnectorBody, &body) {
 		return
 	}
@@ -612,7 +605,7 @@ func (g *Gateway) handlePilotReported(w http.ResponseWriter, r *http.Request) {
 		taskError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"pilot": g.pilotView(p)})
+	writeJSON(w, http.StatusOK, protocol.PilotAnswer{Pilot: g.pilotView(p)})
 }
 
 func (g *Gateway) handlePilotCredit(w http.ResponseWriter, r *http.Request) {

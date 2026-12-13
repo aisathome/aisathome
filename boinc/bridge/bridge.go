@@ -52,6 +52,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/internal/atomicfile"
+	"github.com/aisathome/aisathome/protocol"
 )
 
 const (
@@ -74,11 +75,8 @@ const (
 	creditFileKeep = 30 * 24 * time.Hour
 )
 
-var (
-	pilotIDRe = regexp.MustCompile(`^p-[0-9a-f]{12}$`)
-	// accountKeyRe: a BOINC account key (authenticator), 32 hex digits.
-	accountKeyRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
-)
+// accountKeyRe: a BOINC account key (authenticator), 32 hex digits.
+var accountKeyRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // Bridge is one bridge: one gateway connector, one BOINC project, one batch.
 type Bridge struct {
@@ -216,7 +214,7 @@ func (b *Bridge) openPilots(ctx context.Context) ([]Pilot, error) {
 func pilotIDs(ps []Pilot) []string {
 	out := make([]string, 0, len(ps))
 	for _, p := range ps {
-		if pilotIDRe.MatchString(p.ID) {
+		if protocol.ValidPilotID(p.ID) {
 			out = append(out, p.ID)
 		}
 	}
@@ -241,13 +239,13 @@ func (b *Bridge) Sync(ctx context.Context) error {
 		counts[p.State]++
 		j, ok := jobs[p.ID]
 		if !ok {
-			if p.State == pilotCreated && now.Sub(p.Created) < orphanAfter {
+			if p.State == protocol.PilotCreated && now.Sub(p.Created) < orphanAfter {
 				continue // create_work may still be running
 			}
-			errs = append(errs, b.report(ctx, p.ID, "error", "no work unit in BOINC"))
+			errs = append(errs, b.report(ctx, p.ID, protocol.OutcomeError, "no work unit in BOINC"))
 			continue
 		}
-		if p.State == pilotCreated && j.sent() {
+		if p.State == protocol.PilotCreated && j.sent() {
 			team := ""
 			if j.Team > 0 {
 				team = strconv.FormatInt(j.Team, 10)
@@ -258,7 +256,7 @@ func (b *Bridge) Sync(ctx context.Context) error {
 				continue
 			}
 			b.st.bound++
-			if bp.State == pilotEnded {
+			if bp.State == protocol.PilotEnded {
 				// The gateway holds this BOINC host (or user): it ended the pilot at the bind, so its
 				// credential is refused and its credit withheld. The task runs on the host, cannot
 				// connect and ends idle; its result is then validated as invalid (Credit). It is not
@@ -275,7 +273,7 @@ func (b *Bridge) Sync(ctx context.Context) error {
 			errs = append(errs, b.report(ctx, p.ID, outcome, ""))
 			continue
 		}
-		if p.State == pilotBound && j.inProgress() && !j.Sent.IsZero() && now.Sub(j.Sent) >= b.cfg.unconnected() {
+		if p.State == protocol.PilotBound && j.inProgress() && !j.Sent.IsZero() && now.Sub(j.Sent) >= b.cfg.unconnected() {
 			errs = append(errs, b.cancelUnconnected(ctx, p.ID, j, now))
 		}
 	}
@@ -300,7 +298,7 @@ func (b *Bridge) cancelUnconnected(ctx context.Context, pid string, j Job, now t
 	b.st.cancelled++
 	b.log.Info("pilot never connected; cancelled", "pilot", pid, "boinc_host", j.Host,
 		"sent", j.Sent.UTC().Format(time.RFC3339), "after", now.Sub(j.Sent).Round(time.Minute))
-	return b.report(ctx, pid, "cancelled", "never connected")
+	return b.report(ctx, pid, protocol.OutcomeCancelled, "never connected")
 }
 
 func (b *Bridge) report(ctx context.Context, pid, outcome, why string) error {
@@ -321,7 +319,7 @@ func (b *Bridge) Demand(ctx context.Context) error {
 	}
 	plan, perr := b.tierPlan(d)
 	b.st.wanted = d.Wanted + d.Chat.Wanted
-	created, err := b.gw.Pilots(ctx, pilotCreated) // newest first: the newest are cancelled first
+	created, err := b.gw.Pilots(ctx, protocol.PilotCreated) // newest first: the newest are cancelled first
 	if err != nil {
 		return err
 	}
@@ -379,7 +377,7 @@ func (b *Bridge) Demand(ctx context.Context) error {
 		case p.TargetHost != "":
 			why = "chat pilot not wanted"
 		}
-		errs = append(errs, b.report(ctx, p.ID, "cancelled", why))
+		errs = append(errs, b.report(ctx, p.ID, protocol.OutcomeCancelled, why))
 	}
 	full := false
 create:
@@ -479,13 +477,13 @@ func (b *Bridge) createPilot(ctx context.Context, t Tier, chat bool) error {
 	if chat {
 		if target, err = strconv.ParseInt(p.TargetHost, 10, 64); err != nil || target <= 0 {
 			return errors.Join(fmt.Errorf("chat pilot %s: target host %q is not a BOINC host id", p.ID, p.TargetHost),
-				b.report(ctx, p.ID, "error", "no target host"))
+				b.report(ctx, p.ID, protocol.OutcomeError, "no target host"))
 		}
 	}
 	// The credential's file name is unguessable: input files are served by name.
 	file := "pc-" + p.ID + "-" + randHex(16)
 	if err := b.tools.Stage(ctx, file, []byte(cred+"\n")); err != nil {
-		return errors.Join(fmt.Errorf("pilot %s: %w", p.ID, err), b.report(ctx, p.ID, "error", "credential not staged"))
+		return errors.Join(fmt.Errorf("pilot %s: %w", p.ID, err), b.report(ctx, p.ID, protocol.OutcomeError, "credential not staged"))
 	}
 	if err := b.tools.CreateWork(ctx, p.ID, file, t, target); err != nil {
 		// create_work may have inserted the work unit before it failed (a timeout, say). Only a work
@@ -500,7 +498,7 @@ func (b *Bridge) createPilot(ctx context.Context, t Tier, chat bool) error {
 				return fmt.Errorf("chat pilot %s: %w (and its work unit could not be cancelled: %v)", p.ID, err, cerr)
 			}
 			b.st.cancelled++
-			return errors.Join(fmt.Errorf("chat pilot %s: %w", p.ID, err), b.report(ctx, p.ID, "cancelled", "create_work failed"))
+			return errors.Join(fmt.Errorf("chat pilot %s: %w", p.ID, err), b.report(ctx, p.ID, protocol.OutcomeCancelled, "create_work failed"))
 		}
 		if _, made := jobs[p.ID]; made {
 			b.log.Warn("create_work failed but the work unit exists; kept", "pilot", p.ID, "err", err)
@@ -508,7 +506,7 @@ func (b *Bridge) createPilot(ctx context.Context, t Tier, chat bool) error {
 			return nil
 		}
 		uerr := b.tools.Unstage(ctx, file)
-		return errors.Join(fmt.Errorf("pilot %s: %w", p.ID, err), uerr, b.report(ctx, p.ID, "error", "no work unit made"))
+		return errors.Join(fmt.Errorf("pilot %s: %w", p.ID, err), uerr, b.report(ctx, p.ID, protocol.OutcomeError, "no work unit made"))
 	}
 	b.st.created++
 	if chat {
@@ -546,7 +544,7 @@ func (b *Bridge) Credit(ctx context.Context) error {
 	var errs []error
 	for _, row := range rows {
 		name := row.Name
-		if !pilotIDRe.MatchString(name) {
+		if !protocol.ValidPilotID(name) {
 			continue
 		}
 		waiting[name] = true
@@ -780,7 +778,7 @@ func (b *Bridge) Cleanup(ctx context.Context) error {
 			}
 			continue
 		}
-		if pilotIDRe.MatchString(n) {
+		if protocol.ValidPilotID(n) {
 			names = append(names, n)
 		}
 	}
@@ -847,13 +845,10 @@ func (b *Bridge) Requests(ctx context.Context) error {
 
 func refuse(msg string) (Answer, error) { return Answer{OK: false, Error: msg}, nil }
 
-// reasonEmailTaken: create_link's address has a user already (Answer.Reason).
-const reasonEmailTaken = "email_taken"
-
 // carryOut does one request. An error means try again later; a refusal is an Answer.
 func (b *Bridge) carryOut(ctx context.Context, q Request) (Answer, error) {
 	switch q.Kind {
-	case "create_link":
+	case protocol.RequestCreateLink:
 		if q.Email == "" || q.UserName == "" {
 			return refuse("the request has no address or name")
 		}
@@ -875,7 +870,7 @@ func (b *Bridge) carryOut(ctx context.Context, q Request) (Answer, error) {
 			return Answer{}, err // the user exists now; the next try finds it again
 		}
 		return Answer{OK: true, User: strconv.FormatInt(a.ID, 10), Key: a.WeakAuth}, nil
-	case "claim":
+	case protocol.RequestClaim:
 		if q.AccountKey == "" && q.Email != "" {
 			return b.claimByPassword(ctx, q)
 		}
@@ -891,9 +886,9 @@ func (b *Bridge) carryOut(ctx context.Context, q Request) (Answer, error) {
 			return Answer{}, err
 		}
 		return Answer{OK: true, User: strconv.FormatInt(a.ID, 10), Key: a.WeakAuth}, nil
-	case "show_password":
+	case protocol.RequestShowPassword:
 		return b.showPassword(ctx, q)
-	case "set_email":
+	case protocol.RequestSetEmail:
 		return refuse("this project cannot change a BOINC address from here; change it on the BOINC site")
 	default:
 		return refuse("the bridge does not know this kind of request")
@@ -928,7 +923,7 @@ const passwordGone = "not available: the password was changed on the BOINC site"
 // again from the request that made it, and given out only if BOINC still takes it for that address and
 // that user. The password is in the answer only, never in a log or an error.
 func (b *Bridge) showPassword(ctx context.Context, q Request) (Answer, error) {
-	if q.Email == "" || q.User == "" || !createRequestRe.MatchString(q.CreateRequest) {
+	if q.Email == "" || q.User == "" || !protocol.ValidRequestID(q.CreateRequest) {
 		return refuse("the request has no address, user or creation request")
 	}
 	// The password a user was made with is the first of these, unless the password secret came
@@ -955,9 +950,6 @@ func (b *Bridge) showPassword(ctx context.Context, q Request) (Answer, error) {
 	return refuse(passwordGone)
 }
 
-// createRequestRe: a gateway request id (the create_link request a password was derived from).
-var createRequestRe = regexp.MustCompile(`^r-[0-9a-f]{16}$`)
-
 // createRefusal turns create_account.php's error into the person's answer, or into an error to try
 // again for what is not the person's (the database, the project's settings).
 func createRefusal(err error) (Answer, error) {
@@ -967,7 +959,7 @@ func createRefusal(err error) (Answer, error) {
 	}
 	switch re.Num {
 	case errDBNotUnique, errNonuniqueEmail:
-		return Answer{OK: false, Reason: reasonEmailTaken,
+		return Answer{OK: false, Reason: protocol.ReasonEmailTaken,
 			// BOINC also says so for an address a deleted user had until recently; the claim then finds none.
 			Error: "our BOINC project already has (or recently had) an account with this email; if it is yours, link it with its password"}, nil
 	case errBadEmailAddr:
