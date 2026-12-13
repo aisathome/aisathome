@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -126,5 +127,24 @@ func TestConfigTypesReadByFields(t *testing.T) {
 	walk(reflect.TypeFor[Config](), "Config")
 	if !seen[reflect.TypeFor[NodeToken]()] {
 		t.Error("NodeToken was not reached: the walk is broken")
+	}
+}
+
+// A reload applies keys, tokens, projects and connectors; any other setting that changed is named,
+// so the operator knows it waits for a restart (a reload used to say only "config reloaded").
+func TestRestartNeeded(t *testing.T) {
+	running, err := ParseConfig([]byte(`{"state_dir":"/s","idle_timeout_seconds":10,"api_keys":{"k":"u"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := ParseConfig([]byte(`{"state_dir":"/s","idle_timeout_seconds":20,"api_keys":{"k2":"u"},"node_tokens":{"t":{"operator":"o"}},"default_max_tokens":5}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := RestartNeeded(running, next); !slices.Equal(got, []string{"default_max_tokens", "idle_timeout_seconds"}) {
+		t.Fatalf("RestartNeeded = %v", got)
+	}
+	if got := RestartNeeded(running, running); len(got) != 0 {
+		t.Fatalf("the same config: %v", got)
 	}
 }

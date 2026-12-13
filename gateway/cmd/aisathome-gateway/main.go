@@ -83,6 +83,9 @@ func main() {
 				continue
 			}
 			log.Info("config reloaded", "api_keys", len(c.APIKeys)+len(c.Keys), "node_tokens", len(c.NodeTokens))
+			if keys := gateway.RestartNeeded(cfg, c); len(keys) > 0 {
+				log.Warn("config changes that a reload does not apply: they take effect at the next restart", "keys", keys)
+			}
 		}
 	}()
 	srv := &http.Server{Addr: *addr, Handler: g.Handler(), ReadHeaderTimeout: 10 * time.Second}

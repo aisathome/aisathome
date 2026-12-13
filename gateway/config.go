@@ -190,3 +190,27 @@ func (t *NodeToken) UnmarshalJSON(b []byte) error {
 	type plain NodeToken
 	return json.Unmarshal(b, (*plain)(t))
 }
+
+// reloadedKeys are the config keys a reload (SIGHUP, Gateway.Reload) applies; every other key is
+// read at start only.
+var reloadedKeys = map[string]bool{"api_keys": true, "keys": true, "keys_file": true, "node_tokens": true,
+	"projects": true, "connectors": true}
+
+// RestartNeeded lists, by JSON key, the settings that differ between running, the config the
+// gateway started with, and next, a config read again: a reload does not apply them, so the
+// gateway runs on without them until it is restarted.
+func RestartNeeded(running, next Config) []string {
+	var keys []string
+	a, b := reflect.ValueOf(running), reflect.ValueOf(next)
+	for i := 0; i < a.NumField(); i++ {
+		f := a.Type().Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if !f.IsExported() || name == "" || name == "-" || reloadedKeys[name] {
+			continue
+		}
+		if !reflect.DeepEqual(a.Field(i).Interface(), b.Field(i).Interface()) {
+			keys = append(keys, name)
+		}
+	}
+	return keys
+}

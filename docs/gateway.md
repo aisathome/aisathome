@@ -15,6 +15,10 @@ use before the release replaces the running gateway. It checks the file's JSON a
 values (those are checked at start). Removed fields that are still accepted and ignored are listed
 under "Volunteer nodes".
 
+A reload (SIGHUP, `systemctl reload`) applies `api_keys`, `keys`, `keys_file`, `node_tokens`,
+`projects` and `connectors`. Every other setting is read at start only: a reload that finds one changed
+logs a warning naming those keys, and they take effect at the next restart.
+
 Config fields beyond the example (`examples/gateway.json`):
 
 | Field | What |
