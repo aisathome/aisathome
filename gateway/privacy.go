@@ -174,11 +174,23 @@ var typePrefixRe = regexp.MustCompile(`^(?:sk-(?:proj-|ant-)?|gh[pousr]_|github_
 // typePrefix is the part of a secret that names its kind ("sk-proj-", "ghp_", "AKIA").
 func typePrefix(s string) string { return typePrefixRe.FindString(s) }
 
+// pemArmour finds a private key block's BEGIN and END lines (as the secret pattern matches them).
+var pemArmour = regexp.MustCompile(`-----(?:BEGIN|END) [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`)
+
 func (r *redactor) placeholder(secret string) string {
 	n := len(r.byPH) + 1
-	if strings.HasPrefix(secret, "-----BEGIN") { // private key block: keep the armour lines
-		lines := strings.Split(secret, "\n")
-		return lines[0] + "\n" + fmt.Sprintf("AISX%s%02dREDACTEDKEY", r.nonce, n) + "\n" + lines[len(lines)-1]
+	if strings.HasPrefix(secret, "-----BEGIN") { // private key block: keep the armour, nothing between it
+		// Built from the two armour lines alone: a block on one line (a JSON key file's "\n", an .env value)
+		// or with key data on an armour's line must not carry any of the key into the placeholder.
+		armour := pemArmour.FindAllString(secret, -1)
+		sep := " "
+		switch {
+		case strings.Contains(secret, "\n"):
+			sep = "\n"
+		case strings.Contains(secret, `\n`):
+			sep = `\n`
+		}
+		return armour[0] + sep + fmt.Sprintf("AISX%s%02dREDACTEDKEY", r.nonce, n) + sep + armour[len(armour)-1]
 	}
 	ph := typePrefix(secret) + fmt.Sprintf("AISX%s%02d", r.nonce, n)
 	if pad := len(secret) - len(ph); pad > 0 {
