@@ -28,8 +28,8 @@ func TestWrite(t *testing.T) {
 		if err := Write(path, []byte("shared"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if st, _ := os.Stat(path); st.Mode().Perm() != 0o644 {
-			t.Errorf("mode %v, want 0644", st.Mode().Perm())
+		if st, _ := os.Stat(path); st.Mode().Perm() != 0o644&^umask() {
+			t.Errorf("mode %v, want 0644 less the umask (%v)", st.Mode().Perm(), umask())
 		}
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, ".*.tmp")); len(left) != 0 {
@@ -60,6 +60,9 @@ func TestWriteFailsCleanly(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(dir, ".*.tmp")); len(left) != 0 {
 		t.Errorf("temporary files left after a failed rename: %v", left)
 	}
+	if b, err := os.ReadFile(filepath.Join(sub, "f")); err != nil || len(b) != 0 {
+		t.Errorf("the failed replacement touched its target: %q, %v", b, err)
+	}
 	if b, _ := os.ReadFile(path); string(b) != "old" {
 		t.Errorf("the other file changed: %q", b)
 	}
@@ -74,11 +77,18 @@ func TestConcurrentWriters(t *testing.T) {
 		a[i], b[i] = 'a', 'b'
 	}
 	var wg sync.WaitGroup
+	errs := make(chan error, 20)
 	for i := 0; i < 20; i++ {
 		wg.Add(1)
-		go func(d []byte) { defer wg.Done(); _ = Write(path, d, 0o600) }([][]byte{a, b}[i%2])
+		go func(d []byte) { defer wg.Done(); errs <- Write(path, d, 0o600) }([][]byte{a, b}[i%2])
 	}
 	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("a writer failed: %v", err) // each has its own temporary file: none is in another's way
+		}
+	}
 	got, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
