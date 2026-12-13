@@ -5,7 +5,6 @@
 package gateway
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -313,7 +312,7 @@ func (g *Gateway) setup(cfg Config) (err error) {
 // startBackground starts New's periodic work; Close stops it.
 func (g *Gateway) startBackground() {
 	log := g.log
-	keysCheck := cmp.Or(g.cfg.KeysFileCheck, keysFileCheck)
+	keysCheck := interval(g.cfg.KeysFileCheck, keysFileCheck)
 	if g.accounts != nil {
 		if g.email != nil {
 			g.bg.Add(1)
@@ -340,9 +339,9 @@ func (g *Gateway) startBackground() {
 	g.every(taskSweepEvery, g.tasks.sweepAll)    // expired leases go back to the queue without a call
 	g.every(pilotSeenEvery, g.sweepPilots)       // pilots past their deadline end; connected ones are seen
 	// Final pilot credit goes into the ledger (pilot_ledger.go).
-	g.every(cmp.Or(g.cfg.PilotLedgerEvery, pilotLedgerEvery), func() { ledgerFinalPilots(g) })
+	g.every(interval(g.cfg.PilotLedgerEvery, pilotLedgerEvery), func() { ledgerFinalPilots(g) })
 	g.every(connectorRequestSweep, g.sweepRequests)
-	g.every(cmp.Or(g.cfg.CampaignSweepEvery, campaignSweepEvery), func() { g.sweepCampaigns(g.tasks.now()) }) // campaign_auto_finish
+	g.every(interval(g.cfg.CampaignSweepEvery, campaignSweepEvery), func() { g.sweepCampaigns(g.tasks.now()) }) // campaign_auto_finish
 	if g.cfg.StateDir != "" {
 		g.every(saveEvery, func() {
 			if err := g.budget.save(); err != nil {
@@ -403,6 +402,15 @@ func (g *Gateway) closeFiles() error {
 
 // saveEvery bounds how much budget use a crash can lose, without a write per request.
 const saveEvery = 5 * time.Second
+
+// interval is a test's interval set in the config, or def when none is set. A test interval of zero
+// or less is none: time.NewTicker panics on it, in a goroutine where nothing would report it.
+func interval(set, def time.Duration) time.Duration {
+	if set > 0 {
+		return set
+	}
+	return def
+}
 
 // every runs f periodically until Close.
 func (g *Gateway) every(d time.Duration, f func()) {
