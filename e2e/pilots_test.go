@@ -246,7 +246,7 @@ func TestPilotNoChatUserAndReported(t *testing.T) {
 	if err := a.store.SetServe(a.unclaimed(t), gateway.ServeChat); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(5 * time.Second) // the gateway reads the accounts file every 2 s and applies it to its nodes
+	time.Sleep(10 * keysCheck) // the gateway reads the accounts file every keysCheck and applies it to its nodes
 	if code, _ := ask(t, a.rig, "user-key", deepBody); code != 503 {
 		t.Fatalf("chat on a no_chat_users pilot: %d", code)
 	}

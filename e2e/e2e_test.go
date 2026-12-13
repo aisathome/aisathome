@@ -97,6 +97,10 @@ type rig struct {
 	cancel   context.CancelFunc
 }
 
+// keysCheck is how often a rig's gateway reads its keys file and its accounts file again and applies
+// them to its nodes: every 2 seconds outside tests, which a test that changes a file would wait out.
+const keysCheck = 50 * time.Millisecond
+
 // newRig starts a gateway and one node agent per engine, and waits until all are registered.
 func newRig(t *testing.T, engines ...*httptest.Server) *rig {
 	return newRigCfg(t, nil, engines...)
@@ -117,7 +121,8 @@ func newRigCfg(t *testing.T, mod func(*gateway.Config), engines ...*httptest.Ser
 		UsageLog:   usage,
 		// The chat rules (operator terms) are on by default and would keep op1's node from people's
 		// requests; chatrules_test.go turns them on and tests them.
-		ChatRulesOff: true,
+		ChatRulesOff:  true,
+		KeysFileCheck: keysCheck,
 	}
 	if mod != nil {
 		mod(&cfg)

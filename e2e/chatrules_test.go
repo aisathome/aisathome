@@ -356,7 +356,7 @@ func TestChatRulesConnectorTerms(t *testing.T) {
 	if err := a.store.SetServe(a.unclaimed(t), gateway.ServeChat); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(5 * time.Second) // the gateway reads the accounts file every 2 s and applies it to its nodes
+	time.Sleep(10 * keysCheck) // the gateway reads the accounts file every keysCheck and applies it to its nodes
 
 	if code, body := ask(t, a.rig, keyB, deepBody); code != 503 || !strings.Contains(body, "operator terms") {
 		t.Fatalf("chat on a pilot without the operator terms: %d %s", code, body)

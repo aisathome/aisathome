@@ -22,6 +22,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -847,14 +848,11 @@ func TestGuardHoldSticksWhenTheFileCannotBeWritten(t *testing.T) {
 	if !strings.Contains(logs.String(), "HOLD NOT RECORDED") {
 		t.Fatal("the failed write must be logged")
 	}
-	// Sweeps run (every 2 s) and the operator's clear finds nothing to clear yet: still held.
+	// Sweeps run (every keysCheck) and the operator's clear finds nothing to clear yet: still held.
 	if err := a.store.ClearNode(id); err == nil {
 		t.Fatal("a hold not in the file cannot be cleared yet")
 	}
-	time.Sleep(5 * time.Second)
-	if !guardHeld(t, a.rig) {
-		t.Fatal("the node should still be held")
-	}
+	testkit.Never(t, 10*keysCheck, "a sweep lifting the hold", func() bool { return !guardHeld(t, a.rig) })
 	a.startNode(ctx, "home", "home-token", toolEngine(t), 2)
 	a.waitNodes(t, 2)
 	for i := 0; i < 9; i++ { // enough that the share cap alone would let the volunteer in

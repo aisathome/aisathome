@@ -312,13 +312,14 @@ func (g *Gateway) setup(cfg Config) (err error) {
 // startBackground starts New's periodic work; Close stops it.
 func (g *Gateway) startBackground() {
 	log := g.log
+	keysCheck := cmp.Or(g.cfg.KeysFileCheck, keysFileCheck)
 	if g.accounts != nil {
 		if g.email != nil {
 			g.bg.Add(1)
 			go g.mailWorker()
 			g.every(time.Minute, g.email.prune)
 		}
-		g.every(keysFileCheck, func() { // the operator's CLI changes the file while we run
+		g.every(keysCheck, func() { // the operator's CLI changes the file while we run
 			g.recordHolds()
 			if err := g.accounts.dropOldEvidence(time.Now()); err != nil {
 				log.Error("dropping guard evidence older than 14 days from the accounts file failed; retried", "err", err)
@@ -333,10 +334,10 @@ func (g *Gateway) startBackground() {
 		g.every(anonSweepEvery, g.sweepAnon)  // nodes without an account past their retention
 		g.every(anonSeenEvery, g.anonSeenAll) // connected ones are seen
 	}
-	g.every(keysFileCheck, g.checkKeysFile)
-	g.every(keysFileCheck, g.applyCreditCorrections) // the operator's CLI asks for corrections (accounts credit-adjust)
-	g.every(taskSweepEvery, g.tasks.sweepAll)        // expired leases go back to the queue without a call
-	g.every(pilotSeenEvery, g.sweepPilots)           // pilots past their deadline end; connected ones are seen
+	g.every(keysCheck, g.checkKeysFile)
+	g.every(keysCheck, g.applyCreditCorrections) // the operator's CLI asks for corrections (accounts credit-adjust)
+	g.every(taskSweepEvery, g.tasks.sweepAll)    // expired leases go back to the queue without a call
+	g.every(pilotSeenEvery, g.sweepPilots)       // pilots past their deadline end; connected ones are seen
 	// Final pilot credit goes into the ledger (pilot_ledger.go).
 	g.every(cmp.Or(g.cfg.PilotLedgerEvery, pilotLedgerEvery), func() { ledgerFinalPilots(g) })
 	g.every(connectorRequestSweep, g.sweepRequests)
