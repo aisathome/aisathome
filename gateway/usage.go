@@ -31,7 +31,7 @@ func weighted(u protocol.Usage) int64 {
 	return int64(u.PromptTokens-cached) + int64(cached/10) + int64(u.CompletionTokens)
 }
 
-// outcomeBlocked: a guard stopped the answer (guard.go).
+// outcomeBlocked: a guard stopped the answer (internal/guard).
 const outcomeBlocked = "blocked"
 
 type usageRecord struct {

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/aisathome/aisathome/gateway/internal/guard"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -43,7 +44,7 @@ func TestGuardChecksAssembledLegacyFunctionCall(t *testing.T) {
 		msg["finish_reason"] != "function_call" || msg["message"].(map[string]any)["content"] != nil {
 		t.Fatalf("assembled: %v", ans)
 	}
-	if h, _ := checkAssembled(ans, "", nil, nil); h.rule != ruleDownloadExec {
+	if h, _ := guard.CheckAssembled(ans, "", nil, nil); h.Rule != guard.RuleDownloadExec {
 		t.Fatalf("assembled function_call: %+v", h)
 	}
 }
@@ -59,18 +60,18 @@ func TestGuardKnownAddressesConfig(t *testing.T) {
 		list            []string
 		mathlib, others string
 	}{
-		{nil, "", ruleUnknownURL},
-		{[]string{}, ruleUnknownURL, ruleUnknownURL},
-		{[]string{"docs.example.org"}, ruleUnknownURL, ""},
+		{nil, "", guard.RuleUnknownURL},
+		{[]string{}, guard.RuleUnknownURL, guard.RuleUnknownURL},
+		{[]string{"docs.example.org"}, guard.RuleUnknownURL, ""},
 	} {
 		g, err := New(Config{StateDir: t.TempDir(), GuardKnownAddresses: c.list}, log)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := checkToolCall("bash", call, req, g.knownSrc).rule; got != c.mathlib {
+		if got := guard.CheckToolCall("bash", call, req, g.knownSrc).Rule; got != c.mathlib {
 			t.Errorf("%v: Mathlib's address: got %q, want %q", c.list, got, c.mathlib)
 		}
-		if got := checkToolCall("bash", other, req, g.knownSrc).rule; got != c.others {
+		if got := guard.CheckToolCall("bash", other, req, g.knownSrc).Rule; got != c.others {
 			t.Errorf("%v: another address: got %q, want %q", c.list, got, c.others)
 		}
 		g.Close()

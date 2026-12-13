@@ -46,6 +46,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/guard"
 	"github.com/aisathome/aisathome/node/modelcheck"
 )
 
@@ -695,7 +696,7 @@ func replayOffer(g *Gateway, c *replayCapture) {
 	}
 	rp := g.mc.replay
 	if why := rp.offer(c); why != "" {
-		g.holdNode(c.n, guardHit{rule: ruleReplayCheck, why: why}, c.reqID)
+		g.holdNode(c.n, guard.Hit{Rule: ruleReplayCheck, Why: why}, c.reqID)
 		rp.mu.Lock()
 		rp.doneLocked(c.n.id)
 		rp.mu.Unlock()
@@ -1016,7 +1017,7 @@ func replayRun(g *Gateway, c *replayCapture, src replaySource, chosen []replayCa
 	}
 	rp.mu.Unlock()
 	for _, h := range holds {
-		g.holdNode(h.n, guardHit{rule: ruleReplayCheck, why: h.why}, c.reqID)
+		g.holdNode(h.n, guard.Hit{Rule: ruleReplayCheck, Why: h.why}, c.reqID)
 		rp.mu.Lock()
 		rp.doneLocked(h.n.id)
 		rp.mu.Unlock()

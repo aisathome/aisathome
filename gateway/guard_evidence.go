@@ -1,10 +1,10 @@
-// Evidence of the guards (guard.go): what a rule matched, so that an operator can tell an attack
+// Evidence of the guards (internal/guard): what a rule matched, so that an operator can tell an attack
 // from an honest answer before clearing a hold. A hold of 2026-11-19 recorded only the rule and its
 // fixed reason ("a download piped into a shell or interpreter"): nobody could say whether the node
 // had piped an unknown script into a shell or suggested an official installer, and the node stayed
 // held for hours.
 //
-// The evidence is a fragment of the node's answer, never of the request: at most maxFragment bytes
+// The evidence is a fragment of the node's answer, never of the request: at most guard.MaxFragment bytes
 // of the text the rule read (a tool call's decoded arguments, the answer's text, or a stream chunk)
 // around the match, with secrets in well-known formats redacted (secretPatterns, as in requests)
 // and control and format characters escaped. It is kept with the hold record (the accounts file)
@@ -29,6 +29,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aisathome/aisathome/gateway/internal/guard"
 )
 
 // GuardEvidence is what a guard matched in a node's answer (see the top of this file).
@@ -73,8 +75,8 @@ const (
 // evidence is the hit's evidence: a fragment of the text the rule read, around the match. Where
 // (a tool's name) and the host come from the node too: they are bounded, redacted and escaped like
 // the fragment (code review, 2026-11-19).
-func evidenceOf(h guardHit) GuardEvidence {
-	return GuardEvidence{Where: cleanField(h.where), Host: cleanField(h.host), Fragment: fragmentOf(h.text, h.at[0], h.at[1])}
+func evidenceOf(h guard.Hit) GuardEvidence {
+	return GuardEvidence{Where: cleanField(h.Where), Host: cleanField(h.Host), Fragment: fragmentOf(h.Text, h.At[0], h.At[1])}
 }
 
 // maxField bounds where and the host: a tool's name or a host name is short.
@@ -99,7 +101,7 @@ func cleanField(s string) string {
 	return s
 }
 
-// fragmentOf is text[m0:m1] with the text around it, at most maxFragment bytes of text before
+// fragmentOf is text[m0:m1] with the text around it, at most guard.MaxFragment bytes of text before
 // redaction, cut at rune boundaries, "…" where it was cut, secrets redacted and control and format
 // characters escaped.
 func fragmentOf(text string, m0, m1 int) string {
@@ -107,12 +109,12 @@ func fragmentOf(text string, m0, m1 int) string {
 		return ""
 	}
 	start, end := m0, m1
-	if end-start >= maxFragment {
-		end = start + maxFragment
+	if end-start >= guard.MaxFragment {
+		end = start + guard.MaxFragment
 	} else {
-		pad := (maxFragment - (end - start)) / 2
+		pad := (guard.MaxFragment - (end - start)) / 2
 		start, end = max(0, start-pad), min(len(text), end+pad)
-		if room := maxFragment - (end - start); room > 0 { // one side reached an end of the text
+		if room := guard.MaxFragment - (end - start); room > 0 { // one side reached an end of the text
 			if start == 0 {
 				end = min(len(text), end+room)
 			} else {
@@ -325,8 +327,8 @@ func ReadGuardLog(stateDir string, now time.Time) ([]GuardEvent, error) {
 func flagOnlyNode(n *nodeConn) bool { return n.account != "" && !n.anon && n.pilot == "" }
 
 // guardEvent makes the event of a hit on n's answer to request reqID.
-func guardEvent(n *nodeConn, hit guardHit, reqID, action string, at time.Time) GuardEvent {
-	return GuardEvent{At: at, Node: n.id, Operator: n.operator, Req: reqID, Rule: hit.rule, Reason: hit.why,
+func guardEvent(n *nodeConn, hit guard.Hit, reqID, action string, at time.Time) GuardEvent {
+	return GuardEvent{At: at, Node: n.id, Operator: n.operator, Req: reqID, Rule: hit.Rule, Reason: hit.Why,
 		Action: action, GuardEvidence: evidenceOf(hit)}
 }
 

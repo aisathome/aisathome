@@ -29,6 +29,8 @@ import (
 	"unicode"
 
 	"github.com/coder/websocket"
+
+	"github.com/aisathome/aisathome/gateway/internal/guard"
 )
 
 // Limits on self-registered nodes.
@@ -98,7 +100,7 @@ type AccountNode struct {
 // (route.own).
 func (n AccountNode) unconfirmed() bool { return n.Via == ViaNodeLink && n.Confirmed == nil }
 
-// NodeHold records a node stopped by a guard (guard.go). It gets no requests until the
+// NodeHold records a node stopped by a guard (internal/guard). It gets no requests until the
 // operator clears it (`accounts node-clear`).
 type NodeHold struct {
 	Node     string `json:"node"`
@@ -595,23 +597,23 @@ func (g *Gateway) nodeHeld(id string) bool {
 
 // holdNode stops n after a guard fired on its answer. The log line holds no content; the record
 // and the guard log keep the evidence (guard_evidence.go).
-func (g *Gateway) holdNode(n *nodeConn, hit guardHit, reqID string) {
+func (g *Gateway) holdNode(n *nodeConn, hit guard.Hit, reqID string) {
 	msg := "guard stopped a node's answer; node held"
-	switch hit.rule {
+	switch hit.Rule {
 	case ruleModelCheck:
 		msg = "model check failed; node held"
 	case ruleReplayCheck:
 		msg = "replay check failed; node held"
 	}
-	g.log.Warn(msg, "node", n.id, "operator", n.operator, "rule", hit.rule,
-		"reason", hit.why, "req", reqID)
+	g.log.Warn(msg, "node", n.id, "operator", n.operator, "rule", hit.Rule,
+		"reason", hit.Why, "req", reqID)
 	ev := guardEvent(n, hit, reqID, GuardHeld, time.Now().UTC())
 	g.glog.add(ev)
 	evidence := ev.GuardEvidence
-	p := NodeHold{Node: n.id, Operator: n.operator, Rule: hit.rule, Reason: hit.why, At: ev.At, Req: reqID, Evidence: &evidence}
+	p := NodeHold{Node: n.id, Operator: n.operator, Rule: hit.Rule, Reason: hit.Why, At: ev.At, Req: reqID, Evidence: &evidence}
 	var hc *connector
 	if n.pilot != "" { // and the machine it ran on, in the same write (hostholds.go)
-		p.hosts, hc = pilotHostHolds(g, n, hit.rule, g.pilotNow())
+		p.hosts, hc = pilotHostHolds(g, n, hit.Rule, g.pilotNow())
 	}
 	if g.accounts != nil {
 		if err := g.accounts.HoldNode(p); err != nil {
@@ -630,8 +632,8 @@ func (g *Gateway) holdNode(n *nodeConn, hit guardHit, reqID string) {
 		g.press.hold(time.Now())
 	}
 	if n.pilot != "" {
-		why := "guard: " + hit.rule
-		switch hit.rule {
+		why := "guard: " + hit.Rule
+		switch hit.Rule {
 		case ruleModelCheck:
 			why = "model check"
 		case ruleReplayCheck:
@@ -642,7 +644,7 @@ func (g *Gateway) holdNode(n *nodeConn, hit guardHit, reqID string) {
 			for _, h := range p.hosts {
 				g.log.Warn("connector "+h.Kind+" held", "connector", h.Connector, "id", h.ID, "rule", h.Rule, "pilot", h.Pilot, "until", h.Until)
 			}
-			endHostPilots(g, hc, n, hit.rule, g.pilotNow())
+			endHostPilots(g, hc, n, hit.Rule, g.pilotNow())
 		}
 	}
 }

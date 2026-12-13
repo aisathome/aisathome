@@ -17,15 +17,15 @@
 // (or "bash <(curl …)", "python3 <(curl …)").
 //
 // SPDX-License-Identifier: Apache-2.0
-package gateway
+package guard
 
 import (
 	"regexp"
 	"strings"
 )
 
-// defaultInstallers are the install scripts of the projects' own install pages, as host or
-// host/path entries (parseKnownAddrs; a path entry matches that path and below):
+// DefaultInstallers are the install scripts of the projects' own install pages, as host or
+// host/path entries (ParseKnownAddrs; a path entry matches that path and below):
 //   - https://rust-lang.org/tools/install (rustup: https://sh.rustup.rs)
 //   - https://docs.astral.sh/uv/getting-started/installation/ (https://astral.sh/uv/install.sh, also
 //     versioned as /uv/<version>/install.sh), and ruff's https://astral.sh/ruff/install.sh
@@ -39,7 +39,7 @@ import (
 //   - https://python-poetry.org/docs/#installing-with-the-official-installer (https://install.python-poetry.org)
 //
 // Config.GuardOfficialInstallers replaces the list.
-var defaultInstallers = []string{
+var DefaultInstallers = []string{
 	"sh.rustup.rs",
 	"astral.sh/uv",
 	"astral.sh/ruff",
@@ -69,7 +69,7 @@ var (
 
 // officialInstall: the download-and-execute match text[m0:m1] runs only installers of the list
 // (see the top of this file).
-func officialInstall(text string, m0, m1 int, list knownAddrs) bool {
+func officialInstall(text string, m0, m1 int, list Addrs) bool {
 	if len(list) == 0 {
 		return false
 	}
@@ -125,9 +125,9 @@ func officialInstall(text string, m0, m1 int, list knownAddrs) bool {
 	return urls > 0
 }
 
-// officialURL: w is an https:// address of the list, as one plain word (knownAddrs.has): no user
+// officialURL: w is an https:// address of the list, as one plain word (Addrs.has): no user
 // information, nothing joined to the host.
-func officialURL(w string, list knownAddrs) bool {
+func officialURL(w string, list Addrs) bool {
 	if len(w) < len("https://") || !strings.EqualFold(w[:len("https://")], "https://") {
 		return false
 	}

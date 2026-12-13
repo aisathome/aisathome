@@ -22,7 +22,7 @@
 // Shells are not read this way: "| sh", "| bash -s -- args" and "| sudo bash" hold whatever follows.
 //
 // SPDX-License-Identifier: Apache-2.0
-package gateway
+package guard
 
 import (
 	"path"

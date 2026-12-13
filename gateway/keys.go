@@ -48,7 +48,7 @@ type KeyInfo struct {
 	ServedBy bool `json:"served_by,omitempty"`
 	// Unattended marks a client that runs tool calls without a person approving each one (a
 	// runner with opencode --auto): answers to it keep the guards' stop and hold on every node,
-	// an account's too (guard.flagOnly). A project's key is always unattended.
+	// an account's too (guard.Guard.FlagOnly). A project's key is always unattended.
 	Unattended bool `json:"unattended,omitempty"`
 	// Project is set for a project's key (project.go); never read from a file.
 	Project string `json:"-"`

@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway/internal/failures"
+	"github.com/aisathome/aisathome/gateway/internal/guard"
 )
 
 const (
@@ -101,7 +102,7 @@ func (rl *relay) attemptKinds(err error) []string {
 	if rl.engineErr != "" { // the engine said why, whatever the stream did after
 		return []string{kindFailedPrefix + rl.engineErr}
 	}
-	var flagged *guardError
+	var flagged *guard.Error
 	switch {
 	case err == nil:
 		kinds := []string{kindOK}

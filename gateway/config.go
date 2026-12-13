@@ -84,13 +84,13 @@ type Config struct {
 	Verify VerifyConfig `json:"verify"`
 	// HeartbeatTimeout drops nodes that stay silent for longer than this.
 	HeartbeatTimeout time.Duration `json:"-"`
-	// GuardKnownAddresses are web addresses the guards (guard.go) count as known (not flagged) in tool
+	// GuardKnownAddresses are web addresses the guards (internal/guard) count as known (not flagged) in tool
 	// calls from nodes even when the request does not name them: "host" (and its subdomains)
 	// or "host/path" (that host, the path and below), lower case, no scheme. Absent or null: the
 	// built-in list of Lean and Mathlib sources (defaultKnownAddrs); [] turns it off; a list
 	// replaces it.
 	GuardKnownAddresses []string `json:"guard_known_addresses"`
-	// GuardOfficialInstallers are install scripts (guard_official.go) whose download piped into a
+	// GuardOfficialInstallers are install scripts (internal/guard/official.go) whose download piped into a
 	// shell still stops a node's answer but does not hold the node: "host" (and its
 	// subdomains) or "host/path" (that path and below), https only, as guard_known_addresses.
 	// Absent or null: the built-in list (rustup, uv, ruff, nvm, Deno, Bun, Homebrew, elan, Poetry);

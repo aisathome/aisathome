@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/guard"
 )
 
 func ptrInt(v int) *int { return &v }
@@ -32,7 +34,7 @@ func TestHostHoldAfterAPilotsHold(t *testing.T) {
 	r.bindOn(b, "5", "11")
 	r.bindOn(c, "6", "12")
 	nA := r.pilotNode(credA, 1)
-	r.g.holdNode(nA, guardHit{rule: ruleModelCheck, why: "failed the model check"}, "")
+	r.g.holdNode(nA, guard.Hit{Rule: ruleModelCheck, Why: "failed the model check"}, "")
 	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, nA.id) }) // test nodes have no connection to close
 
 	holds := r.g.accounts.HostHolds(r.clock())
@@ -90,7 +92,7 @@ func TestHostHoldUntilClearedWithUsers(t *testing.T) {
 	a, credA := r.create()
 	r.bindOn(a, "5", "11")
 	nA := r.pilotNode(credA, 1)
-	r.g.holdNode(nA, guardHit{rule: "download-and-execute", why: "x"}, "req")
+	r.g.holdNode(nA, guard.Hit{Rule: "download-and-execute", Why: "x"}, "req")
 	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, nA.id) })
 	holds := r.g.accounts.HostHolds(r.clock())
 	if len(holds) != 2 || holds[0].Until != nil || holds[1].Kind != HoldUser || holds[1].ID != "5" {
@@ -297,7 +299,7 @@ func TestHostHoldRetriedWithThePilotsHold(t *testing.T) {
 	file := r.g.acfg.File
 	os.Chmod(filepath.Dir(file), 0o500) // the accounts file cannot be written
 	t.Cleanup(func() { os.Chmod(filepath.Dir(file), 0o700) })
-	r.g.holdNode(nA, guardHit{rule: ruleModelCheck, why: "failed"}, "")
+	r.g.holdNode(nA, guard.Hit{Rule: ruleModelCheck, Why: "failed"}, "")
 	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, nA.id) })
 	if len(r.g.accounts.HostHolds(r.clock())) != 0 {
 		t.Fatal("written although the file is read-only")
@@ -340,7 +342,7 @@ func TestHostHoldDropsConnectedPilotsWithoutTheRecords(t *testing.T) {
 	nA, nB := r.pilotNode(credA, 1), r.pilotNode(credB, 1)
 	nB.conn = wsPair(t)
 	r.g.sci.db.Close() // every read and write of the records fails from here
-	r.g.holdNode(nA, guardHit{rule: ruleModelCheck, why: "failed"}, "")
+	r.g.holdNode(nA, guard.Hit{Rule: ruleModelCheck, Why: "failed"}, "")
 	r.g.editRoutingForTest(func(rs *routingView) { delete(rs.node, nA.id) })
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()

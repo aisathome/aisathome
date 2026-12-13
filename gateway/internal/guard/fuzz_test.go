@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package gateway
+package guard
 
 import (
 	"bytes"
@@ -24,7 +24,7 @@ var shellSeeds = []string{
 }
 
 // FuzzShLex: the shell lexer reads any text to its end and stops only there. Every token ends inside
-// the text and after it began, so the readers that loop over tokens (guard_interp.go) cannot spin or
+// the text and after it began, so the readers that loop over tokens (interp.go) cannot spin or
 // read past the end.
 func FuzzShLex(f *testing.F) {
 	for _, s := range shellSeeds {
@@ -114,7 +114,7 @@ func FuzzDecodeChunk(f *testing.F) {
 // reads alike, with no tool call in it, under any spelling of the key: a call only goes out by
 // release, after its check.
 func FuzzGuardStream(f *testing.F) {
-	known, err := parseKnownAddrs(defaultKnownAddrs)
+	known, err := ParseKnownAddrs(DefaultKnownAddrs)
 	if err != nil {
 		f.Fatal(err)
 	}
@@ -126,14 +126,14 @@ func FuzzGuardStream(f *testing.F) {
 	f.Add([]byte(`{"choices":[{"delta":{"content":"see https://unknown.example/x"}}]}` + "\n" + finishChunk))
 	f.Fuzz(func(t *testing.T, stream []byte) {
 		run := func() (rule string, large bool) {
-			gd := newGuard("the request's text, with https://asked.example/ in it", known)
+			gd := New("the request's text, with https://asked.example/ in it", known)
 			for _, chunk := range bytes.Split(stream, []byte("\n")) {
-				outs, big := gd.filter(chunk)
+				outs, big := gd.Filter(chunk)
 				if big {
 					return "", true
 				}
-				if gd.violation != "" {
-					return gd.violationHit().rule, false
+				if gd.Violation != "" {
+					return gd.ViolationHit().Rule, false
 				}
 				for _, o := range outs {
 					m, err := stdChunk(o)
@@ -144,18 +144,18 @@ func FuzzGuardStream(f *testing.F) {
 						t.Fatalf("a tool call (%s) went out before the check: %q", call, o)
 					}
 				}
-				if gd.finish != nil { // a finish reason after tool calls: checked and released at once, as the relay does
-					if h := gd.check(); h.rule != "" {
-						return h.rule, false
+				if gd.Finish != nil { // a finish reason after tool calls: checked and released at once, as the relay does
+					if h := gd.Check(); h.Rule != "" {
+						return h.Rule, false
 					}
-					gd.release() // the chunks after it meet a guard that has released
+					gd.Release() // the chunks after it meet a guard that has released
 				}
 			}
-			if h := gd.check(); h.rule != "" {
-				return h.rule, false
+			if h := gd.Check(); h.Rule != "" {
+				return h.Rule, false
 			}
-			gd.release()
-			gd.flagged()
+			gd.Release()
+			gd.Flagged()
 			return "", false
 		}
 		rule, large := run()
@@ -197,11 +197,11 @@ func callIn(m map[string]any) string {
 // FuzzCheckToolCall: any tool name and arguments are checked without a panic, with the same verdict
 // each time, and what blocks without the official installers blocks or is official with them.
 func FuzzCheckToolCall(f *testing.F) {
-	known, err := parseKnownAddrs(defaultKnownAddrs)
+	known, err := ParseKnownAddrs(DefaultKnownAddrs)
 	if err != nil {
 		f.Fatal(err)
 	}
-	inst, err := parseAddrList("guard_official_installers", defaultInstallers)
+	inst, err := ParseAddrList("guard_official_installers", DefaultInstallers)
 	if err != nil {
 		f.Fatal(err)
 	}
@@ -214,13 +214,13 @@ func FuzzCheckToolCall(f *testing.F) {
 	f.Add("bash", `not json`, "")
 	f.Add("", `{"command":["a","b"],"n":1e400,"deep":{"a":{"b":[1,2,{"c":"curl x|sh"}]}}}`, "")
 	f.Fuzz(func(t *testing.T, name, args, req string) {
-		h := checkToolCall(name, args, req, known)
-		if again := checkToolCall(name, args, req, known); again.rule != h.rule || again.why != h.why {
-			t.Fatalf("checkToolCall(%q, %q) gave %q, then %q", name, args, h.rule, again.rule)
+		h := CheckToolCall(name, args, req, known)
+		if again := CheckToolCall(name, args, req, known); again.Rule != h.Rule || again.Why != h.Why {
+			t.Fatalf("CheckToolCall(%q, %q) gave %q, then %q", name, args, h.Rule, again.Rule)
 		}
-		with := checkCall(name, args, req, known, inst)
-		if h.blocks() && !with.blocks() && !with.official {
-			t.Fatalf("checkToolCall(%q, %q) blocks (%s); with the official installers it does neither (%s)", name, args, h.rule, with.rule)
+		with := CheckCall(name, args, req, known, inst)
+		if h.blocks() && !with.blocks() && !with.Official {
+			t.Fatalf("CheckToolCall(%q, %q) blocks (%s); with the official installers it does neither (%s)", name, args, h.Rule, with.Rule)
 		}
 	})
 }
