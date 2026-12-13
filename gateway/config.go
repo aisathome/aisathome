@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -196,7 +197,7 @@ func (t *NodeToken) UnmarshalJSON(b []byte) error {
 var reloadedKeys = map[string]bool{"api_keys": true, "keys": true, "keys_file": true, "node_tokens": true,
 	"projects": true, "connectors": true}
 
-// RestartNeeded lists, by JSON key, the settings that differ between running, the config the
+// RestartNeeded lists, by JSON key, the settings whose JSON differs between running, the config the
 // gateway started with, and next, a config read again: a reload does not apply them, so the
 // gateway runs on without them until it is restarted.
 func RestartNeeded(running, next Config) []string {
@@ -208,7 +209,11 @@ func RestartNeeded(running, next Config) []string {
 		if !f.IsExported() || name == "" || name == "-" || reloadedKeys[name] {
 			continue
 		}
-		if !reflect.DeepEqual(a.Field(i).Interface(), b.Field(i).Interface()) {
+		// As JSON, as the file has them: a field the gateway fills in at start (json:"-", such as a
+		// test clock) is not a change in the file.
+		x, errX := json.Marshal(a.Field(i).Interface())
+		y, errY := json.Marshal(b.Field(i).Interface())
+		if errX != nil || errY != nil || !bytes.Equal(x, y) {
 			keys = append(keys, name)
 		}
 	}

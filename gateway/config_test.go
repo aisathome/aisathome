@@ -147,4 +147,12 @@ func TestRestartNeeded(t *testing.T) {
 	if got := RestartNeeded(running, running); len(got) != 0 {
 		t.Fatalf("the same config: %v", got)
 	}
+	// What the gateway fills in at start (a json:"-" field, through a shared pointer) is not a change.
+	mail := `{"accounts":{"email":{"smtp_host":"mail.example.org","smtp_port":587}}}`
+	started, _ := ParseConfig([]byte(mail))
+	again, _ := ParseConfig([]byte(mail))
+	started.Accounts.Email.Now = time.Now // as the start fills in the email clock
+	if got := RestartNeeded(started, again); len(got) != 0 {
+		t.Fatalf("a start-time field counted as a change: %v", got)
+	}
 }
