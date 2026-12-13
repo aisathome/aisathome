@@ -430,13 +430,11 @@ func (s *taskStore) setOrder(project, id string, order int, who *priorityWho) (*
 	return t.view(false), nil
 }
 
-// priorityAPI serves the endpoints above, over the gateway's task store and project table (its own
-// type: TestGatewayRatchets).
-type priorityAPI struct{ g *Gateway }
+// The endpoints above are scienceAPI's (tasks_http.go).
 
 // campaignLabels is a project's campaign labels: campaign_labels, else campaign_auto_finish's.
-func (a priorityAPI) campaignLabels(project string) []string {
-	if t := a.g.projects.Load(); t != nil && t.byID[project] != nil {
+func (a *scienceAPI) campaignLabels(project string) []string {
+	if t := a.projects.Load(); t != nil && t.byID[project] != nil {
 		p := t.byID[project]
 		if len(p.CampaignLabels) > 0 {
 			return p.CampaignLabels
@@ -457,12 +455,12 @@ func priorityCampaign(w http.ResponseWriter, cid string) bool {
 	return true
 }
 
-func (a priorityAPI) handlePriorityList(w http.ResponseWriter, r *http.Request) {
+func (a *scienceAPI) handlePriorityList(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if !a.g.tasksReader(w, r, id) {
+	if !a.tasksReader(w, r, id) {
 		return
 	}
-	ps, err := a.g.tasks.priorities(id)
+	ps, err := a.tasks.priorities(id)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -479,12 +477,12 @@ func nonNil(s []string) []string {
 	return s
 }
 
-func (a priorityAPI) handlePriorityGet(w http.ResponseWriter, r *http.Request) {
+func (a *scienceAPI) handlePriorityGet(w http.ResponseWriter, r *http.Request) {
 	id, cid := r.PathValue("id"), r.PathValue("campaign")
-	if !a.g.tasksReader(w, r, id) || !priorityCampaign(w, cid) {
+	if !a.tasksReader(w, r, id) || !priorityCampaign(w, cid) {
 		return
 	}
-	v, err := a.g.tasks.campaignPriority(id, cid)
+	v, err := a.tasks.campaignPriority(id, cid)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -494,9 +492,9 @@ func (a priorityAPI) handlePriorityGet(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePriorityPut creates or changes a campaign's priority record (project key).
-func (a priorityAPI) handlePriorityPut(w http.ResponseWriter, r *http.Request) {
+func (a *scienceAPI) handlePriorityPut(w http.ResponseWriter, r *http.Request) {
 	id, cid := r.PathValue("id"), r.PathValue("campaign")
-	if !a.g.projectFor(w, r, id) || !priorityCampaign(w, cid) {
+	if !a.host.projectFor(w, r, id) || !priorityCampaign(w, cid) {
 		return
 	}
 	var in priorityIn
@@ -526,7 +524,7 @@ func (a priorityAPI) handlePriorityPut(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	v, changed, err := a.g.tasks.setCampaignPriority(id, cid, &in, prio, clear)
+	v, changed, err := a.tasks.setCampaignPriority(id, cid, &in, prio, clear)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -535,9 +533,9 @@ func (a priorityAPI) handlePriorityPut(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePriorityDelete removes a campaign's priority record (project key).
-func (a priorityAPI) handlePriorityDelete(w http.ResponseWriter, r *http.Request) {
+func (a *scienceAPI) handlePriorityDelete(w http.ResponseWriter, r *http.Request) {
 	id, cid := r.PathValue("id"), r.PathValue("campaign")
-	if !a.g.projectFor(w, r, id) || !priorityCampaign(w, cid) {
+	if !a.host.projectFor(w, r, id) || !priorityCampaign(w, cid) {
 		return
 	}
 	var who priorityWho
@@ -548,7 +546,7 @@ func (a priorityAPI) handlePriorityDelete(w http.ResponseWriter, r *http.Request
 		apiError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	v, err := a.g.tasks.clearCampaignPriority(id, cid, &who)
+	v, err := a.tasks.clearCampaignPriority(id, cid, &who)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -557,9 +555,9 @@ func (a priorityAPI) handlePriorityDelete(w http.ResponseWriter, r *http.Request
 }
 
 // handleTaskOrder changes an open task's order (project key).
-func (a priorityAPI) handleTaskOrder(w http.ResponseWriter, r *http.Request) {
+func (a *scienceAPI) handleTaskOrder(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if !a.g.projectFor(w, r, id) {
+	if !a.host.projectFor(w, r, id) {
 		return
 	}
 	var body struct {
@@ -578,7 +576,7 @@ func (a priorityAPI) handleTaskOrder(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	t, err := a.g.tasks.setOrder(id, r.PathValue("task"), *body.Order, &priorityWho{By: body.By, Reason: body.Reason})
+	t, err := a.tasks.setOrder(id, r.PathValue("task"), *body.Order, &priorityWho{By: body.By, Reason: body.Reason})
 	if err != nil {
 		taskError(w, err)
 		return
@@ -586,7 +584,7 @@ func (a priorityAPI) handleTaskOrder(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"state": t.State, "order": t.Order})
 }
 
-func (a priorityAPI) routes(mux *http.ServeMux) {
+func (a *scienceAPI) priorityRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/projects/{id}/priorities", a.handlePriorityList)
 	mux.HandleFunc("GET /v1/projects/{id}/campaigns/{campaign}/priority", a.handlePriorityGet)
 	mux.HandleFunc("PUT /v1/projects/{id}/campaigns/{campaign}/priority", a.handlePriorityPut)

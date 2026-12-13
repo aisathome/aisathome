@@ -21,7 +21,7 @@ import (
 
 // liveCall is a relayed call of task in project as commit hands it to countLive.
 func (r *taskRig) liveCall(project, task, outcome string, u protocol.Usage) {
-	r.g.countLive(&chatReq{class: ClassScience, project: project, task: task}, &usageRecord{Time: r.now, Outcome: outcome, Usage: u})
+	r.g.sciAPI.countLive(&chatReq{class: ClassScience, project: project, task: task}, &usageRecord{Time: r.now, Outcome: outcome, Usage: u})
 }
 
 var liveUsage = protocol.Usage{PromptTokens: 1200, CachedTokens: 1000, CompletionTokens: 80, DurationMs: 2500}
@@ -126,7 +126,7 @@ func withoutInFlight(l taskLive) taskLive {
 
 // liveCallOn is a relayed ok call of task served by node with model, as commit hands it to countLive.
 func (r *taskRig) liveCallOn(project, task, node, model string, ms int64) {
-	r.g.countLive(&chatReq{class: ClassScience, project: project, task: task},
+	r.g.sciAPI.countLive(&chatReq{class: ClassScience, project: project, task: task},
 		&usageRecord{Time: r.now, Outcome: "ok", Node: node, Model: model, Usage: protocol.Usage{PromptTokens: 100, CompletionTokens: 10, DurationMs: ms}})
 }
 
@@ -141,7 +141,7 @@ func TestTaskLiveCalls(t *testing.T) {
 	r.liveCallOn("prove2me", "t6-a", "node-secret-a", "qwen3.8-27b", 2500)
 	r.advance(time.Minute)
 	r.liveCallOn("prove2me", "t6-a", "node-secret-b", "qwen3.8-27b-q3", 4000)
-	r.g.countLive(&chatReq{class: ClassScience, project: "prove2me", task: "t6-a"},
+	r.g.sciAPI.countLive(&chatReq{class: ClassScience, project: "prove2me", task: "t6-a"},
 		&usageRecord{Time: r.now, Outcome: "failed", Node: "node-secret-c"}) // not counted, not listed
 
 	a, b := taskNodeLabel(r.g.acfg.SessionSecret, "prove2me", "node-secret-a"), taskNodeLabel(r.g.acfg.SessionSecret, "prove2me", "node-secret-b")
@@ -179,7 +179,7 @@ func TestTaskLiveCalls(t *testing.T) {
 		}
 	}
 	// Kept in order of their ends when calls commit out of order.
-	r.g.countLive(&chatReq{class: ClassScience, project: "prove2me", task: "t6-a"},
+	r.g.sciAPI.countLive(&chatReq{class: ClassScience, project: "prove2me", task: "t6-a"},
 		&usageRecord{Time: r.now.Add(-30 * time.Second), Outcome: "ok", Node: "node-secret-a", Usage: protocol.Usage{DurationMs: 3}})
 	if l := r.g.tasks.get("prove2me", "t6-a").Live; len(l.Calls) != 3 || l.Calls[0].Ms != 2500 || l.Calls[1].Ms != 3 || l.Calls[2].Ms != 4000 {
 		t.Fatalf("order: %+v", l.Calls)
@@ -258,7 +258,7 @@ func TestTaskLiveConcurrent(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range calls {
-				r.g.countLive(&chatReq{project: "prove2me", task: "t6-a"}, &usageRecord{Time: time.Now(), Outcome: "ok", Usage: liveUsage})
+				r.g.sciAPI.countLive(&chatReq{project: "prove2me", task: "t6-a"}, &usageRecord{Time: time.Now(), Outcome: "ok", Usage: liveUsage})
 			}
 		}()
 		go func() {
@@ -323,7 +323,7 @@ func TestTaskLiveInFlight(t *testing.T) {
 		t.Fatalf("lab claim: HTTP %d", w.Code)
 	}
 	start := func(project, task string) func() {
-		return r.g.liveStart(&chatReq{class: ClassScience, project: project, task: task})
+		return r.g.sciAPI.liveStart(&chatReq{class: ClassScience, project: project, task: task})
 	}
 	if own, pub := r.inFlightOf("t6-a"); own != -1 || pub != -1 {
 		t.Fatalf("before any call: %d %d", own, pub)

@@ -115,7 +115,7 @@ func (x *servedIndex) add(r *usageRecord) {
 }
 
 // rows is a task's served_by: nil when the index has none of its calls. names maps the pseudonyms
-// of the accounts with a username to it (Gateway.servedNames).
+// of the accounts with a username to it (scienceAPI.servedNames).
 func (x *servedIndex) rows(project, task string, names map[string]string) []publicServer {
 	x.mu.Lock()
 	ns := slices.Clone(x.m[liveKey{project, task}])
@@ -162,10 +162,10 @@ func nameKey(n *string) string {
 
 // servedNames maps the usage log's pseudonym of every account that has a public username to that
 // username (username.go publicNames: active accounts that set one); empty without accounts.
-func (g *Gateway) servedNames() map[string]string {
+func (a *scienceAPI) servedNames() map[string]string {
 	out := map[string]string{}
-	for id, pa := range g.publicNames() {
-		out[g.pseudonym(id)] = pa.Name
+	for id, pa := range a.host.publicNames() {
+		out[a.host.pseudonym(id)] = pa.Name
 	}
 	return out
 }

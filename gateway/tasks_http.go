@@ -9,12 +9,60 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
+
+// scienceAPI serves the projects' science endpoints: their task queues (tasks.go), campaign
+// priorities (tasks_priority.go), campaigns and external results (campaigns.go, campaigns_auto.go),
+// the public list of tasks (tasks_public.go) and the live counts of running tasks (tasks_live.go). It
+// holds what they use and nothing else of the gateway: New wires it once setup has opened the stores,
+// and the rest of the gateway reaches it through Gateway.sciAPI. It takes no routing lock.
+type scienceAPI struct {
+	host     scienceHost
+	log      *slog.Logger
+	projects *atomic.Pointer[projectTable] // the gateway's project table, replaced on reload
+	acfg     *AccountsConfig               // the gateway's: its admins and session secret
+	accounts *AccountStore                 // nil without accounts
+	tasks    *taskStore
+	sci      *scienceDB
+	served   *servedIndex   // who served each task; the relay adds to it (tasks_served.go)
+	ptasks   publicTaskList // the built list of GET /v1/tasks (tasks_public.go)
+	campMu   sync.Mutex     // serialises the campaign sweep with a new task's reopen (campaigns_auto.go)
+}
+
+// scienceHost is what scienceAPI asks of the rest of the gateway (Gateway implements it).
+type scienceHost interface {
+	// projectFor checks that the request's key is project id's, writing 401 or 403 (projstatus.go).
+	projectFor(w http.ResponseWriter, r *http.Request, id string) bool
+	// session is the signed-in account of the request, if any (account_http.go).
+	session(r *http.Request) (string, bool)
+	// publicNames are the accounts with a public username (credit_http.go).
+	publicNames() map[string]publicAccount
+	// pseudonym is an account's pseudonym in the usage log (accounts.go).
+	pseudonym(id string) string
+}
+
+// routes registers the science endpoints.
+func (a *scienceAPI) routes(mux *http.ServeMux) {
+	a.taskRoutes(mux)
+	a.campaignRoutes(mux)
+	a.priorityRoutes(mux)
+}
+
+// projectKinds is a project's declared task kinds (none: only "other").
+func (a *scienceAPI) projectKinds(project string) []string {
+	if t := a.projects.Load(); t != nil && t.byID[project] != nil {
+		return t.byID[project].Kinds
+	}
+	return nil
+}
 
 // decodeTaskBody reads a JSON body of at most limit bytes into v: unknown fields, trailing data
 // and other content types are refused. It writes the error and returns false on failure.
@@ -54,33 +102,33 @@ func taskError(w http.ResponseWriter, err error) {
 }
 
 // tasksReader allows the project's own key or an admin's session (the operations view).
-func (g *Gateway) tasksReader(w http.ResponseWriter, r *http.Request, id string) bool {
-	if bearer(r) == "" && g.accounts != nil {
-		if acct, ok := g.session(r); ok && slices.Contains(g.acfg.Admins, acct) && g.accounts.active(acct) {
-			if t := g.projects.Load(); t == nil || t.byID[id] == nil {
+func (a *scienceAPI) tasksReader(w http.ResponseWriter, r *http.Request, id string) bool {
+	if bearer(r) == "" && a.accounts != nil {
+		if acct, ok := a.host.session(r); ok && slices.Contains(a.acfg.Admins, acct) && a.accounts.active(acct) {
+			if t := a.projects.Load(); t == nil || t.byID[id] == nil {
 				apiError(w, http.StatusNotFound, "no such project")
 				return false
 			}
 			return true
 		}
 	}
-	return g.projectFor(w, r, id)
+	return a.host.projectFor(w, r, id)
 }
 
-func (g *Gateway) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
+func (a *scienceAPI) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if !g.projectFor(w, r, id) {
+	if !a.host.projectFor(w, r, id) {
 		return
 	}
 	var n taskNew
 	if !decodeTaskBody(w, r, maxTaskCreateBody, &n) {
 		return
 	}
-	if err := n.validate(g.projectKinds(id)); err != nil {
+	if err := n.validate(a.projectKinds(id)); err != nil {
 		apiError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	t, created, err := g.tasks.create(id, &n)
+	t, created, err := a.tasks.create(id, &n)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -88,7 +136,7 @@ func (g *Gateway) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 	code := http.StatusOK
 	if created {
 		code = http.StatusCreated
-		g.campaignTaskCreated(id, t.Labels) // a finished campaign it belongs to is running again
+		a.campaignTaskCreated(id, t.Labels) // a finished campaign it belongs to is running again
 	}
 	writeJSON(w, code, map[string]any{"created": created, "task": t})
 }
@@ -100,12 +148,12 @@ func splitList(v string) []string {
 	return strings.Split(v, ",")
 }
 
-func (g *Gateway) handleTaskList(w http.ResponseWriter, r *http.Request) {
+func (a *scienceAPI) handleTaskList(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if !g.tasksReader(w, r, id) {
+	if !a.tasksReader(w, r, id) {
 		return
 	}
-	if err := g.tasks.ready(id); err != nil {
+	if err := a.tasks.ready(id); err != nil {
 		taskError(w, err)
 		return
 	}
@@ -128,21 +176,21 @@ func (g *Gateway) handleTaskList(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ts, counts := g.tasks.list(id, states, kinds, roles, exported)
+	ts, counts := a.tasks.list(id, states, kinds, roles, exported)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"project": id, "counts": counts, "tasks": ts})
 }
 
-func (g *Gateway) handleTaskGet(w http.ResponseWriter, r *http.Request) {
+func (a *scienceAPI) handleTaskGet(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if !g.tasksReader(w, r, id) {
+	if !a.tasksReader(w, r, id) {
 		return
 	}
-	if err := g.tasks.ready(id); err != nil {
+	if err := a.tasks.ready(id); err != nil {
 		taskError(w, err)
 		return
 	}
-	t := g.tasks.get(id, r.PathValue("task"))
+	t := a.tasks.get(id, r.PathValue("task"))
 	if t == nil {
 		apiError(w, http.StatusNotFound, "no such task")
 		return
@@ -151,9 +199,9 @@ func (g *Gateway) handleTaskGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"task": t})
 }
 
-func (g *Gateway) handleTaskClaim(w http.ResponseWriter, r *http.Request) {
+func (a *scienceAPI) handleTaskClaim(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if !g.projectFor(w, r, id) {
+	if !a.host.projectFor(w, r, id) {
 		return
 	}
 	var c taskControl
@@ -170,7 +218,7 @@ func (g *Gateway) handleTaskClaim(w http.ResponseWriter, r *http.Request) {
 			apiError(w, http.StatusBadRequest, "a claim with waiting takes worker only")
 			return
 		}
-		if err := g.tasks.waiting(id, c.Worker); err != nil {
+		if err := a.tasks.waiting(id, c.Worker); err != nil {
 			taskError(w, err)
 			return
 		}
@@ -212,7 +260,7 @@ func (g *Gateway) handleTaskClaim(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	t, err := g.tasks.claim(id, c.Worker, c.LeaseSec, c.Kinds, c.Task, c.HoldSec)
+	t, err := a.tasks.claim(id, c.Worker, c.LeaseSec, c.Kinds, c.Task, c.HoldSec)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -226,9 +274,9 @@ func (g *Gateway) handleTaskClaim(w http.ResponseWriter, r *http.Request) {
 }
 
 // leaseRequest decodes and checks a heartbeat, complete or fail body.
-func (g *Gateway) leaseRequest(w http.ResponseWriter, r *http.Request, limit int64) (string, *taskControl, bool) {
+func (a *scienceAPI) leaseRequest(w http.ResponseWriter, r *http.Request, limit int64) (string, *taskControl, bool) {
 	id := r.PathValue("id")
-	if !g.projectFor(w, r, id) {
+	if !a.host.projectFor(w, r, id) {
 		return "", nil, false
 	}
 	var c taskControl
@@ -249,8 +297,8 @@ func (g *Gateway) leaseRequest(w http.ResponseWriter, r *http.Request, limit int
 	return id, &c, true
 }
 
-func (g *Gateway) handleTaskHeartbeat(w http.ResponseWriter, r *http.Request) {
-	id, c, ok := g.leaseRequest(w, r, maxTaskControlBody)
+func (a *scienceAPI) handleTaskHeartbeat(w http.ResponseWriter, r *http.Request) {
+	id, c, ok := a.leaseRequest(w, r, maxTaskControlBody)
 	if !ok {
 		return
 	}
@@ -258,7 +306,7 @@ func (g *Gateway) handleTaskHeartbeat(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, "heartbeat takes worker and lease only")
 		return
 	}
-	t, err := g.tasks.heartbeat(id, r.PathValue("task"), c.Worker, c.Lease)
+	t, err := a.tasks.heartbeat(id, r.PathValue("task"), c.Worker, c.Lease)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -266,8 +314,8 @@ func (g *Gateway) handleTaskHeartbeat(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"state": t.State, "expires_at": t.Lease.ExpiresAt})
 }
 
-func (g *Gateway) handleTaskComplete(w http.ResponseWriter, r *http.Request) {
-	id, c, ok := g.leaseRequest(w, r, maxTaskCompleteBody)
+func (a *scienceAPI) handleTaskComplete(w http.ResponseWriter, r *http.Request) {
+	id, c, ok := a.leaseRequest(w, r, maxTaskCompleteBody)
 	if !ok {
 		return
 	}
@@ -283,7 +331,7 @@ func (g *Gateway) handleTaskComplete(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	t, err := g.tasks.complete(id, r.PathValue("task"), c.Worker, c.Lease, c.Result, c.ClosedBy)
+	t, err := a.tasks.complete(id, r.PathValue("task"), c.Worker, c.Lease, c.Result, c.ClosedBy)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -291,8 +339,8 @@ func (g *Gateway) handleTaskComplete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"state": t.State})
 }
 
-func (g *Gateway) handleTaskFail(w http.ResponseWriter, r *http.Request) {
-	id, c, ok := g.leaseRequest(w, r, maxTaskControlBody)
+func (a *scienceAPI) handleTaskFail(w http.ResponseWriter, r *http.Request) {
+	id, c, ok := a.leaseRequest(w, r, maxTaskControlBody)
 	if !ok {
 		return
 	}
@@ -304,7 +352,7 @@ func (g *Gateway) handleTaskFail(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	t, err := g.tasks.fail(id, r.PathValue("task"), c.Worker, c.Lease, c.Reason, c.Requeue)
+	t, err := a.tasks.fail(id, r.PathValue("task"), c.Worker, c.Lease, c.Reason, c.Requeue)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -313,9 +361,9 @@ func (g *Gateway) handleTaskFail(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleTaskMaxTries changes an open task's max_tries (project key only).
-func (g *Gateway) handleTaskMaxTries(w http.ResponseWriter, r *http.Request) {
+func (a *scienceAPI) handleTaskMaxTries(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if !g.projectFor(w, r, id) {
+	if !a.host.projectFor(w, r, id) {
 		return
 	}
 	var body struct {
@@ -328,7 +376,7 @@ func (g *Gateway) handleTaskMaxTries(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, fmt.Sprintf("max_tries: 1 to %d", maxMaxTries))
 		return
 	}
-	t, err := g.tasks.setMaxTries(id, r.PathValue("task"), body.MaxTries)
+	t, err := a.tasks.setMaxTries(id, r.PathValue("task"), body.MaxTries)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -336,9 +384,9 @@ func (g *Gateway) handleTaskMaxTries(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"state": t.State, "tries": t.Tries, "max_tries": t.MaxTries, "interruptions": t.Interruptions})
 }
 
-func (g *Gateway) handleTaskCancel(w http.ResponseWriter, r *http.Request) {
+func (a *scienceAPI) handleTaskCancel(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if !g.projectFor(w, r, id) {
+	if !a.host.projectFor(w, r, id) {
 		return
 	}
 	var c taskControl
@@ -357,7 +405,7 @@ func (g *Gateway) handleTaskCancel(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	t, err := g.tasks.cancel(id, r.PathValue("task"), c.Reason, c.ClosedBy)
+	t, err := a.tasks.cancel(id, r.PathValue("task"), c.Reason, c.ClosedBy)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -366,9 +414,9 @@ func (g *Gateway) handleTaskCancel(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleTaskExported marks a finished task as exported to a project snapshot (project key only; optional).
-func (g *Gateway) handleTaskExported(w http.ResponseWriter, r *http.Request) {
+func (a *scienceAPI) handleTaskExported(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if !g.projectFor(w, r, id) {
+	if !a.host.projectFor(w, r, id) {
 		return
 	}
 	var body struct {
@@ -381,7 +429,7 @@ func (g *Gateway) handleTaskExported(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, "seen: the task's updated_at as the export read it")
 		return
 	}
-	t, err := g.tasks.exported(id, r.PathValue("task"), body.Seen)
+	t, err := a.tasks.exported(id, r.PathValue("task"), body.Seen)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -389,16 +437,16 @@ func (g *Gateway) handleTaskExported(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"state": t.State, "exported_at": t.ExportedAt})
 }
 
-func (g *Gateway) taskRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("POST /v1/projects/{id}/tasks", g.handleTaskCreate)
-	mux.HandleFunc("GET /v1/projects/{id}/tasks", g.handleTaskList)
-	mux.HandleFunc("POST /v1/projects/{id}/tasks/claim", g.handleTaskClaim)
-	mux.HandleFunc("GET /v1/projects/{id}/tasks/{task}", g.handleTaskGet)
-	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/heartbeat", g.handleTaskHeartbeat)
-	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/complete", g.handleTaskComplete)
-	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/fail", g.handleTaskFail)
-	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/cancel", g.handleTaskCancel)
-	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/max_tries", g.handleTaskMaxTries)
-	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/exported", g.handleTaskExported)
-	mux.HandleFunc("GET /v1/tasks", g.handlePublicTasks)
+func (a *scienceAPI) taskRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /v1/projects/{id}/tasks", a.handleTaskCreate)
+	mux.HandleFunc("GET /v1/projects/{id}/tasks", a.handleTaskList)
+	mux.HandleFunc("POST /v1/projects/{id}/tasks/claim", a.handleTaskClaim)
+	mux.HandleFunc("GET /v1/projects/{id}/tasks/{task}", a.handleTaskGet)
+	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/heartbeat", a.handleTaskHeartbeat)
+	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/complete", a.handleTaskComplete)
+	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/fail", a.handleTaskFail)
+	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/cancel", a.handleTaskCancel)
+	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/max_tries", a.handleTaskMaxTries)
+	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/exported", a.handleTaskExported)
+	mux.HandleFunc("GET /v1/tasks", a.handlePublicTasks)
 }

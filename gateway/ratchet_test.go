@@ -20,9 +20,9 @@ import (
 // gateway/internal (CONTRIBUTING.md, "Gateway code").
 const (
 	maxGatewayFiles   = 88  // non-test .go files of package gateway, on every platform
-	maxGatewayFields  = 74  // fields of Gateway (an embedded struct counts as one)
+	maxGatewayFields  = 73  // fields of Gateway (an embedded struct counts as one)
 	maxRoutingFields  = 10  // fields of routingState, embedded in Gateway: its fields are not counted above
-	maxGatewayMethods = 251 // methods declared on Gateway or *Gateway
+	maxGatewayMethods = 214 // methods declared on Gateway or *Gateway
 	maxFilesGatewayMu = 12  // non-test files that use the field Gateway.mu (lock, unlock or any other use)
 	maxFilesNodeMap   = 11  // non-test files that use the field Gateway.node (index, range, len, delete, ...)
 	maxUsesGatewayMu  = 52  // uses of the field Gateway.mu in non-test files (Lock, Unlock, TryLock, any other use)

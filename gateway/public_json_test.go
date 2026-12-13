@@ -189,10 +189,10 @@ func TestPublicJSONTasks(t *testing.T) {
 	claim(s1 + "-h02")
 	r.g.tasks.noteNode("prove2me", s1+"-h02", nodeClassVolunteer)
 	call := &chatReq{class: ClassScience, project: "prove2me", task: s1 + "-h02"}
-	r.g.countLive(call, &usageRecord{Time: r.now, Outcome: "ok", Usage: protocol.Usage{PromptTokens: 21000, CachedTokens: 19500, CompletionTokens: 640, DurationMs: 41500}})
-	defer r.g.liveStart(call)()
+	r.g.sciAPI.countLive(call, &usageRecord{Time: r.now, Outcome: "ok", Usage: protocol.Usage{PromptTokens: 21000, CachedTokens: 19500, CompletionTokens: 640, DurationMs: 41500}})
+	defer r.g.sciAPI.liveStart(call)()
 	claim("t9-p2m-a146ce-s2")
-	defer r.g.liveStart(&chatReq{class: ClassScience, project: "prove2me", task: "t9-p2m-a146ce-s2"})()
+	defer r.g.sciAPI.liveStart(&chatReq{class: ClassScience, project: "prove2me", task: "t9-p2m-a146ce-s2"})()
 
 	w, _ := r.call("GET", "/v1/tasks?project=prove2me&limit=7", "", nil)
 	if w.Code != 200 {

@@ -132,14 +132,6 @@ type projectTable struct {
 	ids    []string // in the config's order
 }
 
-// projectKinds is a project's declared task kinds (none: only "other").
-func (g *Gateway) projectKinds(project string) []string {
-	if t := g.projects.Load(); t != nil && t.byID[project] != nil {
-		return t.byID[project].Kinds
-	}
-	return nil
-}
-
 // taskCompactAge is how long after its end a project's finished task is compacted (tasks.go,
 // Retention): its task_compact_days, else defaultCompactDays.
 func (g *Gateway) taskCompactAge(project string) time.Duration {

@@ -371,7 +371,7 @@ func TestCampaignLabelsConfig(t *testing.T) {
 	// without campaign_labels, campaign_auto_finish's labels name the campaign
 	g := newTestGateway(t, Config{Projects: []Project{{ID: "p", KeySHA256: []string{keyHash(testProjectKey)}, CampaignAutoFinish: p2mAuto()}}})
 	defer g.Close()
-	if got := (priorityAPI{g}).campaignLabels("p"); !slices.Equal(got, []string{"trial", "campaign"}) {
+	if got := g.sciAPI.campaignLabels("p"); !slices.Equal(got, []string{"trial", "campaign"}) {
 		t.Fatalf("labels from campaign_auto_finish: %v", got)
 	}
 }

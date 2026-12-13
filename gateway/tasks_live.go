@@ -179,15 +179,16 @@ func (s *taskStore) withInFlight(c *Task) *Task {
 }
 
 // liveStart counts a relayed request as in flight for the task it names, when its project publishes
-// its queue (as countLive); the returned func ends it.
-func (g *Gateway) liveStart(req *chatReq) (end func()) {
-	if req.task == "" || req.project == "" || g.tasks == nil {
+// its queue (as countLive); the returned func ends it. A nil a (a Gateway not built by New) counts
+// nothing.
+func (a *scienceAPI) liveStart(req *chatReq) (end func()) {
+	if a == nil || req.task == "" || req.project == "" || a.tasks == nil {
 		return func() {}
 	}
-	if pt := g.projects.Load(); pt == nil || pt.byID[req.project] == nil || !pt.byID[req.project].PublicQueue {
+	if pt := a.projects.Load(); pt == nil || pt.byID[req.project] == nil || !pt.byID[req.project].PublicQueue {
 		return func() {}
 	}
-	return g.tasks.liveBegin(req.project, req.task)
+	return a.tasks.liveBegin(req.project, req.task)
 }
 
 // noteLive adds one model call of a project's running task to its live count (u: the call's metered
@@ -226,14 +227,14 @@ func (s *taskStore) noteLive(project, id string, u protocol.Usage, at time.Time,
 }
 
 // countLive counts a relayed call's metered record for the task its request named, when the call
-// ended ok and the task's project publishes its queue.
-func (g *Gateway) countLive(req *chatReq, rec *usageRecord) {
-	if rec.Outcome != "ok" || req.task == "" || req.project == "" || g.tasks == nil {
+// ended ok and the task's project publishes its queue. A nil a counts nothing (liveStart).
+func (a *scienceAPI) countLive(req *chatReq, rec *usageRecord) {
+	if a == nil || rec.Outcome != "ok" || req.task == "" || req.project == "" || a.tasks == nil {
 		return
 	}
-	if pt := g.projects.Load(); pt == nil || pt.byID[req.project] == nil || !pt.byID[req.project].PublicQueue {
+	if pt := a.projects.Load(); pt == nil || pt.byID[req.project] == nil || !pt.byID[req.project].PublicQueue {
 		return
 	}
-	g.tasks.noteLive(req.project, req.task, rec.Usage, rec.Time, taskCall{At: rec.Time.UTC(), Ms: max(rec.Usage.DurationMs, 0),
-		Model: rec.Model, Node: taskNodeLabel(g.acfg.SessionSecret, req.project, rec.Node)})
+	a.tasks.noteLive(req.project, req.task, rec.Usage, rec.Time, taskCall{At: rec.Time.UTC(), Ms: max(rec.Usage.DurationMs, 0),
+		Model: rec.Model, Node: taskNodeLabel(a.acfg.SessionSecret, req.project, rec.Node)})
 }
