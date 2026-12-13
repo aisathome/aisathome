@@ -215,7 +215,7 @@ func TestTaskRepostPublicAndCampaign(t *testing.T) {
 	r.addTask("prove2me", "o1", map[string]string{"trial": "t9"}, 201)
 	r.want(200, "POST", "/v1/projects/prove2me/tasks/o1/cancel", testProjectKey, map[string]any{"reason": "withdrawn"})
 	r.advance(7 * time.Hour)
-	r.g.sweepCampaigns(r.now)
+	r.g.sciAPI.sweepCampaigns(r.now)
 	r.wantStatus("prove2me", "t9", CampaignFinished, at(r.now.Add(-7*time.Hour)))
 
 	r.advance(time.Minute)

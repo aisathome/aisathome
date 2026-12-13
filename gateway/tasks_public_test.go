@@ -44,9 +44,9 @@ func (r *taskRig) v1(query string) (int, string, v1Page) {
 
 // freshV1 drops the built list, as publicQueueTTL would.
 func (r *taskRig) freshV1() {
-	r.g.ptasks.mu.Lock()
-	r.g.ptasks.list = nil
-	r.g.ptasks.mu.Unlock()
+	r.g.sciAPI.ptasks.mu.Lock()
+	r.g.sciAPI.ptasks.list = nil
+	r.g.sciAPI.ptasks.mu.Unlock()
 }
 
 // The network's tasks in one schema, without a key: the public projects only, every field of the
@@ -191,9 +191,9 @@ func TestPublicTasksCached(t *testing.T) {
 	if _, again, _ := r.v1(""); again != first {
 		t.Fatal("built again within the TTL")
 	}
-	r.g.ptasks.mu.Lock()
-	r.g.ptasks.at = r.g.ptasks.at.Add(-publicQueueTTL)
-	r.g.ptasks.mu.Unlock()
+	r.g.sciAPI.ptasks.mu.Lock()
+	r.g.sciAPI.ptasks.at = r.g.sciAPI.ptasks.at.Add(-publicQueueTTL)
+	r.g.sciAPI.ptasks.mu.Unlock()
 	if _, later, _ := r.v1(""); !strings.Contains(later, `"id":"B"`) {
 		t.Fatal("not built again after the TTL")
 	}

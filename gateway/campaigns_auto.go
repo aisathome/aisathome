@@ -79,8 +79,8 @@ func (a *CampaignAutoFinish) idle() time.Duration {
 }
 
 // autoFinish is a project's campaign_auto_finish, or nil.
-func (g *Gateway) autoFinish(project string) *CampaignAutoFinish {
-	if t := g.projects.Load(); t != nil && t.byID[project] != nil {
+func (a *scienceAPI) autoFinish(project string) *CampaignAutoFinish {
+	if t := a.projects.Load(); t != nil && t.byID[project] != nil {
 		return t.byID[project].CampaignAutoFinish
 	}
 	return nil
@@ -207,29 +207,29 @@ func (s *scienceDB) reopenCampaigns(project string, ids []string, now time.Time)
 
 // sweepCampaigns finishes the idle running campaigns of every project with campaign_auto_finish
 // (see the top of the file), at now.
-func (g *Gateway) sweepCampaigns(now time.Time) {
-	t := g.projects.Load()
+func (a *scienceAPI) sweepCampaigns(now time.Time) {
+	t := a.projects.Load()
 	if t == nil {
 		return
 	}
-	g.campMu.Lock()
-	defer g.campMu.Unlock()
+	a.campMu.Lock()
+	defer a.campMu.Unlock()
 	for _, id := range t.ids {
 		if af := t.byID[id].CampaignAutoFinish; af != nil {
-			g.finishIdleCampaigns(id, af, now)
+			a.finishIdleCampaigns(id, af, now)
 		}
 	}
 }
 
-// finishIdleCampaigns finishes a project's idle running campaigns. Holds g.campMu.
-func (g *Gateway) finishIdleCampaigns(project string, af *CampaignAutoFinish, now time.Time) {
-	cs, err := g.sci.runningCampaigns(project)
+// finishIdleCampaigns finishes a project's idle running campaigns. Holds a.campMu.
+func (a *scienceAPI) finishIdleCampaigns(project string, af *CampaignAutoFinish, now time.Time) {
+	cs, err := a.sci.runningCampaigns(project)
 	if err != nil || len(cs) == 0 {
 		return // a failure is logged by the science database
 	}
-	work, err := g.tasks.campaignWork(project, af.Labels)
+	work, err := a.tasks.campaignWork(project, af.Labels)
 	if err != nil {
-		g.log.Warn("campaign sweep: the task queue cannot be read; campaigns left as they are", "project", project, "err", err)
+		a.log.Warn("campaign sweep: the task queue cannot be read; campaigns left as they are", "project", project, "err", err)
 		return
 	}
 	idle := af.idle()
@@ -242,12 +242,12 @@ func (g *Gateway) finishIdleCampaigns(project string, af *CampaignAutoFinish, no
 		if c.StartedAt != nil && end.Before(*c.StartedAt) {
 			end = *c.StartedAt
 		}
-		done, err := g.sci.finishCampaign(project, c.ID, end, c.UpdatedAt, now)
+		done, err := a.sci.finishCampaign(project, c.ID, end, c.UpdatedAt, now)
 		if err != nil {
 			return
 		}
 		if done {
-			g.log.Info("campaign finished by itself", "project", project, "campaign", c.ID, "ended_at", fmtTime(end),
+			a.log.Info("campaign finished by itself", "project", project, "campaign", c.ID, "ended_at", fmtTime(end),
 				"finished_tasks", w.finished, "idle", idle.String())
 		}
 	}
@@ -255,8 +255,8 @@ func (g *Gateway) finishIdleCampaigns(project string, af *CampaignAutoFinish, no
 
 // campaignTaskCreated reopens the finished campaigns a project's new task belongs to, for a project
 // with campaign_auto_finish. A failure is logged; the task stands.
-func (g *Gateway) campaignTaskCreated(project string, labels map[string]string) {
-	af := g.autoFinish(project)
+func (a *scienceAPI) campaignTaskCreated(project string, labels map[string]string) {
+	af := a.autoFinish(project)
 	if af == nil {
 		return
 	}
@@ -264,10 +264,10 @@ func (g *Gateway) campaignTaskCreated(project string, labels map[string]string) 
 	if len(ids) == 0 {
 		return
 	}
-	g.campMu.Lock()
-	defer g.campMu.Unlock()
-	reopened, _ := g.sci.reopenCampaigns(project, ids, g.tasks.now())
+	a.campMu.Lock()
+	defer a.campMu.Unlock()
+	reopened, _ := a.sci.reopenCampaigns(project, ids, a.tasks.now())
 	if len(reopened) > 0 {
-		g.log.Info("campaign reopened by a new task", "project", project, "campaigns", strings.Join(reopened, ","))
+		a.log.Info("campaign reopened by a new task", "project", project, "campaigns", strings.Join(reopened, ","))
 	}
 }

@@ -45,12 +45,11 @@ type Gateway struct {
 	avoid    *avoids          // nodes that failed a requester's request, tried last for it a while (redo.go)
 	pstatus  *projectStatuses // runners' latest status, for the operations page (projstatus.go)
 	pubq     publicQueues     // built public views of task queues (queue_public.go)
-	ptasks   publicTaskList   // the built list of GET /v1/tasks (tasks_public.go)
 	served   servedIndex      // which nodes served each task, from the usage log (tasks_served.go)
 	speeds   nodeSpeeds       // nodes' recent answer speeds, for their operators (nodework.go)
 	tasks    *taskStore       // projects' task queues (tasks.go)
 	sci      *scienceDB       // campaigns and external results (science_db.go, campaigns.go)
-	campMu   sync.Mutex       // serialises the campaign sweep with a new task's reopen (campaigns_auto.go)
+	sciAPI   *scienceAPI      // the task, campaign and result endpoints (tasks_http.go); nil until New wires it
 	recent   recentUse        // the last science requests, to name an attempt's node (ops_http.go)
 	sitestat siteStatsCache   // the site statistics file, for the funnel card (funnel.go)
 	buffered atomic.Int64     // bytes held for non-streaming answers, across all requests
@@ -203,7 +202,6 @@ func New(cfg Config, log *slog.Logger) (*Gateway, error) {
 		pstatus: newProjectStatuses(cfg.StateDir, log),
 		tasks:   newTaskStore(cfg.StateDir, log)}
 	g.tasks.compactAge = g.taskCompactAge
-	g.tasks.campaignLabels = priorityAPI{g}.campaignLabels
 	if cfg.TasksNow != nil {
 		g.tasks.now = cfg.TasksNow
 	}
@@ -211,6 +209,10 @@ func New(cfg Config, log *slog.Logger) (*Gateway, error) {
 		g.closeFiles()
 		return nil, err
 	}
+	// The science endpoints, once setup has opened the science database and the accounts.
+	g.sciAPI = &scienceAPI{host: g, log: log, projects: &g.projects, acfg: &g.acfg, accounts: g.accounts, tasks: g.tasks,
+		sci: g.sci, served: &g.served}
+	g.tasks.campaignLabels = g.sciAPI.campaignLabels
 	g.startBackground()
 	return g, nil
 }
@@ -349,7 +351,7 @@ func (g *Gateway) startBackground() {
 	// Final pilot credit goes into the ledger (pilot_ledger.go).
 	g.every(interval(g.cfg.PilotLedgerEvery, pilotLedgerEvery), func() { ledgerFinalPilots(g) })
 	g.every(connectorRequestSweep, g.sweepRequests)
-	g.every(interval(g.cfg.CampaignSweepEvery, campaignSweepEvery), func() { g.sweepCampaigns(g.tasks.now()) }) // campaign_auto_finish
+	g.every(interval(g.cfg.CampaignSweepEvery, campaignSweepEvery), func() { g.sciAPI.sweepCampaigns(g.tasks.now()) }) // campaign_auto_finish
 	if g.cfg.StateDir != "" {
 		g.every(saveEvery, func() {
 			if err := g.budget.save(); err != nil {

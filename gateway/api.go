@@ -68,9 +68,7 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/projects/{id}/status", g.handleStatusGet)
 	mux.HandleFunc("POST /v1/projects/{id}/runner-metrics", g.handleRunnerMetrics)
 	mux.HandleFunc("GET /v1/projects/{id}/queue", g.handlePublicQueue)
-	g.taskRoutes(mux)
-	g.campaignRoutes(mux)
-	priorityAPI{g}.routes(mux)
+	g.sciAPI.routes(mux)
 	g.connectorRoutes(mux)
 	mux.HandleFunc("GET /stats/{$}", handleExportIndex)
 	mux.HandleFunc("GET /stats/{file}", g.handleExport)
@@ -417,8 +415,8 @@ func (g *Gateway) chatPrepare(w http.ResponseWriter, c *chatCaller, body map[str
 // while no output went out (redo.go), and for preempted science a place behind the people.
 func (g *Gateway) chatExecute(w http.ResponseWriter, r *http.Request, job *chatJob) {
 	rt, req := job.rt, job.req
-	defer g.liveStart(req)()  // the named task's call in flight until here, however it ends (tasks_live.go)
-	defer g.chargeUnsent(req) // the attempt the request ended with, if nothing of it reached the client (redo.go)
+	defer g.sciAPI.liveStart(req)() // the named task's call in flight until here, however it ends (tasks_live.go)
+	defer g.chargeUnsent(req)       // the attempt the request ended with, if nothing of it reached the client (redo.go)
 	start := time.Now()
 	deadline := start.Add(time.Duration(job.queueWait) * time.Second)
 	preempted := 0

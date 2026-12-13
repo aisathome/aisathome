@@ -251,8 +251,8 @@ type publicTaskList struct {
 }
 
 // publicProjects are the projects whose tasks are public, in the config's order.
-func (g *Gateway) publicProjects() []string {
-	t := g.projects.Load()
+func (a *scienceAPI) publicProjects() []string {
+	t := a.projects.Load()
 	if t == nil {
 		return nil
 	}
@@ -265,7 +265,7 @@ func (g *Gateway) publicProjects() []string {
 	return out
 }
 
-func (g *Gateway) handlePublicTasks(w http.ResponseWriter, r *http.Request) {
+func (a *scienceAPI) handlePublicTasks(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	projects, states, kinds, roles := splitList(q.Get("project")), splitList(q.Get("state")), splitList(q.Get("kind")), splitList(q.Get("role"))
 	for _, s := range states {
@@ -303,17 +303,17 @@ func (g *Gateway) handlePublicTasks(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	pub := g.publicProjects()
+	pub := a.publicProjects()
 	if pub == nil {
 		pub = []string{}
 	}
 	now := time.Now()
 	key := strings.Join(pub, ",")
-	c := &g.ptasks
+	c := &a.ptasks
 	c.mu.Lock()
 	if c.list == nil || c.key != key || now.Sub(c.at) >= publicQueueTTL || now.Before(c.at) {
-		names := g.servedNames() // read now: a username cleared since the last build is off this one
-		list, err := g.tasks.publicTasks(pub, func(project, task string) []publicServer { return g.served.rows(project, task, names) })
+		names := a.servedNames() // read now: a username cleared since the last build is off this one
+		list, err := a.tasks.publicTasks(pub, func(project, task string) []publicServer { return a.served.rows(project, task, names) })
 		if err != nil {
 			c.mu.Unlock()
 			taskError(w, err)

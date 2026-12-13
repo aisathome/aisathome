@@ -123,11 +123,11 @@ func TestCampaignAutoFinish(t *testing.T) {
 	r.setNow(t0.Add(3 * time.Hour))
 	r.addTask("prove2me", "t11-a-submit", map[string]string{"campaign": "t11", "leaf": "p2m-aaaaaa"}, 201)
 	r.setNow(t0.Add(20 * time.Hour))
-	r.g.sweepCampaigns(r.now)
+	r.g.sciAPI.sweepCampaigns(r.now)
 	r.wantStatus("prove2me", "t11", CampaignRunning, nil) // a queued submission keeps it open
 	subLease := r.claimFor("prove2me", "t11-a-submit")
 	r.setNow(t0.Add(30 * time.Hour))
-	r.g.sweepCampaigns(r.now)
+	r.g.sciAPI.sweepCampaigns(r.now)
 	r.wantStatus("prove2me", "t11", CampaignRunning, nil) // a leased one too
 	r.setNow(t0.Add(31 * time.Hour))
 	if _, err := r.g.tasks.complete("prove2me", "t11-a-submit", "w1", subLease, &TaskResult{Outcome: "accepted"}, ""); err != nil {
@@ -135,10 +135,10 @@ func TestCampaignAutoFinish(t *testing.T) {
 	}
 	end := r.now
 	r.setNow(end.Add(6*time.Hour - time.Second))
-	r.g.sweepCampaigns(r.now)
+	r.g.sciAPI.sweepCampaigns(r.now)
 	r.wantStatus("prove2me", "t11", CampaignRunning, nil) // not before the idle time
 	r.setNow(end.Add(6 * time.Hour))
-	r.g.sweepCampaigns(r.now)
+	r.g.sciAPI.sweepCampaigns(r.now)
 	c := r.wantStatus("prove2me", "t11", CampaignFinished, &end) // ended at the last task's end
 	if !c.UpdatedAt.Equal(r.now) || c.StartedAt == nil || !c.StartedAt.Equal(t0) {
 		t.Fatalf("finished t11: updated %v started %v", c.UpdatedAt, c.StartedAt)
@@ -148,7 +148,7 @@ func TestCampaignAutoFinish(t *testing.T) {
 	r.wantStatus("prove2me", "t9", CampaignPreparing, nil) // preparing is not running
 	r.wantStatus("lab", "t11", CampaignRunning, nil)       // not configured
 	r.advance(48 * time.Hour)                              // a later sweep changes nothing
-	r.g.sweepCampaigns(r.now)
+	r.g.sciAPI.sweepCampaigns(r.now)
 	r.wantStatus("prove2me", "t11", CampaignFinished, &end)
 	if c2 := r.camp("prove2me", "t11"); !c2.UpdatedAt.Equal(c.UpdatedAt) {
 		t.Fatalf("a later sweep rewrote t11: %v", c2.UpdatedAt)
@@ -170,7 +170,7 @@ func TestCampaignAutoFinishReopen(t *testing.T) {
 	r.done("lab", "t11-a")
 	first := r.now
 	r.setNow(first.Add(7 * time.Hour))
-	r.g.sweepCampaigns(r.now)
+	r.g.sciAPI.sweepCampaigns(r.now)
 	r.wantStatus("prove2me", "t11", CampaignFinished, &first)
 	if _, _, err := r.g.sci.putCampaign(&Campaign{Project: "lab", ID: "t11"}, nil, r.now, &campaignPatch{Status: ptr(CampaignFinished)}); err != nil {
 		t.Fatal(err)
@@ -203,10 +203,10 @@ func TestCampaignAutoFinishReopen(t *testing.T) {
 	r.done("prove2me", "t11-a-submit-2")
 	second := r.now
 	r.setNow(second.Add(5 * time.Hour))
-	r.g.sweepCampaigns(r.now)
+	r.g.sciAPI.sweepCampaigns(r.now)
 	r.wantStatus("prove2me", "t11", CampaignRunning, nil)
 	r.setNow(second.Add(6 * time.Hour))
-	r.g.sweepCampaigns(r.now)
+	r.g.sciAPI.sweepCampaigns(r.now)
 	r.wantStatus("prove2me", "t11", CampaignFinished, &second)
 
 	// A campaign finished by hand with no started_at gets one when a task reopens it.
@@ -242,10 +242,10 @@ func TestCampaignAutoFinishGuards(t *testing.T) {
 	r.putCamp("prove2me", "t12", CampaignRunning, at(t0.Add(3*time.Hour)))
 	r.putCamp("prove2me", "t13", CampaignRunning, nil)
 	r.setNow(t0.Add(12*time.Hour - time.Second))
-	r.g.sweepCampaigns(r.now)
+	r.g.sciAPI.sweepCampaigns(r.now)
 	r.wantStatus("prove2me", "t11", CampaignRunning, nil)
 	r.setNow(t0.Add(12 * time.Hour)) // idle_hours 2 after the campaign's own change
-	r.g.sweepCampaigns(r.now)
+	r.g.sciAPI.sweepCampaigns(r.now)
 	r.wantStatus("prove2me", "t11", CampaignFinished, at(t0.Add(time.Hour)))
 	r.wantStatus("prove2me", "t12", CampaignFinished, at(t0.Add(3*time.Hour))) // its started_at, not before
 	r.wantStatus("prove2me", "t13", CampaignRunning, nil)                      // its task has no "trial" label
@@ -284,7 +284,7 @@ func TestCampaignAutoFinishSweepsAfterRestart(t *testing.T) {
 	// A new gateway reads the queue from disk; the sweep finds the task there.
 	g2 := newTestGateway(t, Config{StateDir: dir, Projects: projects})
 	defer g2.Close()
-	g2.sweepCampaigns(now.Add(7 * time.Hour))
+	g2.sciAPI.sweepCampaigns(now.Add(7 * time.Hour))
 	c, err := g2.sci.campaign("prove2me", "t11")
 	if err != nil || c.Status != CampaignFinished || !c.EndedAt.Equal(now) {
 		t.Fatalf("after a restart: %+v %v", c, err)
