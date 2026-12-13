@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -185,12 +186,9 @@ func (r *redoRig) kinds(id string) map[string]int {
 // budget is what the requester's key was charged today; it waits for a request's charge to settle
 // (it is made as the request's handler returns, just after the client has the answer).
 func (r *redoRig) budget(min int64) int64 {
-	var used int64
-	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if used = r.g.budget.used1("user-key", time.Now()); used >= min && min > 0 {
-			break
-		}
-	}
+	testkit.Within(2*time.Second, 10*time.Millisecond, func() bool {
+		return min > 0 && r.g.budget.used1("user-key", time.Now()) >= min
+	})
 	time.Sleep(50 * time.Millisecond) // and nothing more after it
 	return r.g.budget.used1("user-key", time.Now())
 }
@@ -752,7 +750,9 @@ func TestRedoNotForASlowClient(t *testing.T) {
 		}
 		return p != nil
 	})
-	time.Sleep(100 * time.Millisecond) // "Hel" taken
+	// "Hel" taken: the relay counts a chunk's text before it buffers it (onChunk), and only an attempt
+	// with text is charged.
+	waitFor(t, func() bool { return r.g.buffered.Load() > 0 })
 	p.giveUp(whyClientSlow)
 	if res := <-got; !strings.HasPrefix(res, "503 ") {
 		t.Fatalf("got %s, want 503", res)
