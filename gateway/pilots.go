@@ -38,23 +38,22 @@ import (
 	"errors"
 	"math"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/aisathome/aisathome/protocol"
 )
 
-// Pilot states.
+// Pilot states (protocol/connector.go).
 const (
-	PilotCreated      = "created"
-	PilotBound        = "bound"
-	PilotConnected    = "connected"
-	PilotDisconnected = "disconnected"
-	PilotEnded        = "ended"
+	PilotCreated      = protocol.PilotCreated
+	PilotBound        = protocol.PilotBound
+	PilotConnected    = protocol.PilotConnected
+	PilotDisconnected = protocol.PilotDisconnected
+	PilotEnded        = protocol.PilotEnded
 )
 
-var pilotStates = []string{PilotCreated, PilotBound, PilotConnected, PilotDisconnected, PilotEnded}
+var pilotStates = protocol.PilotStates() // PilotEnded last
 
 const (
 	// pilotSeenEvery: how often connected pilots record that they are still connected, so that a
@@ -62,8 +61,6 @@ const (
 	pilotSeenEvery = time.Minute
 	// pilotTimeFmt: fixed width, so the text sorts as it reads.
 	pilotTimeFmt = "2006-01-02T15:04:05.000Z"
-	// pilotListMax bounds a list of pilots.
-	pilotListMax = 500
 	// pilotConnectWindow: a bound pilot that has not connected this long after its bind no longer
 	// counts as supply in its connector's demand (connector_demand.go): its machine vanished, is
 	// off, or holds it behind other work. A healthy one connects within minutes: 4.6 minutes from
@@ -74,19 +71,13 @@ const (
 )
 
 // pilotUnconnected is the pseudo-state pilotCounts gives a bound pilot past pilotConnectWindow.
-const pilotUnconnected = "unconnected"
+const pilotUnconnected = protocol.DemandUnconnected
 
 // Close reasons a pilot sends ("pilot: <reason>", node/pilot) that end it for good.
 var pilotFinalReasons = map[string]bool{"pilot: time": true, "pilot: idle": true, "pilot: engine": true}
 
 // What a connector may report about a pilot's work unit (POST .../reported).
-var pilotOutcomes = []string{"success", "error", "cancelled", "expired"}
-
-var (
-	// extIDRe: a connector's own id for a user, host or team (BOINC's are integers). Never an email
-	// address: no '@'.
-	extIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
-)
+var pilotOutcomes = protocol.PilotOutcomes()
 
 func validPilotID(id string) bool { return protocol.ValidPilotID(id) }
 
@@ -100,43 +91,13 @@ func splitPilotCredential(cred string) (id string, ok bool) {
 // newPilotCredential makes a pilot id and its credential.
 func newPilotCredential() (id, cred string, err error) { return protocol.NewPilotCredential() }
 
-// Pilot is a pilot's record as the connector API shows it. The credential and the gateway account
-// are never in it (AccountKind says whether the account is a linked or an unclaimed one).
+// Pilot is a pilot's record: the connector API's (protocol.Pilot, which the handlers send) and what the
+// gateway keeps beside it.
 type Pilot struct {
-	ID        string `json:"id"`
-	Connector string `json:"connector"`
-	Tier      string `json:"tier,omitempty"` // the connector's pilot tier it was created for (connector.go)
-	// TargetUser and TargetHost: a chat pilot's connector user and host, which alone may take it
-	// (connector_chat.go).
-	TargetUser  string       `json:"target_user,omitempty"`
-	TargetHost  string       `json:"target_host,omitempty"`
-	State       string       `json:"state"`
-	Deadline    time.Time    `json:"deadline"`
-	User        string       `json:"user,omitempty"`
-	Host        string       `json:"host,omitempty"`
-	Team        string       `json:"team,omitempty"`
-	AccountKind string       `json:"account,omitempty"` // "linked" or "unclaimed", once bound
-	Created     time.Time    `json:"created_at"`
-	Bound       *time.Time   `json:"bound_at"`
-	First       *time.Time   `json:"first_connected_at"`
-	Connected   *time.Time   `json:"connected_at"`
-	Disconn     *time.Time   `json:"disconnected_at"`
-	Ended       *time.Time   `json:"ended_at"`
-	CloseReason string       `json:"close_reason"`
-	EndReason   string       `json:"end_reason"`
-	Connections int64        `json:"connections"`
-	ServedSec   int64        `json:"served_seconds"`
-	Requests    int64        `json:"requests"`
-	Failed      int64        `json:"failed"`
-	SelfServed  int64        `json:"self_served"`
-	Tokens      creditTokens `json:"tokens"`
-	Metered     float64      `json:"metered_credit"` // by the formula, before the caps
-	Credit      float64      `json:"credit"`         // after the caps; final only per GET .../credit
-	Withheld    string       `json:"withheld,omitempty"`
-	Agent       string       `json:"agent,omitempty"`
-	account     string       // the gateway account its bind maps to
-	seen        *time.Time   // last "still connected" mark
-	servedMs    int64        // ServedSec in milliseconds
+	protocol.Pilot
+	account  string     // the gateway account its bind maps to
+	seen     *time.Time // last "still connected" mark
+	servedMs int64      // ServedSec in milliseconds
 }
 
 func ptime(t time.Time) string { return t.UTC().Format(pilotTimeFmt) }
@@ -564,20 +525,10 @@ func (s *scienceDB) withholdPilot(id, reason string) error {
 	return nil
 }
 
-// pilotCredit is what GET .../pilots/{pid}/credit answers: the final credit, or "not yet".
-type pilotCredit struct {
-	Pilot    string     `json:"pilot"`
-	State    string     `json:"state"`
-	Final    bool       `json:"final"`
-	FinalAt  *time.Time `json:"final_at"` // when it is (or becomes) final; null while the pilot has not ended
-	Credit   *float64   `json:"credit"`   // only once final: 0 when withheld
-	Withheld string     `json:"withheld,omitempty"`
-}
-
 // creditView is p's credit as of now, final hold after its last disconnect (its connector's
 // creditHold).
-func (p *Pilot) creditView(now time.Time, hold time.Duration) pilotCredit {
-	v := pilotCredit{Pilot: p.ID, State: p.State, Withheld: p.Withheld}
+func (p *Pilot) creditView(now time.Time, hold time.Duration) protocol.PilotCredit {
+	v := protocol.PilotCredit{Pilot: p.ID, State: p.State, Withheld: p.Withheld}
 	if p.State != PilotEnded {
 		return v
 	}

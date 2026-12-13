@@ -58,19 +58,21 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
-// Request kinds and states.
+// Request kinds and states (protocol/connector.go).
 const (
-	reqCreateLink = "create_link"
-	reqClaim      = "claim"
-	reqSetEmail   = "set_email"
-	reqShowPW     = "show_password"
+	reqCreateLink = protocol.RequestCreateLink
+	reqClaim      = protocol.RequestClaim
+	reqSetEmail   = protocol.RequestSetEmail
+	reqShowPW     = protocol.RequestShowPassword
 
-	reqPending  = "pending"
-	reqVerified = "verified"
-	reqDone     = "done"
-	reqFailed   = "failed"
+	reqPending  = protocol.RequestPending
+	reqVerified = protocol.RequestVerified
+	reqDone     = protocol.RequestDone
+	reqFailed   = protocol.RequestFailed
 )
 
 const (
@@ -82,8 +84,6 @@ const (
 	connectorRequestsPerDay = 10
 	// connectorRequestsOpen: pending requests a connector may have; more wait (people try later).
 	connectorRequestsOpen = 200
-	// connectorRequestList bounds GET .../requests.
-	connectorRequestList = 50
 	// connectorRequestSweep: how often expiry and unfinished links are looked at.
 	connectorRequestSweep = time.Minute
 	// showPasswordPerDay: "Show my BOINC password" requests an account may make in 24 hours.
@@ -93,11 +93,6 @@ const (
 )
 
 var (
-	// claimKeyRe: a connector's attach-only key, "<user>_<secret>" (BOINC's weak account key is
-	// "<user id>_<32 hex>"). A user id has no '_' (extIDRe), so the first one splits it.
-	claimKeyRe = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9.:-]{0,63})_([A-Za-z0-9]{16,128})$`)
-	reqIDRe    = regexp.MustCompile(`^r-[0-9a-f]{16}$`)
-
 	errRequestOpen  = errors.New("a request is already waiting for an answer: reload this page in a few seconds")
 	errRequestLimit = errors.New("too many requests today: try again tomorrow")
 	errRequestBusy  = errors.New("too many requests are waiting right now: try again in a few minutes")
@@ -144,9 +139,9 @@ func scanRequest(r rowScanner) (*connRequest, error) {
 var errNoRequest = &taskErr{code: http.StatusNotFound, msg: "no such request"}
 
 func newRequestID() string {
-	b := make([]byte, 8)
+	b := make([]byte, protocol.RequestIDHexLen/2)
 	rand.Read(b)
-	return "r-" + hex.EncodeToString(b)
+	return protocol.RequestIDPrefix + hex.EncodeToString(b)
 }
 
 // addRequest stores a new pending request unless its account has one open (pending or verified)
@@ -200,7 +195,7 @@ func (s *scienceDB) addRequest(q *connRequest, now time.Time) error {
 
 // request returns connector's request id (connector "" matches any).
 func (s *scienceDB) request(connector, id string) (*connRequest, error) {
-	if !reqIDRe.MatchString(id) {
+	if !protocol.ValidRequestID(id) {
 		return nil, errNoRequest
 	}
 	ctx, cancel := pilotCtx()
@@ -437,33 +432,10 @@ func (s *scienceDB) accountPilots(account string, limit int) ([]*Pilot, error) {
 
 // ---------------------------------------------------------------- the connector's side
 
-// requestView is a pending request as its connector sees it: what it needs to carry it out, never
-// the account that asked.
-type requestView struct {
-	ID      string    `json:"id"`
-	Kind    string    `json:"kind"`
-	Created time.Time `json:"created_at"`
-	User    string    `json:"user,omitempty"` // set_email, show_password: the connector's user
-	// AccountKey (claim): the full account key the person gave; the connector finds the user by it.
-	// A claim without one has Email and PasswdHash instead: the user's address and password.
-	AccountKey string `json:"account_key,omitempty"`
-	UserName   string `json:"user_name,omitempty"` // create_link: the display name
-	// Email (create_link, set_email): the address to give the user; (claim, show_password) the user's.
-	Email string `json:"email,omitempty"`
-	// PasswdHash (create_link, claim): MD5 hex of the person's password followed by the lower-case
-	// address (BOINC's passwd_hash); create_link without one: the connector picks the password.
-	PasswdHash string `json:"passwd_hash,omitempty"`
-	OwnEmail   bool   `json:"own_email,omitempty"` // the address is the person's own (else pseudonymous)
-	// Consent (create_link): the person accepted the connector's terms of use on the form
-	// (ConnectorAccounts.TermsURL); BOINC: create_account.php's consent_flag and source.
-	Consent bool `json:"consent,omitempty"`
-	// CreateRequest (show_password): the create_link request that made the user without a chosen
-	// password; the connector derived that password from its id.
-	CreateRequest string `json:"create_request,omitempty"`
-}
-
-func (q *connRequest) view() requestView {
-	v := requestView{ID: q.ID, Kind: q.Kind, Created: q.Created, Email: q.Email, OwnEmail: q.OwnEmail}
+// view is a pending request as its connector sees it: what it needs to carry it out, never the account
+// that asked.
+func (q *connRequest) view() protocol.ConnectorRequest {
+	v := protocol.ConnectorRequest{ID: q.ID, Kind: q.Kind, Created: q.Created, Email: q.Email, OwnEmail: q.OwnEmail}
 	switch q.Kind {
 	case reqCreateLink:
 		v.UserName, v.PasswdHash, v.Consent = q.UserName, q.PasswdHash, q.Consent
@@ -489,16 +461,16 @@ func (g *Gateway) handleRequestList(w http.ResponseWriter, r *http.Request) {
 		taskError(w, err)
 		return
 	}
-	qs, err := g.sci.requests(c.ID, reqPending, "", connectorRequestList)
+	qs, err := g.sci.requests(c.ID, reqPending, "", protocol.RequestListMax)
 	if err != nil {
 		taskError(w, err)
 		return
 	}
-	out := make([]requestView, len(qs))
+	out := protocol.RequestList{Requests: make([]protocol.ConnectorRequest, len(qs))}
 	for i, q := range qs {
-		out[i] = q.view()
+		out.Requests[i] = q.view()
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"requests": out})
+	writeJSON(w, http.StatusOK, out)
 }
 
 var (
@@ -549,13 +521,11 @@ func (g *Gateway) handleRequestResult(w http.ResponseWriter, r *http.Request) {
 	if c == nil {
 		return
 	}
+	// Password: show_password only, never stored or logged. Reason, with ok false: a known word
+	// (reasonEmailTaken) is kept; others are ignored.
 	var body struct {
-		OK       *bool  `json:"ok"`
-		User     string `json:"user"`
-		Key      string `json:"key"`
-		Password string `json:"password"` // show_password only; never stored or logged
-		Error    string `json:"error"`
-		Reason   string `json:"reason"` // with ok false: a known word (reasonEmailTaken) is kept; others are ignored
+		protocol.RequestAnswer
+		OK *bool `json:"ok"` // in place of RequestAnswer.OK: an answer without "ok" is refused
 	}
 	if !decodeTaskBody(w, r, maxConnectorBody, &body) {
 		return
@@ -625,8 +595,7 @@ func (g *Gateway) handleRequestResult(w http.ResponseWriter, r *http.Request) {
 	user, key := q.User, ""
 	switch q.Kind {
 	case reqCreateLink, reqClaim:
-		m := claimKeyRe.FindStringSubmatch(body.Key)
-		if !extIDRe.MatchString(body.User) || m == nil || m[1] != body.User {
+		if keyUser, ok := protocol.AttachKeyUser(body.Key); !protocol.ValidExtID(body.User) || !ok || keyUser != body.User {
 			apiError(w, http.StatusBadRequest, "user (the id it made, or the account key's) and key (its attach key, \"<user>_<secret>\") are needed")
 			return
 		}
@@ -673,8 +642,7 @@ func (g *Gateway) answerRequest(w http.ResponseWriter, c *connector, id string, 
 		apiError(w, http.StatusConflict, "this request is "+q.State+" already; an answer "+what+" does not change it")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"request": map[string]any{"id": q.ID, "kind": q.Kind, "state": q.State,
-		"error": q.Error}})
+	writeJSON(w, http.StatusOK, protocol.RequestResult{Request: protocol.RequestStatus{ID: q.ID, Kind: q.Kind, State: q.State, Error: q.Error}})
 }
 
 // finishRequest links a verified request (caller holds g.linkMu). A refused link fails it; a write

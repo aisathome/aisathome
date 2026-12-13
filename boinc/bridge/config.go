@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // Config is the bridge's JSON configuration. Paths in it are as the bridge sees them (in its
@@ -133,11 +135,8 @@ type RemoteFile struct {
 }
 
 var (
-	connectorIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
-	md5Re         = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	appNameRe     = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
-	// tierNameRe: a tier's name, as the gateway's pilot_tiers allow.
-	tierNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+	md5Re     = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	appNameRe = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
 )
 
 // LoadConfig reads and checks a configuration file.
@@ -165,7 +164,7 @@ func (c *Config) check() error {
 		bad("gateway: the gateway's base URL, https://host")
 	}
 	c.Gateway = strings.TrimRight(c.Gateway, "/")
-	if !connectorIDRe.MatchString(c.Connector) {
+	if !protocol.ValidConnectorID(c.Connector) {
 		bad("connector: the connector's id at the gateway")
 	}
 	if c.KeyFile == "" {
@@ -186,13 +185,13 @@ func (c *Config) check() error {
 		}
 		names, apps := map[string]bool{}, map[string]bool{}
 		for i, t := range c.Tiers {
-			if !tierNameRe.MatchString(t.Name) {
+			if !protocol.ValidTierName(t.Name) {
 				bad("tiers[%d].name: the tier's name at the gateway (lower-case letters, digits, '_' and '-')", i)
 			}
 			if !appNameRe.MatchString(t.App) {
 				bad("tiers[%d].app: a BOINC app name", i)
 			}
-			if t.NodeTier != "" && !tierNameRe.MatchString(t.NodeTier) {
+			if t.NodeTier != "" && !protocol.ValidTierName(t.NodeTier) { // the node's tiers have the same form
 				bad("tiers[%d].node_tier: the node's tier (standard or big)", i)
 			}
 			// BOINC's database compares app names without case: Pilot and pilot are one app.

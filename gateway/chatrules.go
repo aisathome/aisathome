@@ -31,6 +31,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // OperatorTermsVersion is the version of the operator terms a node's account must have accepted. A new
@@ -305,7 +307,7 @@ func (g *Gateway) handleConnectorTerms(w http.ResponseWriter, r *http.Request) {
 	}
 	now := g.pilotNow()
 	switch {
-	case !extIDRe.MatchString(user):
+	case !protocol.ValidExtID(user):
 		apiError(w, http.StatusBadRequest, "user: the connector's own id, 1-64 letters, digits, '.', '_', ':' or '-'")
 		return
 	case !validVersion(body.Version):

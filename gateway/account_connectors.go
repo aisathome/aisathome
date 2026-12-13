@@ -20,6 +20,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // accountPilotsShown: the newest pilots the account page lists.
@@ -486,7 +488,7 @@ func (g *Gateway) handleConnectorClaim(w http.ResponseWriter, r *http.Request) {
 	key := strings.ToLower(strings.TrimSpace(r.FormValue("key")))
 	if !accountKeyRe.MatchString(key) {
 		msg := "that is not a %s account key: it is 32 letters and digits, at the top of %s's Account keys page"
-		if claimKeyRe.MatchString(key) {
+		if _, weak := protocol.AttachKeyUser(key); weak {
 			msg = "that is the weak account key, which can be shared: paste the account key at the top of %s's Account keys page instead (it proves the account is yours; %s checks it, we do not keep it)"
 			g.formError(w, r, id, fmt.Errorf(msg, c.Accounts.Name, c.Accounts.Name))
 			return

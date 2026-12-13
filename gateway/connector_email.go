@@ -28,11 +28,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // reasonEmailTaken: a connector's reason for refusing create_link because the address has a user
 // already; the page offers to link that user with its password.
-const reasonEmailTaken = "email_taken"
+const reasonEmailTaken = protocol.ReasonEmailTaken
 
 // knownAddress is the account's address the gateway knows is its own, for the "Run on BOINC" form to
 // start with: the contact address, which only ever comes from a verified source (contact.go). "" if none.

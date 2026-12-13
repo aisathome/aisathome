@@ -1120,7 +1120,8 @@ Connectors need accounts (a pilot serves as an account's node) and work best wit
 ### The connector API
 
 All with `Authorization: Bearer <connector key>`, JSON bodies (`application/json`, unknown fields
-refused):
+refused). The paths, bodies and answers are defined once in Go, in `protocol/connector.go`, which the
+gateway and the BOINC bridge both use ([PROTOCOL.md](../protocol/PROTOCOL.md), "Connector API"):
 
 | Call | What |
 |---|---|

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 var ctx = context.Background()
@@ -167,7 +169,7 @@ func TestSyncBindsThenReports(t *testing.T) {
 	if len(r.gw.reported) != 0 {
 		t.Fatalf("reported running pilots: %v", r.gw.reported)
 	}
-	r.gw.pilots[ids[0]].State = pilotConnected
+	r.gw.pilots[ids[0]].State = protocol.PilotConnected
 	r.boinc.setJob(ids[0], Job{HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeSuccess, User: 7, Host: 9, Team: 3})
 	r.boinc.setJob(ids[1], Job{HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeNoReply, User: 8, Host: 10})
 	if err := r.b.Sync(ctx); err != nil {
@@ -191,7 +193,7 @@ func TestSyncPilotSentToAHeldHost(t *testing.T) {
 	if err := r.b.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if r.b.st.held != 1 || r.b.st.bound != 2 || r.gw.pilots[ids[0]].State != pilotEnded || r.gw.pilots[ids[1]].State != pilotBound {
+	if r.b.st.held != 1 || r.b.st.bound != 2 || r.gw.pilots[ids[0]].State != protocol.PilotEnded || r.gw.pilots[ids[1]].State != protocol.PilotBound {
 		t.Fatalf("held %d, bound %d, states %s %s", r.b.st.held, r.b.st.bound, r.gw.pilots[ids[0]].State, r.gw.pilots[ids[1]].State)
 	}
 	if len(r.boinc.cancelled) != 0 || len(r.gw.reported) != 0 {
@@ -244,8 +246,8 @@ func TestSyncCancelsAPilotThatNeverConnected(t *testing.T) {
 	if err := r.b.Sync(ctx); err != nil { // binds all three
 		t.Fatal(err)
 	}
-	r.gw.pilots[ids[1]].State = pilotDisconnected // it connected, then BOINC suspended it
-	r.clk.add(r.cfg.unconnected() - time.Minute)  // still downloading, perhaps
+	r.gw.pilots[ids[1]].State = protocol.PilotDisconnected // it connected, then BOINC suspended it
+	r.clk.add(r.cfg.unconnected() - time.Minute)           // still downloading, perhaps
 	if err := r.b.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +311,7 @@ func TestSyncEndsPilotsWithoutAWorkUnit(t *testing.T) {
 	r.gw.mu.Lock()
 	// A pilot the gateway made whose work unit the bridge never made (it stopped in between).
 	r.gw.n++
-	r.gw.pilots["p-0000000000aa"] = &Pilot{ID: "p-0000000000aa", State: pilotCreated, Created: r.clk.now(), Deadline: r.clk.now().Add(time.Hour * 100)}
+	r.gw.pilots["p-0000000000aa"] = &Pilot{ID: "p-0000000000aa", State: protocol.PilotCreated, Created: r.clk.now(), Deadline: r.clk.now().Add(time.Hour * 100)}
 	r.gw.order = append(r.gw.order, "p-0000000000aa")
 	r.gw.mu.Unlock()
 	r.b.Sync(ctx)
@@ -699,8 +701,8 @@ func TestRunOnBOINCRefusals(t *testing.T) {
 	if err := r.b.Requests(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if a := r.gw.answers["r-0000000000000003"]; a.OK || a.Reason != reasonEmailTaken || !strings.Contains(a.Error, "link it with its password") {
-		t.Errorf("an address with a user already: %+v, want the reason %q", a, reasonEmailTaken)
+	if a := r.gw.answers["r-0000000000000003"]; a.OK || a.Reason != protocol.ReasonEmailTaken || !strings.Contains(a.Error, "link it with its password") {
+		t.Errorf("an address with a user already: %+v, want the reason %q", a, protocol.ReasonEmailTaken)
 	}
 	for id, want := range map[string]string{"r-0000000000000004": "no address",
 		"r-0000000000000005": "BOINC's form", "r-0000000000000006": "BOINC site", "r-0000000000000007": "does not know"} {
