@@ -42,7 +42,6 @@ func statsServe(t *testing.T, g *Gateway) serveCapacity {
 // operations page's health warning, and one WARN line for any number of refusals (rate-limited). Once a
 // node's operator accepts, the chat is placed and the signal says 1.
 func TestServeCapacityOperatorTerms(t *testing.T) {
-	finalTerms(t)
 	logs := &syncBuf{}
 	g, err := New(Config{StateDir: t.TempDir()}, slog.New(slog.NewTextHandler(logs, nil)))
 	if err != nil {
@@ -127,29 +126,30 @@ func TestServeCapacityOperatorTerms(t *testing.T) {
 // Every rule that keeps a node from people's requests shows in the counts and names its reason: the
 // own-only switch, a draft of the operator terms, a pilot's science-only switch, a pilot not ready.
 func TestServeCapacityReasons(t *testing.T) {
-	finalTerms(t)
 	s := newStickyRig(t)
 	g := s.g
 	n := s.node("n", "op-n", 0)
 	g.editRoutingForTest(func(*routingView) {
 		n.routing.rules = nodeRules{terms: true}
 	})
-	check := func(name string, chat, science int, reason string) {
+	checkOn := func(g *Gateway, name string, chat, science int, reason string) {
 		t.Helper()
 		c, online, why := g.serveCapacity(time.Now())
 		if online != 1 || c.Chat != chat || c.Science != science || (reason != "" && why[reason] != 1) {
 			t.Errorf("%s: %+v online %d why %v; want chat %d science %d why %s", name, c, online, why, chat, science, reason)
 		}
 	}
+	check := func(name string, chat, science int, reason string) {
+		t.Helper()
+		checkOn(g, name, chat, science, reason)
+	}
 	check("accepted", 1, 1, "")
 
-	old := OperatorTermsVersion
-	OperatorTermsVersion = "draft-x"
-	g.editRoutingForTest(func(*routingView) {
-		n.routing.rules = nodeRules{terms: false} // a draft is accepted by nobody (rulesFor)
-	})
-	check("draft terms", 0, 1, whyTermsDraft)
-	OperatorTermsVersion = old
+	// A gateway whose operator terms are a draft: its node's rules say no terms, as a draft is accepted
+	// by nobody (rulesFor).
+	d := newStickyRigCfg(t, Config{OperatorTermsVersion: "draft-x"})
+	d.node("n", "op-n", 0)
+	checkOn(d.g, "draft terms", 0, 1, whyTermsDraft)
 
 	g.editRoutingForTest(func(*routingView) {
 		n.routing.rules = nodeRules{terms: true}

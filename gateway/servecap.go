@@ -85,13 +85,14 @@ func (g *Gateway) serveCapacity(now time.Time) (c serveCapacity, online int, why
 		if why == nil {
 			why = map[string]int{}
 		}
-		why[noChatWhy(chat, n, now)]++
+		why[noChatWhy(chat, n, now, g.cfg.termsVersion())]++
 	}
 	return c, online, why
 }
 
-// noChatWhy names why rt (a stranger's chat) may not go to n. Caller holds g.mu.
-func noChatWhy(rt *route, n *nodeConn, now time.Time) string {
+// noChatWhy names why rt (a stranger's chat) may not go to n; terms is the operator terms version in
+// force. Caller holds g.mu.
+func noChatWhy(rt *route, n *nodeConn, now time.Time, terms string) string {
 	switch {
 	case rt.ownOnly():
 		return whyOwnOnly
@@ -103,7 +104,7 @@ func noChatWhy(rt *route, n *nodeConn, now time.Time) string {
 		return whyAnon
 	case rt.scienceGated(n):
 		return whyScience
-	case rt.gatedBy(n) && !termsFinal():
+	case rt.gatedBy(n) && !termsFinal(terms):
 		return whyTermsDraft
 	case rt.gatedBy(n):
 		return whyTerms

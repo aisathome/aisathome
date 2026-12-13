@@ -162,9 +162,7 @@ func TestOpsPageShowsHolds(t *testing.T) {
 // site can make the admin's browser do it, and a hold newer than the page stays. The clear is
 // logged with node, rule and the admin's pseudonym only.
 func TestOpsPageClearsAHold(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	a := newAcctRigWith(t, 100, nil, withProjects)
 	admin, _ := a.signIn(t, 1)
 	user, _ := a.signIn(t, 2)

@@ -963,7 +963,7 @@ func TestAccountSettingsAPI(t *testing.T) {
 		!strings.Contains(w.Body.String(), `{\"serve\": \"chat\"}`) {
 		t.Fatalf("pilots-only opt-in on an account that chose science: HTTP %d %s", w.Code, w.Body)
 	}
-	if a, _, _ := r.g.accounts.Get("gh:7"); a.Serve != ServeScience || !a.ServeAsk || a.servesChat() {
+	if a, _, _ := r.g.accounts.Get("gh:7"); a.Serve != ServeScience || !a.ServeAsk || a.servesChat(OperatorTermsVersion) {
 		t.Fatalf("a refused pilots-only opt-in changed the account: %+v", a)
 	}
 	// The new name chooses for all the machines, with the kept terms.

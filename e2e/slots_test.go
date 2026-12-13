@@ -266,9 +266,7 @@ func TestCancelledSlotWaitsForTheEngine(t *testing.T) {
 // A node that never ends a cancelled request (an older or broken one) does not hold its slot
 // for good: it is freed after cancel_ack_timeout_seconds, with a warning.
 func TestCancelledSlotFreedForSilentNode(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	r := newRigCfg(t, func(c *gateway.Config) { c.CancelAckTimeoutSec = 1 })
 	cancels := scriptNode(t, r, func(_ *websocket.Conn, write func(protocol.Msg), id string) {
 		write(chunkMsg(id, "Hello")) // and nothing more, not even after the cancel

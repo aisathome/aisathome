@@ -213,11 +213,8 @@ func TestShowBOINCPasswordDroppedByNewerRequests(t *testing.T) {
 // Migration 7 makes the requests table again (the new kind): the rows and their consent stay, the new
 // columns start empty, and a show_password request can be stored.
 func TestConnectorRequestsMigration7(t *testing.T) {
-	all := scienceMigrations
-	defer func() { scienceMigrations = all }()
 	dir := t.TempDir()
-	scienceMigrations = all[:6]
-	s, err := openScienceDB(dir)
+	s, err := openScienceDBWith(dir, scienceMigrations[:6])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +225,6 @@ func TestConnectorRequestsMigration7(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.close()
-	scienceMigrations = all
 	if s, err = openScienceDB(dir); err != nil {
 		t.Fatal(err)
 	}

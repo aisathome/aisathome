@@ -340,9 +340,7 @@ var emIDRe = regexp.MustCompile(`^em:[0-9a-f]{32}$`)
 // ---------------------------------------------------------------- tests
 
 func TestEmailSignInByCode(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	e := newEmailRig(t, 100, nil)
 	const addr = "Some.One+x@Example.org"
 
@@ -744,9 +742,7 @@ func TestEmailOnSignInPage(t *testing.T) {
 
 // Without STARTTLS nothing is sent, and the log names no address.
 func TestEmailRequiresSTARTTLS(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	e := newEmailRigSMTP(t, 100, newFakeSMTP(t, true), &fakeClock{t: time.Now()}, nil)
 	e.request(t, "plain@example.org")
 	waitFor(t, func() bool { return strings.Contains(logs.String(), "email not sent") })

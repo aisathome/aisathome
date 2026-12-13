@@ -2,6 +2,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -21,8 +22,12 @@ type stickyRig struct {
 	g *Gateway
 }
 
-func newStickyRig(t *testing.T) *stickyRig {
-	g, err := New(Config{StateDir: t.TempDir()}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+func newStickyRig(t *testing.T) *stickyRig { return newStickyRigCfg(t, Config{}) }
+
+// newStickyRigCfg is newStickyRig with a config (its state_dir, if empty, a temporary one).
+func newStickyRigCfg(t *testing.T, cfg Config) *stickyRig {
+	cfg.StateDir = cmp.Or(cfg.StateDir, t.TempDir())
+	g, err := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -42,8 +42,8 @@ import (
 )
 
 // campaignSweepEvery: how often idle campaigns are looked for; the idle time is hours, so a few
-// minutes late is fine. A variable for the tests.
-var campaignSweepEvery = 5 * time.Minute
+// minutes late is fine. Config.CampaignSweepEvery replaces it in tests.
+const campaignSweepEvery = 5 * time.Minute
 
 const (
 	// defaultAutoFinishIdle: a campaign_auto_finish without idle_hours.

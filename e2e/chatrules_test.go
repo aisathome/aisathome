@@ -24,7 +24,10 @@ const rulesSciKey = "ak-e2e-rules-science-key-0123456789abcdefgh"
 
 // rulesRig: accounts, the chat rules on (as by default), a science project, a "boinc" connector with
 // chat on pilots, and no nodes. It returns the config for a restart.
-func rulesRig(t *testing.T) (*acctRig, *gateway.Config) {
+func rulesRig(t *testing.T) (*acctRig, *gateway.Config) { t.Helper(); return rulesRigCfg(t, nil) }
+
+// rulesRigCfg is rulesRig with a hook to adjust the gateway config further.
+func rulesRigCfg(t *testing.T, mod func(*gateway.Config)) (*acctRig, *gateway.Config) {
 	t.Helper()
 	var cfg *gateway.Config
 	a := newAcctRigNodes(t, 100, nil, func(c *gateway.Config) {
@@ -33,6 +36,9 @@ func rulesRig(t *testing.T) (*acctRig, *gateway.Config) {
 		c.Projects = []gateway.Project{{ID: "lab", KeySHA256: []string{sha(rulesSciKey)}}}
 		c.Connectors = []gateway.Connector{{ID: "boinc", KeySHA256: []string{sha(connectorKey)}, MaxPilots: 5, PilotsChatEnabled: true}}
 		c.QueueTimeoutSec = 2
+		if mod != nil {
+			mod(c)
+		}
 	})
 	return a, cfg
 }
@@ -275,10 +281,7 @@ func TestChatRulesOlderNodesBanner(t *testing.T) {
 
 // While the operator terms are a draft, accepting them lets no node serve people's requests.
 func TestChatRulesDraftTerms(t *testing.T) {
-	old := gateway.OperatorTermsVersion
-	gateway.OperatorTermsVersion = "draft-2026-12-01"
-	t.Cleanup(func() { gateway.OperatorTermsVersion = old }) // registered first: runs after the gateway closed
-	a, _ := rulesRig(t)
+	a, _ := rulesRigCfg(t, func(c *gateway.Config) { c.OperatorTermsVersion = "draft-2026-12-01" })
 	sA, tokA, idA := a.operator(t, 1) // creating the node records an acceptance of the draft
 	_, keyB := a.apiUser(t, 2)
 	if x := snap(a).Find("gh:1"); x.OperatorTerms == nil || x.OperatorTerms.Version != "draft-2026-12-01" {
@@ -321,7 +324,7 @@ func TestChatRulesSurviveRestart(t *testing.T) {
 	a.acceptTerms(t, sA)
 	a.g.Close()
 
-	g2, err := gateway.New(*cfg, quiet())
+	g2, err := gateway.New(*cfg, quiet(t))
 	if err != nil {
 		t.Fatal(err)
 	}

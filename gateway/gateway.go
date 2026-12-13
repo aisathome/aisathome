@@ -225,6 +225,7 @@ func (g *Gateway) setup(cfg Config) (err error) {
 		if g.accounts, err = OpenAccountStore(g.acfg.File); err != nil {
 			return err
 		}
+		g.accounts.terms = cfg.termsVersion()
 		if why := g.accounts.NewerFile(); why != "" {
 			log.Error("ACCOUNTS FILE FROM A NEWER RELEASE: accounts are read, and every change to them (sign-ups, "+
 				"keys, nodes, settings, holds) is refused until this gateway is the release that wrote the file",
@@ -341,7 +342,7 @@ func (g *Gateway) startBackground() {
 	// Final pilot credit goes into the ledger (pilot_ledger.go).
 	g.every(cmp.Or(g.cfg.PilotLedgerEvery, pilotLedgerEvery), func() { ledgerFinalPilots(g) })
 	g.every(connectorRequestSweep, g.sweepRequests)
-	g.every(campaignSweepEvery, func() { g.sweepCampaigns(g.tasks.now()) }) // campaign_auto_finish
+	g.every(cmp.Or(g.cfg.CampaignSweepEvery, campaignSweepEvery), func() { g.sweepCampaigns(g.tasks.now()) }) // campaign_auto_finish
 	if g.cfg.StateDir != "" {
 		g.every(saveEvery, func() {
 			if err := g.budget.save(); err != nil {

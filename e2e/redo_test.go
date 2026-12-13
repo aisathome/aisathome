@@ -70,7 +70,7 @@ func TestRedoWhenANodeStopsMidAnswer(t *testing.T) {
 			cfg := node.Config{NodeID: "pilot-a", Token: "node-token", Upstream: pacedEngine(t, c.first, 50*time.Millisecond, 200, hit).URL,
 				Models:     []protocol.ModelInfo{{Name: "qwen3.8-27b-q4", Roles: []string{"deep"}, Slots: 2, Ctx: 32768}},
 				GatewayURL: "ws" + strings.TrimPrefix(r.gw.URL, "http") + "/v1/node/connect", HealthInterval: 50 * time.Millisecond}
-			pilot := node.New(cfg, quiet())
+			pilot := node.New(cfg, quiet(t))
 			go pilot.Run(ctx)
 			r.waitNodes(t, 1)
 

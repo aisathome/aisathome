@@ -271,7 +271,7 @@ func TestAnonRoutes(t *testing.T) {
 	if !agents.allows(n, now) {
 		t.Error("science agents in probation refused despite the project's exception")
 	}
-	if noChatWhy(&route{class: ClassChat, rules: true}, n, now) != whyAnon {
+	if noChatWhy(&route{class: ClassChat, rules: true}, n, now, OperatorTermsVersion) != whyAnon {
 		t.Error("the serve capacity does not name a node without an account")
 	}
 	// Its account never counts as having accepted the operator terms, even with a record.

@@ -37,9 +37,7 @@ func echoErrorEngine() *httptest.Server {
 }
 
 func TestEngineErrorTextIsNotLoggedOrForwarded(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	r := newRig(t, echoErrorEngine())
 	resp := r.do(t, "POST", "/v1/chat/completions", "user-key",
 		`{"model":"deep","messages":[{"role":"user","content":"`+promptMarker+`"}]}`)
@@ -167,9 +165,7 @@ func rawNode(t *testing.T, r *rig, id string) {
 // The gateway's own defence: even a node that sends prompt text in errors gets it neither
 // logged nor forwarded.
 func TestGatewayDoesNotLogNodeErrorText(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	r := newRigCfg(t, nil)
 	rawNode(t, r, "old-node")
 	r.waitNodes(t, 1)

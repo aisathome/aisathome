@@ -626,9 +626,7 @@ func TestSquatterIsToldIDIsReserved(t *testing.T) {
 // The gateway records the version a node reports: it logs it on connect and shows it on the
 // account page while the node is connected. A version that is not a plain name is not kept.
 func TestNodeVersionLoggedAndShown(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	a := nodeRig(t, nil)
 	s, _ := a.signIn(t, 1)
 	token, id, _ := a.addNode(t, s, "")
@@ -670,9 +668,7 @@ func TestNodeVersionLoggedAndShown(t *testing.T) {
 // Two clients running with one node token and id replace each other's connection in turn.
 // The gateway warns once it has happened a few times in a row; an ordinary reconnect does not.
 func TestReplacingConnectionsWarn(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	r := newRig(t)
 	const warning = "node connections keep replacing each other"
 	connect := func(n int) {

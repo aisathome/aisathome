@@ -250,7 +250,11 @@ type scienceDB struct {
 
 // openScienceDB opens (or creates) dir/science.db and brings its schema up to date; dir "" opens
 // one in memory. Nothing is left open when it fails.
-func openScienceDB(dir string) (_ *scienceDB, err error) {
+func openScienceDB(dir string) (*scienceDB, error) { return openScienceDBWith(dir, scienceMigrations) }
+
+// openScienceDBWith is openScienceDB with the schema's versions given: tests of a migration open a
+// database at an older version with a prefix of scienceMigrations.
+func openScienceDBWith(dir string, migrations []string) (_ *scienceDB, err error) {
 	// A plain name: the driver takes the query off before SQLite sees the file name.
 	path, dsn := "", ":memory:?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=temp_store(MEMORY)&_pragma=secure_delete(1)&_txlock=immediate"
 	if dir != "" {
@@ -288,7 +292,7 @@ func openScienceDB(dir string) (_ *scienceDB, err error) {
 				path, check, err, scienceBackupPrefix, scienceBackupSuffix)
 		}
 	}
-	if err := migrateScience(ctx, db); err != nil {
+	if err := migrateScience(ctx, db, migrations); err != nil {
 		return nil, fmt.Errorf("science database %s: %w", path, err)
 	}
 	s := &scienceDB{db: db, path: path}
@@ -298,21 +302,22 @@ func openScienceDB(dir string) (_ *scienceDB, err error) {
 	return s, nil
 }
 
-// migrateScience applies the migrations the database has not had yet.
-func migrateScience(ctx context.Context, db *sql.DB) error {
+// migrateScience applies the migrations (scienceMigrations, or a prefix of it in tests) the database
+// has not had yet.
+func migrateScience(ctx context.Context, db *sql.DB, migrations []string) error {
 	var v int
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v > len(scienceMigrations) {
-		return fmt.Errorf("schema version %d is newer than this gateway's (%d): run the newer gateway or restore a copy", v, len(scienceMigrations))
+	if v > len(migrations) {
+		return fmt.Errorf("schema version %d is newer than this gateway's (%d): run the newer gateway or restore a copy", v, len(migrations))
 	}
-	for i := v; i < len(scienceMigrations); i++ {
+	for i := v; i < len(migrations); i++ {
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, scienceMigrations[i]); err != nil {
+		if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {
 			tx.Rollback()
 			return fmt.Errorf("migration %d: %w", i+1, err)
 		}

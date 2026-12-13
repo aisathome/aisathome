@@ -357,11 +357,14 @@ type AccountStore struct {
 	held   map[string]bool     // node id → held by a guard
 
 	own func(account string) bool // the project's own accounts, for the funnel counts (SetOwn)
+	// terms is the operator terms version accounts must have accepted: OperatorTermsVersion, or the
+	// gateway config's stand-in (Config.OperatorTermsVersion, tests), set before the store is used.
+	terms string
 }
 
 // OpenAccountStore opens (or starts) the accounts file at path.
 func OpenAccountStore(path string) (*AccountStore, error) {
-	s := &AccountStore{path: path}
+	s := &AccountStore{path: path, terms: OperatorTermsVersion}
 	err := s.update(func(f *AccountsFile) error { f.startFunnel(time.Now()); return nil })
 	if errors.Is(err, ErrAccountsNewer) {
 		// A file from a newer release that the start would change (it has no funnel counters): it is
