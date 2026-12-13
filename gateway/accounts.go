@@ -26,6 +26,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // AccountsConfig enables accounts. Everything about who may use the network lives in the
@@ -822,13 +824,7 @@ func (s *AccountStore) SetRouting(routing string) error {
 }
 
 // newAPIKey returns an "ak-" key, the form the gateway's redaction recognises.
-func newAPIKey() (string, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return "ak-" + base64.RawURLEncoding.EncodeToString(b), nil
-}
+func newAPIKey() (string, error) { return protocol.NewAPIKey() }
 
 // ---------------------------------------------------------------- sessions
 

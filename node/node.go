@@ -200,53 +200,31 @@ func New(cfg Config, log *slog.Logger) *Agent {
 }
 
 // PilotNodeID returns the node id carried by a pilot's credential: "pc-<12 hex>.<secret>", whose
-// node id is the pilot's, "p-" and those 12 hex digits.
+// node id is the pilot's, "p-" and those 12 hex digits (protocol.SplitPilotCredential; the secret is
+// not checked).
 func PilotNodeID(cred string) (string, bool) {
-	rest, ok := strings.CutPrefix(cred, "pc-")
-	if !ok {
-		return "", false
-	}
-	h, _, ok := strings.Cut(rest, ".")
-	if !ok || len(h) != 12 || strings.Trim(h, "0123456789abcdef") != "" {
-		return "", false
-	}
-	return "p-" + h, true
+	id, _, ok := protocol.SplitPilotCredential(cred)
+	return id, ok
 }
 
 // IssuedPilotCredential reports whether cred has exactly the form the gateway issues a pilot
-// (gateway/pilots.go newPilotCredential): "pc-", 12 lowercase hex digits, ".", and 43 base64url
+// (protocol.NewPilotCredential): "pc-", 12 lowercase hex digits, ".", and 43 base64url
 // characters (32 random bytes, no padding). The BOINC pilot refuses anything else before it dials:
 // its credential is a file the work unit brings, and no other content may reach an Authorization
 // header.
 func IssuedPilotCredential(cred string) bool {
-	if len(cred) != len("pc-")+12+len(".")+IssuedTokenSecretLen {
-		return false
-	}
-	if _, ok := PilotNodeID(cred); !ok {
-		return false
-	}
-	return base64URL(cred[len("pc-")+12+len("."):])
-}
-
-// base64URL reports whether s holds only unpadded base64url characters.
-func base64URL(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !('A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_') {
-			return false
-		}
-	}
-	return true
+	_, ok := protocol.IssuedPilotCredentialID(cred)
+	return ok
 }
 
 // IssuedTokenNodeID returns the node id of a token that has exactly the form the gateway issues
-// (gateway/nodes.go newNodeToken): "nt-n-" and 8 lowercase hex digits, ".", and 43 base64url
+// (protocol.NewNodeToken): "nt-n-" and 8 lowercase hex digits, ".", and 43 base64url
 // characters (32 random bytes, no padding). Anything else is refused: a token handed over by a
 // gateway is written into systemd's EnvironmentFile (token.env), where a newline, a space or a
 // quote would change what the service gets.
 func IssuedTokenNodeID(token string) (string, bool) {
-	id, ok := issuedToken(token)
-	if !ok || Anonymous(token) {
+	id, ok := protocol.IssuedNodeTokenID(token)
+	if !ok || protocol.AnonNodeID(id) {
 		return "", false
 	}
 	return id, true
@@ -255,8 +233,8 @@ func IssuedTokenNodeID(token string) (string, bool) {
 // IssuedAnonTokenNodeID is IssuedTokenNodeID for a node without an account's token, as the gateway
 // issues it on registration: "nt-a-" and 8 lowercase hex digits, ".", and 43 base64url characters.
 func IssuedAnonTokenNodeID(token string) (string, bool) {
-	id, ok := issuedToken(token)
-	if !ok || !Anonymous(token) {
+	id, ok := protocol.IssuedNodeTokenID(token)
+	if !ok || !protocol.AnonNodeID(id) {
 		return "", false
 	}
 	return id, true
@@ -264,49 +242,23 @@ func IssuedAnonTokenNodeID(token string) (string, bool) {
 
 // IssuedAnyTokenNodeID accepts either issued form (IssuedTokenNodeID, IssuedAnonTokenNodeID): what may
 // be written into token.env.
-func IssuedAnyTokenNodeID(token string) (string, bool) { return issuedToken(token) }
-
-// issuedToken checks the issued form of either kind of node token.
-func issuedToken(token string) (string, bool) {
-	id, ok := TokenNodeID(token)
-	if !ok {
-		return "", false
-	}
-	secret := token[len("nt-")+len(id)+len("."):]
-	if len(secret) != IssuedTokenSecretLen || !base64URL(secret) {
-		return "", false
-	}
-	return id, true
-}
+func IssuedAnyTokenNodeID(token string) (string, bool) { return protocol.IssuedNodeTokenID(token) }
 
 // IssuedTokenSecretLen is the length of the secret in a gateway-issued node token: 32 bytes in
 // unpadded base64url.
-const IssuedTokenSecretLen = 43
+const IssuedTokenSecretLen = protocol.SecretLen
 
 // TokenNodeID returns the node id carried by a token from the account page:
 // "nt-<id>.<secret>", where the id is "n-" and 8 hex digits; or, for a node without an account
-// (registered by the installer, science only), "a-" and 8 hex digits.
-func TokenNodeID(token string) (string, bool) {
-	rest, ok := strings.CutPrefix(token, "nt-")
-	if !ok {
-		return "", false
-	}
-	id, _, ok := strings.Cut(rest, ".")
-	h, isID := strings.CutPrefix(id, "n-")
-	if !isID {
-		h, isID = strings.CutPrefix(id, "a-")
-	}
-	if !ok || !isID || len(h) != 8 || strings.Trim(h, "0123456789abcdef") != "" {
-		return "", false
-	}
-	return id, true
-}
+// (registered by the installer, science only), "a-" and 8 hex digits (protocol.NodeTokenID; the
+// secret is not checked).
+func TokenNodeID(token string) (string, bool) { return protocol.NodeTokenID(token) }
 
 // Anonymous reports whether token is a node without an account's (its id is "a-<8 hex>"): it serves
 // science only, earns no credit, and `aisathome-node link` moves it to an account.
 func Anonymous(token string) bool {
 	id, ok := TokenNodeID(token)
-	return ok && strings.HasPrefix(id, "a-")
+	return ok && protocol.AnonNodeID(id)
 }
 
 // Run connects to the gateway and serves until ctx is cancelled, reconnecting with backoff.

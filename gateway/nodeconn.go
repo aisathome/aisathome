@@ -348,7 +348,7 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 	var pl *pilotLogin
 	var tok NodeToken
 	var account string
-	if strings.HasPrefix(token, "pc-") { // a pilot's credential (pilot_nodes.go)
+	if protocol.KindOf(token) == protocol.KindPilotCredential { // a pilot's credential (pilot_nodes.go)
 		var status int
 		var why string
 		if pl, status, why = g.authPilot(token); pl == nil {

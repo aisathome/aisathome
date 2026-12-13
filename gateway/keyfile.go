@@ -4,14 +4,14 @@ package gateway
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // A keys file holds per-user API keys that the operator manages with
@@ -35,7 +35,7 @@ type KeysFile struct {
 
 // keyPrefixLen: "ak-" plus 8 characters (48 bits) is enough to name a key, far too little
 // to guess it.
-const keyPrefixLen = 11
+const keyPrefixLen = len(protocol.APIKeyPrefix) + 8
 
 // LoadKeysFile reads a keys file. A missing file has no keys.
 func LoadKeysFile(path string) (KeysFile, error) {
@@ -82,11 +82,10 @@ func (f *KeysFile) Add(info KeyInfo, now time.Time) (string, error) {
 		return "", errors.New("a key needs a user")
 	}
 	for {
-		b := make([]byte, 32)
-		if _, err := rand.Read(b); err != nil {
+		key, err := protocol.NewAPIKey()
+		if err != nil {
 			return "", err
 		}
-		key := "ak-" + base64.RawURLEncoding.EncodeToString(b)
 		if f.find(key[:keyPrefixLen]) >= 0 { // prefixes name keys; keep them unique
 			continue
 		}
