@@ -531,3 +531,36 @@ func TestToolChoiceRedacted(t *testing.T) {
 		t.Fatalf("not redacted (%d placeholders): %s", len(r.byPH), b)
 	}
 }
+
+// A private key block shows a node only its armour and a placeholder, however its lines are written: a JSON key
+// file's escaped "\n", an .env value on one line, or key data on an armour's own line. A plain answer gets it back.
+func TestPrivateKeyOnOneLineRedacted(t *testing.T) {
+	data := "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" + strings.Repeat("Kb7x", 12)
+	for name, key := range map[string]string{
+		"lines":         "-----BEGIN PRIVATE KEY-----\n" + data + "\n-----END PRIVATE KEY-----",
+		"escaped lines": `-----BEGIN PRIVATE KEY-----\n` + data + `\n-----END PRIVATE KEY-----\n`,
+		"one line":      "-----BEGIN RSA PRIVATE KEY----- " + data + " -----END RSA PRIVATE KEY-----",
+		"data on BEGIN": "-----BEGIN PRIVATE KEY-----" + data + "\n-----END PRIVATE KEY-----",
+		"data on END":   "-----BEGIN PRIVATE KEY-----\n" + data + "-----END PRIVATE KEY-----",
+	} {
+		r := newRedactor()
+		r.restoreOn = true // as a request that asks for its secrets back in the answer
+		text := `{"type": "service_account", "private_key": "` + key + `", "client_email": "x"}`
+		out := r.redactText(text)
+		if strings.Contains(out, data[:24]) || strings.Contains(out, data[len(data)-24:]) {
+			t.Errorf("%s: key data reaches the node: %s", name, out)
+			continue
+		}
+		if !strings.Contains(out, "REDACTEDKEY") || !strings.Contains(out, "PRIVATE KEY-----") {
+			t.Errorf("%s: placeholder lost its armour: %s", name, out)
+		}
+		// The answer gets the key back where the text is plain (restoreField: never into URL-like or escaped text).
+		if strings.Contains(key, `\`) {
+			continue
+		}
+		plain := "here it is " + key + " as asked"
+		if back := r.restore(r.redactText(plain)); back != plain {
+			t.Errorf("%s: not restored:\n got %s\nwant %s", name, back, plain)
+		}
+	}
+}
