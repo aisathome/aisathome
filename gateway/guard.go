@@ -30,6 +30,7 @@ import (
 	"io"
 	"net/netip"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -609,7 +610,9 @@ var cmdLines = strings.NewReplacer("\\\r\n", " ", "\\\n", " ", "\r\n", "\n", "\r
 var shellShebang = regexp.MustCompile(`^#!\s*(?:\S*/)?(?:env\s+(?:-\S+\s+)*)?(?:ba|z|da|k|c|tc|fi|a)?sh\b|^#!\s*(?:\S*/)?(?:env\s+)?pwsh\b`)
 
 // stringsIn lists the strings in a JSON value: the value itself, or those in an array or object,
-// in order.
+// an array's in its order and an object's by key. Never in map order: the strings are joined into
+// one command text, where a line continuation joins a string to the next, so another order could
+// give the same call another verdict.
 func stringsIn(v any) []string { return appendStrings(nil, v) }
 
 // appendStrings appends the strings in v to out: one slice for all levels, so deep nesting costs
@@ -623,8 +626,13 @@ func appendStrings(out []string, v any) []string {
 			out = appendStrings(out, e)
 		}
 	case map[string]any:
-		for _, e := range x {
-			out = appendStrings(out, e)
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			out = appendStrings(out, x[k])
 		}
 	}
 	return out
