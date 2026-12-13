@@ -590,6 +590,27 @@ class Session(Tmp):
         c = rounds.classify_round(s.raw, again, "no_solution")
         self.assertEqual((c["unscored"], c["gateway_errors"], c["round_steps"]), ("infra", 1, 3))
 
+    def test_a_retried_followup_is_told_its_own_steps_left(self):
+        """A retry's step cap counts from its own start: when it stops on the step limit early, the prompt to
+        go on names the steps left of that cap, not of the round's first attempt too."""
+        s = self.make(self.EV, timing=loop.Timing(poll_s=0.05, max_resumes=0, gateway_backoff_s=0))
+        loop.run_session(s, "https://api.example.org/v1", None, "m", 10, 20)
+        err = ('{"type":"error","timestamp":1,"sessionID":"ses_x","error":{"type":"provider.internal",'
+               '"message":"no node serving m","status":503}}')
+        steps = ('import sys, time\nt = int(time.time()*1000)\n'
+                 'sys.stdout.write(\'{"type":"step_start","timestamp":%d,"sessionID":"ses_x"}\\n'
+                 '{"type":"step_finish","timestamp":%d,"sessionID":"ses_x","part":{}}\\n\' % (t, t) * {n})\n')
+        s.command = lambda m, sid: [sys.executable, "-c", steps.replace("{n}", "3") + f'sys.stdout.write({err!r} + "\\n")\n']
+        loop.run_session(s, "https://api.example.org/v1", None, "m", 10, 20, followup="fix it")   # 3 steps, then 503
+        stop = ('sys.stdout.write(\'{"type":"step_start","timestamp":%d,"sessionID":"ses_x"}\\n'
+                '{"type":"text","timestamp":%d,"sessionID":"ses_x","part":{"text":"I reached the maximum steps."}}\\n\' % (t, t))\n')
+        said = []
+        s.command = lambda m, sid: said.append(m) or [sys.executable, "-c", steps.replace("{n}", "1") + stop]
+        loop.run_session(s, "https://api.example.org/v1", None, "m", 10, 20, resume=True, retry=True)
+        told = [m for m in said if "of your steps are left" in m]
+        self.assertEqual(len(told), 1, said)
+        self.assertIn("19 of your steps are left", told[0])  # 20, less the retry's own step (not the first attempt's 3)
+
     def test_run_json_is_written_atomically(self):
         s = self.make(self.EV)
         loop.run_session(s, "https://api.example.org/v1", None, "m", 10, 5)

@@ -7,6 +7,17 @@ releases are `v<version>` in the repository's own CHANGELOG.md). The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- **An error is taken for the endpoint's only when it says so.** The check for an endpoint error (busy, a
+  server stopped mid-request) matched 502, 503 or 504 anywhere in the event, also inside its millisecond
+  timestamp, which holds one of them in a few percent of events: any error at such a time, a tool's or a
+  context overflow, was resumed after a backoff as an interruption. A status code now counts only as a number
+  of its own.
+- **A retried follow-up round is told the steps left of its own attempt.** When it stopped on the step limit
+  early, the prompt to go on counted the steps of the round's first attempt too, so it named fewer steps than
+  the retry's cap left, and with one left or fewer it was not told to go on at all.
+
 ### Added
 
 - **The claim order by campaign priority.** The gateway now claims requeued tasks first, then by the priority of
