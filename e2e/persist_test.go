@@ -129,6 +129,10 @@ func TestBrokenKeysFileKeepsKeys(t *testing.T) {
 	if err := r.g.Reload(cfg); err == nil {
 		t.Fatal("reload with a broken keys file must fail")
 	}
-	time.Sleep(2500 * time.Millisecond) // one watcher round
-	eventually(t, r, key, 200)
+	// Some rounds of the watcher (every keysCheck): the key works throughout.
+	testkit.Never(t, 10*keysCheck, "the broken keys file taking the key away", func() bool {
+		resp := r.do(t, "GET", "/v1/models", key, "")
+		resp.Body.Close()
+		return resp.StatusCode != 200
+	})
 }

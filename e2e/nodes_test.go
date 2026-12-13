@@ -438,7 +438,7 @@ func TestRoutingOwnOnly(t *testing.T) {
 			a.startTokenNode(ctx, token, countEngine(t, &own), 4, 32768)
 			a.waitNodes(t, 3)
 			a.store.SetRouting(mode)
-			// The gateway rereads the file every 2 s: until it has, a request may still go to any node.
+			// The gateway rereads the file every keysCheck: until it has, a request may still go to any node.
 			waitFor(t, func() bool {
 				code, body := ask(t, a.rig, "user-key", chatBody)
 				return code == 503 && strings.Contains(body, "only on its sender's own nodes")

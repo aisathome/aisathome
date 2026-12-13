@@ -304,7 +304,7 @@ func TestSelfServiceKeys(t *testing.T) {
 	}
 	// A banned account's keys stop working.
 	a.store.SetStatus("gh:7", gateway.StatusBanned)
-	waitFor(t, func() bool { return ask(keys[1]) == 401 }) // within the 2 s reread
+	waitFor(t, func() bool { return ask(keys[1]) == 401 }) // within a reread (keysCheck)
 }
 
 // Chat (through Open WebUI) and API share one budget per account; only a trusted front end
@@ -357,10 +357,10 @@ func oneBudget(t *testing.T, a *acctRig, s, email string) {
 	}
 }
 
-// waitFor polls cond for a few seconds (the gateway rereads the accounts file every 2 s).
+// waitFor polls cond for a few seconds (the gateway rereads the accounts file every keysCheck).
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	testkit.EventuallyEvery(t, 8*time.Second, 200*time.Millisecond, "the condition", cond)
+	testkit.EventuallyEvery(t, 8*time.Second, 20*time.Millisecond, "the condition", cond)
 }
 
 // Our own form posts carry "Origin: null" (Referrer-Policy: no-referrer) but Sec-Fetch-Site:
