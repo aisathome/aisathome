@@ -565,7 +565,7 @@ func (b *Bridge) Credit(ctx context.Context) error {
 				}
 				c, err := b.gw.Credit(ctx, name)
 				if err != nil {
-					b.creditNext[name] = now.Add(5 * time.Minute)
+					b.creditNext[name] = now.Add(creditRetry(err))
 					errs = append(errs, fmt.Errorf("credit %s: %w", name, err))
 					continue // not validated before the gateway says whether it is withheld
 				}
@@ -588,11 +588,7 @@ func (b *Bridge) Credit(ctx context.Context) error {
 		}
 		c, err := b.gw.Credit(ctx, name)
 		if err != nil {
-			next := 5 * time.Minute
-			if statusOf(err) == http.StatusNotFound {
-				next = time.Hour
-			}
-			b.creditNext[name] = now.Add(next)
+			b.creditNext[name] = now.Add(creditRetry(err))
 			errs = append(errs, fmt.Errorf("credit %s: %w", name, err))
 			continue
 		}
@@ -653,6 +649,16 @@ func (b *Bridge) Credit(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// creditRetry is how long to wait before asking the gateway for a pilot's credit again after err: an
+// hour when it does not know the pilot (404), which another five minutes will not change; five
+// minutes for anything else (an outage, a timeout).
+func creditRetry(err error) time.Duration {
+	if statusOf(err) == http.StatusNotFound {
+		return time.Hour
+	}
+	return 5 * time.Minute
 }
 
 // validate runs the validator on a work unit whose credit file is written, at most every
