@@ -29,6 +29,7 @@ import (
 	"github.com/aisathome/aisathome/node/nodeconf"
 	"github.com/aisathome/aisathome/node/setup"
 	"github.com/aisathome/aisathome/node/tray"
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // diagnose implements `aisathome-node diagnose [-out file.zip]`: one zip with what is needed
@@ -119,21 +120,54 @@ func runCommand(ctx context.Context, name string, args ...string) (string, error
 	return string(b), err
 }
 
-// reToken is a token from the account page anywhere in text.
-var reToken = regexp.MustCompile(`nt-(n-[0-9a-f]{8})\.[A-Za-z0-9._~+/=-]+`)
+// lenientSecret is what the redaction takes for the secret after a credential's id: any run of
+// the characters of base64, base64url or a URL, wider and shorter than an issued secret, so a cut
+// or mangled one goes too.
+const lenientSecret = `[A-Za-z0-9._~+/=-]+`
+
+// reCredential is every credential the gateway issues (package protocol's grammar, the same its
+// redaction matches) anywhere in text: node tokens of either kind of node and pilot credentials,
+// also glued to a word, with a lenient secret after the id; and API keys and a config node token
+// that runs "nt-" and its secret together, at a word's start with a secret of the gateway's
+// minimum length, as the gateway matches them. The forms with an id come first, so that one is
+// never taken for a config token.
+var reCredential = regexp.MustCompile(
+	protocol.NodeTokenPattern(0) + lenientSecret + `|` +
+		protocol.PilotCredentialPattern(0) + lenientSecret + `|` +
+		`\b(?:` + protocol.APIKeyPattern(protocol.SecretMinLen) + `|` +
+		regexp.QuoteMeta(protocol.NodeTokenPrefix) + protocol.SecretPattern(protocol.SecretMinLen) + `)`)
+
+// redactCredential replaces a credential reCredential matched, keeping its kind and its public id
+// (a node's or a pilot's) for the diagnosis.
+func redactCredential(c string) string {
+	const r = "<redacted>"
+	switch protocol.KindOf(c) {
+	case protocol.KindNodeToken:
+		if id, _, ok := protocol.SplitNodeToken(c); ok {
+			return protocol.NodeTokenPrefix + id + protocol.SecretSep + r
+		}
+		return protocol.NodeTokenPrefix + r
+	case protocol.KindPilotCredential:
+		if id, _, ok := protocol.SplitPilotCredential(c); ok {
+			return protocol.PilotCredentialPrefix + strings.TrimPrefix(id, protocol.PilotIDPrefix) + protocol.SecretSep + r
+		}
+	case protocol.KindAPIKey:
+		return protocol.APIKeyPrefix + r
+	}
+	return r
+}
 
 // reTokenField is a "token" value in a node.json that is not valid JSON.
 var reTokenField = regexp.MustCompile(`(?i)"token"\s*:\s*"([^"]+)"`)
 
-// redact removes the known secrets and anything shaped like a node token.
+// redact removes the known secrets and anything shaped like a credential the gateway issues.
 func (d *diagnosis) redact(s string) string {
 	for _, sec := range d.secrets {
 		if len(sec) >= 4 {
 			s = strings.ReplaceAll(s, sec, "<redacted>")
 		}
 	}
-	s = reToken.ReplaceAllString(s, "nt-$1.<redacted>")
-	return s
+	return reCredential.ReplaceAllStringFunc(s, redactCredential)
 }
 
 func (d *diagnosis) fail(item string, err error) {
@@ -212,6 +246,15 @@ func (d *diagnosis) config(add func(name, content string)) node.Config {
 		d.secrets = append(d.secrets, strings.TrimSpace(string(pw)))
 	} else if d.layout.PasswordFile != "" {
 		d.fail("ui-password (only its presence is checked)", err)
+	}
+	// The token may be in token.env beside node.json instead (Linux, a systemd EnvironmentFile), in any
+	// form an operator gave it.
+	if b, err := os.ReadFile(filepath.Join(filepath.Dir(d.cfgPath), "token.env")); err == nil {
+		if tok, _ := nodeconf.ParseTokenEnv(b); tok != "" {
+			d.secrets = append(d.secrets, tok)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		d.fail("token.env (only read for its token, which is redacted)", err)
 	}
 	b, err := os.ReadFile(d.cfgPath)
 	if err != nil {

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/node"
+	"github.com/aisathome/aisathome/protocol"
 )
 
 type diagSMI struct{}
@@ -29,7 +30,8 @@ func (diagSMI) Query(_ context.Context, args ...string) (string, error) {
 func TestDiagnose(t *testing.T) {
 	dir := t.TempDir()
 	const token, password = "nt-n-0000000a.Sup3rSecretTokenPart", "local-password-0123456789"
-	other := "nt-n-0000000b.AnotherSecret" // an older token in an old log
+	other := "nt-n-0000000b.AnotherSecret"     // an older token in an old log
+	const envToken = "operator-env-token-Q7xx" // an operator's token in token.env, in no credential's form
 	l := node.Layout{Config: filepath.Join(dir, "node.json"), StateFile: filepath.Join(dir, "state.json"),
 		PasswordFile: filepath.Join(dir, "ui-password"), LogFile: filepath.Join(dir, "logs", "node.log"),
 		EngineLogFile: filepath.Join(dir, "logs", "engine.log"), EngineProgram: filepath.Join("engine", "llama-server"),
@@ -46,7 +48,8 @@ func TestDiagnose(t *testing.T) {
 	os.WriteFile(l.Config, []byte(fmt.Sprintf(`{"node_id":"n-0000000a","token":%q,"gateway_url":%q,"engine":{"tier":"big"}}`,
 		token, "ws"+strings.TrimPrefix(gw.URL, "http")+"/v1/node/connect")), 0o600)
 	os.WriteFile(l.PasswordFile, []byte(password+"\n"), 0o600)
-	os.WriteFile(l.LogFile, []byte("msg=starting\nleaked "+token+" and "+password+"\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "token.env"), []byte("AISATHOME_NODE_TOKEN="+envToken+"\nAISATHOME_TOKEN_GATEWAY=wss://gw.example/v1/node/connect\n"), 0o600)
+	os.WriteFile(l.LogFile, []byte("msg=starting\nleaked "+token+" and "+password+" and "+envToken+"\n"), 0o600)
 	os.WriteFile(l.LogFile+".1", []byte("older: "+other+"\n"), 0o600)
 	os.WriteFile(l.EngineLogFile, []byte("llama-server: model loaded\n"), 0o600)
 	trayLog := filepath.Join(dir, "tray.log")
@@ -81,7 +84,7 @@ func TestDiagnose(t *testing.T) {
 		b, _ := io.ReadAll(rc)
 		rc.Close()
 		files[f.Name] = string(b)
-		for _, secret := range []string{"Sup3rSecretTokenPart", password, "AnotherSecret"} {
+		for _, secret := range []string{"Sup3rSecretTokenPart", password, "AnotherSecret", envToken} {
 			if strings.Contains(string(b), secret) {
 				t.Errorf("%s holds a secret (%s):\n%s", f.Name, secret, b)
 			}
@@ -94,7 +97,7 @@ func TestDiagnose(t *testing.T) {
 		"setup-state.json": "RTX 4090",
 		"state.json":       "rejected",
 		"nvidia-smi.txt":   "RTX 4090",
-		"logs/node.log":    "leaked <redacted> and <redacted>",
+		"logs/node.log":    "leaked <redacted> and <redacted> and <redacted>",
 		"logs/node.log.1":  "nt-n-0000000b.<redacted>",
 		"logs/engine.log":  "model loaded",
 		"logs/tray.log":    "state=problem",
@@ -168,6 +171,66 @@ func diagnoseBrokenConfig(t *testing.T, body string) {
 		}
 		if f.Name == "node.json" && !strings.Contains(string(b), "not included") {
 			t.Errorf("node.json: %s", b)
+		}
+	}
+}
+
+// Every credential the gateway issues is redacted wherever the zip may hold one: a config or
+// JSON line, an environment file, a log line, a header, and glued to a word where its form has
+// an id (as the gateway's redaction matches it). Node ids alone stay, for the diagnosis.
+func TestDiagnoseRedactsCredentials(t *testing.T) {
+	mint := func(tok string, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	_, pilot, err := protocol.NewPilotCredential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pilotHex := pilot[len(protocol.PilotCredentialPrefix):strings.Index(pilot, protocol.SecretSep)]
+	apiKey := mint(protocol.NewAPIKey())
+	for name, c := range map[string]struct {
+		tok, want string
+		glued     bool
+	}{
+		"account node token":   {mint(protocol.NewNodeToken("n-0a1b2c3d")), "nt-n-0a1b2c3d.<redacted>", true},
+		"anonymous node token": {mint(protocol.NewNodeToken("a-0a1b2c3d")), "nt-a-0a1b2c3d.<redacted>", true},
+		"pilot credential":     {pilot, "pc-" + pilotHex + ".<redacted>", true},
+		"API key":              {apiKey, "ak-<redacted>", false},
+		"config node token":    {protocol.NodeTokenPrefix + strings.TrimPrefix(apiKey, protocol.APIKeyPrefix), "nt-<redacted>", false},
+		// What the old rule redacted stays redacted: a short secret, and one with characters outside
+		// base64url, which also hides a node without an account's or a pilot's now.
+		"short account token":    {"nt-n-0000000b.AnotherSecret", "nt-n-0000000b.<redacted>", true},
+		"account token, base64":  {"nt-n-0000000c.ab+c/d=e~f.g_h-i", "nt-n-0000000c.<redacted>", true},
+		"anonymous token, short": {"nt-a-0000000d.Shh+/=", "nt-a-0000000d.<redacted>", true},
+		"pilot, short":           {"pc-0123456789ab.Shh+/=", "pc-0123456789ab.<redacted>", true},
+	} {
+		secret := c.tok[len(c.want)-len("<redacted>"):]
+		contexts := []string{
+			`  "token": "%s",`,
+			"AISATHOME_NODE_TOKEN=%s",
+			`time=2026-01-02T03:04:05Z level=WARN msg="gateway refused" token=%s node=n-0a1b2c3d`,
+			"Authorization: Bearer %s\r",
+			"my token is %s ok",
+		}
+		if c.glued {
+			contexts = append(contexts, "token%s")
+		}
+		d := diagnosis{}
+		for _, ctx := range contexts {
+			in := fmt.Sprintf(ctx, c.tok)
+			want := fmt.Sprintf(ctx, c.want)
+			if got := d.redact(in); got != want || strings.Contains(got, secret) {
+				t.Errorf("%s: redact(%q) = %q, want %q", name, in, got, want)
+			}
+		}
+	}
+	for _, keep := range []string{"node=n-0a1b2c3d", "pilot p-0123456789ab", "nt-n-0a1b2c3d", "ak-short", "nt-operator"} {
+		if got := (&diagnosis{}).redact(keep); got != keep {
+			t.Errorf("redact(%q) = %q, want it unchanged", keep, got)
 		}
 	}
 }
