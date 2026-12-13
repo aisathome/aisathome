@@ -6,7 +6,11 @@ package gateway
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"sort"
@@ -151,23 +155,57 @@ func (s *dayStats) add(r usageRecord) {
 	}
 }
 
-// replayUsage passes every record of the usage log (JSON lines) to f, in order.
-func replayUsage(path string, f func(usageRecord)) {
+// maxUsageLine bounds a usage log line the replay reads; a record is a few hundred bytes, so a longer
+// line is damage (a write cut off and joined to the next), skipped like a line that is not JSON.
+const maxUsageLine = 1 << 20
+
+// replayUsage passes every record of the usage log (JSON lines) to f, in order. A line too long or
+// not a record is skipped and counted, and the replay goes on past it; what it could not read is
+// logged, since the statistics and history it rebuilds then miss those records.
+func replayUsage(path string, log *slog.Logger, f func(usageRecord)) {
 	if path == "" {
 		return
 	}
 	file, err := os.Open(path)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	} else if err != nil {
+		log.Error("usage log not replayed: statistics start from zero", "file", path, "err", err)
 		return
 	}
 	defer file.Close()
-	sc := bufio.NewScanner(file)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	for sc.Scan() {
-		var r usageRecord
-		if json.Unmarshal(sc.Bytes(), &r) == nil {
-			f(r)
+	rd := bufio.NewReaderSize(file, 64<<10)
+	var line []byte
+	skipped, long := 0, false
+	for {
+		part, err := rd.ReadSlice('\n')
+		if !long && len(line)+len(part) <= maxUsageLine {
+			line = append(line, part...)
+		} else {
+			long, line = true, line[:0]
 		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue // the line goes on
+		}
+		if len(line) > 0 || long {
+			var r usageRecord
+			if !long && json.Unmarshal(line, &r) == nil {
+				f(r)
+			} else if long || len(bytes.TrimSpace(line)) > 0 {
+				skipped++
+			}
+		}
+		line, long = line[:0], false
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			log.Error("usage log replay stopped early: statistics miss the rest of the file", "file", path, "err", err)
+			break
+		}
+	}
+	if skipped > 0 {
+		log.Warn("usage log: lines skipped on replay (too long or not a record)", "file", path, "lines", skipped)
 	}
 }
 
@@ -202,8 +240,8 @@ func (g *Gateway) handleStats(w http.ResponseWriter, _ *http.Request) {
 			paused++
 		}
 		n.mu.Unlock()
+		slots += nodeSlots(n) // shared by its models: the largest count, not their sum
 		for _, m := range n.models {
-			slots += m.Slots
 			for _, r := range m.Roles {
 				models[r] = true
 			}

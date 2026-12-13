@@ -297,11 +297,8 @@ func TestLegacyPrivateAddressHint(t *testing.T) {
 // Migration 8: a pending request with the person's own address from before the address check fails (no
 // unchecked address reaches the connector), one with a made-up address stays; failed requests get a reason.
 func TestConnectorRequestsMigration8(t *testing.T) {
-	all := scienceMigrations
-	defer func() { scienceMigrations = all }()
 	dir := t.TempDir()
-	scienceMigrations = all[:7]
-	s, err := openScienceDB(dir)
+	s, err := openScienceDBWith(dir, scienceMigrations[:7])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +309,6 @@ func TestConnectorRequestsMigration8(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.close()
-	scienceMigrations = all
 	if s, err = openScienceDB(dir); err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -138,6 +139,12 @@ type Config struct {
 	AnonNow func() time.Time `json:"-"`
 	// PilotsNow, if set, is the pilots' clock (deadlines, credit hold, caps). For tests.
 	PilotsNow func() time.Time `json:"-"`
+	// CampaignSweepEvery, if set, replaces how often idle campaigns are looked for (five minutes;
+	// campaigns_auto.go). For tests.
+	CampaignSweepEvery time.Duration `json:"-"`
+	// OperatorTermsVersion, if set, stands in for the operator terms version the code holds
+	// (OperatorTermsVersion, chatrules.go), for this gateway and its accounts store. For tests.
+	OperatorTermsVersion string `json:"-"`
 }
 
 // ParseConfig reads a config file's JSON. A key that Config has no field for is an error naming
@@ -189,4 +196,32 @@ func (t *NodeToken) UnmarshalJSON(b []byte) error {
 	}
 	type plain NodeToken
 	return json.Unmarshal(b, (*plain)(t))
+}
+
+// reloadedKeys are the config keys a reload (SIGHUP, Gateway.Reload) applies; every other key is
+// read at start only.
+var reloadedKeys = map[string]bool{"api_keys": true, "keys": true, "keys_file": true, "node_tokens": true,
+	"projects": true, "connectors": true}
+
+// RestartNeeded lists, by JSON key, the settings whose JSON differs between running, the config the
+// gateway started with, and next, a config read again: a reload does not apply them, so the
+// gateway runs on without them until it is restarted.
+func RestartNeeded(running, next Config) []string {
+	var keys []string
+	a, b := reflect.ValueOf(running), reflect.ValueOf(next)
+	for i := 0; i < a.NumField(); i++ {
+		f := a.Type().Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if !f.IsExported() || name == "" || name == "-" || reloadedKeys[name] {
+			continue
+		}
+		// As JSON, as the file has them: a field the gateway fills in at start (json:"-", such as a
+		// test clock) is not a change in the file.
+		x, errX := json.Marshal(a.Field(i).Interface())
+		y, errY := json.Marshal(b.Field(i).Interface())
+		if errX != nil || errY != nil || !bytes.Equal(x, y) {
+			keys = append(keys, name)
+		}
+	}
+	return keys
 }

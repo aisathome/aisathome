@@ -229,6 +229,14 @@ func (rt *route) own(n *nodeConn) bool {
 	return rt.self != "" && n.operator == rt.self && n.pilot == "" && !n.routing.unconfirmed
 }
 
+// isOwn is rt.own(n) under mu, for a caller that holds no lock: own reads n.routing, which the
+// sweep writes (a linked node confirmed or not), so reading it unlocked is a data race.
+func (rs *routingState) isOwn(rt *route, n *nodeConn) bool {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return rt.own(n)
+}
+
 // allows reports whether n may see the request, ignoring context and free slots. Every node is
 // untrusted (since 2026-11-20); the one exception is the requester's own node, which
 // sees nothing the requester did not send itself, so it may get the requester's personal data too: one's

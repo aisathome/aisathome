@@ -11,7 +11,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -180,9 +179,7 @@ func (a *acctRig) signInGoogle(t *testing.T, sub string, cookie func(string) str
 const googleSub = "104578901234567890123"
 
 func TestGoogleSignInStoresOnlyTheSub(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	a, _ := newGoogleRig(t, 100, nil)
 
 	// The request to Google asks for "openid" and nothing else, with a nonce and PKCE.
@@ -230,9 +227,7 @@ func TestGoogleSignInStoresOnlyTheSub(t *testing.T) {
 
 // Every check on the ID token and the flow refuses sign-in on its own.
 func TestGoogleIDTokenChecks(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	a, fg := newGoogleRig(t, 100, nil)
 	claim := func(k string, v any) func(_, c map[string]any) *rsa.PrivateKey {
 		return func(_, c map[string]any) *rsa.PrivateKey { c[k] = v; return nil }

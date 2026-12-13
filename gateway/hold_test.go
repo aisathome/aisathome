@@ -267,3 +267,27 @@ func TestUnrecordedHoldsSurviveARestart(t *testing.T) {
 		t.Error("a broken file loaded")
 	}
 }
+
+// A node's slots are shared by its models (nodeSlots): /v1/stats counts the largest model's, not
+// their sum, and the node is busy once that many requests run.
+func TestSlotsOfANodeWithTwoModels(t *testing.T) {
+	s := newStickyRig(t)
+	n := s.node("n-twomodels", "vol", 0)
+	n.account = "acct"
+	n.models = []protocol.ModelInfo{{Name: "a", Roles: []string{"deep"}, Slots: 2}, {Name: "b", Roles: []string{"fast"}, Slots: 1}}
+	w := httptest.NewRecorder()
+	s.g.handleStats(w, httptest.NewRequest("GET", "/v1/stats", nil))
+	var st struct {
+		Nodes map[string]int `json:"nodes"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Nodes["slots"] != 2 {
+		t.Fatalf("slots %d, want 2 (the larger model's)", st.Nodes["slots"])
+	}
+	n.inflight = 2
+	if got := s.g.connStatus("acct", n.id); got != nodeBusy {
+		t.Fatalf("two requests on two shared slots: %q, want %q", got, nodeBusy)
+	}
+}

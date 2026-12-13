@@ -16,7 +16,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -322,9 +321,7 @@ func TestCurrentAndNewerProtocol(t *testing.T) {
 // A refused agent stops reconnecting every few seconds, logs why, and shows the gateway's
 // message in its status (local UI and `aisathome-node status`) until it connects again.
 func TestRefusedAgentShowsWhy(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	// Only version 1: the current agent (protocol.Version > 1) is refused, as by a gateway that
 	// was not updated yet (a gateway that retired the agent's version refuses the same way).
 	r := newRigCfg(t, func(c *gateway.Config) { c.NodeProtocolMin, c.NodeProtocolMax = 1, 1 })
@@ -334,7 +331,7 @@ func TestRefusedAgentShowsWhy(t *testing.T) {
 		GatewayURL:     "ws" + strings.TrimPrefix(r.gw.URL, "http") + "/v1/node/connect",
 		HealthInterval: 50 * time.Millisecond, RefusedRetry: time.Hour,
 		Models: []protocol.ModelInfo{{Name: "qwen3.8-27b-q4", Roles: []string{"deep"}, Slots: 1, Ctx: 32768}}}
-	a := node.New(cfg, quiet())
+	a := node.New(cfg, quiet(t))
 	go a.Run(ctx)
 	want := fmt.Sprintf("node protocol version %d not supported (gateway supports 1): this gateway does not speak it yet", protocol.Version)
 	for deadline := time.Now().Add(5 * time.Second); a.Status().Refused != want && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {

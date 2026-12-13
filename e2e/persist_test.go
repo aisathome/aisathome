@@ -52,7 +52,7 @@ func TestBudgetSurvivesRestart(t *testing.T) {
 	}
 
 	cfg.QueueTimeoutSec = 1 // without the saved budget, fail fast rather than wait for a node
-	g2, err := gateway.New(cfg, quiet())
+	g2, err := gateway.New(cfg, quiet(t))
 	if err != nil {
 		t.Fatal(err)
 	}

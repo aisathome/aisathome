@@ -119,7 +119,6 @@ func TestScienceDBMigrations(t *testing.T) {
 
 // A failed migration leaves the database as it was: its version and no half-made tables.
 func TestScienceDBMigrationAtomic(t *testing.T) {
-	defer func(m []string) { scienceMigrations = m }(scienceMigrations)
 	dir := t.TempDir()
 	s, err := openScienceDB(dir)
 	if err != nil {
@@ -127,11 +126,10 @@ func TestScienceDBMigrationAtomic(t *testing.T) {
 	}
 	s.close()
 	n := len(scienceMigrations)
-	scienceMigrations = append(slices.Clone(scienceMigrations), `CREATE TABLE half (x); CREATE TABLE broken (`)
-	if _, err := openScienceDB(dir); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("migration %d", n+1)) {
+	broken := append(slices.Clone(scienceMigrations), `CREATE TABLE half (x); CREATE TABLE broken (`)
+	if _, err := openScienceDBWith(dir, broken); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("migration %d", n+1)) {
 		t.Fatalf("broken migration: %v", err)
 	}
-	scienceMigrations = scienceMigrations[:n]
 	s, err = openScienceDB(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -229,11 +227,8 @@ func TestScienceRestart(t *testing.T) {
 // A science database from the gateway before results' reuse (version 3) gets the column; its results
 // read with no reuse and take one.
 func TestScienceDBResultReuseMigration(t *testing.T) {
-	all := scienceMigrations
-	defer func() { scienceMigrations = all }()
 	dir := t.TempDir()
-	scienceMigrations = all[:3]
-	s, err := openScienceDB(dir)
+	s, err := openScienceDBWith(dir, scienceMigrations[:3])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,12 +238,11 @@ func TestScienceDBResultReuseMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.close()
-	scienceMigrations = all
 	if s, err = openScienceDB(dir); err != nil {
 		t.Fatal(err)
 	}
 	defer s.close()
-	if v, _ := s.schemaVersion(); v != len(all) {
+	if v, _ := s.schemaVersion(); v != len(scienceMigrations) {
 		t.Fatalf("version %d", v)
 	}
 	rs, _, _, err := s.results("p", resultFilter{}, 10, "")

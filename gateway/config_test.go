@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -127,4 +128,45 @@ func TestConfigTypesReadByFields(t *testing.T) {
 	if !seen[reflect.TypeFor[NodeToken]()] {
 		t.Error("NodeToken was not reached: the walk is broken")
 	}
+}
+
+// A reload applies keys, tokens, projects and connectors; any other setting that changed is named,
+// so the operator knows it waits for a restart (a reload used to say only "config reloaded").
+func TestRestartNeeded(t *testing.T) {
+	running, err := ParseConfig([]byte(`{"state_dir":"/s","idle_timeout_seconds":10,"api_keys":{"k":"u"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := ParseConfig([]byte(`{"state_dir":"/s","idle_timeout_seconds":20,"api_keys":{"k2":"u"},"node_tokens":{"t":{"operator":"o"}},"default_max_tokens":5}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := RestartNeeded(running, next); !slices.Equal(got, []string{"default_max_tokens", "idle_timeout_seconds"}) {
+		t.Fatalf("RestartNeeded = %v", got)
+	}
+	if got := RestartNeeded(running, running); len(got) != 0 {
+		t.Fatalf("the same config: %v", got)
+	}
+	// What the gateway fills in at start (a json:"-" field, through a shared pointer) is not a change.
+	mail := `{"accounts":{"email":{"smtp_host":"mail.example.org","smtp_port":587}}}`
+	started, _ := ParseConfig([]byte(mail))
+	again, _ := ParseConfig([]byte(mail))
+	started.Accounts.Email.Now = time.Now // as the start fills in the email clock
+	if got := RestartNeeded(started, again); len(got) != 0 {
+		t.Fatalf("a start-time field counted as a change: %v", got)
+	}
+}
+
+// A test interval of zero or less is none (time.NewTicker would panic on it in a background goroutine).
+func TestInterval(t *testing.T) {
+	for _, c := range []struct{ set, want time.Duration }{{0, time.Minute}, {-time.Second, time.Minute}, {time.Second, time.Second}} {
+		if got := interval(c.set, time.Minute); got != c.want {
+			t.Errorf("interval(%v) = %v, want %v", c.set, got, c.want)
+		}
+	}
+	g, err := New(Config{StateDir: t.TempDir(), CampaignSweepEvery: -time.Second, KeysFileCheck: -1}, quietLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Close()
 }

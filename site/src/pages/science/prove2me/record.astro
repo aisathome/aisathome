@@ -14,7 +14,7 @@ import { prove2mePage } from '../../../data/prove2me-page';
 import '../../../styles/prove2me.css';
 
 const { rec, view, lv, frozen, builtDetails, nowDocs, nowCtx, builtRows, taskLeaves } = await prove2mePage();
-const asOf = `${day(rec.updated)}, ${hhmm(rec.updated)} UTC`;
+const asOf = `${day(rec.updated)}, ${hhmm(rec.updated)}`; // hhmm ends in UTC
 ---
 
 <StarlightPage

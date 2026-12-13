@@ -112,7 +112,9 @@ above (KL per group of 4 prompts, confident flips, the same limits).
   marks the BOINC result invalid rather than valid with 0 credit, so BOINC counts it against the
   host (docs/credit.md). `node-clear` of the pilot lifts the host's hold too. It takes effect only once the
   check has observed for 3 days (`observing_since` in the results file survives restarts; after
-  more than a day without the check running, observing starts again), so
+  more than a day without the check running, observing starts again; with `withhold` on, a results
+  file that cannot be read stops the gateway at start rather than observing again unseen: repair
+  it, or delete it to observe for 3 days again), so
   the limits are first seen to hold on our own honest nodes, which it checks as any other
   (`include_trusted`, which once opted them in, is ignored since 2026-11-20). Turn it on only
   after a clean observe-only period on 3090, 4090 and 5090 nodes.

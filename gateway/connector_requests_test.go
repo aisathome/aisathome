@@ -687,14 +687,14 @@ func TestServeForm(t *testing.T) {
 	if w := r.form("gh:42", "/account/operator", url.Values{"serve": {"chat"}, "version": {OperatorTermsVersion}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("switch: HTTP %d", w.Code)
 	}
-	if a, _, _ := r.g.accounts.Get("gh:42"); a.Serve != ServeChat || !a.servesChat() || a.OperatorTerms.Via != ViaAccountPage {
+	if a, _, _ := r.g.accounts.Get("gh:42"); a.Serve != ServeChat || !a.servesChat(OperatorTermsVersion) || a.OperatorTerms.Via != ViaAccountPage {
 		t.Fatalf("still off: %+v", a)
 	}
 	if page := r.page("gh:42"); !strings.Contains(page, `name="serve" value="chat" checked`) || !strings.Contains(page, "Science, chat and API</span>") {
 		t.Error("the page does not show it on")
 	}
 	r.form("gh:42", "/account/operator", url.Values{"serve": {"science"}})
-	if a, _, _ := r.g.accounts.Get("gh:42"); a.Serve != ServeScience || a.servesChat() {
+	if a, _, _ := r.g.accounts.Get("gh:42"); a.Serve != ServeScience || a.servesChat(OperatorTermsVersion) {
 		t.Fatal("still on")
 	}
 	if w := r.form("gh:42", "/account/operator", url.Values{"serve": {"maybe"}}); w.Code != 400 {
@@ -745,11 +745,8 @@ func TestUnclaimedCannotSignInOrHoldKeys(t *testing.T) {
 // A science database from the gateway before connector requests (version 2) gets the table and keeps
 // its pilots.
 func TestScienceDBRequestsMigration(t *testing.T) {
-	all := scienceMigrations
-	defer func() { scienceMigrations = all }()
 	dir := t.TempDir()
-	scienceMigrations = all[:2]
-	s, err := openScienceDB(dir)
+	s, err := openScienceDBWith(dir, scienceMigrations[:2])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -758,13 +755,12 @@ func TestScienceDBRequestsMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.close()
-	scienceMigrations = all
 	if s, err = openScienceDB(dir); err != nil {
 		t.Fatal(err)
 	}
 	defer s.close()
 	var n int
-	if v, _ := s.schemaVersion(); v != len(all) {
+	if v, _ := s.schemaVersion(); v != len(scienceMigrations) {
 		t.Fatalf("version %d", v)
 	}
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pilots`).Scan(&n); err != nil || n != 1 {

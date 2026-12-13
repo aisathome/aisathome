@@ -13,7 +13,6 @@ package gateway
 
 import (
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -31,6 +30,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/aisathome/aisathome/gateway/internal/guard"
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // Limits on self-registered nodes.
@@ -132,33 +132,18 @@ var (
 	errNetworkFull = errors.New("The network is full for now: no new nodes are being added. Please try again later.")
 )
 
-// splitNodeToken returns the node id of a token of the form "nt-<id>.<secret>".
+// splitNodeToken returns the node id of a node token with an id the gateway assigns
+// (protocol.SplitNodeToken) and a secret of at least protocol.SecretMinLen characters.
 func splitNodeToken(token string) (id string, ok bool) {
-	rest, ok := strings.CutPrefix(token, "nt-")
-	if !ok {
-		return "", false
-	}
-	id, secret, ok := strings.Cut(rest, ".")
-	return id, ok && validNodeID(id) && len(secret) >= 40
+	id, secret, ok := protocol.SplitNodeToken(token)
+	return id, ok && len(secret) >= protocol.SecretMinLen
 }
 
 // validNodeID reports whether id has a form the gateway assigns: "n-" (an account's node) or "a-" (a node
-// without an account, anon.go), and 8 hex digits.
-func validNodeID(id string) bool {
-	h, ok := strings.CutPrefix(id, "n-")
-	if !ok {
-		h, ok = strings.CutPrefix(id, anonNodePrefix)
-	}
-	return ok && len(h) == 8 && strings.Trim(h, "0123456789abcdef") == ""
-}
+// without an account, anon.go), and 8 hex digits (protocol.ValidNodeID).
+func validNodeID(id string) bool { return protocol.ValidNodeID(id) }
 
-func newNodeToken(id string) (string, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return "nt-" + id + "." + base64.RawURLEncoding.EncodeToString(b), nil
-}
+func newNodeToken(id string) (string, error) { return protocol.NewNodeToken(id) }
 
 // cleanNodeName keeps a label short and printable.
 func cleanNodeName(s string) string {
@@ -259,9 +244,9 @@ func (s *AccountStore) addNodeChoosing(id, name string, now time.Time, valid fun
 			return errNetworkFull
 		}
 		for nodeID == "" || f.nodeIDUsed(nodeID) {
-			b := make([]byte, 4)
+			b := make([]byte, protocol.NodeIDHexLen/2)
 			rand.Read(b)
-			nodeID = "n-" + hex.EncodeToString(b)
+			nodeID = protocol.AccountNodeIDPrefix + hex.EncodeToString(b)
 		}
 		var terr error
 		if token, terr = newNodeToken(nodeID); terr != nil {
@@ -273,12 +258,12 @@ func (s *AccountStore) addNodeChoosing(id, name string, now time.Time, valid fun
 			a.FirstNode = &t
 		}
 		a.Nodes = append(a.Nodes, AccountNode{ID: nodeID, Name: cleanNodeName(name), Hash: keyHash(token),
-			Prefix: token[:len("nt-")+len(nodeID)+1+4], Created: t, Via: via})
+			Prefix: token[:len(protocol.NodeTokenPrefix)+len(nodeID)+len(protocol.SecretSep)+4], Created: t, Via: via})
 		how := ViaNodeCreated
 		if via == ViaNodeLink {
 			how = ViaNodeLinked
 		}
-		recorded = line && a.chooseOnNodeCreate(t, how, accept)
+		recorded = line && a.chooseOnNodeCreate(t, how, accept, s.terms)
 		// The funnel's counts (funnel.go). A link that expires during its approval revokes the node
 		// again (approveLink): rare, and it stays counted.
 		d, own := f.funnelDay(t), s.isOwn(id)
@@ -308,7 +293,7 @@ func (s *AccountStore) addNodeChoosing(id, name string, now time.Time, valid fun
 func (s *AccountStore) chooseOnLink(id string, approved time.Time, accept bool) (recorded bool, err error) {
 	err = s.update(func(f *AccountsFile) error {
 		if a := f.find(id); a != nil && (a.TermsWithdrawn == nil || !a.TermsWithdrawn.After(approved)) {
-			recorded = a.chooseOnNodeCreate(approved.UTC(), ViaNodeLinked, accept)
+			recorded = a.chooseOnNodeCreate(approved.UTC(), ViaNodeLinked, accept, s.terms)
 		}
 		return nil
 	})
@@ -1064,10 +1049,7 @@ func (rs *routingState) connStatus(account, id string) string {
 	if n == nil || n.account != account {
 		return nodeOffline
 	}
-	slots := 0
-	for _, m := range n.models {
-		slots += m.Slots
-	}
+	slots := nodeSlots(n) // shared by its models
 	n.mu.Lock()
 	busy, paused := n.inflight >= slots, n.paused
 	n.mu.Unlock()

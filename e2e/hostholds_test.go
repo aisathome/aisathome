@@ -100,7 +100,7 @@ func TestModelCheckHoldsTheBOINCHostEndToEnd(t *testing.T) {
 	runPilot := func(cred string) *node.Agent {
 		ag := node.New(node.Config{Token: cred, GatewayURL: "ws" + strings.TrimPrefix(a.gw.URL, "http") + "/v1/node/connect",
 			Upstream: wrong.URL, HealthInterval: 50 * time.Millisecond,
-			Models: []protocol.ModelInfo{{Name: mcModel, Roles: []string{"deep"}, Slots: 1, Ctx: 32768}}}, quiet())
+			Models: []protocol.ModelInfo{{Name: mcModel, Roles: []string{"deep"}, Slots: 1, Ctx: 32768}}}, quiet(t))
 		go ag.Run(ctx)
 		return ag
 	}

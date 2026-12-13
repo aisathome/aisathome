@@ -156,9 +156,7 @@ func fileHas(t *testing.T, path, s string) bool {
 const contactBox = `<input type="checkbox" name="contact" value="1" id="contact">`
 
 func TestContactGitHub(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	ghe := newFakeGitHubEmails(t)
 	a := newAcctRig(t, 100, func(c *gateway.AccountsConfig) { c.GitHubEmailsURL = ghe.URL + "/user/emails" })
 	for id := 1; id <= 4; id++ {
@@ -295,9 +293,7 @@ func TestContactGitHub(t *testing.T) {
 }
 
 func TestContactGoogle(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	a, fg := newGoogleRig(t, 100, nil)
 
 	// Unticked: scope "openid"; the token's (verified) address is not kept.
@@ -375,9 +371,7 @@ func TestContactGoogle(t *testing.T) {
 }
 
 func TestContactEmailSignIn(t *testing.T) {
-	logs := &syncBuf{}
-	logSink = logs
-	defer func() { logSink = io.Discard }()
+	logs := captureLogs(t)
 	e := newEmailRig(t, 100, nil)
 	ask := func(addr string, contact bool, n int) string {
 		t.Helper()

@@ -440,6 +440,14 @@ func TestCreditFileFromAnOlderBridge(t *testing.T) {
 	if err := r.b.Credit(ctx); err != nil {
 		t.Errorf("asked again before the back-off: %v", err)
 	}
+	r.clk.add(10 * time.Minute) // a missing record backs off an hour, as for a new file, not five minutes
+	if err := r.b.Credit(ctx); err != nil {
+		t.Errorf("a missing record asked about again after 10 minutes: %v", err)
+	}
+	r.clk.add(time.Hour)
+	if err := r.b.Credit(ctx); err == nil {
+		t.Error("a missing record not asked about again after the hour")
+	}
 	// The rewrite fails (the directory is read-only): not marked checked, so the next pass asks again
 	// instead of validating the number.
 	if os.Geteuid() != 0 {

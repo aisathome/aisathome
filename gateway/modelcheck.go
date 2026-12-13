@@ -436,6 +436,12 @@ func newModelChecker(cfg ModelCheckConfig, stateDir string, log *slog.Logger) (*
 				mc.st.Uses = map[string]int{}
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
+			if cfg.Withhold {
+				// Starting afresh would restart the days of observing, and with them no failing node
+				// would be held: a broken file must not switch withholding off without a word.
+				return nil, fmt.Errorf("model check results not read (%w): with model_check.withhold on, "+
+					"repair the file, or delete it to observe for %v again before withholding", err, mcObserveFirst)
+			}
 			log.Error("model check results not read; starting afresh", "err", err)
 		}
 	}
@@ -503,12 +509,7 @@ func (mc *modelChecker) saveChecks() error {
 	if err != nil {
 		return err
 	}
-	tmp := mc.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		mc.markDirty()
-		return err
-	}
-	if err := os.Rename(tmp, mc.path); err != nil {
+	if err := writeFileAtomic(mc.path, b); err != nil {
 		mc.markDirty()
 		return err
 	}
