@@ -8,13 +8,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/atomicfile"
 	"github.com/aisathome/aisathome/internal/testkit"
 )
 
@@ -128,7 +128,11 @@ func TestBrokenKeysFileKeepsKeys(t *testing.T) {
 	var cfg gateway.Config
 	r := newRigCfg(t, func(c *gateway.Config) { c.KeysFile = path; cfg = *c }, mockEngine(t, false))
 	eventually(t, r, key, 200)
-	os.WriteFile(path, []byte(`{"keys": [`), 0o600)
+	// written whole (temp file and rename): an in-place write is empty for a moment, and an
+	// empty keys file is a valid one with no keys, which the watcher would apply
+	if err := atomicfile.Write(path, []byte(`{"keys": [`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.g.Reload(cfg); err == nil {
 		t.Fatal("reload with a broken keys file must fail")
 	}
