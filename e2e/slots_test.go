@@ -22,6 +22,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -156,6 +157,7 @@ type busyEngine struct {
 	mu         sync.Mutex
 	processing int
 	overlaps   atomic.Int32
+	requests   atomic.Int32 // chat requests it got
 }
 
 var chunksRe = regexp.MustCompile(`chunks=(\d+)`)
@@ -178,6 +180,7 @@ func newBusyEngine(t *testing.T, linger time.Duration) *busyEngine {
 		if m := chunksRe.FindSubmatch(b); m != nil {
 			chunks, _ = strconv.Atoi(string(m[1]))
 		}
+		e.requests.Add(1)
 		e.mu.Lock()
 		if e.processing > 0 {
 			e.overlaps.Add(1)
@@ -254,8 +257,10 @@ func TestCancelledSlotWaitsForTheEngine(t *testing.T) {
 				t.Fatalf("%d requests were sent to node-0 while its engine was busy with the cancelled one", n)
 			}
 			took := time.Since(cancelled)
-			if other && took > linger/2 {
-				t.Fatalf("the next request took %v though node-1 was free", took)
+			// It went to node-1, and did not wait for node-0's engine first. The time is a second check,
+			// scaled: on a loaded machine the request count is the one that tells.
+			if other && (eng.requests.Load() != 1 || took > testkit.D(linger)) {
+				t.Fatalf("the next request took %v and node-0 got %d requests, though node-1 was free", took, eng.requests.Load())
 			}
 			if !other && took < linger {
 				t.Fatalf("the next request finished %v after the cancel, before the engine was free", took)

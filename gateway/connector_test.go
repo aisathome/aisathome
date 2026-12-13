@@ -784,6 +784,9 @@ func TestPilotDemand(t *testing.T) {
 	r := newPilotRig(t, func(c *Config) {
 		c.Connectors[0].MaxPilots, c.Connectors[0].MintPerHour, c.Connectors[0].UnsentBuffer = 6, 10, 3
 		c.NodeTokens = map[string]NodeToken{"home-token": {Operator: "owner"}}
+		// No periodic sweep (every 2 s by default; a loaded run reaches it): it would drop the pilot node
+		// added below, whose account is not live, and that node has no connection to close.
+		c.KeysFileCheck = time.Hour
 	})
 	demand := func() map[string]any { return r.want(200, "GET", "/v1/connectors/boinc/demand", testConnectorKey, nil) }
 	num := func(m map[string]any, k string) int { return int(m[k].(float64)) }

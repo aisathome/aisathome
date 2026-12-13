@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 )
 
 // ---------------------------------------------------------------- fake SMTP
@@ -211,18 +212,19 @@ func (f *fakeSMTP) count() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.
 // wait returns the n-th mail (1-based), waiting for it to arrive.
 func (f *fakeSMTP) wait(t *testing.T, n int) sentMail {
 	t.Helper()
-	for i := 0; i < 100; i++ {
+	var m sentMail
+	if !testkit.Within(testkit.DefaultBudget, 20*time.Millisecond, func() bool {
 		f.mu.Lock()
+		defer f.mu.Unlock()
 		if len(f.got) >= n {
-			m := f.got[n-1]
-			f.mu.Unlock()
-			return m
+			m = f.got[n-1]
+			return true
 		}
-		f.mu.Unlock()
-		time.Sleep(20 * time.Millisecond)
+		return false
+	}) {
+		t.Fatalf("mail %d did not arrive (%d so far)", n, f.count())
 	}
-	t.Fatalf("mail %d did not arrive (%d so far)", n, f.count())
-	return sentMail{}
+	return m
 }
 
 // ---------------------------------------------------------------- rig

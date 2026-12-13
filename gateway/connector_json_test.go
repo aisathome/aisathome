@@ -89,6 +89,7 @@ func fixedCredential(hex string) string {
 // its credit withheld; a minute later b is created in the big tier, bound, serves one answer for 10 minutes, drops, and is
 // reported; c is a chat pilot for h6.
 func TestConnectorJSON(t *testing.T) {
+	t.Parallel()
 	r := pilotTierRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled, c.Connectors[0].ChatHeadroom = true, 1 })
 	h := r.g.Handler()
 	r.optIn("gh:6", "6", true)
@@ -153,6 +154,7 @@ func TestConnectorJSON(t *testing.T) {
 // People's requests, one of each kind (create_link with and without a chosen password, claim by account key
 // and by address and password, show_password), and the answers the bridge gives to three of them.
 func TestConnectorJSONRequests(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, func(c *Config) { c.Connectors[0].Accounts.TermsURL = "https://boinc.test/proj/info.php#terms-of-use" })
 	h := r.g.Handler()
 	hash := strings.Repeat("5f4dcc3b", 4)
@@ -182,6 +184,7 @@ func TestConnectorJSONRequests(t *testing.T) {
 // Ban notices: the list of an account banned with a rule and linked to two users, and the bridge's post of
 // one user's real address (sent), then a pseudonymous one for the other (not sent).
 func TestConnectorJSONBanNotices(t *testing.T) {
+	t.Parallel()
 	r := newBanRig(t, true)
 	r.linked("gh:1", "5", "6")
 	if err := r.g.accounts.BanAccount("gh:1", "the terms of use, 4.2: keeping prompts", r.clock()); err != nil {
