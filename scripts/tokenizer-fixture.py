@@ -2,7 +2,7 @@
 #
 # Runs Hugging Face `tokenizers` once, offline, over the model's tokenizer.json and writes the
 # ids it produces for a set of tricky strings, with the file's SHA-256. The Go tokenizer
-# (gateway/tokenizer.go) must reproduce them exactly.
+# (gateway/internal/tokenizer) must reproduce them exactly.
 #
 #   uv run --with tokenizers==0.22.1 python -I scripts/tokenizer-fixture.py \
 #       /path/to/tokenizer.json gateway/testdata/qwen38-tokenizer-fixture.json
