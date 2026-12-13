@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/atomicfile"
 	"github.com/aisathome/aisathome/node/engine"
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -185,12 +186,7 @@ func (a *Agent) save() {
 	if err != nil {
 		return
 	}
-	tmp := a.cfg.StateFile + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		a.saveWarn(err)
-		return
-	}
-	if err := os.Rename(tmp, a.cfg.StateFile); err != nil {
+	if err := atomicfile.Write(a.cfg.StateFile, b, 0o600); err != nil {
 		a.saveWarn(err)
 	}
 }

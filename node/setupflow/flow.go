@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/atomicfile"
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/node/accountlink"
 	"github.com/aisathome/aisathome/node/nodeconf"
@@ -954,15 +955,5 @@ func (f *Flow) writeConfig(set map[string]any, drop ...string) error {
 	return writeAtomic(f.d.ConfigPath, b)
 }
 
-// writeAtomic writes b to path through a temporary file in the same folder.
-func writeAtomic(path string, b []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
-}
+// writeAtomic replaces path with b, private (0600): node.json holds the node's token (internal/atomicfile).
+func writeAtomic(path string, b []byte) error { return atomicfile.Write(path, b, 0o600) }
