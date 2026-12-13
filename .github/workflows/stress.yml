@@ -115,6 +115,14 @@ jobs:
             target: FuzzPretokenize
           - package: gateway/internal/tokenizer
             target: FuzzEncode
+          - package: gateway
+            target: FuzzShLex
+          - package: gateway
+            target: FuzzDecodeChunk
+          - package: gateway
+            target: FuzzGuardStream
+          - package: gateway
+            target: FuzzCheckToolCall
     env:
       PKG: ${{ matrix.package }}
       TARGET: ${{ matrix.target }}
