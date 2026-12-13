@@ -105,8 +105,10 @@ ERRORISH = ('"type":"error"', '"type":"retry"')      # an endpoint error: 2.0's 
 PREEMPTED = stepmetrics.PREEMPTED
 # Endpoint trouble (busy, a server stopped mid-request, a reset connection, a preemption) is treated as an
 # interruption: the session is resumed after a backoff. opencode 2.4 reports an attempt it retries as a `retry`.
-GATEWAY_ERROR = re.compile(r'"type":"(?:error|retry)".{0,400}(503|busy|overloaded|provider\.transport|'
-                           r'ECONNRESET|Connection lost|socket connection was closed|502|504|without finish_reason)')
+# A status code counts only as a number of its own: the event's millisecond timestamp, right after its type,
+# holds 502, 503 or 504 in a few percent of events, and any error at such a time was taken for the endpoint's.
+GATEWAY_ERROR = re.compile(r'"type":"(?:error|retry)".{0,400}(\b50[234]\b|busy|overloaded|provider\.transport|'
+                           r'ECONNRESET|Connection lost|socket connection was closed|without finish_reason)')
 NET_RE = re.compile(r"\b(curl|wget|git\s+(clone|fetch|pull|ls-remote|remote)|pip\s+install|"
                     r"lake\s+(update|exe\s+cache)|gh\s|nc\s|ssh\s|https?://)")
 
@@ -1508,7 +1510,7 @@ def _run_session(s: Session, base_url, key_file, model, wall_min, steps, resume,
             message = s.prompts.loop.format(signature=loop.signature, count=loop.repeats)
             loop = None
             continue
-        left_now = steps - (event_stats(events)["steps"] - base_steps)
+        left_now = steps - (event_stats(events)["steps"] - (budget["steps"] if budget else base_steps))  # as left_steps
         if (fu_round and sid and not told_on and left_now > 1 and not seg["timed_out"] and seg.get("exit") == 0
                 and stopped_on_step_limit(events, ev_start)):
             told_on, seg["step_continue"] = True, True

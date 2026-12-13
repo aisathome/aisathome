@@ -149,6 +149,14 @@ class Errors(unittest.TestCase):
         self.assertFalse(loop.gateway_interrupted(self.seg(exit=0), self.ERR))
         self.assertFalse(loop.gateway_interrupted(self.seg(), '{"type":"error","error":{"message":"bad tool"}}'))
 
+    def test_a_status_code_in_the_timestamp_is_not_the_endpoints(self):
+        other = '{"type":"error","timestamp":1765503921504,"error":{"message":"bad tool"}}'
+        self.assertFalse(loop.gateway_interrupted(self.seg(), other))
+        for code in ("502", "503", "504"):
+            ev = '{"type":"error","timestamp":1765000000000,"error":{"message":"HTTP ' + code + ' from the endpoint"}}'
+            self.assertTrue(loop.gateway_interrupted(self.seg(), ev), code)
+        self.assertTrue(loop.gateway_interrupted(self.seg(), '{"type":"error","error":{"statusCode":503}}'))
+
     def test_stall_limits(self):
         self.assertEqual(loop.stall_limit("x"), loop.Timing().stall_after_error_s)
         self.assertEqual(loop.stall_limit(loop.PREEMPTED), loop.Timing().stall_after_preempt_s)
