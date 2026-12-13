@@ -12,7 +12,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from 'node:fs';
-import { TASKS_URL, parseTasks } from './prove2me-current';
+import { BUILD_PAGES, PageError, TASKS_URL, parseTasks } from './prove2me-current';
 import { CAMPAIGNS_URL, RESULTS_URL, fetchRecords, parseCampaigns, parseResults, type Records } from './prove2me-records';
 import { domain } from './site';
 
@@ -78,15 +78,21 @@ export async function loadRecords(
 	}
 	const base = gatewayOf(env);
 	let failed: string | null = null;
-	const live = await fetchRecords(async (url) => {
-		try {
-			return await get(url);
-		} catch (e) {
-			failed ??= `${base}${url}: ${causeOf(e)}`;
-			throw e;
-		}
-	}).catch((e) => {
-		failed ??= `${base}: ${causeOf(e)}`;
+	// The build reads every page of every list or fails: a record left out (a page cut off, a row that does not parse)
+	// would publish history and totals with a gap, where a failed build keeps the site that is up.
+	const live = await fetchRecords(
+		async (url) => {
+			try {
+				return await get(url);
+			} catch (e) {
+				failed ??= `${base}${url}: ${causeOf(e)}`;
+				throw e;
+			}
+		},
+		undefined,
+		{ whole: true, maxPages: BUILD_PAGES },
+	).catch((e) => {
+		failed ??= e instanceof PageError ? base + e.message : `${base}: ${causeOf(e)}`;
 		return null;
 	});
 	if (live) return { records: live, from: 'gateway' };

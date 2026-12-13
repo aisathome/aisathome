@@ -50,7 +50,33 @@ test('the gateway down: the build fails, naming the URL and the cause', async ()
 });
 
 test('the gateway answering nonsense: the build fails and says what it got', async () => {
-	await assert.rejects(loadRecords({}, async () => ({ nope: true })), /from https:\/\/api\.aisathome\.org: an answer that is not the gateway's records \(\/v1\/projects\/prove2me\/campaigns/);
+	await assert.rejects(loadRecords({}, async () => ({ nope: true })), /from https:\/\/api\.aisathome\.org\/v1\/[^ ]+: not a page of the gateway's list\./);
+});
+
+/** The fixture's tasks as pages of one task, each pointing at the next (`next`), from `cursor` on. */
+const pagedTasks = (cursor: (i: number) => string | null) => async (url: string) => {
+	if (!url.startsWith('/v1/tasks')) return gateway(url);
+	const i = Number(new URL(url, 'https://x').searchParams.get('after') ?? 0);
+	const tasks = fixture.tasks.tasks.slice(i, i + 1);
+	return { ...fixture.tasks, tasks, next: i + 1 < fixture.tasks.tasks.length ? cursor(i + 1) : null };
+};
+
+test('the build reads every page, and fails rather than publish part of a list', async () => {
+	const n = fixture.tasks.tasks.length;
+	assert.ok(n > 3, 'the fixture has more than three tasks');
+	const all = await loadRecords({}, pagedTasks((i) => String(i)));
+	assert.equal(all.records.tasks.tasks.length, n, 'every page read');
+	// a cursor that comes back: a loop on the gateway's side, not the end of the list
+	await assert.rejects(loadRecords({}, pagedTasks(() => '1')), /\/v1\/tasks\?project=prove2me&limit=500&after=1: the cursor 1 came back again\./);
+});
+
+test('the build fails on a row it would leave out, naming the page', async () => {
+	const broken = async (url: string) => {
+		if (!url.startsWith('/v1/projects/prove2me/results')) return gateway(url);
+		const [first, ...rest] = fixture.results.results;
+		return { ...fixture.results, results: [{ ...first, submitted_at: 'yesterday' }, ...rest] };
+	};
+	await assert.rejects(loadRecords({}, broken), /\/v1\/projects\/prove2me\/results[^ ]*: 1 row\(s\) not as the gateway's records should be\./);
 });
 
 test('P2M_RECORDS=<path>: a file, without asking the gateway', async () => {

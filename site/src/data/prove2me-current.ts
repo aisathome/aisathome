@@ -35,6 +35,19 @@ export const CURRENT_URL = '/data/prove2me/current.json';
 export const TASKS_URL = '/v1/tasks?project=prove2me&limit=500';
 /** At most this many pages of GET /v1/tasks (500 tasks each) in one load. */
 export const TASK_PAGES = 20;
+/** The build's limit (walkPages' `whole` mode): it reads every page or fails, never a part. */
+export const BUILD_PAGES = 200;
+
+/** How a walk of every page reads them: at most `maxPages`; `whole` (the build) throws, naming the page, where the
+ * browser takes what it got: a page that fails or is not the gateway's, a row a parser leaves out, a cursor seen
+ * before, or more pages than `maxPages`. */
+export interface Walk {
+	maxPages?: number;
+	whole?: boolean;
+}
+
+/** Why a walk in `whole` mode could not read a list whole; its message starts with the page's path. */
+export class PageError extends Error {}
 /** Trials 1 to 5 are frozen history: the build's rows of them stand, though the gateway still has tasks
  * of trials 4 and 5 (their counts there lack the cache reads). From trial 6 on, the gateway is the record. */
 export const FROZEN_THROUGH = 5;
@@ -185,7 +198,7 @@ export function parseCurrent(d: unknown): CurrentDoc | null {
 const states = ['queued', 'leased', 'done', 'failed', 'cancelled'];
 
 /** GET /v1/tasks, or null when it is not what the gateway sends. */
-export function parseTasks(d: unknown): TasksView | null {
+export function parseTasks(d: unknown): (TasksView & { dropped: number }) | null {
 	const v = d as TasksView;
 	if (!v || !isTime(v.updated) || !Array.isArray(v.tasks)) return null;
 	const tasks = v.tasks.filter(
@@ -196,33 +209,51 @@ export function parseTasks(d: unknown): TasksView | null {
 			(t.live === undefined || t.live === null || (typeof t.live === 'object' && liveCounts.every((k) => opt(t.live![k])))),
 	);
 	// served_by never costs a task its place: one that is not what it should be is dropped (not recorded)
-	return { updated: v.updated, tasks: tasks.map((t) => (t.served_by === undefined ? t : { ...t, served_by: servedOf(t.served_by) })) };
+	return {
+		updated: v.updated,
+		tasks: tasks.map((t) => (t.served_by === undefined ? t : { ...t, served_by: servedOf(t.served_by) })),
+		dropped: v.tasks.length - tasks.length,
+	};
 }
 
 /** Every item of a paged list of the gateway (GET /v1/tasks, campaigns, results): page after page by its cursor
- * (`next`, sent back as `after`), at most `maxPages`. `get` fetches a URL's JSON (with its own timeout) and throws when
- * it fails; `parse` reads one page's items, or null when it is not what the gateway sends. Null when a page fails, so
- * the page keeps what it shows; a cursor seen before ends the walk, and an id seen before counts once. */
+ * (`next`, sent back as `after`), at most `walk.maxPages`. `get` fetches a URL's JSON (with its own timeout) and throws
+ * when it fails; `parse` reads one page's items (and how many rows it left out, `dropped`), or null when it is not what
+ * the gateway sends. Null when a page fails, so the page keeps what it shows; a cursor seen before ends the walk, and an
+ * id seen before counts once. With `walk.whole` (the build) it throws instead of returning a part (Walk). */
 export async function walkPages<T extends { id: string }, P>(
 	get: (url: string) => Promise<unknown>,
 	url: string,
-	parse: (d: unknown) => (P & { items: T[] }) | null,
-	maxPages = TASK_PAGES,
+	parse: (d: unknown) => (P & { items: T[]; dropped?: number }) | null,
+	walk: Walk = {},
 ): Promise<{ first: P; items: T[] } | null> {
+	const { maxPages = TASK_PAGES, whole = false } = walk;
 	let first: P | null = null;
 	const items: T[] = [];
 	const ids = new Set<string>();
 	const cursors = new Set<string>();
 	let after: string | null = null;
-	for (let i = 0; i < maxPages; i++) {
+	const at = () => (after === null ? url : `${url}${url.includes('?') ? '&' : '?'}after=${encodeURIComponent(after)}`);
+	// In the build a walk that cannot read everything fails, naming the page; in the browser it ends there.
+	const cut = (why: string): null => {
+		if (whole) throw new PageError(`${at()}: ${why}`);
+		return null;
+	};
+	for (let i = 0; ; i++) {
+		if (i === maxPages) {
+			cut(`more than ${maxPages} pages`);
+			break;
+		}
 		let d: unknown;
 		try {
-			d = await get(after === null ? url : `${url}${url.includes('?') ? '&' : '?'}after=${encodeURIComponent(after)}`);
-		} catch {
+			d = await get(at());
+		} catch (e) {
+			if (whole) throw e;
 			return null;
 		}
 		const page = parse(d);
-		if (!page) return null;
+		if (!page) return cut("not a page of the gateway's list");
+		if (page.dropped) cut(`${page.dropped} row(s) not as the gateway's records should be`);
 		first ??= page;
 		for (const t of page.items) {
 			if (ids.has(t.id)) continue;
@@ -230,19 +261,23 @@ export async function walkPages<T extends { id: string }, P>(
 			items.push(t);
 		}
 		const next = (d as { next?: unknown }).next;
-		if (typeof next !== 'string' || !next || cursors.has(next)) break;
+		if (typeof next !== 'string' || !next) break;
+		if (cursors.has(next)) {
+			cut(`the cursor ${next} came back again`);
+			break;
+		}
 		cursors.add(next);
 		after = next;
 	}
 	return first ? { first, items } : null;
 }
 
-/** Every task of GET /v1/tasks, page after page (walkPages). */
-export async function fetchAllTasks(get: (url: string) => Promise<unknown>, url = TASKS_URL, maxPages = TASK_PAGES): Promise<TasksView | null> {
+/** Every task of GET /v1/tasks, page after page (walkPages; `walk` a number is its maxPages). */
+export async function fetchAllTasks(get: (url: string) => Promise<unknown>, url = TASKS_URL, walk: Walk | number = {}): Promise<TasksView | null> {
 	const r = await walkPages(get, url, (d) => {
 		const v = parseTasks(d);
 		return v ? { ...v, items: v.tasks } : null;
-	}, maxPages);
+	}, typeof walk === 'number' ? { maxPages: walk } : walk);
 	return r ? { updated: r.first.updated, tasks: r.items } : null;
 }
 
