@@ -23,6 +23,7 @@ var (
 // A conversation that continues an answered one is held to the model that answered it; other
 // conversations, other requesters and requests that name a model are not.
 func TestSessionBinds(t *testing.T) {
+	t.Parallel()
 	s := newSessionBinds()
 	now := time.Now()
 	// served: turn k of a conversation was answered by m; the next prompt starts with turn k+1's
@@ -79,6 +80,7 @@ func TestSessionBinds(t *testing.T) {
 // even the first question) with an earlier short one is not held to its model, however long
 // the system prompt, while that chat's own next turn is (review, 2026-11-09).
 func TestSessionBindsShortChatSharedSystemPrompt(t *testing.T) {
+	t.Parallel()
 	s := newSessionBinds()
 	now := time.Now()
 	sys := "<|im_start|>system\n" + strings.Repeat("You are a coding agent with these tools. ", 300) + "<|im_end|>\n"
@@ -108,6 +110,7 @@ func TestSessionBindsShortChatSharedSystemPrompt(t *testing.T) {
 // A secret placeholder's nonce changes with every request; the session still holds, and other
 // placeholder text does not make a conversation match (review, 2026-11-09).
 func TestSessionBindsPlaceholderNonce(t *testing.T) {
+	t.Parallel()
 	s := newSessionBinds()
 	now := time.Now()
 	conv := func(ph string) string {
@@ -126,6 +129,7 @@ func TestSessionBindsPlaceholderNonce(t *testing.T) {
 // number 100 in the next (99 other credentials before it) still continues the session (review
 // review round 2, 2026-11-09).
 func TestSessionBindsPlaceholderPadding(t *testing.T) {
+	t.Parallel()
 	ph := func(others int) string { // the placeholder of fakeKey after others earlier secrets
 		stop := make([]any, 0, others+1) // stop sequences are redacted in order
 		for i := 0; i < others; i++ {
@@ -152,6 +156,7 @@ func TestSessionBindsPlaceholderPadding(t *testing.T) {
 
 // The memory stays bounded: per requester, and in the number of requesters.
 func TestSessionBindsBounded(t *testing.T) {
+	t.Parallel()
 	s := newSessionBinds()
 	now := time.Now()
 	for i := 0; i < bindPerWho+10; i++ {
@@ -194,6 +199,7 @@ func free(n *nodeConn) {
 // A request held to a model goes only to nodes serving it: also when a node of the other model
 // is free and its own is busy. A request with no session takes any node serving the role.
 func TestPickHeldToSessionModel(t *testing.T) {
+	t.Parallel()
 	s, big, std := tierRig(t)
 	rt := &route{want: "deep", model: modelQ3.Name, exclude: map[string]bool{}}
 	for i := 0; i < 3; i++ { // round-robin would alternate
@@ -224,6 +230,7 @@ func TestPickHeldToSessionModel(t *testing.T) {
 // reason that names the model, never moving to the other model. A node of its model that
 // comes back during the wait gets it.
 func TestSessionModelOffline(t *testing.T) {
+	t.Parallel()
 	t.Run("fails after the wait", func(t *testing.T) {
 		s, big, std := tierRig(t)
 		s.g.editRoutingForTest(func(rs *routingView) {
@@ -283,6 +290,7 @@ func TestSessionModelOffline(t *testing.T) {
 
 // chatPrepare holds a request to its session's model, from the conversation it continues.
 func TestChatPrepareSessionModel(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{})
 	defer g.Close()
 	c := &chatCaller{acct: KeyInfo{User: "alice"}, userKey: "alice", class: ClassAgent, charge: []string{"alice"}}
@@ -350,6 +358,7 @@ func TestChatPrepareSessionModel(t *testing.T) {
 // answer must still be recognised in that form, or the older binding would route the session
 // silently back to the first model (review, 2026-11-10).
 func TestSessionSwitchInToolLoopHolds(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{})
 	defer g.Close()
 	c := &chatCaller{acct: KeyInfo{User: "alice"}, userKey: "alice", class: ClassAgent, charge: []string{"alice"}}
@@ -395,6 +404,7 @@ func TestSessionSwitchInToolLoopHolds(t *testing.T) {
 
 // Streamed chunks name the model that answered.
 func TestWithModel(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ in, want string }{
 		{`{"model":"qwen3.8-27b-q3","choices":[]}`, `{"model":"qwen3.8-27b-q3","choices":[]}`}, // unchanged, byte for byte
 		{`{"model":"deep","created":1730000000123,"choices":[]}`, `{"choices":[],"created":1730000000123,"model":"qwen3.8-27b-q3"}`},

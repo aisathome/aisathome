@@ -156,6 +156,7 @@ func fileHas(t *testing.T, path, s string) bool {
 const contactBox = `<input type="checkbox" name="contact" value="1" id="contact">`
 
 func TestContactGitHub(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	ghe := newFakeGitHubEmails(t)
 	a := newAcctRig(t, 100, func(c *gateway.AccountsConfig) { c.GitHubEmailsURL = ghe.URL + "/user/emails" })
@@ -293,6 +294,7 @@ func TestContactGitHub(t *testing.T) {
 }
 
 func TestContactGoogle(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	a, fg := newGoogleRig(t, 100, nil)
 
@@ -371,6 +373,7 @@ func TestContactGoogle(t *testing.T) {
 }
 
 func TestContactEmailSignIn(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	e := newEmailRig(t, 100, nil)
 	ask := func(addr string, contact bool, n int) string {
@@ -448,6 +451,7 @@ func TestContactEmailSignIn(t *testing.T) {
 var noticeRe = regexp.MustCompile(`<div class="card notice" role="status" data-notice="([0-9a-f]{12})"><p>(.*?)</p>`)
 
 func TestNotice(t *testing.T) {
+	t.Parallel()
 	e := newEmailRig(t, 100, nil)
 	s, _ := e.signIn(t, 1)
 	chat := func() []map[string]any {

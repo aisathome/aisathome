@@ -69,6 +69,7 @@ func chat(t *testing.T, r *rig, body string) (int, string) {
 
 // A paused node gets no new requests while another node serves; after resume it does again.
 func TestPausedNodeGetsNoRequests(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -105,6 +106,7 @@ func TestPausedNodeGetsNoRequests(t *testing.T) {
 // With its only node paused, a request waits (as for a busy node) instead of failing, and is
 // served once the node resumes.
 func TestPausedOnlyNodeQueuesUntilResume(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -141,6 +143,7 @@ func TestPausedOnlyNodeQueuesUntilResume(t *testing.T) {
 
 // Pausing does not cut a request in flight: it streams to the end.
 func TestPauseFinishesRequestsInFlight(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -183,6 +186,7 @@ func TestPauseFinishesRequestsInFlight(t *testing.T) {
 // The local UI drives pause and resume end to end, keeps them across an agent restart, and
 // its status (counters, events) never contains prompts, answers or engine error bodies.
 func TestLocalUIEndToEnd(t *testing.T) {
+	t.Parallel()
 	const secret = "SECRET-PROMPT-4f9c"
 	r := newRigCfg(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())

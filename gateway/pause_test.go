@@ -5,6 +5,7 @@ import "testing"
 
 // A paused node's refusal is a known category (logged as such, retried on another node).
 func TestErrCategoryPaused(t *testing.T) {
+	t.Parallel()
 	if got := errCategory("node paused"); got != "node paused" {
 		t.Fatalf("errCategory(node paused) = %q", got)
 	}

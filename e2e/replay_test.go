@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -105,6 +106,7 @@ func (e *replayEngine) requests() (replays, others []map[string]any) {
 // passes every probe but serves science from another model fails and, with withholding on (after the 3
 // days of observing), is held; an honest node passes.
 func TestReplayChecksEndToEnd(t *testing.T) {
+	t.Parallel()
 	entry, ref := mcReference(t)
 	other := entry
 	other.Model = "qwen3.8-27b-q3" // another tier's model name, checked with the same synthetic set
@@ -160,17 +162,14 @@ func TestReplayChecksEndToEnd(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		batch("user-key", "a person's chat")
 	}
-	for deadline := time.Now().Add(20 * time.Second); ; {
+	var h, c *gateway.ReplayNode
+	if !testkit.Within(20*time.Second, 20*time.Millisecond, func() bool {
 		batch(projectKey, "science task")
 		st, _ := r.g.ReplaySnapshot()
-		h, c := st.Nodes["node-1"], st.Nodes["node-2"]
-		if h != nil && c != nil && len(h.Checks) > 0 && !c.HeldAt.IsZero() {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no verdicts in time: honest %+v, cheat %+v", h, c)
-		}
-		time.Sleep(20 * time.Millisecond)
+		h, c = st.Nodes["node-1"], st.Nodes["node-2"]
+		return h != nil && c != nil && len(h.Checks) > 0 && !c.HeldAt.IsZero()
+	}) {
+		t.Fatalf("no verdicts in time: honest %+v, cheat %+v", h, c)
 	}
 	time.Sleep(100 * time.Millisecond) // the hold is applied off the replay's lock
 

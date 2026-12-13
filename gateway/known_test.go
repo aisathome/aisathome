@@ -12,6 +12,7 @@ import (
 
 // Names announced by nodes are remembered up to maxKnown; names already known keep updating.
 func TestKnownNamesCapped(t *testing.T) {
+	t.Parallel()
 	g, err := New(Config{StateDir: t.TempDir()}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)

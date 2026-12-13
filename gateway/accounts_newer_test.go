@@ -32,6 +32,7 @@ func newerAccountsFile(t *testing.T, body, account string) string {
 // A release that does not know everything in the accounts file must not write it: the file is
 // written whole, so what the release did not read would be gone (a consent, a setting).
 func TestAccountsFileFromNewerReleaseIsNotWritten(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	for name, path := range map[string]string{
 		"a key in an account": newerAccountsFile(t, "", `, "consent_to_something_new": "2026-02-01T00:00:00Z"`),
@@ -90,6 +91,7 @@ func TestAccountsFileFromNewerReleaseIsNotWritten(t *testing.T) {
 
 // A file this release wrote is never newer, whatever is in it.
 func TestOwnAccountsFileIsNotNewer(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "accounts.json")
 	s, err := OpenAccountStore(path)
 	if err != nil {
@@ -115,6 +117,7 @@ func TestOwnAccountsFileIsNotNewer(t *testing.T) {
 }
 
 func TestAccountsFileWithTwoValuesIsRefused(t *testing.T) {
+	t.Parallel()
 	path := newerAccountsFile(t, "", "")
 	raw, _ := os.ReadFile(path)
 	if err := os.WriteFile(path, append(raw, "{}\n"...), 0o600); err != nil {
@@ -128,6 +131,7 @@ func TestAccountsFileWithTwoValuesIsRefused(t *testing.T) {
 // A call that changes nothing writes nothing: the file is written whole, and a sign-in of an account
 // that exists is the most common call.
 func TestAccountsUnchangedIsNotWritten(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "accounts.json")
 	s, err := OpenAccountStore(path)
 	if err != nil {
@@ -175,6 +179,7 @@ func TestAccountsUnchangedIsNotWritten(t *testing.T) {
 
 // Get finds an account by id without scanning, and keeps finding the right ones as accounts come and go.
 func TestAccountsGetByID(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "accounts.json")
 	s, err := OpenAccountStore(path)
 	if err != nil {
@@ -260,6 +265,7 @@ func BenchmarkAccountsFile(b *testing.B) {
 // A newer file that the start itself would change (no funnel counters yet, a waiting account with room
 // to let in) still opens, unchanged: the gateway starts and `accounts list` works.
 func TestNewerAccountsFileThatStartWouldChangeOpens(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "accounts.json")
 	raw := fmt.Sprintf(`{
   "schema": %d,
@@ -301,6 +307,7 @@ func TestNewerAccountsFileThatStartWouldChangeOpens(t *testing.T) {
 // An email account whose hash is under an older key of the ring signs in also when the file cannot
 // take the hash under the current key; a new address is refused like any new account.
 func TestEmailSignInWithNewerAccountsFile(t *testing.T) {
+	t.Parallel()
 	path := newerAccountsFile(t, "", `, "new_key": 1, "email_macs": [{"key_id": "old", "mac": "aa"}]`)
 	want, _ := os.ReadFile(path)
 	s, err := OpenAccountStore(path)
@@ -323,6 +330,7 @@ func TestEmailSignInWithNewerAccountsFile(t *testing.T) {
 // The file is private (0600) after any call, also one that writes nothing: a file restored with
 // another mode holds contact addresses and attach keys.
 func TestAccountsFileStaysPrivateWhenNotWritten(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "accounts.json")
 	s, err := OpenAccountStore(path)
 	if err != nil {

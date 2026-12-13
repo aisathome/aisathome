@@ -119,6 +119,7 @@ func pick(v any, path []string) []any {
 // counted call and one in flight, one with a call in flight only (live without updated_at), a queued retry, a
 // queued task with needs, and one from before the typed fields (role and labels from its spec).
 func TestPublicJSONTasks(t *testing.T) {
+	t.Parallel()
 	const secret = "public-json-test-secret-0123456789"
 	dir := t.TempDir()
 	r := &taskRig{t: t, now: time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)}
@@ -268,6 +269,7 @@ func both(t *testing.T, body []byte, path string, keys ...string) {
 // from people and from a project, one of them preempted, with cache reads. `updated` and today's date are the wall
 // clock's.
 func TestPublicJSONStats(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	s.node("n-a", "op", 0).inflight = 1
 	s.node("n-b", "op", 0).paused = true
@@ -294,6 +296,7 @@ func TestPublicJSONStats(t *testing.T) {
 // maintainer's node, and a correction. Credit given now, so today's and the recent averages are stable;
 // `updated` and the correction's time are the wall clock's.
 func TestPublicJSONCredit(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	g := newTestGateway(t, Config{StateDir: dir, Accounts: &AccountsConfig{File: filepath.Join(dir, "accounts.json"),
 		PublicURL: "https://site.test", SessionSecret: "public-json-test-secret-0123456789", GitHubClientID: "id", GitHubClientSecret: "secret"}})
@@ -329,6 +332,7 @@ func TestPublicJSONCredit(t *testing.T) {
 // GET /v1/stats/history (history.go): a day from before the classes were counted, days with classes, with and
 // without node samples; the hours of the same requests.
 func TestPublicJSONHistory(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{StateDir: t.TempDir(), HistorySample: time.Hour})
 	t.Cleanup(func() { g.Close() })
 	for _, r := range []usageRecord{rec("2026-11-25", "", "ok", 900, 90), rec("2026-11-26", ClassChat, "ok", 100, 10),
@@ -348,6 +352,7 @@ func TestPublicJSONHistory(t *testing.T) {
 // outcomes, a hold, a runner's report, a node's timed answer), the second with a sample of no slots only. The
 // buckets are the wall clock's last hours; the file has the two hours before publicAt instead.
 func TestPublicJSONPressure(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	s.node("n-a", "op", 0).inflight = 1
 	p := s.g.press
@@ -385,6 +390,7 @@ func TestPublicJSONPressure(t *testing.T) {
 
 // GET /v1/node/release (noderelease.go): the release as GitHub gave it; fetched_at is the wall clock's.
 func TestPublicJSONNodeRelease(t *testing.T) {
+	t.Parallel()
 	gh := newFakeGitHub(t)
 	gh.release(ghRelease("v0.8.0", nil), `"e1"`)
 	g := newTestGateway(t, Config{NodeReleaseURL: gh.URL})
@@ -398,6 +404,7 @@ func TestPublicJSONNodeRelease(t *testing.T) {
 // results pending, accepted (one a reuse, with every field of it), rejected (a reuse by name only), one with no
 // campaign, item, task or link. created_at and updated_at are the wall clock's.
 func TestPublicJSONCampaignsAndResults(t *testing.T) {
+	t.Parallel()
 	const theorems = "https://prove2.me/theorems/"
 	g := newTestGateway(t, Config{StateDir: t.TempDir(), Projects: []Project{{ID: "prove2me", KeySHA256: []string{keyHash(testProjectKey)},
 		PublicQueue: true, Kinds: []string{"p2m-v8"}, PublicLinks: []string{theorems}}}})

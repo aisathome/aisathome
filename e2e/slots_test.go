@@ -59,6 +59,7 @@ func slotsSettle(t *testing.T, r *rig) {
 }
 
 func TestSlotFreedOnceOnEveryExit(t *testing.T) {
+	t.Parallel()
 	stream := `{"model":"deep","stream":true,"messages":[{"role":"user","content":"hi"}]}`
 	type tc struct {
 		name   string
@@ -110,7 +111,7 @@ func TestSlotFreedOnceOnEveryExit(t *testing.T) {
 				resp.Body.Close()
 			}
 		}},
-		{"node stalls", func(c *gateway.Config) { c.FirstChunkTimeoutSec = 1 }, func(t *testing.T) *httptest.Server { return hangEngine(t) },
+		{"node stalls", func(c *gateway.Config) { c.FirstChunkTimeoutSec = 1 }, func(t *testing.T) *httptest.Server { return hangEngine(t, nil) },
 			func(t *testing.T, r *rig, _ context.CancelFunc) {
 				if code, _ := ask(t, r, "user-key", stream); code == 200 {
 					t.Fatal("a silent engine answered 200")
@@ -222,6 +223,7 @@ func readFirstChunk(t *testing.T, r *rig, body string) *http.Response {
 // next request goes to another free node, or waits, but never queues behind the cancelled one
 // in the engine (a science review test, 2026-10-15: 502s after the 300 s first-chunk timeout).
 func TestCancelledSlotWaitsForTheEngine(t *testing.T) {
+	t.Parallel()
 	stream := `{"model":"deep","stream":true,"messages":[{"role":"user","content":"hi"}]}`
 	const linger = 1500 * time.Millisecond
 	for _, other := range []bool{false, true} {
@@ -266,6 +268,7 @@ func TestCancelledSlotWaitsForTheEngine(t *testing.T) {
 // A node that never ends a cancelled request (an older or broken one) does not hold its slot
 // for good: it is freed after cancel_ack_timeout_seconds, with a warning.
 func TestCancelledSlotFreedForSilentNode(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	r := newRigCfg(t, func(c *gateway.Config) { c.CancelAckTimeoutSec = 1 })
 	cancels := scriptNode(t, r, func(_ *websocket.Conn, write func(protocol.Msg), id string) {

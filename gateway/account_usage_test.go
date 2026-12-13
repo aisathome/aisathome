@@ -15,6 +15,7 @@ const usageSecret = "0123456789abcdef0123456789abcdef"
 // The name `accounts list` looks for is the one the gateway writes into the usage log for an
 // account's requests (API key or chat).
 func TestAccountPseudonymIsTheLogsUser(t *testing.T) {
+	t.Parallel()
 	g := &Gateway{acfg: AccountsConfig{SessionSecret: usageSecret}}
 	for _, id := range []string{"gh:1", "google:123", "em:0123456789abcdef0123456789abcdef"} {
 		if got, want := AccountPseudonym(usageSecret, id), g.accountInfo(id).User; got != want || !strings.HasPrefix(got, "acct-") {
@@ -27,6 +28,7 @@ func TestAccountPseudonymIsTheLogsUser(t *testing.T) {
 }
 
 func TestReadAccountTotals(t *testing.T) {
+	t.Parallel()
 	p := func(id string) string { return AccountPseudonym(usageSecret, id) }
 	rec := func(user, at string, prompt, completion int) string {
 		return `{"time":"` + at + `","req_id":"r","user":"` + user + `","node":"n-1","operator":"op","model":"m","requested":"m",` +
@@ -112,6 +114,7 @@ func TestReadAccountTotals(t *testing.T) {
 
 // A read error is an error, not totals that look complete.
 func TestReadAccountTotalsReadError(t *testing.T) {
+	t.Parallel()
 	r := io.MultiReader(strings.NewReader(`{"user":"x"}`+"\n"), errReader{})
 	if _, _, err := ReadAccountTotals(r, usageSecret, []string{"gh:1"}); err == nil {
 		t.Fatal("a read error gave totals")

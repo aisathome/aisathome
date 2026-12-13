@@ -82,6 +82,7 @@ func (r *taskRig) retentionTasks() {
 // views are the same as before; a repeated create is still recognised by the spec's hash; and the
 // compacted task reads back the same after a restart.
 func TestTaskCompaction(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	r := retentionRig(t, dir, 0)
 	r.retentionTasks()
@@ -178,6 +179,7 @@ func TestTaskCompaction(t *testing.T) {
 
 // task_compact_days sets the age per project, from 1 to maxCompactDays.
 func TestTaskCompactDays(t *testing.T) {
+	t.Parallel()
 	r := retentionRig(t, t.TempDir(), 2)
 	r.retentionTasks()
 	r.advance(2*24*time.Hour - time.Minute)
@@ -201,6 +203,7 @@ func TestTaskCompactDays(t *testing.T) {
 // early. One pass compacts at most maxCompactPerPass tasks; the next goes on. An open task is never
 // compacted.
 func TestTaskCompactionBounds(t *testing.T) {
+	t.Parallel()
 	r := retentionRig(t, "", 0)
 	n := maxCompactPerPass + 50
 	for i := range n {
@@ -256,6 +259,7 @@ func TestTaskCompactionBounds(t *testing.T) {
 // GET /v1/tasks pages through every kept task, compacted or not, past the old cap and the page limit:
 // each task once, newest first, the last page without next.
 func TestPublicTasksPagesManyTasks(t *testing.T) {
+	t.Parallel()
 	r := retentionRig(t, t.TempDir(), 0)
 	const n = 1203
 	for i := range n {

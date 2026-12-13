@@ -38,6 +38,7 @@ func blockingEngine(t *testing.T, entered chan<- struct{}, release <-chan struct
 // An account with only its own nodes, a stranger's volunteer node online (it may not take the request): the answer
 // names the actual reason.
 func TestAgentNowhereToGoNamesTheReason(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		own     string // "" (no node of its own), "offline" or "busy"

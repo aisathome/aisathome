@@ -8,6 +8,7 @@ import (
 )
 
 func TestDiscardTracker(t *testing.T) {
+	t.Parallel()
 	d := newDiscardTracker()
 	now := time.Now()
 	sys := strings.Repeat("system prompt ", 50) // longer than a hash block
@@ -72,6 +73,7 @@ func TestDiscardTracker(t *testing.T) {
 // Two prompts of the same requester at once count an answer as discarded once; an answer that
 // never reached its client is forgotten.
 func TestDiscardOnceAndForget(t *testing.T) {
+	t.Parallel()
 	d := newDiscardTracker()
 	now := time.Now()
 	p := strings.Repeat("x", 600) + "<|im_start|>assistant\n"

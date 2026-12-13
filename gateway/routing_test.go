@@ -75,6 +75,7 @@ func (s *stickyRig) serve(rt *route, prompt string) string {
 // A conversation returns to the node that served it while that node is free; the same
 // requester's other conversation and another requester's copy of it do not follow it there.
 func TestPickSticky(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	s.node("a", "op", 0)
 	s.node("b", "op", 0)
@@ -106,6 +107,7 @@ func TestPickSticky(t *testing.T) {
 // When the node holding the conversation is busy, the request takes another free node at
 // once instead of waiting; afterwards the conversation follows its longest copy.
 func TestPickStickyBusyGoesElsewhere(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	s.node("a", "op", 0)
 	s.node("b", "op", 0)
@@ -126,6 +128,7 @@ func TestPickStickyBusyGoesElsewhere(t *testing.T) {
 // Of two nodes holding a prefix, the longer prefix wins; at equal length, the more recent.
 // Short prompts (under stickyMin) are not sticky at all.
 func TestPickStickyLongestAndShort(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	a, b := s.node("a", "op", 0), s.node("b", "op", 0)
 	now := time.Now()
@@ -153,6 +156,7 @@ func TestPickStickyLongestAndShort(t *testing.T) {
 // Placement policy comes first: stickiness only orders the nodes the request may use
 // anyway.
 func TestPickStickyPolicyFirst(t *testing.T) {
+	t.Parallel()
 	prompt := turn("p", 3)
 	cases := []struct {
 		name string
@@ -196,6 +200,7 @@ func TestPickStickyPolicyFirst(t *testing.T) {
 // The operator share cap applies before stickiness: a volunteer over its share serves the
 // conversation only when no node under it is free.
 func TestPickStickyShareCap(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	full := s.node("full", "busyop", 0)
 	free := s.node("free", "otherop", 0)
@@ -216,6 +221,7 @@ func TestPickStickyShareCap(t *testing.T) {
 // the volunteer node holding its cache, and that node still gets its share of other people's
 // new conversations, which respect the cap.
 func TestShareCapCountsConversations(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	for _, op := range []string{"a", "b", "c"} {
 		s.node(op, op, 0)
@@ -258,6 +264,7 @@ func TestShareCapCountsConversations(t *testing.T) {
 // A requester starting many new conversations is still capped, even when they share a long
 // system prompt that makes each new one stick to the node that served the last.
 func TestShareCapNewConversations(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	for _, op := range []string{"a", "b", "c"} {
 		s.node(op, op, 0)
@@ -277,6 +284,7 @@ func TestShareCapNewConversations(t *testing.T) {
 // A session longer than the share window counts again once per window, so its operator's
 // share stays a count of the conversations it saw lately; short prompts count every time.
 func TestShareCapOncePerWindow(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	s.node("a", "a", 0)
 	shares := func() (n int) {
@@ -308,6 +316,7 @@ func TestShareCapOncePerWindow(t *testing.T) {
 
 // Hashing once: the hashes of prompt+tail continue those of the prompt.
 func TestBlockHashesFrom(t *testing.T) {
+	t.Parallel()
 	c := newPrefixCache()
 	p := strings.Repeat("abcdefg", 300)
 	full := p + strings.Repeat("tail", 200)
@@ -392,6 +401,7 @@ func (s *stickyRig) piiRoute(acct string) *route {
 // Personal data goes only to the requester's own node: never to any other node,
 // sticky or under its share, and the own node serves it even when the account prefers no node.
 func TestPersonalDataOnlyToOwnNode(t *testing.T) {
+	t.Parallel()
 	s := newOwnRig(t)
 	prompt := turn("p", 3)
 	vol := s.node("vol", "volunteer", 0) // holds the conversation
@@ -424,6 +434,7 @@ func TestPersonalDataOnlyToOwnNode(t *testing.T) {
 // Personal data with no own node to take it is refused at once with the user rule, never waits and
 // never reaches another node. A long wait here is the bug, so the deadline is far off.
 func TestPersonalDataRefusedAtOnce(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		acct string
@@ -486,6 +497,7 @@ func TestPersonalDataRefusedAtOnce(t *testing.T) {
 // The wait stays where the requester's own node can still take it: an own node that is only busy,
 // and the minutes after a gateway start while a registered own node reconnects.
 func TestPersonalDataWaitsForOwnNode(t *testing.T) {
+	t.Parallel()
 	t.Run("a busy own node", func(t *testing.T) {
 		s := newOwnRig(t)
 		s.g.start = time.Now().Add(-2 * startupGrace)
@@ -531,6 +543,7 @@ func TestPersonalDataWaitsForOwnNode(t *testing.T) {
 // preference ("any node") it is not preferred either: other nodes under their share take turns with
 // it. Before 2026-11-20 the share step let the own node through always, so it took every request.
 func TestOwnNodeNotPreferredWithoutPreference(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	own := s.node("a-own", "me", 0)
 	others := []*nodeConn{s.node("b", "op-b", 0), s.node("c", "op-c", 0)}
@@ -560,6 +573,7 @@ func TestOwnNodeNotPreferredWithoutPreference(t *testing.T) {
 // The emergency switch reaches requests that already wait for a node (review of 8596f41): turned
 // on meanwhile, it keeps the stranger's node that frees up from them; turned off, they get it.
 func TestOwnOnlyReachesWaitingRequests(t *testing.T) {
+	t.Parallel()
 	s := newOwnRig(t)
 	s.g.start = time.Now().Add(-2 * startupGrace)
 	vol := s.node("vol", "volunteer", 0)

@@ -69,6 +69,7 @@ func shapedReference(t *testing.T, shape modelcheck.Shape) (gateway.ModelCheckRe
 // cover's probabilities, at cover_share 1) are the same request in every field the node sees, but
 // the prompt text. The probe is judged as before.
 func TestProbeLooksLikeScience(t *testing.T) {
+	t.Parallel()
 	// 1. A science request as a node gets it.
 	_, plain := mcReference(t)
 	capture := &mcEngine{ref: plain}
@@ -157,6 +158,7 @@ func TestProbeLooksLikeScience(t *testing.T) {
 // on its first positions, not dropped: the right model passes, and a proxy without logprobs fails
 // however long it answers.
 func TestProbeLongAnswerJudged(t *testing.T) {
+	t.Parallel()
 	_, ref := mcReference(t)
 	long, proxy := &mcEngine{ref: ref, tail: 4200}, &mcEngine{ref: ref, tail: 4200, noLP: true}
 	r := mcRig(t, nil, long, proxy)

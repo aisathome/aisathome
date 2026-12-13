@@ -20,6 +20,7 @@ func addAccount(s *AccountStore, id string) error {
 // An update writes the file whole and private, whatever its mode was, and leaves nothing beside it;
 // the hash it applies is the file's, so the next Refresh has nothing to do.
 func TestAccountUpdateWritesPrivately(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "accounts.json")
 	s, err := OpenAccountStore(file)
 	if err != nil {
@@ -63,6 +64,7 @@ func TestAccountUpdateWritesPrivately(t *testing.T) {
 // A fixed temporary name can be in the way (left by a dead process, or owned by another user); the
 // update must not depend on it.
 func TestAccountUpdateIgnoresAStaleTemporary(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "accounts.json")
 	s, err := OpenAccountStore(file)
 	if err != nil {
@@ -81,6 +83,7 @@ func TestAccountUpdateIgnoresAStaleTemporary(t *testing.T) {
 
 // A write that fails changes neither the file nor what the gateway holds, and leaves nothing behind.
 func TestAccountUpdateFailedWrite(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory modes")
 	}

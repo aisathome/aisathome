@@ -42,6 +42,7 @@ func statsServe(t *testing.T, g *Gateway) serveCapacity {
 // operations page's health warning, and one WARN line for any number of refusals (rate-limited). Once a
 // node's operator accepts, the chat is placed and the signal says 1.
 func TestServeCapacityOperatorTerms(t *testing.T) {
+	t.Parallel()
 	logs := &syncBuf{}
 	g, err := New(Config{StateDir: t.TempDir()}, slog.New(slog.NewTextHandler(logs, nil)))
 	if err != nil {
@@ -126,6 +127,7 @@ func TestServeCapacityOperatorTerms(t *testing.T) {
 // Every rule that keeps a node from people's requests shows in the counts and names its reason: the
 // own-only switch, a draft of the operator terms, a pilot's science-only switch, a pilot not ready.
 func TestServeCapacityReasons(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	g := s.g
 	n := s.node("n", "op-n", 0)

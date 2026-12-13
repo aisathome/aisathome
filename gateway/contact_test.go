@@ -9,6 +9,7 @@ import (
 // Every ASCII character that Markdown or HTML could read as markup is escaped; letters, digits,
 // spaces and other scripts stay as they are.
 func TestMarkdownText(t *testing.T) {
+	t.Parallel()
 	if got := markdownText(`a <b>&"'</b> *x* _y_ [l](u) #1 ~z~ |t| ` + "`c`" + ` 1. 2) ü`); got !=
 		`a &lt;b&gt;&amp;&quot;&#39;&lt;\/b&gt; \*x\* \_y\_ \[l\]\(u\) \#1 \~z\~ \|t\| \`+"`"+`c\`+"`"+` 1\. 2\) ü` {
 		t.Fatalf("markdownText: %s", got)
@@ -25,6 +26,7 @@ func TestMarkdownText(t *testing.T) {
 }
 
 func TestCleanNotice(t *testing.T) {
+	t.Parallel()
 	if s, err := CleanNotice("  Planned   maintenance  today "); err != nil || s != "Planned maintenance today" {
 		t.Fatalf("%q %v", s, err)
 	}

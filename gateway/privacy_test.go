@@ -19,6 +19,7 @@ import (
 const fakeKey = "sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
 
 func TestCheckReasoningBudget(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("a", maxBudgetMessage)
 	for _, c := range []struct {
 		name string
@@ -58,6 +59,7 @@ func TestCheckReasoningBudget(t *testing.T) {
 // Every credential format the gateway issues is redacted, also glued to a word where its form
 // has an id (node tokens, pilot credentials), in text and in JSON keys.
 func TestIssuedCredentialsRedacted(t *testing.T) {
+	t.Parallel()
 	redactText := func(text string) string { // a stop sequence is redacted as text, like a message
 		body := map[string]any{"stop": text}
 		privacy.NewRedactor().RedactBody(body)

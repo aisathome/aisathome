@@ -51,6 +51,7 @@ func probesStarted(g *Gateway, id string) int {
 // with a request in flight, and every node that is no pilot, is probed as before. Probes themselves
 // never count as a request.
 func TestModelCheckLeavesIdlePilots(t *testing.T) {
+	t.Parallel()
 	g, now := probeRig(t)
 	t0 := *now
 	idle := g.mc.pilotIdleFor() // the default, 10 minutes
@@ -142,6 +143,7 @@ func TestModelCheckLeavesIdlePilots(t *testing.T) {
 // reconnect keeps what the pilot's earlier connections had (its own idle clock runs on); never for a
 // node that is no pilot.
 func TestPilotIdle(t *testing.T) {
+	t.Parallel()
 	entry, _ := testMCRef(t, 20)
 	t0 := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 	for name, c := range map[string]struct {

@@ -246,6 +246,9 @@ type scienceDB struct {
 	// shown holds connector passwords between the connector's answer and the page that shows them
 	// once (connector_requests.go), in memory only.
 	shown passwordShelf
+	// campaignsPerProject and resultsPerProject, if above zero, replace maxCampaignsPerProj and
+	// maxResultsPerProj (Config's fields of the same names, for tests). Set before the store is used.
+	campaignsPerProject, resultsPerProject int
 }
 
 // openScienceDB opens (or creates) dir/science.db and brings its schema up to date; dir "" opens

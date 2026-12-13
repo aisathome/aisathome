@@ -18,6 +18,7 @@ import (
 // A forward_users key works only on the private front-end listener: leaked, it can neither
 // speak for an account nor be used as an ordinary key on the public API.
 func TestFrontEndKeyOnlyOnPrivateListener(t *testing.T) {
+	t.Parallel()
 	a := newAcctRig(t, 100, nil)
 	a.signIn(t, 7)
 	for _, c := range []struct {
@@ -47,6 +48,7 @@ func TestFrontEndKeyOnlyOnPrivateListener(t *testing.T) {
 // An account in the chat keeps the front-end key's routing restrictions: a front end that
 // may use only one operator's nodes does not reach others through its users' accounts.
 func TestFrontEndRestrictionsKeptForAccounts(t *testing.T) {
+	t.Parallel()
 	a := newAcctRigWith(t, 100, nil, func(c *gateway.Config) {
 		c.NodeTokens["home-token"] = gateway.NodeToken{Operator: "owner"}
 		c.Keys["owui-key"] = gateway.KeyInfo{User: "owui", ForwardUsers: true, OnlyOperator: "owner"}
@@ -79,6 +81,7 @@ func TestFrontEndRestrictionsKeptForAccounts(t *testing.T) {
 // A front-end key restricted to one operator keeps that restriction for signed-in accounts,
 // also when an account uses only its own nodes: both apply, so a conflict leaves no node.
 func TestFrontEndOperatorAndOwnNodesOnly(t *testing.T) {
+	t.Parallel()
 	var own, home atomic.Int32
 	a := newAcctRigNodes(t, 100, nil, func(c *gateway.Config) {
 		c.NodeTokens["home-token"] = gateway.NodeToken{Operator: "owner"}
@@ -115,6 +118,7 @@ func TestFrontEndOperatorAndOwnNodesOnly(t *testing.T) {
 // Only the end user is charged behind a front end: a node inflating usage for one user must
 // not use up the shared front-end key for everyone.
 func TestFrontEndKeyNotCharged(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.Keys["owui-key"] = gateway.KeyInfo{User: "owui", ForwardUsers: true, TokensPerDay: 50,
 			UserLimits: &gateway.UserLimits{TokensPerDay: 100000}}

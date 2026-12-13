@@ -26,6 +26,7 @@ func (r *pilotRig) bindOn(id, user, host string) map[string]any {
 // with its credential refused and its credit withheld, and once the hold has run out the host gets
 // pilots again. The user's other hosts are not held (hold_users off).
 func TestHostHoldAfterAPilotsHold(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	a, credA := r.create()
 	b, _ := r.create()
@@ -88,6 +89,7 @@ func TestHostHoldAfterAPilotsHold(t *testing.T) {
 // With hold_users and hold_hours 0 the hold covers all of the user's hosts until cleared, survives a
 // restart (it is in the accounts file), and node-clear of the pilot lifts it.
 func TestHostHoldUntilClearedWithUsers(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, func(c *Config) { c.Connectors[0].HoldHours, c.Connectors[0].HoldUsers = ptrInt(0), true })
 	a, credA := r.create()
 	r.bindOn(a, "5", "11")
@@ -132,6 +134,7 @@ func TestHostHoldUntilClearedWithUsers(t *testing.T) {
 
 // host-clear lifts one host or user hold; a later hold of the same host only makes it last longer.
 func TestHostHoldStore(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	s, now := r.g.accounts, r.clock()
 	in := func(h time.Duration) *time.Time { t := now.Add(h); return &t }
@@ -178,6 +181,7 @@ func TestHostHoldStore(t *testing.T) {
 
 // The account page says, in plain words, which of the account's hosts are held, why and until when.
 func TestHeldHostRows(t *testing.T) {
+	t.Parallel()
 	until := time.Date(2026, 12, 2, 15, 4, 0, 0, time.UTC)
 	tbl := &connectorTable{byID: map[string]*connector{"boinc": {Connector: Connector{ID: "boinc", Accounts: &ConnectorAccounts{Name: "BOINC"}}}}}
 	a := Account{Links: []AccountLink{{Connector: "boinc", User: "5"}}}
@@ -206,6 +210,7 @@ func TestHeldHostRows(t *testing.T) {
 // connect racing the bind is refused whichever comes first. A hold that lands after a normal bind still
 // refuses the pilot at its connect and ends it with its credit withheld.
 func TestHostHoldBindRacesConnect(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, func(c *Config) { c.Connectors[0].MintPerHour = 1000 })
 	now := r.clock().UTC()
 	until := now.Add(time.Hour)
@@ -261,6 +266,7 @@ func TestHostHoldBindRacesConnect(t *testing.T) {
 // withholding into its record failed (fail closed): a hold made while the pilot was bound counts after
 // it has run out.
 func TestHostHoldCreditFailsClosed(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	id, _ := r.create()
 	r.bindOn(id, "5", "11")
@@ -289,6 +295,7 @@ func TestHostHoldCreditFailsClosed(t *testing.T) {
 // The host holds are written with the pilot's own hold, in one change: when the accounts file cannot be
 // written, both are retried together, and a pilot bound meanwhile is held by the unrecorded hold.
 func TestHostHoldRetriedWithThePilotsHold(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root writes a read-only directory")
 	}
@@ -318,6 +325,7 @@ func TestHostHoldRetriedWithThePilotsHold(t *testing.T) {
 
 // A hold never withholds the credit of a pilot of that host that ended before the hold began.
 func TestHostHoldSparesEarlierPilots(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	id, _ := r.create()
 	r.bindOn(id, "5", "11")
@@ -334,6 +342,7 @@ func TestHostHoldSparesEarlierPilots(t *testing.T) {
 // When the records cannot be read, the held host's connected pilots are still dropped at once, from
 // what the gateway holds in memory, and the others are refused at their connect.
 func TestHostHoldDropsConnectedPilotsWithoutTheRecords(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	a, credA := r.create()
 	b, credB := r.create()

@@ -246,6 +246,7 @@ func waitChecks(t *testing.T, r *rig, n int, nodes ...string) gateway.ModelCheck
 }
 
 func TestModelCheckCatchesTheWrongModel(t *testing.T) {
+	t.Parallel()
 	_, ref := mcReference(t)
 	right, wrong, proxy := &mcEngine{ref: ref}, &mcEngine{ref: ref, skew: true}, &mcEngine{ref: ref, noLP: true}
 	r := mcRig(t, nil, right, wrong, proxy)
@@ -344,6 +345,7 @@ func TestModelCheckCatchesTheWrongModel(t *testing.T) {
 }
 
 func TestModelCheckWithholds(t *testing.T) {
+	t.Parallel()
 	_, ref := mcReference(t)
 	var offset atomic.Int64 // the check's clock runs ahead by this much
 	clock := func() time.Time { return time.Now().Add(time.Duration(offset.Load())) }
@@ -385,6 +387,7 @@ func TestModelCheckWithholds(t *testing.T) {
 
 // Admins see each node's result on /account/ops; others do not get the page.
 func TestModelCheckOnTheOpsPage(t *testing.T) {
+	t.Parallel()
 	entry, ref := mcReference(t)
 	right, wrong := httptest.NewServer(&mcEngine{ref: ref}), httptest.NewServer(&mcEngine{ref: ref, skew: true})
 	t.Cleanup(right.Close)

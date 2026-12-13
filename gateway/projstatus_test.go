@@ -65,6 +65,7 @@ func statusJSON(v any) []byte {
 // Only the project's own key may post its status: no key or an account-style key gets 401,
 // another project's key 403. A valid status is stored and survives a restart.
 func TestStatusPostKeys(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	g := statusGateway(t, dir)
 	body := statusJSON(minimalStatus(time.Now()))
@@ -120,6 +121,7 @@ func TestStatusPostKeys(t *testing.T) {
 // The schema is strict: unknown fields, wrong types, bad values, secrets, oversized bodies and
 // stale statuses are refused, and nothing is stored.
 func TestStatusPostSchema(t *testing.T) {
+	t.Parallel()
 	g := statusGateway(t, "")
 	defer g.Close()
 	now := time.Now()

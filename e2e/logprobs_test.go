@@ -81,6 +81,7 @@ func checkTokens(t *testing.T, what string, got []lpToken) {
 const lpAsk = `"logprobs":true,"top_logprobs":2,"temperature":0,`
 
 func TestLogprobsNonStreaming(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, logprobsEngine(t, false))
 	resp := r.do(t, "POST", "/v1/chat/completions", "user-key",
 		`{"model":"deep",`+lpAsk+`"messages":[{"role":"user","content":"hi"}]}`)
@@ -141,6 +142,7 @@ func streamLogprobs(t *testing.T, resp *http.Response) (string, []lpToken, bool)
 }
 
 func TestLogprobsStreaming(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, logprobsEngine(t, false))
 	text, toks, _ := streamLogprobs(t, r.do(t, "POST", "/v1/chat/completions", "user-key",
 		`{"model":"deep","stream":true,`+lpAsk+`"messages":[{"role":"user","content":"hi"}]}`))
@@ -152,6 +154,7 @@ func TestLogprobsStreaming(t *testing.T) {
 
 // A request that did not ask for logprobs gets none, even from a node that sends them.
 func TestLogprobsOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, logprobsEngine(t, true))
 	resp := r.do(t, "POST", "/v1/chat/completions", "user-key", `{"model":"deep","messages":[{"role":"user","content":"hi"}]}`)
 	body := readAll(t, resp)
@@ -170,6 +173,7 @@ func TestLogprobsOnlyWhenAsked(t *testing.T) {
 // would show it before that. The guard drops chunks that carry only held pieces, with their
 // logprobs, so they are not streamed (the text's are).
 func TestLogprobsOfHeldToolCallsNotStreamed(t *testing.T) {
+	t.Parallel()
 	eng := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if health(w, r) {
 			return

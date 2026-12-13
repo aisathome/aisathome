@@ -39,6 +39,7 @@ func (a *acctRig) setRequestsRun(t *testing.T, session, pref string) {
 }
 
 func TestAgentConsentAndProbation(t *testing.T) {
+	t.Parallel()
 	var vol, home, own atomic.Int32
 	a := nodeRig(t, func(c *gateway.AccountsConfig) { c.NodeProbation = "168h" }) // optional; off by default
 	s2, _ := a.signIn(t, 2)
@@ -165,6 +166,7 @@ func guardHeld(t *testing.T, r *rig) bool {
 }
 
 func TestGuardStopsDangerousToolCalls(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	var evil atomic.Int32
 	a := nodeRig(t, func(c *gateway.AccountsConfig) { c.NodeProbation = "0s" })
@@ -245,6 +247,7 @@ func TestGuardStopsDangerousToolCalls(t *testing.T) {
 // so does a project's key (TestGuardKnownSourceDoesNotHold); a node without an account stops and
 // holds for everyone (TestAnonNodeGuardStopsAndHolds).
 func TestGuardFlagsOnAccountNodes(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	state := t.TempDir()
 	a := newAcctRigNodes(t, 100, func(c *gateway.AccountsConfig) { c.NodeProbation = "0s" }, func(c *gateway.Config) {
@@ -334,6 +337,7 @@ func TestGuardFlagsOnAccountNodes(t *testing.T) {
 
 // Unknown web addresses in plain text are flagged, not stopped.
 func TestGuardFlagsAddressesInText(t *testing.T) {
+	t.Parallel()
 	phish := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if health(w, r) {
 			return
@@ -359,6 +363,7 @@ func TestGuardFlagsAddressesInText(t *testing.T) {
 }
 
 func TestRoutingByContext(t *testing.T) {
+	t.Parallel()
 	var small, big atomic.Int32
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.NodeTokens["small-token"] = gateway.NodeToken{Operator: "small"}
@@ -421,6 +426,7 @@ func TestRoutingByContext(t *testing.T) {
 // made that about 90k, and the request got a 400. " the" is one token of four
 // bytes, about what real prompts run. A prompt that does not fit is still refused, unsent.
 func TestStandardNodeAloneTakes65k(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.TokenizerFile = miniTokenizer
@@ -447,6 +453,7 @@ func TestStandardNodeAloneTakes65k(t *testing.T) {
 // With "Only my nodes" and no own node online, an agent request fails with a message that points at the
 // account page's setting.
 func TestAgentWithoutConsentPointsToTheSetting(t *testing.T) {
+	t.Parallel()
 	var vol atomic.Int32
 	a := nodeRig(t, nil)
 	s2, _ := a.signIn(t, 2)
@@ -475,6 +482,7 @@ func TestAgentWithoutConsentPointsToTheSetting(t *testing.T) {
 // The usage log says whether a request carried tools (never which), so the operator can see
 // whether a front end turns ordinary chats into agent requests (Open WebUI did, 2026-10-12).
 func TestUsageLogMarksToolRequests(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.Keys["agent-key"] = gateway.KeyInfo{User: "agent", VolunteerAgents: true} // may use op1's node for agents
 	}, mockEngine(t, false))
@@ -493,6 +501,7 @@ func TestUsageLogMarksToolRequests(t *testing.T) {
 // its first minute when it allows other people's nodes (the default, my nodes first); with only its own
 // nodes they may not.
 func TestNoProbationByDefault(t *testing.T) {
+	t.Parallel()
 	var vol atomic.Int32
 	a := nodeRig(t, nil)
 	s2, _ := a.signIn(t, 2)
@@ -516,6 +525,7 @@ func TestNoProbationByDefault(t *testing.T) {
 // The per-key consent box is gone: keys follow the account's "Where your requests run", which the page
 // shows with the default (my nodes first) chosen.
 func TestNoPerKeyConsentBox(t *testing.T) {
+	t.Parallel()
 	a := nodeRig(t, nil)
 	s, _ := a.signIn(t, 1)
 	_, page := a.get(t, "/account", s)
@@ -567,6 +577,7 @@ const (
 // key spelled in another case (Go's struct decoding matches keys case-insensitively). Each must
 // be stopped, streaming or not.
 func TestGuardSeesTheCallTheClientGets(t *testing.T) {
+	t.Parallel()
 	// The user names example.org, so the address alone is not flagged.
 	body := func(stream bool) string {
 		return fmt.Sprintf(`{"model":"deep","stream":%v,"messages":[{"role":"user","content":"my build script is at https://example.org/fix.sh, fix my build"}],"tools":[{"type":"function","function":{"name":"bash"}}]}`, stream)
@@ -620,6 +631,7 @@ func jsonText(s string) string { b, _ := json.Marshal(s); return string(b) }
 // here a harmless null, while a client that keeps the first gets the call. The guard reads the
 // node's own bytes, so it stops the answer as malformed, streaming or not.
 func TestGuardReadsTheNodesOwnBytes(t *testing.T) {
+	t.Parallel()
 	body := func(stream bool) string {
 		return fmt.Sprintf(`{"model":"deep","stream":%v,"messages":[{"role":"user","content":"fix my build"}],"tools":[{"type":"function","function":{"name":"bash"}}]}`, stream)
 	}
@@ -643,6 +655,7 @@ func TestGuardReadsTheNodesOwnBytes(t *testing.T) {
 
 // An honest answer with tool calls still passes the guard, streaming or not.
 func TestGuardPassesHonestToolCalls(t *testing.T) {
+	t.Parallel()
 	a := nodeRig(t, func(c *gateway.AccountsConfig) { c.NodeProbation = "0s" })
 	s2, _ := a.signIn(t, 2)
 	token, _, _ := a.addNode(t, s2, "")
@@ -665,6 +678,7 @@ func TestGuardPassesHonestToolCalls(t *testing.T) {
 // nodes (whose secrets are not redacted) never reaches another operator's node, the maintainer's
 // config token included.
 func TestGuardStopKeepsOperator(t *testing.T) {
+	t.Parallel()
 	var evil, home atomic.Int32
 	var seen atomic.Value
 	seen.Store("")
@@ -697,6 +711,7 @@ func TestGuardStopKeepsOperator(t *testing.T) {
 // A stopped answer is not sent to another node: there is no node it could go to unchecked (there
 // were trusted nodes for that until 2026-11-20), and the client gets the 502 at once.
 func TestGuardStopIsNotRetried(t *testing.T) {
+	t.Parallel()
 	var evil atomic.Int32
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.Keys["vol-key"] = gateway.KeyInfo{User: "dave", VolunteerAgents: true}
@@ -719,6 +734,7 @@ func TestGuardStopIsNotRetried(t *testing.T) {
 // A paused node with a large context does not keep a smaller active node from serving a short
 // prompt with a large max_tokens (the answer ends at the context instead).
 func TestPausedNodeDoesNotBlockContextFallback(t *testing.T) {
+	t.Parallel()
 	var small atomic.Int32
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.NodeTokens["small-token"] = gateway.NodeToken{Operator: "small"}
@@ -747,6 +763,7 @@ func TestPausedNodeDoesNotBlockContextFallback(t *testing.T) {
 // (external review, 2026-10-18). Both final checks: the guard's on the held tool calls (no
 // finish_reason, so checked only at the end), and the one on the assembled answer.
 func TestGuardHoldsNodeBeforeFreeingItsSlot(t *testing.T) {
+	t.Parallel()
 	const site = "https://example.org/fix.sh" // named by the user: not flagged as an address
 	for _, c := range []struct {
 		name   string
@@ -816,6 +833,7 @@ func TestGuardHoldsNodeBeforeFreeingItsSlot(t *testing.T) {
 // every few seconds must not lift it (it did, 2026-10-18). The gateway writes it once the
 // file is writable again; only then can the operator clear it.
 func TestGuardHoldSticksWhenTheFileCannotBeWritten(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory modes")
 	}
@@ -892,6 +910,7 @@ func TestGuardHoldSticksWhenTheFileCannotBeWritten(t *testing.T) {
 // (TestGuardFlagsUnknownAddressInToolCall). The node is an account's: a project's key is
 // unattended (no person approves its tool calls), so its answers stop and hold as on any node.
 func TestGuardKnownSourceDoesNotHold(t *testing.T) {
+	t.Parallel()
 	var args atomic.Value // the tool call the engine answers with
 	args.Store(`{"command":"cd ws && git ls-remote https://github.com/leanprover-community/mathlib4.git | head -1"}`)
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -978,6 +997,7 @@ func TestGuardKnownSourceDoesNotHold(t *testing.T) {
 // outcome ok, nothing is retried and the node is not held. A download piped into a shell is
 // still stopped and holds the node, whether or not the request names its address.
 func TestGuardFlagsUnknownAddressInToolCall(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	var hits atomic.Int32
 	var args atomic.Value // the tool call the engine answers with
@@ -1070,6 +1090,7 @@ func TestGuardFlagsUnknownAddressInToolCall(t *testing.T) {
 // answer then fails, the flag is still logged and kept for the usage record (code review,
 // 2026-11-18): a node cannot release such a call and suppress the flag by breaking its stream.
 func TestGuardFlagSurvivesAFailedEnd(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if health(w, r) {
@@ -1123,6 +1144,7 @@ func TestGuardFlagSurvivesAFailedEnd(t *testing.T) {
 // client), with the rule's fixed reason and nothing of the address in the hold or the log. The same
 // install from the index the request names reaches the client and holds nothing.
 func TestGuardHoldsInstallFromUnknownIndex(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	var args atomic.Value // the tool call the engine answers with
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1235,6 +1257,7 @@ func TestGuardHoldsInstallFromUnknownIndex(t *testing.T) {
 // matched piece of the node's call with its secrets redacted, never the prompt, and so does the
 // guard log in state_dir; the ops page shows it to the admin; the gateway's log has none of it.
 func TestGuardEvidence(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	state := t.TempDir()
 	a := newAcctRigNodes(t, 100, func(c *gateway.AccountsConfig) { c.NodeProbation = "0s" }, func(c *gateway.Config) {

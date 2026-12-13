@@ -55,6 +55,7 @@ func withFallback(t *testing.T, shaped ModelCheckReference) []ModelCheckReferenc
 // tools), asking with n_probs (llama-server refuses "logprobs" with tools on a stream), where its
 // probes are shaped; without tools, with "logprobs", where they are format 1.
 func TestModelCheckShapedReference(t *testing.T) {
+	t.Parallel()
 	entry, _ := testShapedRef(t, 20)
 	one := 1.0
 	if _, err := newModelChecker(ModelCheckConfig{Enabled: true, References: []ModelCheckReference{entry}}, "", quietLog()); err == nil ||
@@ -99,6 +100,7 @@ func TestModelCheckShapedReference(t *testing.T) {
 // node in probation, a project that does not allow agents on volunteers) the format-1 set, so no node
 // goes unchecked while the ongoing set is shaped.
 func TestModelCheckShapedFallback(t *testing.T) {
+	t.Parallel()
 	entry, _ := testShapedRef(t, 20)
 	mc := testChecker(t, ModelCheckConfig{Enabled: true, References: withFallback(t, entry)}, "")
 	g := withRoutingForTest(&Gateway{mc: mc, log: quietLog()})
@@ -141,6 +143,7 @@ func TestModelCheckShapedFallback(t *testing.T) {
 // The frame watch warns once a day when no request of the shape's kind had the shape's frame (the
 // traffic changed: the reference needs recording again), and not while some did or too few came.
 func TestModelCheckFrameWatch(t *testing.T) {
+	t.Parallel()
 	entry, _ := testShapedRef(t, 20)
 	mc := testChecker(t, ModelCheckConfig{Enabled: true, References: withFallback(t, entry)}, "")
 	var logs bytes.Buffer
@@ -183,6 +186,7 @@ func TestModelCheckFrameWatch(t *testing.T) {
 // On its operator's page a probe with tools shows as the node's last science request did, so that a
 // probe shaped like science does not stand out there; one without tools as before.
 func TestProbeWork(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 	n := &nodeConn{id: "p-1"}
 	for _, c := range []struct {
@@ -213,6 +217,7 @@ func TestProbeWork(t *testing.T) {
 // from nodes: fields a node never sees, a credential, personal data. A shape taken from a client's
 // request (`modelcheck shape -listen`) has not been through those filters.
 func TestModelCheckShapePrivacy(t *testing.T) {
+	t.Parallel()
 	entry, ref := testShapedRef(t, 20)
 	load := func(refs, admits []ModelCheckReference) error {
 		_, err := newModelChecker(ModelCheckConfig{Enabled: true, References: refs, AdmitReferences: admits}, "", quietLog())
@@ -263,6 +268,7 @@ func TestModelCheckShapePrivacy(t *testing.T) {
 // agents allowed on volunteer nodes past their account's probation (or on pilots in probation if it
 // says so), its min_node_ctx.
 func TestModelCheckShapedProbeRoute(t *testing.T) {
+	t.Parallel()
 	entry, _ := testShapedRef(t, 20)
 	mc := testChecker(t, ModelCheckConfig{Enabled: true, References: withFallback(t, entry)}, "")
 	r := mc.shaped["qwen3.8-27b"]

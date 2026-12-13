@@ -65,6 +65,7 @@ func (s *stickyRig) waitStopped(srs ...*sciRun) *sciRun {
 // could use it stops the one that started last (least work lost), one at a time; once that
 // slot is free the chat gets it. If someone else takes the slot, it preempts the next one.
 func TestPreemptLatestScienceOneAtATime(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	s.g.cfg.PreemptAfterSec = 1
 	a := s.node("a", "op", 0)
@@ -106,6 +107,7 @@ func TestPreemptLatestScienceOneAtATime(t *testing.T) {
 // on another operator's node it may not use, and not on a small node when it waits for a large
 // one that fits its whole conversation. Science does not preempt science.
 func TestPreemptOnlyUsableNodes(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	s.g.cfg.PreemptAfterSec = 1
 	other := s.node("other", "someone", 196608)
@@ -145,6 +147,7 @@ func TestPreemptOnlyUsableNodes(t *testing.T) {
 // A person waits at most a second before a science request gives up its node (2026-10-25: the
 // default was 8 s, longer than a person should wait for the first token).
 func TestPreemptAfterDefaultsToOneSecond(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{})
 	if g.cfg.PreemptAfterSec != 1 {
 		t.Fatalf("default preempt_after_seconds = %d, want 1", g.cfg.PreemptAfterSec)
@@ -159,6 +162,7 @@ func TestPreemptAfterDefaultsToOneSecond(t *testing.T) {
 // node has let go of it; once the slot is free and someone else took it, a request past its
 // deadline gives up (it does not wait on).
 func TestPreemptingRequestWaitsForItsClaimPastItsDeadline(t *testing.T) {
+	t.Parallel()
 	for _, takenByOther := range []bool{false, true} {
 		t.Run(map[bool]string{false: "gets the slot", true: "slot taken: gives up"}[takenByOther], func(t *testing.T) {
 			s := newStickyRig(t)
@@ -200,6 +204,7 @@ func TestPreemptingRequestWaitsForItsClaimPastItsDeadline(t *testing.T) {
 // A request that preempted science on a stranger's node, whose account then chose "Only my nodes", no
 // longer waits for that slot past its deadline (review of #221): it may not use the slot any more.
 func TestPreemptClaimDroppedWhenItsNodeIsNoLongerAllowed(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	s.g.cfg.PreemptAfterSec = 1
 	a := s.node("a", "op", 0)
@@ -238,6 +243,7 @@ type picked struct {
 // request looks again and takes it. It neither preempts a second science request (the freed slot is
 // its own) nor gives up because its deadline has passed. afterPick runs exactly in that window.
 func TestPreemptClaimFreedRightAfterPickIsTaken(t *testing.T) {
+	t.Parallel()
 	for _, pastDeadline := range []bool{false, true} {
 		t.Run(map[bool]string{false: "no second preemption", true: "past the deadline: no 503"}[pastDeadline], func(t *testing.T) {
 			s := newStickyRig(t)
@@ -286,6 +292,7 @@ func TestPreemptClaimFreedRightAfterPickIsTaken(t *testing.T) {
 // The waiting request waits for the claimed slot as long as the relay says the gateway may keep it:
 // the time the relay set when its wait for the node's confirmation started, not the preemption's.
 func TestPreemptClaimFreeByFollowsTheRelay(t *testing.T) {
+	t.Parallel()
 	sr := &sciRun{}
 	fallback := time.Now().Add(time.Minute)
 	if got := sr.freeBy(fallback); !got.Equal(fallback) {

@@ -130,19 +130,29 @@ func (r *pilotRig) onlyPending() map[string]any {
 // claim posts account id's claim form with the account key of connector user user.
 func (r *pilotRig) claim(id, user string) {
 	r.t.Helper()
-	if w := r.form(id, "/account/connectors/boinc/claim", url.Values{"key": {acctKey(user)}}); w.Code != http.StatusSeeOther {
+	k := acctKey(user)
+	r.mu.Lock()
+	if r.keyUsers == nil {
+		r.keyUsers = map[string]string{}
+	}
+	r.keyUsers[k] = user
+	r.mu.Unlock()
+	if w := r.form(id, "/account/connectors/boinc/claim", url.Values{"key": {k}}); w.Code != http.StatusSeeOther {
 		r.t.Fatalf("claim form: HTTP %d: %s", w.Code, w.Body)
 	}
 }
 
-// yes answers request rid as a connector that found the user its account key belongs to (a claim) does.
+// yes answers request rid as a connector that found the user its account key belongs to (a claim
+// made with r.claim) does.
 func (r *pilotRig) yes(rid string) map[string]any {
 	r.t.Helper()
 	q, err := r.g.sci.request("boinc", rid)
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	user := keyUsers[q.AttachKey]
+	r.mu.Lock()
+	user := r.keyUsers[q.AttachKey]
+	r.mu.Unlock()
 	return r.answer(rid, map[string]any{"ok": true, "user": user, "key": weakKey(user)})
 }
 
@@ -153,15 +163,10 @@ func (r *pilotRig) answer(rid string, body map[string]any) map[string]any {
 
 func weakKey(user string) string { return user + "_" + strings.Repeat("ab12", 8) }
 
-// keyUsers: the test users of the account keys acctKey made.
-var keyUsers = map[string]string{}
-
 // acctKey is a test user's full account key: 32 hex digits, as BOINC's authenticator.
 func acctKey(user string) string {
 	sum := md5.Sum([]byte("account|" + user))
-	k := hex.EncodeToString(sum[:])
-	keyUsers[k] = user
-	return k
+	return hex.EncodeToString(sum[:])
 }
 
 func (r *pilotRig) creditDay(account string) float64 {
@@ -174,6 +179,7 @@ func (r *pilotRig) creditDay(account string) float64 {
 // A claim moves the unclaimed account's user, pilots, daily credit and probation start into the
 // signed-in account, and the unclaimed account goes; the pilot connects again as the new account's.
 func TestClaimMergesUnclaimedAccount(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	pid, cred := r.create()
 	r.bind(pid, "5")
@@ -276,6 +282,7 @@ func TestClaimMergesUnclaimedAccount(t *testing.T) {
 // A claim cannot take a user linked to another account (active or banned), even with a key the
 // connector accepts; the link and its pilots stay where they were.
 func TestClaimCannotStealLink(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	for _, owner := range []struct{ id, status, user string }{{"gh:42", StatusActive, "77"}, {"gh:43", StatusBanned, "78"}} {
 		r.addAccount(owner.id, StatusActive)
@@ -312,6 +319,7 @@ func TestClaimCannotStealLink(t *testing.T) {
 // after claiming it); after a claim the claiming account's switch decides for the user's pilots,
 // whatever the unclaimed account's was (only the operator can set that one).
 func TestClaimChatSetting(t *testing.T) {
+	t.Parallel()
 	for i, tc := range []struct{ targetOn, unclaimedOn, wantOn bool }{
 		{false, false, false}, {true, false, true}, {false, true, false}, {true, true, true}} {
 		r := newLinkRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled = true })
@@ -338,6 +346,7 @@ func TestClaimChatSetting(t *testing.T) {
 // A banned account may not claim: it cannot ask, and one banned while its claim waits gets no link;
 // the unclaimed account keeps its user.
 func TestBannedCannotClaim(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	pid, _ := r.create()
 	r.bind(pid, "5")
@@ -372,6 +381,7 @@ func TestBannedCannotClaim(t *testing.T) {
 // A waitlisted account may link: claim, Run on BOINC, its pilots serve under it
 // and follow its switch; the waitlist still keeps it from keys, the chat and the API.
 func TestWaitlistedCanLink(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled = true })
 	pid, cred := r.create()
 	r.bind(pid, "5")
@@ -443,6 +453,7 @@ func TestWaitlistedCanLink(t *testing.T) {
 // display name and the password's hash, and links the user it made; the page shows the attach command.
 // The address passes through the pending request only: none is kept anywhere once the requests are done.
 func TestRunOnConnector(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:42", StatusActive)
 	if w := r.run("gh:42", url.Values{"name": {"Ada"}, "password": {"correct horse"}}); w.Code != http.StatusSeeOther {
@@ -544,6 +555,7 @@ func TestRunOnConnector(t *testing.T) {
 // A create_link answer naming a user held by an unclaimed account (a bind that came first) merges it,
 // as a claim does.
 func TestCreateLinkMergesPlaceholder(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:42", StatusActive)
 	r.run("gh:42", nil)
@@ -565,6 +577,7 @@ func TestCreateLinkMergesPlaceholder(t *testing.T) {
 // and connector, a daily limit; unanswered requests fail after a day (their address gone) and old
 // ones are deleted; the connector never sees finished requests.
 func TestConnectorRequestRules(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, func(c *Config) {
 		c.Connectors[1].Accounts = &ConnectorAccounts{Name: "Other", AttachURL: "https://o.test/", AddressDomain: "o.test"}
 	})
@@ -635,6 +648,7 @@ func TestConnectorRequestRules(t *testing.T) {
 // A link interrupted after the accounts file (a crash before the pilot records moved) is finished by
 // the sweep: the records follow the merged account.
 func TestConnectorRequestRecovery(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	pid, _ := r.create()
 	r.bind(pid, "5")
@@ -664,6 +678,7 @@ func TestConnectorRequestRecovery(t *testing.T) {
 // The account page's one serve setting for nodes and pilots: science only by default, "Science, chat and
 // API" (which accepts the operator terms) and back, said once as hardened, not confidential.
 func TestServeForm(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled = true })
 	r.addAccount("gh:42", StatusActive)
 	r.g.accounts.Link("gh:42", "boinc", "42", r.clock())
@@ -713,6 +728,7 @@ func TestServeForm(t *testing.T) {
 
 // An unclaimed account cannot sign in, hold API keys or node tokens, or use the chat.
 func TestUnclaimedCannotSignInOrHoldKeys(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	pid, _ := r.create()
 	r.bind(pid, "5")
@@ -745,6 +761,7 @@ func TestUnclaimedCannotSignInOrHoldKeys(t *testing.T) {
 // A science database from the gateway before connector requests (version 2) gets the table and keeps
 // its pilots.
 func TestScienceDBRequestsMigration(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := openScienceDBWith(dir, scienceMigrations[:2])
 	if err != nil {
@@ -774,6 +791,7 @@ func TestScienceDBRequestsMigration(t *testing.T) {
 // With a terms_url, "Run on BOINC" asks the person to accept the connector's terms of use, and only
 // a request from a form where they did carries the consent to the connector.
 func TestRunOnConnectorAsksForTheTerms(t *testing.T) {
+	t.Parallel()
 	terms := "https://boinc.test/proj/info.php#terms-of-use"
 	r := newLinkRig(t, func(c *Config) { c.Connectors[0].Accounts.TermsURL = terms })
 	r.addAccount("gh:42", StatusActive)
@@ -807,6 +825,7 @@ func TestRunOnConnectorAsksForTheTerms(t *testing.T) {
 
 // A connector's accounts settings are checked at load.
 func TestConnectorAccountsConfigChecked(t *testing.T) {
+	t.Parallel()
 	good := ConnectorAccounts{Name: "BOINC", AttachURL: "https://b.test/p/", AddressDomain: "nomail.b.test"}
 	for _, mod := range []func(*ConnectorAccounts){
 		func(a *ConnectorAccounts) { a.Name = "" },
@@ -839,6 +858,7 @@ func TestConnectorAccountsConfigChecked(t *testing.T) {
 // completed by the sweep even if the account was banned since; an answer metered after a claim
 // counts for the record's (new) account.
 func TestConnectorRequestAfterTheYes(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	pid, _ := r.create()
 	r.bind(pid, "5")
@@ -879,6 +899,7 @@ func TestConnectorRequestAfterTheYes(t *testing.T) {
 
 // The daily copy of the science database keeps no open request's address, password hash or key.
 func TestScienceCopyScrubsRequests(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := openScienceDB(dir)
 	if err != nil {
@@ -930,6 +951,7 @@ func TestScienceCopyScrubsRequests(t *testing.T) {
 
 // A ban or a chat switch that comes while a pilot registers counts before it is routable.
 func TestPilotAccountChangeDuringRegistration(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		change func(r *pilotRig, account string)
@@ -1015,6 +1037,7 @@ func TestPilotAccountChangeDuringRegistration(t *testing.T) {
 // A claim carries the unclaimed account's operator terms over: the newer acceptance, the later
 // withdrawal (an acceptance older than a withdrawal goes).
 func TestClaimCarriesOperatorTerms(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
 	acc := func(h int) *Acceptance {
 		return &Acceptance{Version: OperatorTermsVersion, At: t0.Add(time.Duration(h) * time.Hour), Via: "x"}
@@ -1071,6 +1094,7 @@ func TestClaimCarriesOperatorTerms(t *testing.T) {
 // key does; claiming a user linked already refreshes its attach key; a connector's error text keeps
 // nothing the person sent; the WAL is truncated after a request is blanked.
 func TestClaimNeedsTheAccountKey(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	pid, _ := r.create()
 	r.bind(pid, "5")
@@ -1132,6 +1156,7 @@ func TestClaimNeedsTheAccountKey(t *testing.T) {
 // sent; a withdrawal comes after it even if that time is ahead of ours, so retrying the same record
 // never undoes the withdrawal; more than a minute ahead is refused; an optional country is ignored.
 func TestConnectorTermsRetryAfterWithdrawal(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	path := "/v1/connectors/boinc/users/77/operator-terms"
 	now := r.clock()
@@ -1178,6 +1203,7 @@ func TestConnectorTermsRetryAfterWithdrawal(t *testing.T) {
 // its answer; the account a merge deletes is saved first; a copy keeps verified requests; a reclaim
 // stops showing the made-up login.
 func TestConnectorReview2(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	// Withdrawals only move forward.
 	real := time.Now()
@@ -1256,6 +1282,7 @@ func TestConnectorReview2(t *testing.T) {
 
 // A WAL truncation a reader blocks is retried by the sweep.
 func TestRequestWALRetry(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:42", StatusActive)
 	r.g.accounts.SetContact("gh:42", "ada@example.org", ContactGitHub, r.clock()) // a verified address
@@ -1290,6 +1317,7 @@ func TestRequestWALRetry(t *testing.T) {
 // before the account-key change; the account a merge deletes is the one in the accounts file at that
 // moment (not the cached copy), saved through keep before it goes, and a failing keep stops the merge.
 func TestConnectorReview3(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:41", StatusActive)
 	old := &connRequest{Connector: "boinc", Kind: reqClaim, Account: "gh:41", User: "5", AttachKey: weakKey("5")}
@@ -1341,6 +1369,7 @@ func TestConnectorReview3(t *testing.T) {
 // A gateway that stopped with frames left in the WAL (a truncation a reader blocked, then a crash)
 // truncates it when it opens the database again.
 func TestScienceDBTruncatesWALAtOpen(t *testing.T) {
+	t.Parallel()
 	src, dst := t.TempDir(), t.TempDir()
 	s, err := openScienceDB(src)
 	if err != nil {

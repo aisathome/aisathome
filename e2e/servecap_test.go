@@ -47,6 +47,7 @@ func statsNodes(t *testing.T, r *rig) (online int, serve serveCounts) {
 // is served, and /v1/stats says 2 online, 0 may serve chat, 2 may serve science. Once one operator
 // accepts, chat is served on that node and the signal says 1. The own-only switch takes it to 0 again.
 func TestServeCapacityNoAcceptedNode(t *testing.T) {
+	t.Parallel()
 	a, _ := rulesRig(t)
 	s1, _ := a.signIn(t, 1)
 	a.signIn(t, 3)

@@ -52,6 +52,7 @@ func pacedEngine(t *testing.T, first, delay time.Duration, n int, hit chan<- str
 }
 
 func TestRedoWhenANodeStopsMidAnswer(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, body string
 		first      time.Duration // the stopping node's engine: time to its first token

@@ -16,6 +16,7 @@ import (
 // generated (opencode's step-limit notice: one token sampled, 166 counted); b12342 does not.
 // Either way only what the engine generated after it is output.
 func TestPrefillIsNotOutput(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{TokenizerFile: "testdata/qwen38-mini-tokenizer.json"})
 	defer g.Close()
 	const notice = "CRITICAL - MAXIMUM STEPS REACHED\n\nThe maximum number of steps allowed for this task has been reached. Tools are disabled until next user input. Respond with text only."

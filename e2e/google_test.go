@@ -179,6 +179,7 @@ func (a *acctRig) signInGoogle(t *testing.T, sub string, cookie func(string) str
 const googleSub = "104578901234567890123"
 
 func TestGoogleSignInStoresOnlyTheSub(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	a, _ := newGoogleRig(t, 100, nil)
 
@@ -227,6 +228,7 @@ func TestGoogleSignInStoresOnlyTheSub(t *testing.T) {
 
 // Every check on the ID token and the flow refuses sign-in on its own.
 func TestGoogleIDTokenChecks(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	a, fg := newGoogleRig(t, 100, nil)
 	claim := func(k string, v any) func(_, c map[string]any) *rsa.PrivateKey {
@@ -289,6 +291,7 @@ func TestGoogleIDTokenChecks(t *testing.T) {
 
 // With only Google configured, sign-in defaults to it and GitHub is not on offer.
 func TestGoogleOnly(t *testing.T) {
+	t.Parallel()
 	a, fg := newGoogleRig(t, 100, func(c *gateway.AccountsConfig) { c.GitHubClientID, c.GitHubClientSecret = "", "" })
 	if _, page := a.get(t, "/account?next=chat", ""); strings.Contains(page, "GitHub") ||
 		!strings.Contains(page, `name="provider" value="google"`) || !strings.Contains(page, `<input type="hidden" name="next" value="chat">`) {
@@ -306,6 +309,7 @@ func TestGoogleOnly(t *testing.T) {
 
 // Chat and API share one budget for a Google account too (google-<sub>@users.invalid).
 func TestOneBudgetPerGoogleAccount(t *testing.T) {
+	t.Parallel()
 	a, _ := newGoogleRig(t, 100, func(c *gateway.AccountsConfig) { c.Limits.TokensPerDay = 40 })
 	s, _ := a.signInGoogle(t, googleSub, nil)
 	oneBudget(t, a, s, "google-"+googleSub+"@users.invalid")

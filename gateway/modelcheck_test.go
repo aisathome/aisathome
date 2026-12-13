@@ -86,6 +86,7 @@ func testChecker(t *testing.T, cfg ModelCheckConfig, dir string) *modelChecker {
 }
 
 func TestModelCheckEvaluate(t *testing.T) {
+	t.Parallel()
 	entry, ref := testMCRef(t, 20)
 	mc := testChecker(t, ModelCheckConfig{Enabled: true, References: []ModelCheckReference{entry}}, "")
 	r := mc.refs["qwen3.8-27b"]
@@ -156,6 +157,7 @@ func TestModelCheckEvaluate(t *testing.T) {
 }
 
 func TestModelCheckStatus(t *testing.T) {
+	t.Parallel()
 	th := modelcheck.DefaultThresholds
 	pass := ModelCheckResult{Verdict: modelcheck.Pass, KL: 0.002}
 	fail := ModelCheckResult{Verdict: modelcheck.Fail, KL: 0.03}
@@ -181,6 +183,7 @@ func TestModelCheckStatus(t *testing.T) {
 }
 
 func TestModelCheckPromptChoice(t *testing.T) {
+	t.Parallel()
 	entry, _ := testMCRef(t, 16)
 	mc := testChecker(t, ModelCheckConfig{Enabled: true, References: []ModelCheckReference{entry}}, "")
 	r := mc.refs["qwen3.8-27b"]
@@ -211,6 +214,7 @@ func TestModelCheckPromptChoice(t *testing.T) {
 }
 
 func TestModelCheckConfig(t *testing.T) {
+	t.Parallel()
 	entry, ref := testMCRef(t, 20)
 	ok := func(mod func(*ModelCheckConfig)) error {
 		c := ModelCheckConfig{Enabled: true, References: []ModelCheckReference{entry}}
@@ -261,6 +265,7 @@ func TestModelCheckConfig(t *testing.T) {
 }
 
 func TestModelCheckWithholdWaits(t *testing.T) {
+	t.Parallel()
 	entry, _ := testMCRef(t, 20)
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
@@ -286,6 +291,7 @@ func TestModelCheckWithholdWaits(t *testing.T) {
 // let failing nodes serve unheld for 3 days: the gateway does not start then, and says what to do.
 // With withhold off it starts afresh, as before (only the results' history is lost).
 func TestModelCheckUnreadableFile(t *testing.T) {
+	t.Parallel()
 	entry, _ := testMCRef(t, 20)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, ModelCheckFile), []byte("{not json"), 0o600); err != nil {
@@ -302,6 +308,7 @@ func TestModelCheckUnreadableFile(t *testing.T) {
 }
 
 func TestModelCheckSaved(t *testing.T) {
+	t.Parallel()
 	entry, _ := testMCRef(t, 20)
 	dir := t.TempDir()
 	start := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
@@ -347,6 +354,7 @@ func TestModelCheckSaved(t *testing.T) {
 // A probe takes only a free slot of a node that may get requests, and never one a waiting request
 // could have.
 func TestModelCheckReserve(t *testing.T) {
+	t.Parallel()
 	g := withRoutingForTest(&Gateway{})
 	n := &nodeConn{id: "n-1", models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1}}}
 	g.addNodeForTest(n)
@@ -380,6 +388,7 @@ func TestModelCheckReserve(t *testing.T) {
 // Cover logprobs go only on requests without tools (llama-server refuses logprobs with tools
 // when streaming) to nodes the check is for.
 func TestModelCheckCover(t *testing.T) {
+	t.Parallel()
 	entry, _ := testMCRef(t, 20)
 	one := 1.0
 	mc := testChecker(t, ModelCheckConfig{Enabled: true, References: []ModelCheckReference{entry}, CoverShare: &one}, "")
@@ -439,6 +448,7 @@ func TestModelCheckCover(t *testing.T) {
 // that came back with another model starts its group again (code review, 2026-11-20: mixing them
 // crashed the comparison).
 func TestModelCheckAnswers(t *testing.T) {
+	t.Parallel()
 	big, ref := testMCRef(t, 20)
 	small, _ := testMCRef(t, 20)
 	small.Model = "qwen3.8-27b-q3"
@@ -478,6 +488,7 @@ func TestModelCheckAnswers(t *testing.T) {
 
 // When a node's list starts again, the check in progress still gets no prompt twice.
 func TestModelCheckNoRepeatInAGroup(t *testing.T) {
+	t.Parallel()
 	entry, _ := testMCRef(t, 16)
 	mc := testChecker(t, ModelCheckConfig{Enabled: true, References: []ModelCheckReference{entry}}, "")
 	r := mc.refs["qwen3.8-27b"]
@@ -497,6 +508,7 @@ func TestModelCheckNoRepeatInAGroup(t *testing.T) {
 
 // A request waiting for a node that could use this one stops a probe on it.
 func TestModelCheckYields(t *testing.T) {
+	t.Parallel()
 	n := &nodeConn{id: "n-1", models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Roles: []string{"deep"}, Slots: 1, Ctx: 8192}}}
 	g := withRoutingForTest(&Gateway{})
 	g.addNodeForTest(n)
@@ -518,6 +530,7 @@ func TestModelCheckYields(t *testing.T) {
 // held before that, and took mc.mu after it, saw a held record, no hold and nothing running, and reset
 // the record of a node that stays held. Here the tick waits on mc.mu while the hold is applied.
 func TestModelCheckTickDuringAHold(t *testing.T) {
+	// Not parallel: it looks for an mcTick goroutine in the whole process's stacks; other tests' gateways run theirs.
 	g, now := probeRig(t)
 	n := probeNode(t, g, "n-1", "", now.Add(-time.Hour))
 	mc := g.mc

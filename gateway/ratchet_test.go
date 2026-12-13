@@ -54,6 +54,7 @@ var routingPredicates = map[string]bool{"allows": true, "own": true, "gatedBy": 
 // selector named mu or node whose operand's type comes from an import cannot be resolved: it counts too,
 // and a gap in the typing can only raise a count, never hide a use.
 func TestGatewayRatchets(t *testing.T) {
+	t.Parallel()
 	pkg, info, files := typeCheckGateway(t)
 	obj, _ := pkg.Scope().Lookup("Gateway").(*types.TypeName)
 	if obj == nil {

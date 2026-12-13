@@ -21,6 +21,7 @@ import (
 // Durations fall into log-spaced bins; a percentile is the upper edge of its bin, never more than
 // the longest seen, and 0 in the first bin (no wait).
 func TestPressureHistogramPercentiles(t *testing.T) {
+	t.Parallel()
 	h := &durHist{}
 	if h.quantile(0.95) != 0 {
 		t.Fatal("an empty histogram has a percentile")
@@ -58,6 +59,7 @@ func TestPressureHistogramPercentiles(t *testing.T) {
 // Samples and events go to their UTC hour and day; averages, peaks and utilisation come from the
 // samples; a range sums its buckets; a waiting burst between samples still sets the peak.
 func TestPressureBuckets(t *testing.T) {
+	t.Parallel()
 	p := newPressure()
 	at := time.Date(2026, 11, 18, 13, 5, 0, 0, time.UTC)
 	p.sample(pressSample{Slots: 4, Busy: 4, QueueScience: 2, ScienceSlots: 3, OpenTasks: 10, Demand: 3}, at)
@@ -119,6 +121,7 @@ func TestPressureBuckets(t *testing.T) {
 
 // Hours older than two weeks and days older than 90 days are dropped, counted back from now.
 func TestPressureRetention(t *testing.T) {
+	t.Parallel()
 	p := newPressure()
 	start := time.Date(2026, 1, 1, 0, 30, 0, 0, time.UTC)
 	for i := 0; i < 100*24; i++ {
@@ -159,6 +162,7 @@ func TestPressureRetention(t *testing.T) {
 // The buckets survive a restart: saved at Close, read at New, and counting goes on in them; a
 // corrupt file is set aside, not a reason to refuse to start.
 func TestPressureSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := Config{StateDir: dir, HistorySample: time.Hour}
 	g := newTestGateway(t, cfg)
@@ -193,6 +197,7 @@ func TestPressureSurvivesRestart(t *testing.T) {
 // A state file from before private projects were left out (version 1): its open tasks, demand and node
 // time may hold private projects' numbers and are dropped; the rest is kept.
 func TestPressureDropsVersion1PrivateNumbers(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	now := time.Now()
 	start := now.UTC().Truncate(time.Hour).Format(time.RFC3339)
@@ -215,6 +220,7 @@ func TestPressureDropsVersion1PrivateNumbers(t *testing.T) {
 // The sample: slots of nodes that serve (not held, not paused), the largest model's slots per node;
 // science's slots within its agent rules and share; demand = min(open tasks, science slots).
 func TestPressureNowDemand(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{StateDir: t.TempDir(), Projects: []Project{
 		{ID: "lab", KeySHA256: []string{keyHash(testProjectKey)}, AgentOK: true, MaxNodeShare: 0.5, PublicQueue: true},
 		{ID: "quiet", KeySHA256: []string{keyHash(otherProjectKey)}, AgentOK: true}, // keeps its queue private
@@ -282,6 +288,7 @@ func TestPressureNowDemand(t *testing.T) {
 // Science's slots are those real science requests may use: a pilot that serves science only and a node
 // without an account that the model check admitted count; one it has not admitted does not.
 func TestPressureNowScienceNodes(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{StateDir: t.TempDir(), Projects: []Project{
 		{ID: "lab", KeySHA256: []string{keyHash(testProjectKey)}, AgentOK: true, PublicQueue: true},
 	}})
@@ -306,6 +313,7 @@ func TestPressureNowScienceNodes(t *testing.T) {
 // The endpoint: public, cached, the ranges it names, and aggregates only (no node, operator,
 // project or user).
 func TestPressureEndpoint(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	s.node("node-secret", "op-secret", 0)
 	now := time.Now()
@@ -356,6 +364,7 @@ func TestPressureEndpoint(t *testing.T) {
 // A request through the gateway counts once: its wait for a slot, the time to its first token
 // and its outcome; one that finds no node counts as refused.
 func TestPressureCountsRequests(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{Keys: map[string]KeyInfo{"user-key": {User: "alice"}},
 		NodeTokens: map[string]NodeToken{"node-token": {Operator: "op1", OperatorTerms: OperatorTermsVersion}}, QueueTimeoutSec: 1,
 		Projects: []Project{{ID: "quiet", KeySHA256: []string{keyHash(otherProjectKey)}}}}) // keeps its queue private
@@ -444,6 +453,7 @@ func TestPressureCountsRequests(t *testing.T) {
 // The node time of an answer: the engine's timings when they fit within the gateway's measure, else
 // the gateway's split at the first text; engine timings that are odd are not read.
 func TestPressureNodeTime(t *testing.T) {
+	t.Parallel()
 	ms := time.Millisecond
 	et := &engineTimings{PromptMs: 300, PredictedMs: 1200}
 	if p, d, e := nodeTime(2000*ms, 900*ms, et); p != 300*ms || d != 1200*ms || !e {
@@ -483,6 +493,7 @@ func TestPressureNodeTime(t *testing.T) {
 // use, each node once; a project without work adds no slot to that cap (part 1 counted the slots
 // of every project, so two projects sharing one slot could show a demand of two).
 func TestPressureDemandSharedSlots(t *testing.T) {
+	t.Parallel()
 	keys := []string{"ak-a-test-key-0123456789abcdef", "ak-b-test-key-0123456789abcdef", "ak-c-test-key-0123456789abcdef"}
 	g := newTestGateway(t, Config{StateDir: t.TempDir(), Projects: []Project{
 		{ID: "a", KeySHA256: []string{keyHash(keys[0])}, AgentOK: true, PublicQueue: true},
@@ -521,6 +532,7 @@ func TestPressureDemandSharedSlots(t *testing.T) {
 // The waiting peak of people and science together is its own gauge: two peaks at different moments
 // do not add up.
 func TestPressureQueueAllPeak(t *testing.T) {
+	t.Parallel()
 	p := newPressure()
 	at := time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)
 	p.queuePeak(3, 0, at)

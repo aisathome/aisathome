@@ -76,6 +76,7 @@ func workLine(t *testing.T, a *acctRig, session, node string) string {
 }
 
 func TestOperatorSeesNodeWorkAndSpeed(t *testing.T) {
+	t.Parallel()
 	a := newAcctRigNodes(t, 100, nil, func(c *gateway.Config) {
 		withPublicP2M(c)
 		c.QueueTimeoutSec = 3

@@ -14,6 +14,7 @@ import (
 // A config key the gateway does not know is an error that names every such key by its path and
 // never an API key or node token; the keys it knows, in every form it reads them, are none.
 func TestParseConfigUnknownKeys(t *testing.T) {
+	t.Parallel()
 	cfg, err := ParseConfig([]byte(`{
 		"gateway_id": "gw", "queue_timeout_seconds": 12,
 		"api_keys": {"sk-plain": "dev"},
@@ -79,6 +80,7 @@ func TestParseConfigUnknownKeys(t *testing.T) {
 
 // The example config in the repository is one the gateway reads.
 func TestExampleConfigParses(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("../examples/gateway.json")
 	if err != nil {
 		t.Fatal(err)
@@ -94,6 +96,7 @@ func TestExampleConfigParses(t *testing.T) {
 // ParseConfig refuse a config the gateway reads: this test fails when one appears below Config, so
 // whoever adds it decides how its keys are checked.
 func TestConfigTypesReadByFields(t *testing.T) {
+	t.Parallel()
 	unmarshaler := reflect.TypeFor[json.Unmarshaler]()
 	byFields := map[reflect.Type]bool{reflect.TypeFor[NodeToken](): true}
 	opaque := map[reflect.Type]bool{reflect.TypeFor[time.Time](): true} // a string in JSON: nothing to compare
@@ -133,6 +136,7 @@ func TestConfigTypesReadByFields(t *testing.T) {
 // A reload applies keys, tokens, projects and connectors; any other setting that changed is named,
 // so the operator knows it waits for a restart (a reload used to say only "config reloaded").
 func TestRestartNeeded(t *testing.T) {
+	t.Parallel()
 	running, err := ParseConfig([]byte(`{"state_dir":"/s","idle_timeout_seconds":10,"api_keys":{"k":"u"}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -159,6 +163,7 @@ func TestRestartNeeded(t *testing.T) {
 
 // A test interval of zero or less is none (time.NewTicker would panic on it in a background goroutine).
 func TestInterval(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ set, want time.Duration }{{0, time.Minute}, {-time.Second, time.Minute}, {time.Second, time.Second}} {
 		if got := interval(c.set, time.Minute); got != c.want {
 			t.Errorf("interval(%v) = %v, want %v", c.set, got, c.want)

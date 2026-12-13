@@ -26,6 +26,7 @@ func testLinks() (*nodeLinks, *fakeClock) {
 var userCodeRe = regexp.MustCompile(`^[BCDFGHJKLMNPQRSTVWXZ]{4}-[0-9]{4}$`)
 
 func TestUserCodes(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for i := 0; i < 2000; i++ {
 		c := newUserCode()
@@ -71,6 +72,7 @@ func approve(t *testing.T, s *nodeLinks, account, code string) error {
 
 // A code is approved once and its token handed to the first poll only; the store keeps no code in clear.
 func TestLinkApproveOnce(t *testing.T) {
+	t.Parallel()
 	s, c := testLinks()
 	device, user, err := s.start("203.0.113.5", LinkInfo{Name: "box\x07", GPU: "RTX 4090", VRAMMiB: 24564, OS: "Ubuntu", Agent: "aisathome-node/1.0"})
 	if err != nil {
@@ -125,6 +127,7 @@ func TestLinkApproveOnce(t *testing.T) {
 // After linkTTL a code is unknown on the page and the node's poll says expired; a node created for a token
 // nobody picked up is handed back to be revoked.
 func TestLinkExpiry(t *testing.T) {
+	t.Parallel()
 	s, c := testLinks()
 	device, user, _ := s.start("203.0.113.5", LinkInfo{})
 	c.add(linkTTL - time.Second)
@@ -180,6 +183,7 @@ func TestLinkExpiry(t *testing.T) {
 }
 
 func TestLinkDenyAndFailedApproval(t *testing.T) {
+	t.Parallel()
 	s, _ := testLinks()
 	device, user, _ := s.start("203.0.113.5", LinkInfo{})
 	v, _ := s.lookup("gh:1", "198.51.100.1", user)
@@ -217,6 +221,7 @@ func TestLinkDenyAndFailedApproval(t *testing.T) {
 
 // Polling faster than the interval gets slow_down and a longer interval (RFC 8628 §3.5), up to linkMaxWait.
 func TestLinkSlowDown(t *testing.T) {
+	t.Parallel()
 	s, c := testLinks()
 	device, _, _ := s.start("203.0.113.5", LinkInfo{})
 	s.poll(device)
@@ -243,6 +248,7 @@ func TestLinkSlowDown(t *testing.T) {
 // Codes per address and network-wide, and pending links at once, are limited; so are wrong codes per
 // account and per address.
 func TestLinkLimits(t *testing.T) {
+	t.Parallel()
 	s, c := testLinks()
 	burst, hourly := linkPerClient[0], linkPerClient[1]
 	for i := 0; i < burst.n; i++ {
@@ -322,6 +328,7 @@ func TestLinkLimits(t *testing.T) {
 }
 
 func TestCleanNext(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"chat": "chat", "link": "link", "link:kxqt4821": "link:KXQT-4821", "link:KXQT-4821": "link:KXQT-4821",
 		"link:https://evil.test": "link", "link:KXQT-4821/../x": "link", "": "", "https://evil.test": "", "//evil": "",
@@ -340,6 +347,7 @@ func TestCleanNext(t *testing.T) {
 }
 
 func TestLinkInfoClean(t *testing.T) {
+	t.Parallel()
 	i := cleanLinkInfo(LinkInfo{Name: strings.Repeat("n", 100), GPU: "<b>\x00RTX</b>", VRAMMiB: -5, OS: strings.Repeat("o", 200), Agent: "a\nb"})
 	if len([]rune(i.Name)) != maxNodeName || i.GPU != "<b>RTX</b>" || i.VRAMMiB != 0 || len(i.OS) != 80 || i.Agent != "ab" {
 		t.Errorf("cleaned %+v", i)
@@ -349,6 +357,7 @@ func TestLinkInfoClean(t *testing.T) {
 // A linked node is not its account's own until confirmed; the confirmation is recorded once, with its
 // time; a node from "Add a node" never needs one.
 func TestLinkedNodeConfirmation(t *testing.T) {
+	t.Parallel()
 	s, err := OpenAccountStore(filepath.Join(t.TempDir(), "accounts.json"))
 	if err != nil {
 		t.Fatal(err)

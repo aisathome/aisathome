@@ -94,6 +94,7 @@ func (p *freezeProxy) freeze() {
 // node. With pings, the node finds out within a ping interval and timeout, reconnects and
 // serves again.
 func TestNodeRecoversFromSilentLink(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) { c.HeartbeatTimeout = 500 * time.Millisecond })
 	proxy := newFreezeProxy(t, strings.TrimPrefix(r.gw.URL, "http://"))
 	ctx, cancel := context.WithCancel(context.Background())

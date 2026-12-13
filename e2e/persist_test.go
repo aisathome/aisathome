@@ -20,6 +20,7 @@ import (
 
 // A restart must not hand a key a fresh daily budget.
 func TestBudgetSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	var cfg gateway.Config
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.StateDir = t.TempDir()
@@ -81,6 +82,7 @@ func eventually(t *testing.T, r *rig, key string, want int) {
 
 // Keys added to and revoked from the keys file apply without a restart or reload.
 func TestKeysFileAddAndRevoke(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "keys.json")
 	r := newRigCfg(t, func(c *gateway.Config) { c.KeysFile = path }, mockEngine(t, false))
 	var kf gateway.KeysFile
@@ -118,6 +120,7 @@ func TestKeysFileAddAndRevoke(t *testing.T) {
 
 // A broken keys file never locks users out: the keys in use stay until it is fixed.
 func TestBrokenKeysFileKeepsKeys(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "keys.json")
 	var kf gateway.KeysFile
 	key, _ := kf.Add(gateway.KeyInfo{User: "erin"}, time.Now())

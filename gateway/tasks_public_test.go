@@ -53,6 +53,7 @@ func (r *taskRig) freshV1() {
 // schema (null when the task has none), nothing private; an older task's role and labels from its
 // spec; the done task's counts and times.
 func TestPublicTasksSchema(t *testing.T) {
+	t.Parallel()
 	r := v1Rig(t)
 	r.p2m("", map[string]any{"id": "t5-F01-h02", "kind": "other", "title": "secret title", "created_by": "owner",
 		"spec": p2mSpec("F01", "CodedSorting.proposition_7_1_transpose", map[string]any{"role": "hole", "gen": 1, "index": 1})})
@@ -137,6 +138,7 @@ func TestPublicTasksSchema(t *testing.T) {
 // Filters and pages: a page of `limit` with a cursor to the next; the next page starts right after
 // it, also when newer tasks came meanwhile; bad parameters are refused.
 func TestPublicTasksPagesAndFilters(t *testing.T) {
+	t.Parallel()
 	r := v1Rig(t)
 	for i := range 7 {
 		role := "hole"
@@ -184,6 +186,7 @@ func TestPublicTasksPagesAndFilters(t *testing.T) {
 
 // The list is built at most every publicQueueTTL; a change shows after it.
 func TestPublicTasksCached(t *testing.T) {
+	t.Parallel()
 	r := v1Rig(t)
 	r.p2m("", map[string]any{"id": "A", "kind": "p2m-v7", "created_by": "owner", "spec": map[string]any{}})
 	_, first, _ := r.v1("")
@@ -207,6 +210,7 @@ func TestPublicTasksCached(t *testing.T) {
 // what was computed and what was re-read; in one that did not they are null, while the old fields
 // keep their values; in /v1/stats a project's prompt tokens split into cached and uncached.
 func TestExplicitTokenFields(t *testing.T) {
+	t.Parallel()
 	r := v1Rig(t)
 	for _, id := range []string{"t8-a", "t4-b"} {
 		r.p2m("", map[string]any{"id": id, "kind": "p2m-v7", "created_by": "owner", "spec": map[string]any{}})

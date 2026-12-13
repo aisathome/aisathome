@@ -25,6 +25,7 @@ var configDocs = []string{"../docs/gateway.md", "../docs/modelcheck.md"}
 //
 // A new key fails here until it is documented; there is no list of exceptions to add it to.
 func TestConfigKeysDocumented(t *testing.T) {
+	t.Parallel()
 	var code strings.Builder
 	for _, path := range configDocs {
 		raw, err := os.ReadFile(path)

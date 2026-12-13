@@ -36,6 +36,7 @@ func replayToks(n int, top float64) []modelcheck.Token {
 }
 
 func TestReplayConfig(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	ok := func(c ReplayConfig) error {
 		c.Enabled = true
@@ -70,6 +71,7 @@ func TestReplayConfig(t *testing.T) {
 // Only a science request that asked for probabilities as cover, to a node that is not trusted, is kept;
 // a trusted node (configured, never a pilot or an anonymous node) is never checked and gets no cover.
 func TestReplayCaptureQualifies(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	rp := testReplay(t, ReplayConfig{TrustedNodes: []string{"n-trusted"}, TrustedAccounts: []string{"gh:1"}, MaxContextTokens: 100}, "", &now)
 	vol := &nodeConn{id: "n-vol", account: "gh:2"}
@@ -127,6 +129,7 @@ func keptCap(n *nodeConn, raw []byte, toks int) *replayCapture {
 // their positions too; an answer without usable probabilities is counted, not kept; a request past
 // replayKeep is dropped.
 func TestReplayKeptIsBounded(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	rp := testReplay(t, ReplayConfig{}, "", &now)
 	n := &nodeConn{id: "n-1"}
@@ -202,6 +205,7 @@ func chunkJSON(content, reasoning string, tool bool, finish string, toks ...stri
 // a reference; an answer that starts with a tool call is not judged; the few positions an engine holds
 // back before a tool call are left out; an answer cut at its length limit did not end by itself.
 func TestReplayBindsPositionsToTheAnswer(t *testing.T) {
+	t.Parallel()
 	run := func(chunks ...[]byte) *replayCapture {
 		c := &replayCapture{n: &nodeConn{id: "n-1"}, model: "m", toolAt: -1}
 		for _, ch := range chunks {
@@ -256,6 +260,7 @@ func TestReplayBindsPositionsToTheAnswer(t *testing.T) {
 
 // A replay takes only a free slot that no waiting request could use, as a probe does.
 func TestReplaySlot(t *testing.T) {
+	t.Parallel()
 	g := withRoutingForTest(&Gateway{log: quietLog()})
 	n := &nodeConn{id: "n-trusted", closed: make(chan struct{}), models: []protocol.ModelInfo{{Name: "m", Slots: 1}}}
 	g.addNodeForTest(n)
@@ -285,6 +290,7 @@ func TestReplaySlot(t *testing.T) {
 
 // The replay body is the request as the node got it, greedy, 32 tokens, n_probs 20.
 func TestReplayBody(t *testing.T) {
+	t.Parallel()
 	raw := []byte(`{"model":"qwen3.8-27b","messages":[{"role":"system","content":"s"},{"role":"user","content":"u"}],"tools":[{"type":"function"}],` +
 		`"temperature":0.6,"top_p":0.95,"top_k":20,"min_p":0,"seed":7,"presence_penalty":1.5,"max_tokens":16384,"n_probs":20,"stream":true,` +
 		`"chat_template_kwargs":{"enable_thinking":true},"logit_bias":{"1":-5}}`)
@@ -310,6 +316,7 @@ func TestReplayBody(t *testing.T) {
 
 // replayCompare compares over the positions both answers speak for.
 func TestReplayCompare(t *testing.T) {
+	t.Parallel()
 	ref := replayOpinion{toks: replayToks(32, 0.9)} // cut at max_tokens
 	long := replayOpinion{toks: replayToks(33, 0.9), sampled: true}
 	if pr, ok := replayCompare(ref, long, 0.5); !ok || pr.Aligned != 32 || pr.Diverge != -1 {
@@ -335,6 +342,7 @@ func TestReplayCompare(t *testing.T) {
 // The sources: a trusted reference is a trusted node, never the checked one; a quorum takes nodes of
 // other owners, connector users and networks, and its majority judges every participant.
 func TestReplaySources(t *testing.T) {
+	t.Parallel()
 	a := candOf(&nodeConn{id: "n-a", account: "gh:1", ip: "203.0.113.5"}, false)
 	tr := candOf(&nodeConn{id: "n-t", account: "gh:9", ip: "198.51.100.1"}, true)
 	if a.net != "203.0.113.0/24" || candOf(&nodeConn{id: "x", ip: "2001:db8:1:2::5"}, false).net != "2001:db8:1::/48" {
@@ -393,6 +401,7 @@ func TestReplaySources(t *testing.T) {
 // Replays are filed in groups of 4 and judged by the model check's rules; the results and the stats
 // survive a restart (state_dir/replay-check.json); withholding holds only after 3 days of observing.
 func TestReplayFilingAndRestart(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 	rp := testReplay(t, ReplayConfig{Withhold: true}, dir, &now)
@@ -446,6 +455,7 @@ func TestReplayFilingAndRestart(t *testing.T) {
 // The ops page's card shows the mode, the numbers per model (what the replays cost) and each node's
 // result.
 func TestReplayOpsCard(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	rp := testReplay(t, ReplayConfig{}, "", &now)
 	n := &nodeConn{id: "n-bad", operator: "acct-x"}
@@ -475,6 +485,7 @@ func TestReplayOpsCard(t *testing.T) {
 // its own. A host with a long clean record is not replayed as new with every pilot; a host one of whose
 // pilots failed stays replayed more often across its pilots; a standing node keeps its own record.
 func TestReplayRateKeysPilotsOnTheirHost(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 	rp := testReplay(t, ReplayConfig{}, "", &now) // 2 an hour before the weights
 	sci, err := openScienceDB("")
@@ -560,6 +571,7 @@ func TestReplayRateKeysPilotsOnTheirHost(t *testing.T) {
 // The emergency own-only switch stops replays too: no science prompt goes to a reference while it is
 // on, and the kept request waits (until replayKeep).
 func TestReplayRespectsOwnOnly(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	rp := testReplay(t, ReplayConfig{TrustedNodes: []string{"n-trusted"}}, "", &now)
 	store, err := OpenAccountStore(filepath.Join(t.TempDir(), "accounts.json"))
@@ -587,6 +599,7 @@ func TestReplayRespectsOwnOnly(t *testing.T) {
 // When max_check_kl changes, the window's groups are judged again by the new limit at start: a failure
 // under the old one holds no one now. A mismatch stays a failure.
 func TestReplayRejudgesOnANewLimit(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	now := time.Now()
 	rp := testReplay(t, ReplayConfig{}, dir, &now)
@@ -621,6 +634,7 @@ func TestReplayRejudgesOnANewLimit(t *testing.T) {
 // A pilot's failures count for its host from the start: the model check failing a connected pilot
 // before any replay marks its host, so the host's next pilots are replayed at x3.
 func TestReplayHostFromTheStart(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	rp := testReplay(t, ReplayConfig{}, "", &now)
 	sci, err := openScienceDB("")
@@ -645,6 +659,7 @@ func TestReplayHostFromTheStart(t *testing.T) {
 // followed by other text fail; a character split over two tokens is joined before it is compared; once
 // the window is full, the text past it is not compared.
 func TestReplayBindCoversTheText(t *testing.T) {
+	t.Parallel()
 	run := func(chunks ...[]byte) *replayCapture {
 		c := &replayCapture{n: &nodeConn{id: "n-1"}, model: "m", toolAt: -1}
 		for _, ch := range chunks {
@@ -675,6 +690,7 @@ func TestReplayBindCoversTheText(t *testing.T) {
 // Answers that keep coming without the probabilities they asked for fail the node: every replayNoProbs
 // of them are filed as a failed replay. One that begins with a tool call is not judged.
 func TestReplayNoProbsPerNode(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	rp := testReplay(t, ReplayConfig{}, "", &now)
 	n := &nodeConn{id: "n-quiet"}
@@ -695,6 +711,7 @@ func TestReplayNoProbsPerNode(t *testing.T) {
 // Trust is read at the time it is used: a config token's node is trusted only while its token has that
 // node_id in the current config, and an account node not while it is unconfirmed.
 func TestReplayTrustFollowsTheConfig(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	rp := testReplay(t, ReplayConfig{TrustedNodes: []string{"node-0"}, TrustedAccounts: []string{"gh:1"}}, "", &now)
 	g := withRoutingForTest(&Gateway{log: quietLog()})
@@ -724,6 +741,7 @@ func TestReplayTrustFollowsTheConfig(t *testing.T) {
 // A hold that offer starts is marked running until it is applied, so the scheduler does not take its
 // HeldAt for an operator's clear in between.
 func TestReplayPendingHold(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	rp := testReplay(t, ReplayConfig{Withhold: true}, "", &now)
 	rp.mu.Lock()
@@ -749,6 +767,7 @@ func TestReplayPendingHold(t *testing.T) {
 // held record, no hold and nothing running, and reset the record of a node that stays held. Here the
 // tick waits on rp.mu while the hold is applied.
 func TestReplayTickDuringAHold(t *testing.T) {
+	// Not parallel: it looks for a replayTick goroutine in the whole process's stacks; other tests' gateways run theirs.
 	now := time.Now()
 	rp := testReplay(t, ReplayConfig{}, "", &now)
 	g := withRoutingForTest(&Gateway{log: quietLog(), mc: &modelChecker{replay: rp, st: ModelCheckState{Nodes: map[string]*ModelCheckNode{}}}})
@@ -778,6 +797,7 @@ func TestReplayTickDuringAHold(t *testing.T) {
 // A replay that ends while a hold of the same node is being applied leaves the node busy: each mark
 // ends only its own, so the end of the replay does not let the scheduler take the hold as cleared.
 func TestReplayRunEndKeepsAHoldBusy(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	rp := testReplay(t, ReplayConfig{}, "", &now)
 	g := withRoutingForTest(&Gateway{log: quietLog(), mc: &modelChecker{replay: rp, st: ModelCheckState{Nodes: map[string]*ModelCheckNode{}}}})

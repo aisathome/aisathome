@@ -145,6 +145,10 @@ type Config struct {
 	// OperatorTermsVersion, if set, stands in for the operator terms version the code holds
 	// (OperatorTermsVersion, chatrules.go), for this gateway and its accounts store. For tests.
 	OperatorTermsVersion string `json:"-"`
+	// CampaignsPerProject and ResultsPerProject, if above zero, replace how many campaigns (1000)
+	// and results (50000) a project may keep (campaigns.go). For tests.
+	CampaignsPerProject int `json:"-"`
+	ResultsPerProject   int `json:"-"`
 }
 
 // ParseConfig reads a config file's JSON. A key that Config has no field for is an error naming

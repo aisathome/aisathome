@@ -52,6 +52,7 @@ func historyOf(t *testing.T, g *Gateway) []map[string]any {
 // days older than the usage log keep their saved numbers, and days the log still covers are
 // rebuilt from it.
 func TestHistoryDaysSurviveRestart(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	usage := filepath.Join(dir, "usage.jsonl")
 	cfg := Config{StateDir: dir, UsageLog: usage, HistorySample: time.Hour}
@@ -104,6 +105,7 @@ func TestHistoryDaysSurviveRestart(t *testing.T) {
 
 // The history keeps at most historyDays days, dropping the oldest.
 func TestHistoryBounded(t *testing.T) {
+	t.Parallel()
 	h := newHistory()
 	start, _ := time.Parse(time.DateOnly, "2025-01-01")
 	for i := 0; i < historyDays+30; i++ {
@@ -120,6 +122,7 @@ func TestHistoryBounded(t *testing.T) {
 
 // Nodes online are sampled while the gateway runs.
 func TestHistorySamplesNodes(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{HistorySample: 10 * time.Millisecond})
 	defer g.Close()
 	g.addNodeForTest(&nodeConn{id: "x", pending: map[string]*pendingReq{}, closed: make(chan struct{})})
@@ -133,6 +136,7 @@ func TestHistorySamplesNodes(t *testing.T) {
 
 // A corrupt history file is set aside, not fatal.
 func TestHistoryCorruptFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "history.json"), []byte("{not json"), 0o600)
 	g := newTestGateway(t, Config{StateDir: dir})
@@ -166,6 +170,7 @@ func hoursOf(t *testing.T, g *Gateway) []map[string]any {
 // requests are left out; the hours survive a restart, and hours the usage log still covers are
 // rebuilt from it without counting them twice.
 func TestHistoryHours(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	usage := filepath.Join(dir, "usage.jsonl")
 	cfg := Config{StateDir: dir, UsageLog: usage, HistorySample: time.Hour}
@@ -212,6 +217,7 @@ func TestHistoryHours(t *testing.T) {
 
 // The hourly part keeps at most historyHours hours, dropping the oldest.
 func TestHistoryHoursBounded(t *testing.T) {
+	t.Parallel()
 	h := newHistory()
 	start, _ := time.Parse(time.RFC3339, "2026-01-01T00:30:00Z")
 	for i := 0; i < historyHours+5; i++ {

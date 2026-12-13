@@ -340,6 +340,7 @@ var emIDRe = regexp.MustCompile(`^em:[0-9a-f]{32}$`)
 // ---------------------------------------------------------------- tests
 
 func TestEmailSignInByCode(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	e := newEmailRig(t, 100, nil)
 	const addr = "Some.One+x@Example.org"
@@ -422,6 +423,7 @@ func TestEmailSignInByCode(t *testing.T) {
 }
 
 func TestEmailSignInByLink(t *testing.T) {
+	t.Parallel()
 	e := newEmailRig(t, 100, nil)
 	// The link's page changes nothing and allows its one script by hash.
 	resp, page := e.get(t, "/account/email", "")
@@ -463,6 +465,7 @@ func TestEmailSignInByLink(t *testing.T) {
 // Every request for a code gets the same answer: new address, known address, throwaway
 // domain, over the address limit, over the client limit.
 func TestEmailSameAnswerForEveryAddress(t *testing.T) {
+	t.Parallel()
 	e := newEmailRig(t, 100, nil)
 	e.signInEmail(t, "known@example.org", 1)
 	e.clock.Add(61 * time.Second)
@@ -511,6 +514,7 @@ func TestEmailSameAnswerForEveryAddress(t *testing.T) {
 }
 
 func TestEmailFiveWrongCodesEndTheAttempt(t *testing.T) {
+	t.Parallel()
 	e := newEmailRig(t, 100, nil)
 	pending, _, _ := e.request(t, "guess@example.org")
 	m := e.smtp.wait(t, 1)
@@ -540,6 +544,7 @@ func TestEmailFiveWrongCodesEndTheAttempt(t *testing.T) {
 // 20 wrong codes per address in 24 h lock email sign-in for the address for an hour; asking
 // for a new code does not reset the count.
 func TestEmailFailureLock(t *testing.T) {
+	t.Parallel()
 	e := newEmailRig(t, 100, nil)
 	const addr = "victim@example.org"
 	ask := func(n int) (string, sentMail) {
@@ -581,6 +586,7 @@ func TestEmailFailureLock(t *testing.T) {
 }
 
 func TestEmailCodeExpires(t *testing.T) {
+	t.Parallel()
 	e := newEmailRig(t, 100, nil)
 	pending, _, _ := e.request(t, "slow@example.org")
 	m := e.smtp.wait(t, 1)
@@ -602,6 +608,7 @@ func TestEmailCodeExpires(t *testing.T) {
 // Asking again in the same browser: within the minute nothing is sent and the first code
 // still works; later, the new code replaces the old one.
 func TestEmailAskAgain(t *testing.T) {
+	t.Parallel()
 	e := newEmailRig(t, 100, nil)
 	p1, _, _ := e.request(t, "again@example.org")
 	m1 := e.smtp.wait(t, 1)
@@ -627,6 +634,7 @@ func TestEmailAskAgain(t *testing.T) {
 
 // Gmail ignores dots and +tags, so they name one account; elsewhere they do not.
 func TestEmailGmailNormalisation(t *testing.T) {
+	t.Parallel()
 	e := newEmailRig(t, 100, nil)
 	s1, _ := e.signInEmail(t, "First.Last+news@gmail.com", 1)
 	s2, _ := e.signInEmail(t, "firstlast@GoogleMail.com", 2)
@@ -646,6 +654,7 @@ func TestEmailGmailNormalisation(t *testing.T) {
 // A new current key: an account found under the old key is rewritten under the new one, and
 // then no longer needs the old key.
 func TestEmailKeyRotation(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "accounts.json")
 	fs, clk := newFakeSMTP(t, false), &fakeClock{t: time.Now()}
 	k2 := gateway.EmailKey{ID: "k2", Secret: strings.Repeat("2", 32)}
@@ -682,12 +691,14 @@ func TestEmailKeyRotation(t *testing.T) {
 
 // The account's chat address (em-<hex>@users.invalid) shares one budget with its API keys.
 func TestOneBudgetPerEmailAccount(t *testing.T) {
+	t.Parallel()
 	e := newEmailRig(t, 100, func(c *gateway.AccountsConfig) { c.Limits.TokensPerDay = 40 })
 	s, _ := e.signInEmail(t, "budget@example.org", 1)
 	oneBudget(t, e.acctRig, s, strings.Replace(e.accountOf(t, s), ":", "-", 1)+"@users.invalid")
 }
 
 func TestEmailWaitlistAndClosedSignUp(t *testing.T) {
+	t.Parallel()
 	e := newEmailRig(t, 1, nil)
 	e.signIn(t, 1) // a GitHub account takes the one place
 	s, r := e.signInEmail(t, "late@example.org", 1)
@@ -711,6 +722,7 @@ func TestEmailWaitlistAndClosedSignUp(t *testing.T) {
 
 // The sign-in page offers email next to GitHub and says they are separate accounts.
 func TestEmailOnSignInPage(t *testing.T) {
+	t.Parallel()
 	e := newEmailRig(t, 100, nil)
 	_, page := e.get(t, "/account?next=chat", "")
 	for _, want := range []string{`action="/account/email"`, `name="next" value="chat"`, "Sign in with GitHub",
@@ -742,6 +754,7 @@ func TestEmailOnSignInPage(t *testing.T) {
 
 // Without STARTTLS nothing is sent, and the log names no address.
 func TestEmailRequiresSTARTTLS(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	e := newEmailRigSMTP(t, 100, newFakeSMTP(t, true), &fakeClock{t: time.Now()}, nil)
 	e.request(t, "plain@example.org")

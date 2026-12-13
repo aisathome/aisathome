@@ -42,6 +42,7 @@ func (s *agentSession) tierTurn(t *testing.T, r *rig, user string) (engine, mode
 }
 
 func TestTiersSessionStaysOnItsModel(t *testing.T) {
+	t.Parallel()
 	big, std := newCacheEngine(t, "big"), newCacheEngine(t, "std")
 	r := newRigCfg(t, func(c *gateway.Config) { c.QueueTimeoutSec = 3 })
 	ctxs := map[string]context.CancelFunc{}
@@ -115,6 +116,7 @@ func TestTiersSessionStaysOnItsModel(t *testing.T) {
 // A streamed answer names the model that answered in every chunk, also when the engine names
 // none (the client asked for a role).
 func TestTiersStreamNamesModel(t *testing.T) {
+	t.Parallel()
 	std := newCacheEngine(t, "std")
 	r := newRigCfg(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())

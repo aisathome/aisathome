@@ -139,6 +139,7 @@ func servedBy(t *testing.T, r *rig, key string, n int) (map[string]int, int, str
 // undo that choice; the account's button lets its nodes answer chats again. The page shows the approved
 // text.
 func TestChatRulesNodeCreateAccepts(t *testing.T) {
+	t.Parallel()
 	a, _ := rulesRig(t)
 	sA, _ := a.signIn(t, 1)
 	_, page := a.get(t, "/account", sA)
@@ -213,6 +214,7 @@ func TestChatRulesNodeCreateAccepts(t *testing.T) {
 // A node created from a form that did not show the acceptance line for the current terms (opened before
 // the deploy, or before a new version) accepts nothing: the node stays science-only and the banner asks.
 func TestChatRulesStaleNodeFormAcceptsNothing(t *testing.T) {
+	t.Parallel()
 	a, _ := rulesRig(t)
 	sA, _ := a.signIn(t, 1)
 	_, page := a.get(t, "/account", sA)
@@ -240,6 +242,7 @@ func TestChatRulesStaleNodeFormAcceptsNothing(t *testing.T) {
 // Node tokens from before creating a node accepted the operator terms stay science only: the account page
 // shows a banner with one button, and only that button lets them answer chats.
 func TestChatRulesOlderNodesBanner(t *testing.T) {
+	t.Parallel()
 	a, _ := rulesRig(t)
 	sA, _ := a.signIn(t, 1)
 	tokA, idA, err := a.store.AddNode("gh:1", "old", time.Now(), nil) // as created before 2026-11-20
@@ -281,6 +284,7 @@ func TestChatRulesOlderNodesBanner(t *testing.T) {
 
 // While the operator terms are a draft, accepting them lets no node serve people's requests.
 func TestChatRulesDraftTerms(t *testing.T) {
+	t.Parallel()
 	a, _ := rulesRigCfg(t, func(c *gateway.Config) { c.OperatorTermsVersion = "draft-2026-12-01" })
 	sA, tokA, idA := a.operator(t, 1) // creating the node records an acceptance of the draft
 	_, keyB := a.apiUser(t, 2)
@@ -303,6 +307,7 @@ func TestChatRulesDraftTerms(t *testing.T) {
 
 // The sign-in page states the age limit and the rule for people who chat.
 func TestChatRulesSignInPage(t *testing.T) {
+	t.Parallel()
 	a, _ := rulesRig(t)
 	_, page := a.get(t, "/account", "")
 	for _, want := range []string{"18 or older", html.EscapeString(gateway.UserRule)} {
@@ -318,6 +323,7 @@ func TestChatRulesSignInPage(t *testing.T) {
 // The operator's acceptance survives a restart: a new gateway on the same accounts file serves the same
 // chat on the same node.
 func TestChatRulesSurviveRestart(t *testing.T) {
+	t.Parallel()
 	a, cfg := rulesRig(t)
 	sA, tokA, idA := a.operator(t, 1)
 	_, keyB := a.apiUser(t, 2)
@@ -346,6 +352,7 @@ func TestChatRulesSurviveRestart(t *testing.T) {
 // ENROLL consent); that user's pilot then serves chat, its account having opted in to chat and API on
 // its pilots (here by the operator: an unclaimed account cannot do it itself).
 func TestChatRulesConnectorTerms(t *testing.T) {
+	t.Parallel()
 	a, _ := rulesRig(t)
 	_, keyB := a.apiUser(t, 2)
 	engine := mockEngine(t, false)
@@ -437,6 +444,7 @@ func TestChatRulesConnectorTerms(t *testing.T) {
 // A config token serves people's requests only when it names the operator terms version accepted; one
 // marked "trusted" (removed on 2026-11-20, ignored) needs it as any other.
 func TestChatRulesConfigTokens(t *testing.T) {
+	t.Parallel()
 	a, saved := rulesRig(t)
 	_, keyB := a.apiUser(t, 2)
 	cfg := *saved

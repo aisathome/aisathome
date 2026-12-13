@@ -20,11 +20,12 @@ const chatBody = `{"model":"deep","stream":true,"messages":[{"role":"user","cont
 
 // More requests than slots: the extra ones wait for a free slot instead of failing.
 func TestQueueWaitsForSlot(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	engineMax.Store(0)
-	r.startNode(ctx, "one-slot", "node-token", slowEngine(t, 3, 50*time.Millisecond), 1)
+	var p peak
+	r.startNode(ctx, "one-slot", "node-token", slowEnginePeak(t, 3, 50*time.Millisecond, &p), 1)
 	r.waitNodes(t, 1)
 
 	var wg sync.WaitGroup
@@ -45,13 +46,14 @@ func TestQueueWaitsForSlot(t *testing.T) {
 			t.Fatalf("request %d: got %d, want 200 (all should queue for the single slot): %v", i, c, codes)
 		}
 	}
-	if m := engineMax.Load(); m != 1 {
+	if m := p.max.Load(); m != 1 {
 		t.Fatalf("the 1-slot node served %d requests at once; the gateway oversubscribed it", m)
 	}
 }
 
 // A known model whose node is briefly gone (e.g. reconnecting): the request waits for it.
 func TestQueueWaitsForNodeToReconnect(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, nil)
 	engine := mockEngine(t, false)
 	ctx1, stop1 := context.WithCancel(context.Background())
@@ -76,6 +78,7 @@ func TestQueueWaitsForNodeToReconnect(t *testing.T) {
 
 // No capacity within the queue timeout: an honest 503 with Retry-After.
 func TestQueueTimeout(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) { c.QueueTimeoutSec = 1 })
 	ctx, stop := context.WithCancel(context.Background())
 	r.startNode(ctx, "gone", "node-token", mockEngine(t, false), 2)
@@ -97,6 +100,7 @@ func TestQueueTimeout(t *testing.T) {
 
 // A client that leaves mid-stream is still metered, with an estimate from relayed chunks.
 func TestCancelledRequestIsMetered(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, slowEngine(t, 200, 20*time.Millisecond))
 	req, _ := http.NewRequest("POST", r.gw.URL+"/v1/chat/completions", strings.NewReader(chatBody))
 	req.Header.Set("Authorization", "Bearer user-key")
@@ -119,6 +123,7 @@ func TestCancelledRequestIsMetered(t *testing.T) {
 // Completed requests record outcome ok and the gateway's own chunk count next to the
 // node-reported tokens.
 func TestUsageCrossCheck(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, mockEngine(t, false))
 	resp := r.do(t, "POST", "/v1/chat/completions", "user-key", chatBody)
 	io.Copy(io.Discard, resp.Body)
@@ -131,6 +136,7 @@ func TestUsageCrossCheck(t *testing.T) {
 
 // A token bound to one node id cannot be used by another node.
 func TestNodeTokenBoundToNodeID(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.NodeTokens["bound-token"] = gateway.NodeToken{Operator: "op2", NodeID: "home-1"}
 	})
@@ -147,6 +153,7 @@ func TestNodeTokenBoundToNodeID(t *testing.T) {
 
 // Reload revokes a node token without a restart and disconnects the node; new API keys work.
 func TestReloadRevokesTokenAndAddsKeys(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, mockEngine(t, false))
 	r.g.Reload(gateway.Config{
 		APIKeys:    map[string]string{"new-key": "carol"},
@@ -168,6 +175,7 @@ func TestReloadRevokesTokenAndAddsKeys(t *testing.T) {
 // Right after a gateway (re)start no node is connected and no model is known yet; a request
 // must wait for the nodes to reconnect instead of failing as "not served".
 func TestFreshGatewayWaitsForFirstNode(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, nil)
 	go func() {
 		time.Sleep(300 * time.Millisecond)

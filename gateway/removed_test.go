@@ -12,6 +12,7 @@ import (
 // A config written before trusted nodes were removed (2026-11-20) still starts: every removed field is
 // accepted, ignored and named once in the log, also after a reload; a keys file's min_trust too.
 func TestRemovedTrustFieldsStart(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	h := keyHash(testProjectKey)
 	keysFile := filepath.Join(dir, "keys.json")

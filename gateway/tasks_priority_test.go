@@ -94,6 +94,7 @@ func (r *taskRig) postTonight() {
 // Without a priority record the claim order is the old one (order, then creation), whatever the
 // campaigns' classes; the list carries no priority.
 func TestCampaignPriorityNoneIsTheOldOrder(t *testing.T) {
+	t.Parallel()
 	r := prioRig(t, t.TempDir(), nil)
 	r.postTonight()
 	r.wantQueue("loose", "bench-v20-a", "bench-v20-b", "t27-a", "t27-b", "t27-sub")
@@ -115,6 +116,7 @@ func TestCampaignPriorityNoneIsTheOldOrder(t *testing.T) {
 // trials and after tasks of no campaign; a number puts it anywhere, changed mid-queue, and takes
 // effect at the next claim. null goes back to the class default, DELETE to no record (the old order).
 func TestCampaignPriorityReorders(t *testing.T) {
+	t.Parallel()
 	r := prioRig(t, t.TempDir(), nil)
 	r.postTonight()
 	out := r.setPrio("bench-v20", map[string]any{"reason": "D1: trials first"})
@@ -160,6 +162,7 @@ func TestCampaignPriorityReorders(t *testing.T) {
 // A task that came back from a lease still goes first, whatever its campaign's priority; a task that
 // names two campaigns with records takes the higher; a project without campaign labels ignores records.
 func TestCampaignPriorityRequeuedFirstAndLabels(t *testing.T) {
+	t.Parallel()
 	r := prioRig(t, t.TempDir(), nil)
 	r.postTonight()
 	r.post("both", 99, map[string]string{"trial": "bench-v20", "campaign": "t28"})
@@ -187,6 +190,7 @@ func TestCampaignPriorityRequeuedFirstAndLabels(t *testing.T) {
 
 // The public queue lists the queued tasks in the claim order with priorities.
 func TestCampaignPriorityPublicQueue(t *testing.T) {
+	t.Parallel()
 	r := prioRig(t, t.TempDir(), nil)
 	r.postTonight()
 	r.setPrio("bench-v20", map[string]any{})
@@ -202,6 +206,7 @@ func TestCampaignPriorityPublicQueue(t *testing.T) {
 
 // Writes take the project's own key; reads its key (or an admin's session); bodies are checked.
 func TestCampaignPriorityAuthAndChecks(t *testing.T) {
+	t.Parallel()
 	r := prioRig(t, t.TempDir(), nil)
 	r.post("t27-a", 27001, map[string]string{"trial": "t27"})
 	body := map[string]any{"priority": 5, "by": "agent-1"}
@@ -241,6 +246,7 @@ func TestCampaignPriorityAuthAndChecks(t *testing.T) {
 // The same write again changes nothing (no new change, set_at kept); the record keeps its last
 // changes; every write is logged with who and why.
 func TestCampaignPriorityIdempotentAndAudited(t *testing.T) {
+	t.Parallel()
 	var log bytes.Buffer
 	r := prioRig(t, t.TempDir(), &log)
 	first := r.setPrio("bench-v20", map[string]any{"priority": -5, "reason": "D1"})
@@ -273,6 +279,7 @@ func TestCampaignPriorityIdempotentAndAudited(t *testing.T) {
 // Records live in state_dir and are read again after a restart; a file that does not parse is left
 // out (the old order), as a damaged task file is.
 func TestCampaignPriorityPersists(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	r := prioRig(t, dir, nil)
 	r.postTonight()
@@ -302,6 +309,7 @@ func TestCampaignPriorityPersists(t *testing.T) {
 
 // A write that does not reach the disk answers 503 and changes nothing.
 func TestCampaignPriorityWriteFails(t *testing.T) {
+	t.Parallel()
 	r := prioRig(t, t.TempDir(), nil)
 	r.postTonight()
 	r.g.tasks.mu.Lock()
@@ -318,6 +326,7 @@ func TestCampaignPriorityWriteFails(t *testing.T) {
 // a repeated create with the order it was posted with is the same task (200), a finished task 409,
 // and a cancelled task that never ran can still be posted again.
 func TestTaskOrderChange(t *testing.T) {
+	t.Parallel()
 	r := prioRig(t, t.TempDir(), nil)
 	r.postTonight()
 	out := r.want(200, "POST", p2mTasks+"/t27-b/order", testProjectKey, map[string]any{"order": -1, "by": "agent-1", "reason": "the long leaf first"})
@@ -358,6 +367,7 @@ func TestTaskOrderChange(t *testing.T) {
 
 // campaign_labels is checked with the config.
 func TestCampaignLabelsConfig(t *testing.T) {
+	t.Parallel()
 	for _, labels := range [][]string{{}, {"Trial"}, {"trial", "trial"}, {"a", "b", "c", "d", "e"}} {
 		_, err := newProjectTable([]Project{{ID: "p", KeySHA256: []string{keyHash(testProjectKey)}, CampaignLabels: labels}})
 		if err == nil || !strings.Contains(err.Error(), "campaign_labels") {

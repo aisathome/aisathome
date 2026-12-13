@@ -164,6 +164,7 @@ func outcomes(t *testing.T, r *rig, user string) []string {
 // ends with a retryable error event; the attempt is logged as preempted, credited for what
 // reached the client, and counted in /v1/stats per class and project.
 func TestPeoplePreemptStreamingScience(t *testing.T) {
+	t.Parallel()
 	for _, class := range []string{"chat", "agent"} {
 		t.Run(class, func(t *testing.T) {
 			r := preemptRig(t, 1)
@@ -225,6 +226,7 @@ func TestPeoplePreemptStreamingScience(t *testing.T) {
 // A science request whose client got nothing yet (non-streaming) is sent again by the gateway
 // behind the person: its client just gets the whole answer, later.
 func TestPreemptedScienceWithoutOutputIsRetried(t *testing.T) {
+	t.Parallel()
 	r := preemptRig(t, 1)
 	sci := start(t, r, "science", sizedBody(150, false)) // 3 s
 	busyWith(t, r)
@@ -248,6 +250,7 @@ func TestPreemptedScienceWithoutOutputIsRetried(t *testing.T) {
 // A preemption is not a failover attempt: a science request preempted twice is still sent again, up
 // to maxPreemptRetries, and finishes.
 func TestPreemptedTwiceIsRetriedTwice(t *testing.T) {
+	t.Parallel()
 	r := preemptRig(t, 1)
 	sci := start(t, r, "science", sizedBody(150, false)) // 3 s
 	for i := 0; i < 2; i++ {
@@ -267,6 +270,7 @@ func TestPreemptedTwiceIsRetriedTwice(t *testing.T) {
 
 // A preempted request gets time to wait again even past its own queue time.
 func TestPreemptedPastItsQueueTimeStillWaits(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) {
 		withProjects(c)
 		c.Projects[0].QueueTimeoutSec = 1 // gone when the preemption comes
@@ -289,6 +293,7 @@ func TestPreemptedPastItsQueueTimeStillWaits(t *testing.T) {
 // preempt_after_seconds -1 science is not preempted either. The waiting request is served
 // once the running one ended, in full.
 func TestNoPreemption(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		running, waiting string
 		after            int
@@ -329,6 +334,7 @@ func TestNoPreemption(t *testing.T) {
 // all ran science: agent requests (a code review, a batch of readings, streamed, large
 // max_tokens, an account's key) failed instead of preempting.
 func TestPreemptingRequestWaitsForItsSlotPastItsQueueTime(t *testing.T) {
+	t.Parallel()
 	const linger = 3 * time.Second // the engine goes on this long after the cancel
 	for _, c := range []struct {
 		name string

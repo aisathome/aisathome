@@ -18,6 +18,7 @@ import (
 )
 
 func TestOpsPageShowsAFakeRunnersStatus(t *testing.T) {
+	t.Parallel()
 	a := newAcctRigWith(t, 100, nil, withProjects)
 	admin, _ := a.signIn(t, 1) // gh:1 is in accounts.admins
 	user, _ := a.signIn(t, 2)
@@ -112,6 +113,7 @@ func TestOpsPageShowsAFakeRunnersStatus(t *testing.T) {
 // A hold shows on the page with its rule and time, the node connected or gone, and in the
 // warnings; the node leaves the count online. Clearing it takes all of that away.
 func TestOpsPageShowsHolds(t *testing.T) {
+	t.Parallel()
 	a := newAcctRigWith(t, 100, nil, withProjects)
 	admin, _ := a.signIn(t, 1)
 	at := time.Date(2026, 10, 31, 22, 13, 37, 0, time.UTC)
@@ -123,7 +125,8 @@ func TestOpsPageShowsHolds(t *testing.T) {
 	var page string
 	waitFor(t, func() bool {
 		_, page = a.get(t, "/account/ops", admin)
-		return strings.Contains(page, "Nodes online (0) · 1 held")
+		// Both holds: a reload of the accounts file between the two writes shows the first alone.
+		return strings.Contains(page, "Nodes online (0) · 1 held") && strings.Contains(page, "Held nodes (2)")
 	})
 	for _, want := range []string{`id="holds"`, "Held nodes (2)", `data-hold="node-0"`, `data-hold="n-0ff11ce0"`, `data-rule="node-held"`,
 		"since 10-31 22:13 UTC (rule file-upload)", `<span class="badge offline">offline</span>`, "file-upload", "10-31 22:13 UTC"} {
@@ -162,6 +165,7 @@ func TestOpsPageShowsHolds(t *testing.T) {
 // site can make the admin's browser do it, and a hold newer than the page stays. The clear is
 // logged with node, rule and the admin's pseudonym only.
 func TestOpsPageClearsAHold(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	a := newAcctRigWith(t, 100, nil, withProjects)
 	admin, _ := a.signIn(t, 1)

@@ -157,6 +157,7 @@ func (r *rig) runReleased(t *testing.T, bin, id string, engine *httptest.Server,
 // The basic chat (streaming and not) through each of the latest node releases, built from
 // their tags: the gateway must keep working with them.
 func TestReleasedNodesChat(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds old node agents")
 	}
@@ -269,6 +270,7 @@ func dialHello(t *testing.T, gwURL, token string, hello []byte) (protocol.Msg, e
 // the default range (the gateway's version and the one before) includes. A gateway whose range
 // starts above 1 refuses it with the close code and a message that says what to do.
 func TestRecordedHelloV020(t *testing.T) {
+	t.Parallel()
 	hello := helloV020(t)
 	var h protocol.Msg
 	if err := json.Unmarshal(hello, &h); err != nil || h.ProtocolVersion != 0 || h.Protocol != "0.1" || h.Agent != "aisathome-node/0.2.0" {
@@ -300,6 +302,7 @@ func TestRecordedHelloV020(t *testing.T) {
 // The current agent announces protocol.Version and is welcomed with it; a version above the
 // gateway's range is refused: the gateway does not speak it yet.
 func TestCurrentAndNewerProtocol(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, mockEngine(t, false))
 	if p, _ := r.g.NodeProtocol("node-0"); p != protocol.Version {
 		t.Fatalf("the current agent connected with protocol %d, want %d", p, protocol.Version)
@@ -321,6 +324,7 @@ func TestCurrentAndNewerProtocol(t *testing.T) {
 // A refused agent stops reconnecting every few seconds, logs why, and shows the gateway's
 // message in its status (local UI and `aisathome-node status`) until it connects again.
 func TestRefusedAgentShowsWhy(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	// Only version 1: the current agent (protocol.Version > 1) is refused, as by a gateway that
 	// was not updated yet (a gateway that retired the agent's version refuses the same way).
@@ -355,6 +359,7 @@ func TestRefusedAgentShowsWhy(t *testing.T) {
 //
 //	AISATHOME_RECORD_HELLO=1 go test -run TestRecordHello ./e2e
 func TestRecordHello(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("AISATHOME_RECORD_HELLO") == "" {
 		t.Skip("set AISATHOME_RECORD_HELLO=1 to re-record the fixture")
 	}

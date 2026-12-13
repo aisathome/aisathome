@@ -115,6 +115,7 @@ func readAnswer(t *testing.T, resp *http.Response, stream bool) (text, args stri
 
 // HIGH 1: a node must not be able to make the gateway put a secret into a URL.
 func TestNoSecretRestoreIntoLinks(t *testing.T) {
+	t.Parallel()
 	// The guards stop the tool call (TestGuardStopsDangerousToolCalls) but not the text before it,
 	// which is streamed with the restore policy applied; the policy must hold on every node.
 	r := newRigCfg(t, nil, exfilEngine(t))
@@ -150,6 +151,7 @@ func floodEngine() *httptest.Server {
 
 // HIGH 2: a node cannot make the gateway buffer unbounded output.
 func TestOutputFloodIsCut(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, floodEngine())
 	start := time.Now()
 	resp := r.do(t, "POST", "/v1/chat/completions", "user-key",
@@ -176,6 +178,7 @@ func liarEngine() *httptest.Server {
 
 // HIGH 3: inflated usage cannot exhaust budgets; it is clamped and marked.
 func TestUsageIsClamped(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.Keys["owui-key"] = gateway.KeyInfo{User: "owui", ForwardUsers: true,
 			UserLimits: &gateway.UserLimits{TokensPerDay: 100000}}
@@ -207,6 +210,7 @@ func TestUsageIsClamped(t *testing.T) {
 
 // MEDIUM 5: another token cannot take over a connected node's id.
 func TestNodeIDTakeover(t *testing.T) {
+	t.Parallel()
 	var home, stranger atomicCounter
 	r := twoNodeRig(t, &home.n, &stranger.n)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -227,6 +231,7 @@ func TestNodeIDTakeover(t *testing.T) {
 // MEDIUM 4: secrets in earlier reasoning and tool definitions are redacted too, and personal
 // data in tool arguments keeps the request off every node.
 func TestRedactionCoversAllFields(t *testing.T) {
+	t.Parallel()
 	var home, stranger atomicCounter
 	r := twoNodeRig(t, &home.n, &stranger.n)
 	body, _ := json.Marshal(map[string]any{"model": "deep", "messages": []any{
@@ -287,6 +292,7 @@ func TestRedactionCoversAllFields(t *testing.T) {
 
 // MEDIUM 7: a request stuffed with fake keys is refused instead of costing CPU per chunk.
 func TestTooManySecretsRefused(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, mockEngine(t, false))
 	var keys strings.Builder
 	for i := 0; i < 300; i++ {

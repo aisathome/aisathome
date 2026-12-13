@@ -29,6 +29,7 @@ import (
 // withheld) and serves nothing; the account behind the BOINC user sees the hold on its page, the
 // admins on the ops page. node-clear of the first pilot lifts the hold, and host 11 is bound again.
 func TestModelCheckHoldsTheBOINCHostEndToEnd(t *testing.T) {
+	t.Parallel()
 	clk := &e2eClock{}
 	var offset atomic.Int64 // the model check's clock runs ahead by this much: past its 3 days of observing
 	entry, ref := mcReference(t)

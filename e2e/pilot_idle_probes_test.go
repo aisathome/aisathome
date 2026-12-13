@@ -18,6 +18,7 @@ import (
 // new pilot is probed for pilot_idle after it connects, then no more, so that it can leave by its own
 // idle rule; a request to it brings the probes back for pilot_idle after it ends.
 func TestModelCheckLeavesAnIdlePilot(t *testing.T) {
+	t.Parallel()
 	// pilot_idle must outlast the pilot's connection, registration and first probe: under load those
 	// took longer than the 600 ms this was, and the pilot was idle before it was ever probed.
 	idle := testkit.D(time.Second)

@@ -14,6 +14,7 @@ const shortProjectKey = "ak-short-project-key-24680135"
 
 // A project's min_node_ctx is checked like its other limits.
 func TestProjectMinNodeCtxChecked(t *testing.T) {
+	t.Parallel()
 	if _, err := newProjectTable([]Project{{ID: "p", KeySHA256: []string{keyHash(shortProjectKey)}, MinNodeCtx: -1}}); err == nil {
 		t.Fatal("a negative min_node_ctx was accepted")
 	}
@@ -25,6 +26,7 @@ func TestProjectMinNodeCtxChecked(t *testing.T) {
 
 // pilot_tiers: names and contexts distinct and well formed, at most maxPilotTiers; kept smallest first.
 func TestConnectorPilotTiersChecked(t *testing.T) {
+	t.Parallel()
 	mk := func(tiers ...PilotTier) error {
 		_, err := newConnectorTable([]Connector{{ID: "boinc", KeySHA256: []string{keyHash(testConnectorKey)}, MaxPilots: 1, PilotTiers: tiers}}, nil)
 		return err
@@ -65,6 +67,7 @@ func TestConnectorPilotTiersChecked(t *testing.T) {
 // the model is not held to it; a model announcing no context is assumed to fit; a session bound to
 // a smaller model cannot follow it there.
 func TestMinNodeCtxRouting(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	add := func(id string, m protocol.ModelInfo) {
 		s.g.addNodeForTest(&nodeConn{id: id, operator: "op-" + id, pending: map[string]*pendingReq{}, closed: make(chan struct{}),
@@ -113,6 +116,7 @@ func TestMinNodeCtxRouting(t *testing.T) {
 // With pilot_tiers, a connector may bring a pilot for a request only if a tier clears its project's
 // floor; without tiers, as before.
 func TestPilotTiersMayServe(t *testing.T) {
+	t.Parallel()
 	s := pilotModelsRig(t, func(c *Connector) { c.PilotTiers = []PilotTier{{"standard", 81920}, {"big", 196608}} })
 	for floor, want := range map[int]bool{0: true, 131072: true, 196608: true, 300000: false} {
 		if got := s.g.pilotsMayServe(sciRoute("deep").forProject(&Project{ID: "lab", MinNodeCtx: floor})); got != want {
@@ -196,6 +200,7 @@ func (r *pilotRig) createTier(tier string) string {
 // The demand per tier: a project with a floor asks for the large tier only, one without for the
 // smallest; their sums are the top-level numbers.
 func TestPilotDemandTiers(t *testing.T) {
+	t.Parallel()
 	t.Run("floor: big only", func(t *testing.T) {
 		r := pilotTierRig(t, func(c *Config) {
 			c.NodeTokens = map[string]NodeToken{"home-token": {Operator: "owner"}}
@@ -337,6 +342,7 @@ func TestPilotDemandTiers(t *testing.T) {
 // A pilot's tier: the one asked for, the largest for an older connector that names none, refused
 // when unknown or when the connector has no tiers; shown in the pilot's record and list.
 func TestPilotCreateTier(t *testing.T) {
+	t.Parallel()
 	r := pilotTierRig(t, nil)
 	id := r.createTier("standard")
 	if p := r.want(200, "GET", pilotsPath+"/"+id, testConnectorKey, nil)["pilot"].(map[string]any); p["tier"] != "standard" {
@@ -364,6 +370,7 @@ func TestPilotCreateTier(t *testing.T) {
 
 // A pilot whose tier the config no longer has counts as the largest tier.
 func TestPilotDemandRemovedTier(t *testing.T) {
+	t.Parallel()
 	r := pilotTierRig(t, nil)
 	if _, err := r.g.sci.db.Exec(`INSERT INTO pilots (id, connector, cred_sha256, state, deadline, created_at, tier)
 		VALUES ('p-0000000000aa', 'boinc', 'h', 'created', ?, ?, 'gone')`, ptime(r.clock().Add(time.Hour)), ptime(r.clock())); err != nil {
@@ -376,6 +383,7 @@ func TestPilotDemandRemovedTier(t *testing.T) {
 
 // A science database from before tiers (version 3) gets the column; its pilots have none.
 func TestScienceDBTierMigration(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := openScienceDBWith(dir, scienceMigrations[:3])
 	if err != nil {
@@ -409,6 +417,7 @@ func TestScienceDBTierMigration(t *testing.T) {
 
 // The pressure sample counts for a project only the nodes with the context it asks of a node.
 func TestPressureNowMinNodeCtx(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{StateDir: t.TempDir(), Projects: []Project{
 		{ID: "lab", KeySHA256: []string{keyHash(testProjectKey)}, AgentOK: true, PublicQueue: true, MinNodeCtx: 131072},
 	}})
@@ -432,6 +441,7 @@ func TestPressureNowMinNodeCtx(t *testing.T) {
 // A node's slots count for a project with a floor only as far as its models with that context have
 // them (a node's models share its slots).
 func TestPilotDemandFloorSlotsPerModel(t *testing.T) {
+	t.Parallel()
 	r := pilotTierRig(t, func(c *Config) {
 		c.NodeTokens = map[string]NodeToken{"home-token": {Operator: "owner"}}
 		c.Projects[0].AgentOK = false // short off: lab alone
@@ -449,6 +459,7 @@ func TestPilotDemandFloorSlotsPerModel(t *testing.T) {
 // A connector that names no tier (from before tiers) gets largest-tier pilots for every tier's need,
 // and its cancels are only largest-tier surplus: a standard need never cancels a big pilot it needs.
 func TestPilotDemandTierlessConnector(t *testing.T) {
+	t.Parallel()
 	r := pilotTierRig(t, nil)
 	r.sessions("lab", testProjectKey, "p2m-v7", 2)
 	r.sessions("short", shortProjectKey, "other", 2)
@@ -469,6 +480,7 @@ func TestPilotDemandTierlessConnector(t *testing.T) {
 // With three tiers, a big surplus covers the middle tier's need before the smallest's: a standard
 // pilot can serve the smallest need, never the middle one.
 func TestPilotDemandSurplusToLargerNeedFirst(t *testing.T) {
+	t.Parallel()
 	r := pilotTierRig(t, func(c *Config) {
 		c.Connectors[0].PilotTiers = []PilotTier{{"standard", 81920}, {"mid", 131072}, {"big", 196608}}
 		c.Projects[1].MinNodeCtx = 100000 // lab: mid

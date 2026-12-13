@@ -46,6 +46,7 @@ func (l *queueGateway) publicGet(t *testing.T, path string) (int, string) {
 // all in one schema with public fields only, the public queue reads the typed fields, and all of it
 // survives a restart.
 func TestTaskV7ThroughTheServer(t *testing.T) {
+	t.Parallel()
 	l := &queueGateway{}
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.StateDir = t.TempDir()

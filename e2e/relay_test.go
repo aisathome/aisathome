@@ -24,6 +24,7 @@ import (
 // still the client's, complete with [DONE], and recorded once as ok. The gateway sees the
 // disconnect while the end is still buffered, so the race is run many times.
 func TestNodeLeavingRightAfterTheAnswer(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) { c.QueueTimeoutSec = 1 })
 	const runs = 200
 	for i := 0; i < runs; i++ {
@@ -98,6 +99,7 @@ func (c *cutWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 // for what reached the client (docs/credit.md): nothing for a non-streamed answer whose write
 // failed. Budgets are charged as for any cancelled answer.
 func TestClientLeavingBeforeTheEnd(t *testing.T) {
+	t.Parallel()
 	tools := `"tools":[{"type":"function","function":{"name":"read_file"}}]`
 	call := toolDelta("0", "c1", "read_file", `{"path":"README.md"}`)
 	for _, c := range []struct {
@@ -176,6 +178,7 @@ func TestClientLeavingBeforeTheEnd(t *testing.T) {
 // is recorded as cancelled however the gateway learns of it first. Run many times: the
 // gateway sees the end of the request and the end of the answer in either order.
 func TestClientGoneWhileWritesSucceed(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, nil)
 	rawNodeWith(t, r, "scripted", "node-token", func(write func(protocol.Msg), _ func([]byte), m protocol.Msg) {
 		id := m.ReqID

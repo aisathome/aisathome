@@ -141,6 +141,7 @@ func (r *banRig) post(user, email string) (int, map[string]any) {
 }
 
 func TestBanNoticeOnlyForABanWithARule(t *testing.T) {
+	t.Parallel()
 	r := newBanRig(t, true)
 	r.linked("gh:1", "5")
 	r.linked("gh:2", "6")
@@ -189,6 +190,7 @@ func TestBanNoticeOnlyForABanWithARule(t *testing.T) {
 }
 
 func TestBanNoticeOnce(t *testing.T) {
+	t.Parallel()
 	r := newBanRig(t, true)
 	r.linked("gh:1", "5")
 	if err := r.g.accounts.BanAccount("gh:1", "the terms of use, 4.2: keeping prompts", r.clock()); err != nil {
@@ -234,6 +236,7 @@ func TestBanNoticeOnce(t *testing.T) {
 }
 
 func TestBanNoticeFailedSendIsNotRetried(t *testing.T) {
+	t.Parallel()
 	r := newBanRig(t, true)
 	r.linked("gh:1", "5")
 	if err := r.g.accounts.BanAccount("gh:1", "the terms of use, 5", r.clock()); err != nil {
@@ -256,6 +259,7 @@ func TestBanNoticeFailedSendIsNotRetried(t *testing.T) {
 }
 
 func TestBanNoticeNoMailWithoutARealAddress(t *testing.T) {
+	t.Parallel()
 	r := newBanRig(t, true)
 	r.linked("gh:1", "5", "6", "7", "8")
 	if err := r.g.accounts.BanAccount("gh:1", "the terms of use, 4.2", r.clock()); err != nil {
@@ -286,6 +290,7 @@ func TestBanNoticeNoMailWithoutARealAddress(t *testing.T) {
 }
 
 func TestBanNoticesNeedTheSignInMail(t *testing.T) {
+	t.Parallel()
 	cs := testConnectors()
 	cs[0].Accounts = &ConnectorAccounts{Name: "BOINC", AttachURL: "https://boinc.test/proj/", AddressDomain: "nomail.test"}
 	cs[0].BanNotices = true
@@ -303,6 +308,7 @@ func TestBanNoticesNeedTheSignInMail(t *testing.T) {
 }
 
 func TestBanNoticeOffOrOld(t *testing.T) {
+	t.Parallel()
 	r := newBanRig(t, false)
 	r.linked("gh:1", "5")
 	if err := r.g.accounts.BanAccount("gh:1", "the terms of use, 4.2", r.clock()); err != nil {
@@ -333,6 +339,7 @@ func TestBanNoticeOffOrOld(t *testing.T) {
 }
 
 func TestBanNoticeText(t *testing.T) {
+	t.Parallel()
 	r := newBanRig(t, true)
 	r.linked("gh:1", "5")
 	if err := r.g.accounts.BanAccount("gh:1", "the terms of use, 4.2: keeping prompts", r.clock()); err != nil {
@@ -366,6 +373,7 @@ func TestBanNoticeText(t *testing.T) {
 }
 
 func TestBanNoticeStaleOrUnlinked(t *testing.T) {
+	t.Parallel()
 	r := newBanRig(t, true)
 	r.linked("gh:1", "5")
 	r.linked("gh:2", "6")

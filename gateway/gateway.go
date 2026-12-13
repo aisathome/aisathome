@@ -283,6 +283,7 @@ func (g *Gateway) setup(cfg Config) (err error) {
 		return err
 	}
 	g.sci.log = log
+	g.sci.campaignsPerProject, g.sci.resultsPerProject = cfg.CampaignsPerProject, cfg.ResultsPerProject
 	if err := g.sci.recoverPilots(); err != nil { // connections a stopped gateway left open
 		return err
 	}

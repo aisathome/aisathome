@@ -57,6 +57,7 @@ func dropAsset(name string) func(m map[string]any) {
 }
 
 func TestParseNodeRelease(t *testing.T) {
+	t.Parallel()
 	rel, err := parseNodeRelease(ghRelease("v0.8.0", nil))
 	if err != nil || rel != (NodeRelease{Version: "v0.8.0", InstallerBytes: 391_000_000, BundleBytes: 480_000_000, VersionFreeInstaller: true}) {
 		t.Fatalf("got %+v, %v", rel, err)
@@ -73,6 +74,7 @@ func TestParseNodeRelease(t *testing.T) {
 }
 
 func TestParseNodeReleaseRejects(t *testing.T) {
+	t.Parallel()
 	for _, tag := range []string{"0.8.0", "v0.8", "v0.8.0.1", "v0.8.0-rc1", "v08.0.0", "V0.8.0", "v0.8.0 ", " v0.8.0",
 		"v0.8.0\n", "refs/tags/v0.8.0", "v0.8.0<script>", ""} {
 		if _, err := parseNodeRelease(ghRelease(tag, nil)); err == nil || !strings.Contains(err.Error(), "not a release tag") {
@@ -182,6 +184,7 @@ func newTestWatch(t *testing.T, url string) (*nodeReleaseWatch, *time.Time) {
 }
 
 func TestNodeReleaseWatchKeepsTheLastGoodAndBacksOff(t *testing.T) {
+	t.Parallel()
 	gh := newFakeGitHub(t)
 	w, now := newTestWatch(t, gh.URL)
 	ctx := context.Background()
@@ -255,6 +258,7 @@ func TestNodeReleaseWatchKeepsTheLastGoodAndBacksOff(t *testing.T) {
 }
 
 func TestNodeReleaseWatchFollowsGitHubsHints(t *testing.T) {
+	t.Parallel()
 	gh := newFakeGitHub(t)
 	w, now := newTestWatch(t, gh.URL)
 	ctx := context.Background()
@@ -299,6 +303,7 @@ func TestNodeReleaseWatchFollowsGitHubsHints(t *testing.T) {
 }
 
 func TestNodeReleaseURL(t *testing.T) {
+	t.Parallel()
 	for _, u := range []string{"api.github.com/repos/x/y/releases/latest", "ftp://example.org/x", "https://", ":"} {
 		if _, err := New(Config{NodeReleaseURL: u}, slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
 			t.Errorf("node_release_url %q accepted", u)
@@ -307,6 +312,7 @@ func TestNodeReleaseURL(t *testing.T) {
 }
 
 func TestNodeReleaseEndpoint(t *testing.T) {
+	t.Parallel()
 	gh := newFakeGitHub(t)
 	gh.status(http.StatusInternalServerError, nil)
 	g := newTestGateway(t, Config{NodeReleaseURL: gh.URL})
@@ -352,6 +358,7 @@ func TestNodeReleaseEndpoint(t *testing.T) {
 }
 
 func TestNodeReleaseWatchStopsOnClose(t *testing.T) {
+	t.Parallel()
 	gh := newFakeGitHub(t)
 	gh.release(ghRelease("v0.8.0", nil), `"e1"`)
 	g := newTestGateway(t, Config{NodeReleaseURL: gh.URL})
@@ -367,6 +374,7 @@ func TestNodeReleaseWatchStopsOnClose(t *testing.T) {
 
 // A read in flight when the gateway stops is cancelled: Close does not wait for GitHub's answer.
 func TestNodeReleaseCloseCancelsARead(t *testing.T) {
+	t.Parallel()
 	arrived := make(chan struct{}, 1)
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		arrived <- struct{}{}

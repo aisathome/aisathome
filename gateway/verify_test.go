@@ -15,6 +15,7 @@ import (
 func usageOf(ms int64) protocol.Usage { return protocol.Usage{DurationMs: ms} }
 
 func TestVerifyDefaults(t *testing.T) {
+	t.Parallel()
 	v, err := VerifyConfig{}.withDefaults()
 	if err != nil || v.Mode != VerifyObserve || v.SpeedRate != DefaultSpeedRate || v.SpeedBurst != DefaultSpeedBurst ||
 		v.NodeReasoningBudget != DefaultNodeBudget || v.NodeBudgetMessage != DefaultNodeBudgetMessage {
@@ -34,6 +35,7 @@ func TestVerifyDefaults(t *testing.T) {
 }
 
 func TestFailedChecks(t *testing.T) {
+	t.Parallel()
 	v, _ := VerifyConfig{SpeedRate: 350, SpeedBurst: 256}.withDefaults()
 	base := answerFacts{reasoning: -1, budget: -1, maxTokens: 16384}
 	with := func(f func(*answerFacts)) answerFacts { a := base; f(&a); return a }
@@ -89,6 +91,7 @@ func TestFailedChecks(t *testing.T) {
 }
 
 func TestRequestBudget(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		body map[string]any
 		want int
@@ -121,6 +124,7 @@ func fastRecord(outcome string) *usageRecord {
 }
 
 func TestCheckAnswerModes(t *testing.T) {
+	t.Parallel()
 	rec := fastRecord("ok")
 	if !checkGateway(t, VerifyObserve).checkAnswer(rec, map[string]any{}, 16384) || rec.Credit != 250 || rec.Voided != 0 ||
 		!reflect.DeepEqual(rec.Checks, []string{checkSpeed}) {
@@ -149,6 +153,7 @@ func TestCheckAnswerModes(t *testing.T) {
 }
 
 func TestNodeChecksCounts(t *testing.T) {
+	t.Parallel()
 	var c nodeChecks
 	now := time.Now()
 	c.add(&usageRecord{Node: "a", Operator: "op", Outcome: "ok", Time: now, Checks: []string{checkSpeed, checkMaxTokens}, Voided: 3,

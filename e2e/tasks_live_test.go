@@ -60,6 +60,7 @@ func liveOf(t *testing.T, body, id string) map[string]any {
 // their answer. The count is saved with the task; after the task's end nothing more counts and the
 // public views drop it.
 func TestTaskLiveCountsThroughTheServer(t *testing.T) {
+	t.Parallel()
 	l := &queueGateway{}
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.StateDir = t.TempDir()

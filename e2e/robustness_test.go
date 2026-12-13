@@ -37,6 +37,7 @@ func echoErrorEngine() *httptest.Server {
 }
 
 func TestEngineErrorTextIsNotLoggedOrForwarded(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	r := newRig(t, echoErrorEngine())
 	resp := r.do(t, "POST", "/v1/chat/completions", "user-key",
@@ -53,6 +54,7 @@ func TestEngineErrorTextIsNotLoggedOrForwarded(t *testing.T) {
 
 // A client that stops reading must not stall other requests on the same node.
 func TestSlowClientDoesNotStallNode(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, floodEngine())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -84,6 +86,7 @@ func TestSlowClientDoesNotStallNode(t *testing.T) {
 }
 
 func TestMalformedRequests(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, mockEngine(t, false))
 	for _, c := range []struct {
 		body string
@@ -122,6 +125,7 @@ func truncEngine() *httptest.Server {
 }
 
 func TestTruncatedStreamIsNotSuccess(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, truncEngine())
 	resp := r.do(t, "POST", "/v1/chat/completions", "user-key", `{"model":"deep","messages":[{"role":"user","content":"hi"}]}`)
 	b, _ := io.ReadAll(resp.Body)
@@ -165,6 +169,7 @@ func rawNode(t *testing.T, r *rig, id string) {
 // The gateway's own defence: even a node that sends prompt text in errors gets it neither
 // logged nor forwarded.
 func TestGatewayDoesNotLogNodeErrorText(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	r := newRigCfg(t, nil)
 	rawNode(t, r, "old-node")
@@ -214,6 +219,7 @@ func wantCancel(t *testing.T, cancels <-chan string) {
 // When the gateway gives up on a node after output began, the node is told to stop, the
 // client's stream ends with a retryable error event, and the visible work is billed as failed.
 func TestGatewayGivesUpMidAnswer(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, body, clientErr string
 		script                func(write func(protocol.Msg), id string)
@@ -255,6 +261,7 @@ func TestGatewayGivesUpMidAnswer(t *testing.T) {
 
 // A node's error after output began reaches the client as an error event in the stream.
 func TestNodeErrorMidAnswerReachesClient(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, nil)
 	scriptNode(t, r, func(_ *websocket.Conn, write func(protocol.Msg), id string) {
 		write(chunkMsg(id, "half an answer"))
@@ -274,6 +281,7 @@ func TestNodeErrorMidAnswerReachesClient(t *testing.T) {
 
 // A node that disconnects in the middle of an answer still has its visible work billed.
 func TestNodeDisconnectMidAnswerIsMetered(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, nil)
 	scriptNode(t, r, func(c *websocket.Conn, write func(protocol.Msg), id string) {
 		write(chunkMsg(id, "half an answer"))
@@ -290,6 +298,7 @@ func TestNodeDisconnectMidAnswerIsMetered(t *testing.T) {
 
 // A guard that stops an answer after output began tells the node to stop and the client why.
 func TestGuardBlockMidAnswerCancelsOnNode(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, nil)
 	cancels := scriptNode(t, r, func(_ *websocket.Conn, write func(protocol.Msg), id string) {
 		data := func(s string) protocol.Msg { return protocol.Msg{Type: protocol.TypeChunk, ReqID: id, Data: []byte(s)} }
@@ -311,6 +320,7 @@ func TestGuardBlockMidAnswerCancelsOnNode(t *testing.T) {
 }
 
 func TestOnlyOneChoice(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, mockEngine(t, false))
 	resp := r.do(t, "POST", "/v1/chat/completions", "user-key", `{"model":"deep","n":2,"messages":[{"role":"user","content":"hi"}]}`)
 	io.Copy(io.Discard, resp.Body)
@@ -334,6 +344,7 @@ func spacedEngine() *httptest.Server {
 }
 
 func TestFinishReasonWithSpaces(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, spacedEngine())
 	for _, stream := range []bool{true, false} {
 		body := fmt.Sprintf(`{"model":"deep","stream":%v,"messages":[{"role":"user","content":"hi"}]}`, stream)

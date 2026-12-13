@@ -92,6 +92,7 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 // record, not the public ledger; it serves one connection at a time; the record continues over a
 // resumed run; a final close reason ends it for good.
 func TestPilotEndToEnd(t *testing.T) {
+	t.Parallel()
 	a, saved := pilotRig(t, false)
 	engine := mockEngine(t, false)
 	t.Cleanup(engine.Close)
@@ -234,6 +235,7 @@ func (a *acctRig) unclaimed(t *testing.T) string {
 // A pilot of a no_chat_users user serves science only even with chat on pilots enabled and its
 // account opted in; reporting a pilot drops its connection.
 func TestPilotNoChatUserAndReported(t *testing.T) {
+	t.Parallel()
 	a, _ := pilotRig(t, true)
 	engine := mockEngine(t, false)
 	t.Cleanup(engine.Close)

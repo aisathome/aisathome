@@ -18,6 +18,7 @@ two inequalities. I will write the proof with an explicit calc block so that eac
 and then try to shorten it if it compiles on the first attempt.`
 
 func TestMeasureText(t *testing.T) {
+	t.Parallel()
 	if measureText(strings.Repeat("a", degenMinBytes-1)) != nil {
 		t.Fatal("a short text was measured")
 	}
@@ -55,6 +56,7 @@ func TestMeasureText(t *testing.T) {
 
 // Each tail flags on its own; inside all of them nothing is flagged.
 func TestDegenerateTails(t *testing.T) {
+	t.Parallel()
 	ok := textStats{GZ: 0.43, Rep: 0.05, Odd: 0.01}
 	if ok.degenerate() || (*textStats)(nil).degenerate() {
 		t.Fatal("honest numbers flagged")
@@ -73,6 +75,7 @@ func TestDegenerateTails(t *testing.T) {
 }
 
 func TestBadCall(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		call count.ToolCall
 		bad  bool
@@ -93,6 +96,7 @@ func TestBadCall(t *testing.T) {
 }
 
 func TestSignalsOf(t *testing.T) {
+	t.Parallel()
 	var o count.Output
 	o.Chunk([]byte(`{"choices":[{"delta":{"reasoning_content":"think"}}]}`))
 	o.Chunk([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read","arguments":"{\"p\":1}"}}]}}]}`))
@@ -116,6 +120,7 @@ func TestSignalsOf(t *testing.T) {
 // The usage log keeps only the finish reasons engines send; a node's own words become "other",
 // and a finish_reason of the wrong type neither hides the chunk's text nor reaches the log.
 func TestFinishReason(t *testing.T) {
+	t.Parallel()
 	var o count.Output
 	o.Chunk([]byte(`{"choices":[{"delta":{"content":"abc"},"finish_reason":"my secret is hunter2"}]}`))
 	if o.Finish != "other" || o.Content.String() != "abc" {

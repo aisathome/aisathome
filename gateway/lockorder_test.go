@@ -44,6 +44,7 @@ var lockOrderFieldCalls = map[string]string{
 // followed); any other function value in a variable fails the test, since it cannot be followed. TestLockOrderCatches shows each rule
 // failing on code that breaks it.
 func TestLockOrder(t *testing.T) {
+	t.Parallel()
 	pkg, info, files := typeCheckGateway(t)
 	got := lockOrderViolations(pkg, info, files)
 	for _, v := range got {
@@ -59,6 +60,7 @@ func TestLockOrder(t *testing.T) {
 // TestLockOrderCatches runs the check on a small package that breaks each of its rules once, and on code
 // that keeps them, so that a check which stopped finding anything would fail here.
 func TestLockOrderCatches(t *testing.T) {
+	t.Parallel()
 	const src = `package gateway
 
 type mutex struct{}

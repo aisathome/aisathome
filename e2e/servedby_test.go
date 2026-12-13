@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/aisathome/aisathome/gateway"
@@ -41,6 +42,7 @@ func chatHeaders(t *testing.T, r *rig, key string, stream bool, content string) 
 // An operator key gets the node and the request id, streamed or not; every attempt is logged
 // with the same request id and node; ordinary keys get neither header.
 func TestServedByOnlyForOperatorKeys(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	r := servedByRig(t, mockEngine(t, false))
 	for _, stream := range []bool{false, true} {
@@ -70,6 +72,7 @@ func TestServedByOnlyForOperatorKeys(t *testing.T) {
 
 // A front end's key never passes the node on to its end users, even if marked served_by.
 func TestServedByNotForFrontEndUsers(t *testing.T) {
+	t.Parallel()
 	r := servedByRig(t, mockEngine(t, false))
 	for _, stream := range []bool{false, true} {
 		req, _ := http.NewRequest("POST", r.front.URL+"/v1/chat/completions", strings.NewReader(
@@ -93,8 +96,9 @@ func TestServedByNotForFrontEndUsers(t *testing.T) {
 
 // After a failover the header names the node that answered, not the one that failed.
 func TestServedByAfterFailover(t *testing.T) {
-	r := servedByRig(t, mockEngine(t, true), mockEngine(t, false))
-	failHits.Store(0)
+	t.Parallel()
+	var failHits atomic.Int32
+	r := servedByRig(t, countingEngine(t, true, &failHits), mockEngine(t, false))
 	tried := 0 // operator requests that met the broken node first
 	for i := 0; i < 6; i++ {
 		stream := i%2 == 1
@@ -119,6 +123,7 @@ func TestServedByAfterFailover(t *testing.T) {
 // Accounts' own keys (ordinary users) never learn the node; admin accounts' keys (the
 // operator's runner and dogfooding) do.
 func TestServedByForAdminAccountKeysOnly(t *testing.T) {
+	t.Parallel()
 	a := newAcctRig(t, 100, nil) // gh:1 is the admin
 	for _, c := range []struct {
 		id    int

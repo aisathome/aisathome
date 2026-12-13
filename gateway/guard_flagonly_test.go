@@ -15,6 +15,7 @@ import (
 // Only an account's node is flag-only: a node without an account, a config token's node and a
 // pilot still stop and hold.
 func TestFlagOnlyNode(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		n    *nodeConn
 		want bool
@@ -33,6 +34,7 @@ func TestFlagOnlyNode(t *testing.T) {
 // The legacy function_call, assembled (non-streaming): the pieces become the message's
 // function_call, which is checked. (The stream's side is in the guard's own tests.)
 func TestGuardChecksAssembledLegacyFunctionCall(t *testing.T) {
+	t.Parallel()
 	piece := func(name, args string) json.RawMessage {
 		fc, _ := json.Marshal(map[string]any{"name": name, "arguments": args})
 		return json.RawMessage(`{"id":"x","choices":[{"index":0,"delta":{"function_call":` + string(fc) + `},"finish_reason":null}]}`)
@@ -53,6 +55,7 @@ func TestGuardChecksAssembledLegacyFunctionCall(t *testing.T) {
 // The list comes from the config: absent is the default list, [] none, a list replaces it, and
 // an entry that is not a plain host or host/path stops the gateway at start.
 func TestGuardKnownAddressesConfig(t *testing.T) {
+	t.Parallel()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	req := privacy.RequestText(map[string]any{"messages": []any{map[string]any{"role": "user", "content": "fix it"}}})
 	call := `{"url":"https://github.com/leanprover-community/mathlib4"}`

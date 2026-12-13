@@ -216,6 +216,7 @@ func wholeStream(body string) bool {
 // its budget once (as the same answer without the failure is). The failed node's row counts the
 // failure and the redo; a paused node is never chosen for the redo.
 func TestRedoBeforeOutput(t *testing.T) {
+	t.Parallel()
 	clean := newRedoRig(t, answer)
 	clean.node("a", "node-token", false)
 	if code, body := clean.post(redoBody); code != 200 || !strings.Contains(body, "Hello, world") {
@@ -272,6 +273,7 @@ func TestRedoBeforeOutput(t *testing.T) {
 // A request is redone at most maxRedos times; it then fails with 502 and is charged once, for the
 // attempt it ended with (as a request on a single failing node is).
 func TestRedoBounded(t *testing.T) {
+	t.Parallel()
 	one := newRedoRig(t, dropMid)
 	one.node("a", "node-token", false)
 	if code, _ := one.post(redoBody); code != http.StatusBadGateway {
@@ -310,6 +312,7 @@ func TestRedoBounded(t *testing.T) {
 // client's retry, the same conversation, goes to another node, although the routing would otherwise
 // prefer the node that failed (it holds the conversation).
 func TestRedoStreamWithOutputEndsRetryable(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		first   func(*redoNode, string)
@@ -353,6 +356,7 @@ func TestRedoStreamWithOutputEndsRetryable(t *testing.T) {
 
 // The avoidance is an order, not a ban: with only the failed node free, the retry goes there.
 func TestRedoAvoidedNodeStillServes(t *testing.T) {
+	t.Parallel()
 	r := newRedoRig(t, engineDies)
 	r.node("a", "node-token", false)
 	if code, body := r.post(redoLongStream); code != 200 || !strings.Contains(body, `"error"`) {
@@ -367,6 +371,7 @@ func TestRedoAvoidedNodeStillServes(t *testing.T) {
 // requester's own nodes only. With nothing else allowed it ends with 502; the same nodes without the
 // restriction answer (the redo went to the other node).
 func TestRedoKeepsTheRoute(t *testing.T) {
+	t.Parallel()
 	big := protocol.ModelInfo{Name: "qwen3.8-27b", Roles: []string{"deep"}, Slots: 2, Ctx: 196608}
 	small := protocol.ModelInfo{Name: "qwen3.8-27b-q3", Roles: []string{"deep"}, Slots: 2, Ctx: 81920}
 	for _, c := range []struct {
@@ -404,6 +409,7 @@ func TestRedoKeepsTheRoute(t *testing.T) {
 // The remembered failures are per requester and prompt (a request that repeats or continues the failed
 // prompt, not another conversation), expire, and are bounded.
 func TestAvoids(t *testing.T) {
+	t.Parallel()
 	failed := strings.Repeat("a long agent session's prompt ", 100)
 	a := newAvoids()
 	now := time.Now()
@@ -470,6 +476,7 @@ func TestAvoids(t *testing.T) {
 // An attempt that fails after the request's queue deadline (here 2 s) still gets a redo that waits
 // for a busy node (redoWait), rather than failing at once because the deadline has passed.
 func TestRedoWaitsPastTheQueueDeadline(t *testing.T) {
+	t.Parallel()
 	r := newRedoRig(t, nil)
 	var dropped atomic.Bool
 	r.script = func(n *redoNode, id, body string) {
@@ -519,6 +526,7 @@ func engineError(n *redoNode, id, message string) {
 // with the gateway's retryable error only, not the engine's first, which a client would stop at. A
 // conversation too long for the context ends with the context error, and is not redone.
 func TestRedoEngineErrorEvent(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, body string
 		first      func(*redoNode, string)
@@ -588,6 +596,7 @@ func (w *eventWriter) Write(b []byte) (int, error) {
 // The failed node is remembered for the prompt before the client can read the stream's error event
 // (it may retry at once), and also when the client leaves right after it.
 func TestRedoBlameBeforeTheErrorEvent(t *testing.T) {
+	t.Parallel()
 	for _, leave := range []bool{false, true} {
 		r := newRedoRig(t, engineDies)
 		r.node("a", "node-token", false)
@@ -617,6 +626,7 @@ func TestRedoBlameBeforeTheErrorEvent(t *testing.T) {
 // A node that failed a request does not redo it, also not once it reconnected: the redo waits for
 // another node.
 func TestRedoExcludesTheNodeOnReconnect(t *testing.T) {
+	t.Parallel()
 	r := newRedoRig(t, nil)
 	var hung atomic.Bool
 	r.script = func(n *redoNode, id, body string) {
@@ -659,6 +669,7 @@ func TestRedoExcludesTheNodeOnReconnect(t *testing.T) {
 // A retry of a request with a secret in it avoids the node that failed it, although each request's
 // placeholder carries its own nonce (internal/privacy).
 func TestRedoAvoidsAcrossSecretPlaceholders(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{})
 	defer g.Close()
 	c := &chatCaller{acct: KeyInfo{User: "alice"}, userKey: "alice", class: ClassAgent, charge: []string{"alice"}}
@@ -685,6 +696,7 @@ func toolCallChunk(id, args string) protocol.Msg {
 // A stream that broke off is charged for what reached the client, not for a tool call the guard was
 // still holding when its node went away.
 func TestRedoBrokenStreamChargedForWhatWasDelivered(t *testing.T) {
+	t.Parallel()
 	plain := newRedoRig(t, dropMid)
 	plain.node("a", "node-token", false)
 	if code, body := plain.post(redoLongStream); code != 200 || !strings.Contains(body, "node_failed") {
@@ -714,6 +726,7 @@ func TestRedoBrokenStreamChargedForWhatWasDelivered(t *testing.T) {
 // the client, is not redone (the relay fell behind; another node would not change that) and is charged
 // once.
 func TestRedoNotForASlowClient(t *testing.T) {
+	t.Parallel()
 	r := newRedoRig(t, func(n *redoNode, id string) { n.write(textChunk(id, "Hel")) }) // then nothing more
 	r.node("a", "node-token", false)
 	r.node("b", "node-token", false)
@@ -757,6 +770,7 @@ func TestRedoNotForASlowClient(t *testing.T) {
 // not end with the client. Here the client has gone before the request is even sent (pick does
 // not look at the client), the widest form of that window.
 func TestClientGoneLeavesTheNodeConnected(t *testing.T) {
+	t.Parallel()
 	r := newRedoRig(t, answer)
 	r.node("a", "node-token", false)
 	gone, cancel := context.WithCancel(context.Background())
@@ -775,6 +789,7 @@ func TestClientGoneLeavesTheNodeConnected(t *testing.T) {
 
 // A redo is counted on the day its attempt failed, not the day the next node took it.
 func TestCountRedoneOnTheDayOfTheFailure(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{})
 	defer g.Close()
 	n := &nodeConn{id: "a", models: []protocol.ModelInfo{{Name: "m", Ctx: 8192}}}

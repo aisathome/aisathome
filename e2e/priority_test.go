@@ -25,6 +25,7 @@ func withPriorityProjects(state string) func(*gateway.Config) {
 }
 
 func TestCampaignPriorityE2E(t *testing.T) {
+	t.Parallel()
 	state := t.TempDir()
 	a := newAcctRigWith(t, 100, nil, withPriorityProjects(state))
 	const tasks = "/v1/projects/sciproj/tasks"

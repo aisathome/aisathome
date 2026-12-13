@@ -17,6 +17,7 @@ import (
 )
 
 func TestNodeReleaseIsPublic(t *testing.T) {
+	t.Parallel()
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/repos/aisathome/aisathome/releases/latest" {
 			http.Error(w, "down", http.StatusBadGateway)

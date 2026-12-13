@@ -50,6 +50,7 @@ func runnerReport(at time.Time, more string) string {
 }
 
 func TestPressureRunnersAndNodes(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) {
 		withProjects(c)
 		c.Projects[0].PublicQueue = true // sciproj publishes its queue; unlimited does not

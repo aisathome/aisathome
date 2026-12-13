@@ -39,6 +39,7 @@ func gunzipBody(t *testing.T, f exportFile) string {
 // tokens are not also a node's credit), capped as its record is, under its account and one host per
 // connector host, then on the leaderboard and in the exports for an account with a username.
 func TestPilotCreditIntoLedgerOnceFinal(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil) // the boinc connector caps a pilot at 10, an account's day at 15
 	r.optIn("gh:5", "5", false)
 	if err := r.g.accounts.SetUsername("gh:5", "Cruncher"); err != nil {
@@ -132,6 +133,7 @@ func TestPilotCreditIntoLedgerOnceFinal(t *testing.T) {
 // Withheld credit (a guard hold, or a held host) adds nothing, and the pilot is not looked at again;
 // nor is credit that stays in the hold.
 func TestPilotLedgerWithheldAddsNothing(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	r.optIn("gh:5", "5", false)
 	id, cred := r.create()
@@ -176,6 +178,7 @@ func TestPilotLedgerWithheldAddsNothing(t *testing.T) {
 // While the unrecorded holds have overflowed (every node held until a restart), no credit is final:
 // a 0 written then would withhold every pilot for good. After the restart it goes in as earned.
 func TestPilotLedgerWaitsOutOverflowedHolds(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	r.optIn("gh:5", "5", false)
 	id := r.endedUnmarkedPilot(3)
@@ -202,6 +205,7 @@ func TestPilotLedgerWaitsOutOverflowedHolds(t *testing.T) {
 // A new hold on a host whose earlier hold ran out is a hold of its own: a pilot that ran between the
 // two is not covered, and its credit goes in.
 func TestPilotLedgerHoldGapNotCovered(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	r.optIn("gh:5", "5", false)
 	until := r.clock().Add(time.Minute)
@@ -222,6 +226,7 @@ func TestPilotLedgerHoldGapNotCovered(t *testing.T) {
 // Credit that becomes final just before UTC midnight counts in that day's credit, even when the pass
 // that adds it runs just after.
 func TestPilotLedgerCreditOnTheDayItBecameFinal(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	r.optIn("gh:5", "5", false)
 	id, cred := r.create()
@@ -244,6 +249,7 @@ func TestPilotLedgerCreditOnTheDayItBecameFinal(t *testing.T) {
 // An unclaimed account's final pilot credit counts in the anonymous totals; when its person claims the
 // BOINC user, the entry merges into theirs with its host.
 func TestPilotLedgerUnclaimedThenMerged(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	id, cred := r.create()
 	r.bind(id, "8") // no account linked: the pilot makes an unclaimed one
@@ -322,6 +328,7 @@ func (r *pilotRig) restartLedger() {
 // next pass marks it and adds nothing. A failed save (the crash before it) leaves the record unmarked,
 // so after the restart, which loses what the save did not write, the next pass adds the pilot once.
 func TestPilotLedgerCrashBetweenWrites(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	r.optIn("gh:5", "5", false)
 	id := r.endedUnmarkedPilot(3)
@@ -397,6 +404,7 @@ func TestPilotLedgerCrashBetweenWrites(t *testing.T) {
 
 // A connector removed from the config: its pilots wait the longest hold allowed, not the default.
 func TestPilotHoldOfARemovedConnector(t *testing.T) {
+	t.Parallel()
 	if h := pilotHold(nil, "gone"); h != maxCreditHoldMinutes*time.Minute {
 		t.Fatalf("hold %s", h)
 	}

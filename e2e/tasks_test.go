@@ -37,6 +37,7 @@ func taskCall(t *testing.T, a *acctRig, method, path, key string, body any) (int
 // first; a worker completes with a result, the result is in the gateway, and only the project key or
 // an admin's session can read it.
 func TestTaskQueueFlow(t *testing.T) {
+	t.Parallel()
 	a := newAcctRigWith(t, 100, nil, withProjects)
 	const path = "/v1/projects/sciproj/tasks"
 	for i := 0; i < 20; i++ {
@@ -156,6 +157,7 @@ func TestTaskQueueFlow(t *testing.T) {
 // by id to resume from its checkpoint, while a second runner gets other work; the result, what
 // closed it and the export marker are stored; the admins see the queue on /account/ops, nobody else.
 func TestTaskQueueLeasesExport(t *testing.T) {
+	t.Parallel()
 	a := newAcctRigWith(t, 100, nil, withProjects)
 	const path = "/v1/projects/sciproj/tasks"
 	for _, task := range []map[string]any{
@@ -241,6 +243,7 @@ func TestTaskQueueLeasesExport(t *testing.T) {
 // within the window without a new try, by another runner after it with one; a real failure ends
 // the task. max_tries of an open task can be raised with the project key only.
 func TestTaskInterruptionsKeepTries(t *testing.T) {
+	t.Parallel()
 	clk := &fakeClock{t: time.Date(2026, 10, 29, 20, 0, 0, 0, time.UTC)}
 	a := newAcctRigWith(t, 100, nil, func(c *gateway.Config) {
 		withProjects(c)
@@ -457,6 +460,7 @@ func (l *queueGateway) get(t *testing.T, id string) map[string]any {
 // A real read-only task directory, through the HTTP API and a restart: a create and a task's end are
 // refused (503) and change nothing; when the directory is writable again the same calls work.
 func TestTaskQueueOnAReadOnlyDisk(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory modes")
 	}
@@ -493,6 +497,7 @@ func TestTaskQueueOnAReadOnlyDisk(t *testing.T) {
 // all). The hold travels with the lease, also across a gateway restart; a claim without it keeps
 // the 10 minutes (older workers), and out-of-range values or the field on another call are refused.
 func TestTaskHoldSecondsThroughTheServer(t *testing.T) {
+	t.Parallel()
 	clk := &fakeClock{t: time.Date(2026, 11, 14, 20, 0, 0, 0, time.UTC)}
 	l := newQueueGateway(t, func(c *gateway.Config) { c.TasksNow = clk.Now })
 	l.create(t, "T7-H.a-A", "p2m-v7")

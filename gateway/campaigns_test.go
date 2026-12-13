@@ -19,12 +19,19 @@ const (
 )
 
 // sciRig: prove2me (public, links under itemLink), lab (not public, no links).
-func sciRig(t *testing.T, dir string) *taskRig {
+func sciRig(t *testing.T, dir string) *taskRig { t.Helper(); return sciRigCfg(t, dir, nil) }
+
+// sciRigCfg is sciRig with a hook to adjust the gateway config.
+func sciRigCfg(t *testing.T, dir string, mod func(*Config)) *taskRig {
 	t.Helper()
-	g := newTestGateway(t, Config{StateDir: dir, Projects: []Project{
+	cfg := Config{StateDir: dir, Projects: []Project{
 		{ID: "prove2me", KeySHA256: []string{keyHash(testProjectKey)}, PublicQueue: true, Kinds: []string{"p2m-v7"}, PublicLinks: []string{itemLink}},
 		{ID: "lab", KeySHA256: []string{keyHash(otherProjectKey)}},
-	}})
+	}}
+	if mod != nil {
+		mod(&cfg)
+	}
+	g := newTestGateway(t, cfg)
 	r := &taskRig{t: t, g: g, now: time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)}
 	t.Cleanup(func() { g.Close() })
 	return r
@@ -61,6 +68,7 @@ func resultBody(state string) map[string]any {
 // Write needs the project's own key; reads of a public project need none, another project's need its
 // key; an unknown project is 404.
 func TestCampaignAuth(t *testing.T) {
+	t.Parallel()
 	r := sciRig(t, t.TempDir())
 	r.want(401, "PUT", campPath+"/t8", "", trialBody())
 	r.want(403, "PUT", campPath+"/t8", otherProjectKey, trialBody())
@@ -98,6 +106,7 @@ func TestCampaignAuth(t *testing.T) {
 // A PUT stores the whole campaign: 201 the first time, 200 and unchanged when repeated, 200 and
 // changed when it differs. Running sets started_at; finishing sets ended_at; reopening clears it.
 func TestCampaignPutPatch(t *testing.T) {
+	t.Parallel()
 	r := sciRig(t, t.TempDir())
 	out := r.want(201, "PUT", campPath+"/t8", testProjectKey, trialBody())
 	c := out["campaign"].(map[string]any)
@@ -156,6 +165,7 @@ func TestCampaignPutPatch(t *testing.T) {
 // Everything a campaign or a result carries is checked: shapes, states, times, public text, links
 // under the project's prefixes, labels, sizes, unknown fields.
 func TestCampaignValidation(t *testing.T) {
+	t.Parallel()
 	r := sciRig(t, t.TempDir())
 	mod := func(f func(b map[string]any)) map[string]any {
 		b := trialBody()
@@ -286,6 +296,7 @@ func TestCampaignValidation(t *testing.T) {
 // stamps verdict_at; a late "pending" retry after the verdict changes nothing. The external id is in
 // the writer's answer only, never in a read.
 func TestResultsIdempotentAndPublic(t *testing.T) {
+	t.Parallel()
 	r := sciRig(t, t.TempDir())
 	r.want(201, "PUT", campPath+"/t8", testProjectKey, trialBody())
 	out := r.want(201, "POST", resPath, testProjectKey, resultBody("pending"))
@@ -375,7 +386,9 @@ func TestResultsIdempotentAndPublic(t *testing.T) {
 
 // Lists page newest first with a cursor that neither repeats nor skips; caps refuse more records.
 func TestCampaignAndResultPages(t *testing.T) {
-	r := sciRig(t, t.TempDir())
+	t.Parallel()
+	// Five of each are allowed: the pages below fill both, and the sixth of each is refused.
+	r := sciRigCfg(t, t.TempDir(), func(c *Config) { c.CampaignsPerProject, c.ResultsPerProject = 5, 5 })
 	for i := 1; i <= 5; i++ {
 		r.want(201, "PUT", campPath+"/t"+strconv.Itoa(i), testProjectKey, map[string]any{"status": "finished",
 			"started_at": time.Date(2026, 11, i, 8, 0, 0, 0, time.UTC).Format(time.RFC3339)})
@@ -415,8 +428,6 @@ func TestCampaignAndResultPages(t *testing.T) {
 		t.Fatalf("result pages %v", ids)
 	}
 
-	defer func(c, n int) { maxCampaignsPerProj, maxResultsPerProj = c, n }(maxCampaignsPerProj, maxResultsPerProj)
-	maxCampaignsPerProj, maxResultsPerProj = 5, 5
 	r.want(409, "PUT", campPath+"/t6", testProjectKey, map[string]any{"status": "preparing"})
 	r.want(200, "PUT", campPath+"/t5", testProjectKey, map[string]any{"status": "running"}) // an update is not a new one
 	r.want(409, "POST", resPath, testProjectKey, map[string]any{"source": "s", "external_id": "e9", "state": "pending", "submitted_at": "2026-11-17T12:00:00Z"})
@@ -425,6 +436,7 @@ func TestCampaignAndResultPages(t *testing.T) {
 
 // public_links in the config: https prefixes ending in "/".
 func TestProjectPublicLinks(t *testing.T) {
+	t.Parallel()
 	for _, l := range []string{"http://x.example/", "https://x.example/items", "https://u@x.example/", "https://x.example/?a=1", "https:///", "https://x.example/a/../b/", "https://x.example/%2e/"} {
 		if _, err := newProjectTable([]Project{{ID: "p", KeySHA256: []string{keyHash("k-1234567890")}, PublicLinks: []string{l}}}); err == nil {
 			t.Errorf("%q accepted", l)
@@ -457,6 +469,7 @@ func (l *lockedBuf) String() string {
 // of which project failed and why (code review of 3c5d84a: a full disk or a damaged file left no
 // trace), without the record's content or the service's external id.
 func TestScienceErrorsAreLogged(t *testing.T) {
+	t.Parallel()
 	r := sciRig(t, t.TempDir())
 	logs := &lockedBuf{}
 	r.g.sci.log = slog.New(slog.NewTextHandler(logs, nil))
@@ -505,6 +518,7 @@ func TestScienceErrorsAreLogged(t *testing.T) {
 // the public id sets it on a result recorded before the field (a backfill), changes the labels, or
 // clears it. The reads show it, null for the project's own work.
 func TestResultReuse(t *testing.T) {
+	t.Parallel()
 	r := sciRig(t, t.TempDir())
 	r.want(201, "PUT", campPath+"/t8", testProjectKey, trialBody())
 	reuse := map[string]any{"name": "NestedSeatAlloc.IntPolicy.eq27_er1_clbi", "url": itemLink + "21543cdb", "author": "mikedeng1", "relation": "part"}

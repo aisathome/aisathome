@@ -40,6 +40,7 @@ func repost(id string) map[string]any {
 // claimed by its new order. The same create again is then an ordinary repeat (200). Without the flag
 // a create answers as before: 200 for the same content, 409 for other, and the task stays cancelled.
 func TestTaskRepostCancelledUnrun(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	r.createWith("T-A", "p2m-v7", map[string]any{"order": 5})
 	r.createWith("T-B", "p2m-v7", map[string]any{"order": -1})
@@ -106,6 +107,7 @@ func TestTaskRepostCancelledUnrun(t *testing.T) {
 // try, or a lease that was given back or cancelled), and a queued, leased, done or failed one. The
 // same content answers 200 (not created), other content 409.
 func TestTaskRepostOnlyUnrun(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	// cancelled after an interruption: tries 1, back in the queue, then cancelled
 	r.create("RUN-1", "p2m-v7")
@@ -142,6 +144,7 @@ func TestTaskRepostOnlyUnrun(t *testing.T) {
 
 // Each piece of evidence of a run alone keeps a cancelled task from being replaced.
 func TestTaskCancelledUnrunStrict(t *testing.T) {
+	t.Parallel()
 	at := time.Now()
 	base := func() *Task {
 		return &Task{State: TaskCancelled, Events: []taskEvent{{What: "created"}, {What: "max_tries"}, {What: "cancelled"}}}
@@ -177,6 +180,7 @@ func TestTaskCancelledUnrunStrict(t *testing.T) {
 // The replacement is on disk: after a restart the task has its new content, queued, and is
 // claimed. A failed write leaves the cancelled task as it was (503).
 func TestTaskRepostPersists(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	r := newTaskRig(t, dir)
 	r.create("T-A", "p2m-v7")
@@ -210,6 +214,7 @@ func TestTaskRepostPersists(t *testing.T) {
 // The public views show the replaced task queued, and a replacement whose labels name a finished
 // campaign reopens it, as a new task does.
 func TestTaskRepostPublicAndCampaign(t *testing.T) {
+	t.Parallel()
 	r := autoRig(t, p2mAuto())
 	r.putCamp("prove2me", "t9", CampaignRunning, nil)
 	r.addTask("prove2me", "o1", map[string]string{"trial": "t9"}, 201)

@@ -32,6 +32,7 @@ func testStore(t *testing.T) *AccountStore {
 // hashed; its token connects; it counts in its own pool, never in the accounts' max_nodes; the switches
 // and the pool stop new ones.
 func TestRegisterAnon(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	t0 := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	token, id, err := s.RegisterAnon(t0)
@@ -112,6 +113,7 @@ func TestRegisterAnon(t *testing.T) {
 // At most 3 registrations per address a day and 30 an hour over the gateway, in memory; a registration
 // that failed gives its count back.
 func TestAnonRegLimits(t *testing.T) {
+	t.Parallel()
 	var r anonRegs
 	t0 := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	for i := 0; i < 3; i++ {
@@ -152,6 +154,7 @@ func TestAnonRegLimits(t *testing.T) {
 // Retention: a node that never connected goes 24 h after it registered, one not seen for 90 days goes;
 // a connected one, a recent one and accounts' nodes stay.
 func TestAnonRetention(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	t0 := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	_, never, _ := s.RegisterAnon(t0)
@@ -237,6 +240,7 @@ func TestAnonRetention(t *testing.T) {
 // Science only, as a hard rule: a node without an account never gets a person's chat, API or agent
 // request, whatever the chat rules or the request's consent say, and no science before its admission.
 func TestAnonRoutes(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	n := &nodeConn{id: "a-00000001", operator: "acct-x", account: "ax:00", anon: true}
 	sci := &route{class: ClassScience, rules: true, exclude: map[string]bool{}}
@@ -290,6 +294,7 @@ func TestAnonRoutes(t *testing.T) {
 // Admission: probes only until anonAdmitChecks checks passed; a failed check before then holds it,
 // whatever the withhold switch; after it, one failed check does not, a fail result does.
 func TestAnonAdmission(t *testing.T) {
+	t.Parallel()
 	entry, _ := testMCRef(t, 20)
 	small, _ := testMCRef(t, 20)
 	small.Model = "qwen3.8-27b-q3"
@@ -398,6 +403,7 @@ func TestAnonAdmission(t *testing.T) {
 // Requests waiting elsewhere do not hold back the probes of a node without an account that no request
 // may use yet; once admitted, its probes yield like any node's.
 func TestAnonReserve(t *testing.T) {
+	t.Parallel()
 	g := withRoutingForTest(&Gateway{})
 	g.editRoutingForTest(func(rs *routingView) { rs.waiting[&route{class: ClassScience}] = struct{}{} })
 	n := &nodeConn{id: "a-1", anon: true, models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1}}}
@@ -416,6 +422,7 @@ func TestAnonReserve(t *testing.T) {
 // also after a hold was cleared or it came back with another model; once admitted, from the secret set
 // like any node. Without an admission set for its model, it gets no probe at all.
 func TestAnonNeverGetsSecretPrompts(t *testing.T) {
+	t.Parallel()
 	main, _ := testMCRef(t, 20)
 	admit, _ := testMCRef(t, 20)
 	mc := testChecker(t, ModelCheckConfig{Enabled: true, References: []ModelCheckReference{main},
@@ -507,6 +514,7 @@ func wsPair(t *testing.T) *websocket.Conn {
 // 2026-11-23): the deletion waits for the sweep, and marks the node held and closes it before any later
 // sweep can see the hold gone.
 func TestAnonExpiryNeverUnholdsALiveNode(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	t0 := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
 	var mu sync.Mutex
