@@ -300,7 +300,7 @@ func (g *Gateway) setup(cfg Config) (err error) {
 	// The usage log rebuilds today's and all-time statistics, the history's request and token
 	// counts of the days it still covers, and who served each task (tasks_served.go).
 	fromLog := newHistory()
-	replayUsage(cfg.UsageLog, func(r usageRecord) {
+	replayUsage(cfg.UsageLog, log, func(r usageRecord) {
 		g.stats.add(r)
 		fromLog.add(r)
 		g.served.add(&r)
