@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/privacy"
 )
 
 // pilotModelsRig is a stickyRig past its start-up grace, with one connector whose pilots serve the
@@ -207,7 +209,7 @@ func TestPilotModelsOnlyWhenAPilotCouldServe(t *testing.T) {
 		}
 		for name, mod := range map[string]func(*route){
 			"only_operator":    func(rt *route) { rt.operator = "lab-gpu" },
-			"personal data":    func(rt *route) { rt.pii = piiEmail },
+			"personal data":    func(rt *route) { rt.pii = privacy.PIIEmail },
 			"own nodes only":   func(rt *route) { rt.onlySelf = true },
 			"emergency switch": func(rt *route) { rt.ownOnlyMode = true },
 		} {
@@ -259,7 +261,7 @@ func TestPilotCheckMatchesAllows(t *testing.T) {
 	variants := map[string][]func(*route){
 		"want":             nil, // the connector's models decide (TestPilotModelsOnlyWhenAPilotCouldServe)
 		"model":            {func(rt *route) { rt.model = "qwen3.8-27b" }},
-		"pii":              {func(rt *route) { rt.pii = piiEmail }},
+		"pii":              {func(rt *route) { rt.pii = privacy.PIIEmail }},
 		"ownOnlyMode":      {func(rt *route) { rt.ownOnlyMode = true }},
 		"ownOnlyNow":       {func(rt *route) { rt.ownOnlyNow = on }},
 		"operator":         {func(rt *route) { rt.operator = "lab-gpu" }},

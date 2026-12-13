@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/aisathome/aisathome/gateway/internal/guard"
+	"github.com/aisathome/aisathome/gateway/internal/privacy"
 )
 
 // Request bodies: at most maxBody each, bodyBudget reserved across all requests at once
@@ -374,23 +375,23 @@ func (g *Gateway) chatPrepare(w http.ResponseWriter, c *chatCaller, body map[str
 			queueWait = c.proj.QueueTimeoutSec
 		}
 	}
-	reqText := requestText(body) // before redaction: addresses the user wrote, for the guards
-	red := newRedactor()
+	reqText := privacy.RequestText(body) // before redaction: addresses the user wrote, for the guards
+	red := privacy.NewRedactor()
 	// Nothing to hide only when the key itself belongs to the operator whose nodes serve it
 	// (not for end users behind a shared front-end key).
 	ownNodes := !c.info.ForwardUsers && c.info.OnlyOperator != "" && c.info.OnlyOperator == c.info.User
 	if !ownNodes {
-		red.redactBody(body)
+		red.RedactBody(body)
 	}
-	red.restoreOn = c.acct.RestoreSecrets
-	if red.overflow {
+	red.SetRestore(c.acct.RestoreSecrets)
+	if red.Overflow() {
 		apiError(w, http.StatusBadRequest, "too many secrets in one request; remove credentials and try again")
 		return nil, false
 	}
 
 	// Rendered and hashed once, as a node will get it: routing looks for the node that holds
 	// this conversation (routing.go), credit for what that node had cached (credit_http.go).
-	conv := g.pcache.print(forNode(body))
+	conv := g.pcache.print(privacy.ForNode(body))
 	g.countPrompt(conv)
 	rt.setPrompt(conv, requestMaxTokens(body, g.cfg.DefaultMaxTokens))
 	rt.who, rt.conv = keyHash(c.userKey), conv.hashes

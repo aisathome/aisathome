@@ -18,8 +18,16 @@ import (
 
 	"github.com/aisathome/aisathome/gateway/internal/failures"
 	"github.com/aisathome/aisathome/gateway/internal/guard"
+	"github.com/aisathome/aisathome/gateway/internal/tokenizer"
 	"github.com/aisathome/aisathome/protocol"
 )
+
+// Tokenizer is the gateway's own tokenizer (gateway/internal/tokenizer), read from the model's
+// tokenizer.json.
+type Tokenizer = tokenizer.Tokenizer
+
+// LoadTokenizer reads a tokenizer.json. wantSHA, if set, must match the file's SHA-256 (hex).
+func LoadTokenizer(path, wantSHA string) (*Tokenizer, error) { return tokenizer.Load(path, wantSHA) }
 
 // Gateway routes user requests to connected nodes.
 type Gateway struct {

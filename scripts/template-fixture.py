@@ -1,5 +1,5 @@
 # Reference renderings of Qwen3.8's chat template for the gateway's prompt counter
-# (gateway/count.go), made with jinja2 the way transformers' apply_chat_template sets it up.
+# (gateway/internal/count), made with jinja2 the way transformers' apply_chat_template sets it up.
 #
 #   uv run --with jinja2==3.1.6 python -I scripts/template-fixture.py \
 #       /path/to/chat_template.jinja gateway/testdata/qwen38-template-fixture.json

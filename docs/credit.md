@@ -12,7 +12,7 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
 | cached prompt token | 0.00125 |
 
 - **Counted by the gateway.** It renders the forwarded request with Qwen3.8's chat template
-  (`gateway/count.go`) and counts it with its own byte-level BPE tokenizer
+  (`gateway/internal/count`) and counts it with its own byte-level BPE tokenizer
   (`gateway/internal/tokenizer`); the output from the text and tool calls it relayed. Node-reported
   counts are kept in the usage log (`usage`) but not used: each line has `counted`
   (`"gateway"`, or `"node"` without a tokenizer, when the node's counts are used, clamped as

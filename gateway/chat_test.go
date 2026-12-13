@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/aisathome/aisathome/gateway/internal/privacy"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -44,14 +45,14 @@ func TestChatPrepareOrder(t *testing.T) {
 	if strings.Contains(string(sent), fakeKey) {
 		t.Fatalf("the secret is still in the request: %s", sent)
 	}
-	if !strings.Contains(job.reqText, strings.ToLower(fakeKey)) { // requestText lowers the case
+	if !strings.Contains(job.reqText, strings.ToLower(fakeKey)) { // privacy.RequestText lowers the case
 		t.Fatalf("the guards get the redacted text: %q", job.reqText)
 	}
 	plain := map[string]any{"model": "deep", "messages": []any{map[string]any{"role": "user", "content": raw}}}
-	if job.req.conv.prompt != g.pcache.print(forNode(job.req.body)).prompt || strings.Contains(job.req.conv.prompt, fakeKey) {
+	if job.req.conv.prompt != g.pcache.print(privacy.ForNode(job.req.body)).prompt || strings.Contains(job.req.conv.prompt, fakeKey) {
 		t.Fatalf("the rendered conversation is not the redacted one: %q", job.req.conv.prompt)
 	}
-	if len(job.rt.conv) == 0 || slices.Equal(job.rt.conv, g.pcache.print(forNode(plain)).hashes) {
+	if len(job.rt.conv) == 0 || slices.Equal(job.rt.conv, g.pcache.print(privacy.ForNode(plain)).hashes) {
 		t.Fatalf("routing hashes the secret, or nothing: %d hashes", len(job.rt.conv))
 	}
 

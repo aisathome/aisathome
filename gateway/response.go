@@ -10,13 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/privacy"
 	"github.com/aisathome/aisathome/protocol"
 )
 
 // restoreAnswer puts redacted secrets back into the text of a non-streaming answer (never
-// into tool arguments; see the restore policy in privacy.go).
-func restoreAnswer(a map[string]any, red *redactor) map[string]any {
-	if !red.restoring() {
+// into tool arguments; see the restore policy in internal/privacy).
+func restoreAnswer(a map[string]any, red *privacy.Redactor) map[string]any {
+	if !red.Restoring() {
 		return a
 	}
 	choices, _ := a["choices"].([]any)
@@ -28,7 +29,7 @@ func restoreAnswer(a map[string]any, red *redactor) map[string]any {
 		}
 		for _, f := range []string{"content", "reasoning_content"} {
 			if s, ok := msg[f].(string); ok {
-				msg[f] = red.restore(s)
+				msg[f] = red.Restore(s)
 			}
 		}
 	}

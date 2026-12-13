@@ -657,7 +657,7 @@ func TestRedoExcludesTheNodeOnReconnect(t *testing.T) {
 }
 
 // A retry of a request with a secret in it avoids the node that failed it, although each request's
-// placeholder carries its own nonce (privacy.go).
+// placeholder carries its own nonce (internal/privacy).
 func TestRedoAvoidsAcrossSecretPlaceholders(t *testing.T) {
 	g := newTestGateway(t, Config{})
 	defer g.Close()
