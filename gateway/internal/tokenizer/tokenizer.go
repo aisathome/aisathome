@@ -1,5 +1,5 @@
-// The gateway's own tokenizer, so that credit does not rest on token counts a node reports.
-// It is a byte-level BPE tokenizer read from the model's tokenizer.json (Hugging Face format):
+// Package tokenizer is the gateway's own tokenizer, so that credit does not rest on token counts a
+// node reports. It is a byte-level BPE tokenizer read from the model's tokenizer.json (Hugging Face format):
 // added (special) tokens are split off first, the rest is cut into pieces by the model's
 // pre-tokenizer regex, each piece is mapped to GPT-2's byte alphabet and merged by rank.
 //
@@ -7,10 +7,10 @@
 // when the file is loaded): Go's regexp has no look-ahead, so the pattern is implemented by
 // hand in pretokenize. The NFC normalizer in tokenizer.json is not applied, as llama.cpp (what
 // nodes run) does not apply it either; for text already in NFC, which is nearly all text, the
-// ids equal those of Hugging Face `tokenizers` (testdata/qwen38-tokenizer-fixture.json).
+// ids equal those of Hugging Face `tokenizers` (gateway/testdata/qwen38-tokenizer-fixture.json).
 //
 // SPDX-License-Identifier: Apache-2.0
-package gateway
+package tokenizer
 
 import (
 	"container/heap"
@@ -85,8 +85,8 @@ type tokenizerFile struct {
 	} `json:"model"`
 }
 
-// LoadTokenizer reads a tokenizer.json. wantSHA, if set, must match the file's SHA-256 (hex).
-func LoadTokenizer(path, wantSHA string) (*Tokenizer, error) {
+// Load reads a tokenizer.json. wantSHA, if set, must match the file's SHA-256 (hex).
+func Load(path, wantSHA string) (*Tokenizer, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("tokenizer: %w", err)

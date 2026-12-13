@@ -15,7 +15,16 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+
+	"github.com/aisathome/aisathome/gateway/internal/tokenizer"
 )
+
+// Tokenizer is the gateway's own tokenizer (gateway/internal/tokenizer), read from the model's
+// tokenizer.json.
+type Tokenizer = tokenizer.Tokenizer
+
+// LoadTokenizer reads a tokenizer.json. wantSHA, if set, must match the file's SHA-256 (hex).
+func LoadTokenizer(path, wantSHA string) (*Tokenizer, error) { return tokenizer.Load(path, wantSHA) }
 
 const (
 	effortXHigh = "Reasoning effort is set to xhigh. Please think carefully through the task, validate key assumptions, consider plausible alternatives, and prioritize correctness, consistency, and clarity in the final answer."

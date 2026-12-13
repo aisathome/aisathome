@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unsafe"
 
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -181,50 +180,5 @@ func TestCountingIsBounded(t *testing.T) {
 	}
 	if len(g.counting) != countSlots-1 {
 		t.Fatalf("%d slots taken, want the test's %d: a slot was not given back", len(g.counting), countSlots-1)
-	}
-}
-
-// A word longer than maxBPE is merged in parts, so one word cannot hold memory for all of itself.
-// "in" merges and the edge cuts it, so the parts' count differs from one run over the whole.
-func TestLongWordIsMergedInParts(t *testing.T) {
-	tk, err := LoadTokenizer("testdata/qwen38-mini-tokenizer.json", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	word := "x" + strings.Repeat("in", maxBPE/2+2)
-	if word[maxBPE-1:maxBPE+1] != "in" {
-		t.Fatalf("the edge does not cut a merge: %q", word[maxBPE-1:maxBPE+1])
-	}
-	parts := len(tk.bpe(word[:maxBPE])) + len(tk.bpe(word[maxBPE:]))
-	if whole := len(tk.bpe(word)); parts == whole {
-		t.Fatalf("%d tokens either way: this test shows nothing", whole)
-	}
-	if got := tk.Count(word); got != parts {
-		t.Fatalf("%d tokens, want %d from its parts", got, parts)
-	}
-	if ids := tk.Encode(word[:maxBPE]); len(ids) != len(tk.bpe(word[:maxBPE])) {
-		t.Fatalf("a piece of exactly maxBPE was cut: %d tokens", len(ids))
-	}
-}
-
-// A cached word is its own copy: a piece of the prompt as a key would keep the whole prompt in
-// memory for as long as the entry lives, and the cache holds tens of thousands of them.
-func TestTokenizerCacheKeepsNoPrompt(t *testing.T) {
-	tk, err := LoadTokenizer("testdata/qwen38-mini-tokenizer.json", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	prompt := strings.Repeat(" ", 1<<16) + "freshword" + strings.Repeat(" ", 1<<16)
-	tk.Count(prompt)
-	start := uintptr(unsafe.Pointer(unsafe.StringData(prompt)))
-	found := false
-	for k := range tk.cache {
-		found = found || strings.Contains(k, "freshword")
-		if at := uintptr(unsafe.Pointer(unsafe.StringData(k))); at >= start && at < start+uintptr(len(prompt)) {
-			t.Fatalf("the cached %q points into the prompt", k)
-		}
-	}
-	if !found {
-		t.Fatal("the word was not cached: this test shows nothing")
 	}
 }

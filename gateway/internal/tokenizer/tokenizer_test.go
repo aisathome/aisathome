@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package gateway
+package tokenizer
 
 import (
 	"encoding/json"
@@ -9,15 +9,16 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"unsafe"
 )
 
 // The reference ids come from Hugging Face `tokenizers` (scripts/tokenizer-fixture.py) over
-// Qwen3.8's tokenizer.json. testdata/qwen38-mini-tokenizer.json is that file cut down to the
+// Qwen3.8's tokenizer.json. gateway/testdata/qwen38-mini-tokenizer.json is that file cut down to the
 // merges the fixture strings use (in their original order), so CI checks real merges without
 // the 12 MB file: BPE picks the lowest-ranked pair present, and every pair it picks is kept.
 // With AISATHOME_TOKENIZER=/path/to/tokenizer.json the full file is checked too, and
 // -update-mini rebuilds the cut-down file from it.
-var updateMini = flag.Bool("update-mini", false, "rebuild testdata/qwen38-mini-tokenizer.json from $AISATHOME_TOKENIZER")
+var updateMini = flag.Bool("update-mini", false, "rebuild gateway/testdata/qwen38-mini-tokenizer.json from $AISATHOME_TOKENIZER")
 
 type tokFixture struct {
 	SHA256 string `json:"tokenizer_sha256"`
@@ -29,7 +30,7 @@ type tokFixture struct {
 
 func loadFixture(t *testing.T) tokFixture {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/qwen38-tokenizer-fixture.json")
+	raw, err := os.ReadFile("../../testdata/qwen38-tokenizer-fixture.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func checkFixture(t *testing.T, tk *Tokenizer, f tokFixture) {
 
 func TestTokenizerMatchesReference(t *testing.T) {
 	f := loadFixture(t)
-	tk, err := LoadTokenizer("testdata/qwen38-mini-tokenizer.json", "")
+	tk, err := Load("../../testdata/qwen38-mini-tokenizer.json", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,10 +82,10 @@ func TestTokenizerFullFile(t *testing.T) {
 		t.Skip("set AISATHOME_TOKENIZER to Qwen3.8's tokenizer.json to check the full file")
 	}
 	f := loadFixture(t)
-	if _, err := LoadTokenizer(path, strings.Repeat("0", 64)); err == nil {
+	if _, err := Load(path, strings.Repeat("0", 64)); err == nil {
 		t.Fatal("a wrong pinned SHA-256 was accepted")
 	}
-	tk, err := LoadTokenizer(path, f.SHA256)
+	tk, err := Load(path, f.SHA256)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +143,7 @@ func writeMini(t *testing.T, path string, tk *Tokenizer, f tokFixture) {
 		"model":         map[string]any{"type": "BPE", "vocab": vocab, "merges": merges},
 	}
 	b, _ := json.MarshalIndent(out, "", " ")
-	if err := os.WriteFile("testdata/qwen38-mini-tokenizer.json", append(b, '\n'), 0o644); err != nil {
+	if err := os.WriteFile("../../testdata/qwen38-mini-tokenizer.json", append(b, '\n'), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("wrote %d merges, %d vocab entries", len(merges), len(vocab))
@@ -191,7 +192,7 @@ func TestPretokenize(t *testing.T) {
 
 // A long run of one letter must not take quadratic time (the merge heap).
 func TestBPELongRun(t *testing.T) {
-	tk, err := LoadTokenizer("testdata/qwen38-mini-tokenizer.json", "")
+	tk, err := Load("../../testdata/qwen38-mini-tokenizer.json", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +203,7 @@ func TestBPELongRun(t *testing.T) {
 }
 
 func TestTokenizerRejectsOtherPreTokenizers(t *testing.T) {
-	raw, err := os.ReadFile("testdata/qwen38-mini-tokenizer.json")
+	raw, err := os.ReadFile("../../testdata/qwen38-mini-tokenizer.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,5 +213,50 @@ func TestTokenizerRejectsOtherPreTokenizers(t *testing.T) {
 	}
 	if _, err := parseTokenizer([]byte(other)); err == nil || !strings.Contains(err.Error(), "pre-tokenizer") {
 		t.Fatalf("a different pre-tokenizer was accepted: %v", err)
+	}
+}
+
+// A word longer than maxBPE is merged in parts, so one word cannot hold memory for all of itself.
+// "in" merges and the edge cuts it, so the parts' count differs from one run over the whole.
+func TestLongWordIsMergedInParts(t *testing.T) {
+	tk, err := Load("../../testdata/qwen38-mini-tokenizer.json", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	word := "x" + strings.Repeat("in", maxBPE/2+2)
+	if word[maxBPE-1:maxBPE+1] != "in" {
+		t.Fatalf("the edge does not cut a merge: %q", word[maxBPE-1:maxBPE+1])
+	}
+	parts := len(tk.bpe(word[:maxBPE])) + len(tk.bpe(word[maxBPE:]))
+	if whole := len(tk.bpe(word)); parts == whole {
+		t.Fatalf("%d tokens either way: this test shows nothing", whole)
+	}
+	if got := tk.Count(word); got != parts {
+		t.Fatalf("%d tokens, want %d from its parts", got, parts)
+	}
+	if ids := tk.Encode(word[:maxBPE]); len(ids) != len(tk.bpe(word[:maxBPE])) {
+		t.Fatalf("a piece of exactly maxBPE was cut: %d tokens", len(ids))
+	}
+}
+
+// A cached word is its own copy: a piece of the prompt as a key would keep the whole prompt in
+// memory for as long as the entry lives, and the cache holds tens of thousands of them.
+func TestTokenizerCacheKeepsNoPrompt(t *testing.T) {
+	tk, err := Load("../../testdata/qwen38-mini-tokenizer.json", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := strings.Repeat(" ", 1<<16) + "freshword" + strings.Repeat(" ", 1<<16)
+	tk.Count(prompt)
+	start := uintptr(unsafe.Pointer(unsafe.StringData(prompt)))
+	found := false
+	for k := range tk.cache {
+		found = found || strings.Contains(k, "freshword")
+		if at := uintptr(unsafe.Pointer(unsafe.StringData(k))); at >= start && at < start+uintptr(len(prompt)) {
+			t.Fatalf("the cached %q points into the prompt", k)
+		}
+	}
+	if !found {
+		t.Fatal("the word was not cached: this test shows nothing")
 	}
 }
