@@ -14,10 +14,12 @@ import (
 	"testing"
 )
 
-// The most the Gateway struct may have of each. Lower is welcome: lower the number here in the change
-// that lowers it. Raising one needs a sentence in the pull request saying why the new state or method
-// cannot live in its own type (CONTRIBUTING.md, "Gateway code").
+// The most the Gateway struct, and the package around it, may have of each. Lower is welcome: lower the
+// number here in the change that lowers it. Raising one needs a sentence in the pull request saying why
+// the new state or method cannot live in its own type, or the new file in a package of its own under
+// gateway/internal (CONTRIBUTING.md, "Gateway code").
 const (
+	maxGatewayFiles   = 95  // non-test .go files of package gateway, on every platform
 	maxGatewayFields  = 74  // fields of Gateway (an embedded struct counts as one)
 	maxRoutingFields  = 10  // fields of routingState, embedded in Gateway: its fields are not counted above
 	maxGatewayMethods = 251 // methods declared on Gateway or *Gateway
@@ -35,8 +37,11 @@ const (
 // counted against maxUsesNodeRouting.
 var routingPredicates = map[string]bool{"allows": true, "own": true, "gatedBy": true, "scienceGated": true}
 
-// TestGatewayRatchets keeps the Gateway struct from growing: its fields, its methods, the files that
-// reach its routing lock (mu) and its node map (node) directly, and the uses of that lock. A use inside
+// TestGatewayRatchets keeps the Gateway struct and its package from growing: the package's files, the
+// struct's fields and methods, the files that reach its routing lock (mu) and its node map (node)
+// directly, and the uses of that lock. Every file of the package shares one namespace and can reach
+// every field of Gateway, so a file added here is code the compiler keeps apart from nothing; a package
+// under gateway/internal has a boundary. A use inside
 // a method of routingState, the type that owns them, does not count: those are the routing state's own.
 // It also counts the uses of a node's routing flags (nodeConn.routing) outside that type's methods and
 // the route predicates that read them under its lock (routingPredicates). A routing: key in a nodeConn
@@ -147,6 +152,9 @@ func TestGatewayRatchets(t *testing.T) {
 	}
 
 	const (
+		fileHint = "Code that needs none of the gateway's core types goes in a package of its own under\n" +
+			"gateway/internal. Raising this needs a sentence in the pull request saying which of those types\n" +
+			"the new file needs (CONTRIBUTING.md, \"Gateway code\")."
 		growHint = "Raising one needs a sentence in the pull request saying why the new state or method cannot\n" +
 			"live in its own type (CONTRIBUTING.md, \"Gateway code\")."
 		lockHint = "The routing state is moving behind one type whose own methods alone take this lock: new code\n" +
@@ -169,6 +177,7 @@ func TestGatewayRatchets(t *testing.T) {
 			t.Logf("%s: %d, below the %d allowed: lower the number in this test", what, got, limit)
 		}
 	}
+	check("non-test files of package gateway", countGatewayFiles(t), maxGatewayFiles, nil, fileHint)
 	check("fields of Gateway", st.NumFields(), maxGatewayFields, nil, growHint)
 	check("fields of routingState", rs.NumFields(), maxRoutingFields, nil, growHint)
 	check("methods of Gateway", named.NumMethods(), maxGatewayMethods, nil, growHint)
@@ -177,6 +186,23 @@ func TestGatewayRatchets(t *testing.T) {
 	check("uses of Gateway.mu in non-test files", count["mu"], maxUsesGatewayMu, nil, lockHint)
 	check("uses of nodeConn.routing outside routingState and the route predicates", count["routing"],
 		maxUsesNodeRouting, nil, lockHint)
+}
+
+// countGatewayFiles is the number of non-test .go files in this directory, whatever platform they build
+// for.
+func countGatewayFiles(t *testing.T) int {
+	t.Helper()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range entries {
+		if name := e.Name(); !e.IsDir() && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+			n++
+		}
+	}
+	return n
 }
 
 // receiverType is the name of a method's receiver type: T for T, *T, T[P] and *T[P].
