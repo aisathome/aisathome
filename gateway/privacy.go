@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/aisathome/aisathome/gateway/internal/guard"
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // ---------------------------------------------------------------- identity stripping
@@ -98,14 +99,16 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{35}\b`),                                            // Google API key
 	regexp.MustCompile(`\bhf_[A-Za-z0-9]{30,}\b`),                                               // Hugging Face
 	regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}`), // JWT
-	// The credentials the gateway issues, each tested in TestIssuedCredentialsRedacted: API keys
-	// "ak-<secret>" (newAPIKey, KeysFile.Add); node tokens "nt-<node id>.<secret>" (newNodeToken) of
-	// an account's node ("n-<8 hex>") and of a node without an account ("a-<8 hex>", RegisterAnon);
-	// and pilot credentials "pc-<12 hex>.<secret>" (newPilotCredential). Those with an id are
-	// matched also glued to a word.
-	regexp.MustCompile(`\b(?:ak|nt)-[A-Za-z0-9_\-]{40,}`),
-	regexp.MustCompile(`nt-[an]-[0-9a-f]{8}\.[A-Za-z0-9_\-]{40,}`),
-	regexp.MustCompile(`pc-[0-9a-f]{12}\.[A-Za-z0-9_\-]{40,}`),
+	// The credentials the gateway issues (their grammar is package protocol's), each tested in
+	// TestIssuedCredentialsRedacted: API keys "ak-<secret>" (newAPIKey, KeysFile.Add), and a node
+	// token from the config that runs "nt-" and its secret together; node tokens
+	// "nt-<node id>.<secret>" (newNodeToken) of an account's node ("n-<8 hex>") and of a node without
+	// an account ("a-<8 hex>", RegisterAnon); and pilot credentials "pc-<12 hex>.<secret>"
+	// (newPilotCredential). Those with an id are matched also glued to a word.
+	regexp.MustCompile(`\b(?:` + protocol.APIKeyPattern(protocol.SecretMinLen) + `|` +
+		regexp.QuoteMeta(protocol.NodeTokenPrefix) + protocol.SecretPattern(protocol.SecretMinLen) + `)`),
+	regexp.MustCompile(protocol.NodeTokenPattern(protocol.SecretMinLen)),
+	regexp.MustCompile(protocol.PilotCredentialPattern(protocol.SecretMinLen)),
 	// Developer tokens that agents meet in .env files, CI configs and shell history. Each has a
 	// fixed marker and a long random part, so ordinary code does not match.
 	regexp.MustCompile(`\bgl(?:pat|dt|rt|ptt|soat)-[A-Za-z0-9_\-]{20,}` + // GitLab
@@ -163,7 +166,8 @@ func (r *redactor) restoring() bool { return r.restoreOn && r.active() }
 
 // typePrefixRe matches the fixed marker that names a secret's kind. The placeholder keeps
 // only this marker, never any of the random part.
-var typePrefixRe = regexp.MustCompile(`^(?:sk-(?:proj-|ant-)?|gh[pousr]_|github_pat_|AKIA|ASIA|xox[abprs]-|[sr]k_(?:live|test)_|whsec_|AIza|hf_|eyJ|ak-|nt-|pc-` +
+var typePrefixRe = regexp.MustCompile(`^(?:sk-(?:proj-|ant-)?|gh[pousr]_|github_pat_|AKIA|ASIA|xox[abprs]-|[sr]k_(?:live|test)_|whsec_|AIza|hf_|eyJ|` +
+	regexp.QuoteMeta(protocol.APIKeyPrefix) + `|` + regexp.QuoteMeta(protocol.NodeTokenPrefix) + `|` + regexp.QuoteMeta(protocol.PilotCredentialPrefix) +
 	`|gl(?:pat|dt|rt|ptt|soat)-|npm_|pypi-|gsk_|r8_|xai-|SG\.|ya29\.|do[opr]_v1_|shp(?:at|ca|pa|ss)_|hv[sb]\.|lin_api_|sbp_|tskey-|AGE-SECRET-KEY-1` +
 	`|https://hooks\.slack\.com/[a-z]+/|https://(?:canary\.|ptb\.)?discord(?:app)?\.com/api/webhooks/)`)
 

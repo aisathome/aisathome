@@ -16,6 +16,20 @@ users, keys or billing.
   operator.
 - Every frame is one UTF-8 JSON object with a `type` field. Unknown fields must be ignored.
 
+### Credentials
+
+The credentials the gateway issues (Go: `credentials.go`, the one definition the gateway and the node use).
+A secret is 32 random bytes in unpadded base64url (RFC 4648 §5), 43 characters; hex is lower case.
+
+| credential | form | node id it carries |
+|---|---|---|
+| node token, an account's node | `nt-n-<8 hex>.<secret>` | `n-<8 hex>` |
+| node token, a node without an account | `nt-a-<8 hex>.<secret>` | `a-<8 hex>` |
+| pilot credential (a connector's bounded session) | `pc-<12 hex>.<secret>` | `p-<12 hex>` |
+| API key (for clients, never sent to a node) | `ak-<secret>` | none |
+
+A node token from the gateway operator's config has a free-form id and secret.
+
 ## Protocol versions
 
 The protocol version is a small integer; it goes up by one when the messages change in a way

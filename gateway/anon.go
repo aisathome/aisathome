@@ -44,7 +44,7 @@ import (
 
 const (
 	anonAccountPrefix = "ax:"
-	anonNodePrefix    = "a-"
+	anonNodePrefix    = protocol.AnonNodeIDPrefix
 	// DefaultMaxAnonNodes is the pool of nodes without an account unless the accounts file says
 	// otherwise.
 	DefaultMaxAnonNodes = 25
@@ -113,7 +113,7 @@ func (s *AccountStore) RegisterAnon(now time.Time) (token, nodeID string, err er
 			return errAnonFull
 		}
 		for nodeID == "" || f.nodeIDUsed(nodeID) {
-			b := make([]byte, 4)
+			b := make([]byte, protocol.NodeIDHexLen/2)
 			rand.Read(b)
 			nodeID = anonNodePrefix + hex.EncodeToString(b)
 		}
@@ -129,7 +129,7 @@ func (s *AccountStore) RegisterAnon(now time.Time) (token, nodeID string, err er
 		}
 		t := now.UTC()
 		f.Accounts = append(f.Accounts, &Account{ID: id, Status: StatusUnclaimed, Created: t, FirstNode: &t, NodeSeq: 1,
-			Nodes: []AccountNode{{ID: nodeID, Hash: keyHash(token), Prefix: token[:len("nt-")+len(nodeID)+1+4], Created: t, Via: viaAnon}}})
+			Nodes: []AccountNode{{ID: nodeID, Hash: keyHash(token), Prefix: token[:len(protocol.NodeTokenPrefix)+len(nodeID)+len(protocol.SecretSep)+4], Created: t, Via: viaAnon}}})
 		f.funnelDay(t).Anon++
 		return nil
 	})

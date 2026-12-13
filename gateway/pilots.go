@@ -34,16 +34,15 @@ package gateway
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"math"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // Pilot states.
@@ -84,34 +83,22 @@ var pilotFinalReasons = map[string]bool{"pilot: time": true, "pilot: idle": true
 var pilotOutcomes = []string{"success", "error", "cancelled", "expired"}
 
 var (
-	pilotIDRe = regexp.MustCompile(`^p-[0-9a-f]{12}$`)
 	// extIDRe: a connector's own id for a user, host or team (BOINC's are integers). Never an email
 	// address: no '@'.
 	extIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
 )
 
-func validPilotID(id string) bool { return pilotIDRe.MatchString(id) }
+func validPilotID(id string) bool { return protocol.ValidPilotID(id) }
 
-// splitPilotCredential returns the pilot id of a credential "pc-<12 hex>.<secret>".
+// splitPilotCredential returns the pilot id of a credential "pc-<12 hex>.<secret>"
+// (protocol.SplitPilotCredential) with a secret of at least protocol.SecretMinLen characters.
 func splitPilotCredential(cred string) (id string, ok bool) {
-	rest, ok := strings.CutPrefix(cred, "pc-")
-	if !ok {
-		return "", false
-	}
-	h, secret, ok := strings.Cut(rest, ".")
-	id = "p-" + h
-	return id, ok && validPilotID(id) && len(secret) >= 40
+	id, secret, ok := protocol.SplitPilotCredential(cred)
+	return id, ok && len(secret) >= protocol.SecretMinLen
 }
 
 // newPilotCredential makes a pilot id and its credential.
-func newPilotCredential() (id, cred string, err error) {
-	b := make([]byte, 6+32)
-	if _, err := rand.Read(b); err != nil {
-		return "", "", err
-	}
-	h := hex.EncodeToString(b[:6])
-	return "p-" + h, "pc-" + h + "." + base64.RawURLEncoding.EncodeToString(b[6:]), nil
-}
+func newPilotCredential() (id, cred string, err error) { return protocol.NewPilotCredential() }
 
 // Pilot is a pilot's record as the connector API shows it. The credential and the gateway account
 // are never in it (AccountKind says whether the account is a linked or an unclaimed one).

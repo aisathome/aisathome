@@ -490,7 +490,7 @@ func (e preflightEnv) askLink(r *preflightResult, say func(string, ...any)) erro
 // looksLikeToken is an answer to a y/n question that may be a pasted credential: a node token's prefix,
 // or anything longer than a word.
 func looksLikeToken(answer string) bool {
-	return strings.HasPrefix(answer, "nt-") || len(answer) > 8
+	return protocol.KindOf(answer) == protocol.KindNodeToken || len(answer) > 8
 }
 
 // checkGivenToken is a token a person pasted or a script piped: without surrounding whitespace (systemd
