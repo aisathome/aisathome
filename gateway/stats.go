@@ -202,8 +202,8 @@ func (g *Gateway) handleStats(w http.ResponseWriter, _ *http.Request) {
 			paused++
 		}
 		n.mu.Unlock()
+		slots += nodeSlots(n) // shared by its models: the largest count, not their sum
 		for _, m := range n.models {
-			slots += m.Slots
 			for _, r := range m.Roles {
 				models[r] = true
 			}
