@@ -236,7 +236,7 @@ func TestPressureNowDemand(t *testing.T) {
 	add("p1", false, 8, 0).paused = true
 	add("h1", false, 8, 0).routing.held = true
 
-	s := g.pressureNow()
+	s := g.pressureNow(nil)
 	if s.Slots != 10 || s.Busy != 7 || s.Held != 1 {
 		t.Fatalf("slots %d busy %d held %d", s.Slots, s.Busy, s.Held)
 	}
@@ -249,7 +249,7 @@ func TestPressureNowDemand(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if s = g.pressureNow(); s.OpenTasks != 2 || s.Demand != 2 {
+	if s = g.pressureNow(nil); s.OpenTasks != 2 || s.Demand != 2 {
 		t.Fatalf("two tasks: %+v", s)
 	}
 	for _, id := range []string{"c", "d", "e"} {
@@ -258,7 +258,7 @@ func TestPressureNowDemand(t *testing.T) {
 	if _, err := g.tasks.claim("lab", "w1", 600, nil, "", nil); err != nil { // a running task is still open
 		t.Fatal(err)
 	}
-	if s = g.pressureNow(); s.OpenTasks != 5 || s.Demand != 3 {
+	if s = g.pressureNow(nil); s.OpenTasks != 5 || s.Demand != 3 {
 		t.Fatalf("five tasks: %+v", s)
 	}
 	// A project that keeps its queue private is in no public count: neither its tasks nor its slots.
@@ -267,14 +267,14 @@ func TestPressureNowDemand(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if s = g.pressureNow(); s.OpenTasks != 5 || s.Demand != 3 || s.ScienceSlots != 3 {
+	if s = g.pressureNow(nil); s.OpenTasks != 5 || s.Demand != 3 || s.ScienceSlots != 3 {
 		t.Fatalf("with a private project's tasks: %+v", s)
 	}
 	// A restarted gateway reads the queue for the sample, before any worker calls.
 	g.tasks.mu.Lock()
 	delete(g.tasks.byPr, "lab")
 	g.tasks.mu.Unlock()
-	if s = g.pressureNow(); s.OpenTasks != 5 {
+	if s = g.pressureNow(nil); s.OpenTasks != 5 {
 		t.Fatalf("unloaded queue: %+v", s)
 	}
 }
@@ -298,7 +298,7 @@ func TestPressureNowScienceNodes(t *testing.T) {
 	})
 	add("a1", 4, func(n *nodeConn) { n.anon, n.routing.admitted = true, true })
 	add("a2", 8, func(n *nodeConn) { n.anon = true }) // not admitted yet
-	if s := g.pressureNow(); s.Slots != 15 || s.ScienceSlots != 7 {
+	if s := g.pressureNow(nil); s.Slots != 15 || s.ScienceSlots != 7 {
 		t.Fatalf("slots %d, science slots %d, want 15 and 7 (the node, the pilot and the admitted node)", s.Slots, s.ScienceSlots)
 	}
 }
@@ -309,7 +309,7 @@ func TestPressureEndpoint(t *testing.T) {
 	s := newStickyRig(t)
 	s.node("node-secret", "op-secret", 0)
 	now := time.Now()
-	s.g.press.sample(s.g.pressureNow(), now)
+	s.g.press.sample(s.g.pressureNow(nil), now)
 	s.g.press.wait(ClassAgent, time.Second, now)
 	s.g.press.outcome(pressOK, now)
 
@@ -508,12 +508,12 @@ func TestPressureDemandSharedSlots(t *testing.T) {
 	}
 	task("a", "a1")
 	task("b", "b1")
-	s := g.pressureNow()
+	s := g.pressureNow(nil)
 	if s.OpenTasks != 2 || s.ScienceSlots != 2 || s.Demand != 1 {
 		t.Fatalf("a and b share one slot, c has none of their work: %+v", s)
 	}
 	task("c", "c1")
-	if s = g.pressureNow(); s.OpenTasks != 3 || s.Demand != 2 {
+	if s = g.pressureNow(nil); s.OpenTasks != 3 || s.Demand != 2 {
 		t.Fatalf("c's work may use the volunteer's slot too: %+v", s)
 	}
 }

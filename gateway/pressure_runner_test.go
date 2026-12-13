@@ -190,7 +190,7 @@ func TestRunnerMetricsRateAndPrivateProjects(t *testing.T) {
 	if n := runnerReports(g); n != 2 {
 		t.Fatalf("a private project's runner was counted: %d", n)
 	}
-	if s := g.pressureNow(); s.Runners != 2 {
+	if s := g.pressureNow(nil); s.Runners != 2 {
 		t.Fatalf("sample: %d runners", s.Runners)
 	}
 }
@@ -296,7 +296,7 @@ func TestRunnerMetricsPrivacyAndRestart(t *testing.T) {
 			t.Fatalf("HTTP %d %s", w.Code, w.Body)
 		}
 	}
-	g.press.sample(g.pressureNow(), now)
+	g.press.sample(g.pressureNow(nil), now)
 	if err := g.Close(); err != nil {
 		t.Fatal(err)
 	}

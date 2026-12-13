@@ -1,8 +1,9 @@
 // Network pressure for the network page: how full the network was, per UTC hour (the last two
 // weeks) and per UTC day (the last 90 days). What limits it now, GPU slots, the queue or the science
 // runners (their CPU, memory, disk and Lean slots: pressure_runner.go), how the nodes spend their
-// time (prefill or decode, prompt-cache hits: pressure_node.go), and the demand signal a runner pool
-// can be sized by: demand = min(open science tasks, the GPU slots online that science may use).
+// time (prefill or decode, prompt-cache hits: pressure_node.go), and the signals a runner pool can be
+// sized by: demand = min(open science tasks, the GPU slots online that science may use), and reach,
+// which also counts the slots pilots can still bring (connector_demand.go, "Reach").
 //
 // Public numbers come only from projects that publish their queue (public_queue): a project that
 // keeps its queue private is in no count here, so its queue depth cannot be read off by subtraction.
@@ -140,6 +141,11 @@ type pressSample struct {
 	OpenTasks    int `json:"open_tasks"`    // science tasks queued or running
 	Demand       int `json:"demand"`        // min(open tasks, science slots), per project, capped by the slots of the projects with work
 	Runners      int `json:"runners"`       // science runners that reported in the last runnerFresh
+	// Only in the endpoint's "now", never in a bucket (connector_demand.go): the GPU slots pilots can still
+	// bring the projects with work, and the science sessions the open tasks could keep busy on the slots
+	// online and those.
+	PilotSlots int `json:"pilot_slots"`
+	Reach      int `json:"reach"`
 }
 
 // pressBucket is one hour or one day.
@@ -238,6 +244,8 @@ type pressure struct {
 	cache   map[string]pressCached // built answers, by range
 
 	runners map[runnerKey]*runnerSeen // runners heard from lately (pressure_runner.go); memory only
+	// asked: connector id -> the time.Time of its last demand call (reach, connector_demand.go); memory only
+	asked sync.Map
 }
 
 type pressCached struct {
@@ -549,8 +557,10 @@ func (p *pressure) view(rng string, now time.Time) map[string]any {
 }
 
 // pressureNow samples the network: nodes and their slots, the queues, science's demand (of the
-// projects that publish their queue) and the runners reporting.
-func (g *Gateway) pressureNow() pressSample {
+// projects that publish their queue) and the runners reporting; with pilots (connectorTable.reaches, read
+// before: it reads the database) also its reach (connector_demand.go). The sampler passes none: reach is
+// never kept in a bucket.
+func (g *Gateway) pressureNow(pilots []pilotReach) pressSample {
 	var projs []*Project
 	if pt := g.projects.Load(); pt != nil {
 		for _, id := range pt.ids {
@@ -597,6 +607,7 @@ func (g *Gateway) pressureNow() pressSample {
 	// work may use, each node once: a project without work adds no slot to that cap.
 	all, withWork := map[*nodeConn]int{}, map[*nodeConn]int{}
 	capSum, demand := 0, 0
+	spo, reach, pilotsWork := g.connCfgs.Load().sessionsPerSlot(), 0, map[*connector]int{}
 	for i, p := range projs {
 		rt := scienceRoute(p, ownOnly)
 		var sl []int
@@ -621,6 +632,17 @@ func (g *Gateway) pressureNow() pressSample {
 		capSum += c
 		demand += min(open[i], c)
 		s.OpenTasks += open[i]
+		// reach: the slots online in sessions, and the sessions of the pilots that may still come for it
+		pc := 0
+		for _, pr := range pilots {
+			if pr.serves(rt, now) {
+				pc += pr.slots * pr.c.SessionsPerSlot
+				if open[i] > 0 {
+					pilotsWork[pr.c] = pr.slots
+				}
+			}
+		}
+		reach += min(open[i], spo*c+pc)
 	}
 	sum := func(m map[*nodeConn]int) int {
 		t := 0
@@ -631,6 +653,12 @@ func (g *Gateway) pressureNow() pressSample {
 	}
 	s.ScienceSlots = min(sum(all), capSum)
 	s.Demand = min(demand, sum(withWork))
+	pilotSessions := 0
+	for c, n := range pilotsWork {
+		s.PilotSlots += n
+		pilotSessions += n * c.SessionsPerSlot
+	}
+	s.Reach = min(reach, spo*sum(withWork)+pilotSessions)
 	return s
 }
 
@@ -669,7 +697,7 @@ func (g *Gateway) handlePressure(w http.ResponseWriter, r *http.Request) {
 	if !ok || now.Sub(c.at) >= pressureCacheFor {
 		v := p.view(rng, now)
 		v["updated"] = now.UTC().Format(time.RFC3339)
-		v["now"] = g.pressureNow()
+		v["now"] = g.pressureNow(g.connCfgs.Load().reaches(g.sci, g.spendCap, p, g.pilotNow()))
 		body, _ := json.Marshal(v)
 		c = pressCached{at: now, body: append(body, '\n')}
 		p.cache[rng] = c

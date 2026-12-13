@@ -608,7 +608,7 @@ operators):
   the nodes the projects with work may use (each node once), the signal a runner pool can be sized
   by; `runners` (science runners that reported in the last 150 s). Each of these is sampled every
   10 s and given as `avg` and `peak` (the queue's peak also counts every request that starts to
-  wait). `wait_s` (from arrival to a
+  wait). `now` alone also has `pilot_slots` and `reach` ("Science reach", below). `wait_s` (from arrival to a
   slot, or to giving up) and `first_token_s` (from arrival, once its body is read, to the first
   generated token the gateway receives) per class: `count`, `p50`, `p95`, in seconds, each the
   upper edge of a log-spaced bin (never more than the longest seen; 0 = no wait). `outcomes`: one
@@ -688,6 +688,41 @@ otherwise). The report goes into the hour's and the day's buckets of `GET /v1/st
 (`runner`, `runners`); the runner id is kept in memory only, to count runners and to rate-limit,
 and is never saved or served. A project without `public_queue` gets `{"counted": false}`. A
 metrics collector on each runner sends it.
+
+### Science reach
+
+`demand` stops at the GPUs online. A runner pool sized by it never grows beyond them, and pilots
+are asked for only for the runner workers beyond those GPUs ("Pilots wanted"), so neither side grew
+the other: 29 open tasks waited on 2 busy slots with no pilot wanted. `now.reach` also counts the
+GPUs the connectors can still bring, in sessions, as the pilots' demand counts them:
+
+```
+pilot_slots = Σ over the connectors whose pilots may serve a project with open tasks:
+              coming + room (a pilot is one slot)
+              coming = its pilots created (unsent) or bound and not connected yet (not unconnected)
+              room   = min(max_pilots − its pilots not ended, mint_per_hour − those created in the
+                       last hour, spend cap − its pilots not ended)
+              0 for a connector that has not asked for its demand in the last 10 minutes (no bridge
+              runs), or of which a pilot was unsent for 30 minutes in the last 3 hours and none was
+              bound since (no machine takes its pilots)
+reach       = Σ per project min(open tasks, spo × its science slots online
+                                + sessions_per_slot × pilot slots of the connectors that may serve it)
+              capped by spo × the slots of the nodes the projects with work may use
+              + sessions_per_slot × pilot_slots
+spo         = the largest sessions_per_slot of the connectors (2 without one)
+```
+
+"May serve" is what the pilots' demand asks: the project's `agent_ok` and rules allow a pilot, and
+some tier clears its `min_node_ctx`. `unsent_buffer` only paces pilot creation, so it is not counted.
+A runner pool sized as ceil(reach / workers per runner) grows with the open tasks up to the GPUs that
+can still come. Its new workers wait at their slot gates, the pilots' demand asks for pilots for them,
+and the pilots that connect become slots online. When no pilot can come (`max_pilots` reached, no
+connector asking, pilots left unsent), `reach` is the sessions of the slots online alone. The 3-hour
+hold matters because the connector cancels its unsent pilots once the waiting workers are gone. Without
+the hold the signal would clear within minutes, and runners would start again and again for pilots no
+machine takes. A pilot bound ends the hold. Runners
+should claim as many sessions per slot as `sessions_per_slot` says. Only projects with
+`public_queue` count, as for `demand`; `reach` and `pilot_slots` are only in `now`, never in a bucket.
 
 ### Demand for autoscaling (design; not built yet)
 
@@ -1504,17 +1539,17 @@ true}`: it leases nothing (204) and counts the worker as active for 5 minutes, l
 the worker only (anything else with it: 400). `science.runner_workers_waiting` is how many of
 `runner_workers` last said they wait and hold no lease. An older gateway refuses the field (400,
 nothing claimed) and an older harness never sends it; either way the demand is as before. A waiting
-worker asks for GPUs, never for runners: runner autoscaling sizes the pool by the `demand` of
-`/v1/stats/pressure`, min(open tasks, science slots), which counts no workers. The sessions need no
+worker asks for GPUs, never for runners: runner autoscaling sizes the pool by `/v1/stats/pressure`
+(`reach`, "Science reach"), which counts no workers. The sessions need no
 cap of their own by the tasks not yet leased: a leased task beyond the slots online waits for a slot
 too, and the sessions the slots serve are taken off as `have`.
 
 The answer shows each part
 (`science` with `runner_workers_waiting`, `chat` with the chat pilots' numbers and `opt_ins`, the accounts with a user of the connector that chose science, chat and API and, under the chat rules, accepted the operator terms, `pilots` by state with `unconnected` apart from `bound`, `capped_by`). The spend cap is a hook for the monthly cap on
 feeding pilots with science; none is set yet. The science part counts the same open
-tasks and slots as runner autoscaling's demand, seen from the other side: there runners are
-bounded by GPU slots, here pilots by runners, so neither grows the other from nothing; the runner
-pool's minimum size seeds both.
+tasks and slots as runner autoscaling's `reach`, seen from the other side: here pilots are bounded
+by runners, there runners by the GPU slots online and those pilots can still bring ("Science
+reach"), so more open tasks bring more runners, whose waiting workers bring pilots.
 
 ### Email sign-in (one-time code and link)
 

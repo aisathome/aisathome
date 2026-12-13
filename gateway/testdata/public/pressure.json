@@ -372,7 +372,9 @@
 		"science_slots": 0,
 		"open_tasks": 0,
 		"demand": 0,
-		"runners": 0
+		"runners": 0,
+		"pilot_slots": 0,
+		"reach": 0
 	},
 	"range": "7d",
 	"sample_seconds": 10,
