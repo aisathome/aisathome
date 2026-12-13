@@ -10,6 +10,7 @@
 package gateway
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -18,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strconv"
@@ -269,7 +271,18 @@ type AccountsFile struct {
 	NodeHolds []NodeHold      `json:"node_holds,omitempty"` // nodes stopped by a guard, until the operator clears them
 	HostHolds []HostHold      `json:"host_holds,omitempty"` // connector hosts and users of held pilots (hostholds.go)
 	Funnel    *Funnel         `json:"funnel,omitempty"`     // daily counts for the ops page's funnel card (funnel.go)
+
+	// byID is the accounts by id, for the store's own copy of the file (apply), which nothing changes
+	// in place. Nil for a file being changed (update): accounts come and go there, and find scans.
+	byID map[string]*Account
+	// newer says why the file is from a newer release than this binary, or "" (readAccounts). Such a
+	// file is read and never written.
+	newer string
 }
+
+// ErrAccountsNewer: a change to an accounts file from a newer release was refused. Writing the file
+// back would drop what that release keeps in it and this binary does not know (a consent, a setting).
+var ErrAccountsNewer = errors.New("the accounts file is from a newer release and was not changed")
 
 // promote lets waiting accounts in, oldest first, while there is room.
 func (f *AccountsFile) promote(now time.Time) {
@@ -301,6 +314,9 @@ func (f *AccountsFile) Find(id string) *Account { return f.find(id) }
 
 // find returns the account with id, or nil.
 func (f *AccountsFile) find(id string) *Account {
+	if f.byID != nil {
+		return f.byID[id]
+	}
 	for _, a := range f.Accounts {
 		if a.ID == id {
 			return a
@@ -360,12 +376,40 @@ func readAccounts(path string) (AccountsFile, [32]byte, error) {
 	if err != nil {
 		return AccountsFile{}, [32]byte{}, err
 	}
-	var f AccountsFile
-	if err := json.Unmarshal(raw, &f); err != nil {
+	f, err := decodeAccounts(raw)
+	if err != nil {
 		return AccountsFile{}, [32]byte{}, fmt.Errorf("accounts file %s: %w", path, err)
 	}
 	f.migrate()
 	return f, sha256.Sum256(raw), nil
+}
+
+// decodeAccounts reads an accounts file. One that a newer release wrote, with a higher schema or a key
+// this binary has no field for, is read as far as this binary knows it and marked newer: update
+// refuses to write it, because the file is written whole and what this binary did not read would be
+// gone from it.
+func decodeAccounts(raw []byte) (AccountsFile, error) {
+	var f AccountsFile
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(&f)
+	if err == nil {
+		if _, err := dec.Token(); err != io.EOF {
+			return AccountsFile{}, errors.New("more than one JSON value")
+		}
+	} else if key, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+		f = AccountsFile{}
+		if err := json.Unmarshal(raw, &f); err != nil {
+			return AccountsFile{}, err
+		}
+		f.newer = "it has the key " + key + ", which this release does not know"
+	} else {
+		return AccountsFile{}, err
+	}
+	if f.Schema > accountsSchema {
+		f.newer = fmt.Sprintf("its schema is %d, this release knows %d", f.Schema, accountsSchema)
+	}
+	return f, nil
 }
 
 // update changes the accounts file under its lock and lets waiting accounts in afterwards. Only the
@@ -376,24 +420,59 @@ func (s *AccountStore) update(fn func(*AccountsFile) error) error {
 		return err
 	}
 	defer unlock()
-	f, _, err := readAccounts(s.path)
+	f, was, err := readAccounts(s.path)
 	if err != nil {
 		return err
+	}
+	var before []byte // a newer file as this binary read it, to tell a change from none
+	if f.newer != "" {
+		if before, err = marshalAccounts(f); err != nil {
+			return err
+		}
 	}
 	if err := fn(&f); err != nil {
 		return err
 	}
 	f.promote(time.Now().UTC())
-	raw, err := json.MarshalIndent(f, "", "  ")
+	raw, err := marshalAccounts(f)
 	if err != nil {
 		return err
 	}
-	raw = append(raw, '\n')
-	if err := writeFileAtomic(s.path, raw); err != nil {
-		return err
+	sum := sha256.Sum256(raw)
+	switch {
+	case f.newer != "":
+		if !bytes.Equal(raw, before) {
+			return fmt.Errorf("%w: %s (%s); run this change with the release that wrote the file", ErrAccountsNewer, s.path, f.newer)
+		}
+		sum = was
+	case sum != was: // most calls change something; one that does not (a sign-in again) writes nothing
+		if err := writeFileAtomic(s.path, raw); err != nil {
+			return err
+		}
 	}
-	s.apply(f, sha256.Sum256(raw))
+	s.mu.Lock()
+	same := sum == s.sum && s.f.byID != nil
+	s.mu.Unlock()
+	if !same {
+		s.apply(f, sum)
+	}
 	return nil
+}
+
+func marshalAccounts(f AccountsFile) ([]byte, error) {
+	raw, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(raw, '\n'), nil
+}
+
+// NewerFile says why the accounts file is from a newer release than this binary, or "". While it is,
+// the accounts are read and every change is refused (ErrAccountsNewer).
+func (s *AccountStore) NewerFile() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.f.newer
 }
 
 // EditForTest changes the accounts file directly, as update does, for tests that set up a state no
@@ -408,6 +487,17 @@ func (s *AccountStore) Refresh() error {
 		return err
 	}
 	defer unlock()
+	// The gateway asks every few seconds, and the file is nearly always the one in use: compare its
+	// bytes before parsing it.
+	if raw, err := os.ReadFile(s.path); err == nil {
+		sum := sha256.Sum256(raw)
+		s.mu.Lock()
+		same := sum == s.sum
+		s.mu.Unlock()
+		if same {
+			return nil
+		}
+	}
 	f, sum, err := readAccounts(s.path)
 	if err != nil {
 		return err
@@ -423,7 +513,11 @@ func (s *AccountStore) Refresh() error {
 
 func (s *AccountStore) apply(f AccountsFile, sum [32]byte) {
 	byKey, byNode, held := map[string]*Account{}, map[string]nodeRef{}, map[string]bool{}
+	f.byID = make(map[string]*Account, len(f.Accounts))
 	for _, a := range f.Accounts {
+		if _, dup := f.byID[a.ID]; !dup { // the first, as a scan finds it
+			f.byID[a.ID] = a
+		}
 		for _, k := range a.Keys {
 			byKey[k.Hash] = a
 		}
@@ -447,7 +541,11 @@ func (s *AccountStore) Get(id string) (Account, int, bool) {
 	if a == nil {
 		return Account{}, 0, false
 	}
-	return *a, s.f.position(id), true
+	pos := 0
+	if a.Status == StatusWaitlisted && !a.Held { // only these have a place; finding it sorts the waitlist
+		pos = s.f.position(id)
+	}
+	return *a, pos, true
 }
 
 // Snapshot returns a copy of the whole file, for tests that check what it holds.

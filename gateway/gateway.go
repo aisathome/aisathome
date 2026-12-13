@@ -224,6 +224,11 @@ func (g *Gateway) setup(cfg Config) (err error) {
 		if g.accounts, err = OpenAccountStore(g.acfg.File); err != nil {
 			return err
 		}
+		if why := g.accounts.NewerFile(); why != "" {
+			log.Error("ACCOUNTS FILE FROM A NEWER RELEASE: accounts are read, and every change to them (sign-ups, "+
+				"keys, nodes, settings, holds) is refused until this gateway is the release that wrote the file",
+				"file", g.acfg.File, "why", why)
+		}
 		admins := slices.Clone(g.acfg.Admins)
 		g.accounts.SetOwn(func(id string) bool { return slices.Contains(admins, id) })
 		g.gkeys = newJWKSCache(g.acfg.GoogleCertsURL, g.getJSON)

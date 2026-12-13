@@ -526,6 +526,15 @@ others ask it about the submission, or who made it); its public `id` is `r-` and
 of a hash of `source` and `external_id`. Never in them: prompts, workers, node ids, operators,
 accounts or keys.
 
+**The accounts file and an older release.** The file is written whole at every change. A gateway, or
+an `aisathome-gateway accounts` command, from a release older than the one that last wrote the file
+therefore reads it and does not write it: when the file has a higher `schema` or a key that release
+has no field for, every change (a sign-up, a key, a node, a setting, a hold) fails with "the accounts
+file is from a newer release and was not changed", and the gateway logs `ACCOUNTS FILE FROM A NEWER
+RELEASE` at start. Accounts, keys and node tokens that exist keep working. So after a rollback the
+gateway serves, and changes wait until the newer release runs again; nothing the newer release
+recorded (a consent, a setting) is dropped from the file.
+
 **The science database.** `state_dir/science.db`, SQLite (WAL), with the schema's version in its
 `user_version`; the gateway brings it up to date at start. A database that is damaged, or from a
 newer gateway, stops the start with a message saying so, rather than losing records. Backups: the
