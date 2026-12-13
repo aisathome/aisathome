@@ -248,6 +248,10 @@ func (r *redactor) restoreField(seen bool, tail, s string) string {
 var bodyTextFields = []string{"messages", "tools", "tool_choice", "stop", "response_format", "grammar", "json_schema", "chat_template_kwargs",
 	"reasoning_budget_message"}
 
+// requestText is the text of a request that the client wrote, for the guards' address check
+// (guard's requestTextOf, over the fields a node sees).
+func requestText(body map[string]any) string { return requestTextOf(body, bodyTextFields) }
+
 // redactBody replaces secrets in every string a node will see: all message fields
 // (content, earlier reasoning, tool calls and results), tool definitions, stop sequences and
 // response formats. It modifies body in place.

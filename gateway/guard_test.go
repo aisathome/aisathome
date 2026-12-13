@@ -3,8 +3,7 @@ package gateway
 
 import (
 	"encoding/json"
-	"io"
-	"log/slog"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -283,41 +282,6 @@ func TestGuardKnownSources(t *testing.T) {
 	}
 }
 
-// The list comes from the config: absent is the default list, [] none, a list replaces it, and
-// an entry that is not a plain host or host/path stops the gateway at start.
-func TestGuardKnownAddressesConfig(t *testing.T) {
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	req := requestText(map[string]any{"messages": []any{map[string]any{"role": "user", "content": "fix it"}}})
-	call := `{"url":"https://github.com/leanprover-community/mathlib4"}`
-	other := `{"url":"https://docs.example.org/a"}`
-	for _, c := range []struct {
-		list            []string
-		mathlib, others string
-	}{
-		{nil, "", ruleUnknownURL},
-		{[]string{}, ruleUnknownURL, ruleUnknownURL},
-		{[]string{"docs.example.org"}, ruleUnknownURL, ""},
-	} {
-		g, err := New(Config{StateDir: t.TempDir(), GuardKnownAddresses: c.list}, log)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := checkToolCall("bash", call, req, g.knownSrc).rule; got != c.mathlib {
-			t.Errorf("%v: Mathlib's address: got %q, want %q", c.list, got, c.mathlib)
-		}
-		if got := checkToolCall("bash", other, req, g.knownSrc).rule; got != c.others {
-			t.Errorf("%v: another address: got %q, want %q", c.list, got, c.others)
-		}
-		g.Close()
-	}
-	for _, bad := range []string{"https://github.com/x", "com", "GitHub.com", "github.com/../x", "github.com/a%2fb", "*.example.org", ""} {
-		if g, err := New(Config{StateDir: t.TempDir(), GuardKnownAddresses: []string{bad}}, log); err == nil {
-			g.Close()
-			t.Errorf("entry %q was accepted", bad)
-		}
-	}
-}
-
 // The shell joins quoted and escaped pieces, expansions and continued lines into one word, so
 // text after a known host can make another host of it (code review, 2026-11-16): such a word is
 // never a known source. Closing quotes and brackets around a plain address are fine.
@@ -482,5 +446,18 @@ func TestGuardUnknownAddressOnlyFlags(t *testing.T) {
 	}
 	if h, f := checkAssembled(ans(cmd("ls")), req, known, nil); h.rule != "" || f.rule != "" {
 		t.Fatalf("assembled, ls: hit %+v, flag %q", h, f.rule)
+	}
+}
+
+func bashCall(c string) string {
+	b, _ := json.Marshal(map[string]string{"command": c})
+	return string(b)
+}
+
+// addCall holds a complete bash call with args at index i, as a stream would.
+func addCall(gd *guard, i int, args string) {
+	if err := gd.holdCalls("tool_calls", []any{map[string]any{"index": json.Number(fmt.Sprint(i)), "id": fmt.Sprint("c", i), "type": "function",
+		"function": map[string]any{"name": "bash", "arguments": args}}}); err != nil {
+		panic(err)
 	}
 }
