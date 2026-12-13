@@ -139,13 +139,31 @@ jobs:
         # They time scanning code (linear, not quadratic) or replay the model check's 100 prompts:
         # about 15 times slower under -race, with no goroutines for it to check, so the race run
         # skips them (raceEnabled, race_on_test.go) and they run here, once, by name.
+        # The names are kept by hand, and -run with a name that no test has runs nothing and passes:
+        # a renamed test would then run nowhere. So each name is first looked up in the package's
+        # tests (-list), and one that is not there fails the step and is named.
         run: |
           set -o pipefail
+          cpu() { # cpu <package> <test>...: the tests, after checking that each exists
+            local pkg="$1" have t stale=0
+            shift
+            have="$(go test -list '.*' "$pkg" | grep -E '^(Test|Example|Fuzz)')" || { echo "::error::listing the tests of $pkg failed"; return 1; }
+            for t in "$@"; do
+              if ! grep -qxF -- "$t" <<<"$have"; then
+                echo "::error::the CPU-bound tests (ci.yml) name $t, which is not a test of $pkg: renamed or removed? It runs nowhere now."
+                stale=1
+              fi
+            done
+            if [ "$stale" != 0 ]; then return 1; fi
+            go test -count=1 -run "^($(IFS='|'; echo "$*"))\$" "$pkg"
+          }
           {
-            go test -count=1 -run '^(TestGuardInstallSourceIsLinear|TestPipedInterpreterLinear|TestGuardAddressCheckIsLinear)$' ./gateway/internal/guard
-            go test -count=1 -run '^TestCountingIsBounded$' ./gateway
-            go test -count=1 -run '^(TestModelcheckEndToEnd|TestModelcheckCannotCheck)$' ./node/cmd/aisathome-node
-            go test -count=1 -run '^TestBuiltins$' ./node/modelcheck
+            fail=0
+            cpu ./gateway/internal/guard TestGuardInstallSourceIsLinear TestPipedInterpreterLinear TestGuardAddressCheckIsLinear || fail=1
+            cpu ./gateway TestCountingIsBounded || fail=1
+            cpu ./node/cmd/aisathome-node TestModelcheckEndToEnd TestModelcheckCannotCheck || fail=1
+            cpu ./node/modelcheck TestBuiltins || fail=1
+            exit "$fail"
           } 2>&1 | tee "$RUNNER_TEMP/cpu.log"
       - name: the failures, in the job's summary
         # Each failing test with what it logged, each data race and timeout, and the shuffle seed when
