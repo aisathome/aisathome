@@ -252,7 +252,7 @@ func surveyViews(name, args string) map[string]string {
 
 // surveySecret is anything long enough to be a key or a token: broader than the gateway's own
 // secret patterns, which this package cannot see, so a clip shows less, never more.
-var surveySecret = regexp.MustCompile(`[A-Za-z0-9_+/=-]{24,}`)
+var surveySecret = regexp.MustCompile(`[A-Za-z0-9_+/=-]{16,}`)
 
 // surveyClip keeps a match short and on one line, without anything that looks like a secret.
 func surveyClip(m string) string {
