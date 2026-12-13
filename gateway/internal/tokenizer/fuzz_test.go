@@ -43,9 +43,38 @@ func FuzzPretokenize(f *testing.F) {
 	})
 }
 
+// tokenBytes is every id's bytes: a vocabulary entry read back through GPT-2's byte alphabet, an added
+// token as its text.
+func tokenBytes(t testing.TB, tk *Tokenizer) map[int32][]byte {
+	t.Helper()
+	back := map[rune]byte{}
+	for b, r := range bytesToUnicode() {
+		back[r] = byte(b)
+	}
+	out := map[int32][]byte{}
+	for s, id := range tk.vocab {
+		var raw []byte
+		for _, r := range s {
+			b, ok := back[r]
+			if !ok {
+				t.Fatalf("the vocabulary entry %q (id %d) has %q, which is no byte", s, id, r)
+			}
+			raw = append(raw, b)
+		}
+		out[id] = raw
+	}
+	for _, l := range tk.added {
+		for _, a := range l {
+			out[a.id] = []byte(a.text)
+		}
+	}
+	return out
+}
+
 // FuzzEncode: any text is encoded without a panic, Count is the number of ids Encode gives, every id
-// is one the tokenizer knows, the ids' bytes add up to the text's (so no text is dropped or counted
-// twice), and the same text gives the same ids again (the cache changes nothing).
+// is one the tokenizer knows, the ids' bytes put together are the text (nothing dropped, doubled or
+// swapped), TokenBytes is each id's length, and the same text gives the same ids again (the cache
+// changes nothing).
 func FuzzEncode(f *testing.F) {
 	tk, err := Load("../../testdata/qwen38-mini-tokenizer.json", "")
 	if err != nil {
@@ -54,6 +83,7 @@ func FuzzEncode(f *testing.F) {
 	for _, s := range fuzzSeeds {
 		f.Add(s)
 	}
+	raw := tokenBytes(f, tk)
 	f.Fuzz(func(t *testing.T, s string) {
 		ids := tk.Encode(s)
 		if n := tk.Count(s); n != len(ids) {
@@ -63,15 +93,19 @@ func FuzzEncode(f *testing.F) {
 		if !utf8.ValidString(s) {
 			text = string([]rune(s))
 		}
-		total := 0
+		var back []byte
 		for _, id := range ids {
-			if _, ok := tk.idLen[id]; !ok {
+			b, ok := raw[id]
+			if !ok {
 				t.Fatalf("Encode(%q) gave the id %d, which the tokenizer does not have", s, id)
 			}
-			total += tk.TokenBytes(id)
+			if tk.TokenBytes(id) != len(b) {
+				t.Fatalf("TokenBytes(%d) = %d, the token is %d bytes", id, tk.TokenBytes(id), len(b))
+			}
+			back = append(back, b...)
 		}
-		if total != len(text) {
-			t.Fatalf("the ids of %q are %d bytes, the text is %d", s, total, len(text))
+		if string(back) != text {
+			t.Fatalf("the ids of %q read back as %q", text, back)
 		}
 		again := tk.Encode(s)
 		if len(again) != len(ids) {

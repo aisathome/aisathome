@@ -166,4 +166,4 @@ a token or two differently than Hugging Face does. The tests check the tokenizer
 Hugging Face `tokenizers` (`scripts/tokenizer-fixture.py`) and the template against jinja2
 (`scripts/template-fixture.py`); CI uses a cut-down copy of the file
 (`gateway/testdata/qwen38-mini-tokenizer.json`), and `AISATHOME_TOKENIZER=/path/to/tokenizer.json
-go test ./gateway -run TestTokenizerFullFile` checks the full one.
+go test ./gateway/internal/tokenizer -run TestTokenizerFullFile` checks the full one.
