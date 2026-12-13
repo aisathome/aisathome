@@ -531,9 +531,20 @@ an `aisathome-gateway accounts` command, from a release older than the one that 
 therefore reads it and does not write it: when the file has a higher `schema` or a key that release
 has no field for, every change (a sign-up, a key, a node, a setting, a hold) fails with "the accounts
 file is from a newer release and was not changed", and the gateway logs `ACCOUNTS FILE FROM A NEWER
-RELEASE` at start. Accounts, keys and node tokens that exist keep working. So after a rollback the
-gateway serves, and changes wait until the newer release runs again; nothing the newer release
-recorded (a consent, a setting) is dropped from the file.
+RELEASE` at start. Accounts, keys and node tokens that exist keep working, and an email account signs
+in. So after a rollback the gateway serves, and changes wait until the newer release runs again;
+nothing the newer release recorded (a consent, a setting) is dropped from the file. What that costs
+while the older release runs:
+
+- A waiting account is not let in, and nobody new can sign up.
+- **A guard's hold of a node is kept in memory only** (the log says `HOLD NOT RECORDED`): it holds
+  until the gateway restarts, and the restart into the newer release forgets it. Read the log for
+  such holds before that restart and set them again by hand afterwards.
+- A connector link that was verified stays unfinished on the account page; the newer release
+  finishes it when it starts.
+
+This holds for a rollback to a release that has this rule. A release from before it writes the file
+when it opens it, also for `accounts list`, and drops the keys it does not know.
 
 **The science database.** `state_dir/science.db`, SQLite (WAL), with the schema's version in its
 `user_version`; the gateway brings it up to date at start. A database that is damaged, or from a

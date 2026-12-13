@@ -362,7 +362,13 @@ type AccountStore struct {
 // OpenAccountStore opens (or starts) the accounts file at path.
 func OpenAccountStore(path string) (*AccountStore, error) {
 	s := &AccountStore{path: path}
-	if err := s.update(func(f *AccountsFile) error { f.startFunnel(time.Now()); return nil }); err != nil {
+	err := s.update(func(f *AccountsFile) error { f.startFunnel(time.Now()); return nil })
+	if errors.Is(err, ErrAccountsNewer) {
+		// A file from a newer release that the start would change (it has no funnel counters): it is
+		// read as it is, so that the gateway starts and `accounts list` works.
+		err = s.Refresh()
+	}
+	if err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -433,7 +439,9 @@ func (s *AccountStore) update(fn func(*AccountsFile) error) error {
 	if err := fn(&f); err != nil {
 		return err
 	}
-	f.promote(time.Now().UTC())
+	if f.newer == "" { // letting a waiting account in is a change, which a newer file does not take
+		f.promote(time.Now().UTC())
+	}
 	raw, err := marshalAccounts(f)
 	if err != nil {
 		return err
@@ -448,6 +456,13 @@ func (s *AccountStore) update(fn func(*AccountsFile) error) error {
 	case sum != was: // most calls change something; one that does not (a sign-in again) writes nothing
 		if err := writeFileAtomic(s.path, raw); err != nil {
 			return err
+		}
+	default:
+		// A write makes the file private again (0600) whatever mode it was restored with; so does this.
+		if st, err := os.Stat(s.path); err == nil && st.Mode().Perm() != 0o600 {
+			if err := os.Chmod(s.path, 0o600); err != nil {
+				return err
+			}
 		}
 	}
 	s.mu.Lock()
@@ -617,10 +632,12 @@ func (s *AccountStore) SignInEmail(macs []EmailMAC, now time.Time) (Account, err
 		return Account{}, errors.New("no email hash")
 	}
 	var id string
+	existing := false
 	err := s.update(func(f *AccountsFile) error {
+		id, existing = "", false
 		for _, a := range f.Accounts {
 			if emailMatch(a.EmailMACs, macs) {
-				id = a.ID
+				id, existing = a.ID, true
 				if len(a.EmailMACs) != 1 || a.EmailMACs[0] != macs[0] {
 					a.EmailMACs = []EmailMAC{macs[0]}
 				}
@@ -637,6 +654,11 @@ func (s *AccountStore) SignInEmail(macs []EmailMAC, now time.Time) (Account, err
 			EmailMACs: []EmailMAC{macs[0]}})
 		return nil
 	})
+	if existing && errors.Is(err, ErrAccountsNewer) {
+		// The account exists; only moving its hash to the current email key was refused (a file from a
+		// newer release). It signs in, and the hash moves at a sign-in under that release.
+		err = nil
+	}
 	if err != nil {
 		return Account{}, err
 	}

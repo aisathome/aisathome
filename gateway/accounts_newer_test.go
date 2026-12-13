@@ -256,3 +256,98 @@ func BenchmarkAccountsFile(b *testing.B) {
 		})
 	}
 }
+
+// A newer file that the start itself would change (no funnel counters yet, a waiting account with room
+// to let in) still opens, unchanged: the gateway starts and `accounts list` works.
+func TestNewerAccountsFileThatStartWouldChangeOpens(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "accounts.json")
+	raw := fmt.Sprintf(`{
+  "schema": %d,
+  "settings": {"max_active": 5},
+  "accounts": [
+    {"id": "gh:1", "status": "active", "created": "2026-01-02T03:04:05Z", "new_key": true},
+    {"id": "gh:2", "status": "waitlisted", "created": "2026-01-03T03:04:05Z"}
+  ]
+}
+`, accountsSchema)
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenAccountStore(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if s.NewerFile() == "" {
+		t.Fatal("not marked newer")
+	}
+	if l := s.Accounts(); len(l) != 2 {
+		t.Fatalf("%d accounts in use, want 2", len(l))
+	}
+	// the waiting account is not let in (that is a change), and signing in again still works
+	now := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	for _, id := range []string{"gh:1", "gh:2"} {
+		if _, err := s.SignIn(id, now); err != nil {
+			t.Errorf("sign-in again of %s: %v", id, err)
+		}
+	}
+	if a, _, _ := s.Get("gh:2"); a.Status != StatusWaitlisted {
+		t.Errorf("gh:2 is %s", a.Status)
+	}
+	if got, _ := os.ReadFile(path); string(got) != raw {
+		t.Errorf("the file changed:\n%s", got)
+	}
+}
+
+// An email account whose hash is under an older key of the ring signs in also when the file cannot
+// take the hash under the current key; a new address is refused like any new account.
+func TestEmailSignInWithNewerAccountsFile(t *testing.T) {
+	path := newerAccountsFile(t, "", `, "new_key": 1, "email_macs": [{"key_id": "old", "mac": "aa"}]`)
+	want, _ := os.ReadFile(path)
+	s, err := OpenAccountStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	a, err := s.SignInEmail([]EmailMAC{{KeyID: "new", MAC: "bb"}, {KeyID: "old", MAC: "aa"}}, now)
+	if err != nil || a.ID != "gh:1" {
+		t.Fatalf("SignInEmail of the existing address = %q, %v", a.ID, err)
+	}
+	if _, err := s.SignInEmail([]EmailMAC{{KeyID: "new", MAC: "cc"}}, now); !errors.Is(err, ErrAccountsNewer) {
+		t.Fatalf("a new address: err = %v, want ErrAccountsNewer", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != string(want) {
+		t.Errorf("the file changed:\n%s", got)
+	}
+}
+
+// The file is private (0600) after any call, also one that writes nothing: a file restored with
+// another mode holds contact addresses and attach keys.
+func TestAccountsFileStaysPrivateWhenNotWritten(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "accounts.json")
+	s, err := OpenAccountStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if _, err := s.SignIn("gh:1", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SignIn("gh:1", now); err != nil { // changes nothing
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v after a call that wrote nothing, want 0600", st.Mode().Perm())
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenAccountStore(path); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v after opening, want 0600", st.Mode().Perm())
+	}
+}
