@@ -282,6 +282,25 @@ func TestModelCheckWithholdWaits(t *testing.T) {
 	}
 }
 
+// A results file that cannot be read restarts the days of observing, which with withhold on would
+// let failing nodes serve unheld for 3 days: the gateway does not start then, and says what to do.
+// With withhold off it starts afresh, as before (only the results' history is lost).
+func TestModelCheckUnreadableFile(t *testing.T) {
+	entry, _ := testMCRef(t, 20)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ModelCheckFile), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log := quietLog()
+	if _, err := newModelChecker(ModelCheckConfig{Enabled: true, Withhold: true, References: []ModelCheckReference{entry}}, dir, log); err == nil ||
+		!strings.Contains(err.Error(), "repair the file") {
+		t.Fatalf("withhold on, broken file: %v", err)
+	}
+	if _, err := newModelChecker(ModelCheckConfig{Enabled: true, References: []ModelCheckReference{entry}}, dir, log); err != nil {
+		t.Fatalf("withhold off, broken file: %v", err)
+	}
+}
+
 func TestModelCheckSaved(t *testing.T) {
 	entry, _ := testMCRef(t, 20)
 	dir := t.TempDir()
