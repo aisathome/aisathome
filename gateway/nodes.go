@@ -15,8 +15,11 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -612,12 +615,13 @@ func (g *Gateway) holdNode(n *nodeConn, hit guardHit, reqID string) {
 	}
 	if g.accounts != nil {
 		if err := g.accounts.HoldNode(p); err != nil {
-			g.log.Error("HOLD NOT RECORDED: writing the node's hold to the accounts file failed; it is held in "+
-				"memory and retried until recorded, and a restart before then lets it serve again", "node", n.id, "err", err)
+			g.log.Error("HOLD NOT RECORDED: writing the node's hold to the accounts file failed; it is held, and the "+
+				"write is retried until recorded (without a state_dir a restart before then lets it serve again)", "node", n.id, "err", err)
 			if !g.unrec.add(p) {
 				g.log.Error("HOLD NOT RECORDED: too many unrecorded holds; every node is held until the gateway restarts",
 					"max", maxUnrecorded)
 			}
+			g.unrec.saveLogged(g.log)
 		}
 	} else {
 		g.held.LoadOrStore(n.id, p) // the first hold stands, as in the accounts file
@@ -660,13 +664,81 @@ const maxUnrecorded = 1024
 // unrecordedHolds are guard holds whose write to the accounts file failed. They hold their
 // node like recorded ones (sweepNodes ORs them with the file), and recordHolds retries the
 // write; each is dropped only once the file has it. So a write failure never lifts a hold:
-// only the operator does, with `accounts node-clear`, once the hold is in the file. A
-// restart forgets the ones still unrecorded, which is logged loudly until they are recorded.
+// only the operator does, with `accounts node-clear`, once the hold is in the file. With a
+// state dir they are also kept in UnrecordedHoldsFile there, so a restart holds them still (the
+// accounts file may refuse writes for as long as an older release runs on a newer file); without
+// one a restart forgets them, which is logged loudly until they are recorded.
 type unrecordedHolds struct {
 	mu      sync.Mutex
 	m       map[string]NodeHold
 	full    bool      // more than maxUnrecorded: every node held, until restart (fail closed)
 	lastLog time.Time // of the last failed retry, to log each minute rather than each try
+
+	saveMu sync.Mutex // one save at a time, taken before mu, so the file is never an older list
+	path   string     // UnrecordedHoldsFile in the state dir; "" = memory only
+}
+
+// UnrecordedHoldsFile is the file in state_dir with the guard holds the accounts file has not
+// taken yet. It is there only while there are such holds.
+const UnrecordedHoldsFile = "unrecorded-holds.json"
+
+// savedHold is an unrecorded hold as the file keeps it: the hold with the host and user holds that
+// are written with it.
+type savedHold struct {
+	NodeHold
+	Hosts []HostHold `json:"hosts,omitempty"`
+}
+
+// load reads the holds a stopped gateway had not recorded. A file that cannot be read stops the
+// start: its holds would otherwise be lifted unseen.
+func (u *unrecordedHolds) load(path string, now time.Time) (int, error) {
+	u.path = path
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var l []savedHold
+	if err := json.Unmarshal(raw, &l); err != nil {
+		return 0, fmt.Errorf("%s holds guard holds the accounts file never took and cannot be read (%w): "+
+			"repair it, or delete it to let those nodes serve again", path, err)
+	}
+	for _, h := range l {
+		p := h.NodeHold
+		p.hosts, p.Evidence = h.Hosts, p.CurrentEvidence(now)
+		u.add(p)
+	}
+	return len(l), nil
+}
+
+// save writes the unrecorded holds, or removes the file when there are none. Evidence older than
+// EvidenceKeep is left out, as it is dropped from the accounts file.
+func (u *unrecordedHolds) save(now time.Time) error {
+	if u.path == "" {
+		return nil
+	}
+	u.saveMu.Lock()
+	defer u.saveMu.Unlock()
+	l := u.list()
+	if len(l) == 0 {
+		if err := os.Remove(u.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	sort.Slice(l, func(i, j int) bool { return l[i].Node < l[j].Node })
+	out := make([]savedHold, len(l))
+	for i, p := range l {
+		p.Evidence = p.CurrentEvidence(now)
+		out[i] = savedHold{NodeHold: p, Hosts: p.hosts}
+	}
+	raw, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(u.path, append(raw, '\n'))
 }
 
 // add keeps p unless its node already has an unrecorded hold; false if the set is full.
@@ -745,13 +817,24 @@ func (g *Gateway) recordHolds() {
 	for i, p := range l {
 		if err := g.accounts.HoldNode(p); err != nil {
 			if g.unrec.failed(time.Now()) {
-				g.log.Error("HOLD NOT RECORDED: guard holds are still not in the accounts file; they hold in memory "+
-					"only, and a restart now lets those nodes serve again", "holds", len(l)-i, "err", err)
+				g.log.Error("HOLD NOT RECORDED: guard holds are still not in the accounts file; their nodes stay held "+
+					"(without a state_dir only until a restart)", "holds", len(l)-i, "err", err)
+				g.unrec.saveLogged(g.log) // also drops evidence past its 14 days from the saved copy
 			}
 			return
 		}
 		g.unrec.recorded(p)
+		g.unrec.saveLogged(g.log)
 		g.log.Warn("guard hold recorded in the accounts file", "node", p.Node, "rule", p.Rule)
+	}
+}
+
+// saveLogged keeps the unrecorded holds in the state dir, so that a restart holds them still, and
+// logs when it cannot.
+func (u *unrecordedHolds) saveLogged(log *slog.Logger) {
+	if err := u.save(time.Now()); err != nil {
+		log.Error("HOLD NOT RECORDED: the unrecorded guard holds could not be saved in the state dir either; "+
+			"a restart now lets those nodes serve again", "file", u.path, "err", err)
 	}
 }
 
