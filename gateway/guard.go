@@ -115,6 +115,22 @@ var (
 	bareHostRe = regexp.MustCompile(`(?i)\b(?:curl|wget)\s+(?:-\S+\s+)*([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?:[:/\s"']|$)`)
 )
 
+// hostIn is the host of the first web address in s (urlHostRe, or a bare host given to curl or
+// wget), lower case; "" if none.
+func hostIn(s string) string {
+	best, host := -1, ""
+	for _, re := range []*regexp.Regexp{urlHostRe, bareHostRe} {
+		if m := re.FindStringSubmatchIndex(s); m != nil && (best < 0 || m[0] < best) {
+			best, host = m[0], s[m[2]:m[3]]
+		}
+	}
+	return strings.ToLower(strings.Trim(strings.TrimRight(host, ".,;"), "[]"))
+}
+
+// maxFragment bounds the text kept of a match: the match with the text around it, or its start if
+// longer. A hit's host is looked for no further than that after the match.
+const maxFragment = 300
+
 // unknownHost returns the first web address host in s that the request does not name (nor a
 // parent domain of it) and is not a known source, ignoring local and private addresses.
 // The work is linear in s and req: the request's host words are collected once, each host is
@@ -398,16 +414,12 @@ func hostNamed(h string, named map[string]bool) bool {
 }
 
 // requestText is the text of a request that the client wrote, lowercased, for the address
-// check: every field a node sees (bodyTextFields), but of the messages only those in a role the
-// client writes (clientRoles). An earlier assistant message, its content, reasoning and tool-call
-// arguments, came from a node: a host a node planted in its answer must not count as named by
-// the user in the next request (code review, 2026-11-18). Tool results stay: the client's own
-// tool runs produced them. A message in any other role, or no role, names nothing.
-func requestText(body map[string]any) string {
-	client := make(map[string]any, len(bodyTextFields))
-	for _, k := range bodyTextFields {
-		client[k] = body[k]
-	}
+// check: every one of fields, the request fields whose strings a node sees, but of the messages
+// only those in a role the client writes (clientRoles). An earlier assistant message, its content,
+// reasoning and tool-call arguments, came from a node: a host a node planted in its answer must
+// not count as named by the user in the next request (code review, 2026-11-18). Tool results stay:
+// the client's own tool runs produced them. A message in any other role, or no role, names nothing.
+func requestTextOf(body map[string]any, fields []string) string {
 	var kept []any
 	msgs, _ := body["messages"].([]any)
 	for _, m := range msgs {
@@ -417,9 +429,17 @@ func requestText(body map[string]any) string {
 			}
 		}
 	}
-	client["messages"] = kept
 	var b strings.Builder
-	eachText(client, func(s string) { b.WriteString(strings.ToLower(s)); b.WriteByte('\n') })
+	for _, k := range fields {
+		v := body[k]
+		if k == "messages" {
+			v = kept
+		}
+		for _, s := range stringsIn(v) {
+			b.WriteString(strings.ToLower(s))
+			b.WriteByte('\n')
+		}
+	}
 	return b.String()
 }
 
@@ -712,7 +732,7 @@ const (
 
 // guard follows one streamed answer of a node that is not the requester's own.
 type guard struct {
-	req        string     // requestText of the request
+	req        string     // the request's text (requestTextOf)
 	known      knownAddrs // sources known without the request (defaultKnownAddrs)
 	installers knownAddrs // official installers (guard_official.go)
 	// flagOnly: an account's node, and a requester whose tool calls a person approves (not a
@@ -748,10 +768,6 @@ type heldCall struct {
 }
 
 func newGuard(req string, known knownAddrs) *guard { return &guard{req: req, known: known} }
-
-// flagOnlyNode: an account's node (n-), whose answers the command rules only flag. A node without
-// an account, a config token's node and a pilot still stop and hold.
-func flagOnlyNode(n *nodeConn) bool { return n.account != "" && !n.anon && n.pilot == "" }
 
 // violationHit is the hit of the stream rule broken.
 func (gd *guard) violationHit() guardHit {

@@ -22,7 +22,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -59,8 +58,6 @@ const (
 )
 
 const (
-	// maxFragment bounds a fragment: the match with the text around it, or its start if longer.
-	maxFragment = 300
 	// EvidenceKeep is how long fragments are kept (GDPR, data minimisation): long enough for an
 	// operator to look at a hold after a weekend away, no longer.
 	EvidenceKeep = 14 * 24 * time.Hour
@@ -76,7 +73,7 @@ const (
 // evidence is the hit's evidence: a fragment of the text the rule read, around the match. Where
 // (a tool's name) and the host come from the node too: they are bounded, redacted and escaped like
 // the fragment (code review, 2026-11-19).
-func (h guardHit) evidence() GuardEvidence {
+func evidenceOf(h guardHit) GuardEvidence {
 	return GuardEvidence{Where: cleanField(h.where), Host: cleanField(h.host), Fragment: fragmentOf(h.text, h.at[0], h.at[1])}
 }
 
@@ -204,18 +201,6 @@ func escapeFragment(s string) string {
 	return b.String()
 }
 
-// hostIn is the host of the first web address in s (urlHostRe, or a bare host given to curl or
-// wget), lower case; "" if none.
-func hostIn(s string) string {
-	best, host := -1, ""
-	for _, re := range []*regexp.Regexp{urlHostRe, bareHostRe} {
-		if m := re.FindStringSubmatchIndex(s); m != nil && (best < 0 || m[0] < best) {
-			best, host = m[0], s[m[2]:m[3]]
-		}
-	}
-	return strings.ToLower(strings.Trim(strings.TrimRight(host, ".,;"), "[]"))
-}
-
 // ---------------------------------------------------------------- the log of recent events
 
 // guardLog keeps the last maxGuardLog guard events of the past EvidenceKeep, in memory and, with a
@@ -335,10 +320,14 @@ func ReadGuardLog(stateDir string, now time.Time) ([]GuardEvent, error) {
 	return keptEvents(es, now), nil
 }
 
+// flagOnlyNode: an account's node (n-), whose answers the command rules only flag. A node without
+// an account, a config token's node and a pilot still stop and hold.
+func flagOnlyNode(n *nodeConn) bool { return n.account != "" && !n.anon && n.pilot == "" }
+
 // guardEvent makes the event of a hit on n's answer to request reqID.
 func guardEvent(n *nodeConn, hit guardHit, reqID, action string, at time.Time) GuardEvent {
 	return GuardEvent{At: at, Node: n.id, Operator: n.operator, Req: reqID, Rule: hit.rule, Reason: hit.why,
-		Action: action, GuardEvidence: hit.evidence()}
+		Action: action, GuardEvidence: evidenceOf(hit)}
 }
 
 // ---------------------------------------------------------------- holds' evidence
