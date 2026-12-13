@@ -1,0 +1,2 @@
+# The connector API golden files are compared byte for byte (protocol/connector_test.go): LF on every checkout.
+protocol/testdata/connector/*.json text eol=lf
