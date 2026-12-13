@@ -1064,10 +1064,7 @@ func (rs *routingState) connStatus(account, id string) string {
 	if n == nil || n.account != account {
 		return nodeOffline
 	}
-	slots := 0
-	for _, m := range n.models {
-		slots += m.Slots
-	}
+	slots := nodeSlots(n) // shared by its models
 	n.mu.Lock()
 	busy, paused := n.inflight >= slots, n.paused
 	n.mu.Unlock()
