@@ -34,6 +34,7 @@ func tp(s string) *time.Time {
 //   - 19:31, step 26: 104.8 of 120 minutes (87%) with 26 of 80 steps: budget, and still slow;
 //   - 19:44:30: no session event since 19:33:55 (the runner was down): stalled.
 func TestHealthT2New1Recorded(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		file      string
 		want, not []string
@@ -60,6 +61,7 @@ func TestHealthT2New1Recorded(t *testing.T) {
 // Each rule fires on a simulated case and stays quiet just inside its threshold; a warning
 // clears when its cause is gone.
 func TestHealthRules(t *testing.T) {
+	t.Parallel()
 	now := *tp("2026-10-24T20:40:00Z")
 	base := func() *runnerStatus {
 		return &runnerStatus{Schema: 1, GeneratedAt: now, Runner: statusRunner{Service: "active"},

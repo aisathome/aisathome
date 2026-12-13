@@ -12,6 +12,7 @@ import (
 // Cancelling the context (shutdown) interrupts an SMTP server that accepted the connection
 // and then stalls; without it, the send would wait for the 30-second deadline.
 func TestSMTPSendStopsOnCancel(t *testing.T) {
+	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

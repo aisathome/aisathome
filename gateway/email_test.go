@@ -8,6 +8,7 @@ import (
 )
 
 func TestNormaliseEmail(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in, want string
 		ok       bool
@@ -44,6 +45,7 @@ func TestNormaliseEmail(t *testing.T) {
 }
 
 func TestDisposable(t *testing.T) {
+	t.Parallel()
 	for d, want := range map[string]bool{"mailinator.com": true, "x.mailinator.com": true, "gmail.com": false,
 		"example.org": false, "amailinator.com.example": false} {
 		if isDisposable(d) != want {
@@ -54,6 +56,7 @@ func TestDisposable(t *testing.T) {
 
 // The send limits: per address 1/min, 5/h, 10/day; per client 10/h, 30/day; 300/day in all.
 func TestEmailSendLimits(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)
 	e := events{}
 	send := func(key string, rules []rule) bool {
@@ -110,6 +113,7 @@ func TestEmailSendLimits(t *testing.T) {
 }
 
 func TestAccountFromEmailEm(t *testing.T) {
+	t.Parallel()
 	id := newEmailAccountID()
 	if got, ok := accountFromEmail(accountEmail(id)); !ok || got != id {
 		t.Fatalf("round trip %s: %s %v", id, got, ok)
@@ -127,6 +131,7 @@ func TestAccountFromEmailEm(t *testing.T) {
 }
 
 func TestEmailConfigCheck(t *testing.T) {
+	t.Parallel()
 	good := func() EmailConfig {
 		return EmailConfig{SMTPHost: "smtp.example", SMTPPort: 587, SMTPUser: "u", SMTPPassword: "p",
 			From: "AIs@home <noreply@aisathome.org>", Keys: []EmailKey{{"k1", strings.Repeat("x", 32)}}}
@@ -156,6 +161,7 @@ func TestEmailConfigCheck(t *testing.T) {
 }
 
 func TestNewCodeIsSixDigits(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for i := 0; i < 200; i++ {
 		c := newCode()

@@ -16,6 +16,7 @@ import (
 func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 func TestBudgetsSurviveSaveAndLoad(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "budgets.json")
 	now := time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)
 	b := newBudgets()
@@ -38,6 +39,7 @@ func TestBudgetsSurviveSaveAndLoad(t *testing.T) {
 
 // Entries from earlier UTC days are dropped on load, and from memory when a new day starts.
 func TestBudgetsDropOldDays(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "budgets.json")
 	yesterday := time.Date(2026, 10, 9, 23, 59, 0, 0, time.UTC)
 	today := yesterday.Add(2 * time.Minute)
@@ -72,6 +74,7 @@ func TestBudgetsDropOldDays(t *testing.T) {
 }
 
 func TestCorruptBudgetStateStartsEmpty(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "budgets.json"), []byte(`{"used": {"x": `), 0o600)
 	var logs bytes.Buffer
@@ -86,6 +89,7 @@ func TestCorruptBudgetStateStartsEmpty(t *testing.T) {
 }
 
 func TestLimiterPrunesIdleBuckets(t *testing.T) {
+	t.Parallel()
 	l := newLimiter()
 	now := time.Now()
 	k := KeyInfo{RPM: 10}

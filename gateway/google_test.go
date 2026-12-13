@@ -18,6 +18,7 @@ import (
 )
 
 func TestAccountFromEmail(t *testing.T) {
+	t.Parallel()
 	for email, want := range map[string]string{
 		"gh-123@users.invalid":                                  "gh:123",
 		"google-104578901234567890123@users.invalid":            "google:104578901234567890123",
@@ -46,6 +47,7 @@ func TestAccountFromEmail(t *testing.T) {
 }
 
 func TestSignInProvidersConfig(t *testing.T) {
+	t.Parallel()
 	base := func() AccountsConfig {
 		return AccountsConfig{File: "a.json", PublicURL: "https://x.test", SessionSecret: strings.Repeat("s", 32)}
 	}
@@ -73,6 +75,7 @@ func TestSignInProvidersConfig(t *testing.T) {
 // The key cache refetches on an unknown kid (rotation), but not more often than its
 // refetch interval, and refetches everything once the cache is older than its TTL.
 func TestJWKSCache(t *testing.T) {
+	t.Parallel()
 	k1, _ := rsa.GenerateKey(rand.Reader, 2048)
 	k2, _ := rsa.GenerateKey(rand.Reader, 2048)
 	small, _ := rsa.GenerateKey(rand.Reader, 1024)

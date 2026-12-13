@@ -19,6 +19,7 @@ import (
 // The node protocol range defaults to the gateway's version and the one before it (the
 // current and the previous node release); a range the gateway cannot serve is a config error.
 func TestNodeProtocolRange(t *testing.T) {
+	t.Parallel()
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	g, err := New(Config{}, quiet)
 	if err != nil {
@@ -43,6 +44,7 @@ func TestNodeProtocolRange(t *testing.T) {
 
 // Only connections replaced soon after connecting count towards the warning, in a row.
 func TestNoteReplace(t *testing.T) {
+	t.Parallel()
 	g := withRoutingForTest(&Gateway{})
 	now := time.Now()
 	quick, lasted := now.Add(-time.Second), now.Add(-flapWindow)
@@ -67,6 +69,7 @@ func TestNoteReplace(t *testing.T) {
 }
 
 func TestCleanAgent(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"aisathome-node/0.2.0": "aisathome-node/0.2.0", "aisathome-node/dev": "aisathome-node/dev",
 		"aisathome-node/0.3.0-rc1+g1234": "aisathome-node/0.3.0-rc1+g1234",
@@ -82,6 +85,7 @@ func TestCleanAgent(t *testing.T) {
 // next periodic sweep: its registration reads whether it is confirmed again once it is in g.node, under
 // sweepMu, and the confirmation's sweep either finds it registered or waits for that read.
 func TestConfirmWhileRegistering(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	srv := httptest.NewServer(r.g.Handler())
 	defer srv.Close()

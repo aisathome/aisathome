@@ -31,6 +31,7 @@ var boincCodeRe = regexp.MustCompile(`^site\.test code for your BOINC address: (
 func md5hex(s string) string { return fmt.Sprintf("%x", md5.Sum([]byte(s))) }
 
 func TestBridgeRealEmailEndToEnd(t *testing.T) {
+	t.Parallel()
 	fs, clk := newFakeSMTP(t, false), &fakeClock{t: time.Now()}
 	a := newAcctRigNodes(t, 100, func(c *gateway.AccountsConfig) {
 		c.Email = &gateway.EmailConfig{SMTPHost: "127.0.0.1", SMTPPort: fs.port(), SMTPUser: "smtp-user", SMTPPassword: "smtp-pass",

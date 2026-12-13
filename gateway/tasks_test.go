@@ -125,6 +125,7 @@ var okResult = map[string]any{"outcome": "proved", "checks_passed": true, "steps
 // Only the project's own key may use its queue: none or a non-project key 401, another
 // project's 403; nothing is created by a refused call.
 func TestTaskAuth(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	r.create("T-A", "p2m-v7")
 	for _, c := range []struct {
@@ -171,6 +172,7 @@ func (r *taskRig) listed(query string) string {
 }
 
 func TestTaskLeaseExpiry(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	r.create("T-A", "p2m-v7")
 	id, lease := r.claim("w1", 60)
@@ -244,6 +246,7 @@ func TestTaskLeaseExpiry(t *testing.T) {
 // Create is idempotent by the client's id: the same content again gives the task (200, not a
 // second one), other content under the same id is refused.
 func TestTaskCreateIdempotent(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	r.create("T-A", "p2m-v7")
 	w, out := r.call("POST", tasksPath, testProjectKey, newTask("T-A", "p2m-v7"))
@@ -272,6 +275,7 @@ func TestTaskCreateIdempotent(t *testing.T) {
 
 // Requests are checked: shape, unknown fields, content type, sizes and secret-like text.
 func TestTaskValidation(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	bad := func(name string, mod func(m map[string]any)) {
 		t.Helper()
@@ -346,6 +350,7 @@ func TestTaskValidation(t *testing.T) {
 // complete, fail (with and without requeue) and cancel move a task through its states; a
 // repeated report by the same lease is accepted; a finished task stays finished.
 func TestTaskStateMachine(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	r.create("T-A", "p2m-v7")
 	id, lease := r.claim("w1", 60)
@@ -412,6 +417,7 @@ func TestTaskStateMachine(t *testing.T) {
 // The list carries summaries (no spec or score) and counts; one task in full has its spec and
 // result but never the lease id.
 func TestTaskListAndGet(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	r.create("T-A", "p2m-v7")
 	r.create("T-F", "other")
@@ -445,6 +451,7 @@ func TestTaskListAndGet(t *testing.T) {
 
 // The queue, leases and results survive a restart.
 func TestTaskPersistence(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	r := newTaskRig(t, dir)
 	r.create("T-A", "p2m-v7")
@@ -485,6 +492,7 @@ func TestTaskPersistence(t *testing.T) {
 // (replacing the export gate of 2026-10-27): more than the old cap of 200
 // unexported finished tasks never refuses a create, and an export drops nothing.
 func TestTaskBounds(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	for i := 0; i < maxOpenTasks; i++ {
 		r.create(fmt.Sprintf("T-%d", i), "p2m-v7")
@@ -530,6 +538,7 @@ func (r *taskRig) export(t *testing.T, n int) {
 // A task that came back from a lease waits for its last worker (it holds the checkpoint) for
 // affinityWindow; then anyone may claim it. A worker can claim its own task back by id.
 func TestTaskAffinity(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	r.create("A1", "p2m-v7")
 	r.create("A2", "p2m-v7")
@@ -602,6 +611,7 @@ func TestTaskAffinity(t *testing.T) {
 // or whose lease expires, is held for nobody (the stateless spot runner, 2026-11-12). Between 0 and
 // affinityWindow the hold is that long; out of range, or on another call, it is refused.
 func TestTaskHoldSeconds(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	r.create("A1", "p2m-v7")
 	claim := func(worker string, hold any) (string, string) {
@@ -680,6 +690,7 @@ func (r *taskRig) counts(id string) (int, int) {
 // continues it only when the same worker takes the task back within the window; a real failure
 // ends the task; a task interrupted maxInterruptions times fails; the state survives a restart.
 func TestTaskInterruptions(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	r := newTaskRig(t, dir)
 	m := newTask("T-A", "p2m-v7")
@@ -805,6 +816,7 @@ func TestTaskInterruptions(t *testing.T) {
 // max_tries of an open task can be raised (or lowered to the tries started) with the project
 // key: 1 to 10; not on a finished task.
 func TestTaskMaxTries(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	r.create("T-A", "p2m-v7")
 	set := func(id string, body any) (int, map[string]any) {

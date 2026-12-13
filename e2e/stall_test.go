@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -39,6 +40,7 @@ func switchEngine(t *testing.T, ok *atomic.Bool) *httptest.Server {
 
 // A node whose engine stops answering /health leaves the gateway, and returns once healthy.
 func TestNodeLeavesWhileEngineUnhealthy(t *testing.T) {
+	t.Parallel()
 	var ok atomic.Bool
 	ok.Store(true)
 	r := newRigCfg(t, nil)
@@ -49,34 +51,30 @@ func TestNodeLeavesWhileEngineUnhealthy(t *testing.T) {
 		Models:         []protocol.ModelInfo{{Name: "qwen3.8-27b-q4", Roles: []string{"deep"}, Slots: 2}}})
 	r.waitNodes(t, 1)
 	ok.Store(false)
-	deadline := time.Now().Add(20 * time.Second)
-	for r.g.NodeCount() != 0 && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-	}
-	if r.g.NodeCount() != 0 {
-		t.Fatal("node stayed connected although its engine is unhealthy")
-	}
+	testkit.EventuallyWithin(t, 20*time.Second, "the node to leave while its engine is unhealthy", func() bool { return r.g.NodeCount() == 0 })
 	ok.Store(true)
 	r.waitNodes(t, 1)
 }
 
-// hangEngine accepts requests and never answers (health stays fine).
-var hangHits atomic.Int32
-
-func hangEngine(t *testing.T) *httptest.Server {
+// hangEngine accepts requests and never answers (health stays fine); it counts them in hits
+// (unless nil).
+func hangEngine(t *testing.T, hits *atomic.Int32) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if health(w, r) {
 			return
 		}
-		hangHits.Add(1)
+		if hits != nil {
+			hits.Add(1)
+		}
 		<-r.Context().Done()
 	}))
 }
 
 // The gateway gives up on a silent node and retries the request on another one.
 func TestGatewayFailsOverFromStalledNode(t *testing.T) {
-	hangHits.Store(0)
-	r := newRigCfg(t, func(c *gateway.Config) { c.FirstChunkTimeoutSec = 1 }, hangEngine(t), mockEngine(t, false))
+	t.Parallel()
+	var hangHits atomic.Int32
+	r := newRigCfg(t, func(c *gateway.Config) { c.FirstChunkTimeoutSec = 1 }, hangEngine(t, &hangHits), mockEngine(t, false))
 	for i := 0; i < 2; i++ {
 		start := time.Now()
 		resp := r.do(t, "POST", "/v1/chat/completions", "user-key", chatBody)
@@ -96,10 +94,11 @@ func TestGatewayFailsOverFromStalledNode(t *testing.T) {
 
 // The node agent itself ends a stalled engine request and reports an error.
 func TestNodeReportsStalledEngine(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	r.startNodeCfg(ctx, node.Config{NodeID: "stuck", Token: "node-token", Upstream: hangEngine(t).URL,
+	r.startNodeCfg(ctx, node.Config{NodeID: "stuck", Token: "node-token", Upstream: hangEngine(t, nil).URL,
 		FirstChunkTimeout: 500 * time.Millisecond,
 		Models:            []protocol.ModelInfo{{Name: "qwen3.8-27b-q4", Roles: []string{"deep"}, Slots: 2}}})
 	r.waitNodes(t, 1)

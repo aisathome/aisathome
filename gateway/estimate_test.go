@@ -48,6 +48,7 @@ func loadRealPrompts(t *testing.T) realPrompts {
 // With a tokenizer, on real requests of up to 114k tokens: never under what the node counted,
 // and within the margin of it.
 func TestEstimateNearRealCounts(t *testing.T) {
+	t.Parallel()
 	for _, c := range loadRealPrompts(t).Counted {
 		got, real := promptEstimate(&convPrint{ids: make([]int32, c[0])}), c[1]
 		if got < real {
@@ -83,6 +84,7 @@ func fieldBody(toolsBytes, system, user, assistant, calls, reasoning, tool int, 
 // summary request carries no longer counts. Each of these requests got a 400 from bytes/3 of
 // the JSON on a node of 98,304, on the one request that must not fail.
 func TestEstimateRealSessions(t *testing.T) {
+	t.Parallel()
 	const ctx = 98304
 	g := newTestGateway(t, Config{})
 	defer g.Close()
@@ -126,6 +128,7 @@ func TestEstimateRealSessions(t *testing.T) {
 
 // The route counts the rendered prompt with the tokenizer, once: credit gets the same tokens.
 func TestEstimateCountsWithTokenizer(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{TokenizerFile: "testdata/qwen38-mini-tokenizer.json"})
 	defer g.Close()
 	c := &chatCaller{acct: KeyInfo{User: "alice"}, userKey: "alice", class: ClassChat, charge: []string{"alice"}}
@@ -148,6 +151,7 @@ func TestEstimateCountsWithTokenizer(t *testing.T) {
 // Counting happens before a request has a node, so what it may cost has a limit: a few prompts
 // at a time, each counted whatever its size, since a long prompt may well fit a node.
 func TestCountingIsBounded(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{TokenizerFile: "testdata/qwen38-mini-tokenizer.json"})
 	defer g.Close()
 	counted := func(size int) bool {

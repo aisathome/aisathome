@@ -31,6 +31,7 @@ func threeWayRig(t *testing.T) *acctRig {
 // Every resource a page loads is one of the gateway's own assets (and is served); absolute
 // URLs appear only as links to follow, and the CSP allows no other origin to load anything.
 func TestPagesLoadNothingFromOtherOrigins(t *testing.T) {
+	t.Parallel()
 	g := threeWayRig(t)
 	session, _ := g.signIn(t, 1)
 	for _, p := range []struct{ path, session string }{
@@ -96,6 +97,7 @@ func TestPagesLoadNothingFromOtherOrigins(t *testing.T) {
 
 // Both provider buttons render when both are configured, each only when it is.
 func TestProviderButtons(t *testing.T) {
+	t.Parallel()
 	gh := `<button class="btn-gh" formaction="/account/login" formnovalidate name="provider" value="github"><svg viewBox="0 0 16 16"`
 	google := `<button class="btn-google" formaction="/account/login" formnovalidate name="provider" value="google"><picture>`
 	_, page := threeWayRig(t).get(t, "/account?next=chat", "")

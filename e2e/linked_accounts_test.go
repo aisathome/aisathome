@@ -39,6 +39,7 @@ func (a *acctRig) pendingRequest(t *testing.T) map[string]any {
 }
 
 func TestClaimEndToEnd(t *testing.T) {
+	t.Parallel()
 	a := linkRig(t)
 	engine := mockEngine(t, false)
 	t.Cleanup(engine.Close)
@@ -144,6 +145,7 @@ func TestClaimEndToEnd(t *testing.T) {
 }
 
 func TestRunOnBOINCEndToEnd(t *testing.T) {
+	t.Parallel()
 	a := linkRig(t)
 	s, _ := a.signIn(t, 9)
 	a.verifiedContact(t, "gh:9", s, "ada@example.org")
@@ -190,6 +192,7 @@ func snapshotText(f gateway.AccountsFile) string {
 // A waitlisted account claims its BOINC user: the pilot reconnects as its node
 // and keeps serving science; the account still has no chat.
 func TestWaitlistedClaimEndToEnd(t *testing.T) {
+	t.Parallel()
 	a := linkRig(t)
 	engine := mockEngine(t, false)
 	t.Cleanup(engine.Close)

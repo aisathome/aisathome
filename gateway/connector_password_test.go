@@ -18,6 +18,7 @@ var showUser = url.Values{"user": {"900"}, "email": {"gh-42@example.org"}}
 // answer is shown on the page once, with that address as the login, and written nowhere: not in the
 // request's record, not on the next load.
 func TestShowBOINCPassword(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:42", StatusActive)
 	r.run("gh:42", url.Values{"name": {"Ada"}})
@@ -105,6 +106,7 @@ func TestShowBOINCPassword(t *testing.T) {
 
 // The connector's no (the password was changed at BOINC) is on the card; at most showPasswordPerDay a day.
 func TestShowBOINCPasswordRefusedAndLimited(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:42", StatusActive)
 	r.run("gh:42", url.Values{"name": {"Ada"}})
@@ -127,6 +129,7 @@ func TestShowBOINCPasswordRefusedAndLimited(t *testing.T) {
 // Only a user made here without a chosen password has one to show: not one with the person's own
 // password, or a claimed one.
 func TestShowBOINCPasswordOnlyForMadeHere(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:1", StatusActive)
 	r.run("gh:1", url.Values{"name": {"Ada"}, "password": {"correct horse"}})
@@ -151,6 +154,7 @@ func TestShowBOINCPasswordOnlyForMadeHere(t *testing.T) {
 
 // A password waits passwordShown at most, for its own user, and is taken once.
 func TestPasswordShelf(t *testing.T) {
+	t.Parallel()
 	var p passwordShelf
 	now := time.Now()
 	p.put("r-1", "gh:1", "boinc", "900", "pw-one-123", "ada@example.org", now)
@@ -185,6 +189,7 @@ func TestPasswordShelf(t *testing.T) {
 // An unread password goes when a refusal or a new request for the same connector comes: the card never
 // shows an older password beside a newer answer.
 func TestShowBOINCPasswordDroppedByNewerRequests(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:42", StatusActive)
 	r.run("gh:42", url.Values{"name": {"Ada"}})
@@ -213,6 +218,7 @@ func TestShowBOINCPasswordDroppedByNewerRequests(t *testing.T) {
 // Migration 7 makes the requests table again (the new kind): the rows and their consent stay, the new
 // columns start empty, and a show_password request can be stored.
 func TestConnectorRequestsMigration7(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := openScienceDBWith(dir, scienceMigrations[:6])
 	if err != nil {

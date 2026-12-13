@@ -128,6 +128,7 @@ func approveLink(t *testing.T, a *acctRig, session, code, action string) (*http.
 // node reported and the operator terms line, approving creates the node like "Add a node" (recorded as a
 // link, with the acceptance), the node gets its token once and connects with it.
 func TestLinkNodeToAccount(t *testing.T) {
+	t.Parallel()
 	a, _ := codeRig(t, 100)
 	base := a.gw.URL
 	c := &accountlink.Client{Base: base, Sleep: func(ctx context.Context, d time.Duration) error {
@@ -247,6 +248,7 @@ func TestLinkNodeToAccount(t *testing.T) {
 // Deny, a second approval, forms from elsewhere and stale forms change nothing; the node learns it was
 // denied.
 func TestLinkDenyAndForms(t *testing.T) {
+	t.Parallel()
 	a, _ := codeRig(t, 100)
 	s, _ := a.signIn(t, 7)
 	st := linkStart(t, a, protocol.LinkInfo{Name: "x"})
@@ -311,6 +313,7 @@ func TestLinkDenyAndForms(t *testing.T) {
 // After 10 minutes a code is gone: the page says so, the node's poll says expired; a node approved but
 // never picked up is revoked.
 func TestLinkExpiry(t *testing.T) {
+	t.Parallel()
 	a, clk := codeRig(t, 100)
 	s, _ := a.signIn(t, 7)
 	st := linkStart(t, a, protocol.LinkInfo{})
@@ -342,6 +345,7 @@ func TestLinkExpiry(t *testing.T) {
 
 // Codes per address are limited (in memory); the answer says so and when to try again.
 func TestLinkRateLimit(t *testing.T) {
+	t.Parallel()
 	a, clk := codeRig(t, 100)
 	for i := 0; i < 20; i++ { // gateway/nodelink.go linkPerClient: 20 in 10 minutes
 		linkStart(t, a, protocol.LinkInfo{})
@@ -368,6 +372,7 @@ func TestLinkRateLimit(t *testing.T) {
 // account at its node limit is told why and its approval fails with the node waiting, and an account that
 // chose science only stays so.
 func TestLinkLimitsAndWaitlist(t *testing.T) {
+	t.Parallel()
 	a, _ := codeRig(t, 1)
 	s1, _ := a.signIn(t, 1) // active (the one place)
 	s2, _ := a.signIn(t, 2) // waitlisted
@@ -428,6 +433,7 @@ func TestLinkLimitsAndWaitlist(t *testing.T) {
 
 // Wrong codes are counted per account: after ten in an hour even the right one is refused.
 func TestLinkWrongCodes(t *testing.T) {
+	t.Parallel()
 	a, clk := codeRig(t, 100)
 	s, _ := a.signIn(t, 7)
 	st := linkStart(t, a, protocol.LinkInfo{})
@@ -451,6 +457,7 @@ func TestLinkWrongCodes(t *testing.T) {
 // account's personal data is refused as with no own node, at once, and reaches no node; once confirmed
 // (with the time recorded), it goes to that node. Another account cannot confirm it.
 func TestLinkedNodeNeedsConfirmation(t *testing.T) {
+	t.Parallel()
 	var own, stranger atomic.Int32
 	a := nodeRig(t, func(c *gateway.AccountsConfig) { c.Limits.TokensPerDay = 0 })
 	s, _ := a.signIn(t, 1)

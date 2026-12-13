@@ -29,18 +29,21 @@ import (
 	"github.com/aisathome/aisathome/protocol"
 )
 
-// hits counts requests that reached the failing mock engine.
-var failHits atomic.Int32
-
 // mockEngine imitates llama-server's streaming /v1/chat/completions, including the final
 // usage chunk and llama.cpp timings. fail makes it return HTTP 500.
-func mockEngine(t *testing.T, fail bool) *httptest.Server {
+func mockEngine(t *testing.T, fail bool) *httptest.Server { return countingEngine(t, fail, nil) }
+
+// countingEngine is mockEngine counting the requests that reach it in hits (unless nil): each test
+// its own counter, as tests run in parallel.
+func countingEngine(t *testing.T, fail bool, hits *atomic.Int32) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if health(w, r) {
 			return
 		}
+		if hits != nil {
+			hits.Add(1)
+		}
 		if fail {
-			failHits.Add(1)
 			http.Error(w, "engine broken", http.StatusInternalServerError)
 			return
 		}
@@ -63,18 +66,25 @@ func mockEngine(t *testing.T, fail bool) *httptest.Server {
 
 // slowEngine streams n text chunks, one every delay, then usage. Used to hold slots busy
 // and to cancel mid-stream.
-// engineCur and engineMax track concurrent requests across slowEngines (tests run serially).
-var engineCur, engineMax atomic.Int32
-
 func slowEngine(t *testing.T, n int, delay time.Duration) *httptest.Server {
+	return slowEnginePeak(t, n, delay, nil)
+}
+
+// peak tracks how many requests an engine serves at once (cur) and the most it served at once (max).
+type peak struct{ cur, max atomic.Int32 }
+
+// slowEnginePeak is slowEngine recording its concurrent requests in p (unless nil).
+func slowEnginePeak(t *testing.T, n int, delay time.Duration, p *peak) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if health(w, r) {
 			return
 		}
-		if c := engineCur.Add(1); c > engineMax.Load() {
-			engineMax.Store(c)
+		if p != nil {
+			c := p.cur.Add(1)
+			for m := p.max.Load(); c > m && !p.max.CompareAndSwap(m, c); m = p.max.Load() {
+			}
+			defer p.cur.Add(-1)
 		}
-		defer engineCur.Add(-1)
 		w.Header().Set("Content-Type", "text/event-stream")
 		for i := 0; i < n; i++ {
 			select {
@@ -243,6 +253,7 @@ func (r *rig) usage(t *testing.T) []map[string]any {
 }
 
 func TestStreamingByRole(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, mockEngine(t, false))
 	resp := r.do(t, "POST", "/v1/chat/completions", "user-key",
 		`{"model":"deep","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
@@ -282,6 +293,7 @@ func TestStreamingByRole(t *testing.T) {
 }
 
 func TestNonStreaming(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, mockEngine(t, false))
 	resp := r.do(t, "POST", "/v1/chat/completions", "user-key",
 		`{"model":"qwen3.8-27b-q4","messages":[{"role":"user","content":"hi"}]}`)
@@ -306,8 +318,9 @@ func TestNonStreaming(t *testing.T) {
 }
 
 func TestFailoverToSecondNode(t *testing.T) {
-	failHits.Store(0)
-	broken, healthy := mockEngine(t, true), mockEngine(t, false)
+	t.Parallel()
+	var failHits atomic.Int32
+	broken, healthy := countingEngine(t, true, &failHits), mockEngine(t, false)
 	r := newRig(t, broken, healthy)
 	// Two requests: whichever node round-robin picks first, both must succeed.
 	for i := 0; i < 2; i++ {
@@ -330,6 +343,7 @@ func TestFailoverToSecondNode(t *testing.T) {
 }
 
 func TestErrors(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, mockEngine(t, false))
 	if resp := r.do(t, "POST", "/v1/chat/completions", "wrong-key", `{"model":"deep"}`); resp.StatusCode != 401 {
 		t.Fatalf("bad key: got %d", resp.StatusCode)
@@ -356,6 +370,7 @@ func waitUsage(t *testing.T, r *rig, n int) []map[string]any {
 }
 
 func TestRateLimit(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, mockEngine(t, false))
 	codes := []int{}
 	for i := 0; i < 3; i++ {

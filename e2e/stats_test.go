@@ -30,6 +30,7 @@ func getStats(t *testing.T, url string) (map[string]any, string) {
 }
 
 func TestStatsArePublicAndAggregate(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, mockEngine(t, false))
 	for i := 0; i < 3; i++ {
 		resp := r.do(t, "POST", "/v1/chat/completions", "user-key", chatBody)

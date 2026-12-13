@@ -30,6 +30,7 @@ var liveUsage = protocol.Usage{PromptTokens: 1200, CachedTokens: 1000, Completio
 // finished task, another project's, a project without a public queue and a failed call do not. The
 // public views show it while the task runs and not after; a heartbeat saves it.
 func TestTaskLiveCount(t *testing.T) {
+	t.Parallel()
 	r := v1Rig(t)
 	for _, id := range []string{"t6-a", "t6-q"} {
 		r.p2m("", map[string]any{"id": id, "kind": "p2m-v7", "created_by": "owner", "role": "hole", "spec": map[string]any{}})
@@ -134,6 +135,7 @@ func (r *taskRig) liveCallOn(project, task, node, model string, ms int64) {
 // its time, the node's model and the node as the project's pseudonym), the last maxTaskCalls of them;
 // task lists, the public views and the saved file of another project never show them or a node id.
 func TestTaskLiveCalls(t *testing.T) {
+	t.Parallel()
 	r := v1Rig(t)
 	r.g.acfg.SessionSecret = strings.Repeat("s", 32)
 	r.p2m("", map[string]any{"id": "t6-a", "kind": "p2m-v7", "created_by": "owner", "role": "hole", "spec": map[string]any{}})
@@ -224,6 +226,7 @@ func (r *taskRig) p2mLease(task, op, worker string, lease any, extra map[string]
 
 // A claim that continues an interrupted try goes on counting; one that starts a new try starts at 0.
 func TestTaskLiveTries(t *testing.T) {
+	t.Parallel()
 	r := v1Rig(t)
 	r.p2m("", map[string]any{"id": "t6-a", "kind": "p2m-v7", "created_by": "owner", "spec": map[string]any{}})
 	lease := r.p2m("/claim", map[string]any{"worker": "w1", "task": "t6-a", "lease_seconds": 30, "hold_seconds": 0})["lease"].(map[string]any)["id"]
@@ -248,6 +251,7 @@ func TestTaskLiveTries(t *testing.T) {
 // Calls counted from many goroutines while the public views are built: every call counts once (and
 // -race finds no race).
 func TestTaskLiveConcurrent(t *testing.T) {
+	t.Parallel()
 	r := v1Rig(t)
 	r.p2m("", map[string]any{"id": "t6-a", "kind": "p2m-v7", "created_by": "owner", "spec": map[string]any{}})
 	r.p2m("/claim", map[string]any{"worker": "w1", "task": "t6-a"})
@@ -311,6 +315,7 @@ func (r *taskRig) inFlightOf(id string) (own, pub int64) {
 // task of a public project only; shown while the first call is still in flight, never saved, and
 // gone once the task ended.
 func TestTaskLiveInFlight(t *testing.T) {
+	t.Parallel()
 	r := v1Rig(t)
 	for _, id := range []string{"t6-a", "t6-q"} {
 		r.p2m("", map[string]any{"id": id, "kind": "p2m-v7", "created_by": "owner", "role": "hole", "spec": map[string]any{}})
@@ -408,6 +413,7 @@ func TestTaskLiveInFlight(t *testing.T) {
 // A real request through the relay: in flight from its start to its end, also when the node fails
 // it, the client goes away or no node serves it; afterwards nothing is left in the map.
 func TestTaskLiveInFlightRelayed(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{StateDir: t.TempDir(), QueueTimeoutSec: 1, CancelAckTimeoutSec: 1,
 		NodeTokens: map[string]NodeToken{"node-token": {Operator: "op1", OperatorTerms: OperatorTermsVersion}},
 		Projects:   []Project{{ID: "prove2me", KeySHA256: []string{keyHash(testProjectKey)}, PublicQueue: true, Kinds: []string{"p2m-v7"}}}})

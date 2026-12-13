@@ -30,6 +30,7 @@ func servedRec(project, task, node, operator, outcome string) usageRecord {
 // and class, most calls first, the nodes without a name one row per class; a pseudonym without a
 // username, a config token's operator and a pilot's unnamed account are never a name.
 func TestServedIndexRows(t *testing.T) {
+	t.Parallel()
 	var x servedIndex
 	alice, bob := AccountPseudonym(servedSecret, "gh:1"), AccountPseudonym(servedSecret, "gh:2")
 	names := map[string]string{alice: "Alice"}
@@ -83,6 +84,7 @@ func TestServedIndexRows(t *testing.T) {
 // Bounded: past maxServedNodes a task's nodes count as one unnamed node of their class; past
 // maxServedTasks a new task is not indexed (the ones there keep counting).
 func TestServedIndexBounds(t *testing.T) {
+	t.Parallel()
 	var x servedIndex
 	alice := AccountPseudonym(servedSecret, "gh:1")
 	for i := range maxServedNodes + 5 {
@@ -119,6 +121,7 @@ func TestServedIndexBounds(t *testing.T) {
 // this gateway ran) and from the calls it relays since; named by username only, the name gone at the
 // next build once it is cleared; null for a task the log does not name. Nothing private in it.
 func TestPublicTasksServedBy(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	alice, bob := AccountPseudonym(servedSecret, "gh:1"), AccountPseudonym(servedSecret, "gh:2")
 	var log strings.Builder

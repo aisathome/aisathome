@@ -91,11 +91,20 @@ const (
 	resultsListMax       = 500
 )
 
-// The records a project may keep (variables for the tests).
-var (
+// The records a project may keep; Config.CampaignsPerProject and Config.ResultsPerProject replace
+// them in tests.
+const (
 	maxCampaignsPerProj = 1000
 	maxResultsPerProj   = 50000
 )
+
+// orLimit is a test's limit set in the config, or def when none is set (zero or less).
+func orLimit(set, def int) int {
+	if set > 0 {
+		return set
+	}
+	return def
+}
 
 // Campaign states and result states.
 const (
@@ -702,8 +711,8 @@ func (s *scienceDB) putCampaign(c *Campaign, links []string, now time.Time, patc
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM campaigns WHERE project = ?`, c.Project).Scan(&n); err != nil {
 			return nil, false, s.fail("put campaign: count", c.Project, err)
 		}
-		if n >= maxCampaignsPerProj {
-			return nil, false, &taskErr{code: http.StatusConflict, msg: fmt.Sprintf("at most %d campaigns per project", maxCampaignsPerProj)}
+		if limit := orLimit(s.campaignsPerProject, maxCampaignsPerProj); n >= limit {
+			return nil, false, &taskErr{code: http.StatusConflict, msg: fmt.Sprintf("at most %d campaigns per project", limit)}
 		}
 		c.CreatedAt = now.UTC().Truncate(time.Second)
 	} else {
@@ -926,8 +935,8 @@ func (s *scienceDB) putResult(project string, in *resultIn, now time.Time) (*sto
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM results WHERE project = ?`, project).Scan(&n); err != nil {
 			return nil, false, s.fail("put result: count", project, err)
 		}
-		if n >= maxResultsPerProj {
-			return nil, false, &taskErr{code: http.StatusConflict, msg: fmt.Sprintf("at most %d results per project", maxResultsPerProj)}
+		if limit := orLimit(s.resultsPerProject, maxResultsPerProj); n >= limit {
+			return nil, false, &taskErr{code: http.StatusConflict, msg: fmt.Sprintf("at most %d results per project", limit)}
 		}
 	}
 	if r.Campaign != nil {

@@ -13,6 +13,7 @@ import (
 // The replay reads past a damaged line: one longer than maxUsageLine or not JSON is skipped and
 // counted, and the records after it still count (it used to stop at a long line, without a word).
 func TestReplayUsageGoesPastDamage(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "usage.jsonl")
 	rec := func(id string) string { return `{"req_id":"` + id + `","outcome":"ok"}` + "\n" }
 	body := rec("r1") + strings.Repeat("x", maxUsageLine+10) + "\n" + rec("r2") + "{not json\n\n" + rec("r3") +

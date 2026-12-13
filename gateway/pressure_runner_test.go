@@ -83,6 +83,7 @@ func runnerReports(g *Gateway) int {
 // Only the project's own key may report: no key or an unknown key gets 401, another project's 403,
 // and nothing is counted.
 func TestRunnerMetricsKeys(t *testing.T) {
+	t.Parallel()
 	g := runnerGateway(t, t.TempDir())
 	body := report(runnerA, time.Now(), nil)
 	for _, c := range []struct {
@@ -111,6 +112,7 @@ func TestRunnerMetricsKeys(t *testing.T) {
 // The schema is strict: unknown fields, an instance id or a host name as the runner, a stale time,
 // values out of range and too many durations are refused; the body is JSON.
 func TestRunnerMetricsSchema(t *testing.T) {
+	t.Parallel()
 	g := runnerGateway(t, t.TempDir())
 	now := time.Now()
 	for name, more := range map[string]map[string]any{
@@ -163,6 +165,7 @@ func TestRunnerMetricsSchema(t *testing.T) {
 // One report a minute per runner: a second within runnerMinInterval is 429, another runner's is
 // counted; a project that keeps its queue private is answered but not counted.
 func TestRunnerMetricsRateAndPrivateProjects(t *testing.T) {
+	t.Parallel()
 	g := runnerGateway(t, t.TempDir())
 	now := time.Now()
 	if w := postRunner(t, g, "lab", testProjectKey, report(runnerA, now, nil)); w.Code != http.StatusOK {
@@ -199,6 +202,7 @@ func TestRunnerMetricsRateAndPrivateProjects(t *testing.T) {
 // percentiles, PSI over the reports that had it, and one spot notice per runner however often it
 // is reported.
 func TestRunnerMetricsAggregate(t *testing.T) {
+	t.Parallel()
 	p := newPressure()
 	at := time.Date(2026, 11, 19, 10, 0, 30, 0, time.UTC)
 	add := func(runner string, dt time.Duration, more map[string]any) {
@@ -268,6 +272,7 @@ func TestRunnerMetricsAggregate(t *testing.T) {
 
 // Lows merge across buckets only from buckets with reports: an empty one's zero is no low.
 func TestRunnerAggMergeLows(t *testing.T) {
+	t.Parallel()
 	a, b := &runnerAgg{}, &runnerAgg{}
 	b.Free.add(20, 20, 20, 0)
 	b.Reports = 1
@@ -288,6 +293,7 @@ func TestRunnerAggMergeLows(t *testing.T) {
 // The runners' numbers survive a restart in pressure.json; the runner ids never reach the file or
 // the public answer: no id, no project, no instance.
 func TestRunnerMetricsPrivacyAndRestart(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	g := runnerGateway(t, dir)
 	now := time.Now()
@@ -337,6 +343,7 @@ func TestRunnerMetricsPrivacyAndRestart(t *testing.T) {
 
 // At most runnerMaxTracked runners are kept at once; a runner silent for runnerForget is forgotten.
 func TestRunnerMetricsBounded(t *testing.T) {
+	t.Parallel()
 	p := newPressure()
 	now := time.Now()
 	raw, _ := json.Marshal(report(runnerA, now, nil))

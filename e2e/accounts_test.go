@@ -162,6 +162,7 @@ func (a *acctRig) createKey(t *testing.T, session string) (*http.Response, strin
 }
 
 func TestAccountSignInStoresOnlyTheID(t *testing.T) {
+	t.Parallel()
 	a := newAcctRig(t, 100, nil)
 	session, resp := a.signIn(t, 1)
 	if session == "" || resp.StatusCode != http.StatusFound {
@@ -184,6 +185,7 @@ func TestAccountSignInStoresOnlyTheID(t *testing.T) {
 }
 
 func TestBadStateAndForgedSessionRejected(t *testing.T) {
+	t.Parallel()
 	a := newAcctRig(t, 100, nil)
 	resp, _ := a.get(t, "/account/callback?code=c1&state=nope", "")
 	if resp.StatusCode != http.StatusBadRequest || len(a.store.Snapshot().Accounts) != 0 {
@@ -203,6 +205,7 @@ func TestBadStateAndForgedSessionRejected(t *testing.T) {
 }
 
 func TestWaitlistAndCap(t *testing.T) {
+	t.Parallel()
 	a := newAcctRig(t, 1, nil)
 	s1, _ := a.signIn(t, 1)
 	s2, _ := a.signIn(t, 2)
@@ -228,6 +231,7 @@ func TestWaitlistAndCap(t *testing.T) {
 }
 
 func TestForwardAuthHeaders(t *testing.T) {
+	t.Parallel()
 	a := newAcctRig(t, 100, nil)
 	s1, _ := a.signIn(t, 1)
 	s2, _ := a.signIn(t, 2)
@@ -250,6 +254,7 @@ func TestForwardAuthHeaders(t *testing.T) {
 }
 
 func TestSelfServiceKeys(t *testing.T) {
+	t.Parallel()
 	a := newAcctRig(t, 100, nil)
 	s, _ := a.signIn(t, 7)
 	var keys []string
@@ -310,6 +315,7 @@ func TestSelfServiceKeys(t *testing.T) {
 // Chat (through Open WebUI) and API share one budget per account; only a trusted front end
 // can name an account.
 func TestOneBudgetPerAccount(t *testing.T) {
+	t.Parallel()
 	a := newAcctRig(t, 100, func(c *gateway.AccountsConfig) { c.Limits.TokensPerDay = 40 })
 	s, _ := a.signIn(t, 9)
 	oneBudget(t, a, s, "gh-9@users.invalid")
@@ -366,6 +372,7 @@ func waitFor(t *testing.T, cond func() bool) {
 // Our own form posts carry "Origin: null" (Referrer-Policy: no-referrer) but Sec-Fetch-Site:
 // same-origin; cross-site posts are refused; re-posting a form creates no second key.
 func TestKeyFormInRealBrowsers(t *testing.T) {
+	t.Parallel()
 	a := newAcctRig(t, 100, nil)
 	s, _ := a.signIn(t, 5)
 	_, page := a.get(t, "/account", s)
@@ -398,6 +405,7 @@ func TestKeyFormInRealBrowsers(t *testing.T) {
 // Review fixes (2026-10-10): banned accounts are refused through the chat too; the operator
 // can hold an account back on the waitlist; the usage log names no GitHub ids.
 func TestBanHoldAndPseudonyms(t *testing.T) {
+	t.Parallel()
 	a := newAcctRig(t, 100, nil)
 	a.signIn(t, 11)
 	a.signIn(t, 12)
@@ -434,6 +442,7 @@ func TestBanHoldAndPseudonyms(t *testing.T) {
 // Review 2026-10-10: account keys work on every endpoint, and one form creates at most one key,
 // even when posted concurrently or again after a revoke.
 func TestAccountKeyEndpointsAndFormRaces(t *testing.T) {
+	t.Parallel()
 	a := newAcctRig(t, 100, nil)
 	s, _ := a.signIn(t, 21)
 	_, page := a.get(t, "/account", s)
@@ -486,6 +495,7 @@ func TestAccountKeyEndpointsAndFormRaces(t *testing.T) {
 // A signature that differs only in the unused bits of its last base64 character is the same
 // signature in another spelling; strict decoding refuses it, so each session has one spelling.
 func TestSessionNonCanonicalSpellingRejected(t *testing.T) {
+	t.Parallel()
 	a := newAcctRig(t, 100, nil)
 	s, _ := a.signIn(t, 31)
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -502,6 +512,7 @@ func TestSessionNonCanonicalSpellingRejected(t *testing.T) {
 // Without a session, page loads go to sign-in but the chat app's own calls get 401: a redirect
 // there made Open WebUI reload itself in a loop (staging, 2026-10-10).
 func TestForwardAuthNavigationVersusFetch(t *testing.T) {
+	t.Parallel()
 	a := newAcctRig(t, 100, nil)
 	ask := func(mode, accept string) *http.Response {
 		req, _ := http.NewRequest("GET", a.gw.URL+"/account/auth", nil)
@@ -537,6 +548,7 @@ func TestForwardAuthNavigationVersusFetch(t *testing.T) {
 // A place on the waitlist matches the order accounts are let in: accounts the operator
 // holds back are not counted ahead of others, and see that they are on hold.
 func TestWaitlistPlaceSkipsHeldAccounts(t *testing.T) {
+	t.Parallel()
 	a := newAcctRig(t, 1, nil)
 	a.signIn(t, 1) // active
 	s2, _ := a.signIn(t, 2)
@@ -557,6 +569,7 @@ func TestWaitlistPlaceSkipsHeldAccounts(t *testing.T) {
 // Account forms take only short URL-encoded bodies: no multipart (which may spill to disk)
 // and nothing large, whether or not the session is valid.
 func TestAccountFormsRejectMultipartAndLargeBodies(t *testing.T) {
+	t.Parallel()
 	a := newAcctRig(t, 100, nil)
 	s, _ := a.signIn(t, 7)
 	var buf bytes.Buffer
@@ -589,6 +602,7 @@ func TestAccountFormsRejectMultipartAndLargeBodies(t *testing.T) {
 // The admin CLI's "USED TODAY" (accounts list) reads the budget state the gateway saves; it
 // is the account page's "Today" number for an account using two API keys and the chat.
 func TestAccountUsedTodayMatchesPage(t *testing.T) {
+	t.Parallel()
 	state := t.TempDir()
 	a := newAcctRigWith(t, 100, nil, func(c *gateway.Config) { c.StateDir = state })
 	s, _ := a.signIn(t, 11)

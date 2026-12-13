@@ -13,6 +13,7 @@ import (
 // A correction asked for with the CLI is applied once, to the node and to whoever it earned for,
 // kept in the ledger and shown on the leaderboard with its reason, never whose it is.
 func TestCreditCorrection(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	g := newTestGateway(t, Config{StateDir: dir})
@@ -138,6 +139,7 @@ func TestCreditCorrection(t *testing.T) {
 // A request the ledger cannot take (a node with no credit, or one that would go below zero) stays
 // pending and changes nothing.
 func TestCreditCorrectionRefused(t *testing.T) {
+	t.Parallel()
 	l := newCreditLedger()
 	now := time.Now()
 	l.grant("n-a", "gh:1", "", 10, time.Time{}, time.Time{}, now)

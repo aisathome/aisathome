@@ -45,6 +45,7 @@ func longToolEngine() *httptest.Server {
 // Answers from the account's own nodes cost nothing from its daily budget, and an account over
 // its budget can still use its own nodes, and only those.
 func TestOwnNodesOutsideTheBudget(t *testing.T) {
+	t.Parallel()
 	a := nodeRig(t, func(c *gateway.AccountsConfig) { c.Limits.TokensPerDay = 40 })
 	s, _ := a.signIn(t, 1)
 	token, nodeID, _ := a.addNode(t, s, "my 3090")
@@ -97,6 +98,7 @@ func TestOwnNodesOutsideTheBudget(t *testing.T) {
 
 // Tool-call arguments are generated output and count against the daily budget.
 func TestToolCallsChargeTheBudget(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.Keys["tool-key"] = gateway.KeyInfo{User: "dev", TokensPerDay: 500}
 	}, longToolEngine())
@@ -129,6 +131,7 @@ func slowUpload(t *testing.T, base, key string, size int) net.Conn {
 
 // A trickled upload holds no concurrency slot: the slot is taken after the body is read.
 func TestSlowUploadHoldsNoSlot(t *testing.T) {
+	// Not parallel: it counts the process's goroutines in readChatBody, which other tests' gateways add to.
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.Keys["one-key"] = gateway.KeyInfo{User: "dave", MaxConcurrent: 1}
 	}, mockEngine(t, false))
@@ -145,6 +148,7 @@ func TestSlowUploadHoldsNoSlot(t *testing.T) {
 // Request bodies share a memory budget: uploads in progress reserve their declared size,
 // and once the budget is reserved further requests are turned away until they finish.
 func TestRequestBodyBudget(t *testing.T) {
+	// Not parallel: it counts the process's goroutines in readChatBody, which other tests' gateways add to.
 	r := newRigCfg(t, func(c *gateway.Config) {
 		for i := 0; i < 8; i++ {
 			c.Keys[fmt.Sprintf("up-%d", i)] = gateway.KeyInfo{User: fmt.Sprintf("up%d", i)}
@@ -180,6 +184,7 @@ func TestRequestBodyBudget(t *testing.T) {
 // One user's stalled uploads cannot use up the shared budget: each user may have at most one
 // maximum-size body in flight, so other users are still served (fifth review).
 func TestOneUserCannotFillBodyBudget(t *testing.T) {
+	// Not parallel: it counts the process's goroutines in readChatBody, which other tests' gateways add to.
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.Keys["tight-key"] = gateway.KeyInfo{User: "mallory", RPM: 1, MaxConcurrent: 1}
 	}, mockEngine(t, false))
@@ -204,6 +209,7 @@ func TestOneUserCannotFillBodyBudget(t *testing.T) {
 }
 
 func TestMaxTokensCapped(t *testing.T) {
+	t.Parallel()
 	var last atomic.Value
 	r := newRig(t, captureEngine(t, &last))
 	resp := r.do(t, "POST", "/v1/chat/completions", "user-key",

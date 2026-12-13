@@ -96,6 +96,7 @@ func waitSelf(t *testing.T, c *accountlink.Client, want string) protocol.NodeSel
 }
 
 func TestAnonNodeServesScienceOnly(t *testing.T) {
+	t.Parallel()
 	for _, rulesOff := range []bool{false, true} { // science only whatever the chat rules say
 		name := "chat rules on"
 		if rulesOff {
@@ -220,6 +221,7 @@ func TestAnonNodeServesScienceOnly(t *testing.T) {
 
 // A node that computes like another model is held after its first check and never serves.
 func TestAnonWrongModelHeld(t *testing.T) {
+	t.Parallel()
 	a, _ := anonRig(t, false, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -267,6 +269,7 @@ func TestAnonWrongModelHeld(t *testing.T) {
 // TestGuardFlagsOnAccountNodes): an answer reading a credential file is stopped, nothing of it
 // reaches the client, and the node is held.
 func TestAnonNodeGuardStopsAndHolds(t *testing.T) {
+	t.Parallel()
 	a, _ := anonRig(t, false, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -300,6 +303,7 @@ func TestAnonNodeGuardStopsAndHolds(t *testing.T) {
 
 // Registration limits: the terms, 3 per address a day, the pool, the switch, and no model check.
 func TestAnonRegisterLimits(t *testing.T) {
+	t.Parallel()
 	a, clk := anonRig(t, false, nil)
 	ctx := context.Background()
 	reg := anonClient(a, "")
@@ -341,6 +345,7 @@ func TestAnonRegisterLimits(t *testing.T) {
 // account a new node of its own (linked, so not its own until confirmed), and the identity without an
 // account is gone once the node picked up its token. Another token, or none valid, is refused.
 func TestAnonLinkToAccount(t *testing.T) {
+	t.Parallel()
 	stats := filepath.Join(t.TempDir(), "stats.json")
 	today := time.Now().UTC().Format(time.DateOnly)
 	os.WriteFile(stats, []byte(`{"host":"site.test","updated":"2026-11-25T10:00:00Z","days":{"`+today+`":{"visitors":7,"pages":{"/node/":3},"installs":2,"install_fetches":{"curl":2}}}}`), 0o644)
@@ -428,6 +433,7 @@ func TestAnonLinkToAccount(t *testing.T) {
 
 // A node without an account announces one model: the one its admission checks.
 func TestAnonOneModel(t *testing.T) {
+	t.Parallel()
 	a, _ := anonRig(t, false, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

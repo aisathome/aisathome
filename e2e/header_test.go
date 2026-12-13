@@ -38,6 +38,7 @@ func (a *acctRig) getWith(t *testing.T, path string, cookies ...string) string {
 // The cookie sets <html data-theme> for an explicit choice; auto, garbage or no cookie leave it
 // to the system. The theme control shows the choice, and the Google button follows it.
 func TestThemeCookieSetsDataTheme(t *testing.T) {
+	t.Parallel()
 	g := threeWayRig(t)
 	session, _ := g.signIn(t, 1)
 	for _, c := range []struct{ cookie, want string }{
@@ -91,6 +92,7 @@ func TestThemeCookieSetsDataTheme(t *testing.T) {
 // POST /account/theme sets the shared cookie and goes back to the page it came from, never to
 // another site, and only for same-origin posts.
 func TestThemeEndpoint(t *testing.T) {
+	t.Parallel()
 	a := threeWayRig(t)
 	post := func(form string, headers map[string]string) *http.Response {
 		req, _ := http.NewRequest("POST", a.gw.URL+"/account/theme", strings.NewReader(form))
@@ -164,6 +166,7 @@ var (
 // The header's navigation is the website's: the same items, in the same order, to the same
 // places (site/src/data/nav.json, which the site's header renders), with Account marked.
 func TestHeaderNavMatchesSite(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("../site/src/data/nav.json")
 	if err != nil {
 		t.Fatal(err)

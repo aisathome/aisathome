@@ -245,6 +245,7 @@ func (a *acctRig) verifiedContact(t *testing.T, id, session, addr string) {
 const e2eTermsURL = "https://boinc.site.test/proj/info.php#terms-of-use"
 
 func TestBridgeEndToEnd(t *testing.T) {
+	t.Parallel()
 	clk := &e2eClock{}
 	a := newAcctRigNodes(t, 100, nil, func(c *gateway.Config) {
 		c.Projects = []gateway.Project{{ID: "lab", KeySHA256: []string{sha(pilotSciKey)}, AgentOK: true, PilotProbationOK: true}}
@@ -482,6 +483,7 @@ func TestBridgeEndToEnd(t *testing.T) {
 // makes a replacement; two hours after BOINC sent it the bridge cancels its work unit and reports
 // it, which ends it at the gateway; if the host comes back, its credential is refused.
 func TestBridgeUnconnectedPilotEndToEnd(t *testing.T) {
+	t.Parallel()
 	clk := &e2eClock{}
 	a := newAcctRigNodes(t, 100, nil, func(c *gateway.Config) {
 		c.Projects = []gateway.Project{{ID: "lab", KeySHA256: []string{sha(pilotSciKey)}, AgentOK: true, PilotProbationOK: true}}
@@ -578,6 +580,7 @@ func TestBridgeUnconnectedPilotEndToEnd(t *testing.T) {
 // its model; a project without a floor gets the standard tier's; when the demand goes, the unsent
 // work units of each tier are cancelled.
 func TestBridgeTiersEndToEnd(t *testing.T) {
+	t.Parallel()
 	clk := &e2eClock{}
 	const longKey, shortKey = "ak-long-project-key-0123456789", "ak-short-project-key-012345678"
 	a := newAcctRigNodes(t, 100, nil, func(c *gateway.Config) {
@@ -654,6 +657,7 @@ func TestBridgeTiersEndToEnd(t *testing.T) {
 // opted-in user that ran a pilot (create_work --target_host), never work units any host may take; none
 // while nobody opted in, and the unsent one is cancelled when its user opts out.
 func TestBridgeChatPilotsEndToEnd(t *testing.T) {
+	t.Parallel()
 	a := newAcctRigNodes(t, 100, nil, func(c *gateway.Config) {
 		c.Connectors = []gateway.Connector{{ID: "boinc", KeySHA256: []string{sha(connectorKey)}, MaxPilots: 3,
 			PilotsChatEnabled: true, ChatHeadroom: 1,

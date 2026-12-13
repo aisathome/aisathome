@@ -12,6 +12,7 @@ import (
 )
 
 func TestKeysFileStoresOnlyHashes(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "keys.json")
 	var f KeysFile
 	key, err := f.Add(KeyInfo{User: "bob", RPM: 5}, time.Now())
@@ -42,6 +43,7 @@ func TestKeysFileStoresOnlyHashes(t *testing.T) {
 }
 
 func TestKeysFileRevoke(t *testing.T) {
+	t.Parallel()
 	var f KeysFile
 	a, _ := f.Add(KeyInfo{User: "a"}, time.Now())
 	b, _ := f.Add(KeyInfo{User: "b"}, time.Now())
@@ -57,6 +59,7 @@ func TestKeysFileRevoke(t *testing.T) {
 }
 
 func TestKeysFileRejectsBadEntries(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{`{"keys": [`, `{"keys": [{"sha256": "abc", "user": "x"}]}`,
 		`{"keys": [{"sha256": "` + strings.Repeat("a", 64) + `"}]}`} {
 		if _, err := parseKeysFile([]byte(raw)); err == nil {

@@ -34,6 +34,7 @@ func (s *boincSim) UserEmail(_ context.Context, id int64) (string, error) {
 }
 
 func TestBanEmailEndToEnd(t *testing.T) {
+	t.Parallel()
 	fs := newFakeSMTP(t, false)
 	clk := &fakeClock{t: time.Now()}
 	a := newAcctRigWith(t, 100, func(c *gateway.AccountsConfig) {

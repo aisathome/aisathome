@@ -99,6 +99,7 @@ func sciRoute(want string) *route {
 
 // A model no node offered recently and no connector lists is still unknown at once.
 func TestPilotModelsUnknownStillRefused(t *testing.T) {
+	t.Parallel()
 	s := pilotModelsRig(t, nil)
 	unknownAtOnce(t, s, sciRoute("nope"))
 	w := httptest.NewRecorder()
@@ -112,6 +113,7 @@ func TestPilotModelsUnknownStillRefused(t *testing.T) {
 // offered it since the start), and is served by the pilot that connects meanwhile. A plain node
 // that offers it serves it as well.
 func TestPilotModelsWaitForPilot(t *testing.T) {
+	t.Parallel()
 	for _, pilot := range []bool{true, false} {
 		name := "a pilot connects"
 		if !pilot {
@@ -147,6 +149,7 @@ func TestPilotModelsWaitForPilot(t *testing.T) {
 // Without a pilot or node it waits the whole queue timeout and ends with the usual timeout, which
 // says no node serving it is online (503, Retry-After), not "not served on this network".
 func TestPilotModelsTimeOut(t *testing.T) {
+	t.Parallel()
 	s := pilotModelsRig(t, nil)
 	start, d := time.Now(), 200*time.Millisecond
 	n, _, why := s.g.pickWait(context.Background(), sciRoute("deep"), start.Add(d))
@@ -166,6 +169,7 @@ func TestPilotModelsTimeOut(t *testing.T) {
 // data, own nodes only, the emergency switch, tools without consent) stay unknown at once. The table
 // is read as it is now: a reload that drops the model ends the wait's grounds.
 func TestPilotModelsOnlyWhenAPilotCouldServe(t *testing.T) {
+	t.Parallel()
 	chat := func() *route { return &route{want: "deep", class: ClassChat, exclude: map[string]bool{}} }
 	t.Run("max_pilots 0", func(t *testing.T) {
 		unknownAtOnce(t, pilotModelsRig(t, func(c *Connector) { c.MaxPilots = 0 }), sciRoute("deep"))
@@ -255,6 +259,7 @@ func TestPilotModelsOnlyWhenAPilotCouldServe(t *testing.T) {
 // with chat. A field with no variant does not decide who may see a request, or is decided elsewhere
 // (want: the connector's models).
 func TestPilotCheckMatchesAllows(t *testing.T) {
+	t.Parallel()
 	on := new(atomic.Bool)
 	on.Store(true)
 	other := &nodeConn{id: "n-00000009"}

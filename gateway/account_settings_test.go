@@ -26,6 +26,7 @@ import (
 // to choose, whatever it served before; its acceptance of the terms is kept. An account with a key that
 // did not allow other people's nodes uses only its own nodes, and is told why. Written once, not again.
 func TestMigrateSettings(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	terms := &Acceptance{Version: OperatorTermsVersion, At: at, Via: ViaNodeCreated}
 	link := []AccountLink{{Connector: "boinc", User: "5", Linked: at}}
@@ -90,6 +91,7 @@ func TestMigrateSettings(t *testing.T) {
 // way; a node made meanwhile serves science only. The note on "Where your requests run" stays until the
 // account saves that setting. Choosing chat needs no other step when the kept terms are current.
 func TestMigratedAccountIsAsked(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	for _, id := range []string{"gh:1", "gh:2"} {
 		r.addAccount(id, StatusActive)
@@ -138,6 +140,7 @@ func TestMigratedAccountIsAsked(t *testing.T) {
 // A key follows its account: requests with tools may reach other people's nodes unless the account uses
 // only its own nodes. New keys say so to an older gateway too (Agents).
 func TestKeysFollowTheAccount(t *testing.T) {
+	t.Parallel()
 	s, err := OpenAccountStore(filepath.Join(t.TempDir(), "accounts.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -170,6 +173,7 @@ func TestKeysFollowTheAccount(t *testing.T) {
 // the count of chat opt-ins and the account page all follow Account.servesChat, for every combination of
 // the choice, the acceptance and a BOINC link. The page shows one badge, which agrees.
 func TestServesOneSourceOfTruth(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled = true })
 	at := r.clock()
 	for i, serve := range []string{"", ServeScience, ServeChat} {
@@ -230,6 +234,7 @@ func TestServesOneSourceOfTruth(t *testing.T) {
 // science only withdraws them, and a node created afterwards keeps science only; a node created by an
 // account that never chose accepts and chooses chat, under the line that says so.
 func TestChooseServeOnThePage(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:1", StatusActive)
 	if w := r.form("gh:1", "/account/operator", url.Values{"serve": {"chat"}, "version": {"2020-01-01"}}); w.Code != 400 {
@@ -273,6 +278,7 @@ func TestChooseServeOnThePage(t *testing.T) {
 // node preference and the old "Accept the operator terms" covered less than the settings now do, so they
 // change nothing; the old "Science only on my nodes" still chooses science only.
 func TestStaleFormsChangeNothing(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:1", StatusActive)
 	r.g.accounts.EditForTest(func(f *AccountsFile) error {
@@ -312,6 +318,7 @@ func TestStaleFormsChangeNothing(t *testing.T) {
 // The API's science only withdraws the terms as the page does, so a gateway from before the merged
 // settings, or a migration after its rewrite, reads science only too; the page's chat choice accepts anew.
 func TestServeChoicesAgreeInTheFile(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:1", StatusActive)
 	early := time.Now().Add(-time.Hour)
@@ -337,6 +344,7 @@ func TestServeChoicesAgreeInTheFile(t *testing.T) {
 // A linked BOINC card says what its pilots serve and offers to update the attach key (a new password or
 // email at BOINC changes it) instead of "Claim it"; the Copy button names its own connector's command.
 func TestLinkedCardUpdatesTheKey(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	pid, _ := r.create()
 	r.bind(pid, "5")
@@ -404,6 +412,7 @@ func (r *pilotRig) chatAllowed(from string, n *nodeConn) bool {
 // request itself, under the routing lock, so no read made before the save can win. Saved the other way,
 // the request may go to any node at once, and with "My nodes first" its own node first.
 func TestWaitingRequestFollowsWhereRequestsRun(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, from, to string }{
 		{"to only my nodes", NodePrefAny, NodePrefOnly},
 		{"to anywhere", NodePrefOnly, NodePrefAny},
@@ -477,6 +486,7 @@ func TestWaitingRequestFollowsWhereRequestsRun(t *testing.T) {
 // The operations warning names science only as the reason a node serves no stranger's chat, not the
 // operator terms its operator may well have accepted (review of #221).
 func TestNoChatWhyScienceOnly(t *testing.T) {
+	t.Parallel()
 	n := &nodeConn{id: "n-1", routing: nodeRouting{rules: nodeRules{terms: true, science: true}}}
 	if why := noChatWhy(&route{class: ClassChat}, n, time.Now(), OperatorTermsVersion); why != whyScience {
 		t.Fatalf("why %q, want %q", why, whyScience)
@@ -489,6 +499,7 @@ func TestNoChatWhyScienceOnly(t *testing.T) {
 // The forms show no operator terms with the rules off, so choosing chat there records no acceptance: a
 // later start with the rules on finds none.
 func TestScienceOnlyWithChatRulesOff(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, func(c *Config) { c.ChatRulesOff = true })
 	for _, id := range []string{"gh:1", "gh:2", "gh:3"} {
 		r.addAccount(id, StatusActive)
@@ -562,6 +573,7 @@ func TestScienceOnlyWithChatRulesOff(t *testing.T) {
 // A model served only by nodes whose operators chose science only is refused for that reason, not for the
 // operator terms they accepted (review of #217).
 func TestScienceOnlyRefusalSaysSo(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:1", StatusActive)
 	r.addAccount("gh:2", StatusActive)
@@ -586,6 +598,7 @@ func TestScienceOnlyRefusalSaysSo(t *testing.T) {
 // other machines do not start serving chat on an approval that failed. A link that does not expire records
 // both.
 func TestExpiredLinkApprovalRecordsNothing(t *testing.T) {
+	t.Parallel()
 	var expire atomic.Bool
 	r := newLinkRig(t, func(c *Config) {
 		c.LinkNow = func() time.Time {
@@ -643,6 +656,7 @@ func calledFrom(fn string) bool {
 // does not let pilots chat, whatever another connector does, and for a linked user it keeps on science
 // (no_chat_users). The Copy target names connector and user unambiguously: connector ids hold no ':'.
 func TestConnectorCardSaysWhatItsPilotsServe(t *testing.T) {
+	t.Parallel()
 	for _, chat := range []bool{false, true} {
 		r := newLinkRig(t, func(c *Config) {
 			c.Connectors[0].PilotsChatEnabled = chat
@@ -675,6 +689,7 @@ func TestConnectorCardSaysWhatItsPilotsServe(t *testing.T) {
 // Pilots of a connector without self-service (an operator linked the user; no card) still show on the
 // account page, with their credit (review of #217).
 func TestPilotsWithoutACardShow(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil) // its connectors have no accounts section: no card
 	r.addAccount("gh:1", StatusActive)
 	if err := r.g.accounts.Link("gh:1", "boinc", "5", r.clock()); err != nil {
@@ -699,6 +714,7 @@ func TestPilotsWithoutACardShow(t *testing.T) {
 // An agent request of an account key waiting under "Only my nodes" may reach other people's nodes once
 // the account saves "Any node": the key's consent follows the setting as it is now (review of #221).
 func TestWaitingAgentFollowsConsent(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:1", StatusActive)
 	r.addAccount("gh:2", StatusActive)
@@ -735,6 +751,7 @@ func TestWaitingAgentFollowsConsent(t *testing.T) {
 // A form from a page opened while chat_rules_off hid the terms, sent after a restart with the rules on,
 // records no acceptance and chooses nothing (review of #221): its line names no terms version.
 func TestRulesOffFormsAfterRulesOn(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:1", StatusActive)
 	a, _, _ := r.g.accounts.Get("gh:1")

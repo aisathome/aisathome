@@ -22,6 +22,7 @@ func rsNode(id string, slots int) *nodeConn {
 // already taken, and while the run a request preempted earlier still holds its slot, that request
 // preempts no other: the check and the choice are one operation (#199).
 func TestRoutingStatePreemptFor(t *testing.T) {
+	t.Parallel()
 	a, b, c := rsNode("a", 1), rsNode("b", 1), rsNode("c", 1)
 	c.models[0].Roles = []string{"other"} // a node the request cannot use
 	rs := newRoutingStateForTest(a, b, c)
@@ -51,6 +52,7 @@ func TestRoutingStatePreemptFor(t *testing.T) {
 // Requests that look at once preempt one run between them: choosing a run and marking it taken are one
 // hold of the lock, so no two close its stop channel.
 func TestRoutingStatePreemptForConcurrent(t *testing.T) {
+	t.Parallel()
 	a := rsNode("a", 1)
 	rs := newRoutingStateForTest(a)
 	sr := rs.addScience(a)
@@ -77,6 +79,7 @@ func TestRoutingStatePreemptForConcurrent(t *testing.T) {
 // While a request is registered as waiting, a lower class leaves it the nodes it could use, and the
 // waiter that stops reports whether a lower class still waits, to be woken.
 func TestRoutingStateWaiting(t *testing.T) {
+	t.Parallel()
 	a := rsNode("a", 1)
 	rs := newRoutingStateForTest(a)
 	chat, sci := classRoute(ClassChat, "", 0), classRoute(ClassScience, "lab", 0)
@@ -99,6 +102,7 @@ func TestRoutingStateWaiting(t *testing.T) {
 
 // wakeAndKnown hands out the channel the next signal closes, and when a node last offered a model or role.
 func TestRoutingStateWakeAndKnown(t *testing.T) {
+	t.Parallel()
 	rs := newRoutingStateForTest()
 	at := time.Now()
 	rs.mu.Lock()
@@ -127,6 +131,7 @@ func TestRoutingStateWakeAndKnown(t *testing.T) {
 // register and applySweep call held (and register its other reads) under mu, so a hold set after the read
 // waits for the write and is not overwritten by it (TestSweepKeepsHold covers a hold set before the read).
 func TestRoutingStateReadsHoldsUnderLock(t *testing.T) {
+	t.Parallel()
 	rs := newRoutingStateForTest()
 	underLock := func(what string) {
 		t.Helper()

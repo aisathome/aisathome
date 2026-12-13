@@ -22,6 +22,7 @@ import (
 // Unrecorded guard holds are bounded: beyond maxUnrecorded every node is held (fail closed),
 // never one dropped. Recording drops only the hold that was written, not a newer one.
 func TestUnrecordedHolds(t *testing.T) {
+	t.Parallel()
 	var u unrecordedHolds
 	at := time.Now()
 	for i := 0; i < maxUnrecorded; i++ {
@@ -51,6 +52,7 @@ func TestUnrecordedHolds(t *testing.T) {
 // A held node gets no requests, so it counts in stats' held and in nothing else, and a hold
 // warns with its rule and time, not the node. The old fields of /v1/stats stay as they were.
 func TestHeldNodeIsNotOnline(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	s.node("a", "op", 0)
 	s.node("p", "op", 0).paused = true
@@ -108,6 +110,7 @@ func TestHeldNodeIsNotOnline(t *testing.T) {
 
 // Only held nodes: nothing can answer, and the warning says so.
 func TestOnlyHeldNodesWarnNoNodes(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	s.g.holdNode(s.node("h", "vol", 0), guard.Hit{Rule: "file-upload"}, "req")
 	found := false
@@ -122,6 +125,7 @@ func TestOnlyHeldNodesWarnNoNodes(t *testing.T) {
 // With an accounts file: a hold on record, and one it could not record yet, both list, the node
 // connected or not. The file's record wins over the same node's copy in memory.
 func TestHoldsListRecordedAndUnrecorded(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{})
 	defer g.Close()
 	store, err := OpenAccountStore(filepath.Join(t.TempDir(), "accounts.json"))
@@ -143,6 +147,7 @@ func TestHoldsListRecordedAndUnrecorded(t *testing.T) {
 
 // The daily history's count of nodes online leaves held nodes out too.
 func TestHistoryLeavesHeldNodesOut(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{HistorySample: 5 * time.Millisecond})
 	defer g.Close()
 	s := &stickyRig{t, g}
@@ -171,6 +176,7 @@ func TestHistoryLeavesHeldNodesOut(t *testing.T) {
 // writes the flag (applySweep), and holdNode sets the flag under the same lock (markHeld). With and without
 // an accounts file (the hold is then kept in memory).
 func TestSweepKeepsHold(t *testing.T) {
+	t.Parallel()
 	for _, rig := range []struct {
 		name string
 		new  func(*testing.T) *stickyRig
@@ -204,6 +210,7 @@ func TestSweepKeepsHold(t *testing.T) {
 // refuse writes for a long time (an older release on a newer file). With their host holds, without
 // evidence past its 14 days, and the file goes once every hold is recorded.
 func TestUnrecordedHoldsSurviveARestart(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), UnrecordedHoldsFile)
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	var u unrecordedHolds
@@ -271,6 +278,7 @@ func TestUnrecordedHoldsSurviveARestart(t *testing.T) {
 // A node's slots are shared by its models (nodeSlots): /v1/stats counts the largest model's, not
 // their sum, and the node is busy once that many requests run.
 func TestSlotsOfANodeWithTwoModels(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	n := s.node("n-twomodels", "vol", 0)
 	n.account = "acct"

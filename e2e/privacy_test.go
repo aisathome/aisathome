@@ -73,6 +73,7 @@ func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(
 func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
 func TestSecretsNeverReachNodeOrLogs(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	var seen []string
 	var mu sync.Mutex
@@ -191,6 +192,7 @@ func twoNodeRig(t *testing.T, homeHits, strangerHits *atomic.Int32) *rig {
 // has none, so the request is refused at once, with the user rule, whichever nodes are online; the
 // maintainer's config-token node is no exception any more.
 func TestPersonalDataRouting(t *testing.T) {
+	t.Parallel()
 	var home, stranger atomic.Int32
 	r := twoNodeRig(t, &home, &stranger)
 	ask := func(key, content string) (int, string) {
@@ -236,6 +238,7 @@ func TestPersonalDataRouting(t *testing.T) {
 // gateway reads it, and its trust fields change nothing: the formerly trusted node gets no personal
 // data, and a key once kept on trusted nodes is served by the volunteer's node too.
 func TestOldTrustConfigStarts(t *testing.T) {
+	t.Parallel()
 	var home, stranger atomic.Int32
 	var old gateway.Config
 	if err := json.Unmarshal([]byte(`{"node_tokens": {"home-token": {"operator": "owner", "trust": "trusted"}},
@@ -272,6 +275,7 @@ func TestOldTrustConfigStarts(t *testing.T) {
 // As personal data it waited for a trusted node; on a network of volunteers none came, and Qwen's
 // reviews of new files stalled (prod, 2026-10-31). Real personal data is refused.
 func TestNullHashReachesAVolunteerNode(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) { c.QueueTimeoutSec = 1 }, mockEngine(t, false))
 	ask := func(content string) int {
 		b, _ := json.Marshal(map[string]any{"model": "deep", "messages": []any{map[string]any{"role": "user", "content": content}}})
@@ -290,6 +294,7 @@ func TestNullHashReachesAVolunteerNode(t *testing.T) {
 }
 
 func TestPerUserLimits(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.Keys["owui-key"] = gateway.KeyInfo{User: "owui", ForwardUsers: true,
 			UserLimits: &gateway.UserLimits{RPM: 2, TokensPerDay: 10}}
@@ -333,6 +338,7 @@ func TestPerUserLimits(t *testing.T) {
 // With secrets being restored, only choice 0 is passed on: a node inventing choice indexes
 // gets neither extra held-back buffers nor extra answers to the user.
 func TestRestorerIgnoresInventedChoices(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, nil)
 	rawNodeWith(t, r, "inventive", "node-token", func(write func(protocol.Msg), _ func([]byte), m protocol.Msg) {
 		for i := 0; i < 50; i++ {
@@ -409,6 +415,7 @@ func caseEngine(t *testing.T) *httptest.Server {
 }
 
 func TestLinkBypassesStayClosed(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, caseEngine(t))
 	key := "restore-key" // the opt-in path; the default restores nothing
 	ask := func(n int, stream bool) string {
@@ -437,6 +444,7 @@ func TestLinkBypassesStayClosed(t *testing.T) {
 
 // On a route restricted to the user's own nodes nothing is redacted (the operator is the user).
 func TestOwnNodesSeeRealValues(t *testing.T) {
+	t.Parallel()
 	var seen []string
 	var mu sync.Mutex
 	r := newRigCfg(t, func(c *gateway.Config) {
@@ -474,6 +482,7 @@ func TestOwnNodesSeeRealValues(t *testing.T) {
 // Per-request thinking limits (the agent runner's settings) reach the node; invalid ones are
 // refused before any node sees the request.
 func TestReasoningBudgetReachesNode(t *testing.T) {
+	t.Parallel()
 	var seen []string
 	var mu sync.Mutex
 	r := newRig(t, echoEngine(t, &seen, &mu))
@@ -518,6 +527,7 @@ func TestReasoningBudgetReachesNode(t *testing.T) {
 // Newer credential formats (agents read them from .env files and CI configs) and template
 // arguments the gateway does not use never reach a node; the template switches it renders do.
 func TestNewerSecretsAndTemplateArgsNeverReachNode(t *testing.T) {
+	t.Parallel()
 	var seen []string
 	var mu sync.Mutex
 	r := newRig(t, echoEngine(t, &seen, &mu))

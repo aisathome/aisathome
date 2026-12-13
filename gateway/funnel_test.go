@@ -15,6 +15,7 @@ import (
 // a first connection; a node without an account linked to an account counts as linked, and the same
 // machine under its new id is not connected "for the first time" again. The counters survive a reopen.
 func TestFunnelCounts(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "accounts.json")
 	s, err := OpenAccountStore(path)
 	if err != nil {
@@ -105,6 +106,7 @@ func TestFunnelCounts(t *testing.T) {
 
 // Days older than funnelKeepDays are dropped when a new day starts.
 func TestFunnelKeepsDays(t *testing.T) {
+	t.Parallel()
 	var f AccountsFile
 	t0 := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	f.funnelDay(t0).Anon++
@@ -130,6 +132,7 @@ func writeSiteStats(t *testing.T, path string, days map[string]any) {
 // file and the gateway's own; days before the gateway's counters show none; the summary leaves the
 // project's own nodes out; the page shows no node or account.
 func TestOpsFunnelCard(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	stats := filepath.Join(dir, "stats.json")
 	g, err := New(Config{StateDir: dir, SiteStatsFile: stats,
@@ -221,6 +224,7 @@ func TestOpsFunnelCard(t *testing.T) {
 
 // The statistics file is reread only when it changes; a broken one is reported, not shown as zeros.
 func TestSiteStatsCache(t *testing.T) {
+	t.Parallel()
 	var c siteStatsCache
 	if _, err := c.read(""); err == nil {
 		t.Fatal("no path: no error")
@@ -244,6 +248,7 @@ func TestSiteStatsCache(t *testing.T) {
 // hijacked connections): once Close has returned, it writes nothing more to the accounts file (CI,
 // 2026-11-25: a first connection written during a test's cleanup broke the removal of its directory).
 func TestNoAccountsWriteAfterClose(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	file := filepath.Join(dir, "accounts.json")
 	g, err := New(Config{Accounts: &AccountsConfig{File: file, PublicURL: "https://site.test",

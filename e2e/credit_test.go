@@ -66,6 +66,7 @@ func near(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
 
 // The gateway counts the tokens itself: the node's claims change nothing.
 func TestCreditCountedByGateway(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) { c.TokenizerFile = miniTokenizer }, lyingEngine(t))
 	tok, err := gateway.LoadTokenizer(miniTokenizer, "")
 	if err != nil {
@@ -99,6 +100,7 @@ func TestCreditCountedByGateway(t *testing.T) {
 // Without a tokenizer: the node's counts, clamped, marked counted "node"; the cache is still
 // the gateway's decision.
 func TestCreditWithoutTokenizer(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, mockEngine(t, false)) // reports 12 prompt tokens, 8 of them cached, 3 out
 	ask(t, r, "user-key", chatBody)
 	u := waitUsage(t, r, 1)[0]
@@ -127,6 +129,7 @@ func convBody(system string, turns ...string) string {
 // A prompt counts as cached only up to what the same node served the same requester just
 // before.
 func TestCreditCacheDecidedByGateway(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) { c.TokenizerFile = miniTokenizer }, lyingEngine(t))
 	sys := strings.Repeat("You are a careful assistant who answers briefly. ", 40)
 	ask(t, r, "user-key", convBody(sys, "first question"))
@@ -203,6 +206,7 @@ func gunzipURL(t *testing.T, u string) (string, string) {
 // account page; anonymous until a username is set; then on the leaderboard and in the
 // exports, and off them again when it is cleared.
 func TestCreditVolunteerFlow(t *testing.T) {
+	t.Parallel()
 	a := newAcctRigNodes(t, 100, nil, func(c *gateway.Config) {
 		c.TokenizerFile = miniTokenizer
 		c.StatsRefresh = time.Nanosecond
@@ -305,6 +309,7 @@ func fetch(t *testing.T, u string) string {
 // Credit survives a restart (state_dir), and config-token nodes earn for their operator,
 // apart from volunteers.
 func TestCreditSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	state := t.TempDir()
 	mod := func(c *gateway.Config) { c.StateDir = state; c.StatsRefresh = time.Nanosecond }
 	r := newRigCfg(t, mod, mockEngine(t, false))
@@ -333,6 +338,7 @@ func TestCreditSurvivesRestart(t *testing.T) {
 // An answer that breaks off on the node's side earns nothing, though its partial use is
 // logged (TestGuardStopsDangerousToolCalls checks the same for a blocked answer).
 func TestCreditOnlyForDeliveredAnswers(t *testing.T) {
+	t.Parallel()
 	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if health(w, r) {
 			return
@@ -358,6 +364,7 @@ func TestCreditOnlyForDeliveredAnswers(t *testing.T) {
 // No credit if no value is delivered: a cancelled answer earns credit only
 // for what reached the client, and nothing at all, not even for its prompt, if nothing did.
 func TestCreditOnlyForWhatReachedTheClient(t *testing.T) {
+	t.Parallel()
 	stream := `{"model":"deep","stream":true,"messages":[{"role":"user","content":"hi"}]}`
 	has := func(s string) func([]byte) bool { return func(p []byte) bool { return strings.Contains(string(p), s) } }
 	for _, c := range []struct {
@@ -438,6 +445,7 @@ func wantDelivered(t *testing.T, u map[string]any, delivered string) {
 // the client: a cancelled answer earns nothing for it, and for text it released in part, only
 // for that part, counted as the node wrote it (external review, 2026-10-18).
 func TestCreditOnlyForTextTheRestorerReleased(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, first, delivered string }{
 		{"all held back", "sk-proj-AI", ""},
 		{"partly released", "Hello sk-proj-AI", "Hello "},
@@ -470,6 +478,7 @@ func TestCreditOnlyForTextTheRestorerReleased(t *testing.T) {
 // 2026-10-18). With secrets restored, text held back to the end of the stream counts once it
 // was written.
 func TestClientGoneDuringTheEnd(t *testing.T) {
+	t.Parallel()
 	stream := `{"model":"deep","stream":true,"messages":[{"role":"user","content":"hi"}]}`
 	atDone := func(p []byte) bool { return strings.Contains(string(p), "[DONE]") }
 	withSecret, _ := json.Marshal(map[string]any{"model": "deep", "stream": true,

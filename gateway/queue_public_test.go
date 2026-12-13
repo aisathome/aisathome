@@ -55,6 +55,7 @@ func (r *taskRig) publicQueue() (int, string, map[string]any) {
 // lease, error or raw evidence; malformed values are left out. A project without public_queue, or
 // none, answers 404, and no key is needed.
 func TestPublicQueueHasPublicFieldsOnly(t *testing.T) {
+	t.Parallel()
 	r := publicRig(t)
 	mk := func(id string, spec map[string]any) {
 		r.p2m("", map[string]any{"id": id, "kind": "other", "title": "prove2me t5 secret title", "created_by": "owner", "spec": spec})
@@ -152,6 +153,7 @@ func TestPublicQueueHasPublicFieldsOnly(t *testing.T) {
 // A task with the typed fields shows its role and labels on the public queue, and
 // its spec is not read even when it says otherwise; one without them still shows its spec's fields.
 func TestPublicQueueReadsTypedFields(t *testing.T) {
+	t.Parallel()
 	r := publicRig(t)
 	r.p2m("", map[string]any{"id": "t6-p2m-a146ce-s2-h03", "kind": "other", "created_by": "owner", "role": "hole",
 		"labels": map[string]string{"trial": "t6", "leaf": "p2m-a146ce", "group": "open", "theorem": "CodedSorting.prop_7_1",
@@ -182,6 +184,7 @@ func TestPublicQueueReadsTypedFields(t *testing.T) {
 // cached_tokens and steps come through; a result without cached_tokens has none in the view (not a
 // 0, which would claim no cache reads), a reported 0 stays 0, and a negative count is refused.
 func TestPublicQueueCachedTokens(t *testing.T) {
+	t.Parallel()
 	r := publicRig(t)
 	done := func(id string, result map[string]any) int {
 		r.p2m("", map[string]any{"id": id, "kind": "other", "created_by": "owner", "spec": p2mSpec("C12", "InsiderDonations.price_recast",
@@ -229,6 +232,7 @@ func TestPublicQueueCachedTokens(t *testing.T) {
 
 // The queue's tasks stay private: the existing list still needs the key.
 func TestPublicQueueLeavesTheTaskListPrivate(t *testing.T) {
+	t.Parallel()
 	r := publicRig(t)
 	if w, _ := r.call("GET", p2mTasks, "", nil); w.Code != http.StatusUnauthorized {
 		t.Fatalf("task list without a key: HTTP %d", w.Code)
@@ -256,6 +260,7 @@ func (b *blockingWriter) Write(p []byte) (int, error) {
 // A reader that never takes its bytes holds up nobody else: the cache lock covers the build, not
 // the write (review 2026-11-14: a slow client could block every project's public queue).
 func TestPublicQueueSlowReaderBlocksNobody(t *testing.T) {
+	t.Parallel()
 	r := publicRig(t)
 	bw := &blockingWriter{h: http.Header{}, entered: make(chan struct{}, 1), release: make(chan struct{})}
 	defer close(bw.release)

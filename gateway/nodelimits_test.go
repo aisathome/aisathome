@@ -2,9 +2,9 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,12 +13,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/protocol"
 	"github.com/coder/websocket"
 )
 
 // A node announces at most maxSlots slots per model; the reference node announces one.
 func TestHelloSlotsBounded(t *testing.T) {
+	t.Parallel()
 	hello := func(slots int) protocol.Msg {
 		return protocol.Msg{NodeID: "x", Models: []protocol.ModelInfo{{Name: "m", Slots: slots}}}
 	}
@@ -34,6 +36,7 @@ func TestHelloSlotsBounded(t *testing.T) {
 
 // Each frame type has its limit, and a queued message keeps only what its relay reads.
 func TestFrameLimitsByType(t *testing.T) {
+	t.Parallel()
 	if frameLimit(protocol.TypeChunk) != maxChunkBytes+4<<10 || frameLimit(protocol.TypeDone) != maxControlFrame ||
 		frameLimit(protocol.TypeHeartbeat) != maxControlFrame || frameLimit("other") != maxControlFrame ||
 		frameLimit(protocol.TypeError) != maxErrorFrame || maxFrame < maxErrorFrame || maxFrame < maxHelloFrame {
@@ -59,6 +62,7 @@ func TestFrameLimitsByType(t *testing.T) {
 // deliverGrace it is not queued and the request is given up on, with the budget as the reason.
 // The budgets get back what the relay takes, and all of a request's share once it is finished.
 func TestQueueBudgets(t *testing.T) {
+	t.Parallel()
 	var nodeQ, totalQ atomic.Int64
 	newReq := func() *pendingReq {
 		p := newPendingReq()
@@ -149,6 +153,7 @@ func TestQueueBudgets(t *testing.T) {
 // keeps up goes through whole: the request's budget fills, but its relay drains it, so nothing is
 // given up on.
 func TestQueueBudgetBurstThatDrains(t *testing.T) {
+	t.Parallel()
 	var nodeQ, totalQ atomic.Int64
 	p := newPendingReq()
 	p.nodeQ, p.totalQ = &nodeQ, &totalQ
@@ -178,6 +183,7 @@ func TestQueueBudgetBurstThatDrains(t *testing.T) {
 // Readers of different nodes reserve from the gateway's budget at once: together they never
 // exceed it.
 func TestGatewayBudgetIsAtomic(t *testing.T) {
+	t.Parallel()
 	var totalQ, peak atomic.Int64
 	const size = maxQueuedTotal / 8
 	var wg sync.WaitGroup
@@ -254,6 +260,7 @@ func waitGone(t *testing.T, n *nodeConn, what string) {
 // request's budget and no more: the request is given up on, and the node's other messages are
 // still read (its reader never waits on the stalled request).
 func TestNodeFloodingAStalledRequest(t *testing.T) {
+	t.Parallel()
 	g, srv := limitsGateway(t)
 	_, write, n := rawNode(t, g, srv, "flood")
 	p := g.newPending(n) // a request whose relay never takes anything: its client stalled
@@ -294,6 +301,7 @@ func TestNodeFloodingAStalledRequest(t *testing.T) {
 // A frame larger than its type allows ends the node's connection before anything is queued; an
 // error frame within its limit is kept with its text cut to maxErrorText.
 func TestNodeOversizedFrames(t *testing.T) {
+	t.Parallel()
 	pad := func(n int) string { return strings.Repeat("x", n) }
 	small := json.RawMessage(`{"choices":[]}`)
 	for _, c := range []struct {
@@ -359,6 +367,7 @@ func TestNodeOversizedFrames(t *testing.T) {
 // An answer may hold at most its byte budget: by its chunks, more with logprobs, never more than
 // maxStreamed, also for a max_tokens so large that the multiplication would overflow.
 func TestStreamBudget(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		chunks   int
 		logprobs bool
@@ -379,6 +388,7 @@ func TestStreamBudget(t *testing.T) {
 // A request given up on because the gateway's or its node's queue budget stayed full ends its
 // stream with an error event that says so, not as a slow client and not cut off silently.
 func TestQueueBudgetEndsStreamWithError(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		fill func(g *Gateway, n *nodeConn)
@@ -420,15 +430,14 @@ func TestQueueBudgetEndsStreamWithError(t *testing.T) {
 				}
 			}()
 			var n *nodeConn
-			for deadline := time.Now().Add(5 * time.Second); n == nil; time.Sleep(5 * time.Millisecond) {
-				if time.Now().After(deadline) {
-					t.Fatal("node did not connect")
-				}
+			testkit.Eventually(t, "the node to connect", func() bool {
 				g.editRoutingForTest(func(rs *routingView) { n = rs.node["q"] })
-			}
+				return n != nil
+			})
 			req, _ := http.NewRequest("POST", srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"deep","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
 			req.Header.Set("Authorization", "Bearer user-key")
 			done := make(chan string, 1)
+			gotFirst := make(chan struct{}) // closed once the client has the first chunk
 			go func() {
 				resp, err := http.DefaultClient.Do(req)
 				if err != nil {
@@ -436,23 +445,38 @@ func TestQueueBudgetEndsStreamWithError(t *testing.T) {
 					return
 				}
 				defer resp.Body.Close()
-				b, _ := io.ReadAll(resp.Body)
-				done <- string(b)
+				var out []byte
+				buf := make([]byte, 4096)
+				for first := false; ; {
+					k, err := resp.Body.Read(buf)
+					out = append(out, buf[:k]...)
+					if !first && bytes.Contains(out, []byte("first")) {
+						first = true
+						close(gotFirst)
+					}
+					if err != nil {
+						break
+					}
+				}
+				done <- string(out)
 			}()
 			id := <-reqID
 			write(protocol.Msg{Type: protocol.TypeChunk, ReqID: id, Data: json.RawMessage(`{"choices":[{"index":0,"delta":{"content":"first"}}]}`)})
-			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) { // the answer started
+			testkit.Eventually(t, "the first chunk to be taken off the queue", func() bool {
 				n.mu.Lock()
 				p := n.pending[id]
 				n.mu.Unlock()
-				if p != nil && len(p.ch) == 0 && n.queued.Load() == 0 {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("first chunk not taken")
-				}
+				return p != nil && len(p.ch) == 0 && n.queued.Load() == 0
+			})
+			// The answer started: the client has the first chunk, so the gateway can no longer answer
+			// with an error status (before that, a full queue is a plain 503).
+			select {
+			case <-gotFirst:
+			case out := <-done:
+				t.Fatalf("the stream ended before the second chunk: %s", out)
+			case <-time.After(testkit.D(10 * time.Second)):
+				t.Fatal("the client did not get the first chunk")
 			}
-			time.Sleep(50 * time.Millisecond)
 			c.fill(g, n)
 			write(protocol.Msg{Type: protocol.TypeChunk, ReqID: id, Data: json.RawMessage(`{"choices":[{"index":0,"delta":{"content":"second"}}]}`)})
 			select {

@@ -22,6 +22,7 @@ import (
 )
 
 func TestEngineErrorKind(t *testing.T) {
+	t.Parallel()
 	for chunk, want := range map[string]string{
 		`{"choices":[{"index":0,"delta":{"content":"an \"error\" in the text"}}]}`:                                       "",
 		`{"choices":[{"index":0,"delta":{"content":"x"}}]}`:                                                              "",
@@ -41,6 +42,7 @@ func TestEngineErrorKind(t *testing.T) {
 // refused before one. The counts reach the state dir, name no prompt, error text or user, and the CLI
 // reads them (cmd/aisathome-gateway).
 func TestFailureCountsFromRequests(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	g := newTestGateway(t, Config{StateDir: dir, DefaultMaxTokens: 100, MaxMaxTokens: 1000,
 		Keys:       map[string]KeyInfo{"user-key": {User: "alice"}},
@@ -192,6 +194,7 @@ func TestFailureCountsFromRequests(t *testing.T) {
 // attemptKinds tells the client's leaving, preemption, a guard stop and the gateway's own busy state
 // apart from the node's failures.
 func TestAttemptKinds(t *testing.T) {
+	t.Parallel()
 	gone, cancel := context.WithCancel(context.Background())
 	cancel()
 	live := context.Background()

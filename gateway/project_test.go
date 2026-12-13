@@ -74,6 +74,7 @@ func (s *stickyRig) next(got chan placed) placed {
 // When the one node frees up, the waiting requests get it in the order chat, agent, science,
 // although they arrived in the opposite order.
 func TestPriorityOrder(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	a := s.node("a", "op", 0)
 	a.inflight = 1 // busy with someone's request
@@ -101,6 +102,7 @@ func TestPriorityOrder(t *testing.T) {
 // A science request never takes a node that a waiting user request could use, even when it
 // looks before the user request wakes up; a node the user request cannot use stays open to it.
 func TestScienceNeverDelaysWaitingUser(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	a := s.node("a", "op", 0)
 	a.inflight = 1
@@ -144,6 +146,7 @@ func TestScienceNeverDelaysWaitingUser(t *testing.T) {
 // fits, waits for the larger node (pick's threshold is its full need): lower classes must not
 // leave the smaller node idle for it. The larger node still goes to the chat when it frees.
 func TestYieldOnlyNodesTheWaiterWouldTake(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	small := s.node("small", "op", 81920)
 	big := s.node("big", "op", 196608)
@@ -175,6 +178,7 @@ func TestYieldOnlyNodesTheWaiterWouldTake(t *testing.T) {
 // A project occupies at most its share of the nodes that may serve it (rounded down, at
 // least one); people's requests still get the rest; freeing a node lets the project back in.
 func TestProjectShareCap(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	for _, id := range []string{"a", "b", "c"} {
 		s.node(id, "op", 0)
@@ -210,6 +214,7 @@ func TestProjectShareCap(t *testing.T) {
 }
 
 func TestShareCap(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		share      float64
 		pool, want int
@@ -221,6 +226,7 @@ func TestShareCap(t *testing.T) {
 }
 
 func TestProjectConfigChecked(t *testing.T) {
+	t.Parallel()
 	h := strings.Repeat("ab", 32)
 	ok := Project{ID: "lab", KeySHA256: []string{h}, MaxNodeShare: 0.7, DailyTokens: 1000}
 	if _, err := newProjectTable([]Project{ok}); err != nil {
@@ -249,6 +255,7 @@ func TestProjectConfigChecked(t *testing.T) {
 // The ops page shows the first configured project by default, and lists them in the config's order:
 // prove2me (2026-11-11), configured after lab, sorted before it and took the page's default.
 func TestOpsProjectsKeepTheConfigOrder(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{Projects: []Project{
 		{ID: "lab", KeySHA256: []string{keyHash(testProjectKey)}},
 		{ID: "prove2me", KeySHA256: []string{keyHash(otherProjectKey)}},

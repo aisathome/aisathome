@@ -58,6 +58,7 @@ func statsJSON(t *testing.T, r *rig, path string) map[string]any {
 // after an account is over its budget, and stops at its own. Its answers name the node; the
 // usage log and /v1/stats count it as science, under the project.
 func TestProjectKeyHasItsOwnQuota(t *testing.T) {
+	t.Parallel()
 	a := newAcctRigWith(t, 100, func(c *gateway.AccountsConfig) { c.Limits.TokensPerDay = 40 }, withProjects)
 	s, _ := a.signIn(t, 9)
 	_, page := a.createKey(t, s)
@@ -137,6 +138,7 @@ func TestProjectKeyHasItsOwnQuota(t *testing.T) {
 // With one busy node, requests that wait are served chat first, then agents, then science,
 // although the science request came first: it never delays a waiting person's request.
 func TestScienceWaitsBehindPeople(t *testing.T) {
+	// Not parallel: it counts the process's goroutines waiting for a slot (waitingRequests), which other tests' gateways add to.
 	r := newRigCfg(t, func(c *gateway.Config) {
 		withProjects(c)
 		c.Keys["owui-key"] = gateway.KeyInfo{User: "owui", ForwardUsers: true}
@@ -212,6 +214,7 @@ func TestScienceWaitsBehindPeople(t *testing.T) {
 // /v1/stats/history is public and holds aggregates only: per day and class, no users, keys,
 // nodes or operators.
 func TestHistoryEndpoint(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, withProjects, mockEngine(t, false))
 	for _, key := range []string{"user-key", projectKey} {
 		if c, _ := ask(t, r, key, chatBody); c != 200 {

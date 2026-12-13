@@ -12,6 +12,7 @@ import (
 )
 
 func TestRulesFor(t *testing.T) {
+	t.Parallel()
 	g := newStickyRig(t).g
 	for _, c := range []struct {
 		name  string
@@ -32,6 +33,7 @@ func TestRulesFor(t *testing.T) {
 // A draft of the operator terms is accepted by nobody: not on the account page, not by config, not by a
 // connector. Only the requester's own nodes serve people's requests until the final text ships.
 func TestDraftTermsNeverCount(t *testing.T) {
+	t.Parallel()
 	const draft = "draft-2026-12-01"
 	s, err := OpenAccountStore(filepath.Join(t.TempDir(), "accounts.json"))
 	if err != nil {
@@ -58,6 +60,7 @@ func TestDraftTermsNeverCount(t *testing.T) {
 
 // The routing rule: which nodes people's requests and science may use.
 func TestChatRulesAllow(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	now := time.Now()
 	mk := func(id string, terms bool) *nodeConn {
@@ -99,6 +102,7 @@ func TestChatRulesAllow(t *testing.T) {
 
 // A pilot (a stranger's machine bound to an account) is never "one's own" for the rules either.
 func TestChatRulesPilotNotOwn(t *testing.T) {
+	t.Parallel()
 	s := newStickyRig(t)
 	n := s.node("p-000000000001", "op-me", 0)
 	n.pilot, n.deadline = "p-000000000001", time.Now().Add(time.Hour)
@@ -115,6 +119,7 @@ func TestChatRulesPilotNotOwn(t *testing.T) {
 }
 
 func TestOperatorTermsPersist(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "accounts.json")
 	s, err := OpenAccountStore(path)
 	if err != nil {
@@ -155,6 +160,7 @@ func TestOperatorTermsPersist(t *testing.T) {
 }
 
 func TestConnectorTermsMapsTheUser(t *testing.T) {
+	t.Parallel()
 	s, err := OpenAccountStore(filepath.Join(t.TempDir(), "accounts.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -193,6 +199,7 @@ func TestConnectorTermsMapsTheUser(t *testing.T) {
 
 // A withdrawal is not undone by a connector resending an acceptance from before it.
 func TestConnectorTermsAfterWithdrawal(t *testing.T) {
+	t.Parallel()
 	s, err := OpenAccountStore(filepath.Join(t.TempDir(), "accounts.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -217,6 +224,7 @@ func TestConnectorTermsAfterWithdrawal(t *testing.T) {
 
 // The approved text, word for word where the tests can see it, and its version is final.
 func TestOperatorTermsText(t *testing.T) {
+	t.Parallel()
 	if !termsFinal(OperatorTermsVersion) || OperatorTermsVersion != "2026-11-19" {
 		t.Fatalf("version %q", OperatorTermsVersion)
 	}
@@ -240,6 +248,7 @@ func TestOperatorTermsText(t *testing.T) {
 // that is not a listed proxy cannot claim another address (for the per-address node limit, email
 // sign-in's limits, connectors' allow_from).
 func TestClientIPTrustedProxies(t *testing.T) {
+	t.Parallel()
 	g := &Gateway{}
 	var err error
 	if g.proxies, err = parsePrefixes([]string{"10.89.0.0/24", "192.0.2.10"}); err != nil {
@@ -277,6 +286,7 @@ func TestClientIPTrustedProxies(t *testing.T) {
 // the account has accepted the current version already or switched to science only; an outdated
 // acceptance is renewed.
 func TestAcceptOnNodeCreate(t *testing.T) {
+	t.Parallel()
 	s, err := OpenAccountStore(filepath.Join(t.TempDir(), "accounts.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -322,6 +332,7 @@ func TestAcceptOnNodeCreate(t *testing.T) {
 // A link approved before the account withdrew does not record its choice over that withdrawal, even when
 // the account chose chat and API again (without accepting) in between; an approval after it does.
 func TestLinkChoiceAfterWithdrawal(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	now := time.Now().UTC()
 	s.SignIn("gh:8", now)

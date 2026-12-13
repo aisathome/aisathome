@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aisathome/aisathome/internal/testkit"
 )
 
 // openUnder lists the files this process has open under dir (Linux; nil elsewhere).
@@ -32,11 +34,8 @@ func openUnder(t *testing.T, dir string) []string {
 // settled waits until no more goroutines run than before (background work that was started and
 // stopped needs a moment to return) and reports the count.
 func settled(before int) int {
-	n := runtime.NumGoroutine()
-	for deadline := time.Now().Add(3 * time.Second); n > before && time.Now().Before(deadline); n = runtime.NumGoroutine() {
-		time.Sleep(10 * time.Millisecond)
-	}
-	return n
+	testkit.Within(3*time.Second, 10*time.Millisecond, func() bool { return runtime.NumGoroutine() <= before })
+	return runtime.NumGoroutine()
 }
 
 // startupConfig has every part that starts background work: accounts with email sign-in (the mail
@@ -51,6 +50,8 @@ func startupConfig(dir string) Config {
 
 // A gateway that fails at any step of its start leaves no goroutine and no open file behind; one
 // that started and closed neither (refactor review 2026-11-17, finding 4).
+//
+// Serial: it counts the process's goroutines, which parallel tests would change.
 func TestGatewayStartupCleanup(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for _, tc := range []struct {

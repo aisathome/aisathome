@@ -35,6 +35,7 @@ func prepared(t *testing.T, g *Gateway, c *chatCaller, content string, extra map
 // Preparation runs in an order the answer depends on: routing and the guards read what the user
 // wrote, and everything a node or the sticky routing sees comes from the redacted request.
 func TestChatPrepareOrder(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{})
 	defer g.Close()
 	c := &chatCaller{acct: KeyInfo{User: "alice"}, userKey: "alice", class: ClassAgent, charge: []string{"alice"}}
@@ -70,6 +71,7 @@ func TestChatPrepareOrder(t *testing.T) {
 
 // A science project's rules reach the route: its share of nodes, its queue time, its class.
 func TestChatPrepareProject(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{})
 	defer g.Close()
 	c := &chatCaller{acct: KeyInfo{User: "p"}, userKey: "p", class: ClassScience, charge: []string{"p"},
@@ -84,6 +86,7 @@ func TestChatPrepareProject(t *testing.T) {
 // When the gateway's own buffers are full the client hears 503 and comes back: no other node is
 // tried, since none would do better.
 func TestChatGatewayBusyIsNotRetried(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{Keys: map[string]KeyInfo{"user-key": {User: "alice"}},
 		NodeTokens: map[string]NodeToken{"node-token": {Operator: "op1", OperatorTerms: OperatorTermsVersion}}})
 	defer g.Close()

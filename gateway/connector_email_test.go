@@ -47,6 +47,7 @@ const runNote = "Our BOINC project will have this email. Use the same email as y
 // The form starts with the account's verified contact address and says why the address matters. Without
 // mail, only an address the gateway knows is the account's is taken.
 func TestRunAddressPrefilledAndKnown(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:1", StatusActive)
 	page := r.page("gh:1")
@@ -82,6 +83,7 @@ func TestRunAddressPrefilledAndKnown(t *testing.T) {
 // With mail: the address an email account signs in with goes at once; any other address waits for the
 // code mailed to it, and only the right code makes the request.
 func TestRunAddressCheckedByCode(t *testing.T) {
+	t.Parallel()
 	r := newMailLinkRig(t, func(c *Config) { c.Connectors[0].Accounts.TermsURL = "https://boinc.test/terms" })
 	// An email account, typing its sign-in address (another spelling of the same Gmail box).
 	r.addAccount("em:1", StatusActive)
@@ -200,6 +202,7 @@ func TestRunAddressCheckedByCode(t *testing.T) {
 // claim, which links that user with its address and password. The password goes to the connector as
 // BOINC's hash only, and nothing of it stays.
 func TestEmailTakenOffersPasswordLink(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:42", StatusActive)
 	r.run("gh:42", nil)
@@ -266,6 +269,7 @@ func TestEmailTakenOffersPasswordLink(t *testing.T) {
 // A link made before real addresses (a made-up one) is still shown, with its login, a hint that its
 // credit stays apart and the steps to change it; "Show my BOINC password" still names the made-up address.
 func TestLegacyPrivateAddressHint(t *testing.T) {
+	t.Parallel()
 	r := newLinkRig(t, nil)
 	r.addAccount("gh:42", StatusActive)
 	r.legacyLink("gh:42", "900", false)
@@ -297,6 +301,7 @@ func TestLegacyPrivateAddressHint(t *testing.T) {
 // Migration 8: a pending request with the person's own address from before the address check fails (no
 // unchecked address reaches the connector), one with a made-up address stays; failed requests get a reason.
 func TestConnectorRequestsMigration8(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := openScienceDBWith(dir, scienceMigrations[:7])
 	if err != nil {

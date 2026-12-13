@@ -101,6 +101,7 @@ func unavailable(t *testing.T, code int, what string) {
 
 // The background sweep replaces stale memory by itself; nothing waits for a call.
 func TestSweepReadsAgainAfterAFailedWrite(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, t.TempDir())
 	r.create("T-A", "p2m-v7")
 	r.diskFull(anyFile)
@@ -117,6 +118,7 @@ func TestSweepReadsAgainAfterAFailedWrite(t *testing.T) {
 // Every call that changes a task: with a full disk or a read-only directory it answers 503, changes
 // nothing, not in memory and not after a restart, and works when repeated afterwards.
 func TestEveryCallReportsAFailedWrite(t *testing.T) {
+	t.Parallel()
 	calls := []struct {
 		name string
 		do   func(r *taskRig, lease string) int
@@ -201,6 +203,7 @@ func TestEveryCallReportsAFailedWrite(t *testing.T) {
 // The answer of a refused write says to come back; the runner reads any 5xx that way and keeps its
 // result.
 func TestFailedWriteAnswer(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, t.TempDir())
 	r.diskFull(anyFile)
 	w, out := r.call("POST", tasksPath, testProjectKey, newTask("N", "p2m-v7"))
@@ -216,6 +219,7 @@ func TestFailedWriteAnswer(t *testing.T) {
 
 // A disk that does not answer is a 503, never an empty queue, and comes back by itself.
 func TestUnreadableQueueIsNotEmpty(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory modes")
 	}
@@ -251,6 +255,7 @@ func TestUnreadableQueueIsNotEmpty(t *testing.T) {
 // A lease that expires while nothing can be written stays as the disk has it; when the disk is back
 // the sweep gives it back, and its worker takes it back without losing the try.
 func TestLeaseExpiresDuringFailedWrites(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	r := newTaskRig(t, dir)
 	r.create("T-A", "p2m-v7")
@@ -277,6 +282,7 @@ func TestLeaseExpiresDuringFailedWrites(t *testing.T) {
 // A list during a fault tries a failing write once per sweep, not once per chain: each try after a
 // failed write reads the whole queue again.
 func TestListDuringAFaultStaysCheap(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, t.TempDir())
 	r.create("T1.a-A", "p2m-v7")
 	r.create("T2.a-A", "p2m-v7")

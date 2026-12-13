@@ -8,6 +8,7 @@ import (
 )
 
 func TestReadNodeChecks(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	at := func(d time.Duration) string { return now.Add(-d).Format(time.RFC3339Nano) }
 	log := strings.Join([]string{

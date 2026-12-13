@@ -91,6 +91,7 @@ func at(t time.Time) *time.Time { return &t }
 // (6 h by default), at the last task's end; not while a proof task or a submission is queued or
 // leased, not before the idle time, and not with no finished task.
 func TestCampaignAutoFinish(t *testing.T) {
+	t.Parallel()
 	r := autoRig(t, p2mAuto())
 	t0 := r.now
 	r.putCamp("prove2me", "t11", CampaignRunning, nil)
@@ -159,6 +160,7 @@ func TestCampaignAutoFinish(t *testing.T) {
 // sweep finishes it again after that task's end; a repeated create, a task for a campaign that is not
 // finished, and a project without campaign_auto_finish reopen nothing.
 func TestCampaignAutoFinishReopen(t *testing.T) {
+	t.Parallel()
 	r := autoRig(t, p2mAuto())
 	t0 := r.now
 	r.putCamp("prove2me", "t11", CampaignRunning, nil)
@@ -228,6 +230,7 @@ func ptr[T any](v T) *T { return &v }
 // (or by a new plan) is not finished under it; its ended_at is never before its started_at; and a
 // campaign that changed after the sweep read it is left alone.
 func TestCampaignAutoFinishGuards(t *testing.T) {
+	t.Parallel()
 	r := autoRig(t, &CampaignAutoFinish{Labels: []string{"trial"}, IdleHours: 2})
 	t0 := r.now
 	r.addTask("prove2me", "t11-a", map[string]string{"trial": "t11"}, 201)
@@ -265,6 +268,7 @@ func TestCampaignAutoFinishGuards(t *testing.T) {
 
 // After a restart the sweep reads the queue from disk.
 func TestCampaignAutoFinishSweepsAfterRestart(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	projects := []Project{{ID: "prove2me", KeySHA256: []string{keyHash(testProjectKey)}, CampaignAutoFinish: p2mAuto()}}
 	now := time.Date(2026, 11, 24, 18, 0, 0, 0, time.UTC)
@@ -293,6 +297,7 @@ func TestCampaignAutoFinishSweepsAfterRestart(t *testing.T) {
 
 // The gateway's background loop runs the sweep (real clock, an idle time of about a second).
 func TestCampaignAutoFinishLoop(t *testing.T) {
+	t.Parallel()
 	g := newTestGateway(t, Config{StateDir: t.TempDir(), CampaignSweepEvery: 20 * time.Millisecond, Projects: []Project{{ID: "prove2me", KeySHA256: []string{keyHash(testProjectKey)},
 		CampaignAutoFinish: &CampaignAutoFinish{Labels: []string{"trial"}, IdleHours: 1.0 / 3600}}}})
 	defer g.Close()
@@ -323,6 +328,7 @@ func TestCampaignAutoFinishLoop(t *testing.T) {
 
 // campaign_auto_finish is checked with the config.
 func TestCampaignAutoFinishConfig(t *testing.T) {
+	t.Parallel()
 	base := func(af *CampaignAutoFinish) []Project {
 		return []Project{{ID: "p", KeySHA256: []string{keyHash(testProjectKey)}, CampaignAutoFinish: af}}
 	}
@@ -369,6 +375,7 @@ func TestCampaignAutoFinishConfig(t *testing.T) {
 }
 
 func TestTaskCampaigns(t *testing.T) {
+	t.Parallel()
 	names := []string{"trial", "campaign"}
 	for _, c := range []struct {
 		labels map[string]string

@@ -39,6 +39,7 @@ func (r *taskRig) createWith(id, kind string, extra map[string]any) (int, string
 // The claim order without classes: tasks that came back first, then the client's order, then age;
 // the list shows the queue in that order.
 func TestTaskClaimOrder(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	r.createWith("N1", "p2m-v7", map[string]any{"order": 2})
 	r.createWith("K1", "p2m-v7", map[string]any{"order": 1})
@@ -62,6 +63,7 @@ func TestTaskClaimOrder(t *testing.T) {
 // Kinds are the project's: "other" and the kinds its configuration declares; a worker claims only
 // the kinds it names. Another project's kinds are not this one's.
 func TestTaskKinds(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	r.create("V7", "p2m-v7")
 	r.create("OT", "other")
@@ -104,6 +106,7 @@ func TestTaskKinds(t *testing.T) {
 
 // A project's kinds, page and anchor are checked with its config.
 func TestProjectKindsAndPageChecked(t *testing.T) {
+	t.Parallel()
 	h := keyHash(testProjectKey)
 	for name, p := range map[string]Project{
 		"malformed kind": {Kinds: []string{"P2M"}},
@@ -135,6 +138,7 @@ func TestProjectKindsAndPageChecked(t *testing.T) {
 // The typed fields are stored at creation as sent, shown with the task (and in the list), take
 // part in the create's idempotence, and are checked: ids, sizes, public-safe labels.
 func TestTaskTypedFields(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	typed := map[string]any{"role": "hole", "parent": "t6-p2m-a146ce-s2", "needs": []string{"t6-p2m-a146ce-s2-h01", "t6-p2m-a146ce-s2-h02"},
 		"replaces": "t6-p2m-a146ce-s1", "hole_id": "h-3f9c0a1b2c3d",
@@ -215,6 +219,7 @@ func TestTaskTypedFields(t *testing.T) {
 
 // try: 1 for a first try, one more than the try a retry follows, 2 when that task is gone.
 func TestTaskTry(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	r.create("H", "p2m-v7")
 	r.createWith("H-a2", "p2m-v7", map[string]any{"retry_of": "H"})
@@ -230,6 +235,7 @@ func TestTaskTry(t *testing.T) {
 // closed_by comes with a complete or a cancel, when something else closed the task's work; it is
 // checked and kept, and belongs to no other call.
 func TestTaskClosedBy(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	r.create("A", "p2m-v7")
 	lease := r.claimID("w1", "A")
@@ -264,6 +270,7 @@ func TestTaskClosedBy(t *testing.T) {
 // Older clients keep working: a create with no typed field, a claim with max_class (ignored now), and
 // a claim without kinds takes any kind.
 func TestTaskOlderClients(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	r.create("A", "other")
 	r.create("B", "p2m-v7")
@@ -286,6 +293,7 @@ func TestTaskOlderClients(t *testing.T) {
 // reviews, a debt) loads, can be listed, claimed by its kind, finished and exported, and is written
 // back without the removed fields; a chain record left on disk is never read.
 func TestTaskFileFromBeforeLoads(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	r := newTaskRig(t, dir)
 	r.create("NEW", "other")
@@ -336,6 +344,7 @@ func TestTaskFileFromBeforeLoads(t *testing.T) {
 // The review loop is gone: its endpoints, and the science results endpoint, answer 404 to the
 // project's own key; nothing is created or changed.
 func TestTaskLoopEndpointsGone(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, "")
 	r.create("A", "p2m-v7")
 	lease := r.claimID("w1", "A")
@@ -361,6 +370,7 @@ func TestTaskLoopEndpointsGone(t *testing.T) {
 
 // node_classes: a running task's requests note their node's class in memory; the next save keeps it.
 func TestTaskNodeClasses(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	r := newTaskRig(t, dir)
 	r.create("A", "p2m-v7")

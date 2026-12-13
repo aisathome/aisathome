@@ -15,6 +15,7 @@ import (
 // The case seen on 2026-11-29: 46 open tasks, 2 slots busy with 4 leased tasks (sessions_per_slot
 // 2), the other workers held back by their gate, and no pilot wanted.
 func TestPilotDemandGateWaiting(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, func(c *Config) {
 		c.Connectors[0].MaxPilots, c.Connectors[0].MintPerHour, c.Connectors[0].UnsentBuffer = 4, 20, 8
 		c.NodeTokens = map[string]NodeToken{"home-token": {Operator: "owner"}}
@@ -96,6 +97,7 @@ func TestPilotDemandGateWaiting(t *testing.T) {
 
 // A claim with waiting takes the worker only; the flag belongs to a claim.
 func TestTaskClaimWaitingRequest(t *testing.T) {
+	t.Parallel()
 	r := newTaskRig(t, t.TempDir())
 	r.create("Ta", "p2m-v7")
 	for _, body := range []map[string]any{

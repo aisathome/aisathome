@@ -69,6 +69,7 @@ func cancelled(d map[string]any) []string {
 // demand counts them apart from the others, and the next one goes to the host that had one least
 // recently.
 func TestChatPilots(t *testing.T) {
+	t.Parallel()
 	r := chatRig(t)
 	d := r.chatDemand()
 	if dnum(d, "pilots") != 1 || dnum(d, "pilots_wanted") != 1 || dnum(d, "hosts") != 2 || len(cancelled(d)) != 0 {
@@ -146,6 +147,7 @@ func TestChatPilots(t *testing.T) {
 // A chat pilot's user who opts out (or chat on pilots goes off) has its unsent chat pilots cancelled, and
 // no chat pilot is made while nobody may have one.
 func TestChatPilotsFollowTheOptIn(t *testing.T) {
+	t.Parallel()
 	r := chatRig(t)
 	a, _, ua := r.createChat()
 	if ua != "6" {
@@ -192,6 +194,7 @@ func TestChatPilotsFollowTheOptIn(t *testing.T) {
 // A chat pilot that a connector let a science-only user's machine take serves science only: the target
 // is the connector's to keep, and the gateway's rules for a pilot hold whatever it did.
 func TestChatPilotOnAScienceOnlyHost(t *testing.T) {
+	t.Parallel()
 	r := chatRig(t)
 	id, cred, _ := r.createChat()
 	r.bind(id, "5")
@@ -217,6 +220,7 @@ func TestChatPilotOnAScienceOnlyHost(t *testing.T) {
 // Without tiers the chat pilots have none; with them, the smallest, and a chat pilot's tier is checked as
 // any pilot's.
 func TestChatPilotTier(t *testing.T) {
+	t.Parallel()
 	r := pilotTierRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled, c.Connectors[0].ChatHeadroom = true, 1 })
 	r.optIn("gh:6", "6", true)
 	r.ranPilot("6")
@@ -237,6 +241,7 @@ func TestChatPilotTier(t *testing.T) {
 // A chat pilot's target is a host that ran a pilot in the last chatHostDays and that no hold covers: an
 // opted-in user whose machines never ran one gets none, nor does a held host.
 func TestChatPilotHosts(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, func(c *Config) {
 		c.Connectors[0].MaxPilots, c.Connectors[0].MintPerHour = 6, 40
 		c.Connectors[0].PilotsChatEnabled, c.Connectors[0].ChatHeadroom = true, 1

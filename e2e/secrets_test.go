@@ -45,6 +45,7 @@ func secretPanel(t *testing.T, resp *http.Response, page, secret, title, section
 }
 
 func TestNewSecretsOnTheirOwnPanel(t *testing.T) {
+	t.Parallel()
 	a := nodeRig(t, nil)
 	s, _ := a.signIn(t, 1)
 	resp, page := a.createKey(t, s)

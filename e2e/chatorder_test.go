@@ -23,6 +23,7 @@ func chatStatus(t *testing.T, r *rig, key, body string) (int, http.Header) {
 // A request is refused by who it is before anyone reads what it says: a wrong key and a used-up
 // budget both come before a body that does not parse.
 func TestChatIdentityComesBeforeTheBody(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.Keys["budget-key"] = gateway.KeyInfo{User: "dave", TokensPerDay: 10}
 	}, mockEngine(t, false))
@@ -46,6 +47,7 @@ func TestChatIdentityComesBeforeTheBody(t *testing.T) {
 // The request limits are taken after the body is read, so a body that does not parse uses none of
 // them, and before the body is judged, so a well-formed but refused request does.
 func TestChatLimitsSitBetweenBodyAndChecks(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, mockEngine(t, false)) // limited-key: 2 requests a minute
 	for i := 0; i < 3; i++ {
 		if code, _ := chatStatus(t, r, "limited-key", "not json"); code != 400 {
@@ -65,6 +67,7 @@ func TestChatLimitsSitBetweenBodyAndChecks(t *testing.T) {
 
 // The concurrency slot comes back at the end of a request, answered or refused.
 func TestChatConcurrencySlotComesBack(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.Keys["one-key"] = gateway.KeyInfo{User: "dave", MaxConcurrent: 1}
 	}, mockEngine(t, false))

@@ -32,6 +32,7 @@ func captureEngine(t *testing.T, last *atomic.Value) *httptest.Server {
 }
 
 func TestDefaultMaxTokens(t *testing.T) {
+	t.Parallel()
 	var last atomic.Value
 	r := newRig(t, captureEngine(t, &last))
 	for _, c := range []struct {
@@ -72,6 +73,7 @@ func toolEngine(t *testing.T) *httptest.Server {
 }
 
 func TestNonStreamingToolCalls(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, toolEngine(t))
 	// agent-key: requests with tools reach volunteers' nodes only with consent.
 	resp := r.do(t, "POST", "/v1/chat/completions", "agent-key",
@@ -101,23 +103,23 @@ func TestNonStreamingToolCalls(t *testing.T) {
 	}
 }
 
-// overflowEngine answers like llama-server when the prompt does not fit the context.
-var overflowHits atomic.Int32
-
-func overflowEngine(t *testing.T) *httptest.Server {
+// overflowEngine answers like llama-server when the prompt does not fit the context, and counts
+// the requests in hits.
+func overflowEngine(t *testing.T, hits *atomic.Int32) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if health(w, r) {
 			return
 		}
-		overflowHits.Add(1)
+		hits.Add(1)
 		w.WriteHeader(http.StatusBadRequest)
 		fmt.Fprint(w, `{"error":{"code":400,"message":"the request exceeds the available context size, try increasing it","type":"exceed_context_size_error","n_prompt_tokens":70000,"n_ctx":65536}}`)
 	}))
 }
 
 func TestContextOverflowIsClientError(t *testing.T) {
-	overflowHits.Store(0)
-	r := newRig(t, overflowEngine(t), overflowEngine(t))
+	t.Parallel()
+	var overflowHits atomic.Int32
+	r := newRig(t, overflowEngine(t, &overflowHits), overflowEngine(t, &overflowHits))
 	resp := r.do(t, "POST", "/v1/chat/completions", "user-key", chatBody)
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -130,6 +132,7 @@ func TestContextOverflowIsClientError(t *testing.T) {
 }
 
 func TestModelsReportContextLength(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, mockEngine(t, false))
 	resp := r.do(t, "GET", "/v1/models", "user-key", "")
 	defer resp.Body.Close()

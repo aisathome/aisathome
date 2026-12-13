@@ -84,6 +84,7 @@ func ask(t *testing.T, r *rig, key, body string) (int, string) {
 }
 
 func TestNodeTokensOnAccountPage(t *testing.T) {
+	t.Parallel()
 	a := nodeRig(t, nil)
 	s, _ := a.signIn(t, 1)
 	token, id, page := a.addNode(t, s, "my 3090")
@@ -157,6 +158,7 @@ func TestNodeTokensOnAccountPage(t *testing.T) {
 // Banning an account drops its nodes within seconds, and a request in flight on one fails
 // over to another node.
 func TestBanDropsNodesAndFailsOver(t *testing.T) {
+	t.Parallel()
 	a := nodeRig(t, nil)
 	s, _ := a.signIn(t, 1)
 	token, id, _ := a.addNode(t, s, "")
@@ -232,6 +234,7 @@ func dialNode(t *testing.T, r *rig, id, token, xff string) {
 }
 
 func TestNodesPerAddress(t *testing.T) {
+	t.Parallel()
 	a := nodeRig(t, nil)
 	var tokens, ids []string
 	for _, acct := range []int{1, 2} { // one volunteer's GPUs may span accounts
@@ -258,6 +261,7 @@ func TestNodesPerAddress(t *testing.T) {
 // are free. These are short one-off requests, so each is a conversation of its own
 // (TestStickySessionShareCap covers a session's many turns).
 func TestShareCap(t *testing.T) {
+	t.Parallel()
 	var home, stranger, third atomic.Int32
 	r := twoNodeRig(t, &home, &stranger)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -277,6 +281,7 @@ func TestShareCap(t *testing.T) {
 // An account's own requests prefer its own nodes (default), may use only them, or any node;
 // the usage log marks answers an account served itself.
 func TestNodePreference(t *testing.T) {
+	t.Parallel()
 	var own, home atomic.Int32
 	a := nodeRig(t, nil)
 	s, _ := a.signIn(t, 1)
@@ -344,6 +349,7 @@ func TestNodePreference(t *testing.T) {
 // own node online it is refused at once with the user rule, and no other node ever gets it (owner,
 // 2026-11-20). The maintainer's config-token node is a stranger's node like any other.
 func TestPersonalDataOnOwnNode(t *testing.T) {
+	t.Parallel()
 	var own, home, stranger atomic.Int32
 	a := nodeRig(t, func(c *gateway.AccountsConfig) { c.Limits.TokensPerDay = 0 })
 	s, _ := a.signIn(t, 1)
@@ -422,6 +428,7 @@ func TestPersonalDataOnOwnNode(t *testing.T) {
 // the maintainer's config token included, serves anything. "trusted-only", its name before
 // 2026-11-20, still in an accounts file, works the same.
 func TestRoutingOwnOnly(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{gateway.RoutingOwnOnly, "trusted-only"} {
 		t.Run(mode, func(t *testing.T) {
 			var own, home, stranger atomic.Int32
@@ -468,6 +475,7 @@ func TestRoutingOwnOnly(t *testing.T) {
 
 // The account page tells a volunteer's own pause (local node UI) from a hold by a guard.
 func TestNodeStatusPausedByVolunteer(t *testing.T) {
+	t.Parallel()
 	a := nodeRig(t, nil)
 	s, _ := a.signIn(t, 1)
 	token, id, _ := a.addNode(t, s, "")
@@ -480,6 +488,7 @@ func TestNodeStatusPausedByVolunteer(t *testing.T) {
 
 // A token revoked between the WebSocket handshake and hello must not register the node.
 func TestRevokedWhileConnecting(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -504,6 +513,7 @@ func TestRevokedWhileConnecting(t *testing.T) {
 // A node that reconnects while its old connection ignores the close handshake does not stall
 // the gateway: the old connection is closed outside the shared lock.
 func TestStalledReconnectDoesNotBlockGateway(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, nil)
 	hello := func() (*websocket.Conn, context.CancelFunc) {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -533,6 +543,7 @@ func TestStalledReconnectDoesNotBlockGateway(t *testing.T) {
 }
 
 func TestOversizedChunkDropsNode(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, nil)
 	rawNodeWith(t, r, "big", "node-token", func(write func(protocol.Msg), _ func([]byte), m protocol.Msg) {
 		write(chunkMsg(m.ReqID, strings.Repeat("x", 200<<10)))
@@ -551,6 +562,7 @@ func TestOversizedChunkDropsNode(t *testing.T) {
 // A frame that does not decode may have been a piece of the answer: the request it came during
 // fails (no answer with a gap ends as complete), but the node stays and serves the next one.
 func TestMalformedFrameFailsRequestNotNode(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, nil)
 	// Which bad frame the node sends with each answer (-1: none): an empty frame, garbage, and an
 	// envelope that does not decode but names the request.
@@ -586,6 +598,7 @@ func TestMalformedFrameFailsRequestNotNode(t *testing.T) {
 }
 
 func TestBoundIDCannotBeSquatted(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.NodeTokens["home-token"] = gateway.NodeToken{Operator: "owner", NodeID: "home-1"}
 		c.NodeTokens["other-token"] = gateway.NodeToken{Operator: "mallory"}
@@ -601,6 +614,7 @@ func TestBoundIDCannotBeSquatted(t *testing.T) {
 
 // A node id bound to another token is refused before the node is registered, with the reason.
 func TestSquatterIsToldIDIsReserved(t *testing.T) {
+	t.Parallel()
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.NodeTokens["home-token"] = gateway.NodeToken{Operator: "owner", NodeID: "home-1"}
 		c.NodeTokens["other-token"] = gateway.NodeToken{Operator: "mallory"}
@@ -626,6 +640,7 @@ func TestSquatterIsToldIDIsReserved(t *testing.T) {
 // The gateway records the version a node reports: it logs it on connect and shows it on the
 // account page while the node is connected. A version that is not a plain name is not kept.
 func TestNodeVersionLoggedAndShown(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	a := nodeRig(t, nil)
 	s, _ := a.signIn(t, 1)
@@ -668,6 +683,7 @@ func TestNodeVersionLoggedAndShown(t *testing.T) {
 // Two clients running with one node token and id replace each other's connection in turn.
 // The gateway warns once it has happened a few times in a row; an ordinary reconnect does not.
 func TestReplacingConnectionsWarn(t *testing.T) {
+	t.Parallel()
 	logs := captureLogs(t)
 	r := newRig(t)
 	const warning = "node connections keep replacing each other"
@@ -696,6 +712,7 @@ func TestReplacingConnectionsWarn(t *testing.T) {
 // Without settings in the accounts file: 10 node tokens per account, 25 over all accounts;
 // the page counts against the actual limit.
 func TestNodeLimitDefaults(t *testing.T) {
+	t.Parallel()
 	a := nodeRig(t, nil)
 	s, _ := a.signIn(t, 1)
 	for i := 0; i < 9; i++ {

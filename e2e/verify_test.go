@@ -78,6 +78,7 @@ func lastRecord(t *testing.T, r *rig, n int) map[string]any {
 // Observe (the default): a padded answer, 2,000 chunks at once, is flagged "speed" and keeps its
 // credit; its signals say what the node did, numbers only.
 func TestAnswerChecksObserve(t *testing.T) {
+	t.Parallel()
 	r := verifyRig(t, gateway.VerifyConfig{})
 	paddingNode(t, r, 0, 2000, "hello hello ", "stop")
 	if code, _ := ask(t, r, "user-key", chatBody); code != 200 {
@@ -102,6 +103,7 @@ func TestAnswerChecksObserve(t *testing.T) {
 // Enforce: the same answer earns nothing, the record says what it would have earned, and the
 // node's ledger gets nothing; an honest-speed answer is untouched.
 func TestAnswerChecksEnforce(t *testing.T) {
+	t.Parallel()
 	r := verifyRig(t, gateway.VerifyConfig{Mode: gateway.VerifyEnforce})
 	paddingNode(t, r, 0, 2000, "hello hello ", "stop")
 	ask(t, r, "user-key", chatBody)
@@ -119,6 +121,7 @@ func TestAnswerChecksEnforce(t *testing.T) {
 
 // A short answer at once (within the burst) passes in enforce mode and keeps its credit.
 func TestAnswerChecksShortAnswerPasses(t *testing.T) {
+	t.Parallel()
 	r := verifyRig(t, gateway.VerifyConfig{Mode: gateway.VerifyEnforce})
 	paddingNode(t, r, 0, 20, "hello ", "stop")
 	ask(t, r, "user-key", chatBody)
@@ -159,6 +162,7 @@ func bodyWith(extra map[string]any) string {
 // Reasoning past the request's budget fails "reasoning-budget"; the same reasoning within a larger
 // budget passes. The speed rule is out of the way (rate 1e9).
 func TestAnswerChecksReasoningBudget(t *testing.T) {
+	t.Parallel()
 	r := verifyRig(t, gateway.VerifyConfig{Mode: gateway.VerifyEnforce, SpeedRate: 1e9})
 	paddingNode(t, r, 300, 2, "think ", "stop")
 	ask(t, r, "user-key", bodyWith(map[string]any{"thinking_budget_tokens": 16}))
@@ -185,6 +189,7 @@ func TestAnswerChecksReasoningBudget(t *testing.T) {
 // Output past max_tokens fails "max-tokens" (many tokens per chunk, so the chunk bound does not
 // stop it first); an answer cut at max_tokens by the engine is only a signal (finish "length").
 func TestAnswerChecksMaxTokens(t *testing.T) {
+	t.Parallel()
 	r := verifyRig(t, gateway.VerifyConfig{Mode: gateway.VerifyEnforce, SpeedRate: 1e9})
 	paddingNode(t, r, 0, 40, strings.Repeat("word ", 40), "length")
 	ask(t, r, "user-key", bodyWith(map[string]any{"max_tokens": 100}))
@@ -199,6 +204,7 @@ func TestAnswerChecksMaxTokens(t *testing.T) {
 
 // Mode off checks nothing.
 func TestAnswerChecksOff(t *testing.T) {
+	t.Parallel()
 	r := verifyRig(t, gateway.VerifyConfig{Mode: gateway.VerifyOff})
 	paddingNode(t, r, 0, 2000, "hello hello ", "stop")
 	ask(t, r, "user-key", chatBody)
@@ -209,6 +215,7 @@ func TestAnswerChecksOff(t *testing.T) {
 
 // A tool call whose arguments are not JSON is counted as a bad call; a good one is not.
 func TestAnswerSignalsToolCalls(t *testing.T) {
+	t.Parallel()
 	r := verifyRig(t, gateway.VerifyConfig{})
 	rawNodeWith(t, r, "tool-node", "node-token", func(write func(protocol.Msg), _ func([]byte), m protocol.Msg) {
 		call := func(i int, name, args string) map[string]any {
@@ -233,6 +240,7 @@ func TestAnswerSignalsToolCalls(t *testing.T) {
 // request that did names it and the node that served it. One that continues the conversation with
 // the answer kept it.
 func TestAnswerDiscarded(t *testing.T) {
+	t.Parallel()
 	r := verifyRig(t, gateway.VerifyConfig{})
 	paddingNode(t, r, 0, 3, "Hello ", "stop")
 	sys := strings.Repeat("You are a careful assistant who answers briefly. ", 20)
@@ -252,6 +260,7 @@ func TestAnswerDiscarded(t *testing.T) {
 // The usage record names the task a project's request named (a well-formed name; the project's key
 // vouches for it).
 func TestUsageRecordNamesTask(t *testing.T) {
+	t.Parallel()
 	l := &queueGateway{}
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.StateDir = t.TempDir()
@@ -277,6 +286,7 @@ func TestUsageRecordNamesTask(t *testing.T) {
 
 // `accounts node-checks` sums the log per node.
 func TestNodeChecksReport(t *testing.T) {
+	t.Parallel()
 	r := verifyRig(t, gateway.VerifyConfig{Mode: gateway.VerifyEnforce})
 	paddingNode(t, r, 0, 2000, "hello hello ", "stop")
 	ask(t, r, "user-key", chatBody)
@@ -298,6 +308,7 @@ func TestNodeChecksReport(t *testing.T) {
 
 // The operations page shows the answer checks per node since the start, with the mode.
 func TestOpsPageShowsAnswerChecks(t *testing.T) {
+	t.Parallel()
 	a := newAcctRigWith(t, 100, nil, func(c *gateway.Config) {
 		withProjects(c)
 		// mockEngine writes 3 tokens at once: past a burst of 1 at a crawl of a rate.
@@ -326,6 +337,7 @@ func TestOpsPageShowsAnswerChecks(t *testing.T) {
 // A pilot's answer that fails a check earns nothing in its record in enforce mode, while the record
 // still counts the request.
 func TestPilotAnswerCheckVoidsCredit(t *testing.T) {
+	t.Parallel()
 	a := newAcctRigNodes(t, 100, nil, func(c *gateway.Config) {
 		c.Projects = []gateway.Project{{ID: "lab", KeySHA256: []string{sha(pilotSciKey)}, AgentOK: true, PilotProbationOK: true}}
 		c.Connectors = []gateway.Connector{{ID: "boinc", KeySHA256: []string{sha(connectorKey)}, MaxPilots: 5}}

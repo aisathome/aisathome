@@ -19,6 +19,7 @@ import (
 func near(a, b, tol float64) bool { return math.Abs(a-b) <= tol*math.Max(1, math.Abs(b)) }
 
 func TestCreditFormula(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		tok  creditTokens
 		want float64
@@ -40,6 +41,7 @@ func TestCreditFormula(t *testing.T) {
 // updateAverage is BOINC's: a steady rate converges to itself, and with no work the average
 // halves in a week (the reader's decay).
 func TestUpdateAverageLikeBOINC(t *testing.T) {
+	t.Parallel()
 	day := 86400.0
 	var avg, at float64
 	updateAverage(10*day, 9*day, 100, creditHalfLife, &avg, &at) // first grant: work over its duration
@@ -74,6 +76,7 @@ func TestUpdateAverageLikeBOINC(t *testing.T) {
 }
 
 func TestLedgerGrantAndPersist(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	l := newCreditLedger()
 	l.path = filepath.Join(dir, "credit.json")
@@ -119,6 +122,7 @@ func TestLedgerGrantAndPersist(t *testing.T) {
 }
 
 func TestPrefixCache(t *testing.T) {
+	t.Parallel()
 	c := newPrefixCache()
 	now := time.Now()
 	sys := strings.Repeat("s", 600)
@@ -166,6 +170,7 @@ func TestPrefixCache(t *testing.T) {
 }
 
 func TestCleanUsername(t *testing.T) {
+	t.Parallel()
 	ok := map[string]string{
 		"  Crunch   Queen ": "Crunch Queen", "O'Neil": "O'Neil", "J.R. Smith": "J.R. Smith", "bjørn_42": "bjørn_42",
 		"नमस्ते": "नमस्ते", "a-b": "a-b", "v1.2": "v1.2", "": "", "   ": "",
@@ -186,6 +191,7 @@ func TestCleanUsername(t *testing.T) {
 }
 
 func TestUsernameUniqueAndActiveOnly(t *testing.T) {
+	t.Parallel()
 	s, err := OpenAccountStore(filepath.Join(t.TempDir(), "a.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -221,6 +227,7 @@ func TestUsernameUniqueAndActiveOnly(t *testing.T) {
 }
 
 func TestFmtCredit(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[float64]string{0: "0", 1.234: "1.2", 12.34: "12.3", 0.04: "0.0", 999.94: "999.9", 1234.5: "1,235",
 		1234567: "1,234,567", 100000: "100,000"} {
 		if got := fmtCredit(in); got != want {
@@ -231,6 +238,7 @@ func TestFmtCredit(t *testing.T) {
 
 // The exports hold only accounts with a username, in db_dump's format, with a stable ETag.
 func TestExports(t *testing.T) {
+	t.Parallel()
 	s, _ := OpenAccountStore(filepath.Join(t.TempDir(), "a.json"))
 	s.SetMaxActive(10)
 	for _, id := range []string{"gh:1", "gh:2"} {

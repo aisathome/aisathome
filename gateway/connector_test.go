@@ -35,7 +35,9 @@ type pilotRig struct {
 	t   *testing.T
 	g   *Gateway
 	mu  sync.Mutex
-	now time.Time
+	now time.Time // guarded by mu
+	// keyUsers: the test users of the account keys claim sent (key -> user), for yes. Guarded by mu.
+	keyUsers map[string]string
 }
 
 func (r *pilotRig) clock() time.Time { r.mu.Lock(); defer r.mu.Unlock(); return r.now }
@@ -144,6 +146,7 @@ func (r *pilotRig) bind(id, user string) map[string]any {
 // The connector key opens only its own connector's endpoints, from its allowed addresses; no other
 // key opens them.
 func TestConnectorAuth(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	demand := "/v1/connectors/boinc/demand"
 	for _, key := range []string{"", "nonsense", otherConnectorKey, testProjectKey} {
@@ -193,6 +196,7 @@ func TestConnectorAuth(t *testing.T) {
 }
 
 func TestConnectorConfigChecked(t *testing.T) {
+	t.Parallel()
 	p := []Project{{ID: "lab", KeySHA256: []string{keyHash(testProjectKey)}}}
 	pt, err := newProjectTable(p)
 	if err != nil {
@@ -262,6 +266,7 @@ func manyModels(n int) []string {
 // Pilots are created within max_pilots and mint_per_hour, with a deadline in range; the credential
 // is shown once and only its hash is stored.
 func TestPilotCreate(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	for _, d := range []any{nil, "soon", r.clock().Add(-time.Minute), r.clock().Add(15 * 24 * time.Hour)} {
 		if w, _ := r.call("POST", pilotsPath, testConnectorKey, map[string]any{"deadline": d}, ""); w.Code != 400 {
@@ -331,6 +336,7 @@ func statusText(v any) string { return string(statusJSON(v)) }
 // to the account linked to that user, or to an unclaimed account made for it, the same for every
 // pilot of that user.
 func TestPilotBind(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	a, _ := r.create()
 	b, _ := r.create()
@@ -410,6 +416,7 @@ func (r *pilotRig) pilotNode(cred string, slots int) *nodeConn {
 // A pilot connects only once bound, before it ends or its deadline passes, while its account may run
 // pilots.
 func TestPilotCredentialRules(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	id, cred := r.create()
 	if _, status, why := r.g.authPilot(cred); status != http.StatusConflict || !strings.Contains(why, "not bound") {
@@ -481,6 +488,7 @@ func TestPilotCredentialRules(t *testing.T) {
 // its account opted in, and its user not in no_chat_users; personal data never; tools
 // past probation or for a project with pilot_probation_ok.
 func TestPilotRouting(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	pilot := &nodeConn{id: "p-000000000001", operator: "acct-x", account: "cx:1", pilot: "p-000000000001", routing: nodeRouting{probEnd: now.Add(time.Hour)},
 		deadline: now.Add(time.Hour)}
@@ -561,6 +569,7 @@ func TestPilotRouting(t *testing.T) {
 // withdrawal and a change of the connector's settings (pilots_chat_enabled, no_chat_users) within
 // one sweep, without a reconnect (a banned account's pilots: TestPilotCredentialRules and the e2e).
 func TestPilotSweep(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled = true })
 	id, cred := r.create()
 	r.bind(id, "5")
@@ -606,6 +615,7 @@ func TestPilotSweep(t *testing.T) {
 // self-served or failed answers, the per-pilot and per-account-day caps; final 24 h after the last
 // disconnect once ended; 0 when withheld; never in the public ledger.
 func TestPilotCredit(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	id, cred := r.create()
 	r.bind(id, "5")
@@ -685,6 +695,7 @@ func TestPilotCredit(t *testing.T) {
 // A connector's credit_hold_minutes replaces the day's hold: a staging connector that grants no
 // credit sees a pilot's credit final the same hour, and the account page agrees.
 func TestPilotCreditHoldPerConnector(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, func(c *Config) { c.Connectors[0].CreditHoldMinutes = 30 })
 	id, _ := r.create()
 	r.bind(id, "5")
@@ -717,6 +728,7 @@ func TestPilotCreditHoldPerConnector(t *testing.T) {
 // resumed work unit): "pilot: sigterm" leaves it disconnected, a final reason ends it;
 // a gateway restart counts its serve time until it was last seen.
 func TestPilotRecordAcrossRestarts(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	id, _ := r.create()
 	r.bind(id, "5")
@@ -768,6 +780,7 @@ func TestPilotRecordAcrossRestarts(t *testing.T) {
 
 // The demand formula (connector_demand.go).
 func TestPilotDemand(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, func(c *Config) {
 		c.Connectors[0].MaxPilots, c.Connectors[0].MintPerHour, c.Connectors[0].UnsentBuffer = 6, 10, 3
 		c.NodeTokens = map[string]NodeToken{"home-token": {Operator: "owner"}}
@@ -891,6 +904,7 @@ func TestPilotDemand(t *testing.T) {
 // counting as supply, so the connector makes another; it still counts against max_pilots, and once
 // it connects it is supply again.
 func TestPilotDemandUnconnected(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, func(c *Config) {
 		c.Connectors[0].MaxPilots, c.Connectors[0].MintPerHour, c.Connectors[0].UnsentBuffer = 3, 10, 3
 	})
@@ -944,6 +958,7 @@ func TestPilotDemandUnconnected(t *testing.T) {
 // #217): true is refused while the account has not chosen chat, since it would now put prompts on its nodes
 // too and end the page's question, and its answer is what the machines serve now, not the choice alone.
 func TestAccountSettingsAPI(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	r.g.accounts.AddAccount("gh:7", r.clock())
 	key, err := r.g.accounts.AddKey("gh:7", 3, r.clock(), nil)
@@ -999,6 +1014,7 @@ func TestAccountSettingsAPI(t *testing.T) {
 
 // A pilot credential in a prompt never reaches a node, as a node token does not.
 func TestPilotCredentialRedacted(t *testing.T) {
+	t.Parallel()
 	_, cred, err := newPilotCredential()
 	if err != nil {
 		t.Fatal(err)
@@ -1019,6 +1035,7 @@ func TestPilotCredentialRedacted(t *testing.T) {
 // An account's own pilot is not "its own node" for placement either: it gets no preference and its
 // placements count toward its operator's share.
 func TestPilotNotOwnForPlacement(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	id, cred := r.create()
 	r.bind(id, "5")
@@ -1041,6 +1058,7 @@ func TestPilotNotOwnForPlacement(t *testing.T) {
 // the socket; "before": the drop ran before the socket was registered, so only the second read of the
 // record closes it.
 func TestPilotReportedDuringRegistration(t *testing.T) {
+	t.Parallel()
 	for _, drop := range []bool{true, false} {
 		t.Run(map[bool]string{true: "after", false: "before"}[drop], func(t *testing.T) { reportedDuringRegistration(t, drop) })
 	}
@@ -1129,6 +1147,7 @@ func readClose(ctx context.Context, c *websocket.Conn) error {
 // routable) applies when it registers, not at the next sweep: a ban closes it, the account's chat
 // switch keeps it on science.
 func TestPilotRechecksAccountWhenRegistered(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"ban", "chat off"} {
 		t.Run(change, func(t *testing.T) {
 			r := newPilotRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled = true })
@@ -1182,6 +1201,7 @@ func TestPilotRechecksAccountWhenRegistered(t *testing.T) {
 // account (still opted in) and applying what it read, and its sweep runs right away: that sweep waits
 // for the registration and applies the opt-out after it, rather than being overwritten by it.
 func TestPilotOptOutWhileRegisteringWins(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled = true })
 	srv := httptest.NewServer(r.g.Handler())
 	defer srv.Close()
@@ -1235,6 +1255,7 @@ func TestPilotOptOutWhileRegisteringWins(t *testing.T) {
 // A report ends the pilot's connection even when the record cannot be written or read back: a
 // reported pilot never keeps serving until its deadline.
 func TestPilotReportedDropsOnDatabaseError(t *testing.T) {
+	t.Parallel()
 	r := newPilotRig(t, nil)
 	srv := httptest.NewServer(r.g.Handler())
 	defer srv.Close()
@@ -1278,6 +1299,7 @@ func TestPilotReportedDropsOnDatabaseError(t *testing.T) {
 
 // A pilot is science only by its account's choice alone only when the connector would let it chat.
 func TestPilotByChoice(t *testing.T) {
+	t.Parallel()
 	c := &connector{noChat: map[string]bool{"9": true}}
 	c.PilotsChatEnabled = true
 	for _, tc := range []struct {

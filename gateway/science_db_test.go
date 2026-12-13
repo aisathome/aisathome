@@ -36,6 +36,7 @@ var wantTables = []string{"campaign_items", "campaigns", "connector_requests", "
 // from before the store (user_version 0) is migrated; one from a newer gateway, or a damaged file,
 // stops the start.
 func TestScienceDBMigrations(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := openScienceDB(dir)
 	if err != nil {
@@ -119,6 +120,7 @@ func TestScienceDBMigrations(t *testing.T) {
 
 // A failed migration leaves the database as it was: its version and no half-made tables.
 func TestScienceDBMigrationAtomic(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := openScienceDB(dir)
 	if err != nil {
@@ -146,6 +148,7 @@ func TestScienceDBMigrationAtomic(t *testing.T) {
 // Once a UTC day a VACUUM INTO copy, which opens on its own and holds the data; the newest
 // scienceBackupsKept are kept; a half-written copy from a crash does not stop the next.
 func TestScienceDBBackup(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := openScienceDB(dir)
 	if err != nil {
@@ -207,6 +210,7 @@ func TestScienceDBBackup(t *testing.T) {
 
 // Campaigns and results survive a gateway restart.
 func TestScienceRestart(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	r := sciRig(t, dir)
 	r.want(201, "PUT", campPath+"/t8", testProjectKey, trialBody())
@@ -227,6 +231,7 @@ func TestScienceRestart(t *testing.T) {
 // A science database from the gateway before results' reuse (version 3) gets the column; its results
 // read with no reuse and take one.
 func TestScienceDBResultReuseMigration(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := openScienceDBWith(dir, scienceMigrations[:3])
 	if err != nil {

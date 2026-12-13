@@ -145,6 +145,7 @@ func stickyRig(t *testing.T, mod func(*gateway.Config), engines ...*cacheEngine)
 // With two free nodes, every turn of a conversation lands on the node that served the
 // first, and that node reports the conversation as cached.
 func TestStickyConversation(t *testing.T) {
+	t.Parallel()
 	a, b := newCacheEngine(t, "a"), newCacheEngine(t, "b")
 	r := stickyRig(t, nil, a, b)
 	s := newSession("user-key", "the parser")
@@ -167,6 +168,7 @@ func TestStickyConversation(t *testing.T) {
 // at once rather than waiting; another requester's identical conversation and the same
 // requester's other conversation are not drawn to a node by it.
 func TestStickyBusyAndSeparate(t *testing.T) {
+	t.Parallel()
 	a, b := newCacheEngine(t, "a"), newCacheEngine(t, "b")
 	r := stickyRig(t, func(c *gateway.Config) { c.QueueTimeoutSec = 20 }, a, b)
 	s := newSession("user-key", "the parser")
@@ -228,6 +230,7 @@ func TestStickyBusyAndSeparate(t *testing.T) {
 // that holds the conversation and is free, nor any other (the key has no node of its own): it is
 // refused.
 func TestStickyPolicyFirst(t *testing.T) {
+	t.Parallel()
 	vol, home := newCacheEngine(t, "vol"), newCacheEngine(t, "home")
 	r := newRigCfg(t, func(c *gateway.Config) {
 		c.NodeTokens["home-token"] = gateway.NodeToken{Operator: "owner"}
@@ -258,6 +261,7 @@ func TestStickyPolicyFirst(t *testing.T) {
 // for the ticket; run with -v. Each turn adds a fresh tool result, so even a perfect cache
 // re-reads about 15% of the prompt tokens.
 func TestStickyCacheShare(t *testing.T) {
+	t.Parallel()
 	const turns = 10
 	for _, keep := range []int{1, 4} {
 		for _, sessions := range [][]string{{"user-key"}, {"user-key", "agent-key"}} {
@@ -302,6 +306,7 @@ func TestStickyCacheShare(t *testing.T) {
 // (as all real nodes run) and with two. The client's connection runs the next turn from inside
 // the write of [DONE], so the order is fixed, not a race.
 func TestStickyNextTurnOnDone(t *testing.T) {
+	t.Parallel()
 	for _, slots := range []int{1, 2} {
 		t.Run(fmt.Sprintf("%d slots", slots), func(t *testing.T) {
 			a, b := newCacheEngine(t, "a"), newCacheEngine(t, "b")
@@ -363,6 +368,7 @@ func nextTurnOnDone(t *testing.T, r *rig) {
 // still spread under the cap, the session's node getting its share of them. Counting every
 // request would put that operator over a third and move the session off its cache.
 func TestStickySessionShareCap(t *testing.T) {
+	t.Parallel()
 	ops := []string{"a", "b", "c"}
 	engines := map[string]*cacheEngine{}
 	r := newRigCfg(t, func(c *gateway.Config) {
