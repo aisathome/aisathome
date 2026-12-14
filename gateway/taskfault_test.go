@@ -1,4 +1,4 @@
-// A write that fails is a crash of that project's queue (tasks.go): these tests inject a full disk
+// A write that fails is a crash of that project's queue (internal/taskq): these tests inject a full disk
 // and a read-only directory and hold the store to it.
 //
 // SPDX-License-Identifier: Apache-2.0
@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
 func anyFile(string) bool { return true }
@@ -21,15 +23,15 @@ func taskFile(dir, id string) string { return filepath.Join(dir, "tasks-lab", id
 
 // diskFull fails the writes of the files that match, with what a full disk gives.
 func (r *taskRig) diskFull(match func(path string) bool) {
-	r.g.tasks.write = func(path string, raw []byte) error {
+	r.g.tasks.SetWrite(func(path string, raw []byte) error {
 		if match(path) {
 			return syscall.ENOSPC
 		}
 		return writeFileAtomic(path, raw)
-	}
+	})
 }
 
-func (r *taskRig) diskBack() { r.g.tasks.write = writeFileAtomic }
+func (r *taskRig) diskBack() { r.g.tasks.SetWrite(nil) }
 
 // readOnly makes a queue's directories read-only until the returned call; root ignores that.
 func readOnly(t *testing.T, dirs ...string) func() {
@@ -56,14 +58,11 @@ func readOnly(t *testing.T, dirs ...string) func() {
 // memoryIsDisk: after the next open, memory holds exactly what the files hold, every field.
 func (r *taskRig) memoryIsDisk(dir string) {
 	r.t.Helper()
-	s := r.g.tasks
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p, _, err := s.open("lab")
+	tasks, err := r.g.tasks.Opened("lab")
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	compare := func(what, sub string, have map[string]any) {
+	compare := func(what, sub string, have map[string]json.RawMessage) {
 		r.t.Helper()
 		files, _ := filepath.Glob(filepath.Join(dir, sub, "*.json"))
 		if len(files) != len(have) {
@@ -79,15 +78,10 @@ func (r *taskRig) memoryIsDisk(dir string) {
 			if err != nil {
 				r.t.Fatal(err)
 			}
-			want, _ := json.Marshal(mem)
-			if string(want) != string(raw) {
-				r.t.Fatalf("%s %s\nin memory %s\non disk   %s", what, name, want, raw)
+			if string(mem) != string(raw) {
+				r.t.Fatalf("%s %s\nin memory %s\non disk   %s", what, name, mem, raw)
 			}
 		}
-	}
-	tasks := map[string]any{}
-	for id, t := range p.byID {
-		tasks[id] = t
 	}
 	compare("task", "tasks-lab", tasks)
 }
@@ -107,11 +101,9 @@ func TestSweepReadsAgainAfterAFailedWrite(t *testing.T) {
 	r.diskFull(anyFile)
 	r.call("POST", tasksPath, testProjectKey, newTask("T-B", "p2m-v7"))
 	s := r.g.tasks
-	s.sweepAll()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if p := s.byPr["lab"]; p.stale || p.byID["T-B"] != nil {
-		t.Fatalf("after the sweep: stale %v, %d tasks", p.stale, len(p.byID))
+	s.SweepAll()
+	if loaded, stale, tasks := s.Memory("lab"); !loaded || stale || tasks["T-B"] != nil {
+		t.Fatalf("after the sweep: loaded %v, stale %v, %d tasks", loaded, stale, len(tasks))
 	}
 }
 
@@ -157,7 +149,7 @@ func TestEveryCallReportsAFailedWrite(t *testing.T) {
 			return w.Code
 		}},
 		{"exported", func(r *taskRig, _ string) int {
-			seen := r.g.tasks.get("lab", "D").UpdatedAt
+			seen := r.g.tasks.Get("lab", "D").UpdatedAt
 			w, _ := r.call("POST", tasksPath+"/D/exported", testProjectKey, map[string]any{"seen": seen})
 			return w.Code
 		}},
@@ -172,9 +164,8 @@ func TestEveryCallReportsAFailedWrite(t *testing.T) {
 				r.create("L", "p2m-v7")
 				lease := r.claimID("w1", "L")
 				r.create("Q", "p2m-v7")
-				r.g.tasks.mu.Lock()
-				before, _ := json.Marshal(r.g.tasks.byPr["lab"].byID)
-				r.g.tasks.mu.Unlock()
+				_, _, mem := r.g.tasks.Memory("lab")
+				before, _ := json.Marshal(mem)
 
 				heal := r.diskBack
 				if fault == "full disk" {
@@ -184,9 +175,8 @@ func TestEveryCallReportsAFailedWrite(t *testing.T) {
 				}
 				unavailable(t, c.do(r, lease), c.name)
 				r.memoryIsDisk(dir)
-				r.g.tasks.mu.Lock()
-				after, _ := json.Marshal(r.g.tasks.byPr["lab"].byID)
-				r.g.tasks.mu.Unlock()
+				_, _, mem = r.g.tasks.Memory("lab")
+				after, _ := json.Marshal(mem)
 				if string(after) != string(before) {
 					t.Fatalf("a refused call changed the queue\n%s\nwant\n%s", after, before)
 				}
@@ -247,7 +237,7 @@ func TestUnreadableQueueIsNotEmpty(t *testing.T) {
 	if err := os.Chmod(tasks, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.state("T-A"); got != TaskQueued {
+	if got := r.state("T-A"); got != taskq.TaskQueued {
 		t.Fatalf("state %q", got)
 	}
 }
@@ -263,7 +253,7 @@ func TestLeaseExpiresDuringFailedWrites(t *testing.T) {
 	r.diskFull(anyFile)
 	r.advance(2 * time.Minute)
 	unavailable(t, r.lease(id, "heartbeat", "w1", lease, nil).Code, "heartbeat")
-	if got := r.g.tasks.get("lab", id); got.State != TaskLeased || !got.Lease.ExpiresAt.Before(r.now) {
+	if got := r.g.tasks.Get("lab", id); got.State != taskq.TaskLeased || !got.Lease.ExpiresAt.Before(r.now) {
 		t.Fatalf("task %+v", got)
 	}
 	r.memoryIsDisk(dir)
@@ -274,7 +264,7 @@ func TestLeaseExpiresDuringFailedWrites(t *testing.T) {
 	if code, _ := r.takeBack("w1", id); code != 200 {
 		t.Fatalf("take back: HTTP %d", code)
 	}
-	if got := r.g.tasks.get("lab", id); got.Tries != 1 || got.Interruptions != 1 {
+	if got := r.g.tasks.Get("lab", id); got.Tries != 1 || got.Interruptions != 1 {
 		t.Fatalf("task %+v", got)
 	}
 }
@@ -291,10 +281,10 @@ func TestListDuringAFaultStaysCheap(t *testing.T) {
 	r.claim("w1", 60)
 	r.advance(2 * time.Minute) // an expired lease: every sweep tries to write
 	tries := 0
-	r.g.tasks.write = func(string, []byte) error {
+	r.g.tasks.SetWrite(func(string, []byte) error {
 		tries++
 		return syscall.ENOSPC
-	}
+	})
 	if w, out := r.call("GET", tasksPath, testProjectKey, nil); w.Code != 200 || len(out["tasks"].([]any)) != 4 {
 		t.Fatalf("list: HTTP %d %s", w.Code, w.Body)
 	}

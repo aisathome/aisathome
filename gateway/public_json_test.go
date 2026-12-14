@@ -175,8 +175,8 @@ func TestPublicJSONTasks(t *testing.T) {
 	add(map[string]any{"id": "t9-p2m-a146ce-s3", "role": "outline", "needs": []string{"t9-p2m-a146ce-s2"}, "labels": labels("outline", "3")})
 
 	lease := claim(s1)
-	r.g.tasks.noteNode("prove2me", s1, nodeClassVolunteer)
-	r.g.tasks.noteNode("prove2me", s1, nodeClassPilot)
+	r.g.tasks.NoteNode("prove2me", s1, nodeClassVolunteer)
+	r.g.tasks.NoteNode("prove2me", s1, nodeClassPilot)
 	served := func(node, operator string) {
 		r.g.served.add(&usageRecord{Time: r.now, Node: node, Operator: operator, Outcome: "ok", Class: ClassScience, Project: "prove2me", Task: s1})
 	}
@@ -188,7 +188,7 @@ func TestPublicJSONTasks(t *testing.T) {
 	complete(s1+"-h01", claim(s1+"-h01"), map[string]any{"closed_by": "reuse:formalpedia:CodedSorting.transpose_le",
 		"result": map[string]any{"outcome": "closed", "steps": 0, "prompt_tokens": 0, "completion_tokens": 0}})
 	claim(s1 + "-h02")
-	r.g.tasks.noteNode("prove2me", s1+"-h02", nodeClassVolunteer)
+	r.g.tasks.NoteNode("prove2me", s1+"-h02", nodeClassVolunteer)
 	call := &chatReq{class: ClassScience, project: "prove2me", task: s1 + "-h02"}
 	r.g.sciAPI.countLive(call, &usageRecord{Time: r.now, Outcome: "ok", Usage: protocol.Usage{PromptTokens: 21000, CachedTokens: 19500, CompletionTokens: 640, DurationMs: 41500}})
 	defer r.g.sciAPI.liveStart(call)()

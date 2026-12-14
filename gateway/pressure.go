@@ -572,7 +572,7 @@ func (g *Gateway) pressureNow(pilots []pilotReach) pressSample {
 	open := make([]int, len(projs))
 	for i, p := range projs {
 		if g.tasks != nil {
-			open[i] = g.tasks.openCount(p.ID)
+			open[i] = g.tasks.OpenCount(p.ID)
 		}
 	}
 	ownOnly := g.accounts != nil && g.accounts.Settings().OwnOnly()
@@ -670,13 +670,6 @@ func nodeSlots(n *nodeConn) int {
 		s = max(s, m.Slots)
 	}
 	return s
-}
-
-// openCount is the number of a project's tasks queued or running; its queue is read from the disk
-// if no call loaded it yet, so a project with no worker running still shows its demand.
-func (s *taskStore) openCount(project string) int {
-	open, _, _ := s.scienceLoad(project) // the same count as connector demand's (tasks_store.go)
-	return open
 }
 
 // handlePressure serves GET /v1/stats/pressure?range=24h|48h|7d|14d|30d|90d (default 7d) without

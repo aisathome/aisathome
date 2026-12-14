@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -80,10 +81,10 @@ func TestPilotDemandGateWaiting(t *testing.T) {
 	if sci := demand()["science"].(map[string]any); num(sci, "runner_workers") != 14 || num(sci, "runner_workers_waiting") != 9 {
 		t.Fatalf("after run4 claimed: %v", sci)
 	}
-	// Gone for more than workerFresh: the waiting workers no longer count; the leasing ones do.
-	r.advance(workerFresh - time.Second)
+	// Gone for more than taskq.WorkerFresh: the waiting workers no longer count; the leasing ones do.
+	r.advance(taskq.WorkerFresh - time.Second)
 	if sci := demand()["science"].(map[string]any); num(sci, "runner_workers_waiting") != 9 {
-		t.Fatalf("waiting workers %s after their last word: %v", workerFresh-time.Second, sci)
+		t.Fatalf("waiting workers %s after their last word: %v", taskq.WorkerFresh-time.Second, sci)
 	}
 	wait("run5") // still there
 	r.advance(2 * time.Second)
@@ -91,7 +92,7 @@ func TestPilotDemandGateWaiting(t *testing.T) {
 	sci = d["science"].(map[string]any)
 	if num(sci, "runner_workers") != 6 || num(sci, "runner_workers_waiting") != 1 || num(sci, "sessions") != 6 ||
 		num(sci, "pilots") != 1 {
-		t.Fatalf("the waiting workers gone for over %s, but run5: %v", workerFresh, d)
+		t.Fatalf("the waiting workers gone for over %s, but run5: %v", taskq.WorkerFresh, d)
 	}
 }
 

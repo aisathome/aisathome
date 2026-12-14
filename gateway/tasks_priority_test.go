@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
 // prioRig: prove2me with campaign_labels trial and campaign (a public queue), and lab with no campaign
@@ -255,12 +257,12 @@ func TestCampaignPriorityIdempotentAndAudited(t *testing.T) {
 	if again["changed"] != false || again["priority"].(map[string]any)["set_at"] != first["priority"].(map[string]any)["set_at"] {
 		t.Fatalf("the same write again: %v (first %v)", again, first)
 	}
-	for i := range maxPriorityChanges + 3 {
+	for i := range taskq.MaxPriorityChanges + 3 {
 		r.setPrio("bench-v20", map[string]any{"priority": i})
 	}
 	p := r.want(200, "GET", prioPath+"bench-v20/priority", testProjectKey, nil)["priority"].(map[string]any)
 	ch := p["changes"].([]any)
-	if len(ch) != maxPriorityChanges || ch[len(ch)-1].(map[string]any)["priority"] != float64(maxPriorityChanges+2) {
+	if len(ch) != taskq.MaxPriorityChanges || ch[len(ch)-1].(map[string]any)["priority"] != float64(taskq.MaxPriorityChanges+2) {
 		t.Fatalf("changes: %v", ch)
 	}
 	r.want(200, "DELETE", prioPath+"bench-v20/priority", testProjectKey, map[string]any{"by": "owner", "reason": "back to normal"})
@@ -271,7 +273,7 @@ func TestCampaignPriorityIdempotentAndAudited(t *testing.T) {
 			t.Errorf("log lacks %q:\n%s", want, l)
 		}
 	}
-	if strings.Count(l, `msg="campaign priority set"`) != 1+maxPriorityChanges+3 {
+	if strings.Count(l, `msg="campaign priority set"`) != 1+taskq.MaxPriorityChanges+3 {
 		t.Errorf("an unchanged write was logged:\n%s", l)
 	}
 }
@@ -312,13 +314,9 @@ func TestCampaignPriorityWriteFails(t *testing.T) {
 	t.Parallel()
 	r := prioRig(t, t.TempDir(), nil)
 	r.postTonight()
-	r.g.tasks.mu.Lock()
-	r.g.tasks.write = func(string, []byte) error { return os.ErrPermission }
-	r.g.tasks.mu.Unlock()
+	r.g.tasks.SetWrite(func(string, []byte) error { return os.ErrPermission })
 	r.want(http.StatusServiceUnavailable, "PUT", prioPath+"bench-v20/priority", testProjectKey, map[string]any{"by": "a"})
-	r.g.tasks.mu.Lock()
-	r.g.tasks.write = writeFileAtomic
-	r.g.tasks.mu.Unlock()
+	r.g.tasks.SetWrite(nil)
 	r.wantQueue("loose", "bench-v20-a", "bench-v20-b", "t27-a", "t27-b", "t27-sub")
 }
 
@@ -352,7 +350,7 @@ func TestTaskOrderChange(t *testing.T) {
 		t.Fatalf("an unchanged order added an event: %d, was %d", n, before)
 	}
 	r.want(400, "POST", p2mTasks+"/t27-b/order", testProjectKey, map[string]any{"by": "agent-1"})
-	r.want(400, "POST", p2mTasks+"/t27-b/order", testProjectKey, map[string]any{"order": maxTaskOrder + 1, "by": "agent-1"})
+	r.want(400, "POST", p2mTasks+"/t27-b/order", testProjectKey, map[string]any{"order": taskq.MaxTaskOrder + 1, "by": "agent-1"})
 	r.want(400, "POST", p2mTasks+"/t27-b/order", testProjectKey, map[string]any{"order": 3})
 	r.want(404, "POST", p2mTasks+"/nosuch/order", testProjectKey, map[string]any{"order": 3, "by": "agent-1"})
 	r.done("prove2me", "loose")

@@ -122,7 +122,7 @@ func (g *Gateway) scienceDemand(c *connector, now time.Time) (protocol.DemandSci
 			if !p.AgentOK {
 				continue // its agents never reach a pilot
 			}
-			open, workers, waiting := g.tasks.scienceLoad(p.ID)
+			open, workers, waiting := g.tasks.ScienceLoad(p.ID)
 			d.OpenTasks += open
 			d.Workers += workers
 			d.Waiting += waiting

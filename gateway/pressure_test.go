@@ -15,6 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -251,7 +252,7 @@ func TestPressureNowDemand(t *testing.T) {
 		t.Fatalf("no tasks: %+v", s)
 	}
 	for _, id := range []string{"a", "b"} {
-		if _, _, err := g.tasks.create("lab", &taskNew{ID: id, Kind: kindOther, Title: id, CreatedBy: "owner", Spec: json.RawMessage(`{}`)}); err != nil {
+		if _, _, err := g.tasks.Create("lab", &taskq.NewTask{ID: id, Kind: taskq.KindOther, Title: id, CreatedBy: "owner", Spec: json.RawMessage(`{}`)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -259,9 +260,9 @@ func TestPressureNowDemand(t *testing.T) {
 		t.Fatalf("two tasks: %+v", s)
 	}
 	for _, id := range []string{"c", "d", "e"} {
-		g.tasks.create("lab", &taskNew{ID: id, Kind: kindOther, Title: id, CreatedBy: "owner", Spec: json.RawMessage(`{}`)})
+		g.tasks.Create("lab", &taskq.NewTask{ID: id, Kind: taskq.KindOther, Title: id, CreatedBy: "owner", Spec: json.RawMessage(`{}`)})
 	}
-	if _, err := g.tasks.claim("lab", "w1", 600, nil, "", nil); err != nil { // a running task is still open
+	if _, err := g.tasks.Claim("lab", "w1", 600, nil, "", nil); err != nil { // a running task is still open
 		t.Fatal(err)
 	}
 	if s = g.pressureNow(nil); s.OpenTasks != 5 || s.Demand != 3 {
@@ -269,7 +270,7 @@ func TestPressureNowDemand(t *testing.T) {
 	}
 	// A project that keeps its queue private is in no public count: neither its tasks nor its slots.
 	for _, id := range []string{"q1", "q2", "q3"} {
-		if _, _, err := g.tasks.create("quiet", &taskNew{ID: id, Kind: kindOther, Title: id, CreatedBy: "owner", Spec: json.RawMessage(`{}`)}); err != nil {
+		if _, _, err := g.tasks.Create("quiet", &taskq.NewTask{ID: id, Kind: taskq.KindOther, Title: id, CreatedBy: "owner", Spec: json.RawMessage(`{}`)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -277,9 +278,7 @@ func TestPressureNowDemand(t *testing.T) {
 		t.Fatalf("with a private project's tasks: %+v", s)
 	}
 	// A restarted gateway reads the queue for the sample, before any worker calls.
-	g.tasks.mu.Lock()
-	delete(g.tasks.byPr, "lab")
-	g.tasks.mu.Unlock()
+	g.tasks.Forget("lab")
 	if s = g.pressureNow(nil); s.OpenTasks != 5 {
 		t.Fatalf("unloaded queue: %+v", s)
 	}
@@ -513,7 +512,7 @@ func TestPressureDemandSharedSlots(t *testing.T) {
 	add("vol", true, 1)     // only c may
 	task := func(project, id string) {
 		t.Helper()
-		if _, _, err := g.tasks.create(project, &taskNew{ID: id, Kind: kindOther, Title: id, CreatedBy: "owner", Spec: json.RawMessage(`{}`)}); err != nil {
+		if _, _, err := g.tasks.Create(project, &taskq.NewTask{ID: id, Kind: taskq.KindOther, Title: id, CreatedBy: "owner", Spec: json.RawMessage(`{}`)}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 	"github.com/aisathome/aisathome/protocol"
 	"github.com/coder/websocket"
 )
@@ -56,19 +57,19 @@ func TestTaskLiveCount(t *testing.T) {
 	r.liveCall("prove2me", "", "ok", liveUsage)       // no header
 
 	s := r.g.tasks
-	want := taskLive{Requests: 2, PromptTokens: 2500, CachedTokens: 2300, CompletionTokens: 100, ModelMs: 3000, UpdatedAt: r.now}
-	if got := s.get("prove2me", "t6-a").Live; got == nil || got.InFlight == nil || *got.InFlight != 0 || !reflect.DeepEqual(withoutInFlight(*got), want) {
+	want := taskq.Live{Requests: 2, PromptTokens: 2500, CachedTokens: 2300, CompletionTokens: 100, ModelMs: 3000, UpdatedAt: r.now}
+	if got := s.Get("prove2me", "t6-a").Live; got == nil || got.InFlight == nil || *got.InFlight != 0 || !reflect.DeepEqual(withoutInFlight(*got), want) {
 		t.Fatalf("live %+v, want %+v", got, want)
 	}
 	for _, c := range [][2]string{{"prove2me", "t6-q"}, {"lab", "LAB-1"}} {
-		if got := s.get(c[0], c[1]).Live; got != nil {
+		if got := s.Get(c[0], c[1]).Live; got != nil {
 			t.Errorf("%s/%s counted: %+v", c[0], c[1], got)
 		}
 	}
 	// A copy for a response is a copy.
-	v := s.get("prove2me", "t6-a")
+	v := s.Get("prove2me", "t6-a")
 	v.Live.Requests = 99
-	if s.get("prove2me", "t6-a").Live.Requests != 2 {
+	if s.Get("prove2me", "t6-a").Live.Requests != 2 {
 		t.Fatal("a view shares the live count")
 	}
 
@@ -107,7 +108,7 @@ func TestTaskLiveCount(t *testing.T) {
 		t.Fatalf("complete: HTTP %d", w)
 	}
 	r.liveCall("prove2me", "t6-a", "ok", liveUsage) // finished: not counted
-	if got := s.get("prove2me", "t6-a").Live; got == nil || got.Requests != 2 || got.InFlight != nil {
+	if got := s.Get("prove2me", "t6-a").Live; got == nil || got.Requests != 2 || got.InFlight != nil {
 		t.Fatalf("a finished task's count changed: %+v", got)
 	}
 	r.freshV1()
@@ -120,7 +121,7 @@ func TestTaskLiveCount(t *testing.T) {
 }
 
 // withoutInFlight is l without its in-flight count and its calls (TestTaskLiveCalls), to compare the rest.
-func withoutInFlight(l taskLive) taskLive {
+func withoutInFlight(l taskq.Live) taskq.Live {
 	l.InFlight, l.Calls = nil, nil
 	return l
 }
@@ -132,7 +133,7 @@ func (r *taskRig) liveCallOn(project, task, node, model string, ms int64) {
 }
 
 // The calls of a running task: the project's own view of the task lists each counted call (its end,
-// its time, the node's model and the node as the project's pseudonym), the last maxTaskCalls of them;
+// its time, the node's model and the node as the project's pseudonym), the last taskq.MaxTaskCalls of them;
 // task lists, the public views and the saved file of another project never show them or a node id.
 func TestTaskLiveCalls(t *testing.T) {
 	t.Parallel()
@@ -183,15 +184,15 @@ func TestTaskLiveCalls(t *testing.T) {
 	// Kept in order of their ends when calls commit out of order.
 	r.g.sciAPI.countLive(&chatReq{class: ClassScience, project: "prove2me", task: "t6-a"},
 		&usageRecord{Time: r.now.Add(-30 * time.Second), Outcome: "ok", Node: "node-secret-a", Usage: protocol.Usage{DurationMs: 3}})
-	if l := r.g.tasks.get("prove2me", "t6-a").Live; len(l.Calls) != 3 || l.Calls[0].Ms != 2500 || l.Calls[1].Ms != 3 || l.Calls[2].Ms != 4000 {
+	if l := r.g.tasks.Get("prove2me", "t6-a").Live; len(l.Calls) != 3 || l.Calls[0].Ms != 2500 || l.Calls[1].Ms != 3 || l.Calls[2].Ms != 4000 {
 		t.Fatalf("order: %+v", l.Calls)
 	}
-	// Bounded: the last maxTaskCalls (by their ends).
-	for i := range maxTaskCalls + 10 {
+	// Bounded: the last taskq.MaxTaskCalls (by their ends).
+	for i := range taskq.MaxTaskCalls + 10 {
 		r.liveCallOn("prove2me", "t6-a", "node-secret-a", "m", int64(i+1))
 	}
-	l := r.g.tasks.get("prove2me", "t6-a").Live
-	if len(l.Calls) != maxTaskCalls || l.Calls[0].Ms != 11 || l.Calls[maxTaskCalls-1].Ms != maxTaskCalls+10 || l.Requests != maxTaskCalls+13 {
+	l := r.g.tasks.Get("prove2me", "t6-a").Live
+	if len(l.Calls) != taskq.MaxTaskCalls || l.Calls[0].Ms != 11 || l.Calls[taskq.MaxTaskCalls-1].Ms != taskq.MaxTaskCalls+10 || l.Requests != taskq.MaxTaskCalls+13 {
 		t.Fatalf("bound: %d calls, first %d, last %d, requests %d", len(l.Calls), l.Calls[0].Ms, l.Calls[len(l.Calls)-1].Ms, l.Requests)
 	}
 	// Without a session secret no label at all (a known key would let anyone match guessed node ids).
@@ -237,13 +238,13 @@ func TestTaskLiveTries(t *testing.T) {
 	r.liveCall("prove2me", "t6-a", "ok", liveUsage) // queued again: not counted
 	r.p2m("/claim", map[string]any{"worker": "w2", "task": "t6-a", "lease_seconds": 30, "hold_seconds": 0})
 	r.liveCall("prove2me", "t6-a", "ok", liveUsage)
-	if tk := r.g.tasks.get("prove2me", "t6-a"); tk.Tries != 1 || tk.Live == nil || tk.Live.Requests != 2 {
+	if tk := r.g.tasks.Get("prove2me", "t6-a"); tk.Tries != 1 || tk.Live == nil || tk.Live.Requests != 2 {
 		t.Fatalf("continued try: tries %d, live %+v", tk.Tries, tk.Live)
 	}
 	// The lease expires and another worker claims it: a new try.
 	r.advance(time.Minute)
 	r.p2m("/claim", map[string]any{"worker": "w3", "task": "t6-a", "lease_seconds": 30})
-	if tk := r.g.tasks.get("prove2me", "t6-a"); tk.Tries != 2 || tk.Live != nil {
+	if tk := r.g.tasks.Get("prove2me", "t6-a"); tk.Tries != 2 || tk.Live != nil {
 		t.Fatalf("new try: tries %d, live %+v", tk.Tries, tk.Live)
 	}
 }
@@ -268,18 +269,18 @@ func TestTaskLiveConcurrent(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range 5 {
-				if _, err := r.g.tasks.publicTasks([]string{"prove2me"}, nil); err != nil {
+				if _, err := r.g.tasks.PublicTasks([]string{"prove2me"}, nil); err != nil {
 					t.Error(err)
 				}
-				if _, _, err := r.g.tasks.publicList("prove2me"); err != nil {
+				if _, _, err := r.g.tasks.PublicList("prove2me"); err != nil {
 					t.Error(err)
 				}
-				_ = r.g.tasks.get("prove2me", "t6-a")
+				_ = r.g.tasks.Get("prove2me", "t6-a")
 			}
 		}()
 	}
 	wg.Wait()
-	l := r.g.tasks.get("prove2me", "t6-a").Live
+	l := r.g.tasks.Get("prove2me", "t6-a").Live
 	if n := int64(workers * calls); l == nil || l.Requests != n || l.PromptTokens != n*1200 || l.ModelMs != n*2500 {
 		t.Fatalf("live %+v after %d calls", l, workers*calls)
 	}
@@ -290,7 +291,7 @@ func TestTaskLiveConcurrent(t *testing.T) {
 func (r *taskRig) inFlightOf(id string) (own, pub int64) {
 	r.t.Helper()
 	own, pub = -1, -1
-	ts, _ := r.g.tasks.list("prove2me", nil, nil, nil, "")
+	ts, _ := r.g.tasks.List("prove2me", nil, nil, nil, "")
 	for _, t := range ts {
 		if t.ID == id && t.Live != nil {
 			own = -2
@@ -299,7 +300,7 @@ func (r *taskRig) inFlightOf(id string) (own, pub int64) {
 			}
 		}
 	}
-	pl, _, err := r.g.tasks.publicList("prove2me")
+	pl, _, err := r.g.tasks.PublicList("prove2me")
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -349,7 +350,7 @@ func TestTaskLiveInFlight(t *testing.T) {
 	if _, has := live["updated_at"]; live == nil || live["in_flight"] != 1.0 || live["requests"] != 0.0 || has {
 		t.Fatalf("GET /v1/tasks while the first call is in flight: %s", body)
 	}
-	if got := r.g.tasks.get("prove2me", "t6-a").Live; got == nil || got.InFlight == nil || *got.InFlight != 1 || got.Requests != 0 {
+	if got := r.g.tasks.Get("prove2me", "t6-a").Live; got == nil || got.InFlight == nil || *got.InFlight != 1 || got.Requests != 0 {
 		t.Fatalf("the project's task: %+v", got)
 	}
 	w, _ := r.call("GET", p2mTasks+"/t6-a", testProjectKey, nil)
@@ -371,7 +372,7 @@ func TestTaskLiveInFlight(t *testing.T) {
 	if own, pub := r.inFlightOf("t6-a"); own != 0 || pub != 0 {
 		t.Fatalf("none in flight: own %d, public %d", own, pub)
 	}
-	if got := r.g.tasks.get("prove2me", "t6-a").Live; got.Requests != 1 || !got.UpdatedAt.Equal(r.now) {
+	if got := r.g.tasks.Get("prove2me", "t6-a").Live; got.Requests != 1 || !got.UpdatedAt.Equal(r.now) {
 		t.Fatalf("live %+v", got)
 	}
 
@@ -383,14 +384,12 @@ func TestTaskLiveInFlight(t *testing.T) {
 	if own, pub := r.inFlightOf("t6-q"); own != -1 || pub != -1 {
 		t.Fatalf("queued task: own %d, public %d", own, pub)
 	}
-	if got := r.g.tasks.get("lab", "LAB-1").Live; got != nil {
+	if got := r.g.tasks.Get("lab", "LAB-1").Live; got != nil {
 		t.Fatalf("private project's task: %+v", got)
 	}
-	r.g.tasks.liveMu.Lock()
-	if n := len(r.g.tasks.inflight); n != 2 {
-		t.Errorf("entries %v, want t6-q and nosuch", r.g.tasks.inflight)
+	if n := r.g.tasks.InFlightEntries(); n != 2 {
+		t.Errorf("%d entries, want t6-q and nosuch", n)
 	}
-	r.g.tasks.liveMu.Unlock()
 
 	// A heartbeat while a call is in flight does not save it; the end hides it.
 	end3 := start("prove2me", "t6-a")
@@ -505,7 +504,7 @@ func TestTaskLiveInFlightRelayed(t *testing.T) {
 		t.Fatalf("ok: HTTP %d", code)
 	}
 	wantInFlight("after ok", 0)
-	if l := g.tasks.get("prove2me", "t6-a").Live; l == nil || l.Requests != 1 {
+	if l := g.tasks.Get("prove2me", "t6-a").Live; l == nil || l.Requests != 1 {
 		t.Fatalf("live %+v", l)
 	}
 
@@ -533,12 +532,10 @@ func TestTaskLiveInFlightRelayed(t *testing.T) {
 		t.Fatalf("unknown model: HTTP %d", code)
 	}
 	wantInFlight("after a refusal", 0)
-	if l := g.tasks.get("prove2me", "t6-a").Live; l == nil || l.Requests != 1 {
+	if l := g.tasks.Get("prove2me", "t6-a").Live; l == nil || l.Requests != 1 {
 		t.Fatalf("live %+v", l)
 	}
-	g.tasks.liveMu.Lock()
-	defer g.tasks.liveMu.Unlock()
-	if len(g.tasks.inflight) != 0 {
-		t.Fatalf("left in the map: %v", g.tasks.inflight)
+	if n := g.tasks.InFlightEntries(); n != 0 {
+		t.Fatalf("left in the map: %d entries", n)
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
 const (
@@ -215,7 +217,7 @@ func TestCampaignValidation(t *testing.T) {
 		"item backslash":         item("url", itemLink+"..\\submissions"),
 		"item space":             item("url", itemLink+".. "),
 		"item inner space":       item("url", itemLink+"a b"),
-		"item label":             item("labels", map[string]string{"alias": strings.Repeat("x", maxTaskLabelValue+1)}),
+		"item label":             item("labels", map[string]string{"alias": strings.Repeat("x", taskq.MaxTaskLabelValue+1)}),
 		"item title":             item("title", "mail someone@example.org"),
 	} {
 		if w, _ := r.call("PUT", campPath+"/t8", testProjectKey, b); w.Code != 400 {

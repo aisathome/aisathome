@@ -18,6 +18,7 @@ import (
 
 	"github.com/aisathome/aisathome/gateway/internal/failures"
 	"github.com/aisathome/aisathome/gateway/internal/guard"
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 	"github.com/aisathome/aisathome/gateway/internal/tokenizer"
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -47,7 +48,7 @@ type Gateway struct {
 	pubq     publicQueues     // built public views of task queues (queue_public.go)
 	served   servedIndex      // which nodes served each task, from the usage log (tasks_served.go)
 	speeds   nodeSpeeds       // nodes' recent answer speeds, for their operators (nodework.go)
-	tasks    *taskStore       // projects' task queues (tasks.go)
+	tasks    *taskq.Store     // projects' task queues (internal/taskq)
 	sci      *scienceDB       // campaigns and external results (science_db.go, campaigns.go)
 	sciAPI   *scienceAPI      // the task, campaign and result endpoints (tasks_http.go); nil until New wires it
 	recent   recentUse        // the last science requests, to name an attempt's node (ops_http.go)
@@ -199,12 +200,11 @@ func New(cfg Config, log *slog.Logger) (*Gateway, error) {
 		known: map[string]time.Time{}, waiting: map[*route]struct{}{}, science: map[*sciRun]struct{}{}, flaps: map[string]*flapState{}, wake: make(chan struct{})},
 		hist: newHistory(), press: newPressure(), fails: failures.New(), avoid: newAvoids(), bodyBy: map[string]int64{}, counting: make(chan struct{}, countSlots), lim: newLimiter(), start: time.Now(),
 		budget: newBudgets(), stop: make(chan struct{}), pcache: newPrefixCache(), binds: newSessionBinds(), discards: newDiscardTracker(), credit: newCreditLedger(), knownSrc: known, installs: installs,
-		pstatus: newProjectStatuses(cfg.StateDir, log),
-		tasks:   newTaskStore(cfg.StateDir, log)}
-	g.tasks.compactAge = g.taskCompactAge
-	if cfg.TasksNow != nil {
-		g.tasks.now = cfg.TasksNow
-	}
+		pstatus: newProjectStatuses(cfg.StateDir, log)}
+	g.tasks = taskq.New(cfg.StateDir, log, taskq.Options{Now: cfg.TasksNow, ValidProject: projectID.MatchString,
+		CompactAge:     g.taskCompactAge,
+		CampaignLabels: func(project string) []string { return campaignLabels(g.projects.Load(), project) },
+		NodeClasses:    []string{nodeClassTrusted, nodeClassVolunteer, nodeClassPilot}})
 	if err := g.setup(cfg); err != nil {
 		g.closeFiles()
 		return nil, err
@@ -212,7 +212,6 @@ func New(cfg Config, log *slog.Logger) (*Gateway, error) {
 	// The science endpoints, once setup has opened the science database and the accounts.
 	g.sciAPI = &scienceAPI{host: g, log: log, projects: &g.projects, acfg: &g.acfg, accounts: g.accounts, tasks: g.tasks,
 		sci: g.sci, served: &g.served}
-	g.tasks.campaignLabels = g.sciAPI.campaignLabels
 	g.startBackground()
 	return g, nil
 }
@@ -347,12 +346,12 @@ func (g *Gateway) startBackground() {
 	}
 	g.every(keysCheck, g.checkKeysFile)
 	g.every(keysCheck, g.applyCreditCorrections) // the operator's CLI asks for corrections (accounts credit-adjust)
-	g.every(taskSweepEvery, g.tasks.sweepAll)    // expired leases go back to the queue without a call
+	g.every(taskq.SweepEvery, g.tasks.SweepAll)  // expired leases go back to the queue without a call
 	g.every(pilotSeenEvery, g.sweepPilots)       // pilots past their deadline end; connected ones are seen
 	// Final pilot credit goes into the ledger (pilot_ledger.go).
 	g.every(interval(g.cfg.PilotLedgerEvery, pilotLedgerEvery), func() { ledgerFinalPilots(g) })
 	g.every(connectorRequestSweep, g.sweepRequests)
-	g.every(interval(g.cfg.CampaignSweepEvery, campaignSweepEvery), func() { g.sciAPI.sweepCampaigns(g.tasks.now()) }) // campaign_auto_finish
+	g.every(interval(g.cfg.CampaignSweepEvery, campaignSweepEvery), func() { g.sciAPI.sweepCampaigns(g.tasks.Now()) }) // campaign_auto_finish
 	if g.cfg.StateDir != "" {
 		g.every(saveEvery, func() {
 			if err := g.budget.save(); err != nil {

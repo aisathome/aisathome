@@ -803,17 +803,13 @@ func TestPilotDemand(t *testing.T) {
 		if i < 3 {
 			tr.call("POST", "/v1/projects/lab/tasks/claim", testProjectKey, map[string]any{"worker": "w" + string(rune('0'+i))})
 		} else {
-			r.g.tasks.mu.Lock()
-			r.g.tasks.sawWorker("lab", "w"+string(rune('0'+i)), r.clock())
-			r.g.tasks.mu.Unlock()
+			r.g.tasks.SawWorker("lab", "w"+string(rune('0'+i)), r.clock())
 		}
 	}
 	// "other" has open tasks but no agents on volunteers: not counted.
 	for i := 0; i < 4; i++ {
 		tr.call("POST", "/v1/projects/other/tasks", otherProjectKey, newTask("O"+string(rune('a'+i)), "other"))
-		r.g.tasks.mu.Lock()
-		r.g.tasks.sawWorker("other", "x"+string(rune('0'+i)), r.clock())
-		r.g.tasks.mu.Unlock()
+		r.g.tasks.SawWorker("other", "x"+string(rune('0'+i)), r.clock())
 	}
 	d = demand()
 	sci := d["science"].(map[string]any)
@@ -918,9 +914,7 @@ func TestPilotDemandUnconnected(t *testing.T) {
 	tr.call("POST", "/v1/projects/lab/tasks/claim", testProjectKey, map[string]any{"worker": "w0"})
 	later := func(d time.Duration) { // the runner worker stays active meanwhile
 		r.advance(d)
-		r.g.tasks.mu.Lock()
-		r.g.tasks.sawWorker("lab", "w0", r.clock())
-		r.g.tasks.mu.Unlock()
+		r.g.tasks.SawWorker("lab", "w0", r.clock())
 	}
 	if d := demand(); num(d, "target") != 1 || num(d, "pilots_wanted") != 1 {
 		t.Fatalf("one session waiting: %v", d)

@@ -1,4 +1,4 @@
-// The task queue's HTTP endpoints (tasks.go).
+// The task queue's HTTP endpoints (internal/taskq, whose tasks.go lists them).
 //
 // SPDX-License-Identifier: Apache-2.0
 package gateway
@@ -17,9 +17,27 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/fieldcheck"
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
-// scienceAPI serves the projects' science endpoints: their task queues (tasks.go), campaign
+// The bounds of the task endpoints' requests.
+const (
+	maxTaskCreateBody   = 128 << 10 // a create request (its spec is bounded by the queue)
+	maxTaskControlBody  = 8 << 10   // claim, heartbeat, fail, cancel
+	maxTaskCompleteBody = 64 << 10  // a result: the score and the counts
+
+	defaultLeaseSec = 600
+	minLeaseSec     = 30
+	maxLeaseSec     = 3600
+	// legacyMaxClass: a claim's max_class, from before the typed task schema removed the claim classes, is
+	// still taken (older clients) and means nothing now; its range is the old one.
+	legacyMaxClass    = 6
+	maxTaskClaimKinds = 32 // kinds in one claim
+)
+
+// scienceAPI serves the projects' science endpoints: their task queues (internal/taskq), campaign
 // priorities (tasks_priority.go), campaigns and external results (campaigns.go, campaigns_auto.go),
 // the public list of tasks (tasks_public.go) and the live counts of running tasks (tasks_live.go). It
 // holds what they use and nothing else of the gateway: New wires it once setup has opened the stores,
@@ -30,7 +48,7 @@ type scienceAPI struct {
 	projects *atomic.Pointer[projectTable] // the gateway's project table, replaced on reload
 	acfg     *AccountsConfig               // the gateway's: its admins and session secret
 	accounts *AccountStore                 // nil without accounts
-	tasks    *taskStore
+	tasks    *taskq.Store
 	sci      *scienceDB
 	served   *servedIndex   // who served each task; the relay adds to it (tasks_served.go)
 	ptasks   publicTaskList // the built list of GET /v1/tasks (tasks_public.go)
@@ -89,16 +107,36 @@ func decodeTaskBody(w http.ResponseWriter, r *http.Request, limit int64, v any) 
 	return true
 }
 
+// taskErr is an error of the science records with its HTTP status (the task queue's own is
+// taskq.Error).
+type taskErr struct {
+	code int
+	msg  string
+}
+
+func (e *taskErr) Error() string { return e.msg }
+
+func terr(code int, format string, a ...any) error { return &taskErr{code, fmt.Sprintf(format, a...)} }
+
+// taskError answers with the status and the text of an error of the task queue or the science
+// records, a 503 with Retry-After; any other error is a 500.
 func taskError(w http.ResponseWriter, err error) {
+	code, msg := 0, ""
 	var te *taskErr
-	if errors.As(err, &te) {
-		if te.code == http.StatusServiceUnavailable {
-			w.Header().Set("Retry-After", "30")
-		}
-		apiError(w, te.code, te.msg)
+	var qe *taskq.Error
+	switch {
+	case errors.As(err, &te):
+		code, msg = te.code, te.msg
+	case errors.As(err, &qe):
+		code, msg = qe.Code, qe.Msg
+	default:
+		apiError(w, http.StatusInternalServerError, "task store error")
 		return
 	}
-	apiError(w, http.StatusInternalServerError, "task store error")
+	if code == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", "30")
+	}
+	apiError(w, code, msg)
 }
 
 // tasksReader allows the project's own key or an admin's session (the operations view).
@@ -120,15 +158,15 @@ func (a *scienceAPI) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 	if !a.host.projectFor(w, r, id) {
 		return
 	}
-	var n taskNew
+	var n taskq.NewTask
 	if !decodeTaskBody(w, r, maxTaskCreateBody, &n) {
 		return
 	}
-	if err := n.validate(a.projectKinds(id)); err != nil {
+	if err := n.Validate(a.projectKinds(id)); err != nil {
 		apiError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	t, created, err := a.tasks.create(id, &n)
+	t, created, err := a.tasks.Create(id, &n)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -153,7 +191,7 @@ func (a *scienceAPI) handleTaskList(w http.ResponseWriter, r *http.Request) {
 	if !a.tasksReader(w, r, id) {
 		return
 	}
-	if err := a.tasks.ready(id); err != nil {
+	if err := a.tasks.Ready(id); err != nil {
 		taskError(w, err)
 		return
 	}
@@ -165,18 +203,18 @@ func (a *scienceAPI) handleTaskList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, s := range states {
-		if !slices.Contains(queueStates, s) {
-			apiError(w, http.StatusBadRequest, "state: "+strings.Join(queueStates, ", "))
+		if !slices.Contains(taskq.States, s) {
+			apiError(w, http.StatusBadRequest, "state: "+strings.Join(taskq.States, ", "))
 			return
 		}
 	}
 	for _, k := range append(slices.Clone(kinds), roles...) {
-		if err := checkKind("kind and role", k); err != nil {
+		if err := taskq.CheckKind("kind and role", k); err != nil {
 			apiError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 	}
-	ts, counts := a.tasks.list(id, states, kinds, roles, exported)
+	ts, counts := a.tasks.List(id, states, kinds, roles, exported)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"project": id, "counts": counts, "tasks": ts})
 }
@@ -186,11 +224,11 @@ func (a *scienceAPI) handleTaskGet(w http.ResponseWriter, r *http.Request) {
 	if !a.tasksReader(w, r, id) {
 		return
 	}
-	if err := a.tasks.ready(id); err != nil {
+	if err := a.tasks.Ready(id); err != nil {
 		taskError(w, err)
 		return
 	}
-	t := a.tasks.get(id, r.PathValue("task"))
+	t := a.tasks.Get(id, r.PathValue("task"))
 	if t == nil {
 		apiError(w, http.StatusNotFound, "no such task")
 		return
@@ -204,11 +242,11 @@ func (a *scienceAPI) handleTaskClaim(w http.ResponseWriter, r *http.Request) {
 	if !a.host.projectFor(w, r, id) {
 		return
 	}
-	var c taskControl
+	var c taskq.Control
 	if !decodeTaskBody(w, r, maxTaskControlBody, &c) {
 		return
 	}
-	if err := checkID("worker", c.Worker); err != nil {
+	if err := fieldcheck.ID("worker", c.Worker); err != nil {
 		apiError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -218,7 +256,7 @@ func (a *scienceAPI) handleTaskClaim(w http.ResponseWriter, r *http.Request) {
 			apiError(w, http.StatusBadRequest, "a claim with waiting takes worker only")
 			return
 		}
-		if err := a.tasks.waiting(id, c.Worker); err != nil {
+		if err := a.tasks.Waiting(id, c.Worker); err != nil {
 			taskError(w, err)
 			return
 		}
@@ -237,7 +275,7 @@ func (a *scienceAPI) handleTaskClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, k := range c.Kinds {
-		if err := checkKind("kinds", k); err != nil {
+		if err := taskq.CheckKind("kinds", k); err != nil {
 			apiError(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -246,8 +284,8 @@ func (a *scienceAPI) handleTaskClaim(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, "claim takes worker, lease_seconds, kinds, max_class, task, hold_seconds and waiting only")
 		return
 	}
-	if c.HoldSec != nil && (*c.HoldSec < 0 || *c.HoldSec > int(affinityWindow/time.Second)) {
-		apiError(w, http.StatusBadRequest, fmt.Sprintf("hold_seconds: 0 to %d", int(affinityWindow/time.Second)))
+	if c.HoldSec != nil && (*c.HoldSec < 0 || *c.HoldSec > int(taskq.AffinityWindow/time.Second)) {
+		apiError(w, http.StatusBadRequest, fmt.Sprintf("hold_seconds: 0 to %d", int(taskq.AffinityWindow/time.Second)))
 		return
 	}
 	if c.MaxClass < 0 || c.MaxClass > legacyMaxClass { // an older client's; the classes are gone
@@ -255,12 +293,12 @@ func (a *scienceAPI) handleTaskClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.Task != "" {
-		if err := checkID("task", c.Task); err != nil || len(c.Kinds) > 0 || c.MaxClass != 0 {
+		if err := fieldcheck.ID("task", c.Task); err != nil || len(c.Kinds) > 0 || c.MaxClass != 0 {
 			apiError(w, http.StatusBadRequest, "task: one task id, without kinds or max_class")
 			return
 		}
 	}
-	t, err := a.tasks.claim(id, c.Worker, c.LeaseSec, c.Kinds, c.Task, c.HoldSec)
+	t, err := a.tasks.Claim(id, c.Worker, c.LeaseSec, c.Kinds, c.Task, c.HoldSec)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -274,16 +312,16 @@ func (a *scienceAPI) handleTaskClaim(w http.ResponseWriter, r *http.Request) {
 }
 
 // leaseRequest decodes and checks a heartbeat, complete or fail body.
-func (a *scienceAPI) leaseRequest(w http.ResponseWriter, r *http.Request, limit int64) (string, *taskControl, bool) {
+func (a *scienceAPI) leaseRequest(w http.ResponseWriter, r *http.Request, limit int64) (string, *taskq.Control, bool) {
 	id := r.PathValue("id")
 	if !a.host.projectFor(w, r, id) {
 		return "", nil, false
 	}
-	var c taskControl
+	var c taskq.Control
 	if !decodeTaskBody(w, r, limit, &c) {
 		return "", nil, false
 	}
-	err := checkID("worker", c.Worker)
+	err := fieldcheck.ID("worker", c.Worker)
 	if err == nil && (len(c.Lease) != 32 || strings.Trim(c.Lease, "0123456789abcdef") != "") {
 		err = errors.New("lease: the id the claim returned")
 	}
@@ -306,7 +344,7 @@ func (a *scienceAPI) handleTaskHeartbeat(w http.ResponseWriter, r *http.Request)
 		apiError(w, http.StatusBadRequest, "heartbeat takes worker and lease only")
 		return
 	}
-	t, err := a.tasks.heartbeat(id, r.PathValue("task"), c.Worker, c.Lease)
+	t, err := a.tasks.Heartbeat(id, r.PathValue("task"), c.Worker, c.Lease)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -323,15 +361,15 @@ func (a *scienceAPI) handleTaskComplete(w http.ResponseWriter, r *http.Request) 
 		apiError(w, http.StatusBadRequest, "complete takes worker, lease, result and closed_by")
 		return
 	}
-	err := c.Result.validate()
+	err := c.Result.Validate()
 	if c.ClosedBy != "" {
-		err = errors.Join(err, checkClosedBy(c.ClosedBy))
+		err = errors.Join(err, taskq.CheckClosedBy(c.ClosedBy))
 	}
 	if err != nil {
 		apiError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	t, err := a.tasks.complete(id, r.PathValue("task"), c.Worker, c.Lease, c.Result, c.ClosedBy)
+	t, err := a.tasks.Complete(id, r.PathValue("task"), c.Worker, c.Lease, c.Result, c.ClosedBy)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -348,11 +386,11 @@ func (a *scienceAPI) handleTaskFail(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, "fail takes worker, lease, reason and requeue")
 		return
 	}
-	if err := checkText("reason", c.Reason, 500); err != nil {
+	if err := fieldcheck.Text("reason", c.Reason, 500); err != nil {
 		apiError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	t, err := a.tasks.fail(id, r.PathValue("task"), c.Worker, c.Lease, c.Reason, c.Requeue)
+	t, err := a.tasks.Fail(id, r.PathValue("task"), c.Worker, c.Lease, c.Reason, c.Requeue)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -372,11 +410,11 @@ func (a *scienceAPI) handleTaskMaxTries(w http.ResponseWriter, r *http.Request) 
 	if !decodeTaskBody(w, r, maxTaskControlBody, &body) {
 		return
 	}
-	if body.MaxTries < 1 || body.MaxTries > maxMaxTries {
-		apiError(w, http.StatusBadRequest, fmt.Sprintf("max_tries: 1 to %d", maxMaxTries))
+	if body.MaxTries < 1 || body.MaxTries > taskq.MaxMaxTries {
+		apiError(w, http.StatusBadRequest, fmt.Sprintf("max_tries: 1 to %d", taskq.MaxMaxTries))
 		return
 	}
-	t, err := a.tasks.setMaxTries(id, r.PathValue("task"), body.MaxTries)
+	t, err := a.tasks.SetMaxTries(id, r.PathValue("task"), body.MaxTries)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -389,7 +427,7 @@ func (a *scienceAPI) handleTaskCancel(w http.ResponseWriter, r *http.Request) {
 	if !a.host.projectFor(w, r, id) {
 		return
 	}
-	var c taskControl
+	var c taskq.Control
 	if !decodeTaskBody(w, r, maxTaskControlBody, &c) {
 		return
 	}
@@ -397,15 +435,15 @@ func (a *scienceAPI) handleTaskCancel(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, "cancel takes a reason and closed_by only")
 		return
 	}
-	err := checkText("reason", c.Reason, 500)
+	err := fieldcheck.Text("reason", c.Reason, 500)
 	if c.ClosedBy != "" {
-		err = errors.Join(err, checkClosedBy(c.ClosedBy))
+		err = errors.Join(err, taskq.CheckClosedBy(c.ClosedBy))
 	}
 	if err != nil {
 		apiError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	t, err := a.tasks.cancel(id, r.PathValue("task"), c.Reason, c.ClosedBy)
+	t, err := a.tasks.Cancel(id, r.PathValue("task"), c.Reason, c.ClosedBy)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -429,7 +467,7 @@ func (a *scienceAPI) handleTaskExported(w http.ResponseWriter, r *http.Request) 
 		apiError(w, http.StatusBadRequest, "seen: the task's updated_at as the export read it")
 		return
 	}
-	t, err := a.tasks.exported(id, r.PathValue("task"), body.Seen)
+	t, err := a.tasks.Exported(id, r.PathValue("task"), body.Seen)
 	if err != nil {
 		taskError(w, err)
 		return

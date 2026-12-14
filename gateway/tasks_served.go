@@ -40,6 +40,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
 const (
@@ -57,18 +59,13 @@ type servedIndex struct {
 	m  map[liveKey][]servedNode // by project and task
 }
 
+// liveKey names a project's task in the index.
+type liveKey struct{ project, task string }
+
 // servedNode is one node's calls for a task, as the usage log names the node.
 type servedNode struct {
 	node, operator, class string
 	requests              int64
-}
-
-// publicServer is one row of a task's served_by.
-type publicServer struct {
-	Name     *string `json:"name"`
-	Class    string  `json:"class"`
-	Nodes    int     `json:"nodes"`
-	Requests int64   `json:"requests"`
 }
 
 // servedClass is the class of the node a record names: a pilot by its id, an account's node by its
@@ -86,7 +83,7 @@ func servedClass(r *usageRecord) string {
 
 // add counts a usage record: a project's call that named a well-formed task and ended ok.
 func (x *servedIndex) add(r *usageRecord) {
-	if r.Outcome != "ok" || r.Project == "" || !pubTaskIDRe.MatchString(r.Task) || r.Node == "" {
+	if r.Outcome != "ok" || r.Project == "" || !taskq.PublicIDRe.MatchString(r.Task) || r.Node == "" {
 		return
 	}
 	cls := servedClass(r)
@@ -116,7 +113,7 @@ func (x *servedIndex) add(r *usageRecord) {
 
 // rows is a task's served_by: nil when the index has none of its calls. names maps the pseudonyms
 // of the accounts with a username to it (scienceAPI.servedNames).
-func (x *servedIndex) rows(project, task string, names map[string]string) []publicServer {
+func (x *servedIndex) rows(project, task string, names map[string]string) []taskq.PublicServer {
 	x.mu.Lock()
 	ns := slices.Clone(x.m[liveKey{project, task}])
 	x.mu.Unlock()
@@ -124,14 +121,14 @@ func (x *servedIndex) rows(project, task string, names map[string]string) []publ
 		return nil
 	}
 	type key struct{ name, class string }
-	sum := map[key]*publicServer{}
-	var out []publicServer
+	sum := map[key]*taskq.PublicServer{}
+	var out []taskq.PublicServer
 	var order []key
 	for _, n := range ns {
 		k := key{names[n.operator], n.class}
 		p := sum[k]
 		if p == nil {
-			p = &publicServer{Class: n.class}
+			p = &taskq.PublicServer{Class: n.class}
 			if k.name != "" {
 				name := k.name
 				p.Name = &name
@@ -146,7 +143,7 @@ func (x *servedIndex) rows(project, task string, names map[string]string) []publ
 		out = append(out, *sum[k])
 	}
 	// most calls first; then named before unnamed, by name, by class: the same order every time
-	slices.SortStableFunc(out, func(a, b publicServer) int {
+	slices.SortStableFunc(out, func(a, b taskq.PublicServer) int {
 		return cmp.Or(cmp.Compare(b.Requests, a.Requests), cmp.Compare(nameKey(a.Name), nameKey(b.Name)), cmp.Compare(a.Class, b.Class))
 	})
 	return out

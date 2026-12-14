@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
 // projectLinks is a project's public_links.
@@ -181,7 +183,7 @@ func (a *scienceAPI) handleResultList(w http.ResponseWriter, r *http.Request) {
 	case f.item != "" && !recordIDRe.MatchString(f.item):
 		apiError(w, http.StatusBadRequest, "item: an item's id")
 		return
-	case f.source != "" && checkKind("source", f.source) != nil:
+	case f.source != "" && taskq.CheckKind("source", f.source) != nil:
 		apiError(w, http.StatusBadRequest, "source: a source's name")
 		return
 	}

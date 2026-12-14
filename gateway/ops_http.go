@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 	"github.com/aisathome/aisathome/node/modelcheck"
 )
 
@@ -180,13 +181,13 @@ type opsTask struct {
 const opsKeptFinished = 15
 
 func (g *Gateway) opsTasks(d *opsData, project string, now time.Time) {
-	if err := g.tasks.ready(project); err != nil {
+	if err := g.tasks.Ready(project); err != nil {
 		d.TaskCounts = err.Error()
 		return
 	}
-	ts, counts := g.tasks.list(project, nil, nil, nil, "")
+	ts, counts := g.tasks.List(project, nil, nil, nil, "")
 	var parts []string
-	for _, st := range queueStates {
+	for _, st := range taskq.States {
 		if counts[st] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", counts[st], st))
 		}
@@ -194,7 +195,7 @@ func (g *Gateway) opsTasks(d *opsData, project string, now time.Time) {
 	d.TaskCounts = strings.Join(parts, ", ")
 	fin := 0
 	for _, t := range ts {
-		if finished(t.State) {
+		if taskq.Finished(t.State) {
 			if t.ExportedAt == nil {
 				d.TaskExport++
 			}
@@ -203,10 +204,10 @@ func (g *Gateway) opsTasks(d *opsData, project string, now time.Time) {
 			}
 		}
 		row := opsTask{ID: t.ID, Kind: t.Kind, Role: t.Role, ClosedBy: t.ClosedBy, State: t.State, Tries: fmt.Sprintf("%d of %d", t.Tries, t.MaxTries),
-			Updated: ago(now.Sub(t.UpdatedAt)), Exported: t.ExportedAt != nil, Held: heldFor(t, "", now)}
+			Updated: ago(now.Sub(t.UpdatedAt)), Exported: t.ExportedAt != nil, Held: taskq.HeldFor(t, "", now)}
 		if t.Lease != nil {
 			row.Worker = t.Lease.Worker
-			if t.State == TaskLeased {
+			if t.State == taskq.TaskLeased {
 				row.Lease = fmt.Sprintf("expires in %d s", int(t.Lease.ExpiresAt.Sub(now).Seconds()))
 			}
 		}
@@ -216,7 +217,7 @@ func (g *Gateway) opsTasks(d *opsData, project string, now time.Time) {
 		}
 		if t.Result != nil {
 			row.Outcome = t.Result.Outcome
-		} else if t.Error != "" && t.State != TaskLeased {
+		} else if t.Error != "" && t.State != taskq.TaskLeased {
 			row.Outcome = t.Error
 		}
 		d.Tasks = append(d.Tasks, row)

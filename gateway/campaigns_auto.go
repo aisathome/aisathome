@@ -39,6 +39,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
 // campaignSweepEvery: how often idle campaigns are looked for; the idle time is hours, so a few
@@ -60,7 +62,7 @@ func (a *CampaignAutoFinish) check() error {
 		return fmt.Errorf("labels: 1 to %d label names", maxAutoFinishLabels)
 	}
 	for i, l := range a.Labels {
-		if !taskLabelKeyRe.MatchString(l) || slices.Contains(a.Labels[:i], l) {
+		if !taskq.LabelKeyRe.MatchString(l) || slices.Contains(a.Labels[:i], l) {
 			return fmt.Errorf("labels: %q: a label name (lower-case letters, digits and _, a letter first), once", l)
 		}
 	}
@@ -84,62 +86,6 @@ func (a *scienceAPI) autoFinish(project string) *CampaignAutoFinish {
 		return t.byID[project].CampaignAutoFinish
 	}
 	return nil
-}
-
-// taskCampaigns: the campaign ids a task's labels name under the given label names, each once; a
-// value that is no campaign id names none.
-func taskCampaigns(labels map[string]string, names []string) []string {
-	var out []string
-	for _, n := range names {
-		if v := labels[n]; v != "" && recordIDRe.MatchString(v) && !slices.Contains(out, v) {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
-// taskEnd is when a finished task ended: its result's finished_at, else its last change (as the
-// public views show it, tasks_public.go).
-func taskEnd(t *Task) time.Time {
-	if t.Result != nil && !t.Result.FinishedAt.IsZero() {
-		return t.Result.FinishedAt
-	}
-	return t.UpdatedAt
-}
-
-// campaignWork is what a campaign's tasks are doing.
-type campaignWork struct {
-	open, finished int
-	lastEnd        time.Time // the latest end of its finished tasks
-}
-
-// campaignWork returns, per campaign named by the given labels, its tasks' work in a project's queue.
-func (s *taskStore) campaignWork(project string, labels []string) (map[string]*campaignWork, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p, _, err := s.open(project)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]*campaignWork{}
-	for _, t := range p.byID {
-		for _, id := range taskCampaigns(t.Labels, labels) {
-			w := out[id]
-			if w == nil {
-				w = &campaignWork{}
-				out[id] = w
-			}
-			if !finished(t.State) {
-				w.open++
-				continue
-			}
-			w.finished++
-			if end := taskEnd(t); end.After(w.lastEnd) {
-				w.lastEnd = end
-			}
-		}
-	}
-	return out, nil
 }
 
 // runningCampaigns returns a project's running campaigns (without items and counts).
@@ -227,7 +173,7 @@ func (a *scienceAPI) finishIdleCampaigns(project string, af *CampaignAutoFinish,
 	if err != nil || len(cs) == 0 {
 		return // a failure is logged by the science database
 	}
-	work, err := a.tasks.campaignWork(project, af.Labels)
+	work, err := a.tasks.CampaignWork(project, af.Labels)
 	if err != nil {
 		a.log.Warn("campaign sweep: the task queue cannot be read; campaigns left as they are", "project", project, "err", err)
 		return
@@ -235,10 +181,10 @@ func (a *scienceAPI) finishIdleCampaigns(project string, af *CampaignAutoFinish,
 	idle := af.idle()
 	for _, c := range cs {
 		w := work[c.ID]
-		if w == nil || w.open > 0 || w.finished == 0 || now.Sub(w.lastEnd) < idle || now.Sub(c.UpdatedAt) < idle {
+		if w == nil || w.Open > 0 || w.Finished == 0 || now.Sub(w.LastEnd) < idle || now.Sub(c.UpdatedAt) < idle {
 			continue
 		}
-		end := w.lastEnd.UTC().Truncate(time.Second)
+		end := w.LastEnd.UTC().Truncate(time.Second)
 		if c.StartedAt != nil && end.Before(*c.StartedAt) {
 			end = *c.StartedAt
 		}
@@ -248,7 +194,7 @@ func (a *scienceAPI) finishIdleCampaigns(project string, af *CampaignAutoFinish,
 		}
 		if done {
 			a.log.Info("campaign finished by itself", "project", project, "campaign", c.ID, "ended_at", fmtTime(end),
-				"finished_tasks", w.finished, "idle", idle.String())
+				"finished_tasks", w.Finished, "idle", idle.String())
 		}
 	}
 }
@@ -260,13 +206,13 @@ func (a *scienceAPI) campaignTaskCreated(project string, labels map[string]strin
 	if af == nil {
 		return
 	}
-	ids := taskCampaigns(labels, af.Labels)
+	ids := taskq.Campaigns(labels, af.Labels)
 	if len(ids) == 0 {
 		return
 	}
 	a.campMu.Lock()
 	defer a.campMu.Unlock()
-	reopened, _ := a.sci.reopenCampaigns(project, ids, a.tasks.now())
+	reopened, _ := a.sci.reopenCampaigns(project, ids, a.tasks.Now())
 	if len(reopened) > 0 {
 		a.log.Info("campaign reopened by a new task", "project", project, "campaigns", strings.Join(reopened, ","))
 	}

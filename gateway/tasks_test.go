@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
 // taskRig is a gateway with two projects and a clock the test moves.
@@ -112,7 +114,7 @@ func (r *taskRig) lease(task, op, worker, lease string, extra map[string]any) *h
 
 func (r *taskRig) state(id string) string {
 	r.t.Helper()
-	if t := r.g.tasks.get("lab", id); t != nil {
+	if t := r.g.tasks.Get("lab", id); t != nil {
 		return t.State
 	}
 	return ""
@@ -151,7 +153,7 @@ func TestTaskAuth(t *testing.T) {
 			}
 		}
 	}
-	if r.g.tasks.get("lab", "T-B") != nil || r.state("T-A") != TaskQueued {
+	if r.g.tasks.Get("lab", "T-B") != nil || r.state("T-A") != taskq.TaskQueued {
 		t.Fatal("a refused call changed the queue")
 	}
 	// The other project's queue is its own.
@@ -181,15 +183,15 @@ func TestTaskLeaseExpiry(t *testing.T) {
 		t.Fatalf("heartbeat in time: HTTP %d %s", w.Code, w.Body)
 	}
 	r.advance(59 * time.Second) // 118 s after the claim, 59 s after the heartbeat
-	if r.state("T-A") != TaskLeased {
+	if r.state("T-A") != taskq.TaskLeased {
 		t.Fatal("a heartbeat did not extend the lease")
 	}
 	if w := r.lease(id, "heartbeat", "w2", lease, nil); w.Code != http.StatusConflict {
 		t.Errorf("another worker's heartbeat with the lease: HTTP %d", w.Code)
 	}
 	r.advance(time.Second) // exactly the TTL after the heartbeat
-	r.g.tasks.sweepAll()   // the background check, without any call
-	if r.state("T-A") != TaskQueued {
+	r.g.tasks.SweepAll()   // the background check, without any call
+	if r.state("T-A") != taskq.TaskQueued {
 		t.Fatalf("expired lease: state %s, want queued", r.state("T-A"))
 	}
 	if w := r.lease(id, "heartbeat", "w1", lease, nil); w.Code != http.StatusConflict {
@@ -215,27 +217,27 @@ func TestTaskLeaseExpiry(t *testing.T) {
 	// round for ever.
 	for _, w := range []string{"w2", "w3"} {
 		r.advance(61 * time.Second)
-		r.g.tasks.sweepAll()
-		r.advance(affinityWindow)
+		r.g.tasks.SweepAll()
+		r.advance(taskq.AffinityWindow)
 		if id, _ := r.claim(w, 60); id != "T-A" {
 			t.Fatalf("%s claimed %q", w, id)
 		}
 	}
-	if task := r.g.tasks.get("lab", "T-A"); task.Tries != 3 || task.Interruptions != 1 {
+	if task := r.g.tasks.Get("lab", "T-A"); task.Tries != 3 || task.Interruptions != 1 {
 		t.Fatalf("tries %d, interruptions %d, want 3 and 1", task.Tries, task.Interruptions)
 	}
 	r.advance(61 * time.Second)
-	r.g.tasks.sweepAll()
-	if r.state("T-A") != TaskQueued { // held for w3 for the window
+	r.g.tasks.SweepAll()
+	if r.state("T-A") != taskq.TaskQueued { // held for w3 for the window
 		t.Fatalf("the last try expired: %s, want queued for w3", r.state("T-A"))
 	}
 	if id, _ := r.claim("w4", 60); id != "" {
 		t.Fatalf("w4 claimed %s, held for w3", id)
 	}
-	r.advance(affinityWindow)
-	r.g.tasks.sweepAll()
-	task := r.g.tasks.get("lab", "T-A")
-	if task.State != TaskFailed || task.Tries != 3 || !strings.Contains(task.Error, "lease expired on try 3 of 3 and w3 did not take it back") {
+	r.advance(taskq.AffinityWindow)
+	r.g.tasks.SweepAll()
+	task := r.g.tasks.Get("lab", "T-A")
+	if task.State != taskq.TaskFailed || task.Tries != 3 || !strings.Contains(task.Error, "lease expired on try 3 of 3 and w3 did not take it back") {
 		t.Fatalf("after 3 expired leases: %s, tries %d, error %q", task.State, task.Tries, task.Error)
 	}
 	if id, _ := r.claim("w4", 60); id != "" {
@@ -293,7 +295,7 @@ func TestTaskValidation(t *testing.T) {
 	bad("bad id", func(m map[string]any) { m["id"] = "../etc/passwd" })
 	bad("no spec", func(m map[string]any) { delete(m, "spec") })
 	bad("spec not an object", func(m map[string]any) { m["spec"] = []any{1} })
-	bad("spec too big", func(m map[string]any) { m["spec"] = map[string]any{"x": strings.Repeat("a", maxTaskSpec)} })
+	bad("spec too big", func(m map[string]any) { m["spec"] = map[string]any{"x": strings.Repeat("a", taskq.MaxTaskSpec)} })
 	bad("secret in title", func(m map[string]any) { m["title"] = "ghp_" + strings.Repeat("x", 36) })
 	bad("no created_by", func(m map[string]any) { delete(m, "created_by") })
 	bad("max_tries 11", func(m map[string]any) { m["max_tries"] = 11 })
@@ -304,7 +306,7 @@ func TestTaskValidation(t *testing.T) {
 	if w.Code != http.StatusUnsupportedMediaType {
 		t.Errorf("no content type: HTTP %d", w.Code)
 	}
-	if r.g.tasks.get("lab", "T-X") != nil {
+	if r.g.tasks.Get("lab", "T-X") != nil {
 		t.Fatal("a refused task was stored")
 	}
 
@@ -317,7 +319,7 @@ func TestTaskValidation(t *testing.T) {
 	for k, v := range okResult {
 		big[k] = v
 	}
-	big["score"] = map[string]any{"x": strings.Repeat("a", maxTaskScore)}
+	big["score"] = map[string]any{"x": strings.Repeat("a", taskq.MaxTaskScore)}
 	if w := r.lease(id, "complete", "w1", lease, map[string]any{"result": big}); w.Code != http.StatusBadRequest {
 		t.Errorf("score over 16 KB: HTTP %d", w.Code)
 	}
@@ -341,7 +343,7 @@ func TestTaskValidation(t *testing.T) {
 		t.Errorf("malformed lease: HTTP %d", w.Code)
 	}
 	// A score just under the limit is fine.
-	big["score"] = map[string]any{"x": strings.Repeat("a", maxTaskScore-16)}
+	big["score"] = map[string]any{"x": strings.Repeat("a", taskq.MaxTaskScore-16)}
 	if w := r.lease(id, "complete", "w1", lease, map[string]any{"result": big}); w.Code != 200 {
 		t.Fatalf("a big score: HTTP %d %s", w.Code, w.Body)
 	}
@@ -366,15 +368,15 @@ func TestTaskStateMachine(t *testing.T) {
 	if w, _ := r.call("POST", tasksPath+"/T-A/cancel", testProjectKey, map[string]any{}); w.Code != http.StatusConflict {
 		t.Errorf("cancel after done: HTTP %d", w.Code)
 	}
-	full := r.g.tasks.get("lab", "T-A")
-	if full.State != TaskDone || full.Result.RawRef != "raw/2026-10-27/T-A" || full.Result.FinishedAt.IsZero() || full.Lease.ID != "" {
+	full := r.g.tasks.Get("lab", "T-A")
+	if full.State != taskq.TaskDone || full.Result.RawRef != "raw/2026-10-27/T-A" || full.Result.FinishedAt.IsZero() || full.Lease.ID != "" {
 		t.Fatalf("done task: %+v", full)
 	}
 
 	// fail without requeue: failed; with requeue: given back, without using up a try.
 	r.create("T-B", "p2m-v7")
 	id, lease = r.claim("w1", 60)
-	if w := r.lease(id, "fail", "w1", lease, map[string]any{"reason": "lake_build infra error"}); w.Code != 200 || r.state("T-B") != TaskFailed {
+	if w := r.lease(id, "fail", "w1", lease, map[string]any{"reason": "lake_build infra error"}); w.Code != 200 || r.state("T-B") != taskq.TaskFailed {
 		t.Fatalf("fail: HTTP %d, %s", w.Code, r.state("T-B"))
 	}
 	if w := r.lease(id, "fail", "w1", lease, map[string]any{"reason": "lake_build infra error"}); w.Code != 200 {
@@ -387,7 +389,7 @@ func TestTaskStateMachine(t *testing.T) {
 		id, lease = r.claim("w1", 60)
 		r.lease(id, "fail", "w1", lease, map[string]any{"requeue": true, "reason": "spot stop"})
 	}
-	if c := r.g.tasks.get("lab", "T-C"); c.State != TaskQueued || c.Tries != 1 || c.Interruptions != 2 {
+	if c := r.g.tasks.Get("lab", "T-C"); c.State != taskq.TaskQueued || c.Tries != 1 || c.Interruptions != 2 {
 		t.Fatalf("3 give-backs with max_tries 2: %s, %d tries, %d interruptions", c.State, c.Tries, c.Interruptions)
 	}
 	r.call("POST", tasksPath+"/T-C/cancel", testProjectKey, map[string]any{})
@@ -395,7 +397,7 @@ func TestTaskStateMachine(t *testing.T) {
 	// cancel: a queued task, and a leased one whose worker then loses its lease.
 	r.create("T-D", "p2m-v7")
 	r.create("T-E", "p2m-v7")
-	if w, _ := r.call("POST", tasksPath+"/T-D/cancel", testProjectKey, map[string]any{"reason": "superseded"}); w.Code != 200 || r.state("T-D") != TaskCancelled {
+	if w, _ := r.call("POST", tasksPath+"/T-D/cancel", testProjectKey, map[string]any{"reason": "superseded"}); w.Code != 200 || r.state("T-D") != taskq.TaskCancelled {
 		t.Fatalf("cancel queued: HTTP %d %s", w.Code, r.state("T-D"))
 	}
 	if w, _ := r.call("POST", tasksPath+"/T-D/cancel", testProjectKey, map[string]any{}); w.Code != 200 {
@@ -466,17 +468,17 @@ func TestTaskPersistence(t *testing.T) {
 
 	r2 := newTaskRig(t, dir)
 	r2.setNow(r.now.Add(time.Minute))
-	if r2.state("T-A") != TaskDone || r2.state("T-B") != TaskQueued || r2.state("T-C") != TaskLeased {
+	if r2.state("T-A") != taskq.TaskDone || r2.state("T-B") != taskq.TaskQueued || r2.state("T-C") != taskq.TaskLeased {
 		t.Fatalf("after restart: A %s, B %s, C %s", r2.state("T-A"), r2.state("T-B"), r2.state("T-C"))
 	}
-	if d := r2.g.tasks.get("lab", "T-A"); d.Result == nil || d.Result.RawRef != "raw/2026-10-27/T-A" {
+	if d := r2.g.tasks.Get("lab", "T-A"); d.Result == nil || d.Result.RawRef != "raw/2026-10-27/T-A" {
 		t.Fatal("the result was lost")
 	}
 	if w := r2.lease(idC, "heartbeat", "w1", leaseC, nil); w.Code != 200 {
 		t.Fatalf("the lease did not survive: HTTP %d %s", w.Code, w.Body)
 	}
 	r2.create("T-D", "p2m-v7")
-	if d, b := r2.g.tasks.get("lab", "T-D"), r2.g.tasks.get("lab", "T-B"); d.Seq <= b.Seq {
+	if d, b := r2.g.tasks.Get("lab", "T-D"), r2.g.tasks.Get("lab", "T-B"); d.Seq <= b.Seq {
 		t.Fatalf("creation order restarted: D %d, B %d", d.Seq, b.Seq)
 	}
 	// A lease that expired while the gateway was down is returned at the first call.
@@ -494,11 +496,11 @@ func TestTaskPersistence(t *testing.T) {
 func TestTaskBounds(t *testing.T) {
 	t.Parallel()
 	r := newTaskRig(t, "")
-	for i := 0; i < maxOpenTasks; i++ {
+	for i := 0; i < taskq.MaxOpenTasks; i++ {
 		r.create(fmt.Sprintf("T-%d", i), "p2m-v7")
 	}
 	if w, _ := r.call("POST", tasksPath, testProjectKey, newTask("T-over", "p2m-v7")); w.Code != http.StatusTooManyRequests {
-		t.Fatalf("task %d: HTTP %d", maxOpenTasks+1, w.Code)
+		t.Fatalf("task %d: HTTP %d", taskq.MaxOpenTasks+1, w.Code)
 	}
 	const fin = 260 // past the old cap of 200 finished tasks waiting for the export
 	for i := 0; i < fin; i++ {
@@ -514,7 +516,7 @@ func TestTaskBounds(t *testing.T) {
 	}
 	r.export(t, 30)
 	_, out = r.call("GET", tasksPath+"?state=cancelled", testProjectKey, nil)
-	if n := len(out["tasks"].([]any)); n != fin || r.g.tasks.get("lab", "T-0") == nil {
+	if n := len(out["tasks"].([]any)); n != fin || r.g.tasks.Get("lab", "T-0") == nil {
 		t.Fatalf("after the export %d cancelled tasks kept, want all %d", n, fin)
 	}
 	if _, out = r.call("GET", tasksPath+"?exported=false", testProjectKey, nil); len(out["tasks"].([]any)) != fin-30 {
@@ -560,15 +562,15 @@ func TestTaskAffinity(t *testing.T) {
 		t.Fatalf("w2 claims A1 by id: HTTP %d %s", w.Code, w.Body)
 	}
 	// The list and the summary show for whom it is held.
-	if got := r.g.tasks.get("lab", "A1"); got.PreferWorker != "w1" || got.PreferUntil == nil {
+	if got := r.g.tasks.Get("lab", "A1"); got.PreferWorker != "w1" || got.PreferUntil == nil {
 		t.Fatalf("held: %+v", got)
 	}
 	// After the window, anyone.
-	r.advance(affinityWindow)
+	r.advance(taskq.AffinityWindow)
 	if id, _ := r.claim("w2", 60); id != "A1" {
 		t.Fatalf("after the window w2 claimed %q, want A1", id)
 	}
-	if got := r.g.tasks.get("lab", "A1"); got.PreferWorker != "" || got.PreferUntil != nil {
+	if got := r.g.tasks.Get("lab", "A1"); got.PreferWorker != "" || got.PreferUntil != nil {
 		t.Fatalf("a claim keeps the hold: %+v", got)
 	}
 
@@ -631,7 +633,7 @@ func TestTaskHoldSeconds(t *testing.T) {
 	}
 	// another worker at once, continuing the try
 	id, lease := claim("w2", 0)
-	if got := r.g.tasks.get("lab", "A1"); id != "A1" || got.Tries != 1 || got.Interruptions != 1 {
+	if got := r.g.tasks.Get("lab", "A1"); id != "A1" || got.Tries != 1 || got.Interruptions != 1 {
 		t.Fatalf("w2 claimed %q: %+v", id, got)
 	}
 	if w := r.lease("A1", "heartbeat", "w2", lease, map[string]any{"hold_seconds": 0}); w.Code != 400 {
@@ -642,7 +644,7 @@ func TestTaskHoldSeconds(t *testing.T) {
 	if id, _ := claim("w3", 120); id != "A1" {
 		t.Fatalf("after w2's expiry w3 claimed %q, want A1", id)
 	}
-	if got := r.g.tasks.get("lab", "A1"); got.Tries != 2 {
+	if got := r.g.tasks.Get("lab", "A1"); got.Tries != 2 {
 		t.Fatalf("tries after the expiry: %+v", got)
 	}
 	// hold_seconds 120: held for w3 that long, then free
@@ -659,10 +661,10 @@ func TestTaskHoldSeconds(t *testing.T) {
 	if id, _ := claim("w5", 0); id != "" {
 		t.Fatalf("w5 claimed %q after the expiry on the last try", id)
 	}
-	if st := r.state("A1"); st != TaskFailed {
+	if st := r.state("A1"); st != taskq.TaskFailed {
 		t.Fatalf("A1 is %s after an expiry on the last try with hold 0, want failed", st)
 	}
-	for _, h := range []any{-1, int(affinityWindow/time.Second) + 1, "x"} {
+	for _, h := range []any{-1, int(taskq.AffinityWindow/time.Second) + 1, "x"} {
 		if w, _ := r.call("POST", tasksPath+"/claim", testProjectKey, map[string]any{"worker": "w1", "hold_seconds": h}); w.Code != 400 {
 			t.Errorf("claim with hold_seconds %v: HTTP %d", h, w.Code)
 		}
@@ -681,7 +683,7 @@ func (r *taskRig) takeBack(worker, task string) (int, string) {
 
 func (r *taskRig) counts(id string) (int, int) {
 	r.t.Helper()
-	t := r.g.tasks.get("lab", id)
+	t := r.g.tasks.Get("lab", id)
 	return t.Tries, t.Interruptions
 }
 
@@ -701,7 +703,7 @@ func TestTaskInterruptions(t *testing.T) {
 	_, lease := r.takeBack("w1", "T-A")
 	for i := 1; i <= 10; i++ {
 		w, out := r.call("POST", tasksPath+"/T-A/fail", testProjectKey, map[string]any{"worker": "w1", "lease": lease, "requeue": true, "reason": "runner stop: service stop"})
-		if w.Code != 200 || out["state"] != TaskQueued || out["tries"] != 1.0 || out["interruptions"] != float64(i-1) {
+		if w.Code != 200 || out["state"] != taskq.TaskQueued || out["tries"] != 1.0 || out["interruptions"] != float64(i-1) {
 			t.Fatalf("give-back %d: HTTP %d %s", i, w.Code, w.Body)
 		}
 		r.advance(2 * time.Minute)
@@ -713,7 +715,7 @@ func TestTaskInterruptions(t *testing.T) {
 			t.Fatalf("after take-back %d: tries %d, interruptions %d", i, tries, n)
 		}
 	}
-	if ev := r.g.tasks.get("lab", "T-A").Events; !strings.Contains(ev[len(ev)-1].Note, "try 1 of 2 continues after an interruption (given_back; 10 so far)") {
+	if ev := r.g.tasks.Get("lab", "T-A").Events; !strings.Contains(ev[len(ev)-1].Note, "try 1 of 2 continues after an interruption (given_back; 10 so far)") {
 		t.Errorf("claim event: %+v", ev[len(ev)-1])
 	}
 	// The interruption survives a restart: given back, the gateway restarts, and the next
@@ -731,8 +733,8 @@ func TestTaskInterruptions(t *testing.T) {
 
 	// An expired lease taken back by the same worker within the window continues the try.
 	r.advance(61 * time.Second)
-	r.g.tasks.sweepAll()
-	r.advance(affinityWindow - time.Second)
+	r.g.tasks.SweepAll()
+	r.advance(taskq.AffinityWindow - time.Second)
 	if code, _ := r.takeBack("w2", "T-A"); code != 200 {
 		t.Fatalf("w2 takes back within the window: HTTP %d", code)
 	}
@@ -741,8 +743,8 @@ func TestTaskInterruptions(t *testing.T) {
 	}
 	// Expired, and the same worker comes back only after the window: a new try.
 	r.advance(61 * time.Second)
-	r.g.tasks.sweepAll()
-	r.advance(affinityWindow)
+	r.g.tasks.SweepAll()
+	r.advance(taskq.AffinityWindow)
 	if code, _ := r.takeBack("w2", "T-A"); code != 200 {
 		t.Fatalf("w2 takes back after the window: HTTP %d", code)
 	}
@@ -756,8 +758,8 @@ func TestTaskInterruptions(t *testing.T) {
 		t.Fatalf("w1 claims T-B: HTTP %d", code)
 	}
 	r.advance(61 * time.Second)
-	r.g.tasks.sweepAll()
-	r.advance(affinityWindow)
+	r.g.tasks.SweepAll()
+	r.advance(taskq.AffinityWindow)
 	if code, _ := r.takeBack("w3", "T-B"); code != 200 {
 		t.Fatalf("w3 claims T-B: HTTP %d", code)
 	}
@@ -766,16 +768,16 @@ func TestTaskInterruptions(t *testing.T) {
 	}
 	// The last try expires: its worker taking it back within the window continues it.
 	r.advance(61 * time.Second)
-	r.g.tasks.sweepAll()
-	r.advance(affinityWindow)
+	r.g.tasks.SweepAll()
+	r.advance(taskq.AffinityWindow)
 	if code, _ := r.takeBack("w4", "T-B"); code != 200 { // try 3 of 3
 		t.Fatalf("w4 claims T-B: HTTP %d", code)
 	}
 	r.advance(61 * time.Second)
-	r.g.tasks.sweepAll()
-	r.advance(affinityWindow - time.Second)
-	r.g.tasks.sweepAll()
-	if r.state("T-B") != TaskQueued {
+	r.g.tasks.SweepAll()
+	r.advance(taskq.AffinityWindow - time.Second)
+	r.g.tasks.SweepAll()
+	if r.state("T-B") != taskq.TaskQueued {
 		t.Fatalf("the last try expired, inside the window: %s", r.state("T-B"))
 	}
 	code, lease := r.takeBack("w4", "T-B")
@@ -784,12 +786,12 @@ func TestTaskInterruptions(t *testing.T) {
 	}
 
 	// A real failure ends the task at once, whatever tries are left.
-	if w := r.lease("T-B", "fail", "w4", lease, map[string]any{"reason": "exit 1 after 3 tries on w4"}); w.Code != 200 || r.state("T-B") != TaskFailed {
+	if w := r.lease("T-B", "fail", "w4", lease, map[string]any{"reason": "exit 1 after 3 tries on w4"}); w.Code != 200 || r.state("T-B") != taskq.TaskFailed {
 		t.Fatalf("fail: HTTP %d, %s", w.Code, r.state("T-B"))
 	}
 	r.create("T-C", "p2m-v7")
 	_, lease = r.takeBack("w1", "T-C")
-	if w := r.lease("T-C", "fail", "w1", lease, map[string]any{"reason": "lake_build infra error"}); w.Code != 200 || r.state("T-C") != TaskFailed {
+	if w := r.lease("T-C", "fail", "w1", lease, map[string]any{"reason": "lake_build infra error"}); w.Code != 200 || r.state("T-C") != taskq.TaskFailed {
 		t.Fatalf("fail on try 1: HTTP %d, %s", w.Code, r.state("T-C"))
 	}
 	if tries, n := r.counts("T-C"); tries != 1 || n != 0 {
@@ -799,16 +801,16 @@ func TestTaskInterruptions(t *testing.T) {
 	// The interruption cap: a task that keeps being interrupted still ends.
 	r.create("T-D", "p2m-v7")
 	_, lease = r.takeBack("w1", "T-D")
-	for i := 0; i < maxInterruptions; i++ {
+	for i := 0; i < taskq.MaxInterruptions; i++ {
 		r.lease("T-D", "fail", "w1", lease, map[string]any{"requeue": true, "reason": "spot stop"})
 		_, lease = r.takeBack("w1", "T-D")
 	}
-	if tries, n := r.counts("T-D"); tries != 1 || n != maxInterruptions || r.state("T-D") != TaskLeased {
+	if tries, n := r.counts("T-D"); tries != 1 || n != taskq.MaxInterruptions || r.state("T-D") != taskq.TaskLeased {
 		t.Fatalf("at the cap: %s, tries %d, interruptions %d", r.state("T-D"), tries, n)
 	}
 	w, out := r.call("POST", tasksPath+"/T-D/fail", testProjectKey, map[string]any{"worker": "w1", "lease": lease, "requeue": true, "reason": "spot stop"})
-	ev := r.g.tasks.get("lab", "T-D").Events
-	if w.Code != 200 || out["state"] != TaskFailed || !strings.Contains(ev[len(ev)-1].Note, "failed after 50 interruptions") {
+	ev := r.g.tasks.Get("lab", "T-D").Events
+	if w.Code != 200 || out["state"] != taskq.TaskFailed || !strings.Contains(ev[len(ev)-1].Note, "failed after 50 interruptions") {
 		t.Fatalf("give-back beyond the cap: HTTP %d %s", w.Code, w.Body)
 	}
 }
@@ -832,7 +834,7 @@ func TestTaskMaxTries(t *testing.T) {
 	if code, _ := set("nope", map[string]any{"max_tries": 5}); code != 404 {
 		t.Errorf("unknown task: HTTP %d", code)
 	}
-	if got := r.g.tasks.get("lab", "T-A").MaxTries; got != defaultMaxTries {
+	if got := r.g.tasks.Get("lab", "T-A").MaxTries; got != taskq.DefaultMaxTries {
 		t.Fatalf("a refused call changed max_tries to %d", got)
 	}
 
@@ -843,8 +845,8 @@ func TestTaskMaxTries(t *testing.T) {
 			t.Fatalf("%s claimed %q", w, id)
 		}
 		r.advance(61 * time.Second)
-		r.g.tasks.sweepAll()
-		r.advance(affinityWindow - time.Minute)
+		r.g.tasks.SweepAll()
+		r.advance(taskq.AffinityWindow - time.Minute)
 		if w == "w3" {
 			if code, out := set("T-A", map[string]any{"max_tries": 5}); code != 200 || out["max_tries"] != 5.0 || out["tries"] != 3.0 {
 				t.Fatalf("raise: HTTP %d %v", code, out)
@@ -852,15 +854,15 @@ func TestTaskMaxTries(t *testing.T) {
 		}
 		r.advance(time.Minute)
 	}
-	r.g.tasks.sweepAll()
-	if r.state("T-A") != TaskQueued {
+	r.g.tasks.SweepAll()
+	if r.state("T-A") != taskq.TaskQueued {
 		t.Fatalf("raised, after the window: %s, want queued", r.state("T-A"))
 	}
 	id, lease := r.claim("w4", 60)
 	if tries, _ := r.counts("T-A"); id != "T-A" || tries != 4 {
 		t.Fatalf("w4 claimed %q as try %d", id, tries)
 	}
-	if !hasEvent(r.g.tasks.get("lab", "T-A").Events, "max_tries", "3 -> 5") {
+	if !hasEvent(r.g.tasks.Get("lab", "T-A").Events, "max_tries", "3 -> 5") {
 		t.Error("no max_tries event")
 	}
 	// Lower, but not below the tries started; the same value again is fine.
@@ -868,7 +870,7 @@ func TestTaskMaxTries(t *testing.T) {
 		t.Errorf("below the tries: HTTP %d", code)
 	}
 	for _, n := range []int{4, 4, 10} {
-		if code, out := set("T-A", map[string]any{"max_tries": n}); code != 200 || out["max_tries"] != float64(n) || out["state"] != TaskLeased {
+		if code, out := set("T-A", map[string]any{"max_tries": n}); code != 200 || out["max_tries"] != float64(n) || out["state"] != taskq.TaskLeased {
 			t.Errorf("max_tries %d on a leased task: HTTP %d %v", n, code, out)
 		}
 	}
@@ -879,7 +881,7 @@ func TestTaskMaxTries(t *testing.T) {
 	}
 }
 
-func hasEvent(ev []taskEvent, what, note string) bool {
+func hasEvent(ev []taskq.Event, what, note string) bool {
 	for _, e := range ev {
 		if e.What == what && e.Note == note {
 			return true
