@@ -239,37 +239,55 @@ func sigtermDrain(budget time.Duration) time.Duration {
 // errWrapperGone ends a model check whose wrapper went away (checkModelWatched).
 var errWrapperGone = errors.New("the wrapper is gone")
 
-// checkModelWatched is checkModel, ended early when the wrapper (parent) goes away: a wrapper
-// killed without sending SIGTERM leaves the pilot an orphan, which must not keep reading 13-14 GB
-// for minutes.
-func checkModelWatched(ctx context.Context, dir, path string, pins []tierPin, parent int, d Deps, log *slog.Logger) (string, error) {
-	hctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	go func() {
-		t := time.NewTicker(d.Tick)
-		defer t.Stop()
-		for {
-			select {
-			case <-hctx.Done():
-				return
-			case <-t.C:
-				if d.Parent() != parent {
-					cancel(errWrapperGone)
-					return
-				}
-			}
-		}
-	}()
-	sum, err := checkModel(hctx, dir, path, pins, d.Now, log)
-	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(hctx), errWrapperGone) {
-		log.Warn("the wrapper is gone; stopping")
-		return "", errWrapperGone
-	}
-	return sum, err
+// pilotRun is one run of the pilot: its options and dependencies with their defaults filled in,
+// and what each phase of Run leaves for the phases after it.
+type pilotRun struct {
+	o     Options
+	d     Deps
+	log   *slog.Logger
+	start time.Time
+	// parent is the wrapper, as it was when the pilot started: if it goes away during the checks,
+	// the pilot must not take its new parent for it.
+	parent int
+	// key is the engine's API key: a new one for each run, which only this pilot and the engine know.
+	key string
+	// servedMark: this task's served marker is written (Config.AfterDone, or the tick loop).
+	servedMark atomic.Bool
+	// engineClient reaches the engine (over its Unix socket on Windows); set once the engine's
+	// settings are made, before anything asks it.
+	engineClient *http.Client
+
+	// From resolve: the credential, and the engine's program and library folder.
+	cred        string
+	exe, libDir string
+	// From verifyModel: the model file's size and SHA-256.
+	modelSize int64
+	modelSum  string
+	// From chooseTier: the card, its tier, and the engine's id and slowKey for the speed cache.
+	dev       Device
+	tier      setup.Tier
+	eid, slow string
+	// From engineSettings, engineScratch and engineCommand.
+	s       setup.EngineSettings
+	scratch string
+	cmd     engine.Command
+
+	// From makeEngine, makeAgent and startEngine. mu guards exits and lastExit.
+	mu         sync.Mutex
+	exits      int
+	lastExit   error // why the engine last ended or could not start (its sandbox, say)
+	engineDown chan struct{}
+	eng        Engine
+	agent      *node.Agent
+	stopEngine context.CancelFunc
+	engineDone chan struct{}
+	// From awaitReady: the speed measured (0 when no test ran).
+	speed float64
 }
 
-// Run runs one pilot until it ends by one of its rules or ctx ends (SIGTERM). It returns why.
-func Run(ctx context.Context, o Options, d Deps) Result {
+// newPilotRun fills in the defaults of o and d and notes when the pilot started and under which
+// wrapper.
+func newPilotRun(o Options, d Deps) *pilotRun {
 	o.defaults()
 	if d.Log == nil {
 		d.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -287,169 +305,268 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 		out := d.EngineOutput
 		d.Devices = func(ctx context.Context, cmd engine.Command) (Device, error) { return listDevices(ctx, cmd, out) }
 	}
-	// The engine's API key: a new one for each run, which only this pilot and the engine know.
-	key := newEngineKey()
-	// servedMark: this task's served marker is written (Config.AfterDone, or the tick loop).
-	var servedMark atomic.Bool
-	// engineClient reaches the engine (over its Unix socket on Windows); set once the engine's
-	// settings are made, before anything asks it.
-	var engineClient *http.Client
+	r := &pilotRun{key: newEngineKey()}
 	if d.SpeedTest == nil {
 		d.SpeedTest = func(ctx context.Context, base string) (setup.Speed, error) {
-			return speedTest(ctx, engineClient, base, key)
+			return speedTest(ctx, r.engineClient, base, r.key)
 		}
 	}
 	if d.ModelPin == nil {
 		d.ModelPin = func(t setup.Tier) setup.Model { return t.Model }
 	}
-	log := d.Log
-	start := d.Now()
-	// The wrapper, as it was when the pilot started: if it goes away during the checks below, the
-	// pilot must not take its new parent for it.
-	parent := d.Parent()
-	fail := func(err error) Result {
-		// The log and the summary are public: no folder above a file's name (C:\Users\<name>\...).
-		msg := basePaths(err.Error())
-		log.Error("pilot cannot start", "err", msg)
-		writeSummary(o.Summary, Summary{Agent: node.AgentVersion(), Reason: ReasonEngine, Error: msg}, log)
-		return Result{Reason: ReasonEngine, Code: engineExitCode(servedBefore(o))}
+	r.o, r.d, r.log = o, d, d.Log
+	r.start = d.Now()
+	r.parent = d.Parent()
+	return r
+}
+
+// fail ends a pilot that cannot start.
+func (r *pilotRun) fail(err error) Result {
+	// The log and the summary are public: no folder above a file's name (C:\Users\<name>\...).
+	msg := basePaths(err.Error())
+	r.log.Error("pilot cannot start", "err", msg)
+	writeSummary(r.o.Summary, Summary{Agent: node.AgentVersion(), Reason: ReasonEngine, Error: msg}, r.log)
+	return Result{Reason: ReasonEngine, Code: engineExitCode(servedBefore(r.o))}
+}
+
+// stopped ends a pilot on SIGTERM before it served (nothing of the engine runs).
+func (r *pilotRun) stopped() Result {
+	r.log.Info("pilot ended before serving", "reason", ReasonSigterm)
+	writeSummary(r.o.Summary, Summary{Agent: node.AgentVersion(), Reason: ReasonSigterm,
+		ServedSeconds: int64(r.d.Now().Sub(r.start) / time.Second)}, r.log)
+	return Result{Reason: ReasonSigterm}
+}
+
+// checkModelWatched is checkModel, ended early when the wrapper (parent) goes away: a wrapper
+// killed without sending SIGTERM leaves the pilot an orphan, which must not keep reading 13-14 GB
+// for minutes.
+func (r *pilotRun) checkModelWatched(ctx context.Context, pins []tierPin) (string, error) {
+	hctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	go func() {
+		t := time.NewTicker(r.d.Tick)
+		defer t.Stop()
+		for {
+			select {
+			case <-hctx.Done():
+				return
+			case <-t.C:
+				if r.d.Parent() != r.parent {
+					cancel(errWrapperGone)
+					return
+				}
+			}
+		}
+	}()
+	sum, err := checkModel(hctx, r.o.EngineDir, r.o.Model, pins, r.d.Now, r.log)
+	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(hctx), errWrapperGone) {
+		r.log.Warn("the wrapper is gone; stopping")
+		return "", errWrapperGone
 	}
-	// stopped: SIGTERM before the pilot served (nothing of the engine runs).
-	stopped := func(start time.Time) Result {
-		log.Info("pilot ended before serving", "reason", ReasonSigterm)
-		writeSummary(o.Summary, Summary{Agent: node.AgentVersion(), Reason: ReasonSigterm,
-			ServedSeconds: int64(d.Now().Sub(start) / time.Second)}, log)
-		return Result{Reason: ReasonSigterm}
+	return sum, err
+}
+
+// Run runs one pilot until it ends by one of its rules or ctx ends (SIGTERM). It returns why.
+//
+// Each phase returns the pilot's result and true when the pilot ends there. The engine's key file
+// and scratch folder are removed when Run returns, the scratch folder first.
+func Run(ctx context.Context, o Options, d Deps) Result {
+	r := newPilotRun(o, d)
+	if res, ended := r.resolve(ctx); ended {
+		return res
 	}
+	if res, ended := r.verifyModel(ctx); ended {
+		return res
+	}
+	if res, ended := r.chooseTier(ctx); ended {
+		return res
+	}
+	if res, ended := r.engineSettings(); ended {
+		return res
+	}
+	defer os.Remove(r.s.APIKeyFile)
+	if res, ended := r.engineScratch(); ended {
+		return res
+	}
+	defer os.RemoveAll(r.scratch)
+	if res, ended := r.engineCommand(); ended {
+		return res
+	}
+	if res, ended := r.checkSandbox(ctx); ended {
+		return res
+	}
+	r.makeEngine()
+	r.makeAgent()
+	r.startEngine()
+	if res, ended := r.awaitReady(ctx); ended {
+		return res
+	}
+	return r.serve(ctx)
+}
+
+// resolve checks the gateway's URL, reads the credential, makes the options' paths absolute and
+// finds the engine's program, unpacking its archive when there is one.
+func (r *pilotRun) resolve(ctx context.Context) (Result, bool) {
+	o := &r.o
 	if !strings.HasPrefix(o.Gateway, "wss://") && !strings.HasPrefix(o.Gateway, "ws://") {
-		return fail(fmt.Errorf("--gateway must be a ws:// or wss:// URL"))
+		return r.fail(fmt.Errorf("--gateway must be a ws:// or wss:// URL")), true
 	}
-	cred, err := readCredential(o.CredentialFile, o.ProjectDir)
-	if err != nil {
-		return fail(err)
+	var err error
+	if r.cred, err = readCredential(o.CredentialFile, o.ProjectDir); err != nil {
+		return r.fail(err), true
 	}
 	// BOINC gives the task's files as paths relative to its slot folder (boinc_resolve), and
 	// llama-server runs in its own folder: make every path absolute first.
 	for _, p := range []*string{&o.Model, &o.LlamaServer, &o.EngineArchive, &o.EngineDir} {
 		if *p != "" {
 			if *p, err = filepath.Abs(*p); err != nil {
-				return fail(err)
+				return r.fail(err), true
 			}
 		}
 	}
-	exe, libDir := o.LlamaServer, ""
-	if exe == "" {
-		if exe, libDir, err = Unpack(ctx, o.EngineArchive, o.EngineDir); err != nil {
+	r.exe, r.libDir = o.LlamaServer, ""
+	if r.exe == "" {
+		if r.exe, r.libDir, err = Unpack(ctx, o.EngineArchive, o.EngineDir); err != nil {
 			if ctx.Err() != nil {
 				// SIGTERM during the first unpack: nothing runs yet, and the partial unpack is gone.
-				log.Info("pilot ended while unpacking the engine", "reason", ReasonSigterm)
+				r.log.Info("pilot ended while unpacking the engine", "reason", ReasonSigterm)
 				writeSummary(o.Summary, Summary{Agent: node.AgentVersion(), Reason: ReasonSigterm,
-					ServedSeconds: int64(d.Now().Sub(start) / time.Second)}, log)
-				return Result{Reason: ReasonSigterm}
+					ServedSeconds: int64(r.d.Now().Sub(r.start) / time.Second)}, r.log)
+				return Result{Reason: ReasonSigterm}, true
 			}
-			return fail(err)
+			return r.fail(err), true
 		}
 	}
-	mi, err := os.Stat(o.Model)
+	return Result{}, false
+}
+
+// verifyModel checks the model file BOINC brought against the pinned SHA-256 of a tier it may
+// serve (or a match remembered for this very file): the work unit's MD5 comes from the project's
+// server, not the signed app. This comes first, before anything of the engine runs (even
+// --list-devices), and before the card's checks, which need the engine: on a card it then refuses,
+// the first task spends a hash it did not need, which later tasks on the same file find remembered.
+func (r *pilotRun) verifyModel(ctx context.Context) (Result, bool) {
+	mi, err := os.Stat(r.o.Model)
 	if err != nil {
-		return fail(fmt.Errorf("model: %w", pathless(err)))
+		return r.fail(fmt.Errorf("model: %w", pathless(err))), true
 	}
-	// The model file BOINC brought, against the pinned SHA-256 of a tier it may serve (or a match
-	// remembered for this very file): the work unit's MD5 comes from the project's server, not the
-	// signed app. This comes first, before anything of the engine runs (even --list-devices), and
-	// before the card's checks, which need the engine: on a card it then refuses, the first task
-	// spends a hash it did not need, which later tasks on the same file find remembered.
-	pins, err := modelPins(o.Tier, d.ModelPin)
+	r.modelSize = mi.Size()
+	pins, err := modelPins(r.o.Tier, r.d.ModelPin)
 	if err != nil {
-		return fail(err)
+		return r.fail(err), true
 	}
-	modelSum, err := checkModelWatched(ctx, o.EngineDir, o.Model, pins, parent, d, log)
-	if err != nil {
+	if r.modelSum, err = r.checkModelWatched(ctx, pins); err != nil {
 		if errors.Is(err, errWrapperGone) || ctx.Err() != nil {
-			return stopped(start)
+			return r.stopped(), true
 		}
-		return fail(err)
+		return r.fail(err), true
 	}
-	if d.Parent() != parent { // gone while the file was hashed
-		log.Warn("the wrapper is gone; stopping")
-		return stopped(start)
+	if r.d.Parent() != r.parent { // gone while the file was hashed
+		r.log.Warn("the wrapper is gone; stopping")
+		return r.stopped(), true
 	}
+	return Result{}, false
+}
+
+// chooseTier lists the card, picks the tier and checks that the model file and the card are the
+// tier's. A card refused below the speed floor recently is refused again here.
+func (r *pilotRun) chooseTier(ctx context.Context) (Result, bool) {
+	o, d, log := r.o, r.d, r.log
 	// The card as the engine will see it: the same program, libraries and CUDA_VISIBLE_DEVICES.
-	devCmd := engine.Command{Path: exe, Env: []string{"GGML_NO_BACKTRACE=1"}, Dir: filepath.Dir(exe)}
-	if libDir != "" {
-		devCmd.Env = append(devCmd.Env, "LD_LIBRARY_PATH="+libDir)
+	devCmd := engine.Command{Path: r.exe, Env: []string{"GGML_NO_BACKTRACE=1"}, Dir: filepath.Dir(r.exe)}
+	if r.libDir != "" {
+		devCmd.Env = append(devCmd.Env, "LD_LIBRARY_PATH="+r.libDir)
 	}
 	dev, err := d.Devices(ctx, devCmd)
 	if err != nil {
 		if ctx.Err() != nil {
-			return stopped(start)
+			return r.stopped(), true
 		}
-		return fail(err)
+		return r.fail(err), true
 	}
-	tier, how, err := pickTier(o.Tier, mi.Size(), dev)
+	tier, how, err := pickTier(o.Tier, r.modelSize, dev)
 	if err != nil {
-		return fail(err)
+		return r.fail(err), true
 	}
+	r.dev, r.tier = dev, tier
 	log.Info("pilot tier", "tier", tier.Name, "chosen_by", how, "model", tier.Alias, "ctx", tier.Ctx,
 		"gpu", dev.Desc, "total_mib", dev.TotalMiB, "free_mib", dev.FreeMiB)
-	if p := d.ModelPin(tier); p.SHA256 != modelSum || p.Size != mi.Size() {
+	if p := d.ModelPin(tier); p.SHA256 != r.modelSum || p.Size != r.modelSize {
 		// --tier auto on a card whose tier is not the file's (only with pins of the same size).
-		return fail(fmt.Errorf("the model file is not the %s tier's pinned file (%s)", tier.Name, p.SHA256))
+		return r.fail(fmt.Errorf("the model file is not the %s tier's pinned file (%s)", tier.Name, p.SHA256)), true
 	}
 	if err := checkCard(tier, dev); err != nil {
-		return fail(err)
+		return r.fail(err), true
 	}
 	// A refusal below the speed floor on this card, recently: refuse again before loading the model.
-	eid := engineID(o, exe)
-	slow := slowKey(dev, tier.Name, eid, os.Getenv("CUDA_VISIBLE_DEVICES"))
-	if p, ok := cachedSlow(o.EngineDir, slow, d.Now()); ok && o.MinTPS > 0 && p.TPS < o.MinTPS {
+	r.eid = engineID(o, r.exe)
+	r.slow = slowKey(dev, tier.Name, r.eid, os.Getenv("CUDA_VISIBLE_DEVICES"))
+	if p, ok := cachedSlow(o.EngineDir, r.slow, d.Now()); ok && o.MinTPS > 0 && p.TPS < o.MinTPS {
 		err := slowAgainError(dev, p, o.MinTPS)
 		log.Error("pilot cannot serve", "reason", ReasonSlow, "err", err)
 		writeSummary(o.Summary, Summary{Agent: node.AgentVersion(), Reason: ReasonSlow,
-			ServedSeconds: int64(d.Now().Sub(start) / time.Second), Tier: tier.Name, Error: err.Error()}, log)
+			ServedSeconds: int64(d.Now().Sub(r.start) / time.Second), Tier: tier.Name, Error: err.Error()}, log)
 		code := engineExitCode(servedBefore(o))
 		log.Info("pilot ended", "reason", ReasonSlow, "requests", 0, "code", code)
-		return Result{Reason: ReasonSlow, Code: code}
+		return Result{Reason: ReasonSlow, Code: code}, true
 	}
-	s := tier.Engine(exe, o.Model)
+	return Result{}, false
+}
+
+// engineSettings makes the tier's engine settings, with the prompt cache, the port and the key
+// file. When it does not end the pilot, the key file is written: Run removes it.
+func (r *pilotRun) engineSettings() (Result, bool) {
+	r.s = r.tier.Engine(r.exe, r.o.Model)
 	var cacheFrom string
-	s.CacheRAMMiB, cacheFrom = cacheRAM(o, setup.SystemRAMMiB())
-	log.Info("prompt cache", "cache_ram_mib", s.CacheRAMMiB, "from", cacheFrom)
+	r.s.CacheRAMMiB, cacheFrom = cacheRAM(r.o, setup.SystemRAMMiB())
+	r.log.Info("prompt cache", "cache_ram_mib", r.s.CacheRAMMiB, "from", cacheFrom)
 	// Several pilots (one per GPU) and the volunteer's own programs share 127.0.0.1: take a
 	// free port rather than the node's fixed 8000. On Windows the engine listens on a Unix socket
-	// instead (below); llama-server still wants a --port, which it then ignores.
+	// instead (engineCommand); llama-server still wants a --port, which it then ignores.
+	var err error
 	if runtime.GOOS == "windows" {
-		s.Port = 1
-	} else if s.Port, err = freePort(); err != nil {
-		return fail(err)
+		r.s.Port = 1
+	} else if r.s.Port, err = freePort(); err != nil {
+		return r.fail(err), true
 	}
 	// Every request but /health needs the key: other programs of the machine's users, which can
 	// reach 127.0.0.1 too, cannot use the engine or read its /slots and /metrics.
-	if s.APIKeyFile, err = writeEngineKey(d.WorkDir, key); err != nil {
-		return fail(fmt.Errorf("engine key file: %w", err))
+	if r.s.APIKeyFile, err = writeEngineKey(r.d.WorkDir, r.key); err != nil {
+		return r.fail(fmt.Errorf("engine key file: %w", err)), true
 	}
-	defer os.Remove(s.APIKeyFile)
-	scratch, err := makeScratch(filepath.Dir(s.APIKeyFile))
-	if err != nil {
-		return fail(fmt.Errorf("engine scratch folder: %w", err))
+	return Result{}, false
+}
+
+// engineScratch makes the engine's scratch folder beside its key file. When it does not end the
+// pilot, the folder is there: Run removes it.
+func (r *pilotRun) engineScratch() (Result, bool) {
+	var err error
+	if r.scratch, err = makeScratch(filepath.Dir(r.s.APIKeyFile)); err != nil {
+		return r.fail(fmt.Errorf("engine scratch folder: %w", err)), true
 	}
-	defer os.RemoveAll(scratch)
+	return Result{}, false
+}
+
+// engineCommand completes the engine's settings, makes the checkpoint file and builds the
+// engine's command with its sandbox.
+func (r *pilotRun) engineCommand() (Result, bool) {
+	o, s := r.o, &r.s
 	// On Windows a loopback port is not exclusive (llama-server sets SO_REUSEADDR, and Windows then
 	// lets a program of another account bind the same port and take requests, with the key): the
 	// engine listens on a Unix socket in its scratch folder, which only the volunteer's account may
 	// enter (its DACL, set with its Low label by the sandbox). Too long a path fails here: the
 	// pilot never falls back to a port.
 	if runtime.GOOS == "windows" {
-		s.Socket = filepath.Join(scratch, engineSocket)
+		s.Socket = filepath.Join(r.scratch, engineSocket)
 	}
 	if err := s.Validate(); err != nil {
-		return fail(fmt.Errorf("engine: %w", err))
+		return r.fail(fmt.Errorf("engine: %w", err)), true
 	}
-	engineClient = s.Client()
+	r.engineClient = s.Client()
 	// The wrapper reports a checkpoint when the file's time changes, not when it first appears:
 	// it must exist before the first one counts.
 	if err := touch(o.Checkpoint); err != nil {
-		return fail(fmt.Errorf("checkpoint file: %w", err))
+		return r.fail(fmt.Errorf("checkpoint file: %w", err)), true
 	}
 	// The wrapper sets CUDA_VISIBLE_DEVICES to the GPU the client assigned (job.xml); the
 	// engine inherits it with the rest of the environment.
@@ -463,167 +580,205 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	// It holds the model's
 	// output and parses what people send; whatever goes wrong in it stays out of the volunteer's
 	// files, the BOINC client's folder (account keys) and the project folder (other tasks'
-	// credentials). The card's listing above runs without it: the driver may need to load its
+	// credentials). The card's listing in chooseTier runs without it: the driver may need to load its
 	// modules the first time (nvidia-modprobe, a setuid program), which no_new_privs would stop.
-	cmd := engine.Command{Path: exe, Args: s.Args(), Env: append(s.Env(), "TMPDIR="+scratch, "CUDA_CACHE_PATH="+scratch),
-		Dir: filepath.Dir(exe), Sandbox: engine.LlamaSandbox(exe, libDir, []string{o.Model, s.APIKeyFile}, scratch, s.Port)}
+	r.cmd = engine.Command{Path: r.exe, Args: s.Args(), Env: append(s.Env(), "TMPDIR="+r.scratch, "CUDA_CACHE_PATH="+r.scratch),
+		Dir: filepath.Dir(r.exe), Sandbox: engine.LlamaSandbox(r.exe, r.libDir, []string{o.Model, s.APIKeyFile}, r.scratch, s.Port)}
 	if runtime.GOOS == "windows" {
-		cmd.Env = append(cmd.Env, "TEMP="+scratch, "TMP="+scratch)
+		r.cmd.Env = append(r.cmd.Env, "TEMP="+r.scratch, "TMP="+r.scratch)
 		// Reads are not limited there: hide the secrets from the engine (the client's
 		// init_data.xml in the slot and its account files hold the account key; the credential).
-		cmd.Sandbox.Hide = secretFiles(d.WorkDir, o.CredentialFile, o.ProjectDir)
+		r.cmd.Sandbox.Hide = secretFiles(r.d.WorkDir, o.CredentialFile, o.ProjectDir)
 	}
-	if libDir != "" {
-		cmd.Env = append(cmd.Env, "LD_LIBRARY_PATH="+libDir)
+	if r.libDir != "" {
+		r.cmd.Env = append(r.cmd.Env, "LD_LIBRARY_PATH="+r.libDir)
 	}
-	// The card once more, in the engine's sandbox: a driver that needs something the sandbox does
-	// not allow fails CUDA there, and llama-server would serve from the CPU, fail the speed test
-	// after the long prompt and end the task an hour later with the GPU idle. A few seconds now.
-	// On Windows the same holds for low integrity: CUDA there is not tested on every driver.
-	if runtime.GOOS == "linux" || runtime.GOOS == "windows" {
-		if _, err := d.Devices(ctx, engine.Command{Path: cmd.Path, Env: cmd.Env, Dir: cmd.Dir, Sandbox: cmd.Sandbox}); err != nil {
-			if ctx.Err() != nil {
-				return stopped(start)
-			}
-			reason, code := ReasonSandbox, engineExitCode(servedBefore(o))
-			if errors.Is(err, errNoGPU) {
-				reason = ReasonNoGPU
-				err = fmt.Errorf("CUDA does not start in the engine's sandbox: the engine lists the GPU outside "+
-					"it but not in it (its messages are in engine.log): %w", err)
-				if code != 0 {
-					code = ExitNoGPU
-				}
-			} else {
-				err = fmt.Errorf("the engine could not list the GPUs in its sandbox: %w", err)
-			}
-			log.Error("pilot cannot serve", "reason", reason, "err", err)
-			writeSummary(o.Summary, Summary{Agent: node.AgentVersion(), Reason: reason,
-				ServedSeconds: int64(d.Now().Sub(start) / time.Second), Tier: tier.Name, Error: err.Error()}, log)
-			log.Info("pilot ended", "reason", reason, "requests", 0, "code", code)
-			return Result{Reason: reason, Code: code}
-		}
-	}
+	return Result{}, false
+}
 
-	var mu sync.Mutex
-	exits := 0
-	var lastExit error // why the engine last ended or could not start (its sandbox, say)
-	engineDown := make(chan struct{})
-	onExit := func(err error, in time.Duration) {
-		mu.Lock()
-		defer mu.Unlock()
-		exits++
-		lastExit = err
-		log.Warn("engine ended", "err", err, "restart_in", in, "count", exits)
-		if exits == engineFailures {
-			close(engineDown)
-		}
+// checkSandbox lists the card once more, in the engine's sandbox: a driver that needs something
+// the sandbox does not allow fails CUDA there, and llama-server would serve from the CPU, fail the
+// speed test after the long prompt and end the task an hour later with the GPU idle. A few seconds
+// now. On Windows the same holds for low integrity: CUDA there is not tested on every driver.
+func (r *pilotRun) checkSandbox(ctx context.Context) (Result, bool) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		return Result{}, false
 	}
-	newEngine := d.NewEngine
+	o, d, log, cmd := r.o, r.d, r.log, r.cmd
+	_, err := d.Devices(ctx, engine.Command{Path: cmd.Path, Env: cmd.Env, Dir: cmd.Dir, Sandbox: cmd.Sandbox})
+	if err == nil {
+		return Result{}, false
+	}
+	if ctx.Err() != nil {
+		return r.stopped(), true
+	}
+	reason, code := ReasonSandbox, engineExitCode(servedBefore(o))
+	if errors.Is(err, errNoGPU) {
+		reason = ReasonNoGPU
+		err = fmt.Errorf("CUDA does not start in the engine's sandbox: the engine lists the GPU outside "+
+			"it but not in it (its messages are in engine.log): %w", err)
+		if code != 0 {
+			code = ExitNoGPU
+		}
+	} else {
+		err = fmt.Errorf("the engine could not list the GPUs in its sandbox: %w", err)
+	}
+	log.Error("pilot cannot serve", "reason", reason, "err", err)
+	writeSummary(o.Summary, Summary{Agent: node.AgentVersion(), Reason: reason,
+		ServedSeconds: int64(d.Now().Sub(r.start) / time.Second), Tier: r.tier.Name, Error: err.Error()}, log)
+	log.Info("pilot ended", "reason", reason, "requests", 0, "code", code)
+	return Result{Reason: reason, Code: code}, true
+}
+
+// engineExited counts the engine ending on its own (the engine's OnExit): at engineFailures the
+// pilot gives up.
+func (r *pilotRun) engineExited(err error, in time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.exits++
+	r.lastExit = err
+	r.log.Warn("engine ended", "err", err, "restart_in", in, "count", r.exits)
+	if r.exits == engineFailures {
+		close(r.engineDown)
+	}
+}
+
+// makeEngine makes the engine for the command; it does not run yet.
+func (r *pilotRun) makeEngine() {
+	r.engineDown = make(chan struct{})
+	newEngine := r.d.NewEngine
 	if newEngine == nil {
 		newEngine = func(cmd engine.Command, s setup.EngineSettings, onExit func(error, time.Duration)) Engine {
-			return engine.New(cmd, engine.Options{Output: d.EngineOutput, Log: log.With("part", "engine"),
+			return engine.New(cmd, engine.Options{Output: r.d.EngineOutput, Log: r.log.With("part", "engine"),
 				OnExit: onExit, PreStart: s.CheckPort, StopWait: 2 * time.Second})
 		}
 	}
-	eng := newEngine(cmd, s, onExit)
+	r.eng = newEngine(r.cmd, r.s, r.engineExited)
+}
 
-	cfg := node.Config{GatewayURL: o.Gateway, Token: cred, Upstream: s.Upstream(), UpstreamKey: key, UpstreamTransport: s.Transport(),
-		Models: []protocol.ModelInfo{s.ModelInfo()}, Preset: s.Preset(tier.Name), EngineControl: eng,
+// makeAgent makes the node agent that will serve the gateway from the engine; it does not run yet.
+func (r *pilotRun) makeAgent() {
+	o, s, log := r.o, r.s, r.log
+	cfg := node.Config{GatewayURL: o.Gateway, Token: r.cred, Upstream: s.Upstream(), UpstreamKey: r.key, UpstreamTransport: s.Transport(),
+		Models: []protocol.ModelInfo{s.ModelInfo()}, Preset: s.Preset(r.tier.Name), EngineControl: r.eng,
 		Watchdog: -1, // a dead gateway ends the pilot by the idle rule, not by a restart
 		// The served marker goes in as soon as the first answer's done message is sent: on Windows
 		// the wrapper may end the pilot with TerminateProcess at any moment.
 		AfterDone: func() {
-			if !servedMark.Load() && markServed(o, log, false) {
-				servedMark.Store(true)
+			if !r.servedMark.Load() && markServed(o, log, false) {
+				r.servedMark.Store(true)
 			}
 		}}
-	if d.AgentConfig != nil {
-		d.AgentConfig(&cfg)
+	if r.d.AgentConfig != nil {
+		r.d.AgentConfig(&cfg)
 	}
-	agent := node.New(cfg, log)
+	r.agent = node.New(cfg, log)
+}
 
-	ectx, stopEngine := context.WithCancel(context.Background())
-	engineDone := make(chan struct{})
+// startEngine runs the engine until stopEngine; engineDone closes when it has ended.
+func (r *pilotRun) startEngine() {
+	var ectx context.Context
+	ectx, r.stopEngine = context.WithCancel(context.Background())
+	r.engineDone = make(chan struct{})
+	eng, done := r.eng, r.engineDone
 	go func() {
-		defer close(engineDone)
+		defer close(done)
 		eng.Run(ectx)
 	}()
+}
 
-	// Before it connects: the engine loads the model, then the speed floor (or a recent pass on
-	// this card, tier and engine). The engine is stopped again on a refusal or SIGTERM.
-	speed, why, err := ready(ctx, o, d, s, key, tier, dev, eid, slow, engineDown, parent, log)
-	if why == "" && d.Parent() != parent { // gone between ready's own checks
+// awaitReady waits until the pilot may connect: the engine loads the model, then the speed floor
+// (or a recent pass on this card, tier and engine). The engine is stopped again on a refusal or
+// SIGTERM, and the pilot ends.
+func (r *pilotRun) awaitReady(ctx context.Context) (Result, bool) {
+	o, d, log := r.o, r.d, r.log
+	speed, why, err := r.ready(ctx)
+	if why == "" && d.Parent() != r.parent { // gone between ready's own checks
 		log.Warn("the wrapper is gone; stopping")
 		why = ReasonSigterm
 	}
-	if why != "" {
-		stopEngine()
-		select {
-		case <-engineDone:
-		case <-time.After(o.StopBudget):
-			log.Warn("engine still stopping; leaving it to its parent-death signal")
-		}
-		sum := Summary{Agent: node.AgentVersion(), Reason: why, ServedSeconds: int64(d.Now().Sub(start) / time.Second),
-			Tier: tier.Name, SpeedTPS: speed}
-		code := 0
-		if why != ReasonSigterm {
-			mu.Lock()
-			if why == ReasonEngine && lastExit != nil {
-				err = fmt.Errorf("%w (last: %v)", err, lastExit)
-			}
-			mu.Unlock()
-			sum.Error = err.Error()
-			code = engineExitCode(servedBefore(o))
-			log.Error("pilot cannot serve", "reason", why, "err", err)
-		}
-		writeSummary(o.Summary, sum, log)
-		log.Info("pilot ended", "reason", why, "requests", 0, "code", code)
-		return Result{Reason: why, Code: code}
+	r.speed = speed
+	if why == "" {
+		return Result{}, false
 	}
+	r.stopEngine()
+	select {
+	case <-r.engineDone:
+	case <-time.After(o.StopBudget):
+		log.Warn("engine still stopping; leaving it to its parent-death signal")
+	}
+	sum := Summary{Agent: node.AgentVersion(), Reason: why, ServedSeconds: int64(d.Now().Sub(r.start) / time.Second),
+		Tier: r.tier.Name, SpeedTPS: speed}
+	code := 0
+	if why != ReasonSigterm {
+		r.mu.Lock()
+		if why == ReasonEngine && r.lastExit != nil {
+			err = fmt.Errorf("%w (last: %v)", err, r.lastExit)
+		}
+		r.mu.Unlock()
+		sum.Error = err.Error()
+		code = engineExitCode(servedBefore(o))
+		log.Error("pilot cannot serve", "reason", why, "err", err)
+	}
+	writeSummary(o.Summary, sum, log)
+	log.Info("pilot ended", "reason", why, "requests", 0, "code", code)
+	return Result{Reason: why, Code: code}, true
+}
 
+// serve connects the agent to the gateway, serves until one of the pilot's rules ends it, stops
+// and reports.
+func (r *pilotRun) serve(ctx context.Context) Result {
 	actx, stopAgent := context.WithCancel(context.Background())
 	agentDone := make(chan error, 1)
-	go func() { agentDone <- agent.Run(actx) }()
-	log.Info("pilot started", "agent", node.AgentVersion(), "tier", tier.Name, "max_serve", o.MaxServe, "idle_exit", o.IdleExit)
+	go func() { agentDone <- r.agent.Run(actx) }()
+	r.log.Info("pilot started", "agent", node.AgentVersion(), "tier", r.tier.Name, "max_serve", r.o.MaxServe, "idle_exit", r.o.IdleExit)
 
-	tick := time.NewTicker(d.Tick)
+	tick := time.NewTicker(r.d.Tick)
 	defer tick.Stop()
-	w := watch{o: o, start: start, lastActive: start, nextSlice: start.Add(o.Slice)}
-	reason := ""
-	gone := false // the wrapper is gone: the client killed it and may give the GPU to another task now
-	// marked: this task's served marker is written. It is written once the gateway is sent the
-	// first answer's done message (AfterDone), not only at the end: on Windows the wrapper ends the pilot
-	// with TerminateProcess (no SIGTERM, no end), and a later run of the task must still know that
-	// this one served. A write that failed there is tried again at each tick (and logged once).
-	marked, markWarned := false, false
+	w := watch{o: r.o, start: r.start, lastActive: r.start, nextSlice: r.start.Add(r.o.Slice)}
+	reason, gone, marked := r.watchRules(ctx, tick.C, &w, agentDone)
+	reason = r.stop(ctx, reason, gone, stopAgent, agentDone)
+	return r.finish(reason, w.connected, marked)
+}
+
+// watchRules applies the pilot's rules at each tick until one ends it, and returns the reason.
+// gone: the wrapper is gone (the client killed it and may give the GPU to another task now).
+// marked: this task's served marker is written.
+func (r *pilotRun) watchRules(ctx context.Context, tick <-chan time.Time, w *watch, agentDone chan error) (reason string, gone, marked bool) {
+	d, log := r.d, r.log
+	// The served marker is written once the gateway is sent the first answer's done message
+	// (AfterDone), not only at the end: on Windows the wrapper ends the pilot with TerminateProcess
+	// (no SIGTERM, no end), and a later run of the task must still know that this one served. A
+	// write that failed there is tried again at each tick (and logged once).
+	markWarned := false
 	// The secrets hidden from the engine (Windows), hidden again every hideEvery: the client writes
 	// init_data.xml anew when the project's preferences change.
 	var hide []string
-	if cmd.Sandbox != nil {
-		hide = cmd.Sandbox.Hide
+	if r.cmd.Sandbox != nil {
+		hide = r.cmd.Sandbox.Hide
 	}
 	nextHide := d.Now().Add(hideEvery)
 	for reason == "" {
 		select {
 		case <-ctx.Done():
 			reason = ReasonSigterm
-		case <-engineDown:
+		case <-r.engineDown:
 			reason = ReasonEngine
 		case err := <-agentDone:
 			// Watchdog off and no Leave yet: only a bug ends the agent here.
 			log.Error("the agent ended", "err", err)
 			agentDone <- err
 			reason = ReasonEngine
-		case <-tick.C:
-			if p := d.Parent(); p != parent {
+		case <-tick:
+			if p := d.Parent(); p != r.parent {
 				log.Warn("the wrapper is gone; stopping")
 				reason, gone = ReasonSigterm, true
 				break
 			}
-			st := agent.Status()
+			st := r.agent.Status()
 			reason = w.step(d.Now(), st, log)
 			if !marked && st.Total.Requests > 0 {
-				marked = servedMark.Load() || markServed(o, log, !markWarned)
+				marked = r.servedMark.Load() || markServed(r.o, log, !markWarned)
 				markWarned = true
 			}
 			if len(hide) > 0 && !d.Now().Before(nextHide) {
@@ -632,11 +787,16 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 			}
 		}
 	}
+	return reason, gone, marked
+}
 
-	// Stop: pause first (the gateway routes nothing new here, and a request already on its way is
-	// refused, which the gateway retries elsewhere), let those in flight finish as long as the
-	// reason allows, leave with the reason, stop the engine. The stop's deadlines are wall-clock
-	// time, like the wrapper's kill and the time.Until that measures them, not d.Now's.
+// stop stops the pilot: pause first (the gateway routes nothing new here, and a request already on
+// its way is refused, which the gateway retries elsewhere), let those in flight finish as long as
+// the reason allows, leave with the reason, stop the engine. The stop's deadlines are wall-clock
+// time, like the wrapper's kill and the time.Until that measures them, not d.Now's. It returns the
+// reason the pilot left with: ReasonSigterm when SIGTERM came during the drain at the time limit.
+func (r *pilotRun) stop(ctx context.Context, reason string, gone bool, stopAgent context.CancelFunc, agentDone <-chan error) string {
+	o, log, agent := r.o, r.log, r.agent
 	now := time.Now()
 	deadline := now.Add(o.StopBudget)
 	drain := sigtermDrain(o.StopBudget)
@@ -648,7 +808,7 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	}
 	log.Info("pilot stopping", "reason", reason, "drain", drain)
 	agent.Pause()
-	poll := d.Tick/4 + time.Millisecond
+	poll := r.d.Tick/4 + time.Millisecond
 	// Only the long drain at the time limit gives way to SIGTERM; the others end within the budget.
 	dctx := context.Background()
 	if reason == ReasonTime {
@@ -670,17 +830,23 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 	case <-agentDone:
 	case <-time.After(max(time.Until(deadline)/4, 0)):
 	}
-	stopEngine()
+	r.stopEngine()
 	select {
-	case <-engineDone:
+	case <-r.engineDone:
 	case <-time.After(max(time.Until(deadline), 0)):
 		log.Warn("engine still stopping; leaving it to its parent-death signal")
 	}
+	return reason
+}
 
-	st := agent.Status()
-	sum := Summary{Agent: node.AgentVersion(), Reason: reason, ServedSeconds: int64(d.Now().Sub(start) / time.Second),
-		Connected: w.connected, Requests: st.Total.Requests, Failed: st.Total.Failed,
-		PromptTokens: st.Total.PromptTokens, CompletionTokens: st.Total.CompletionTokens, Tier: tier.Name, SpeedTPS: speed}
+// finish writes the summary of a pilot that served, with the fraction done and the served marker,
+// and returns its result.
+func (r *pilotRun) finish(reason string, connected, marked bool) Result {
+	o, log := r.o, r.log
+	st := r.agent.Status()
+	sum := Summary{Agent: node.AgentVersion(), Reason: reason, ServedSeconds: int64(r.d.Now().Sub(r.start) / time.Second),
+		Connected: connected, Requests: st.Total.Requests, Failed: st.Total.Failed,
+		PromptTokens: st.Total.PromptTokens, CompletionTokens: st.Total.CompletionTokens, Tier: r.tier.Name, SpeedTPS: r.speed}
 	writeSummary(o.Summary, sum, log)
 	if reason == ReasonTime || reason == ReasonIdle {
 		writeFraction(o.FractionDone, 1)
@@ -700,10 +866,10 @@ func Run(ctx context.Context, o Options, d Deps) Result {
 // ready waits for the engine to load the model and applies the speed floor, unless this card, tier
 // and engine passed it within speedCacheFor. It returns the speed measured (0 when none ran) and,
 // when the pilot must not serve, the reason (ReasonSigterm, ReasonEngine or ReasonSlow) and why. A
-// refusal below the floor is remembered under slow (a slowKey), a pass forgets it. SIGTERM, the
+// refusal below the floor is remembered under the run's slowKey, a pass forgets it. SIGTERM, the
 // engine failing for good and the wrapper going away end it at once.
-func ready(ctx context.Context, o Options, d Deps, s setup.EngineSettings, apiKey string, tier setup.Tier, dev Device, engine, slow string,
-	engineDown <-chan struct{}, parent int, log *slog.Logger) (float64, string, error) {
+func (r *pilotRun) ready(ctx context.Context) (float64, string, error) {
+	o, d, s, log := r.o, r.d, r.s, r.log
 	pctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	why := ReasonSigterm
@@ -715,14 +881,14 @@ func ready(ctx context.Context, o Options, d Deps, s setup.EngineSettings, apiKe
 			select {
 			case <-pctx.Done():
 				return
-			case <-engineDown:
+			case <-r.engineDown:
 				mu.Lock()
 				why = ReasonEngine
 				mu.Unlock()
 				cancel()
 				return
 			case <-t.C:
-				if d.Parent() != parent {
+				if d.Parent() != r.parent {
 					log.Warn("the wrapper is gone; stopping")
 					cancel()
 					return
@@ -739,56 +905,67 @@ func ready(ctx context.Context, o Options, d Deps, s setup.EngineSettings, apiKe
 		}
 		return 0, ReasonSigterm, nil
 	}
-	if err := waitHealthy(pctx, s.Client(), s.Upstream(), apiKey, o.EngineWait, min(250*time.Millisecond, d.Tick*25)); err != nil {
+	if err := waitHealthy(pctx, s.Client(), s.Upstream(), r.key, o.EngineWait, min(250*time.Millisecond, d.Tick*25)); err != nil {
 		if pctx.Err() == nil {
 			return 0, ReasonEngine, fmt.Errorf("the engine did not load the model within %s", o.EngineWait)
 		}
 		return ended()
 	}
-	key := speedKey(dev, tier.Name, engine)
+	key := speedKey(r.dev, r.tier.Name, r.eid)
 	// A pass counts only under the floor in force now; with no floor the test always runs.
 	if p, ok := cachedPass(o.EngineDir, key, d.Now()); ok && o.MinTPS > 0 && p.TPS >= o.MinTPS {
 		log.Info("speed floor passed recently; no test", "tps", p.TPS, "at", p.At.UTC().Format(time.RFC3339))
 		return 0, "", nil
 	}
 	log.Info("speed test", "prompt_tokens", setup.SpeedPromptTokens, "min_tps", max(o.MinTPS, 0))
-	// The engine supervisor restarts a crashed engine: test again once it answers, until the engine
-	// has failed for good (engineDown ends pctx) or the test failed engineFailures times.
-	var sp setup.Speed
-	for try := 1; ; try++ {
-		var err error
-		if sp, err = d.SpeedTest(pctx, s.Upstream()); err == nil {
-			break
-		}
-		if pctx.Err() != nil {
-			return ended()
-		}
-		if try == engineFailures {
-			return 0, ReasonEngine, fmt.Errorf("speed test: %w", err)
-		}
-		log.Warn("speed test failed; trying again once the engine answers", "err", err, "try", try)
-		if err := waitHealthy(pctx, s.Client(), s.Upstream(), apiKey, o.EngineWait, min(250*time.Millisecond, d.Tick*25)); err != nil {
-			if pctx.Err() == nil {
-				return 0, ReasonEngine, fmt.Errorf("the engine did not come back within %s", o.EngineWait)
-			}
-			return ended()
-		}
+	sp, over, err := r.speedTested(pctx)
+	if over {
+		return ended()
+	}
+	if err != nil {
+		return 0, ReasonEngine, err
 	}
 	log.Info("speed test done", "tps", sp.TPS, "prompt_tokens", sp.PromptTokens, "prompt_s", sp.PromptSeconds)
 	if o.MinTPS > 0 && sp.TPS < o.MinTPS {
 		if sp.TPS > 0 {
-			if err := rememberSlow(o.EngineDir, slow, speedPass{TPS: sp.TPS, At: d.Now()}); err != nil {
+			if err := rememberSlow(o.EngineDir, r.slow, speedPass{TPS: sp.TPS, At: d.Now()}); err != nil {
 				log.Warn("cannot remember the speed test", "err", err)
 			}
 		}
-		return sp.TPS, ReasonSlow, slowError(dev, sp, o.MinTPS)
+		return sp.TPS, ReasonSlow, slowError(r.dev, sp, o.MinTPS)
 	}
 	if o.MinTPS > 0 {
-		if err := rememberPass(o.EngineDir, key, slow, speedPass{TPS: sp.TPS, At: d.Now()}); err != nil {
+		if err := rememberPass(o.EngineDir, key, r.slow, speedPass{TPS: sp.TPS, At: d.Now()}); err != nil {
 			log.Warn("cannot remember the speed test", "err", err)
 		}
 	}
 	return sp.TPS, "", nil
+}
+
+// speedTested runs the speed test for ready. The engine supervisor restarts a crashed engine: the
+// test runs again once the engine answers, until pctx ends (over: SIGTERM, the wrapper gone, or
+// the engine failing for good) or the test failed engineFailures times (err, as when the engine
+// does not come back).
+func (r *pilotRun) speedTested(pctx context.Context) (sp setup.Speed, over bool, err error) {
+	o, d, s := r.o, r.d, r.s
+	for try := 1; ; try++ {
+		if sp, err = d.SpeedTest(pctx, s.Upstream()); err == nil {
+			return sp, false, nil
+		}
+		if pctx.Err() != nil {
+			return sp, true, nil
+		}
+		if try == engineFailures {
+			return sp, false, fmt.Errorf("speed test: %w", err)
+		}
+		r.log.Warn("speed test failed; trying again once the engine answers", "err", err, "try", try)
+		if err := waitHealthy(pctx, s.Client(), s.Upstream(), r.key, o.EngineWait, min(250*time.Millisecond, d.Tick*25)); err != nil {
+			if pctx.Err() == nil {
+				return sp, false, fmt.Errorf("the engine did not come back within %s", o.EngineWait)
+			}
+			return sp, true, nil
+		}
+	}
 }
 
 // cacheRAM is the engine's prompt cache in MiB for a machine with ramMiB of RAM, and what decided
