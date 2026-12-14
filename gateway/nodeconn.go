@@ -343,174 +343,275 @@ func (n *nodeConn) slots(model string) int {
 	return 0
 }
 
+// nodeHandshake is one node connection on its way in: who it authenticated as and its socket. The
+// steps of handleNodeConnect are its methods, in the order they run; each step that turns the
+// connection away closes it itself and reports false. It belongs to the connection's own goroutine:
+// its fields need no lock.
+type nodeHandshake struct {
+	g       *Gateway
+	token   string          // the bearer token or pilot credential it sent
+	pl      *pilotLogin     // a pilot's login (pilot_nodes.go); nil for a node
+	tok     NodeToken       // the token's record as authentication read it
+	account string          // the account behind the token; "" for a token from the config
+	ip      string          // the client address it connected from
+	c       *websocket.Conn // set once the connection is upgraded
+}
+
+// handleNodeConnect serves a node's WebSocket connection: the handshake, step by step, then its
+// messages until it ends.
 func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
-	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	var pl *pilotLogin
-	var tok NodeToken
-	var account string
-	if protocol.KindOf(token) == protocol.KindPilotCredential { // a pilot's credential (pilot_nodes.go)
-		var status int
-		var why string
-		if pl, status, why = g.authPilot(token); pl == nil {
-			http.Error(w, why, status)
-			return
-		}
-		tok, account = pl.tok, pl.account
-	} else {
-		var ok bool
-		if tok, account, ok = g.nodeAuth(token); !ok {
-			http.Error(w, "unknown node token", http.StatusUnauthorized)
-			return
-		}
+	h := &nodeHandshake{g: g}
+	if status, why, ok := h.authenticate(r); !ok {
+		http.Error(w, why, status)
+		return
 	}
-	operator, ip := tok.Operator, g.clientIP(r)
 	c, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
 	}
 	c.SetReadLimit(maxFrame)
+	h.c = c
 	ctx := r.Context()
 
-	var hello protocol.Msg
+	hello, ok := h.readHello(ctx)
+	if !ok || !h.helloAllowed(hello) {
+		return
+	}
+	n := h.newNode(hello)
+	if err := h.welcome(ctx, n); err != nil {
+		return
+	}
+	first := h.earlierState(n)
+	if !h.pilotMarkedConnected(n) {
+		return
+	}
+	old, flaps, ok := h.register(n, first)
+	if !ok {
+		return
+	}
+	if h.pl != nil {
+		h.pilotReadAgain(n)
+	} else if h.account != "" {
+		h.accountNodeReadAgain(n)
+	}
+	h.connected(n, old, flaps)
+	h.serve(ctx, n)
+}
+
+// authenticate reads the request's token and finds who it belongs to: a pilot (its credential) or a
+// node (a config token, an account's, or one without an account). Not ok: the HTTP status and text
+// to answer with; the connection is not upgraded.
+func (h *nodeHandshake) authenticate(r *http.Request) (status int, why string, ok bool) {
+	g := h.g
+	h.token = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if protocol.KindOf(h.token) == protocol.KindPilotCredential { // a pilot's credential (pilot_nodes.go)
+		if h.pl, status, why = g.authPilot(h.token); h.pl == nil {
+			return status, why, false
+		}
+		h.tok, h.account = h.pl.tok, h.pl.account
+	} else {
+		if h.tok, h.account, ok = g.nodeAuth(h.token); !ok {
+			return http.StatusUnauthorized, "unknown node token", false
+		}
+	}
+	h.ip = g.clientIP(r)
+	return 0, "", true
+}
+
+// readHello reads the connection's first frame, which must be a well-formed hello.
+func (h *nodeHandshake) readHello(ctx context.Context) (hello protocol.Msg, ok bool) {
 	hctx, hcancel := context.WithTimeout(ctx, 10*time.Second) // a silent connection must not linger
-	err = readMsg(hctx, c, &hello, maxHelloFrame)
+	err := readMsg(hctx, h.c, &hello, maxHelloFrame)
 	hcancel()
 	if err != nil || hello.Type != protocol.TypeHello {
-		c.Close(websocket.StatusPolicyViolation, "expected hello")
-		return
+		h.c.Close(websocket.StatusPolicyViolation, "expected hello")
+		return hello, false
 	}
 	if reason := validHello(hello); reason != "" {
-		c.Close(websocket.StatusPolicyViolation, reason)
-		return
+		h.c.Close(websocket.StatusPolicyViolation, reason)
+		return hello, false
 	}
+	return hello, true
+}
+
+// helloAllowed checks the hello against the gateway's protocol range and the token: the node id the
+// token is bound to, the one model of a node without an account, and the ids reserved for others.
+// These are early answers from a snapshot; register decides again under the routing lock.
+func (h *nodeHandshake) helloAllowed(hello protocol.Msg) bool {
+	g, c := h.g, h.c
 	proto := hello.HelloVersion()
 	if proto < g.cfg.NodeProtocolMin || proto > g.cfg.NodeProtocolMax {
 		// After authentication: only a node with a valid token learns the range. The reason
 		// fits a close frame (at most 123 bytes).
-		g.log.Warn("node refused: unsupported protocol version", "node", hello.NodeID, "operator", operator,
+		g.log.Warn("node refused: unsupported protocol version", "node", hello.NodeID, "operator", h.tok.Operator,
 			"protocol", proto, "supported", protoRange(g.cfg.NodeProtocolMin, g.cfg.NodeProtocolMax), "version", cmp.Or(cleanAgent(hello.Agent), "unknown"))
 		c.Close(protocol.CloseUnsupportedProtocol, unsupportedReason(proto, g.cfg.NodeProtocolMin, g.cfg.NodeProtocolMax))
-		return
+		return false
 	}
-	if tok.NodeID != "" && tok.NodeID != hello.NodeID {
+	if h.tok.NodeID != "" && h.tok.NodeID != hello.NodeID {
 		c.Close(websocket.StatusPolicyViolation, "this node token belongs to another node id")
-		return
+		return false
 	}
-	if isAnon(account) && len(hello.Models) != 1 {
+	if isAnon(h.account) && len(hello.Models) != 1 {
 		// Admission (modelcheck.go) checks one model: a node without an account serves only that one.
 		c.Close(websocket.StatusPolicyViolation, "a node without an account announces exactly one model")
-		return
+		return false
 	}
-	if account == "" && (validNodeID(hello.NodeID) || validPilotID(hello.NodeID)) { // the gateway assigns these to account nodes and pilots
+	if h.account == "" && (validNodeID(hello.NodeID) || validPilotID(hello.NodeID)) { // the gateway assigns these to account nodes and pilots
 		c.Close(websocket.StatusPolicyViolation, "node id is reserved")
-		return
+		return false
 	}
-	if g.idReserved(token, hello.NodeID) {
+	if g.idReserved(h.token, hello.NodeID) {
 		c.Close(websocket.StatusPolicyViolation, "node id is reserved")
-		return
+		return false
 	}
-	n := &nodeConn{id: hello.NodeID, operator: operator, token: token, account: account, ip: ip, anon: isAnon(account),
-		agent: cleanAgent(hello.Agent), proto: proto, since: time.Now(), models: hello.Models, conn: c, pending: map[string]*pendingReq{}, lastSeen: time.Now(), closed: make(chan struct{})}
+	return true
+}
+
+// newNode makes the connection's node from its hello. Nothing else has it yet.
+func (h *nodeHandshake) newNode(hello protocol.Msg) *nodeConn {
+	pl := h.pl
+	n := &nodeConn{id: hello.NodeID, operator: h.tok.Operator, token: h.token, account: h.account, ip: h.ip, anon: isAnon(h.account),
+		agent: cleanAgent(hello.Agent), proto: hello.HelloVersion(), since: time.Now(), models: hello.Models, conn: h.c, pending: map[string]*pendingReq{}, lastSeen: time.Now(), closed: make(chan struct{})}
 	if pl != nil {
 		n.pilot, n.connector, n.extUser, n.deadline = pl.pilot.ID, pl.conn.ID, pl.pilot.User, pl.pilot.Deadline
 		n.routing = nodeRouting{scienceOnly: pl.scienceOnly, byChoice: pl.byChoice} // n is new: nothing else set yet
 		n.extHost = pl.pilot.Host
 	}
-	if err := n.send(ctx, protocol.Msg{Type: protocol.TypeWelcome, GatewayID: g.cfg.GatewayID, Protocol: protocol.LegacyVersion,
-		ProtocolVersion: proto, ProtocolMin: g.cfg.NodeProtocolMin, ProtocolMax: g.cfg.NodeProtocolMax}); err != nil {
-		return
-	}
-	var first time.Time
+	return n
+}
+
+// welcome answers the hello: the protocol version the connection speaks and the range the gateway
+// accepts.
+func (h *nodeHandshake) welcome(ctx context.Context, n *nodeConn) error {
+	g := h.g
+	return n.send(ctx, protocol.Msg{Type: protocol.TypeWelcome, GatewayID: g.cfg.GatewayID, Protocol: protocol.LegacyVersion,
+		ProtocolVersion: n.proto, ProtocolMin: g.cfg.NodeProtocolMin, ProtocolMax: g.cfg.NodeProtocolMax})
+}
+
+// earlierState reads what the gateway knows of the node from before this connection: first, the
+// start of its probation (a pilot's account, an account's node), whether its owner has yet to
+// confirm it, and whether a node without an account was admitted. n is not registered yet, so its
+// routing flags are still its own; what is read here is read again once it is registered
+// (pilotReadAgain, accountNodeReadAgain).
+func (h *nodeHandshake) earlierState(n *nodeConn) (first time.Time) {
+	g := h.g
 	switch {
-	case pl != nil:
-		first = pl.first
-	case account != "":
-		first, n.routing.unconfirmed, _ = g.accounts.nodeLive(keyHash(token))
+	case h.pl != nil:
+		first = h.pl.first
+	case h.account != "":
+		first, n.routing.unconfirmed, _ = g.accounts.nodeLive(keyHash(h.token))
 	}
 	if n.anon && g.mc != nil { // admitted before (the model check keeps its record across reconnects)
 		n.routing.admitted = g.mc.admitted(n)
 	}
-	if pl != nil {
-		// The record decides before the pilot is routable: one reported, ended or past its deadline
-		// since authPilot may not connect. With no live connection here, a record still "connected"
-		// is one whose disconnect was not written, and the pilot may continue it.
-		if g.hasNode(n.id) {
-			c.Close(websocket.StatusPolicyViolation, "this pilot is already connected")
-			return
-		}
-		if ok, err := g.sci.pilotConnected(n.pilot, n.agent, g.pilotNow()); err != nil {
-			c.Close(websocket.StatusTryAgainLater, "pilot records unavailable, try again")
-			return
-		} else if !ok {
-			c.Close(websocket.StatusPolicyViolation, "this pilot has ended")
-			return
-		}
+	return first
+}
+
+// pilotMarkedConnected marks a pilot's record connected, and is true for a node at once.
+func (h *nodeHandshake) pilotMarkedConnected(n *nodeConn) bool {
+	if h.pl == nil {
+		return true
 	}
-	// refuse closes a connection the checks below turn away; a pilot's record, marked connected
-	// above, goes back to disconnected unless another connection of it holds it.
-	refuse := func(why string, revert bool) {
+	g, c := h.g, h.c
+	// The record decides before the pilot is routable: one reported, ended or past its deadline
+	// since authPilot may not connect. With no live connection here, a record still "connected"
+	// is one whose disconnect was not written, and the pilot may continue it.
+	if g.hasNode(n.id) {
+		c.Close(websocket.StatusPolicyViolation, "this pilot is already connected")
+		return false
+	}
+	if ok, err := g.sci.pilotConnected(n.pilot, n.agent, g.pilotNow()); err != nil {
+		c.Close(websocket.StatusTryAgainLater, "pilot records unavailable, try again")
+		return false
+	} else if !ok {
+		c.Close(websocket.StatusPolicyViolation, "this pilot has ended")
+		return false
+	}
+	return true
+}
+
+// register adds the node to the routing state (routingState.register), which checks it again under
+// its lock. old: the connection of the same id it replaced; flaps: quick replacements to warn about.
+func (h *nodeHandshake) register(n *nodeConn, first time.Time) (old *nodeConn, flaps int, ok bool) {
+	g, pl := h.g, h.pl
+	old, flaps, refused, revert := g.register(n, pl != nil, first.Add(g.acfg.probation), g.cfg.MaxNodesPerToken,
+		func(token string) bool { _, _, ok := g.accounts.nodeToken(token); return ok }, g.rulesFor, g.nodeHeld)
+	if refused != "" {
+		// A connection turned away here is closed; a pilot's record, marked connected in
+		// pilotMarkedConnected, goes back to disconnected unless another connection of it holds it.
 		if pl != nil && revert {
 			if err := g.sci.pilotDisconnected(n.pilot, "refused", time.Now(), g.pilotNow()); err != nil {
 				g.log.Error("pilot refusal not recorded", "pilot", n.pilot, "err", err)
 			}
 		}
-		c.Close(websocket.StatusPolicyViolation, why)
+		h.c.Close(websocket.StatusPolicyViolation, refused)
+		return nil, 0, false
 	}
-	old, flaps, refused, revert := g.register(n, pl != nil, first.Add(g.acfg.probation), g.cfg.MaxNodesPerToken,
-		func(token string) bool { _, _, ok := g.accounts.nodeToken(token); return ok }, g.rulesFor, g.nodeHeld)
-	if refused != "" {
-		refuse(refused, revert)
-		return
+	return old, flaps, true
+}
+
+// pilotReadAgain makes a registered pilot routable, or closes it, by its record, account, link and
+// switch as they are now.
+func (h *nodeHandshake) pilotReadAgain(n *nodeConn) {
+	g := h.g
+	// A report or the deadline may have ended it while it registered: dropPilot ran before the
+	// socket was here to close. It is registered but not routable (registering) until the record,
+	// read now that dropPilot can find the socket, says it is still connected.
+	if g.pilotRegistered != nil {
+		g.pilotRegistered(n.pilot)
 	}
-	if pl != nil {
-		// A report or the deadline may have ended it while it registered: dropPilot ran before the
-		// socket was here to close. It is registered but not routable (registering) until the record,
-		// read now that dropPilot can find the socket, says it is still connected.
-		if g.pilotRegistered != nil {
-			g.pilotRegistered(n.pilot)
-		}
-		// Its account, link and switch are read again too: authPilot's answer is from before hello.
-		// The read and the write that applies it hold sweepMu, as sweepNodes does: a change saved
-		// meanwhile (an opt-out of chat, a ban) is either read here or applied by the sweep that
-		// follows it, which waits for this one; never overwritten by an older read.
-		p, err := g.sci.pilot("", n.pilot)
-		g.sweepMu.Lock()
-		first, chatOn, live := g.accounts.pilotAccountState(n.account, n.connector, n.extUser)
-		c := g.connector(n.connector)
-		if h := g.sweepHook.Load(); h != nil { // tests: something happens between the read and the write
-			(*h)()
-		}
-		code, why := websocket.StatusPolicyViolation, ""
-		switch {
-		case err != nil:
-			code, why = websocket.StatusTryAgainLater, "pilot records unavailable, try again"
-		case p.State != PilotConnected:
-			why = "this pilot has ended"
-		case !live || c == nil:
-			why = "this pilot's account is closed"
-		default:
-			g.pilotRouted(n, first.Add(g.acfg.probation), pilotScienceOnly(c, n.extUser, chatOn), pilotByChoice(c, n.extUser, chatOn))
-		}
-		g.sweepMu.Unlock()
-		if why != "" { // not under sweepMu: a close handshake may take seconds
-			n.conn.Close(code, why)
-		}
-	} else if account != "" {
-		// An account's node: its first connection and whether its owner confirmed it (a linked node)
-		// were read before it was in g.node. A confirmation saved since then, whose sweep ran before
-		// the node was here, would wait for the next periodic sweep. They are read again now, with
-		// the write under sweepMu as sweepNodes does: a later change is applied by the sweep that
-		// follows it. A token revoked meanwhile is left to that sweep (it drops the node).
-		g.sweepMu.Lock()
-		first, unconfirmed, live := g.accounts.nodeLive(keyHash(token))
-		if h := g.sweepHook.Load(); h != nil { // tests: something happens between the read and the write
-			(*h)()
-		}
-		if live {
-			g.setAccountNode(n, first.Add(g.acfg.probation), unconfirmed)
-		}
-		g.sweepMu.Unlock()
+	// Its account, link and switch are read again too: authPilot's answer is from before hello.
+	// The read and the write that applies it hold sweepMu, as sweepNodes does: a change saved
+	// meanwhile (an opt-out of chat, a ban) is either read here or applied by the sweep that
+	// follows it, which waits for this one; never overwritten by an older read.
+	p, err := g.sci.pilot("", n.pilot)
+	g.sweepMu.Lock()
+	first, chatOn, live := g.accounts.pilotAccountState(n.account, n.connector, n.extUser)
+	c := g.connector(n.connector)
+	if h := g.sweepHook.Load(); h != nil { // tests: something happens between the read and the write
+		(*h)()
 	}
+	code, why := websocket.StatusPolicyViolation, ""
+	switch {
+	case err != nil:
+		code, why = websocket.StatusTryAgainLater, "pilot records unavailable, try again"
+	case p.State != PilotConnected:
+		why = "this pilot has ended"
+	case !live || c == nil:
+		why = "this pilot's account is closed"
+	default:
+		g.pilotRouted(n, first.Add(g.acfg.probation), pilotScienceOnly(c, n.extUser, chatOn), pilotByChoice(c, n.extUser, chatOn))
+	}
+	g.sweepMu.Unlock()
+	if why != "" { // not under sweepMu: a close handshake may take seconds
+		n.conn.Close(code, why)
+	}
+}
+
+// accountNodeReadAgain applies to a registered account's node what its token's record says now.
+func (h *nodeHandshake) accountNodeReadAgain(n *nodeConn) {
+	g := h.g
+	// An account's node: its first connection and whether its owner confirmed it (a linked node)
+	// were read before it was in g.node. A confirmation saved since then, whose sweep ran before
+	// the node was here, would wait for the next periodic sweep. They are read again now, with
+	// the write under sweepMu as sweepNodes does: a later change is applied by the sweep that
+	// follows it. A token revoked meanwhile is left to that sweep (it drops the node).
+	g.sweepMu.Lock()
+	first, unconfirmed, live := g.accounts.nodeLive(keyHash(h.token))
+	if h := g.sweepHook.Load(); h != nil { // tests: something happens between the read and the write
+		(*h)()
+	}
+	if live {
+		g.setAccountNode(n, first.Add(g.acfg.probation), unconfirmed)
+	}
+	g.sweepMu.Unlock()
+}
+
+// connected finishes a registration: the connection it replaced is closed, waiting requests are
+// woken, and the connection is logged and counted.
+func (h *nodeHandshake) connected(n, old *nodeConn, flaps int) {
+	g := h.g
 	if old != nil { // reconnect replaces the stale connection; its close handshake may stall
 		old.conn.Close(websocket.StatusGoingAway, "replaced by new connection")
 	}
@@ -518,14 +619,19 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 	g.log.Info("node connected", "node", n.id, "operator", n.operator, "models", len(n.models), "version", cmp.Or(n.agent, "unknown"),
 		"protocol", n.proto, "anonymous", n.anon)
 	g.noteAnonSeen(n)
-	if account != "" && pl == nil { // an account's node or one without an account (pilots and config tokens are not counted)
+	if h.account != "" && h.pl == nil { // an account's node or one without an account (pilots and config tokens are not counted)
 		g.noteFirstConnect(n)
 	}
 	if flaps > 0 {
 		g.log.Warn("node connections keep replacing each other: two clients may be running with the same node token and id",
 			"node", n.id, "operator", n.operator, "replaced", flaps, "same_address", old.ip == n.ip)
 	}
+}
 
+// serve reads the registered node's messages until its connection ends, then unregisters it; a
+// pilot's record is marked disconnected first.
+func (h *nodeHandshake) serve(ctx context.Context, n *nodeConn) {
+	g := h.g
 	defer func() {
 		g.unregister(n)
 		close(n.closed)
@@ -534,13 +640,13 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 		g.log.Info("node disconnected", "node", n.id)
 		g.noteAnonSeen(n)
 	}()
-	err = g.readLoop(ctx, n)
-	if pl != nil {
+	err := g.readLoop(ctx, n)
+	if h.pl != nil {
 		reason := pilotClose(err)
 		if err := g.sci.pilotDisconnected(n.pilot, reason, n.since, g.pilotNow()); err != nil {
 			g.log.Error("pilot disconnect not recorded", "pilot", n.pilot, "err", err)
 		}
-		g.bufByTok.Delete(token) // a pilot's credential never comes back after its end; nothing to keep
+		g.bufByTok.Delete(h.token) // a pilot's credential never comes back after its end; nothing to keep
 		g.speeds.forget(n.pilot)
 		g.log.Info("pilot disconnected", "pilot", n.pilot, "reason", reason)
 	}
