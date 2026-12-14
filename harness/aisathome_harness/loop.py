@@ -902,6 +902,36 @@ class BackgroundWait:
 
 
 
+@dataclass
+class _SegmentCaps:
+    """What stops a running segment before its own end (run_segment's arguments of the same names)."""
+    active_left_s: float
+    model_left_s: float | None = None
+    preempt_wait_left_s: float | None = None
+    steps_left: int | None = None
+
+
+@dataclass
+class _SegmentPoll:
+    """One running segment as run_segment polls it: its events, its clocks and its record so far."""
+    events: Path
+    start_size: int                       # the events file's size when the segment began: its own events follow
+    timing: Timing
+    log: Callable[[str], None]
+    m0: float                             # the segment's start, on the monotonic and on the wall clock
+    w0: float
+    mp: float                             # the poll before this one, on both clocks
+    wp: float
+    bg: BackgroundWait
+    seg: dict                             # the segment's record, as far as it is known
+    suspended: float = 0.0                # the jumps of the wall clock, and the poll before the first
+    suspended_from: float | None = None
+
+    @property
+    def pause(self) -> bool:
+        return self.timing.preempt_wait_cap_s > 0
+
+
 def run_segment(cmd: list[str], raw: Path, active_left_s: float, on_tick=None,
                 model_left_s: float | None = None, nudge: FirstEditWatch | None = None,
                 loop: LoopWatch | None = None, *, timing: Timing = DEFAULT_TIMING,
@@ -925,12 +955,11 @@ def run_segment(cmd: list[str], raw: Path, active_left_s: float, on_tick=None,
     if before:
         before()
     m0, w0 = time.monotonic(), time.time()
-    mp, wp = m0, w0
     start_size = (raw / "events.jsonl").stat().st_size if (raw / "events.jsonl").exists() else 0
-    suspended, suspended_from = 0.0, None      # the jumps of the wall clock, and the poll before the first
-    seg = {"timed_out": False, "suspend_interrupted": False}
-    pause = timing.preempt_wait_cap_s > 0
-    bg = BackgroundWait(raw / "events.jsonl", start_size)
+    w = _SegmentPoll(raw / "events.jsonl", start_size, timing, log, m0, w0, m0, w0,
+                     BackgroundWait(raw / "events.jsonl", start_size),
+                     {"timed_out": False, "suspend_interrupted": False})
+    caps = _SegmentCaps(active_left_s, model_left_s, preempt_wait_left_s, steps_left)
     with open(raw / "events.jsonl", "a") as out, open(raw / "opencode.stderr.log", "a") as err:
         p = subprocess.Popen(cmd, stdout=out, stderr=err)
         while True:
@@ -941,96 +970,136 @@ def run_segment(cmd: list[str], raw: Path, active_left_s: float, on_tick=None,
             except subprocess.TimeoutExpired:
                 pass
             if nudge and nudge.poll():
-                seg["first_edit_nudge"] = True
+                w.seg["first_edit_nudge"] = True
                 break
             if loop and loop.poll():
-                seg["loop_nudge"] = True
+                w.seg["loop_nudge"] = True
                 break
-            mn, wn = time.monotonic(), time.time()
-            jump = (wn - wp) - (mn - mp)
-            if jump > timing.suspend_jump_s:
-                suspended, suspended_from = suspended + jump, wp
-                mp, wp = mn, wn
-                seg["suspend_interrupted"] = True
-                log(f"machine was suspended for {jump / 60:.1f} min; checkpointing and continuing the session")
-                break
-            mp, wp = mn, wn
-            # a wait after a preemption is a pause, not awake time (as for the ceiling in run_session); no
-            # suspend so far in this segment, so its wall-clock events measure awake time
-            waited, waiting = segment_preempt_wait_s(raw / "events.jsonl", start_size, wn) if pause else (0.0, False)
-            if waiting and preempt_wait_left_s is not None and waited >= preempt_wait_left_s:
-                seg["preempt_wait_exhausted"] = True
-                log(f"waited {waited / 60:.0f} min after preemptions in this segment: the wait cap is spent")
-                break
-            if mn - m0 - waited >= active_left_s:
-                seg["timed_out"] = True
-                seg["cap"] = "awake ceiling" if model_left_s is not None else "time"
-                break
-            if model_left_s is not None and model_time_s(raw / "events.jsonl", start_size, time.time()) >= model_left_s:
-                seg["timed_out"] = True
-                seg["cap"] = "time"
-                break
-            if on_tick:
-                on_tick(mn - m0)
-            # opencode can hang after a stream error ("stream ended without finish_reason"): an error
-            # event followed by silence is treated as an endpoint interruption. Only events written
-            # during THIS segment count (a resumed session starts with the previous segment's error as
-            # the file's last line).
-            ev = raw / "events.jsonl"
-            size = ev.stat().st_size
-            if size > start_size and time.time() - ev.stat().st_mtime > timing.stall_after_error_s:
-                with open(ev, "rb") as fh:
-                    fh.seek(max(start_size, size - 3000))
-                    last = fh.read().decode(errors="replace").strip().splitlines()[-1:]
-                # opencode 2.4's `retry` is an error too; its silence counts from when it sends the attempt again
-                quiet = time.time() - max(ev.stat().st_mtime, last_retry_at(last[0]) if last else 0.0)
-                if last and _errorish(last[0]) and quiet > stall_limit(last[0], timing):
-                    seg["stalled_after_error"] = True
-                    break
-            if bg.poll() >= timing.background_wait_s:
-                seg["background_wait_stopped"] = True
-                log(f"opencode waited {bg.waited():.0f}s for background jobs after the turn: stopping the segment")
-                break
-            if bg.since is not None and steps_left is not None and bg.steps > steps_left:
-                seg["background_wait_stopped"] = True
-                log(f"a turn woken by a background job went past the {steps_left} steps left: stopping the segment")
+            if _segment_stops(w, caps, on_tick):
                 break
         if p.poll() is None:
-            if stop:
-                stop()
-            else:
-                p.terminate()
-            try:
-                p.wait(timeout=60)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                p.wait()
+            _stop_process(p, stop)
+    return _segment_record(w, p.returncode)
+
+
+def _segment_stops(w: _SegmentPoll, caps: _SegmentCaps, on_tick) -> bool:
+    """One poll of a segment that is still running, after the nudges: True when it is to be stopped (the
+    reason is in its record). `on_tick` runs when neither a suspend nor a cap stops it."""
+    mn, wn = time.monotonic(), time.time()
+    if _suspend_seen(w, mn, wn) or _cap_reached(w, caps, mn, wn):
+        return True
+    if on_tick:
+        on_tick(mn - w.m0)
+    return _stalled_after_error(w) or _background_wait_over(w, caps.steps_left)
+
+
+def _suspend_seen(w: _SegmentPoll, mn: float, wn: float) -> bool:
+    """The wall clock jumped past the monotonic clock since the last poll: the machine was suspended."""
+    jump = (wn - w.wp) - (mn - w.mp)
+    if jump > w.timing.suspend_jump_s:
+        w.suspended, w.suspended_from = w.suspended + jump, w.wp
+        w.mp, w.wp = mn, wn
+        w.seg["suspend_interrupted"] = True
+        w.log(f"machine was suspended for {jump / 60:.1f} min; checkpointing and continuing the session")
+        return True
+    w.mp, w.wp = mn, wn
+    return False
+
+
+def _cap_reached(w: _SegmentPoll, caps: _SegmentCaps, mn: float, wn: float) -> bool:
+    """The wait cap after a preemption, the awake time or the model's own time is spent."""
+    # a wait after a preemption is a pause, not awake time (as for the ceiling in run_session); no
+    # suspend so far in this segment, so its wall-clock events measure awake time
+    waited, waiting = segment_preempt_wait_s(w.events, w.start_size, wn) if w.pause else (0.0, False)
+    if waiting and caps.preempt_wait_left_s is not None and waited >= caps.preempt_wait_left_s:
+        w.seg["preempt_wait_exhausted"] = True
+        w.log(f"waited {waited / 60:.0f} min after preemptions in this segment: the wait cap is spent")
+        return True
+    if mn - w.m0 - waited >= caps.active_left_s:
+        w.seg["timed_out"] = True
+        w.seg["cap"] = "awake ceiling" if caps.model_left_s is not None else "time"
+        return True
+    if caps.model_left_s is not None and model_time_s(w.events, w.start_size, time.time()) >= caps.model_left_s:
+        w.seg["timed_out"] = True
+        w.seg["cap"] = "time"
+        return True
+    return False
+
+
+def _stalled_after_error(w: _SegmentPoll) -> bool:
+    """opencode can hang after a stream error ("stream ended without finish_reason"): an error event
+    followed by silence is treated as an endpoint interruption. Only events written during THIS segment
+    count (a resumed session starts with the previous segment's error as the file's last line)."""
+    ev, timing = w.events, w.timing
+    size = ev.stat().st_size
+    if size > w.start_size and time.time() - ev.stat().st_mtime > timing.stall_after_error_s:
+        with open(ev, "rb") as fh:
+            fh.seek(max(w.start_size, size - 3000))
+            last = fh.read().decode(errors="replace").strip().splitlines()[-1:]
+        # opencode 2.4's `retry` is an error too; its silence counts from when it sends the attempt again
+        quiet = time.time() - max(ev.stat().st_mtime, last_retry_at(last[0]) if last else 0.0)
+        if last and _errorish(last[0]) and quiet > stall_limit(last[0], timing):
+            w.seg["stalled_after_error"] = True
+            return True
+    return False
+
+
+def _background_wait_over(w: _SegmentPoll, steps_left: int | None) -> bool:
+    """opencode 2.4 waited long enough for the turn's background jobs, or a turn that a job's result woke
+    went past the steps left."""
+    if w.bg.poll() >= w.timing.background_wait_s:
+        w.seg["background_wait_stopped"] = True
+        w.log(f"opencode waited {w.bg.waited():.0f}s for background jobs after the turn: stopping the segment")
+        return True
+    if w.bg.since is not None and steps_left is not None and w.bg.steps > steps_left:
+        w.seg["background_wait_stopped"] = True
+        w.log(f"a turn woken by a background job went past the {steps_left} steps left: stopping the segment")
+        return True
+    return False
+
+
+def _stop_process(p: subprocess.Popen, stop: Callable[[], object] | None):
+    if stop:
+        stop()
+    else:
+        p.terminate()
+    try:
+        p.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+
+
+def _segment_record(w: _SegmentPoll, exit_code: int | None) -> dict:
+    """The ended segment's record: its exit, its clocks, and what its own events say about how it ended."""
+    seg, timing, start_size = w.seg, w.timing, w.start_size
     end, m_end = time.time(), time.monotonic()
-    jump = (end - wp) - (m_end - mp)        # a suspend that opencode's exit at wake-up left unseen
+    jump = (end - w.wp) - (m_end - w.mp)        # a suspend that opencode's exit at wake-up left unseen
     if jump > timing.suspend_jump_s:
-        suspended, suspended_from = suspended + jump, wp if suspended_from is None else suspended_from
-    seg.update({"exit": p.returncode, "active_s": round(m_end - m0),
-                "wall_s": round(end - w0), "suspended_s": round(suspended),
-                "model_s": round(model_time_s(raw / "events.jsonl", start_size, end)),
+        w.suspended, w.suspended_from = w.suspended + jump, w.wp if w.suspended_from is None else w.suspended_from
+    suspended = w.suspended
+    seg.update({"exit": exit_code, "active_s": round(m_end - w.m0),
+                "wall_s": round(end - w.w0), "suspended_s": round(suspended),
+                "model_s": round(model_time_s(w.events, start_size, end)),
                 # the step the stop interrupted, without the time the machine slept: the time cap counts it
-                "open_step_s": round(max(0.0, open_step_s(raw / "events.jsonl", start_size, end) - suspended), 1)})
+                "open_step_s": round(max(0.0, open_step_s(w.events, start_size, end) - suspended), 1)})
     # A suspend can also surface only after the fact, as opencode aborting the session.
-    with open(raw / "events.jsonl", "rb") as fh:
+    with open(w.events, "rb") as fh:
         fh.seek(start_size)
         tail = fh.read().decode(errors="replace")[-5000:]   # this segment's events only
     if not seg["suspend_interrupted"] and "Session interrupted: inactivity" in tail:
         seg["suspend_interrupted"] = True
-    if gateway_interrupted(seg, tail, preempt_pause=pause):
+    if gateway_interrupted(seg, tail, preempt_pause=w.pause):
         seg["gateway_interrupted"] = True
-    if pause:
-        with open(raw / "events.jsonl", "rb") as fh:
+    if w.pause:
+        with open(w.events, "rb") as fh:
             fh.seek(start_size)
             data = fh.read()
         st = preempt_stats(data, end)
         if suspended:
             # the event times are the wall clock, and the suspend fell after the poll before it: the wait
             # since then may hold it, which is not awake time (taken as all of it, at most that wait)
-            since = st["preempt_wait_s"] - preempt_stats(data, until_s=suspended_from)["preempt_wait_s"]
+            since = st["preempt_wait_s"] - preempt_stats(data, until_s=w.suspended_from)["preempt_wait_s"]
             st["preempt_wait_s"] = round(max(0.0, st["preempt_wait_s"] - min(suspended, since)), 1)
         seg.update(st, preempt_ended=ended_in_preempted_step(tail))
     return seg
@@ -1286,9 +1355,7 @@ def run_session(s: Session, base_url: str, key_file: str | None, model: str, wal
 
 
 def _run_session(s: Session, base_url, key_file, model, wall_min, steps, resume, followup, retry=False) -> dict:
-    raw, home, T = s.raw, s.home, s.timing
-    events = raw / "events.jsonl"
-    if not home.is_dir():
+    if not s.home.is_dir():
         raise SystemExit(f"[{s.task_id}] not prepared")
     s.state.mkdir(parents=True, exist_ok=True)
     if s.before:
@@ -1296,328 +1363,492 @@ def _run_session(s: Session, base_url, key_file, model, wall_min, steps, resume,
         # could still change the tree and HOME this run reads, edits and checkpoints, also when no segment
         # runs (a spent budget)
         s.before()
-    git = s.git
-    segments: list[dict] = []
-    sid = None
-    base_steps = base_tools = 0   # at this round's start (steps) and at this run's start (tool calls)
-    round_tools = 0               # tool calls at this round's start (recorded, so a resume knows it)
-    fu_round = None      # the follow-up round this run is (1, 2, ...), also when resuming one
-    nudged = None        # the first-edit nudge's record, kept from the first round to the last
-    looped = None        # this round's stuck-loop nudge (once per round; a follow-up has its own)
-    told_on = False      # this round's step-limit stop was answered once (step_continue)
-    notice: dict = {}    # what clear_step_notice did at this round's start
-    ev_start = 0         # byte offset in events.jsonl where this round's events begin
-    budget = None        # a retry's own start: {"segment", "events_offset", "steps"} (the caps count from it)
-    stopped = False      # resuming after a stop of the worker (a partial run.json with a segment in it)
-
-    def step_reset(message: str) -> str:
-        return with_step_reset(message, events, steps, home, notice, s.prompts,
-                               clear=lambda h: clear_step_notice(h, s.prompts, s.state))
+    r = _Run(s, base_url, key_file, model, wall_min, steps, resume, s.git)
     if followup:
-        # A review round: continue the finished session with the review message, under a fresh time/step
-        # budget. The round number comes from run.json itself (the last round's), so a stop between the
-        # files below and the round's first checkpoint repeats the same round, never skips one.
-        prev = json.loads((raw / "run.json").read_text())
-        if prev.get("partial") or not prev.get("finished_at"):
-            raise SystemExit(f"[{s.task_id}] the last round has not finished; resume it first")
-        _require(s, prev, RESUME_FIELDS + ("tool_calls", "steps") + (FOLLOWUP_FIELDS if _is_followup(prev) else ()))
-        sid = prev["session"]
-        nudged = prev.get("first_edit_nudge")
-        fu_round = (prev.get("followup_round") or 0) + 1
-        _atomic_write(raw / f"run.round{fu_round}.json", json.dumps(prev, indent=1))
-        _ungzip_events(raw)
-        st0 = event_stats(events)
-        base_steps, base_tools = st0["steps"], st0["tool_calls"]
-        round_tools = base_tools
-        ev_start = _size(events)
-        message = step_reset(followup)
-        _atomic_write(raw / f"followup{fu_round}.md", message)
-        # the new round is on record before anything runs: a stop from here on resumes this round, with
-        # its own caps, and its first message is still to be sent (`pending_message`)
-        write_partial_run(raw, {"task": s.task_id, "model": model, "base_url": base_url, "session": sid,
-                                "wall_cap_min": wall_min, "step_cap": steps, "events_start": ev_start,
-                                **({"first_edit_nudge": nudged} if nudged else {}),
-                                "followup_round": fu_round, "base_steps": base_steps, "round_tools": round_tools,
-                                "segments": [], "pending_message": message})
-        resume = True
+        _begin_followup(r, followup)
     elif resume:
-        # Continue an interrupted run: its events, session and checkpointed tree are kept. A record without
-        # a field the resume needs is refused, never defaulted (fields that say something happened, a
-        # nudge, a retry, a pending message, are absent when it did not).
-        prev = json.loads((raw / "run.json").read_text())
-        _require(s, prev, RESUME_FIELDS + (FOLLOWUP_FIELDS if _is_followup(prev) else ()))
-        sid = prev["session"]
-        nudged = prev.get("first_edit_nudge")
-        looped = prev.get("loop_nudge")
-        told_on = bool(prev.get("step_continue"))
-        _ungzip_events(raw)
-        # everything about the round comes from its record, not from this call: its caps, where it began
-        segments = prev["segments"]
-        stopped = bool(prev.get("partial") and segments)
-        steps, wall_min = prev["step_cap"], prev["wall_cap_min"]
-        if prev.get("step_notice"):
-            notice.update(prev["step_notice"])
-        if prev.get("followup_round"):
-            # an interrupted follow-up round: its own budget, counted from its start
-            fu_round = prev["followup_round"]
-            base_steps = prev["base_steps"]
-            ev_start = prev["events_start"]
-            round_tools = prev["round_tools"]
-        base_tools = event_stats(events)["tool_calls"]
-        if prev.get("pending_message") and not segments:
-            message = prev["pending_message"]        # the round never started: its own first message
-        else:
-            message = step_reset(s.prompts.resume_after(bool(segments and segments[-1].get("gateway_interrupted"))))
-        budget = prev.get("retry_from")
-        if retry:
-            budget = {"segment": len(segments), "events_offset": _size(events), "steps": event_stats(events)["steps"]}
+        _begin_resume(r, retry)
     else:
-        # A fresh start needs a freshly prepared tree: the base the project recorded (snapshot_base), or,
-        # when it recorded none, the tree as it is now.
-        if git.has_base():
-            try:
-                dirty = bool(git.changed())
-            except (subprocess.CalledProcessError, OSError):
-                dirty = True
-            if dirty:
-                raise SystemExit(f"[{s.task_id}] the tree differs from its prepared base; prepare it again")
-        else:
-            git.init_base()
-        message = s.prompt(steps, wall_min)
-        _atomic_write(raw / "prompt.md", message)
-        for f in ("events.jsonl", "opencode.stderr.log", stepmetrics.FILE):
-            (raw / f).write_text("")
-        (raw / "model.diff").unlink(missing_ok=True)
-    s.say(f"run: {model} via {base_url}, cap {wall_min} min of model time (at most "
-          f"{T.awake_ceiling * wall_min} min awake) / {steps} steps"
-          + (f" (resuming session {sid})" if resume else ""))
-    # the resumes used so far: after a stop of the worker, also the one this call makes (the next segment,
-    # which run.json's `resumed` counts too)
-    resumes = interruptions(segments + [{}] if stopped else segments) if resume else 0
-    ran_from = len(segments)   # the segments before this call: their marks are history, not this run's end
-    spent = None               # the cap this call found spent before any further segment ("time", "awake ceiling")
-    round_no = (fu_round or 0) + 1
-    fired = bool((nudged or {}).get("fired"))
-    nudge_at = s.first_edit_step if fu_round is None and (not fired or s.first_edit_again) else None
-    nudge = None
-    if nudge_at and nudge_at < steps:        # else the step cap comes first
-        nudge = s.first_edit_watcher(events, nudge_at)
-        if not fired:
-            nudged = {"step": nudge_at, "fired": False}
-    loop = None
-    if s.loop_guard and not looped:
-        loop = LoopWatch(events, _size(events), grace=T.loop_grace)
-    prior_segs = step_segments([], round_no, raw)       # the earlier rounds' segments
-    oc_version = None
-    if s.version:
-        try:
-            oc_version = s.version()
-        except Exception as e:  # noqa: BLE001  (provenance only: never stops the run)
-            s.say(f"opencode version unknown: {type(e).__name__}: {e}")
-    segment = s.segment or (lambda cmd, raw_, left, **kw: run_segment(
-        cmd, raw_, left, timing=T, before=s.before, stop=s.stop, log=s.say, **kw))
+        _begin_fresh(r)
+    _begin_segments(r)
+    while True:
+        plan = _plan_segment(r)
+        if plan is None:                     # a cap is spent
+            break
+        seg = _run_planned(r, plan)
+        if not _goes_on(r, seg):
+            break
+    return _finish(r)
 
-    def checkpoint() -> bool:
-        if checkpoint_diff(raw, git) < 0:
-            s.say("checkpoint: no diff (no base snapshot, or git failed)")
+
+@dataclass
+class _Run:
+    """One run_session call: what it was asked for, and the round's state as its steps change it."""
+    s: Session
+    base_url: str
+    key_file: str | None
+    model: str
+    wall_min: int        # the round's caps: a resume takes them from the round's record
+    steps: int
+    resume: bool         # the session exists: a resume, or a follow-up once its round is on record
+    git: TreeGit
+    message: str = ""    # what the next segment tells the model
+    segments: list[dict] = field(default_factory=list)
+    sid: str | None = None
+    base_steps: int = 0  # at this round's start (steps)
+    base_tools: int = 0  # at this run's start (tool calls)
+    round_tools: int = 0               # tool calls at this round's start (recorded, so a resume knows it)
+    fu_round: int | None = None        # the follow-up round this run is (1, 2, ...), also when resuming one
+    nudged: dict | None = None         # the first-edit nudge's record, kept from the first round to the last
+    looped: dict | None = None         # this round's stuck-loop nudge (once per round; a follow-up has its own)
+    told_on: bool = False              # this round's step-limit stop was answered once (step_continue)
+    notice: dict = field(default_factory=dict)    # what clear_step_notice did at this round's start
+    ev_start: int = 0                  # byte offset in events.jsonl where this round's events begin
+    budget: dict | None = None         # a retry's own start: {"segment", "events_offset", "steps"} (the caps count from it)
+    stopped: bool = False              # resuming after a stop of the worker (a partial run.json with a segment in it)
+    # set when the segments begin (_begin_segments)
+    resumes: int = 0                   # the resumes used so far
+    ran_from: int = 0                  # the segments before this call: their marks are history, not this run's end
+    spent: str | None = None           # the cap this call found spent before any further segment ("time", "awake ceiling")
+    round_no: int = 1
+    nudge: FirstEditWatch | None = None
+    loop: LoopWatch | None = None
+    prior_segs: list[dict] = field(default_factory=list)      # the earlier rounds' segments
+    oc_version: str | None = None
+    segment: Callable[..., dict] | None = None
+
+    @property
+    def raw(self) -> Path:
+        return self.s.raw
+
+    @property
+    def home(self) -> Path:
+        return self.s.home
+
+    @property
+    def events(self) -> Path:
+        return self.s.raw / "events.jsonl"
+
+    @property
+    def T(self) -> Timing:
+        return self.s.timing
+
+    @property
+    def steps_from(self) -> int:
+        """The step count the round's step cap counts from: a retry's own start, else the round's."""
+        return self.budget["steps"] if self.budget else self.base_steps
+
+    def round_segments(self) -> list[dict]:
+        """The segments this round's caps count (a copy, as they are now)."""
+        return self.segments[self.budget["segment"] if self.budget else 0:]
+
+    def step_reset(self, message: str) -> str:
+        s = self.s
+        return with_step_reset(message, self.events, self.steps, self.home, self.notice, s.prompts,
+                               clear=lambda h: clear_step_notice(h, s.prompts, s.state))
+
+    def checkpoint(self) -> bool:
+        if checkpoint_diff(self.raw, self.git) < 0:
+            self.s.say("checkpoint: no diff (no base snapshot, or git failed)")
             return False
         return True
-    while True:
-        used_steps = event_stats(events)["steps"] - (budget["steps"] if budget else base_steps)
-        left_steps = steps - used_steps
-        if left_steps <= 0:                  # the step cap is spent: no further step, whatever the stops
-            break
-        ctx, ctx_src = s.context(base_url, key_file, model)
-        inner_url, inner_key = (s.model_url(base_url), None) if s.model_url else (base_url, key_file)
-        extra = s.config_extra(ctx) if callable(s.config_extra) else s.config_extra
-        safefs.write_text(home, CONFIG, json.dumps(
-            opencode_config(inner_url, inner_key, model, left_steps, s.model_options, ctx, s.provider, s.headers,
-                            extra=extra or None),
-            indent=1))
-        round_segs = segments[budget["segment"] if budget else 0:]     # what this round's caps count
-        active_used = sum(s_.get("active_s", 0) - s_.get("preempt_wait_s", 0)    # a preemption's wait: a pause
-                          for s_ in round_segs)
-        model_left = wall_min * 60 - model_used_s(events, budget["events_offset"] if budget else ev_start, segments)
-        left = T.awake_ceiling * wall_min * 60 - active_used
-        if left <= 0 or model_left <= 0:
-            spent = "time" if model_left <= 0 else "awake ceiling"
-            break
-        ck = {"sid": sid, "t": 0.0}
-        # where this segment's events begin and when it started: run.json keeps both, so the per-step
-        # metrics of a resumed session know each segment's start (stepmetrics)
-        seg_meta = {"events_offset": _size(events), "started_at": round(time.time(), 3),
-                    "context": ctx, "context_source": ctx_src}
-        segs_now = prior_segs + step_segments(segments + [seg_meta], round_no)
 
-        def tick(seg_active_s: float, done=list(segments), ck=ck, seg_meta=seg_meta, segs_now=segs_now):  # noqa: B006  (a copy taken when tick is defined, on purpose)
-            write_steps(raw, s.task_id, segs_now, read_lockwait(home), s.say)    # each step as it ends
-            # run.json as soon as the session has an id, then every checkpoint_s with the diff
-            try:
-                if ck["sid"] is None:
-                    m = re.search(r"\"sessionID\":\"(ses_[A-Za-z0-9]+)\"", events.read_text())
-                    if not m:
-                        return
-                    ck["sid"] = m.group(1)
-                elif time.monotonic() - ck["t"] < T.checkpoint_s:
-                    return
-                ck["t"] = time.monotonic()
-                write_partial_run(raw, {
-                    "task": s.task_id, "model": model, "base_url": base_url, "session": ck["sid"],
-                    "wall_cap_min": wall_min, "step_cap": steps, "events_start": ev_start,
-                    **({"first_edit_nudge": nudged} if nudged else {}),  # noqa: B023  (tick runs during this round and writes the counts as they are then)
-                    **({"loop_nudge": looped} if looped else {}), **({"step_continue": True} if told_on else {}),  # noqa: B023  (as above)
-                    **({"followup_round": fu_round, "base_steps": base_steps, "round_tools": round_tools} if fu_round else {}),
-                    **({"step_notice": notice} if notice else {}),
-                    **({"retry_from": budget} if budget else {}),
-                    "segments": done + [{"exit": None, "timed_out": False, "suspend_interrupted": True,
-                                         "active_s": round(seg_active_s), "wall_s": round(seg_active_s),
-                                         "suspended_s": 0, "in_progress": True,
-                                         # if the run dies here, a resume still counts the open step
-                                         "open_step_s": round(open_step_s(events, seg_meta["events_offset"],
-                                                                          time.time()), 1),
-                                         # and the preemption waits so far (preempt_waited, active_used)
-                                         **(preempt_stats(events.read_bytes()[seg_meta["events_offset"]:],
-                                                          time.time()) if T.preempt_wait_cap_s > 0 else {}),
-                                         **seg_meta}]})
-                checkpoint()
-            except OSError as e:    # a checkpoint never stops the run
-                s.say(f"checkpoint failed: {e}")
 
-        seg = segment(s.command(message, sid), raw, left, on_tick=tick, model_left_s=model_left, steps_left=left_steps,
-                      **({"nudge": nudge} if nudge else {}), **({"loop": loop} if loop else {}),
-                      **({"preempt_wait_left_s": T.preempt_wait_cap_s - preempt_waited(round_segs)[0]}
-                         if T.preempt_wait_cap_s > 0 else {}))
-        seg.update(seg_meta)
-        segments.append(seg)
-        write_steps(raw, s.task_id, segs_now, read_lockwait(home), s.say)
-        if sid is None:
+@dataclass
+class _SegmentPlan:
+    """What the next segment may use (_plan_segment)."""
+    left_steps: int
+    left: float                # awake seconds
+    model_left: float          # seconds of the model's own time
+    round_segs: list[dict]     # the round's segments before it
+    context: int
+    context_source: str
+
+
+@dataclass
+class _Open:
+    """The segment that is running, for its checkpoints (_tick)."""
+    done: list[dict]           # the segments before it (a copy taken when it started)
+    meta: dict                 # where its events begin and when it started
+    step_segs: list[dict]      # what write_steps reads: every round's segments, this one included
+    sid: str | None
+    at: float = 0.0            # the last checkpoint (monotonic)
+
+
+def _begin_followup(r: _Run, followup: str):
+    """A review round: continue the finished session with the review message, under a fresh time/step
+    budget. The round number comes from run.json itself (the last round's), so a stop between the
+    files below and the round's first checkpoint repeats the same round, never skips one."""
+    s, raw, events = r.s, r.raw, r.events
+    prev = json.loads((raw / "run.json").read_text())
+    if prev.get("partial") or not prev.get("finished_at"):
+        raise SystemExit(f"[{s.task_id}] the last round has not finished; resume it first")
+    _require(s, prev, RESUME_FIELDS + ("tool_calls", "steps") + (FOLLOWUP_FIELDS if _is_followup(prev) else ()))
+    r.sid = prev["session"]
+    r.nudged = prev.get("first_edit_nudge")
+    r.fu_round = (prev.get("followup_round") or 0) + 1
+    _atomic_write(raw / f"run.round{r.fu_round}.json", json.dumps(prev, indent=1))
+    _ungzip_events(raw)
+    st0 = event_stats(events)
+    r.base_steps, r.base_tools = st0["steps"], st0["tool_calls"]
+    r.round_tools = r.base_tools
+    r.ev_start = _size(events)
+    r.message = r.step_reset(followup)
+    _atomic_write(raw / f"followup{r.fu_round}.md", r.message)
+    # the new round is on record before anything runs: a stop from here on resumes this round, with
+    # its own caps, and its first message is still to be sent (`pending_message`)
+    write_partial_run(raw, {"task": s.task_id, "model": r.model, "base_url": r.base_url, "session": r.sid,
+                            "wall_cap_min": r.wall_min, "step_cap": r.steps, "events_start": r.ev_start,
+                            **({"first_edit_nudge": r.nudged} if r.nudged else {}),
+                            "followup_round": r.fu_round, "base_steps": r.base_steps, "round_tools": r.round_tools,
+                            "segments": [], "pending_message": r.message})
+    r.resume = True
+
+
+def _begin_resume(r: _Run, retry: bool):
+    """Continue an interrupted run: its events, session and checkpointed tree are kept. A record without
+    a field the resume needs is refused, never defaulted (fields that say something happened, a
+    nudge, a retry, a pending message, are absent when it did not)."""
+    s, raw, events = r.s, r.raw, r.events
+    prev = json.loads((raw / "run.json").read_text())
+    _require(s, prev, RESUME_FIELDS + (FOLLOWUP_FIELDS if _is_followup(prev) else ()))
+    r.sid = prev["session"]
+    r.nudged = prev.get("first_edit_nudge")
+    r.looped = prev.get("loop_nudge")
+    r.told_on = bool(prev.get("step_continue"))
+    _ungzip_events(raw)
+    # everything about the round comes from its record, not from this call: its caps, where it began
+    r.segments = prev["segments"]
+    r.stopped = bool(prev.get("partial") and r.segments)
+    r.steps, r.wall_min = prev["step_cap"], prev["wall_cap_min"]
+    if prev.get("step_notice"):
+        r.notice.update(prev["step_notice"])
+    if prev.get("followup_round"):
+        # an interrupted follow-up round: its own budget, counted from its start
+        r.fu_round = prev["followup_round"]
+        r.base_steps = prev["base_steps"]
+        r.ev_start = prev["events_start"]
+        r.round_tools = prev["round_tools"]
+    r.base_tools = event_stats(events)["tool_calls"]
+    if prev.get("pending_message") and not r.segments:
+        r.message = prev["pending_message"]        # the round never started: its own first message
+    else:
+        r.message = r.step_reset(
+            s.prompts.resume_after(bool(r.segments and r.segments[-1].get("gateway_interrupted"))))
+    r.budget = prev.get("retry_from")
+    if retry:
+        r.budget = {"segment": len(r.segments), "events_offset": _size(events),
+                    "steps": event_stats(events)["steps"]}
+
+
+def _begin_fresh(r: _Run):
+    """A fresh start needs a freshly prepared tree: the base the project recorded (snapshot_base), or,
+    when it recorded none, the tree as it is now."""
+    s, raw, git = r.s, r.raw, r.git
+    if git.has_base():
+        try:
+            dirty = bool(git.changed())
+        except (subprocess.CalledProcessError, OSError):
+            dirty = True
+        if dirty:
+            raise SystemExit(f"[{s.task_id}] the tree differs from its prepared base; prepare it again")
+    else:
+        git.init_base()
+    r.message = s.prompt(r.steps, r.wall_min)
+    _atomic_write(raw / "prompt.md", r.message)
+    for f in ("events.jsonl", "opencode.stderr.log", stepmetrics.FILE):
+        (raw / f).write_text("")
+    (raw / "model.diff").unlink(missing_ok=True)
+
+
+def _begin_segments(r: _Run):
+    """Say what runs, and set up what every segment of this call uses: the count of resumes, the nudges'
+    watchers, the earlier rounds' segments, the opencode version, the function that runs a segment."""
+    s, T, events = r.s, r.T, r.events
+    s.say(f"run: {r.model} via {r.base_url}, cap {r.wall_min} min of model time (at most "
+          f"{T.awake_ceiling * r.wall_min} min awake) / {r.steps} steps"
+          + (f" (resuming session {r.sid})" if r.resume else ""))
+    # the resumes used so far: after a stop of the worker, also the one this call makes (the next segment,
+    # which run.json's `resumed` counts too)
+    r.resumes = interruptions(r.segments + [{}] if r.stopped else r.segments) if r.resume else 0
+    r.ran_from = len(r.segments)
+    r.round_no = (r.fu_round or 0) + 1
+    fired = bool((r.nudged or {}).get("fired"))
+    nudge_at = s.first_edit_step if r.fu_round is None and (not fired or s.first_edit_again) else None
+    if nudge_at and nudge_at < r.steps:        # else the step cap comes first
+        r.nudge = s.first_edit_watcher(events, nudge_at)
+        if not fired:
+            r.nudged = {"step": nudge_at, "fired": False}
+    if s.loop_guard and not r.looped:
+        r.loop = LoopWatch(events, _size(events), grace=T.loop_grace)
+    r.prior_segs = step_segments([], r.round_no, r.raw)
+    if s.version:
+        try:
+            r.oc_version = s.version()
+        except Exception as e:  # noqa: BLE001  (provenance only: never stops the run)
+            s.say(f"opencode version unknown: {type(e).__name__}: {e}")
+    r.segment = s.segment or (lambda cmd, raw_, left, **kw: run_segment(
+        cmd, raw_, left, timing=T, before=s.before, stop=s.stop, log=s.say, **kw))
+
+
+def _plan_segment(r: _Run) -> _SegmentPlan | None:
+    """What the next segment may use, with opencode's config written for it; None when the round's step
+    cap, its time or its awake ceiling (then `r.spent` names it) is spent."""
+    s, T = r.s, r.T
+    used_steps = event_stats(r.events)["steps"] - r.steps_from
+    left_steps = r.steps - used_steps
+    if left_steps <= 0:                  # the step cap is spent: no further step, whatever the stops
+        return None
+    ctx, ctx_src = s.context(r.base_url, r.key_file, r.model)
+    inner_url, inner_key = (s.model_url(r.base_url), None) if s.model_url else (r.base_url, r.key_file)
+    extra = s.config_extra(ctx) if callable(s.config_extra) else s.config_extra
+    safefs.write_text(r.home, CONFIG, json.dumps(
+        opencode_config(inner_url, inner_key, r.model, left_steps, s.model_options, ctx, s.provider, s.headers,
+                        extra=extra or None),
+        indent=1))
+    round_segs = r.round_segments()     # what this round's caps count
+    active_used = sum(s_.get("active_s", 0) - s_.get("preempt_wait_s", 0)    # a preemption's wait: a pause
+                      for s_ in round_segs)
+    model_left = r.wall_min * 60 - model_used_s(r.events, r.budget["events_offset"] if r.budget else r.ev_start,
+                                                r.segments)
+    left = T.awake_ceiling * r.wall_min * 60 - active_used
+    if left <= 0 or model_left <= 0:
+        r.spent = "time" if model_left <= 0 else "awake ceiling"
+        return None
+    return _SegmentPlan(left_steps, left, model_left, round_segs, ctx, ctx_src)
+
+
+def _run_planned(r: _Run, plan: _SegmentPlan) -> dict:
+    """Run one segment with the message that is due, checkpointing as it runs; its record joins
+    `r.segments`, and the session's id is read from its events when there is none yet."""
+    s, T, raw, events = r.s, r.T, r.raw, r.events
+    # where this segment's events begin and when it started: run.json keeps both, so the per-step
+    # metrics of a resumed session know each segment's start (stepmetrics)
+    seg_meta = {"events_offset": _size(events), "started_at": round(time.time(), 3),
+                "context": plan.context, "context_source": plan.context_source}
+    cur = _Open(list(r.segments), seg_meta, r.prior_segs + step_segments(r.segments + [seg_meta], r.round_no),
+                r.sid)
+
+    def tick(seg_active_s: float):
+        _tick(r, cur, seg_active_s)
+
+    seg = r.segment(s.command(r.message, r.sid), raw, plan.left, on_tick=tick, model_left_s=plan.model_left,
+                    steps_left=plan.left_steps,
+                    **({"nudge": r.nudge} if r.nudge else {}), **({"loop": r.loop} if r.loop else {}),
+                    **({"preempt_wait_left_s": T.preempt_wait_cap_s - preempt_waited(plan.round_segs)[0]}
+                       if T.preempt_wait_cap_s > 0 else {}))
+    seg.update(seg_meta)
+    r.segments.append(seg)
+    write_steps(raw, s.task_id, cur.step_segs, read_lockwait(r.home), s.say)
+    if r.sid is None:
+        m = re.search(r"\"sessionID\":\"(ses_[A-Za-z0-9]+)\"", events.read_text())
+        r.sid = m.group(1) if m else None
+    return seg
+
+
+def _tick(r: _Run, cur: _Open, seg_active_s: float):
+    """A poll of the running segment: each step as it ends goes to steps.jsonl; run.json (partial) as soon
+    as the session has an id, then every checkpoint_s, with the diff."""
+    s, T, raw, events = r.s, r.T, r.raw, r.events
+    write_steps(raw, s.task_id, cur.step_segs, read_lockwait(r.home), s.say)    # each step as it ends
+    try:
+        if cur.sid is None:
             m = re.search(r"\"sessionID\":\"(ses_[A-Za-z0-9]+)\"", events.read_text())
-            sid = m.group(1) if m else None
-        if seg.get("first_edit_nudge") and sid:
-            if not (nudged or {}).get("fired"):
-                nudged = {"step": nudge.step, "fired": True, "at_step": nudge.steps, "between_steps": nudge.last == b"step_finish",
-                          "model_s": round(model_used_s(events, ev_start, segments)), "targets": nudge.targets}
-                s.say(f"no target file changed by step {nudge.steps}: first-edit nudge")
-            else:                            # the watcher's later nudge (FirstEditWatch.again)
-                nudged = {**nudged, "again": [*nudged.get("again", []), nudge.steps]}
-                s.say(f"round-1 nudge again at step {nudge.steps}")
-            message = s.prompts.first_edit
-            nudge = nudge if s.first_edit_again and nudge.again() else None
-            continue
-        if seg.get("loop_nudge") and sid:
-            looped = loop.record()
-            s.say(f"`{loop.signature}` repeated at step {loop.steps}: loop nudge")
-            message = s.prompts.loop.format(signature=loop.signature, count=loop.repeats)
-            loop = None
-            continue
-        left_now = steps - (event_stats(events)["steps"] - (budget["steps"] if budget else base_steps))  # as left_steps
-        if (fu_round and sid and not told_on and left_now > 1 and not seg["timed_out"] and seg.get("exit") == 0
-                and stopped_on_step_limit(events, ev_start)):
-            told_on, seg["step_continue"] = True, True
-            s.say(f"the follow-up stopped on the step limit with {left_now} steps left: told to go on")
-            message = s.prompts.step_continue.format(left=left_now)
-            continue
-        if seg.get("background_wait_stopped") and not seg.get("gateway_interrupted"):
-            break                            # the turn had ended: opencode only waited for its background jobs
-        if T.preempt_wait_cap_s > 0 and seg.get("preempt_wait_exhausted"):
-            s.say("ending the session for the task to be given back")
-            break
-        if (T.preempt_wait_cap_s > 0 and seg.get("gateway_interrupted") and seg.get("preempt_ended")
-                and not seg["timed_out"] and sid):
-            # a preemption is a pause: wait and go on, bounded by the wait cap, not by max_resumes
-            waited, pauses = preempt_waited(segments[budget["segment"] if budget else 0:])
-            backoff = min(T.preempt_backoff_max_s, T.preempt_backoff_s * 2 ** pauses)
-            if waited + backoff > T.preempt_wait_cap_s:
-                seg["preempt_wait_exhausted"] = True
-                s.say(f"preempted again after {waited / 60:.0f} min of waiting: the wait cap is spent; ending "
-                      "the session for the task to be given back")
-                break
-            s.say(f"preempted ({seg['preempted']} in the segment): resuming the session in {backoff:.0f}s")
-            seg["preempt_pause_s"] = backoff        # the next segment's first checkpoint records it
-            time.sleep(backoff)
-            message = s.prompts.resume_after(True)
-            continue
-        if ((seg["suspend_interrupted"] or seg.get("gateway_interrupted")) and not seg["timed_out"]
-                and sid and resumes < T.max_resumes):
-            resumes += 1
-            if seg.get("gateway_interrupted"):
-                message = s.prompts.resume_after(True)
-                wait = T.gateway_backoff_s * resumes
-                s.say(f"gateway error; resuming the session in {wait:.0f}s")
-                time.sleep(wait)
-            else:
-                message = s.prompts.resume
-                time.sleep(T.wake_wait_s)   # let the network come back after wake-up
-            continue
-        break
+            if not m:
+                return
+            cur.sid = m.group(1)
+        elif time.monotonic() - cur.at < T.checkpoint_s:
+            return
+        cur.at = time.monotonic()
+        write_partial_run(raw, {
+            "task": s.task_id, "model": r.model, "base_url": r.base_url, "session": cur.sid,
+            "wall_cap_min": r.wall_min, "step_cap": r.steps, "events_start": r.ev_start,
+            **({"first_edit_nudge": r.nudged} if r.nudged else {}),
+            **({"loop_nudge": r.looped} if r.looped else {}), **({"step_continue": True} if r.told_on else {}),
+            **({"followup_round": r.fu_round, "base_steps": r.base_steps, "round_tools": r.round_tools}
+               if r.fu_round else {}),
+            **({"step_notice": r.notice} if r.notice else {}),
+            **({"retry_from": r.budget} if r.budget else {}),
+            "segments": cur.done + [{"exit": None, "timed_out": False, "suspend_interrupted": True,
+                                     "active_s": round(seg_active_s), "wall_s": round(seg_active_s),
+                                     "suspended_s": 0, "in_progress": True,
+                                     # if the run dies here, a resume still counts the open step
+                                     "open_step_s": round(open_step_s(events, cur.meta["events_offset"],
+                                                                      time.time()), 1),
+                                     # and the preemption waits so far (preempt_waited, active_used)
+                                     **(preempt_stats(events.read_bytes()[cur.meta["events_offset"]:],
+                                                      time.time()) if T.preempt_wait_cap_s > 0 else {}),
+                                     **cur.meta}]})
+        r.checkpoint()
+    except OSError as e:    # a checkpoint never stops the run
+        s.say(f"checkpoint failed: {e}")
+
+
+def _goes_on(r: _Run, seg: dict) -> bool:
+    """After a segment: True when the session goes on (`r.message` is what it is told next, after any
+    wait), False when it ends here."""
+    s, T, sid = r.s, r.T, r.sid
+    if seg.get("first_edit_nudge") and sid:
+        _first_edit_nudged(r)
+        return True
+    if seg.get("loop_nudge") and sid:
+        r.looped = r.loop.record()
+        s.say(f"`{r.loop.signature}` repeated at step {r.loop.steps}: loop nudge")
+        r.message = s.prompts.loop.format(signature=r.loop.signature, count=r.loop.repeats)
+        r.loop = None
+        return True
+    left_now = r.steps - (event_stats(r.events)["steps"] - r.steps_from)  # as _plan_segment's left_steps
+    if (r.fu_round and sid and not r.told_on and left_now > 1 and not seg["timed_out"] and seg.get("exit") == 0
+            and stopped_on_step_limit(r.events, r.ev_start)):
+        r.told_on, seg["step_continue"] = True, True
+        s.say(f"the follow-up stopped on the step limit with {left_now} steps left: told to go on")
+        r.message = s.prompts.step_continue.format(left=left_now)
+        return True
+    if seg.get("background_wait_stopped") and not seg.get("gateway_interrupted"):
+        return False                     # the turn had ended: opencode only waited for its background jobs
+    if T.preempt_wait_cap_s > 0 and seg.get("preempt_wait_exhausted"):
+        s.say("ending the session for the task to be given back")
+        return False
+    if (T.preempt_wait_cap_s > 0 and seg.get("gateway_interrupted") and seg.get("preempt_ended")
+            and not seg["timed_out"] and sid):
+        return _preempt_pause(r, seg)
+    if ((seg["suspend_interrupted"] or seg.get("gateway_interrupted")) and not seg["timed_out"]
+            and sid and r.resumes < T.max_resumes):
+        _resume_interrupted(r, seg)
+        return True
+    return False
+
+
+def _first_edit_nudged(r: _Run):
+    """The watcher stopped the segment: the nudge goes on record and is the next message."""
+    s, nudge = r.s, r.nudge
+    if not (r.nudged or {}).get("fired"):
+        r.nudged = {"step": nudge.step, "fired": True, "at_step": nudge.steps,
+                    "between_steps": nudge.last == b"step_finish",
+                    "model_s": round(model_used_s(r.events, r.ev_start, r.segments)), "targets": nudge.targets}
+        s.say(f"no target file changed by step {nudge.steps}: first-edit nudge")
+    else:                            # the watcher's later nudge (FirstEditWatch.again)
+        r.nudged = {**r.nudged, "again": [*r.nudged.get("again", []), nudge.steps]}
+        s.say(f"round-1 nudge again at step {nudge.steps}")
+    r.message = s.prompts.first_edit
+    r.nudge = nudge if s.first_edit_again and nudge.again() else None
+
+
+def _preempt_pause(r: _Run, seg: dict) -> bool:
+    """A preemption is a pause: wait and go on, bounded by the wait cap, not by max_resumes. False when
+    the wait cap is spent."""
+    s, T = r.s, r.T
+    waited, pauses = preempt_waited(r.round_segments())
+    backoff = min(T.preempt_backoff_max_s, T.preempt_backoff_s * 2 ** pauses)
+    if waited + backoff > T.preempt_wait_cap_s:
+        seg["preempt_wait_exhausted"] = True
+        s.say(f"preempted again after {waited / 60:.0f} min of waiting: the wait cap is spent; ending "
+              "the session for the task to be given back")
+        return False
+    s.say(f"preempted ({seg['preempted']} in the segment): resuming the session in {backoff:.0f}s")
+    seg["preempt_pause_s"] = backoff        # the next segment's first checkpoint records it
+    time.sleep(backoff)
+    r.message = s.prompts.resume_after(True)
+    return True
+
+
+def _resume_interrupted(r: _Run, seg: dict):
+    """A suspend or an endpoint error, with resumes left: one more is used, after its wait."""
+    s, T = r.s, r.T
+    r.resumes += 1
+    if seg.get("gateway_interrupted"):
+        r.message = s.prompts.resume_after(True)
+        wait = T.gateway_backoff_s * r.resumes
+        s.say(f"gateway error; resuming the session in {wait:.0f}s")
+        time.sleep(wait)
+    else:
+        r.message = s.prompts.resume
+        time.sleep(T.wake_wait_s)   # let the network come back after wake-up
+
+
+def _finish(r: _Run) -> dict:
+    """The final checkpoint, the session export, the collected files and run.json; returns its content."""
+    s, raw = r.s, r.raw
     # the tree as the session left it: model.diff matches what a check reads. If that fails, an earlier
     # checkpoint's model.diff would pass for the final tree: it is removed, and run.json says so.
-    final_diff = checkpoint()
+    final_diff = r.checkpoint()
     if not final_diff:
         (raw / "model.diff").unlink(missing_ok=True)
         s.say("final checkpoint failed: model.diff removed (it showed an earlier tree)")
     # export the session (all messages, per-message token usage as reported by the endpoint)
-    usage = {}
-    if sid and s.export:
-        text = s.export(sid)
+    usage: dict = {}
+    if r.sid and s.export:
+        text = s.export(r.sid)
         if text is not None:
             _atomic_write(raw / "session.json", text)
             usage = s.usage(raw / "session.json")
     for name in s.collect:
-        safefs.copy_out(home, name, raw / Path(name).name)
-    lock_wait = sum(max(0, b_ - a_) for a_, b_ in read_lockwait(home))
-    active = sum(s_.get("active_s", 0) for s_ in segments)
-    run_meta = {"task": s.task_id, "model": model, "base_url": base_url, "model_options": s.model_options,
-                **(s.meta() if s.meta else {}),
-                "active_s": round(active), "wall_s": round(sum(s_.get("wall_s", 0) for s_ in segments)),
-                "suspended_s": round(sum(s_.get("suspended_s", 0) for s_ in segments)),
-                "resumed": interruptions(segments), "segments": segments,
-                "timed_out": any(s_.get("timed_out") for s_ in segments) or spent is not None,
-                # which cap ended it: "time" (the model's own time reached wall_cap_min) or
-                # "awake ceiling" (awake_ceiling x wall_cap_min awake); the step cap shows in `steps`
-                "cap": next((s_.get("cap", "time") for s_ in segments if s_.get("timed_out")), spent),
-                "model_s": round(model_used_s(events, ev_start, segments)),
-                "events_start": ev_start, "awake_ceiling_min": T.awake_ceiling * wall_min,
-                "exit": segments[-1].get("exit") if segments else None, "session": sid,
-                "wall_cap_min": wall_min, "step_cap": steps, "lock_wait_s": lock_wait,
-                "first_edit_nudge": nudged, "loop_nudge": looped, "step_continue": told_on,
-                **({"model_diff_failed": True} if not final_diff else {}),
-                **({"step_notice": notice} if notice else {}),
-                **({"opencode_version": oc_version} if oc_version else {}),
-                # the session ended on that stop (a segment of this call; one resumed after it does not count)
-                **({"background_wait_stopped": True} if len(segments) > ran_from
-                   and segments[-1].get("background_wait_stopped") else {}),
-                **({"retry_from": budget} if budget else {}),
-                **({"preempted": sum(s_.get("preempted", 0) for s_ in segments),
-                    "preempt_wait_s": round(sum(s_.get("preempt_wait_s", 0) + s_.get("preempt_pause_s", 0)
-                                                for s_ in segments), 1),
-                    # only a segment of this call spends the wait: a resume that ran none (its round's step,
-                    # time or awake budget spent) ends as that budget says, and is checked
-                    "preempt_wait_exhausted": bool(len(segments) > ran_from
-                                                   and segments[-1].get("preempt_wait_exhausted"))}
-                   if T.preempt_wait_cap_s > 0 else {}),
-                "finished_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
-    run_meta.update(event_stats(events))
+        safefs.copy_out(r.home, name, raw / Path(name).name)
+    lock_wait = sum(max(0, b_ - a_) for a_, b_ in read_lockwait(r.home))
+    active = sum(s_.get("active_s", 0) for s_ in r.segments)
+    run_meta = _run_record(r, final_diff, lock_wait, active)
+    run_meta.update(event_stats(r.events))
     # tool calls made in this run (since this call started); and for a follow-up round, in the whole round
     # (from its recorded start, across stops and resumes): none at all is a tooling problem to fix before
     # judging the model
-    run_meta["new_tool_calls"] = run_meta["tool_calls"] - base_tools
-    if fu_round:
-        run_meta["followup_round"] = fu_round
-        run_meta["base_steps"] = base_steps
-        # a retried round is scored on its own attempt: the failed attempt's steps are not the retry's
-        # (`round_steps_all` keeps the whole round's)
-        run_meta["round_steps"] = run_meta["steps"] - (budget["steps"] if budget else base_steps)
-        if budget:
-            run_meta["round_steps_all"] = run_meta["steps"] - base_steps
-        run_meta["round_tools"] = round_tools
-        run_meta["round_tool_calls"] = run_meta["tool_calls"] - round_tools
-        run_meta["followup_no_tool_calls"] = run_meta["round_tool_calls"] == 0
-        if run_meta["followup_no_tool_calls"]:
-            s.say("TOOLING: the follow-up made no tool call; do not count it against the model")
+    run_meta["new_tool_calls"] = run_meta["tool_calls"] - r.base_tools
+    if r.fu_round:
+        _followup_counts(r, run_meta)
     run_meta["session_usage"] = usage
     _atomic_write(raw / "run.json", json.dumps(run_meta, indent=1))
     s.say(f"run done: {active / 60:.1f} min awake ({run_meta['suspended_s'] / 60:.0f} min "
           f"suspended, {run_meta['resumed']} resumes), steps {run_meta['steps']}, tokens in/out "
           f"{run_meta['tokens_in']}/{run_meta['tokens_out']}, timeout={run_meta['timed_out']}")
     return run_meta
+
+
+def _run_record(r: _Run, final_diff: bool, lock_wait: int, active: float) -> dict:
+    """run.json's fields from the session's own state, in the order they are written (_finish adds the
+    events' counts, a follow-up round's counts and the session's usage)."""
+    s, T, segments, budget = r.s, r.T, r.segments, r.budget
+    return {"task": s.task_id, "model": r.model, "base_url": r.base_url, "model_options": s.model_options,
+            **(s.meta() if s.meta else {}),
+            "active_s": round(active), "wall_s": round(sum(s_.get("wall_s", 0) for s_ in segments)),
+            "suspended_s": round(sum(s_.get("suspended_s", 0) for s_ in segments)),
+            "resumed": interruptions(segments), "segments": segments,
+            "timed_out": any(s_.get("timed_out") for s_ in segments) or r.spent is not None,
+            # which cap ended it: "time" (the model's own time reached wall_cap_min) or
+            # "awake ceiling" (awake_ceiling x wall_cap_min awake); the step cap shows in `steps`
+            "cap": next((s_.get("cap", "time") for s_ in segments if s_.get("timed_out")), r.spent),
+            "model_s": round(model_used_s(r.events, r.ev_start, segments)),
+            "events_start": r.ev_start, "awake_ceiling_min": T.awake_ceiling * r.wall_min,
+            "exit": segments[-1].get("exit") if segments else None, "session": r.sid,
+            "wall_cap_min": r.wall_min, "step_cap": r.steps, "lock_wait_s": lock_wait,
+            "first_edit_nudge": r.nudged, "loop_nudge": r.looped, "step_continue": r.told_on,
+            **({"model_diff_failed": True} if not final_diff else {}),
+            **({"step_notice": r.notice} if r.notice else {}),
+            **({"opencode_version": r.oc_version} if r.oc_version else {}),
+            # the session ended on that stop (a segment of this call; one resumed after it does not count)
+            **({"background_wait_stopped": True} if len(segments) > r.ran_from
+               and segments[-1].get("background_wait_stopped") else {}),
+            **({"retry_from": budget} if budget else {}),
+            **({"preempted": sum(s_.get("preempted", 0) for s_ in segments),
+                "preempt_wait_s": round(sum(s_.get("preempt_wait_s", 0) + s_.get("preempt_pause_s", 0)
+                                            for s_ in segments), 1),
+                # only a segment of this call spends the wait: a resume that ran none (its round's step,
+                # time or awake budget spent) ends as that budget says, and is checked
+                "preempt_wait_exhausted": bool(len(segments) > r.ran_from
+                                               and segments[-1].get("preempt_wait_exhausted"))}
+               if T.preempt_wait_cap_s > 0 else {}),
+            "finished_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+
+
+def _followup_counts(r: _Run, run_meta: dict):
+    """A follow-up round's own counts in run.json."""
+    run_meta["followup_round"] = r.fu_round
+    run_meta["base_steps"] = r.base_steps
+    # a retried round is scored on its own attempt: the failed attempt's steps are not the retry's
+    # (`round_steps_all` keeps the whole round's)
+    run_meta["round_steps"] = run_meta["steps"] - r.steps_from
+    if r.budget:
+        run_meta["round_steps_all"] = run_meta["steps"] - r.base_steps
+    run_meta["round_tools"] = r.round_tools
+    run_meta["round_tool_calls"] = run_meta["tool_calls"] - r.round_tools
+    run_meta["followup_no_tool_calls"] = run_meta["round_tool_calls"] == 0
+    if run_meta["followup_no_tool_calls"]:
+        r.s.say("TOOLING: the follow-up made no tool call; do not count it against the model")
