@@ -1,7 +1,7 @@
 // Command aisathome-tray is the AIs@home node's icon in the Windows notification area, one per
 // signed-in user (the installer starts it at every login): the node's state as its icon and
 // tooltip, and a menu to open the node's page signed in, stop and start the engine, collect
-// diagnostics and quit. It never reads the local password: the agent's pipe gives it one-time
+// diagnostics and quit (asking whether to stop the engine too). It never reads the local password: the agent's pipe gives it one-time
 // sign-in links (node/localui/pipe.go).
 //
 //	aisathome-tray          the tray (a second start in the same session just exits)
@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -40,6 +41,10 @@ const (
 	quitName     = `Local\AIsAtHome-tray-quit` // -quit sets it; the tray then quits
 	pollInterval = 5 * time.Second
 	maxLogBytes  = 1 << 20
+
+	// MessageBox's answers (winuser.h); golang.org/x/sys/windows has the styles but not these.
+	idYes = 6
+	idNo  = 7
 )
 
 var logger = slog.New(slog.DiscardHandler)
@@ -107,6 +112,7 @@ type app struct {
 	title, open, stop, start, diag, quitItem *systray.MenuItem
 	refresh                                  chan struct{}
 	last                                     tray.View
+	quitting                                 atomic.Bool // the quit question is open, or its answer runs
 }
 
 func (t *app) ready() {
@@ -119,7 +125,7 @@ func (t *app) ready() {
 	t.start = systray.AddMenuItem("Start engine", "Load the model again and rejoin the network")
 	systray.AddSeparator()
 	t.diag = systray.AddMenuItem("Collect diagnostics...", "Write a zip for the AIs@home team to the Desktop (asks for administrator rights)")
-	t.quitItem = systray.AddMenuItem("Quit tray", "Close this icon; the node keeps running")
+	t.quitItem = systray.AddMenuItem("Quit...", "Close this icon; it asks whether to stop the engine too (frees the GPU)")
 	systray.SetOnTapped(func() { go openPage(t.c) })
 	t.show(tray.FromStatus(nil, fmt.Errorf("starting")))
 	go t.poll()
@@ -183,8 +189,9 @@ func (t *app) clicks() {
 		case <-t.diag.ClickedCh:
 			go diagnose()
 		case <-t.quitItem.ClickedCh:
-			systray.Quit()
-			return
+			if t.quitting.CompareAndSwap(false, true) {
+				go t.quit()
+			}
 		}
 	}
 }
@@ -201,6 +208,37 @@ func (t *app) control(action string) {
 		return
 	}
 	logger.Info("control", "action", action, "message", msg)
+}
+
+// quit asks whether to stop the engine too (Yes, the default, like BOINC Manager's exit), then
+// closes the tray; No closes it and the node keeps running; Cancel keeps it. A failed stop says
+// why and keeps the tray. -quit (the installer) does not come here: it closes the tray silently.
+func (t *app) quit() {
+	defer t.quitting.Store(false)
+	var a tray.QuitAnswer
+	switch ask("AIs@home node", tray.QuitQuestion, windows.MB_YESNOCANCEL|windows.MB_ICONQUESTION|windows.MB_DEFBUTTON1) {
+	case idYes:
+		a = tray.QuitStopEngine
+	case idNo:
+		a = tray.QuitKeepRunning
+	default: // Cancel, Esc, the box's close button, or no box at all
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ok, err := t.c.Quit(ctx, a)
+	t.poke()
+	if err != nil {
+		logger.Warn("quit: could not stop the engine", "err", err)
+		message("AIs@home node", "Could not stop the engine: "+err.Error()+
+			"\n\nThe icon stays. Try again, use Stop engine on the node page (signed in with the local password), "+
+			"or choose Quit and No to close the icon and leave the node running.", windows.MB_ICONWARNING)
+		return
+	}
+	if ok {
+		logger.Info("quit", "stop_engine", a == tray.QuitStopEngine)
+		systray.Quit()
+	}
 }
 
 // openPage opens the node's page in the browser: signed in with a one-time link when the agent
@@ -257,7 +295,13 @@ func shellExecute(verb, file, args string) error {
 }
 
 func message(title, text string, icon uint32) {
-	windows.MessageBox(0, windows.StringToUTF16Ptr(text), windows.StringToUTF16Ptr(title), windows.MB_OK|icon|windows.MB_SETFOREGROUND|windows.MB_TOPMOST)
+	ask(title, text, windows.MB_OK|icon)
+}
+
+// ask shows a message box in front and returns the button pressed (idYes, ...; 0 when it failed).
+func ask(title, text string, style uint32) int32 {
+	r, _ := windows.MessageBox(0, windows.StringToUTF16Ptr(text), windows.StringToUTF16Ptr(title), style|windows.MB_SETFOREGROUND|windows.MB_TOPMOST)
+	return r
 }
 
 // waitQuit quits the tray when -quit sets the session's quit event.
