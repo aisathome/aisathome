@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
 // autoRig: prove2me with campaign_auto_finish (labels trial and campaign, the default idle time) and
@@ -61,7 +63,7 @@ func (r *taskRig) addTask(project, id string, labels map[string]string, want int
 // lease claims a queued task and returns its lease id.
 func (r *taskRig) claimFor(project, id string) string {
 	r.t.Helper()
-	t, err := r.g.tasks.claim(project, "w1", 7*24*3600, nil, id, nil) // the store takes any TTL; days outlast the test clock
+	t, err := r.g.tasks.Claim(project, "w1", 7*24*3600, nil, id, nil) // the store takes any TTL; days outlast the test clock
 	if err != nil || t == nil {
 		r.t.Fatalf("claim %s: %v %v", id, t, err)
 	}
@@ -71,7 +73,7 @@ func (r *taskRig) claimFor(project, id string) string {
 // done claims and completes a task at the rig's time.
 func (r *taskRig) done(project, id string) {
 	r.t.Helper()
-	if _, err := r.g.tasks.complete(project, id, "w1", r.claimFor(project, id), &TaskResult{Outcome: "proved"}, ""); err != nil {
+	if _, err := r.g.tasks.Complete(project, id, "w1", r.claimFor(project, id), &taskq.TaskResult{Outcome: "proved"}, ""); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -112,12 +114,12 @@ func TestCampaignAutoFinish(t *testing.T) {
 	r.done("prove2me", "t9-a")
 	r.done("prove2me", "x-1")
 	r.done("lab", "t11-a")
-	if _, err := r.g.tasks.cancel("prove2me", "t11-b", "not needed", ""); err != nil { // cancelled counts as finished
+	if _, err := r.g.tasks.Cancel("prove2me", "t11-b", "not needed", ""); err != nil { // cancelled counts as finished
 		t.Fatal(err)
 	}
 	r.setNow(t0.Add(2 * time.Hour))
 	lease := r.claimFor("prove2me", "t11-c")
-	if _, err := r.g.tasks.fail("prove2me", "t11-c", "w1", lease, "crashed", false); err != nil { // so does failed
+	if _, err := r.g.tasks.Fail("prove2me", "t11-c", "w1", lease, "crashed", false); err != nil { // so does failed
 		t.Fatal(err)
 	}
 	// The proof work is over; its submission (labels: campaign) comes later and is still queued.
@@ -131,7 +133,7 @@ func TestCampaignAutoFinish(t *testing.T) {
 	r.g.sciAPI.sweepCampaigns(r.now)
 	r.wantStatus("prove2me", "t11", CampaignRunning, nil) // a leased one too
 	r.setNow(t0.Add(31 * time.Hour))
-	if _, err := r.g.tasks.complete("prove2me", "t11-a-submit", "w1", subLease, &TaskResult{Outcome: "accepted"}, ""); err != nil {
+	if _, err := r.g.tasks.Complete("prove2me", "t11-a-submit", "w1", subLease, &taskq.TaskResult{Outcome: "accepted"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	end := r.now
@@ -276,12 +278,12 @@ func TestCampaignAutoFinishSweepsAfterRestart(t *testing.T) {
 	if _, _, err := g.sci.putCampaign(&Campaign{Project: "prove2me", ID: "t11", Status: CampaignRunning}, nil, now, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := g.tasks.create("prove2me", &taskNew{ID: "t11-a", Kind: kindOther, CreatedBy: "owner", Spec: json.RawMessage(`{}`),
+	if _, _, err := g.tasks.Create("prove2me", &taskq.NewTask{ID: "t11-a", Kind: taskq.KindOther, CreatedBy: "owner", Spec: json.RawMessage(`{}`),
 		Labels: map[string]string{"trial": "t11"}}); err != nil {
 		t.Fatal(err)
 	}
-	tk, _ := g.tasks.claim("prove2me", "w1", 600, nil, "", nil)
-	if _, err := g.tasks.complete("prove2me", "t11-a", "w1", tk.Lease.ID, &TaskResult{Outcome: "proved"}, ""); err != nil {
+	tk, _ := g.tasks.Claim("prove2me", "w1", 600, nil, "", nil)
+	if _, err := g.tasks.Complete("prove2me", "t11-a", "w1", tk.Lease.ID, &taskq.TaskResult{Outcome: "proved"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	g.Close()
@@ -304,12 +306,12 @@ func TestCampaignAutoFinishLoop(t *testing.T) {
 	if _, _, err := g.sci.putCampaign(&Campaign{Project: "prove2me", ID: "t11", Status: CampaignRunning}, nil, time.Now().Add(-time.Hour), nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := g.tasks.create("prove2me", &taskNew{ID: "t11-a", Kind: kindOther, CreatedBy: "owner", Spec: json.RawMessage(`{}`),
+	if _, _, err := g.tasks.Create("prove2me", &taskq.NewTask{ID: "t11-a", Kind: taskq.KindOther, CreatedBy: "owner", Spec: json.RawMessage(`{}`),
 		Labels: map[string]string{"trial": "t11"}}); err != nil {
 		t.Fatal(err)
 	}
-	tk, _ := g.tasks.claim("prove2me", "w1", 600, nil, "", nil)
-	if _, err := g.tasks.complete("prove2me", "t11-a", "w1", tk.Lease.ID, &TaskResult{Outcome: "proved"}, ""); err != nil {
+	tk, _ := g.tasks.Claim("prove2me", "w1", 600, nil, "", nil)
+	if _, err := g.tasks.Complete("prove2me", "t11-a", "w1", tk.Lease.ID, &taskq.TaskResult{Outcome: "proved"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -389,7 +391,7 @@ func TestTaskCampaigns(t *testing.T) {
 		{map[string]string{"trial": "t1", "campaign": "t2"}, "t1,t2"},
 		{map[string]string{"trial": "not a campaign"}, ""},
 	} {
-		if got := strings.Join(taskCampaigns(c.labels, names), ","); got != c.want {
+		if got := strings.Join(taskq.Campaigns(c.labels, names), ","); got != c.want {
 			t.Errorf("%v: %q, want %q", c.labels, got, c.want)
 		}
 	}

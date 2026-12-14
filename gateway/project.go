@@ -22,6 +22,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
 // Workload classes, in the order of priority (higher first).
@@ -84,7 +86,7 @@ type Project struct {
 	// outcomes, relations, labels, token counts) at GET /v1/projects/<id>/queue and GET /v1/tasks,
 	// without a key (queue_public.go, tasks_public.go). Off: 404, and none in /v1/tasks.
 	PublicQueue bool `json:"public_queue,omitempty"`
-	// Kinds: the task kinds the project may create besides "other" (tasks.go): one per scaffold
+	// Kinds: the task kinds the project may create besides "other" (internal/taskq): one per scaffold
 	// generation ("p2m-v7"), each 1-32 lower-case letters, digits, '_' or '-'. Its workers claim by
 	// kind. A config written before the typed task schema has none and stays valid.
 	Kinds []string `json:"kinds,omitempty"`
@@ -93,7 +95,7 @@ type Project struct {
 	// task on that page ("#leaf-<value>"). Both optional.
 	Page       string `json:"page,omitempty"`
 	PageAnchor string `json:"page_anchor,omitempty"`
-	// TaskCompactDays: a finished task is compacted this many days after its end (tasks.go,
+	// TaskCompactDays: a finished task is compacted this many days after its end (internal/taskq,
 	// Retention): 1 to maxCompactDays; 0 = defaultCompactDays. Tasks are kept either way.
 	TaskCompactDays int `json:"task_compact_days,omitempty"`
 	// PublicLinks: the https prefixes ("https://example.org/items/", ending in /) the project's
@@ -132,10 +134,10 @@ type projectTable struct {
 	ids    []string // in the config's order
 }
 
-// taskCompactAge is how long after its end a project's finished task is compacted (tasks.go,
+// taskCompactAge is how long after its end a project's finished task is compacted (internal/taskq,
 // Retention): its task_compact_days, else defaultCompactDays.
 func (g *Gateway) taskCompactAge(project string) time.Duration {
-	days := defaultCompactDays
+	days := taskq.DefaultCompactDays
 	if t := g.projects.Load(); t != nil && t.byID[project] != nil && t.byID[project].TaskCompactDays > 0 {
 		days = t.byID[project].TaskCompactDays
 	}
@@ -159,14 +161,14 @@ func newProjectTable(ps []Project) (*projectTable, error) {
 		if math.IsNaN(p.MaxNodeShare) || p.MaxNodeShare < 0 || p.MaxNodeShare > 1 {
 			return nil, fmt.Errorf("project %q: max_node_share must be from 0 to 1", p.ID)
 		}
-		if p.TaskCompactDays < 0 || p.TaskCompactDays > maxCompactDays {
-			return nil, fmt.Errorf("project %q: task_compact_days must be from 1 to %d (0: %d)", p.ID, maxCompactDays, defaultCompactDays)
+		if p.TaskCompactDays < 0 || p.TaskCompactDays > taskq.MaxCompactDays {
+			return nil, fmt.Errorf("project %q: task_compact_days must be from 1 to %d (0: %d)", p.ID, taskq.MaxCompactDays, taskq.DefaultCompactDays)
 		}
-		if len(p.Kinds) > maxProjectKinds {
-			return nil, fmt.Errorf("project %q: at most %d kinds", p.ID, maxProjectKinds)
+		if len(p.Kinds) > taskq.MaxProjectKinds {
+			return nil, fmt.Errorf("project %q: at most %d kinds", p.ID, taskq.MaxProjectKinds)
 		}
 		for j, k := range p.Kinds {
-			if !taskKindRe.MatchString(k) || k == kindOther || slices.Contains(p.Kinds[:j], k) {
+			if !taskq.KindRe.MatchString(k) || k == taskq.KindOther || slices.Contains(p.Kinds[:j], k) {
 				return nil, fmt.Errorf("project %q: kind %q: 1-32 lower-case letters, digits, '_' or '-', a letter first, once, not other", p.ID, k)
 			}
 		}
@@ -192,7 +194,7 @@ func newProjectTable(ps []Project) (*projectTable, error) {
 		if p.Page != "" && (!projectPageRe.MatchString(p.Page) || strings.Contains(p.Page, "//")) {
 			return nil, fmt.Errorf("project %q: page must be a site path such as /science/%s/", p.ID, p.ID)
 		}
-		if p.PageAnchor != "" && (!taskLabelKeyRe.MatchString(p.PageAnchor) || p.Page == "") {
+		if p.PageAnchor != "" && (!taskq.LabelKeyRe.MatchString(p.PageAnchor) || p.Page == "") {
 			return nil, fmt.Errorf("project %q: page_anchor must be a label name, with a page", p.ID)
 		}
 		if len(p.KeySHA256) == 0 {

@@ -2,7 +2,7 @@
 // state_dir/science.db, for the records that are not tasks: campaigns and external results
 // (campaigns.go), connector pilots and their credit (pilots.go), connector requests
 // (connector_requests.go), and later others of the same kind.
-// Tasks stay one JSON file each (tasks.go).
+// Tasks stay one JSON file each (internal/taskq).
 //
 // The driver is pure Go (modernc.org/sqlite), so the gateway still builds without cgo for any
 // platform. One connection, so writes never meet SQLITE_BUSY inside the gateway; the database is in

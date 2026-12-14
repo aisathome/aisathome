@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
 // claimID claims one task by id and returns its lease.
@@ -114,7 +116,7 @@ func TestProjectKindsAndPageChecked(t *testing.T) {
 		"other declared": {Kinds: []string{"other"}},
 		"too many kinds": {Kinds: func() []string {
 			var ks []string
-			for i := range maxProjectKinds + 1 {
+			for i := range taskq.MaxProjectKinds + 1 {
 				ks = append(ks, fmt.Sprintf("k%d", i))
 			}
 			return ks
@@ -147,7 +149,7 @@ func TestTaskTypedFields(t *testing.T) {
 	if code, body := r.createWith("t6-p2m-a146ce-s2-h03", "p2m-v7", typed); code != http.StatusCreated {
 		t.Fatalf("create: HTTP %d %s", code, body)
 	}
-	got := r.g.tasks.get("lab", "t6-p2m-a146ce-s2-h03")
+	got := r.g.tasks.Get("lab", "t6-p2m-a146ce-s2-h03")
 	if got.Role != "hole" || got.Parent != "t6-p2m-a146ce-s2" || !slices.Equal(got.Needs, []string{"t6-p2m-a146ce-s2-h01", "t6-p2m-a146ce-s2-h02"}) ||
 		got.Replaces != "t6-p2m-a146ce-s1" || got.HoleID != "h-3f9c0a1b2c3d" || got.Labels["alias"] != "C11" || got.Try != 1 || got.RetryOf != "" {
 		t.Fatalf("stored %+v", got)
@@ -186,7 +188,7 @@ func TestTaskTypedFields(t *testing.T) {
 		"bad needs id":  {"needs": []string{"a b"}},
 		"too many needs": {"needs": func() []string {
 			var n []string
-			for i := range maxTaskNeeds + 1 {
+			for i := range taskq.MaxTaskNeeds + 1 {
 				n = append(n, fmt.Sprintf("n%d", i))
 			}
 			return n
@@ -194,14 +196,14 @@ func TestTaskTypedFields(t *testing.T) {
 		"bad hole_id":       {"hole_id": "H 1"},
 		"bad label name":    {"labels": map[string]string{"Trial": "t6"}},
 		"empty label":       {"labels": map[string]string{"trial": ""}},
-		"long label":        {"labels": map[string]string{"trial": strings.Repeat("x", maxTaskLabelValue+1)}},
+		"long label":        {"labels": map[string]string{"trial": strings.Repeat("x", taskq.MaxTaskLabelValue+1)}},
 		"control in label":  {"labels": map[string]string{"trial": "t6\n"}},
 		"key in a label":    {"labels": map[string]string{"note": "ak-" + strings.Repeat("a", 20)}},
 		"node token label":  {"labels": map[string]string{"note": fakeNodeToken}},
 		"e-mail in a label": {"labels": map[string]string{"by": "someone@example.org"}},
 		"too many labels": {"labels": func() map[string]string {
 			m := map[string]string{}
-			for i := range maxTaskLabels + 1 {
+			for i := range taskq.MaxTaskLabels + 1 {
 				m["l"+string(rune('a'+i))] = "x"
 			}
 			return m
@@ -212,7 +214,7 @@ func TestTaskTypedFields(t *testing.T) {
 			t.Errorf("%s: HTTP %d %s", name, code, body)
 		}
 	}
-	if r.g.tasks.get("lab", "B1") != nil {
+	if r.g.tasks.Get("lab", "B1") != nil {
 		t.Fatal("a refused task was stored")
 	}
 }
@@ -226,7 +228,7 @@ func TestTaskTry(t *testing.T) {
 	r.createWith("H-a3", "p2m-v7", map[string]any{"retry_of": "H-a2"})
 	r.createWith("G-a2", "p2m-v7", map[string]any{"retry_of": "G"}) // G was exported and dropped
 	for id, want := range map[string]int{"H": 1, "H-a2": 2, "H-a3": 3, "G-a2": 2} {
-		if got := r.g.tasks.get("lab", id); got.Try != want {
+		if got := r.g.tasks.Get("lab", id); got.Try != want {
 			t.Errorf("%s: try %d, want %d", id, got.Try, want)
 		}
 	}
@@ -255,14 +257,14 @@ func TestTaskClosedBy(t *testing.T) {
 	if w := r.lease("A", "complete", "w1", lease, map[string]any{"result": map[string]any{"outcome": "closed"}, "closed_by": "reuse:formalpedia:Nat.foo_bar₁"}); w.Code != 200 {
 		t.Fatalf("complete closed: HTTP %d %s", w.Code, w.Body)
 	}
-	if got := r.g.tasks.get("lab", "A"); got.ClosedBy != "reuse:formalpedia:Nat.foo_bar₁" || got.State != TaskDone || got.Result.Outcome != "closed" {
+	if got := r.g.tasks.Get("lab", "A"); got.ClosedBy != "reuse:formalpedia:Nat.foo_bar₁" || got.State != taskq.TaskDone || got.Result.Outcome != "closed" {
 		t.Fatalf("done: %+v", got)
 	}
 	r.create("B", "p2m-v7")
 	if w, _ := r.call("POST", tasksPath+"/B/cancel", testProjectKey, map[string]any{"reason": "its hole is closed", "closed_by": "A"}); w.Code != 200 {
 		t.Fatalf("cancel closed: HTTP %d %s", w.Code, w.Body)
 	}
-	if got := r.g.tasks.get("lab", "B"); got.ClosedBy != "A" || got.State != TaskCancelled {
+	if got := r.g.tasks.Get("lab", "B"); got.ClosedBy != "A" || got.State != taskq.TaskCancelled {
 		t.Fatalf("cancelled: %+v", got)
 	}
 }
@@ -284,7 +286,7 @@ func TestTaskOlderClients(t *testing.T) {
 	if id, _ := r.claim("w2", 60); id != "B" {
 		t.Fatalf("a claim without kinds: %q", id)
 	}
-	if got := r.g.tasks.get("lab", "A"); got.Role != "" || got.Labels != nil || got.Needs != nil || got.Try != 1 {
+	if got := r.g.tasks.Get("lab", "A"); got.Role != "" || got.Labels != nil || got.Needs != nil || got.Try != 1 {
 		t.Fatalf("an untyped task: %+v", got)
 	}
 }
@@ -335,8 +337,8 @@ func TestTaskFileFromBeforeLoads(t *testing.T) {
 			t.Errorf("written back with %s: %s", gone, raw)
 		}
 	}
-	var back Task
-	if err := json.Unmarshal(raw, &back); err != nil || back.State != TaskDone || back.ExportedAt == nil || back.Kind != "attempt" {
+	var back taskq.Task
+	if err := json.Unmarshal(raw, &back); err != nil || back.State != taskq.TaskDone || back.ExportedAt == nil || back.Kind != "attempt" {
 		t.Fatalf("written back: %v %+v", err, back)
 	}
 }
@@ -377,16 +379,16 @@ func TestTaskNodeClasses(t *testing.T) {
 	r.create("Q", "p2m-v7")
 	lease := r.claimID("w1", "A")
 	s := r.g.tasks
-	s.noteNode("lab", "A", nodeClassVolunteer)
-	s.noteNode("lab", "A", nodeClassPilot)
-	s.noteNode("lab", "A", nodeClassPilot)
-	s.noteNode("lab", "Q", nodeClassPilot) // queued: not running
-	s.noteNode("lab", "nope", nodeClassPilot)
-	s.noteNode("nosuch", "A", nodeClassPilot)
-	if got := s.get("lab", "A").NodeClasses; !slices.Equal(got, []string{"pilot", "volunteer"}) {
+	s.NoteNode("lab", "A", nodeClassVolunteer)
+	s.NoteNode("lab", "A", nodeClassPilot)
+	s.NoteNode("lab", "A", nodeClassPilot)
+	s.NoteNode("lab", "Q", nodeClassPilot) // queued: not running
+	s.NoteNode("lab", "nope", nodeClassPilot)
+	s.NoteNode("nosuch", "A", nodeClassPilot)
+	if got := s.Get("lab", "A").NodeClasses; !slices.Equal(got, []string{"pilot", "volunteer"}) {
 		t.Fatalf("node classes %v", got)
 	}
-	if got := s.get("lab", "Q").NodeClasses; got != nil {
+	if got := s.Get("lab", "Q").NodeClasses; got != nil {
 		t.Fatalf("a queued task got %v", got)
 	}
 	r.lease("A", "heartbeat", "w1", lease, nil)

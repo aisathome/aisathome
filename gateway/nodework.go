@@ -14,7 +14,7 @@
 // working on it; with several, the page says how many. The link goes to the project's page and the
 // task's place on it as the project's configuration says (Project.Page, PageAnchor).
 //
-// The task's node_classes (tasks.go): a named task's request notes the class of the node serving
+// The task's node_classes (internal/taskq): a named task's request notes the class of the node serving
 // it, volunteer or pilot, never which node or whose. Its live count (tasks_live.go): a named
 // task's call that ended ok adds its tokens and time, and it counts as in flight until it ends.
 //
@@ -27,6 +27,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
 const (
@@ -105,7 +107,7 @@ func (s *nodeSpeeds) get(node string) (float64, int) {
 // requestTask is the task a project's request names in its header, if the name is well formed;
 // whether it is one of the project's running tasks is checked when it is shown.
 func requestTask(r *http.Request) string {
-	if t := r.Header.Get(taskHeader); pubTaskIDRe.MatchString(t) {
+	if t := r.Header.Get(taskHeader); taskq.PublicIDRe.MatchString(t) {
 		return t
 	}
 	return ""
@@ -170,8 +172,8 @@ func (g *Gateway) scienceWork(w nodeWork) workItem {
 	if g.tasks == nil {
 		return it
 	}
-	running := g.tasks.leasedRefs(w.project)
-	var t *leasedRef
+	running := g.tasks.LeasedRefs(w.project)
+	var t *taskq.LeasedRef
 	for i := range running {
 		if running[i].ID == w.task {
 			t = &running[i]
@@ -184,7 +186,7 @@ func (g *Gateway) scienceWork(w nodeWork) workItem {
 	case t != nil:
 		it.Text += " · " + t.ID
 		it.Detail = t.Theorem
-		if v := t.labels[anchor]; anchor != "" && it.Href != "" && pubLeafRe.MatchString(v) {
+		if v := t.Labels[anchor]; anchor != "" && it.Href != "" && taskq.PublicLeafRe.MatchString(v) {
 			it.Href += "#" + anchor + "-" + v
 		}
 	case len(running) > 1:

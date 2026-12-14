@@ -70,7 +70,7 @@ func TestPublicTasksSchema(t *testing.T) {
 	}
 	r.advance(time.Minute)
 	lease := r.p2m("/claim", map[string]any{"worker": "runner-host-7", "task": "t6-p2m-a146ce-s2-h03", "lease_seconds": 600})["lease"].(map[string]any)["id"]
-	r.g.tasks.noteNode("prove2me", "t6-p2m-a146ce-s2-h03", nodeClassVolunteer)
+	r.g.tasks.NoteNode("prove2me", "t6-p2m-a146ce-s2-h03", nodeClassVolunteer)
 	r.advance(time.Minute)
 	r.p2m("/t6-p2m-a146ce-s2-h03/complete", map[string]any{"worker": "runner-host-7", "lease": lease, "closed_by": "reuse:formalpedia:Foo.bar",
 		"result": map[string]any{"outcome": "closed", "steps": 3, "prompt_tokens": 1000, "cached_tokens": 800, "completion_tokens": 50,

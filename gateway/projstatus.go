@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"mime"
 	"net/http"
 	"os"
@@ -28,6 +27,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/fieldcheck"
 )
 
 const (
@@ -139,13 +140,9 @@ type statusCost struct {
 }
 
 var (
-	statusIDRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	statusTypeRe = regexp.MustCompile(`^[A-Z]{1,8}$`)
 	// statusTaskRe: a task's id; T5-NS-3, T5-NS-2b.
 	statusTaskRe = regexp.MustCompile(`^[A-Z][A-Za-z0-9-]{0,23}$`)
-	// secretLike: a long unbroken run of key characters (API keys, GitHub tokens, hashes) or a
-	// known key prefix. A status never needs one.
-	secretLike = regexp.MustCompile(`[A-Za-z0-9_+/=-]{32,}|(?i:\b(?:ak|sk|ghp|gho|ghs|ghu|github_pat|xox[abp])[-_][a-z0-9])|\bAKIA[0-9A-Z]{16}\b|(?i:\bbearer\s)|-----BEGIN`)
 )
 
 var (
@@ -176,7 +173,7 @@ func checkPublic(field, s string, maxLen int) error {
 	if reviewerModel.MatchString(s) {
 		return fmt.Errorf("%s: names a reviewer model; the public page never does", field)
 	}
-	if publicSecret.MatchString(s) {
+	if fieldcheck.PublicSecret.MatchString(s) {
 		return fmt.Errorf("%s: looks like a key or token", field)
 	}
 	return nil
@@ -202,36 +199,6 @@ func oneOf(v string, set []string) bool {
 	return false
 }
 
-// checkText accepts short printable text without anything that looks like a secret.
-func checkText(field, s string, maxLen int) error {
-	if len(s) > maxLen {
-		return fmt.Errorf("%s: longer than %d bytes", field, maxLen)
-	}
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
-			return fmt.Errorf("%s: control characters", field)
-		}
-	}
-	if secretLike.MatchString(s) {
-		return fmt.Errorf("%s: looks like a key or token; a status never carries one", field)
-	}
-	return nil
-}
-
-func checkNum(field string, v, hi float64) error {
-	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > hi {
-		return fmt.Errorf("%s: must be from 0 to %g", field, hi)
-	}
-	return nil
-}
-
-func checkID(field, s string) error {
-	if !statusIDRe.MatchString(s) {
-		return fmt.Errorf("%s: 1-64 letters, digits, '.', '_' or '-'", field)
-	}
-	return nil
-}
-
 // validate checks a decoded status beyond its shape.
 func (s *runnerStatus) validate(now time.Time) error {
 	if s.Schema != statusSchema {
@@ -243,13 +210,13 @@ func (s *runnerStatus) validate(now time.Time) error {
 	if !oneOf(s.Runner.Service, serviceStates) {
 		return fmt.Errorf("runner.service: one of %s", strings.Join(serviceStates, ", "))
 	}
-	errs := []error{checkNum("runner.free_gb", s.Runner.FreeGB, 1e6), checkText("runner.instance", s.Runner.Instance, 80)}
+	errs := []error{fieldcheck.Num("runner.free_gb", s.Runner.FreeGB, 1e6), fieldcheck.Text("runner.instance", s.Runner.Instance, 80)}
 	if len(s.Attempts) > 200 || len(s.Candidates) > 50 || len(s.Interruptions) > 100 || len(s.Baselines) > 20 || len(s.Nodes) > 25 {
 		return errors.New("too many entries (attempts 200, candidates 50, interruptions 100, baselines 20, nodes 25)")
 	}
 	for i, a := range s.Attempts {
 		f := fmt.Sprintf("attempts[%d]", i)
-		errs = append(errs, checkID(f+".attempt", a.Attempt), checkPublic(f+".title", a.Title, 200))
+		errs = append(errs, fieldcheck.ID(f+".attempt", a.Attempt), checkPublic(f+".title", a.Title, 200))
 		if a.TaskType != "" && !statusTypeRe.MatchString(a.TaskType) {
 			errs = append(errs, fmt.Errorf("%s.task_type: 1-8 capital letters", f))
 		}
@@ -270,7 +237,7 @@ func (s *runnerStatus) validate(now time.Time) error {
 			errs = append(errs, fmt.Errorf("%s.run_round: 0 to 100", f))
 		}
 		if a.Stage != "" {
-			errs = append(errs, checkID(f+".stage", a.Stage))
+			errs = append(errs, fieldcheck.ID(f+".stage", a.Stage))
 		}
 		if a.Round < 0 || a.Round > 100 || a.Steps < 0 || a.Steps > 100000 || a.StepCap < 0 || a.StepCap > 100000 ||
 			a.Interruptions < 0 || a.Interruptions > 10000 {
@@ -279,10 +246,10 @@ func (s *runnerStatus) validate(now time.Time) error {
 		if a.PR < 0 || a.PR > 999999999 || a.FixRound < 0 || a.FixRound > 100 || (a.FixRound > 0 && a.PR == 0) {
 			errs = append(errs, fmt.Errorf("%s: pr is a pull request number, fix_round 1-100 and only with a pr", f))
 		}
-		errs = append(errs, checkNum(f+".used_min", a.UsedMin, 1e5), checkNum(f+".budget_min", a.BudgetMin, 1e5),
-			checkNum(f+".awake_min", a.AwakeMin, 1e5), checkText(f+".outcome", a.Outcome, 200))
+		errs = append(errs, fieldcheck.Num(f+".used_min", a.UsedMin, 1e5), fieldcheck.Num(f+".budget_min", a.BudgetMin, 1e5),
+			fieldcheck.Num(f+".awake_min", a.AwakeMin, 1e5), fieldcheck.Text(f+".outcome", a.Outcome, 200))
 		if a.CacheHit != nil {
-			errs = append(errs, checkNum(f+".cache_hit", *a.CacheHit, 1))
+			errs = append(errs, fieldcheck.Num(f+".cache_hit", *a.CacheHit, 1))
 		}
 		if a.LastStep != nil && (a.LastStep.Prompt < 0 || a.LastStep.Completion < 0) {
 			errs = append(errs, fmt.Errorf("%s.last_step: negative tokens", f))
@@ -290,38 +257,38 @@ func (s *runnerStatus) validate(now time.Time) error {
 	}
 	for i, c := range s.Candidates {
 		f := fmt.Sprintf("candidates[%d]", i)
-		errs = append(errs, checkID(f+".attempt", c.Attempt), checkText(f+".outcome", c.Outcome, 200))
+		errs = append(errs, fieldcheck.ID(f+".attempt", c.Attempt), fieldcheck.Text(f+".outcome", c.Outcome, 200))
 	}
 	if s.CI != nil {
 		if len(s.CI.Reasons) > 10 {
 			errs = append(errs, errors.New("ci.reasons: at most 10"))
 		}
 		for i, r := range s.CI.Reasons {
-			errs = append(errs, checkText(fmt.Sprintf("ci.reasons[%d]", i), r, 200))
+			errs = append(errs, fieldcheck.Text(fmt.Sprintf("ci.reasons[%d]", i), r, 200))
 		}
 	}
 	for i, x := range s.Interruptions {
 		f := fmt.Sprintf("interruptions[%d]", i)
 		if x.Attempt != "" {
-			errs = append(errs, checkID(f+".attempt", x.Attempt))
+			errs = append(errs, fieldcheck.ID(f+".attempt", x.Attempt))
 		}
-		errs = append(errs, checkText(f+".by", x.By, 40))
+		errs = append(errs, fieldcheck.Text(f+".by", x.By, 40))
 	}
 	for k, b := range s.Baselines {
 		if !statusTypeRe.MatchString(k) {
 			errs = append(errs, fmt.Errorf("baselines: key %q is not a task type", k))
 		}
-		errs = append(errs, checkNum("baselines."+k+".min_per_step", b.MinPerStep, 1e4))
+		errs = append(errs, fieldcheck.Num("baselines."+k+".min_per_step", b.MinPerStep, 1e4))
 		if b.Attempts < 0 {
 			errs = append(errs, fmt.Errorf("baselines.%s.attempts: negative", k))
 		}
 	}
 	for i, n := range s.Nodes {
 		f := fmt.Sprintf("nodes[%d]", i)
-		errs = append(errs, checkID(f+".node", n.Node), checkNum(f+".usd_per_hour", n.USDPerHour, 1000))
+		errs = append(errs, fieldcheck.ID(f+".node", n.Node), fieldcheck.Num(f+".usd_per_hour", n.USDPerHour, 1000))
 	}
 	if s.CostToday != nil {
-		errs = append(errs, checkNum("cost_today.usd", s.CostToday.USD, 1e5), checkText("cost_today.note", s.CostToday.Note, 200))
+		errs = append(errs, fieldcheck.Num("cost_today.usd", s.CostToday.USD, 1e5), fieldcheck.Text("cost_today.note", s.CostToday.Note, 200))
 	}
 	return errors.Join(errs...)
 }

@@ -70,6 +70,9 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aisathome/aisathome/gateway/internal/fieldcheck"
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
 const (
@@ -122,7 +125,7 @@ var (
 	campaignStates = []string{CampaignPreparing, CampaignRunning, CampaignFinished}
 	resultStates   = []string{ResultPending, ResultAccepted, ResultRejected, ResultError}
 	// recordIDRe: a campaign's or an item's id ("t8", "p2m-3ad60f").
-	recordIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	recordIDRe = taskq.CampaignIDRe
 	// externalIDRe: an outside service's id for a result: visible ASCII, no spaces.
 	externalIDRe = regexp.MustCompile(`^[\x21-\x7e]{1,200}$`)
 	// resultIDRe: a result's public id.
@@ -209,8 +212,8 @@ func (u *ResultReuse) validate(links []string) error {
 		return nil
 	}
 	var errs []error
-	if u.Name == "" || len(u.Name) > maxReuseName || !utf8.ValidString(u.Name) || !utf8Printable(u.Name) ||
-		publicSecret.MatchString(u.Name) || publicEmail.MatchString(u.Name) {
+	if u.Name == "" || len(u.Name) > maxReuseName || !utf8.ValidString(u.Name) || !fieldcheck.Printable(u.Name) ||
+		fieldcheck.PublicSecret.MatchString(u.Name) || fieldcheck.PublicEmail.MatchString(u.Name) {
 		errs = append(errs, fmt.Errorf("reuse.name: 1-%d printable bytes, nothing key-shaped and no e-mail address", maxReuseName))
 	}
 	errs = append(errs, checkPublicLink("reuse.url", u.URL, links))
@@ -218,7 +221,7 @@ func (u *ResultReuse) validate(links []string) error {
 		errs = append(errs, errors.New("reuse.author: 1-64 letters, digits, '.', '_' or '-'"))
 	}
 	if u.Relation != "" {
-		errs = append(errs, checkKind("reuse.relation", u.Relation))
+		errs = append(errs, taskq.CheckKind("reuse.relation", u.Relation))
 	}
 	return errors.Join(errs...)
 }
@@ -296,7 +299,7 @@ type resultPatch struct {
 // publicRef: a public id or reference (a campaign's, an item's, a task's) that holds nothing
 // key-shaped: the id patterns alone would take a whole API key.
 func publicRef(re *regexp.Regexp, s string) bool {
-	return re.MatchString(s) && !publicSecret.MatchString(s)
+	return re.MatchString(s) && !fieldcheck.PublicSecret.MatchString(s)
 }
 
 // resultID is a result's public id.
@@ -315,7 +318,7 @@ func checkPublicText(field, s string, maxLen int) error {
 		return fmt.Errorf("%s: not UTF-8", field)
 	case strings.ContainsFunc(s, func(r rune) bool { return (r < 0x20 && r != '\n' && r != '\t') || r == 0x7f }):
 		return fmt.Errorf("%s: control characters", field)
-	case publicSecret.MatchString(s) || publicEmail.MatchString(s):
+	case fieldcheck.PublicSecret.MatchString(s) || fieldcheck.PublicEmail.MatchString(s):
 		return fmt.Errorf("%s: looks like a key or an e-mail address; it is public", field)
 	}
 	return nil
@@ -331,8 +334,8 @@ func checkPublicLink(field, s string, prefixes []string) error {
 	// resolves is the one checked.
 	ok := err == nil && len(s) <= maxPublicURL && u.Scheme == "https" && u.User == nil && u.RawQuery == "" &&
 		u.Fragment == "" && !strings.ContainsAny(s, "#?%\\") && !strings.ContainsFunc(s, unicode.IsSpace) &&
-		utf8Printable(s) && !dotSegment(u.Path) &&
-		!publicSecret.MatchString(s) && !publicEmail.MatchString(s)
+		fieldcheck.Printable(s) && !dotSegment(u.Path) &&
+		!fieldcheck.PublicSecret.MatchString(s) && !fieldcheck.PublicEmail.MatchString(s)
 	if ok {
 		ok = slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(s, p) })
 	}
@@ -384,7 +387,7 @@ func normTime(t *time.Time) *time.Time {
 // validate checks a campaign as it would be stored; links are the project's public_links.
 func (c *Campaign) validate(links []string) error {
 	errs := []error{checkPublicText("title", c.Title, maxCampaignTitle), checkPublicText("text", c.Text, maxCampaignText),
-		checkTime("started_at", c.StartedAt), checkTime("ended_at", c.EndedAt), checkLabels(c.Labels)}
+		checkTime("started_at", c.StartedAt), checkTime("ended_at", c.EndedAt), taskq.CheckLabels(c.Labels)}
 	if !slices.Contains(campaignStates, c.Status) {
 		errs = append(errs, fmt.Errorf("status: %s", strings.Join(campaignStates, ", ")))
 	}
@@ -408,9 +411,9 @@ func (c *Campaign) validate(links []string) error {
 			seen[it.ID] = true
 			errs = append(errs, checkPublicText(f+".title", it.Title, maxItemTitle), checkPublicLink(f+".url", it.URL, links))
 			if it.Role != "" {
-				errs = append(errs, checkKind(f+".role", it.Role))
+				errs = append(errs, taskq.CheckKind(f+".role", it.Role))
 			}
-			if err := checkLabels(it.Labels); err != nil {
+			if err := taskq.CheckLabels(it.Labels); err != nil {
 				errs = append(errs, fmt.Errorf("%s.%w", f, err))
 			}
 		}
@@ -502,7 +505,7 @@ func readLabels(s string) map[string]string {
 	json.Unmarshal([]byte(s), &m)
 	out := map[string]string{}
 	for k, v := range m {
-		if checkLabels(map[string]string{k: v}) == nil {
+		if taskq.CheckLabels(map[string]string{k: v}) == nil {
 			out[k] = v
 		}
 	}
@@ -811,9 +814,9 @@ func (s *scienceDB) deleteCampaign(project, id string) error {
 // validate checks a result's POST; links are the project's public_links.
 func (in *resultIn) validate(links []string) error {
 	errs := []error{checkTime("submitted_at", in.SubmittedAt), checkTime("verdict_at", in.VerdictAt),
-		checkPublicText("verdict", in.Verdict, maxResultVerdict), checkPublicLink("url", in.URL, links), checkLabels(in.Labels),
+		checkPublicText("verdict", in.Verdict, maxResultVerdict), checkPublicLink("url", in.URL, links), taskq.CheckLabels(in.Labels),
 		in.Reuse.validate(links)}
-	if err := checkKind("source", in.Source); err != nil {
+	if err := taskq.CheckKind("source", in.Source); err != nil {
 		errs = append(errs, err)
 	}
 	if !externalIDRe.MatchString(in.ExternalID) {
@@ -825,7 +828,7 @@ func (in *resultIn) validate(links []string) error {
 	if in.Item != "" && !publicRef(recordIDRe, in.Item) {
 		errs = append(errs, errors.New("item: 1-64 letters, digits, '.', '_' or '-'"))
 	}
-	if in.Task != "" && !publicRef(pubTaskIDRe, in.Task) {
+	if in.Task != "" && !publicRef(taskq.PublicIDRe, in.Task) {
 		errs = append(errs, errors.New("task: a task's id"))
 	}
 	if !slices.Contains(resultStates, in.State) {
@@ -996,7 +999,7 @@ func (s *scienceDB) patchResult(project, id string, p *resultPatch, links []stri
 		if p.Labels == nil {
 			return nil
 		}
-		return checkLabels(*p.Labels)
+		return taskq.CheckLabels(*p.Labels)
 	}()); err != nil {
 		return nil, false, &taskErr{code: http.StatusBadRequest, msg: err.Error()}
 	}

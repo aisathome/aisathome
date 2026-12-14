@@ -150,9 +150,7 @@ func (r *pilotRig) sessions(project, key, kind string, n int) {
 	tr := &taskRig{t: r.t, g: r.g}
 	for i := range n {
 		tr.call("POST", "/v1/projects/"+project+"/tasks", key, newTask(fmt.Sprintf("%s-%d", project, i), kind))
-		r.g.tasks.mu.Lock()
-		r.g.tasks.sawWorker(project, fmt.Sprintf("%s-w%d", project, i), r.clock())
-		r.g.tasks.mu.Unlock()
+		r.g.tasks.SawWorker(project, fmt.Sprintf("%s-w%d", project, i), r.clock())
 	}
 }
 

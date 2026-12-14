@@ -148,12 +148,12 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 	}
 	n.realWork++
 	n.mu.Unlock()
-	if req.task != "" && g.tasks != nil { // the task's public node_classes (tasks.go)
+	if req.task != "" && g.tasks != nil { // the task's public node_classes (internal/taskq)
 		cls := nodeClassVolunteer
 		if n.pilot != "" {
 			cls = nodeClassPilot
 		}
-		g.tasks.noteNode(req.project, req.task, cls)
+		g.tasks.NoteNode(req.project, req.task, cls)
 	}
 	var preempt <-chan struct{} // nil, never ready: only science is preempted
 	var sr *sciRun

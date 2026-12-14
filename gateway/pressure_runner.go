@@ -25,6 +25,8 @@ import (
 	"net/http"
 	"regexp"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/fieldcheck"
 )
 
 const (
@@ -99,22 +101,22 @@ func (r *runnerReport) validate(now time.Time) error {
 		return fmt.Errorf("lean_runs_s, lean_waits_s: at most %d each", runnerMaxDurations)
 	}
 	errs := []error{
-		checkNum("period_s", r.PeriodS, 600), checkNum("cpu_busy", r.CPUBusy, 1), checkNum("cpu_iowait", r.CPUIOWait, 1),
-		checkNum("cpu_steal", r.CPUSteal, 1), checkNum("mem_total_gb", r.MemTotalGB, 1<<16),
-		checkNum("mem_private_gb", r.MemPrivateGB, 1<<16), checkNum("mem_private_peak_gb", r.MemPrivatePeakGB, 1<<16),
-		checkNum("page_cache_gb", r.PageCacheGB, 1<<16), checkNum("page_cache_low_gb", r.PageCacheLowGB, 1<<16),
-		checkNum("refaults_s", r.RefaultsS, 1e8), checkNum("disk_read_mb_s", r.DiskReadMBs, 1e6),
-		checkNum("disk_write_mb_s", r.DiskWriteMBs, 1e6), checkNum("free_gb", r.FreeGB, 1e6),
-		checkNum("lean_busy", r.LeanBusy, 1024), checkNum("lean_waiting", r.LeanWaiting, 10000), checkNum("sessions", r.Sessions, 1024),
+		fieldcheck.Num("period_s", r.PeriodS, 600), fieldcheck.Num("cpu_busy", r.CPUBusy, 1), fieldcheck.Num("cpu_iowait", r.CPUIOWait, 1),
+		fieldcheck.Num("cpu_steal", r.CPUSteal, 1), fieldcheck.Num("mem_total_gb", r.MemTotalGB, 1<<16),
+		fieldcheck.Num("mem_private_gb", r.MemPrivateGB, 1<<16), fieldcheck.Num("mem_private_peak_gb", r.MemPrivatePeakGB, 1<<16),
+		fieldcheck.Num("page_cache_gb", r.PageCacheGB, 1<<16), fieldcheck.Num("page_cache_low_gb", r.PageCacheLowGB, 1<<16),
+		fieldcheck.Num("refaults_s", r.RefaultsS, 1e8), fieldcheck.Num("disk_read_mb_s", r.DiskReadMBs, 1e6),
+		fieldcheck.Num("disk_write_mb_s", r.DiskWriteMBs, 1e6), fieldcheck.Num("free_gb", r.FreeGB, 1e6),
+		fieldcheck.Num("lean_busy", r.LeanBusy, 1024), fieldcheck.Num("lean_waiting", r.LeanWaiting, 10000), fieldcheck.Num("sessions", r.Sessions, 1024),
 	}
 	if r.PeriodS < 10 {
 		errs = append(errs, errors.New("period_s: 10 to 600"))
 	}
 	if r.PSI != nil {
-		errs = append(errs, checkNum("psi.cpu", r.PSI.CPU, 1), checkNum("psi.memory", r.PSI.Memory, 1), checkNum("psi.io", r.PSI.IO, 1))
+		errs = append(errs, fieldcheck.Num("psi.cpu", r.PSI.CPU, 1), fieldcheck.Num("psi.memory", r.PSI.Memory, 1), fieldcheck.Num("psi.io", r.PSI.IO, 1))
 	}
 	for i, d := range append(append([]float64{}, r.LeanRunsS...), r.LeanWaitsS...) {
-		errs = append(errs, checkNum(fmt.Sprintf("lean durations[%d]", i), d, 86400))
+		errs = append(errs, fieldcheck.Num(fmt.Sprintf("lean durations[%d]", i), d, 86400))
 	}
 	return errors.Join(errs...)
 }

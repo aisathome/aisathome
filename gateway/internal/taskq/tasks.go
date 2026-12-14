@@ -1,4 +1,4 @@
-// Science task queue: a project's task queue lives in
+// Package taskq is the science task queue: a project's task queue lives in
 // the gateway. The project's tools submit tasks; workers claim the next queued task of their kinds
 // with a lease, renew it with heartbeats, and report a result or a failure. A lease that is not
 // renewed in time returns the task to the queue (or fails it after max_tries tries), so a worker
@@ -12,7 +12,7 @@
 // ends in an interruption when its worker gives the task back (`fail` with `requeue`: the
 // runner's SIGTERM path on a spot stop) — the next claim, by any worker, continues that try — or
 // when it expires and the same worker takes the task back within its hold (a stop without
-// SIGTERM, a gateway outage). Each continued try counts one interruption; at maxInterruptions a
+// SIGTERM, a gateway outage). Each continued try counts one interruption; at MaxInterruptions a
 // further give-back or expiry fails the task. A lease that expired on the last try waits for its
 // worker for the hold and fails if it does not come back.
 //
@@ -28,10 +28,10 @@
 //	POST /v1/projects/{id}/tasks/{task}/cancel      queued or leased -> cancelled (closed_by: what made it unnecessary)
 //	POST /v1/projects/{id}/tasks/{task}/max_tries   change an open task's max_tries (1-10, ≥ tries)
 //	POST /v1/projects/{id}/tasks/{task}/exported    a finished task is in the project's snapshot (optional)
-//	POST /v1/projects/{id}/tasks/{task}/order       change an open task's order (tasks_priority.go)
+//	POST /v1/projects/{id}/tasks/{task}/order       change an open task's order (priority.go)
 //
-// And without a key, the public fields of the projects that publish their queue (queue_public.go,
-// tasks_public.go): GET /v1/projects/{id}/queue and GET /v1/tasks.
+// And without a key, the public fields of the projects that publish their queue (queue.go,
+// public.go): GET /v1/projects/{id}/queue and GET /v1/tasks.
 //
 // The task schema: a task carries, written at its creation, its `kind` (the
 // claim key: one scaffold generation of a project, "p2m-v7", from the project's declared kinds, or
@@ -40,35 +40,35 @@
 // the gateway schedules nothing by them), a `labels` map of short public strings (trial, leaf, ...)
 // and a `hole_id`. `closed_by` comes with a task's end, when the task ended without work because
 // something else closed it (another task's id, or "reuse:<by>"). All of these are public. A task made
-// before them has none; its spec still says what the public views read for it (queue_public.go).
+// before them has none; its spec still says what the public views read for it (queue.go).
 //
 // Claim order (the operator's work priority, 2026-10-29; campaign priority 2026-12-06,
-// tasks_priority.go): tasks that were leased before and came back (an expired lease, a worker's
+// priority.go): tasks that were leased before and came back (an expired lease, a worker's
 // requeue) first, then by the priority of the task's campaign (higher first; 0 without one), then by
 // the task's `order` (lower first, default 0;
 // a project that runs its tasks in a planned sequence, such as prove2me's calibration leaves before
 // its comparison set), then oldest first. A claim names the kinds its worker runs
 // (`kinds`; none: any), so a worker never takes a task of a scaffold generation it does not have. A
-// task that came back is held for its last worker for the lease's hold (affinityWindow unless the
+// task that came back is held for its last worker for the lease's hold (AffinityWindow unless the
 // claim set hold_seconds; it has the checkpoint), then anyone may
 // claim it. A claim may name one task (`task`): a worker takes back the task whose lease it lost, to
 // resume from its own checkpoint. A claim with `waiting` (the worker only) takes nothing and answers
 // 204: the worker would claim but waits at its runner's slot gate for a model slot, and counts as an
-// active worker for the connector demand (connector_demand.go) as a claim would make it.
+// active worker for the connector demand (the gateway's connector_demand.go) as a claim would make it.
 //
 // Retention (replacing the export gate of 2026-10-27): the gateway keeps every
 // task. A finished task is never dropped and never makes create refuse a new one; `exported` is an
 // optional mark for a project's own snapshots and gates nothing. A task that ended at least the
 // project's task_compact_days ago (default 30) is compacted: its spec, events, lease, error and live
-// counts go, and what the public views show (tasks_public.go, queue_public.go) and the result stay.
+// counts go, and what the public views show (public.go, queue.go) and the result stay.
 // A compacted task keeps the spec's SHA-256 (spec_sha256), its title and creator, so a repeated
 // create of it is still recognised; a task made before the typed fields keeps the part of its spec
-// the public views read (legacySpecRef). Finished tasks not yet compacted that hold more than
+// the public views read (legacySpecRef). finished tasks not yet compacted that hold more than
 // maxFullBytes are compacted early, oldest first, so memory stays bounded either way.
 //
 // Re-creating a cancelled task: a create with repost_cancelled of the id of a cancelled task that
 // never ran (no worker ever claimed it: tries 0, no start, lease, result, interruption, hold, live
-// count or node, and not compacted; cancelledUnrun in tasks_store.go) replaces that task with the new
+// count or node, and not compacted; cancelledUnrun in store.go) replaces that task with the new
 // one, whatever its content: queued, a new place in creation order, nothing of the cancel kept, 201
 // as for a new task (and, for campaign_auto_finish, a new task: it reopens its finished campaign). A
 // project that withdrew queued work can post it again under its own ids, as it was or changed; only
@@ -85,11 +85,11 @@
 // change did not reach the disk answers 503 and changes nothing, so it may be repeated, and the
 // project's memory is dropped and read again at the next call or sweep, with no rollback to get
 // wrong. Two exceptions, information only: the classes of the nodes that served a running task's
-// requests (node_classes) and the live counts of its model calls (live, tasks_live.go) are noted in
+// requests (node_classes) and the live counts of its model calls (live, live.go) are noted in
 // memory and reach the disk with the task's next save (a heartbeat or its end).
 //
 // SPDX-License-Identifier: Apache-2.0
-package gateway
+package taskq
 
 import (
 	"encoding/json"
@@ -99,53 +99,45 @@ import (
 )
 
 const (
-	maxTaskCreateBody   = 128 << 10 // a create request (spec at most maxTaskSpec)
-	maxTaskSpec         = 64 << 10  // the opaque spec the worker needs
-	maxTaskControlBody  = 8 << 10   // claim, heartbeat, fail, cancel
-	maxTaskCompleteBody = 64 << 10  // a result: the score (≤ maxTaskScore) and the counts
-	maxTaskScore        = 16 << 10
+	MaxTaskSpec  = 64 << 10 // the opaque spec the worker needs
+	MaxTaskScore = 16 << 10
 
-	// maxOpenTasks bounds queued plus leased tasks per project; create refuses beyond it.
-	maxOpenTasks = 500
+	// MaxOpenTasks bounds queued plus leased tasks per project; create refuses beyond it.
+	MaxOpenTasks = 500
 	// Compaction of finished tasks (see Retention above): after the project's task_compact_days
-	// (default defaultCompactDays, at most maxCompactDays); earlier, oldest first, while the
-	// finished tasks not yet compacted hold more than maxFullBytes. At most maxCompactPerPass tasks
+	// (default DefaultCompactDays, at most MaxCompactDays); earlier, oldest first, while the
+	// finished tasks not yet compacted hold more than maxFullBytes. At most MaxCompactPerPass tasks
 	// a pass, so one call never waits for a long rewrite; the next sweep goes on.
-	defaultCompactDays = 30
-	maxCompactDays     = 3650
+	DefaultCompactDays = 30
+	MaxCompactDays     = 3650
 	maxFullBytes       = 64 << 20
-	maxCompactPerPass  = 200
+	MaxCompactPerPass  = 200
 
-	defaultLeaseSec = 600
-	minLeaseSec     = 30
-	maxLeaseSec     = 3600
-	defaultMaxTries = 3 // the runner's max_tries
-	maxMaxTries     = 10
-	// maxInterruptions: a task interrupted this often fails at its next give-back or expiry, so
+	// DefaultMaxTries is a task's max_tries when its create names none (the runner's own), and
+	// MaxMaxTries the most a task may have.
+	DefaultMaxTries = 3
+	MaxMaxTries     = 10
+	// MaxInterruptions: a task interrupted this often fails at its next give-back or expiry, so
 	// a task that keeps stopping its worker still ends.
-	maxInterruptions = 50
+	MaxInterruptions = 50
 	maxTaskEvents    = 20
-	// taskSweepEvery: expired leases return to the queue at least this often, and on every call.
-	taskSweepEvery = 30 * time.Second
-	// affinityWindow: a task that came back from a lease waits this long for its last worker,
+	// SweepEvery: expired leases return to the queue at least this often, and on every call.
+	SweepEvery = 30 * time.Second
+	// AffinityWindow: a task that came back from a lease waits this long for its last worker,
 	// which holds its checkpoint (2026-10-27: about 10 minutes).
-	affinityWindow = 10 * time.Minute
-	// maxTaskOrder bounds a task's order (Task.Order) either way.
-	maxTaskOrder = 1_000_000
-	// legacyMaxClass: a claim's max_class, from before the typed task schema removed the claim classes, is
-	// still taken (older clients) and means nothing now; its range is the old one.
-	legacyMaxClass = 6
+	AffinityWindow = 10 * time.Minute
+	// MaxTaskOrder bounds a task's order (Task.Order) either way.
+	MaxTaskOrder = 1_000_000
 
 	// The typed fields' bounds.
-	maxTaskNeeds       = 64  // ids in needs
-	maxTaskLabels      = 16  // entries in labels
-	maxTaskLabelValue  = 200 // bytes per label value
-	maxTaskClaimKinds  = 32  // kinds in one claim
-	maxProjectKinds    = 32  // kinds a project declares
+	MaxTaskNeeds       = 64  // ids in needs
+	MaxTaskLabels      = 16  // entries in labels
+	MaxTaskLabelValue  = 200 // bytes per label value
+	MaxProjectKinds    = 32  // kinds a project declares
 	maxTaskNodeClasses = 4   // node_classes kept per task
-	// kindOther: the kind every project may use without declaring it; the kind of every task made
+	// KindOther: the kind every project may use without declaring it; the kind of every task made
 	// before the typed task schema by prove2me.
-	kindOther = "other"
+	KindOther = "other"
 )
 
 // Task states.
@@ -158,11 +150,12 @@ const (
 )
 
 var (
-	queueStates = []string{TaskQueued, TaskLeased, TaskDone, TaskFailed, TaskCancelled}
-	// taskKindRe: a kind ("p2m-v7", "other") or a role ("outline", "hole"), also a label's key.
-	taskKindRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
-	// taskLabelKeyRe: a label's name.
-	taskLabelKeyRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	// States lists every state, in the order the views count them.
+	States = []string{TaskQueued, TaskLeased, TaskDone, TaskFailed, TaskCancelled}
+	// KindRe: a kind ("p2m-v7", "other") or a role ("outline", "hole"), also a label's key.
+	KindRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	// LabelKeyRe: a label's name.
+	LabelKeyRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 	// taskHoleRe: a hole's id (prove2me writes "h-" and 12 hex of its ledger key).
 	taskHoleRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._:-]{0,63}$`)
 	// taskClosedByRe: what closed a task's work: a task's id, or "reuse:<by>" with a library and a
@@ -208,11 +201,11 @@ type Task struct {
 	// Requeued: the task was leased before and came back to the queue; it is claimed first.
 	Requeued bool `json:"requeued,omitempty"`
 	// Order: the client's place for the task, lower first (claimOrder); 0 by default. It may be changed
-	// while the task is open (tasks_priority.go); PostedOrder then keeps the one it was created with,
+	// while the task is open (priority.go); PostedOrder then keeps the one it was created with,
 	// which a repeated create compares.
 	Order       int  `json:"order,omitempty"`
 	PostedOrder *int `json:"posted_order,omitempty"`
-	// Priority: the priority of the task's campaign (tasks_priority.go), higher claimed first. In the
+	// Priority: the priority of the task's campaign (priority.go), higher claimed first. In the
 	// list and get answers only; never stored.
 	Priority  int        `json:"priority,omitempty"`
 	Seq       int64      `json:"seq"` // creation order within the project
@@ -220,15 +213,15 @@ type Task struct {
 	UpdatedAt time.Time  `json:"updated_at"`
 	StartedAt *time.Time `json:"started_at,omitempty"` // the first claim
 	// NodeClasses: the classes (volunteer, pilot; trusted before 2026-11-20) of the nodes that served the task's model
-	// requests, as far as its worker named the task (X-Aisathome-Task, nodework.go).
+	// requests, as far as its worker named the task (X-Aisathome-Task, the gateway's nodework.go).
 	NodeClasses []string `json:"node_classes,omitempty"`
 	// Live: the gateway's own count of the model calls its worker named the task in, this try
-	// (tasks_live.go); the result's numbers, from the worker, stay the authoritative ones.
-	Live   *taskLive   `json:"live,omitempty"`
-	Lease  *taskLease  `json:"lease,omitempty"` // the current lease, or the last one when finished
+	// (live.go); the result's numbers, from the worker, stay the authoritative ones.
+	Live   *Live       `json:"live,omitempty"`
+	Lease  *Lease      `json:"lease,omitempty"` // the current lease, or the last one when finished
 	Result *TaskResult `json:"result,omitempty"`
 	Error  string      `json:"error,omitempty"` // the last failure, expiry or cancel reason
-	Events []taskEvent `json:"events,omitempty"`
+	Events []Event     `json:"events,omitempty"`
 	// PreferWorker holds a task that came back for its last worker until PreferUntil.
 	PreferWorker string     `json:"prefer_worker,omitempty"`
 	PreferUntil  *time.Time `json:"prefer_until,omitempty"`
@@ -242,25 +235,31 @@ type Task struct {
 	size int // bytes on disk, for maxFullBytes
 }
 
-type taskLease struct {
+// Size is the task's size on disk in bytes, as its last save or read left it.
+func (t *Task) Size() int { return t.size }
+
+// Lease is a worker's hold on a task: from its claim until it reports, gives the task back or stops
+// renewing it.
+type Lease struct {
 	ID          string    `json:"id,omitempty"` // only the claimer gets it; views leave it out
 	Worker      string    `json:"worker"`
 	TTLSec      int       `json:"ttl_seconds"`
 	Since       time.Time `json:"since"`
 	HeartbeatAt time.Time `json:"heartbeat_at"`
 	ExpiresAt   time.Time `json:"expires_at"`
-	HoldSec     *int      `json:"hold_seconds,omitempty"` // the claim's hold_seconds; absent: affinityWindow
+	HoldSec     *int      `json:"hold_seconds,omitempty"` // the claim's hold_seconds; absent: AffinityWindow
 }
 
 // hold: how long a task that came back from this lease waits for its worker.
-func (l *taskLease) hold() time.Duration {
+func (l *Lease) hold() time.Duration {
 	if l == nil || l.HoldSec == nil {
-		return affinityWindow
+		return AffinityWindow
 	}
 	return time.Duration(*l.HoldSec) * time.Second
 }
 
-type taskEvent struct {
+// Event is one entry of a task's history, the last maxTaskEvents of which it keeps.
+type Event struct {
 	At     time.Time `json:"at"`
 	What   string    `json:"what"` // created, claimed, expired, done, failed, requeued, cancelled, max_tries
 	Worker string    `json:"worker,omitempty"`
@@ -283,8 +282,8 @@ type TaskResult struct {
 	FinishedAt       time.Time       `json:"finished_at"`
 }
 
-// taskNew is a create request.
-type taskNew struct {
+// NewTask is a create request.
+type NewTask struct {
 	ID        string          `json:"id"`
 	Kind      string          `json:"kind"`
 	Title     string          `json:"title,omitempty"`
@@ -305,8 +304,8 @@ type taskNew struct {
 	RepostCancelled bool `json:"repost_cancelled,omitempty"`
 }
 
-// taskControl is the body of claim, heartbeat, complete, fail and cancel (the fields each needs).
-type taskControl struct {
+// Control is the body of claim, heartbeat, complete, fail and cancel (the fields each needs).
+type Control struct {
 	Worker   string      `json:"worker,omitempty"`
 	Lease    string      `json:"lease,omitempty"`
 	LeaseSec int         `json:"lease_seconds,omitempty"` // claim: the lease's TTL
@@ -318,24 +317,25 @@ type taskControl struct {
 	Task     string      `json:"task,omitempty"`          // claim: this task only (a worker taking its own back)
 	ClosedBy string      `json:"closed_by,omitempty"`     // complete, cancel: what made the task's work unnecessary
 	// HoldSec (claim): how long the task waits for this worker after its lease ends in a give-back or
-	// an expiry, 0 to affinityWindow seconds; absent: affinityWindow. 0 for a worker whose checkpoints
+	// an expiry, 0 to AffinityWindow seconds; absent: AffinityWindow. 0 for a worker whose checkpoints
 	// any worker can resume (the stateless spot runner keeps them in S3, 2026-11-12).
 	HoldSec *int `json:"hold_seconds,omitempty"`
 	// Waiting (claim): the worker would claim now but waits at its runner's slot gate for a model
 	// slot. Nothing is leased (204); the worker counts as active for the connector demand
-	// (connector_demand.go). Takes worker only. An older gateway refuses the field (400).
+	// (the gateway's connector_demand.go). Takes worker only. An older gateway refuses the field (400).
 	Waiting bool `json:"waiting,omitempty"`
 }
 
 func (t *Task) event(at time.Time, what, worker, note string) {
-	t.Events = append(t.Events, taskEvent{At: at, What: what, Worker: worker, Note: note})
+	t.Events = append(t.Events, Event{At: at, What: what, Worker: worker, Note: note})
 	if n := len(t.Events) - maxTaskEvents; n > 0 {
 		t.Events = slices.Delete(t.Events, 0, n)
 	}
 	t.UpdatedAt = at
 }
 
-func finished(state string) bool {
+// Finished reports whether a state is one a task ends in: done, failed or cancelled.
+func Finished(state string) bool {
 	return state == TaskDone || state == TaskFailed || state == TaskCancelled
 }
 
@@ -376,7 +376,7 @@ func (t *Task) summary() *Task {
 	c := t.view(false)
 	c.Events = nil
 	if c.Live != nil {
-		c.Live.Calls = nil // the task's own view lists them (tasks_live.go)
+		c.Live.Calls = nil // the task's own view lists them (live.go)
 	}
 	if c.Result != nil {
 		c.Result.Score = nil
