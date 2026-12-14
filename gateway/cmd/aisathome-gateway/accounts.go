@@ -125,6 +125,84 @@ address; "add" does not take em: ids, since only a sign-in can attach an address
 cx:<32 hex digits> (unclaimed: made by a connector's pilot for a user with no account yet).
 The running gateway picks up changes within seconds.`
 
+// accountsNeed is what a subcommand needs before it runs.
+type accountsNeed int
+
+const (
+	// needStore is the accounts store. It is opened before the command's arguments are checked, and
+	// opening it writes the accounts file.
+	needStore accountsNeed = iota
+	// needStateDir is a config with a state_dir. The command reads the gateway's state only: it needs
+	// no accounts file, nor the right to write it.
+	needStateDir
+	// needUsageLog is a config with a usage_log, and no accounts file either.
+	needUsageLog
+)
+
+// accountsCommand is one `accounts <command>`.
+type accountsCommand struct {
+	name    string
+	args    func(a []string) error // the argument check, which prints the usage when it fails; nil: run checks them
+	needs   accountsNeed
+	missing string // the error when the config has no state_dir or usage_log (needStateDir, needUsageLog)
+	run     func(c *accountsCall) error
+}
+
+// accountsCall is what a subcommand runs with.
+type accountsCall struct {
+	a     []string // the command and its arguments
+	out   io.Writer
+	usage func()
+	cfg   *gateway.Config       // nil with -file alone
+	store *gateway.AccountStore // nil unless the command needs the store
+}
+
+// accountsCommands are the subcommands, in the order of the usage text.
+var accountsCommands = []accountsCommand{
+	{name: "list", run: accountsList},
+	{name: "limit", args: exactArgs(1), run: accountsLimit},
+	{name: "close", args: exactArgs(0), run: accountsSignups},
+	{name: "open", args: exactArgs(0), run: accountsSignups},
+	{name: "add", args: exactArgs(1), run: accountsAdd},
+	{name: "signup", args: exactArgs(1), run: accountsSignup},
+	{name: "activate", args: exactArgs(1), run: accountsStatus},
+	{name: "waitlist", args: exactArgs(1), run: accountsStatus},
+	{name: "ban", args: banArgs, run: accountsBan},
+	{name: "username-clear", args: exactArgs(1), run: accountsUsernameClear},
+	{name: "contacts", args: atMostOneArg("contacts takes at most one account id"), run: accountsContacts},
+	{name: "contact-clear", args: exactArgs(1), run: accountsContactClear},
+	{name: "notice", run: accountsNotice},
+	{name: "nodes", run: accountsNodes},
+	{name: "node-revoke", args: exactArgs(1), run: accountsNodeRevoke},
+	{name: "node-clear", args: exactArgs(1), run: accountsNodeClear},
+	{name: "host-clear", args: exactArgs(3), run: accountsHostClear},
+	{name: "guard-log", args: atMostOneArg("guard-log takes at most one argument, a node"), needs: needStateDir,
+		missing: "guard-log needs -config with a state_dir: the gateway keeps the log there", run: accountsGuardLog},
+	{name: "model-check", args: atMostOneArg("model-check takes at most one argument, a node"), needs: needStateDir,
+		missing: "model-check needs -config with a state_dir: the gateway keeps its results there", run: accountsModelCheck},
+	{name: "replay-check", args: atMostOneArg("replay-check takes at most one argument, a node"), needs: needStateDir,
+		missing: "replay-check needs -config with a state_dir: the gateway keeps its results there", run: accountsReplayCheck},
+	{name: "node-checks", needs: needUsageLog, missing: "node-checks needs -config with a usage_log", run: accountsNodeChecks},
+	{name: "node-failures", needs: needStateDir,
+		missing: "node-failures needs -config with a state_dir: the gateway keeps its failure counts there", run: accountsNodeFailures},
+	{name: "credit-adjust", needs: needStateDir,
+		missing: "credit-adjust needs -config with a state_dir: the gateway keeps its ledger there", run: accountsCreditAdjust},
+	{name: "routing", args: exactArgs(1), run: accountsRouting},
+	{name: "chat-on-pilots", args: exactArgs(2), run: accountsChatOnPilots},
+	{name: "link", args: exactArgs(3), run: accountsLink},
+	{name: "unlink", args: exactArgs(3), run: accountsLink},
+}
+
+// findAccountsCommand is the subcommand of that name, nil if there is none.
+func findAccountsCommand(name string) *accountsCommand {
+	for i := range accountsCommands {
+		if accountsCommands[i].name == name {
+			return &accountsCommands[i]
+		}
+	}
+	return nil
+}
+
 func runAccounts(args []string, out, msg io.Writer) error {
 	fs := flag.NewFlagSet("accounts", flag.ContinueOnError)
 	fs.SetOutput(msg)
@@ -136,319 +214,351 @@ func runAccounts(args []string, out, msg io.Writer) error {
 	}
 	configSet := false
 	fs.Visit(func(f *flag.Flag) { configSet = configSet || f.Name == "config" })
-	path := *file
 	var cfg *gateway.Config // nil with -file alone: list then shows no limits or use
-	if path == "" || configSet {
+	if *file == "" || configSet {
 		c, err := loadConfig(*cfgPath)
 		if err != nil {
 			return err
 		}
 		cfg = &c
 	}
-	// guard-log reads the gateway's state_dir only: it needs no accounts file, nor the right to
-	// write it (opening the store writes it).
-	if a := fs.Args(); len(a) > 0 && a[0] == "guard-log" {
-		if len(a) > 2 {
-			fs.Usage()
-			return errors.New("guard-log takes at most one argument, a node")
-		}
-		if cfg == nil || cfg.StateDir == "" {
-			return errors.New("guard-log needs -config with a state_dir: the gateway keeps the log there")
-		}
-		node := ""
-		if len(a) == 2 {
-			node = a[1]
-		}
-		es, err := gateway.ReadGuardLog(cfg.StateDir, time.Now())
+	c := &accountsCall{a: fs.Args(), out: out, usage: fs.Usage, cfg: cfg}
+	var cmd *accountsCommand
+	if len(c.a) > 0 {
+		cmd = findAccountsCommand(c.a[0])
+	}
+	// The store is opened first, also with no command or an unknown one. The commands that read the
+	// gateway's state only run without it: they need no accounts file, nor the right to write it
+	// (opening the store writes it).
+	if cmd == nil || cmd.needs == needStore {
+		store, err := openAccountStore(*file, *cfgPath, cfg)
 		if err != nil {
 			return err
 		}
-		return printGuardLog(out, es, node)
+		c.store = store
 	}
-	// model-check reads the state_dir only, like guard-log.
-	if a := fs.Args(); len(a) > 0 && a[0] == "model-check" {
-		if len(a) > 2 {
-			fs.Usage()
-			return errors.New("model-check takes at most one argument, a node")
-		}
-		if cfg == nil || cfg.StateDir == "" {
-			return errors.New("model-check needs -config with a state_dir: the gateway keeps its results there")
-		}
-		st, err := gateway.ReadModelCheckState(cfg.StateDir)
-		if errors.Is(err, os.ErrNotExist) {
-			return errors.New("no model check results: model_check is off, or the gateway has not saved any yet")
-		} else if err != nil {
-			return err
-		}
-		node := ""
-		if len(a) == 2 {
-			node = a[1]
-		}
-		return printModelCheck(out, st, node, time.Now())
-	}
-	// replay-check reads the state_dir only, like model-check.
-	if a := fs.Args(); len(a) > 0 && a[0] == "replay-check" {
-		if len(a) > 2 {
-			fs.Usage()
-			return errors.New("replay-check takes at most one argument, a node")
-		}
-		if cfg == nil || cfg.StateDir == "" {
-			return errors.New("replay-check needs -config with a state_dir: the gateway keeps its results there")
-		}
-		st, err := gateway.ReadReplayState(cfg.StateDir)
-		if errors.Is(err, os.ErrNotExist) {
-			return errors.New("no replay check results: model_check.replay is off, or the gateway has not saved any yet")
-		} else if err != nil {
-			return err
-		}
-		node := ""
-		if len(a) == 2 {
-			node = a[1]
-		}
-		return printReplayCheck(out, st, node, time.Now())
-	}
-	if a := fs.Args(); len(a) > 0 && a[0] == "credit-adjust" {
-		if cfg == nil || cfg.StateDir == "" {
-			return errors.New("credit-adjust needs -config with a state_dir: the gateway keeps its ledger there")
-		}
-		return creditAdjust(out, cfg.StateDir, a[1:], time.Now())
-	}
-	if a := fs.Args(); len(a) > 0 && a[0] == "node-failures" {
-		if cfg == nil || cfg.StateDir == "" {
-			return errors.New("node-failures needs -config with a state_dir: the gateway keeps its failure counts there")
-		}
-		return nodeFailures(out, cfg.StateDir, a[1:], time.Now())
-	}
-	if a := fs.Args(); len(a) > 0 && a[0] == "node-checks" {
-		if cfg == nil || cfg.UsageLog == "" {
-			return errors.New("node-checks needs -config with a usage_log")
-		}
-		return nodeChecks(out, cfg.UsageLog, a[1:], time.Now())
-	}
-	if path == "" {
-		if cfg.Accounts == nil || cfg.Accounts.File == "" {
-			return fmt.Errorf("%s has no accounts.file; pass -file", *cfgPath)
-		}
-		path = cfg.Accounts.File
-	}
-	store, err := gateway.OpenAccountStore(path)
-	if err != nil {
-		return err
-	}
-	a := fs.Args()
-	if len(a) == 0 {
+	if len(c.a) == 0 {
 		fs.Usage()
 		return errors.New("no command")
 	}
-	need := func(n int) error {
+	if cmd == nil {
+		fs.Usage()
+		return fmt.Errorf("unknown command %q", c.a[0])
+	}
+	return cmd.call(c)
+}
+
+// openAccountStore opens the accounts file at path, or the config's when path is empty.
+func openAccountStore(path, cfgPath string, cfg *gateway.Config) (*gateway.AccountStore, error) {
+	if path == "" {
+		if cfg.Accounts == nil || cfg.Accounts.File == "" {
+			return nil, fmt.Errorf("%s has no accounts.file; pass -file", cfgPath)
+		}
+		path = cfg.Accounts.File
+	}
+	return gateway.OpenAccountStore(path)
+}
+
+// call checks the arguments, then what the command needs of the config, and runs it.
+func (cmd *accountsCommand) call(c *accountsCall) error {
+	if cmd.args != nil {
+		if err := cmd.args(c.a); err != nil {
+			c.usage()
+			return err
+		}
+	}
+	switch cmd.needs {
+	case needStateDir:
+		if c.cfg == nil || c.cfg.StateDir == "" {
+			return errors.New(cmd.missing)
+		}
+	case needUsageLog:
+		if c.cfg == nil || c.cfg.UsageLog == "" {
+			return errors.New(cmd.missing)
+		}
+	}
+	return cmd.run(c)
+}
+
+// exactArgs checks that a command got n arguments.
+func exactArgs(n int) func(a []string) error {
+	return func(a []string) error {
 		if len(a) != n+1 {
-			fs.Usage()
 			return fmt.Errorf("%s takes %d argument(s)", a[0], n)
 		}
 		return nil
 	}
-	switch a[0] {
-	case "list":
-		return listAccounts(out, store, cfg, time.Now())
-	case "limit":
-		if err := need(1); err != nil {
+}
+
+// atMostOneArg checks that a command got no argument or one; msg is the error otherwise.
+func atMostOneArg(msg string) func(a []string) error {
+	return func(a []string) error {
+		if len(a) > 2 {
+			return errors.New(msg)
+		}
+		return nil
+	}
+}
+
+// banArgs checks ban's arguments: an account id, and the rule it broke or nothing.
+func banArgs(a []string) error {
+	if len(a) == 3 {
+		return nil
+	}
+	return exactArgs(1)(a)
+}
+
+// optionalArg is the argument of a command that takes at most one, "" without it.
+func optionalArg(a []string) string {
+	if len(a) == 2 {
+		return a[1]
+	}
+	return ""
+}
+
+func accountsList(c *accountsCall) error {
+	return listAccounts(c.out, c.store, c.cfg, time.Now())
+}
+
+func accountsLimit(c *accountsCall) error {
+	n, err := strconv.Atoi(c.a[1])
+	if err != nil || n < 0 {
+		return fmt.Errorf("limit must be a number ≥ 0")
+	}
+	return c.store.SetMaxActive(n)
+}
+
+// accountsSignups is close and open.
+func accountsSignups(c *accountsCall) error {
+	return c.store.SetClosed(c.a[0] == "close")
+}
+
+func accountsAdd(c *accountsCall) error {
+	id := c.a[1]
+	if !strings.HasPrefix(id, "gh:") && !strings.HasPrefix(id, "google:") && !strings.HasPrefix(id, "test:") {
+		return fmt.Errorf("an id looks like gh:12345, google:<sub> or test:<name>")
+	}
+	return c.store.AddAccount(id, time.Now())
+}
+
+func accountsSignup(c *accountsCall) error {
+	if !strings.HasPrefix(c.a[1], "test:") {
+		return fmt.Errorf("signup takes test:<name> ids only; real accounts sign in themselves")
+	}
+	acct, err := c.store.SignIn(c.a[1], time.Now())
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(c.out, acct.Status)
+	return nil
+}
+
+// accountsStatus is activate and waitlist.
+func accountsStatus(c *accountsCall) error {
+	status := map[string]string{"activate": gateway.StatusActive, "waitlist": gateway.StatusWaitlisted}[c.a[0]]
+	return c.store.SetStatus(c.a[1], status)
+}
+
+func accountsBan(c *accountsCall) error {
+	a, store := c.a, c.store
+	if len(a) == 3 {
+		if err := store.BanAccount(a[1], a[2], time.Now()); err != nil {
 			return err
 		}
-		n, err := strconv.Atoi(a[1])
-		if err != nil || n < 0 {
-			return fmt.Errorf("limit must be a number ≥ 0")
+		acct, _, _ := store.Get(a[1])
+		n := 0
+		if acct.Ban != nil {
+			n = len(acct.Ban.Notices)
 		}
-		return store.SetMaxActive(n)
+		fmt.Fprintf(c.out, "banned; %d connector user(s) to tell by email, once, where the connector's ban_notices is on\n", n)
+		return nil
+	}
+	if err := store.BanAccount(a[1], "", time.Now()); errors.Is(err, gateway.ErrBanNeedsRule) {
+		return fmt.Errorf("%w: ban %s \"<rule>\"", err, a[1])
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
+func accountsUsernameClear(c *accountsCall) error {
+	return c.store.ClearUsername(c.a[1])
+}
+
+func accountsContacts(c *accountsCall) error {
+	return listContacts(c.out, c.store, optionalArg(c.a))
+}
+
+func accountsContactClear(c *accountsCall) error {
+	return c.store.ClearContact(c.a[1])
+}
+
+func accountsNotice(c *accountsCall) error {
+	a, store := c.a, c.store
+	switch {
+	case len(a) == 1:
+		n := store.Settings().Notice
+		if n == nil {
+			fmt.Fprintln(c.out, "no notice")
+			return nil
+		}
+		fmt.Fprintf(c.out, "%s (set %s)\n", n.Text, n.Set.Format("2006-01-02 15:04 UTC"))
+		return nil
+	case len(a) == 3 && a[1] == "set":
+		return store.SetNotice(a[2], time.Now())
+	case len(a) == 2 && a[1] == "clear":
+		return store.ClearNotice()
+	}
+	c.usage()
+	return errors.New(`notice takes set "<text>" (one argument: quote it) or clear`)
+}
+
+func accountsNodes(c *accountsCall) error {
+	a, store := c.a, c.store
+	if len(a) == 1 || a[1] == "list" {
+		return listNodes(c.out, store, time.Now())
+	}
+	switch a[1] {
 	case "close", "open":
-		if err := need(0); err != nil {
-			return err
+		if len(a) != 2 {
+			return errors.New("nodes close|open takes no argument")
 		}
-		return store.SetClosed(a[0] == "close")
-	case "add":
-		if err := need(1); err != nil {
-			return err
+		return store.SetNodesClosed(a[1] == "close")
+	case "limit":
+		if len(a) != 3 {
+			return errors.New("nodes limit takes one argument")
 		}
-		if !strings.HasPrefix(a[1], "gh:") && !strings.HasPrefix(a[1], "google:") && !strings.HasPrefix(a[1], "test:") {
-			return fmt.Errorf("an id looks like gh:12345, google:<sub> or test:<name>")
+		n, err := strconv.Atoi(a[2])
+		if err != nil || n < 1 {
+			return fmt.Errorf("the node limit must be a number ≥ 1 (use nodes close for none)")
 		}
-		return store.AddAccount(a[1], time.Now())
-	case "signup":
-		if err := need(1); err != nil {
-			return err
+		return store.SetMaxNodes(n)
+	case "per-account":
+		if len(a) != 3 {
+			return errors.New("nodes per-account takes one argument")
 		}
-		if !strings.HasPrefix(a[1], "test:") {
-			return fmt.Errorf("signup takes test:<name> ids only; real accounts sign in themselves")
-		}
-		acct, err := store.SignIn(a[1], time.Now())
+		n, err := countOrDefault(a[2], "the per-account node limit must be a number ≥ 1, or default")
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(out, acct.Status)
-		return nil
-	case "nodes":
-		if len(a) == 1 || a[1] == "list" {
-			return listNodes(out, store, time.Now())
-		}
-		switch a[1] {
-		case "close", "open":
-			if len(a) != 2 {
-				return errors.New("nodes close|open takes no argument")
-			}
-			return store.SetNodesClosed(a[1] == "close")
-		case "limit":
-			if len(a) != 3 {
-				return errors.New("nodes limit takes one argument")
-			}
-			n, err := strconv.Atoi(a[2])
-			if err != nil || n < 1 {
-				return fmt.Errorf("the node limit must be a number ≥ 1 (use nodes close for none)")
-			}
-			return store.SetMaxNodes(n)
-		case "per-account":
-			if len(a) != 3 {
-				return errors.New("nodes per-account takes one argument")
-			}
-			n := 0 // "default": the gateway's default, which may change with a release
-			if a[2] != "default" {
-				var err error
-				if n, err = strconv.Atoi(a[2]); err != nil || n < 1 {
-					return fmt.Errorf("the per-account node limit must be a number ≥ 1, or default")
-				}
-			}
-			return store.SetMaxNodesPerAccount(n)
-		case "anon":
-			switch {
-			case len(a) == 3 && (a[2] == "close" || a[2] == "open"):
-				return store.SetAnonClosed(a[2] == "close")
-			case len(a) == 4 && a[2] == "limit":
-				n := 0
-				if a[3] != "default" {
-					var err error
-					if n, err = strconv.Atoi(a[3]); err != nil || n < 1 {
-						return fmt.Errorf("the limit on nodes without an account must be a number ≥ 1, or default (nodes anon close for none)")
-					}
-				}
-				return store.SetMaxAnonNodes(n)
-			}
-			return errors.New("nodes anon takes close, open, or limit <n>|default")
-		}
-		fs.Usage()
-		return fmt.Errorf("unknown nodes command %q", a[1])
-	case "node-revoke":
-		if err := need(1); err != nil {
-			return err
-		}
-		return store.RevokeNode("", a[1])
-	case "node-clear":
-		if err := need(1); err != nil {
-			return err
-		}
-		return store.ClearNode(a[1])
-	case "host-clear":
-		if err := need(3); err != nil {
-			return err
-		}
-		return store.ClearHostHold(a[1], a[2], a[3])
-	case "username-clear":
-		if err := need(1); err != nil {
-			return err
-		}
-		return store.ClearUsername(a[1])
-	case "contacts":
-		if len(a) > 2 {
-			fs.Usage()
-			return errors.New("contacts takes at most one account id")
-		}
-		only := ""
-		if len(a) == 2 {
-			only = a[1]
-		}
-		return listContacts(out, store, only)
-	case "contact-clear":
-		if err := need(1); err != nil {
-			return err
-		}
-		return store.ClearContact(a[1])
-	case "notice":
-		switch {
-		case len(a) == 1:
-			n := store.Settings().Notice
-			if n == nil {
-				fmt.Fprintln(out, "no notice")
-				return nil
-			}
-			fmt.Fprintf(out, "%s (set %s)\n", n.Text, n.Set.Format("2006-01-02 15:04 UTC"))
-			return nil
-		case len(a) == 3 && a[1] == "set":
-			return store.SetNotice(a[2], time.Now())
-		case len(a) == 2 && a[1] == "clear":
-			return store.ClearNotice()
-		}
-		fs.Usage()
-		return errors.New(`notice takes set "<text>" (one argument: quote it) or clear`)
-	case "routing":
-		if err := need(1); err != nil {
-			return err
-		}
-		if a[1] != gateway.RoutingOwnOnly && a[1] != "any" {
-			return fmt.Errorf("routing is %s or any", gateway.RoutingOwnOnly)
-		}
-		routing := "" // any
-		if a[1] == gateway.RoutingOwnOnly {
-			routing = gateway.RoutingOwnOnly
-		}
-		return store.SetRouting(routing)
-	case "chat-on-pilots":
-		if err := need(2); err != nil {
-			return err
-		}
-		if a[2] != "on" && a[2] != "off" {
-			return errors.New("chat-on-pilots takes on or off")
-		}
-		serve := gateway.ServeScience // what the account's machines serve, its nodes and pilots alike
-		if a[2] == "on" {
-			serve = gateway.ServeChat
-		}
-		return store.SetServe(a[1], serve)
-	case "link", "unlink":
-		if err := need(3); err != nil {
-			return err
-		}
-		if a[0] == "unlink" {
-			return store.Unlink(a[1], a[2], a[3])
-		}
-		return store.Link(a[1], a[2], a[3], time.Now())
-	case "ban":
-		if len(a) == 3 {
-			if err := store.BanAccount(a[1], a[2], time.Now()); err != nil {
-				return err
-			}
-			acct, _, _ := store.Get(a[1])
-			n := 0
-			if acct.Ban != nil {
-				n = len(acct.Ban.Notices)
-			}
-			fmt.Fprintf(out, "banned; %d connector user(s) to tell by email, once, where the connector's ban_notices is on\n", n)
-			return nil
-		}
-		if err := need(1); err != nil {
-			return err
-		}
-		if err := store.BanAccount(a[1], "", time.Now()); errors.Is(err, gateway.ErrBanNeedsRule) {
-			return fmt.Errorf("%w: ban %s \"<rule>\"", err, a[1])
-		} else if err != nil {
-			return err
-		}
-		return nil
-	case "activate", "waitlist":
-		if err := need(1); err != nil {
-			return err
-		}
-		status := map[string]string{"activate": gateway.StatusActive, "waitlist": gateway.StatusWaitlisted}[a[0]]
-		return store.SetStatus(a[1], status)
+		return store.SetMaxNodesPerAccount(n)
+	case "anon":
+		return accountsNodesAnon(c)
 	}
-	fs.Usage()
-	return fmt.Errorf("unknown command %q", a[0])
+	c.usage()
+	return fmt.Errorf("unknown nodes command %q", a[1])
+}
+
+// accountsNodesAnon is nodes anon: the nodes without an account.
+func accountsNodesAnon(c *accountsCall) error {
+	a, store := c.a, c.store
+	switch {
+	case len(a) == 3 && (a[2] == "close" || a[2] == "open"):
+		return store.SetAnonClosed(a[2] == "close")
+	case len(a) == 4 && a[2] == "limit":
+		n, err := countOrDefault(a[3], "the limit on nodes without an account must be a number ≥ 1, or default (nodes anon close for none)")
+		if err != nil {
+			return err
+		}
+		return store.SetMaxAnonNodes(n)
+	}
+	return errors.New("nodes anon takes close, open, or limit <n>|default")
+}
+
+// countOrDefault reads a limit of 1 or more, or "default": 0, the gateway's default, which may
+// change with a release. msg is the error for anything else.
+func countOrDefault(s, msg string) (int, error) {
+	if s == "default" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 {
+		return 0, errors.New(msg)
+	}
+	return n, nil
+}
+
+func accountsNodeRevoke(c *accountsCall) error {
+	return c.store.RevokeNode("", c.a[1])
+}
+
+func accountsNodeClear(c *accountsCall) error {
+	return c.store.ClearNode(c.a[1])
+}
+
+func accountsHostClear(c *accountsCall) error {
+	return c.store.ClearHostHold(c.a[1], c.a[2], c.a[3])
+}
+
+func accountsGuardLog(c *accountsCall) error {
+	es, err := gateway.ReadGuardLog(c.cfg.StateDir, time.Now())
+	if err != nil {
+		return err
+	}
+	return printGuardLog(c.out, es, optionalArg(c.a))
+}
+
+func accountsModelCheck(c *accountsCall) error {
+	st, err := gateway.ReadModelCheckState(c.cfg.StateDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return errors.New("no model check results: model_check is off, or the gateway has not saved any yet")
+	} else if err != nil {
+		return err
+	}
+	return printModelCheck(c.out, st, optionalArg(c.a), time.Now())
+}
+
+func accountsReplayCheck(c *accountsCall) error {
+	st, err := gateway.ReadReplayState(c.cfg.StateDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return errors.New("no replay check results: model_check.replay is off, or the gateway has not saved any yet")
+	} else if err != nil {
+		return err
+	}
+	return printReplayCheck(c.out, st, optionalArg(c.a), time.Now())
+}
+
+func accountsNodeChecks(c *accountsCall) error {
+	return nodeChecks(c.out, c.cfg.UsageLog, c.a[1:], time.Now())
+}
+
+func accountsNodeFailures(c *accountsCall) error {
+	return nodeFailures(c.out, c.cfg.StateDir, c.a[1:], time.Now())
+}
+
+func accountsCreditAdjust(c *accountsCall) error {
+	return creditAdjust(c.out, c.cfg.StateDir, c.a[1:], time.Now())
+}
+
+func accountsRouting(c *accountsCall) error {
+	if c.a[1] != gateway.RoutingOwnOnly && c.a[1] != "any" {
+		return fmt.Errorf("routing is %s or any", gateway.RoutingOwnOnly)
+	}
+	routing := "" // any
+	if c.a[1] == gateway.RoutingOwnOnly {
+		routing = gateway.RoutingOwnOnly
+	}
+	return c.store.SetRouting(routing)
+}
+
+func accountsChatOnPilots(c *accountsCall) error {
+	if c.a[2] != "on" && c.a[2] != "off" {
+		return errors.New("chat-on-pilots takes on or off")
+	}
+	serve := gateway.ServeScience // what the account's machines serve, its nodes and pilots alike
+	if c.a[2] == "on" {
+		serve = gateway.ServeChat
+	}
+	return c.store.SetServe(c.a[1], serve)
+}
+
+// accountsLink is link and unlink.
+func accountsLink(c *accountsCall) error {
+	a := c.a
+	if a[0] == "unlink" {
+		return c.store.Unlink(a[1], a[2], a[3])
+	}
+	return c.store.Link(a[1], a[2], a[3], time.Now())
 }
 
 // listContacts prints the opted-in addresses (of one account with only), oldest consent first.
@@ -533,18 +643,31 @@ func printGuardLog(out io.Writer, es []gateway.GuardEvent, node string) error {
 	return nil
 }
 
+// checkMode says whether a check (the model check, the replay checks) only observes or withholds.
+func checkMode(observingSince time.Time, withhold bool, now time.Time) string {
+	if from := observingSince.Add(gateway.ModelCheckObserveFirst); withhold && now.Before(from) {
+		return "observe-only, withholding from " + from.UTC().Format("2006-01-02 15:04") + " UTC"
+	} else if withhold {
+		return "withholding (a failing node is held)"
+	}
+	return "observe-only"
+}
+
+// lastCheck is the verdict and time of the latest of a node's checks, "-" without any.
+func lastCheck(checks []gateway.ModelCheckResult) string {
+	if len(checks) == 0 {
+		return "-"
+	}
+	c := checks[len(checks)-1]
+	return c.Verdict + " " + c.At.UTC().Format("01-02 15:04")
+}
+
 // printModelCheck prints the model check's result per node, failing nodes first; with node set,
 // that node's checks one per line.
 func printModelCheck(out io.Writer, st *gateway.ModelCheckState, node string, now time.Time) error {
 	th := st.Thresholds
-	mode := "observe-only"
-	if from := st.ObservingSince.Add(gateway.ModelCheckObserveFirst); st.Withhold && now.Before(from) {
-		mode = "observe-only, withholding from " + from.UTC().Format("2006-01-02 15:04") + " UTC"
-	} else if st.Withhold {
-		mode = "withholding (a failing node is held)"
-	}
 	fmt.Fprintf(out, "model check: %s, observing since %s UTC; limits KL %.4f per check of %d prompts, %d confident flips over the window\n\n",
-		mode, st.ObservingSince.UTC().Format("2006-01-02 15:04"), th.MaxCheckKL, th.GroupSize, th.MaxFlips)
+		checkMode(st.ObservingSince, st.Withhold, now), st.ObservingSince.UTC().Format("2006-01-02 15:04"), th.MaxCheckKL, th.GroupSize, th.MaxFlips)
 	ids := make([]string, 0, len(st.Nodes))
 	for id := range st.Nodes {
 		if node == "" || id == node {
@@ -573,12 +696,7 @@ func printModelCheck(out io.Writer, st *gateway.ModelCheckState, node string, no
 		if !n.HeldAt.IsZero() {
 			r += " (held)"
 		}
-		last := "-"
-		if len(n.Checks) > 0 {
-			c := n.Checks[len(n.Checks)-1]
-			last = c.Verdict + " " + c.At.UTC().Format("01-02 15:04")
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d pass, %d fail\t%.4f\t%d\t%d\t%s\n", id, n.Operator, n.Model, r, n.Pass, n.Fail, worst, flips, n.Dropped, last)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d pass, %d fail\t%.4f\t%d\t%d\t%s\n", id, n.Operator, n.Model, r, n.Pass, n.Fail, worst, flips, n.Dropped, lastCheck(n.Checks))
 	}
 	tw.Flush()
 	if node != "" {
@@ -599,14 +717,39 @@ func printModelCheck(out io.Writer, st *gateway.ModelCheckState, node string, no
 // replays and groups with node).
 func printReplayCheck(out io.Writer, st *gateway.ReplayState, node string, now time.Time) error {
 	th := st.Thresholds
-	mode := "observe-only"
-	if from := st.ObservingSince.Add(gateway.ModelCheckObserveFirst); st.Withhold && now.Before(from) {
-		mode = "observe-only, withholding from " + from.UTC().Format("2006-01-02 15:04") + " UTC"
-	} else if st.Withhold {
-		mode = "withholding (a failing node is held)"
-	}
 	fmt.Fprintf(out, "replay checks: %s, source %s, observing since %s UTC; limits KL %.4f per group of %d replays, %d confident flips over the window\n\n",
-		mode, st.Source, st.ObservingSince.UTC().Format("2006-01-02 15:04"), th.MaxCheckKL, th.GroupSize, th.MaxFlips)
+		checkMode(st.ObservingSince, st.Withhold, now), st.Source, st.ObservingSince.UTC().Format("2006-01-02 15:04"), th.MaxCheckKL, th.GroupSize, th.MaxFlips)
+	printReplayModels(out, st)
+	ids := make([]string, 0, len(st.Nodes))
+	for id := range st.Nodes {
+		if node == "" || id == node {
+			ids = append(ids, id)
+		}
+	}
+	if node != "" && len(ids) == 0 {
+		return fmt.Errorf("no replay check results for node %s", node)
+	}
+	sort.Strings(ids)
+	fmt.Fprintln(out)
+	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "NODE\tOPERATOR\tMODEL\tRESULT\tGROUPS\tREPLAYS\tLARGEST KL\tFLIPS\tLAST GROUP")
+	for _, id := range ids {
+		n := st.Nodes[id]
+		r, worst, flips := n.Status(th)
+		if !n.HeldAt.IsZero() {
+			r += " (held)"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d pass, %d fail\t%d\t%.4f\t%d\t%s\n", id, n.Operator, n.Model, r, n.Pass, n.Fail, n.Replays, worst, flips, lastCheck(n.Checks))
+	}
+	tw.Flush()
+	if node != "" {
+		printReplayNode(out, node, st.Nodes[node])
+	}
+	return nil
+}
+
+// printReplayModels prints what was replayed per model, and its cost.
+func printReplayModels(out io.Writer, st *gateway.ReplayState) {
 	models := make([]string, 0, len(st.Models))
 	for m := range st.Models {
 		models = append(models, m)
@@ -621,88 +764,34 @@ func printReplayCheck(out io.Writer, st *gateway.ReplayState, node string, now t
 			s.FailedGroup, (time.Duration(s.ReferenceMs) * time.Millisecond).Round(time.Second))
 	}
 	tw.Flush()
-	ids := make([]string, 0, len(st.Nodes))
-	for id := range st.Nodes {
-		if node == "" || id == node {
-			ids = append(ids, id)
+}
+
+// printReplayNode prints one node's latest replays and judged groups.
+func printReplayNode(out io.Writer, node string, n *gateway.ReplayNode) {
+	fmt.Fprintf(out, "\nlatest replays of %s, oldest first:\n", node)
+	for _, o := range n.Recent {
+		kl := 0.0
+		if o.Positions > 0 {
+			kl = o.KLSum / float64(o.Positions)
 		}
+		fmt.Fprintf(out, "%s  request %s  reference %s  positions %d  KL %.4f  diverged at %d  flip %v\n", o.At.UTC().Format("2006-01-02 15:04:05"),
+			o.Req, o.Reference, o.Positions, kl, o.Diverge, o.Flip)
 	}
-	if node != "" && len(ids) == 0 {
-		return fmt.Errorf("no replay check results for node %s", node)
+	fmt.Fprintf(out, "\nlatest groups of %s, oldest first:\n", node)
+	for _, c := range n.Checks {
+		fmt.Fprintf(out, "%s  %s  KL %.4f  flips %d  positions %d", c.At.UTC().Format("2006-01-02 15:04:05"), c.Verdict, c.KL, c.Flips, c.Positions)
+		if len(c.Reasons) > 0 {
+			fmt.Fprintf(out, "  (%s)", strings.Join(c.Reasons, "; "))
+		}
+		fmt.Fprintln(out)
 	}
-	sort.Strings(ids)
-	fmt.Fprintln(out)
-	tw = tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "NODE\tOPERATOR\tMODEL\tRESULT\tGROUPS\tREPLAYS\tLARGEST KL\tFLIPS\tLAST GROUP")
-	for _, id := range ids {
-		n := st.Nodes[id]
-		r, worst, flips := n.Status(th)
-		if !n.HeldAt.IsZero() {
-			r += " (held)"
-		}
-		last := "-"
-		if len(n.Checks) > 0 {
-			c := n.Checks[len(n.Checks)-1]
-			last = c.Verdict + " " + c.At.UTC().Format("01-02 15:04")
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d pass, %d fail\t%d\t%.4f\t%d\t%s\n", id, n.Operator, n.Model, r, n.Pass, n.Fail, n.Replays, worst, flips, last)
-	}
-	tw.Flush()
-	if node != "" {
-		n := st.Nodes[node]
-		fmt.Fprintf(out, "\nlatest replays of %s, oldest first:\n", node)
-		for _, o := range n.Recent {
-			kl := 0.0
-			if o.Positions > 0 {
-				kl = o.KLSum / float64(o.Positions)
-			}
-			fmt.Fprintf(out, "%s  request %s  reference %s  positions %d  KL %.4f  diverged at %d  flip %v\n", o.At.UTC().Format("2006-01-02 15:04:05"),
-				o.Req, o.Reference, o.Positions, kl, o.Diverge, o.Flip)
-		}
-		fmt.Fprintf(out, "\nlatest groups of %s, oldest first:\n", node)
-		for _, c := range n.Checks {
-			fmt.Fprintf(out, "%s  %s  KL %.4f  flips %d  positions %d", c.At.UTC().Format("2006-01-02 15:04:05"), c.Verdict, c.KL, c.Flips, c.Positions)
-			if len(c.Reasons) > 0 {
-				fmt.Fprintf(out, "  (%s)", strings.Join(c.Reasons, "; "))
-			}
-			fmt.Fprintln(out)
-		}
-	}
-	return nil
 }
 
 // listNodes prints every account's node tokens, the held nodes, what their guard matched and the
 // node settings.
 func listNodes(out io.Writer, store *gateway.AccountStore, now time.Time) error {
 	holds, settings := store.NodeHolds(), store.Settings()
-	held := map[string]gateway.NodeHold{}
-	for _, p := range holds {
-		held[p.Node] = p
-	}
-	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NODE\tACCOUNT\tNAME\tCREATED\tHELD")
-	total, anon := 0, 0
-	for _, a := range store.Accounts() {
-		for _, n := range a.Nodes {
-			if strings.HasPrefix(a.ID, "ax:") {
-				anon++
-			} else {
-				total++
-			}
-			p := "-"
-			if q, ok := held[n.ID]; ok {
-				p = holdLine(q)
-				delete(held, n.ID)
-			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", n.ID, a.ID, n.Name, n.Created.Format("2006-01-02"), p)
-		}
-	}
-	for _, q := range holds { // held nodes of config tokens, or of revoked tokens
-		if _, ok := held[q.Node]; ok {
-			fmt.Fprintf(tw, "%s\t%s\t\t\t%s\n", q.Node, q.Operator, holdLine(q))
-		}
-	}
-	tw.Flush()
+	total, anon := printNodeTokens(out, store.Accounts(), holds)
 	if len(holds) > 0 {
 		fmt.Fprintln(out, "\nWhat the guards matched (a piece of the node's answer, secrets redacted, kept 14 days):")
 		for _, q := range holds {
@@ -711,19 +800,7 @@ func listNodes(out io.Writer, store *gateway.AccountStore, now time.Time) error 
 		}
 	}
 	if hh := store.HostHolds(now); len(hh) > 0 {
-		fmt.Fprintln(out, "\nHeld connector hosts and users (a pilot bound to one ends at once, its credit withheld;"+
-			" host-clear, or node-clear <pilot>, lifts it):")
-		tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "CONNECTOR\tKIND\tID\tRULE\tPILOT\tSINCE (UTC)\tUNTIL (UTC)")
-		for _, h := range hh {
-			until := "cleared"
-			if h.Until != nil {
-				until = h.Until.UTC().Format("2006-01-02 15:04")
-			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", h.Connector, h.Kind, h.ID, h.Rule, h.Pilot,
-				h.At.UTC().Format("2006-01-02 15:04"), until)
-		}
-		tw.Flush()
+		printHostHolds(out, hh)
 	}
 	state, routing := "open", "any"
 	if settings.NodesClosed {
@@ -747,6 +824,56 @@ func listNodes(out io.Writer, store *gateway.AccountStore, now time.Time) error 
 	return nil
 }
 
+// printNodeTokens prints the table of node tokens and held nodes. It returns the number of tokens of
+// accounts, and of nodes without an account.
+func printNodeTokens(out io.Writer, accounts []gateway.Account, holds []gateway.NodeHold) (total, anon int) {
+	held := map[string]gateway.NodeHold{}
+	for _, p := range holds {
+		held[p.Node] = p
+	}
+	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "NODE\tACCOUNT\tNAME\tCREATED\tHELD")
+	for _, a := range accounts {
+		for _, n := range a.Nodes {
+			if strings.HasPrefix(a.ID, "ax:") {
+				anon++
+			} else {
+				total++
+			}
+			p := "-"
+			if q, ok := held[n.ID]; ok {
+				p = holdLine(q)
+				delete(held, n.ID)
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", n.ID, a.ID, n.Name, n.Created.Format("2006-01-02"), p)
+		}
+	}
+	for _, q := range holds { // held nodes of config tokens, or of revoked tokens
+		if _, ok := held[q.Node]; ok {
+			fmt.Fprintf(tw, "%s\t%s\t\t\t%s\n", q.Node, q.Operator, holdLine(q))
+		}
+	}
+	tw.Flush()
+	return total, anon
+}
+
+// printHostHolds prints the held connector hosts and users.
+func printHostHolds(out io.Writer, hh []gateway.HostHold) {
+	fmt.Fprintln(out, "\nHeld connector hosts and users (a pilot bound to one ends at once, its credit withheld;"+
+		" host-clear, or node-clear <pilot>, lifts it):")
+	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "CONNECTOR\tKIND\tID\tRULE\tPILOT\tSINCE (UTC)\tUNTIL (UTC)")
+	for _, h := range hh {
+		until := "cleared"
+		if h.Until != nil {
+			until = h.Until.UTC().Format("2006-01-02 15:04")
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", h.Connector, h.Kind, h.ID, h.Rule, h.Pilot,
+			h.At.UTC().Format("2006-01-02 15:04"), until)
+	}
+	tw.Flush()
+}
+
 // listAccounts prints the accounts, the sign-up state and, with a config, the per-account
 // limits, each account's use today and its use over all time.
 func listAccounts(out io.Writer, store *gateway.AccountStore, cfg *gateway.Config, now time.Time) error {
@@ -766,32 +893,7 @@ func listAccounts(out io.Writer, store *gateway.AccountStore, cfg *gateway.Confi
 	if err != nil {
 		return err
 	}
-	active := 0
-	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	head := []string{"ID", "STATE", "KEYS"}
-	if used != nil {
-		head = append(head, "USED TODAY")
-	}
-	head = append(head, "CREATED", "USERNAME")
-	if cfg != nil { // without a config the usage log is unknown: the columns are left out
-		head = append(head, "REQUESTS", "TOKENS", "LAST USED")
-	}
-	fmt.Fprintln(tw, strings.Join(head, "\t"))
-	for _, x := range accounts {
-		if x.Status == gateway.StatusActive {
-			active++
-		}
-		row := []string{x.ID, x.Status, strconv.Itoa(len(x.Keys))}
-		if used != nil {
-			row = append(row, thousands(used[x.ID]))
-		}
-		row = append(row, x.Created.Format("2006-01-02"), strconv.Quote(x.Username))
-		if cfg != nil {
-			row = append(row, totalsColumns(totals, x.ID)...)
-		}
-		fmt.Fprintln(tw, strings.Join(row, "\t"))
-	}
-	tw.Flush()
+	active := printAccounts(out, accounts, used, totals, cfg != nil)
 	state := "open"
 	if settings.Closed {
 		state = "closed"
@@ -813,6 +915,37 @@ func listAccounts(out io.Writer, store *gateway.AccountStore, cfg *gateway.Confi
 	// The summary stays the last line: the browser tests (and scripts) read it there.
 	fmt.Fprintf(out, "%d of %d active, %d accounts in total; sign-up is %s\n", active, settings.MaxActive, len(accounts), state)
 	return nil
+}
+
+// printAccounts prints the table of accounts and returns how many are active. USED TODAY is left out
+// when used is nil, and the usage log's columns without a config (withTotals false).
+func printAccounts(out io.Writer, accounts []gateway.Account, used map[string]int64, totals map[string]gateway.AccountTotals, withTotals bool) (active int) {
+	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	head := []string{"ID", "STATE", "KEYS"}
+	if used != nil {
+		head = append(head, "USED TODAY")
+	}
+	head = append(head, "CREATED", "USERNAME")
+	if withTotals { // without a config the usage log is unknown: the columns are left out
+		head = append(head, "REQUESTS", "TOKENS", "LAST USED")
+	}
+	fmt.Fprintln(tw, strings.Join(head, "\t"))
+	for _, x := range accounts {
+		if x.Status == gateway.StatusActive {
+			active++
+		}
+		row := []string{x.ID, x.Status, strconv.Itoa(len(x.Keys))}
+		if used != nil {
+			row = append(row, thousands(used[x.ID]))
+		}
+		row = append(row, x.Created.Format("2006-01-02"), strconv.Quote(x.Username))
+		if withTotals {
+			row = append(row, totalsColumns(totals, x.ID)...)
+		}
+		fmt.Fprintln(tw, strings.Join(row, "\t"))
+	}
+	tw.Flush()
+	return active
 }
 
 // readTotals sums each account's use over all time from the usage log of cfg. A nil map means
