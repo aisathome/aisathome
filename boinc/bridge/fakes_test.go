@@ -43,9 +43,12 @@ type fakeGW struct {
 	createSt int // answer POST .../pilots with this status instead
 	// chatHosts: the target hosts of the next chat pilots, in turn; none left answers 409.
 	chatHosts []string
-	answerSt  int // answer POST .../requests/{rid} with this status instead
-	n         int
-	now       func() time.Time
+	// hostTier: the tier a chat pilot for a host gets instead of the one asked for (its card's, as the
+	// gateway's chatTier picks it).
+	hostTier map[string]string
+	answerSt int // answer POST .../requests/{rid} with this status instead
+	n        int
+	now      func() time.Time
 }
 
 func newFakeGW(t *testing.T, now func() time.Time) (*fakeGW, string) {
@@ -97,6 +100,9 @@ func newFakeGW(t *testing.T, now func() time.Time) (*fakeGW, string) {
 				return
 			}
 			p.TargetUser, p.TargetHost, f.chatHosts = "u"+f.chatHosts[0], f.chatHosts[0], f.chatHosts[1:]
+			if t, ok := f.hostTier[p.TargetHost]; ok {
+				p.Tier = t
+			}
 		}
 		f.pilots[id] = p
 		f.order = append(f.order, id)

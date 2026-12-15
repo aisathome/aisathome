@@ -1164,7 +1164,7 @@ gateway and the BOINC bridge both use ([PROTOCOL.md](../protocol/PROTOCOL.md), "
 | Call | What |
 |---|---|
 | `GET /v1/connectors/{id}/demand` | How many pilots to create now (`pilots_wanted`), how many unsent ones to cancel (`cancel_unsent`), the `unsent_buffer`, and the numbers behind them (below); with `pilot_tiers`, the same per tier in `tiers` |
-| `POST /v1/connectors/{id}/pilots` `{"deadline": "<RFC 3339>", "tier": "<name>", "chat": false}` | Create a pilot: `{"pilot": {...}, "credential": "pc-…"}`, 201. The credential is shown only here; only its SHA-256 is stored. `tier` is one of `pilot_tiers` (none given: the largest, so a connector from before tiers keeps working; an unknown one, or any for a connector without tiers, 400); the record keeps it as `tier`. `"chat": true` makes a chat pilot, with the host it is for as `target_user` and `target_host` (409 when there is none; "Chat pilots" below). 409 at `max_pilots`, 429 over `mint_per_hour` |
+| `POST /v1/connectors/{id}/pilots` `{"deadline": "<RFC 3339>", "tier": "<name>", "chat": false}` | Create a pilot: `{"pilot": {...}, "credential": "pc-…"}`, 201. The credential is shown only here; only its SHA-256 is stored. `tier` is one of `pilot_tiers` (none given: the largest, so a connector from before tiers keeps working; an unknown one, or any for a connector without tiers, 400); the record keeps it as `tier`. `"chat": true` makes a chat pilot, with the host it is for as `target_user` and `target_host` (409 when there is none; "Chat pilots" below), in that host's larger tier if it ran one; the connector makes it in the answer's `tier`. 409 at `max_pilots`, 429 over `mint_per_hour` |
 | `GET /v1/connectors/{id}/pilots?state=&limit=` | Its pilots, newest first (`limit` 1-500, default 100) |
 | `GET /v1/connectors/{id}/pilots/{pid}` | One pilot: `tier` (with `pilot_tiers`), state, deadline, user/host/team, `account` (`linked` or `unclaimed`, never which), times, `close_reason`, `end_reason`, `connections`, `served_seconds`, `requests` (answers that went to the client, whole or in part), `failed` (the others), `self_served`, `tokens`, `metered_credit`, `credit`, `withheld`, `agent` |
 | `POST /v1/connectors/{id}/pilots/{pid}/bind` `{"user", "host", "team"}` | Who runs it: the connector's own ids (1-64 letters, digits, `.`, `_`, `:` or `-`; never an address). Binding again with the same ids changes nothing; other ids, or an ended pilot, get 409. Answer: `{"pilot": {...}}`; when the host (or, with `hold_users`, the user) is held, the pilot is ended at once (`state` `ended`, `end_reason` `host held: <rule>`, `withheld` set): the bind still succeeds, since BOINC has already sent the work unit |
@@ -1496,8 +1496,12 @@ chat.cancel        = also those unsent whose target may no longer have one, and 
                      next goes to the other host)
 chat.pilots_wanted = min(max(0, chat.pilots − chat.outstanding), what mint_per_hour and max_pilots
                      leave after pilots_wanted)
-chat.tier          = the tier to make them in: the smallest ("" without tiers)
+chat.tier          = the tier to ask for them in: the smallest ("" without tiers)
 ```
+
+A chat pilot gets the largest tier one of its target host's pilots connected with, when that is
+larger than the one asked for (a pilot connects only after its own check of the card, so the card
+runs that tier); the created pilot's `tier` says which, and the connector makes it in that tier.
 
 `chat.cancel` lists pilot ids; `chat.hosts` counts the target hosts. Chat pilots count in `pilots`
 and against `max_pilots` and `mint_per_hour` as any pilot does. None of this is a privacy
@@ -1512,15 +1516,24 @@ that can serve what is waiting:
   `min_node_ctx` first, each on the slots with the least context that clears its floor;
 - the sessions left need pilots of the smallest tier whose context clears the project's floor (a
   floor no tier clears asks for none); per tier, ceil(sessions left / `sessions_per_slot`); chat
-  pilots are made in the smallest tier, outside these numbers;
+  pilots are outside these numbers;
 - `max_pilots` and the spend cap cut the total target from the smallest tiers first: what only a
   larger tier can do keeps its pilots;
-- a tier's outstanding pilots cover its own target, and a larger tier's surplus covers a smaller
-  tier's need (the larger needs first, each from the closest larger tier; never the reverse); what
-  is left is that tier's `pilots_wanted`;
-- the shared limits (`unsent_buffer − unsent`, `mint_per_hour` left, and `max_pilots −
-  outstanding`) go to the largest tier first; a tier's `cancel_unsent` is its unsent pilots that no
-  tier's target uses.
+- the pilots a machine took (bound, connected, disconnected) cover their own tier's target, and a
+  larger tier's surplus covers a smaller tier's need (the larger needs first, each from the closest
+  larger tier; never the reverse);
+- the need left is offered as unsent pilots, one per unit of need, in the need's tier or a larger
+  one: a larger tier's pilot serves it too, but only a machine whose card has that tier can take it.
+  The unsent pilots cover it first (a need from its own tier's, then the closest larger tier's, the
+  larger needs first) and are kept whichever tier they are in; a tier's `cancel_unsent` is its
+  unsent pilots that cover nothing;
+- what is still needed is `pilots_wanted`, within the shared limits (`unsent_buffer − unsent`,
+  `mint_per_hour` left, and `max_pilots − outstanding`), the largest tier's need first: each new
+  pilot in the tier, of the need's own and the larger ones, with the fewest offers for that need (the
+  smallest on a tie). A standard need of two is offered as one standard and one big pilot, and as
+  machines take them the next keep the two even: a 24 GB card finds big pilots for work the
+  standard tier can do, and a 16 GB card still finds standard ones. A unit of need is never offered
+  in two tiers at once, where two machines could take both and one would sit idle.
 
 The top-level `target`, `pilots_wanted` and `cancel_unsent` are the tiers' sums, and `tiers` has
 each: `{"standard": {"ctx", "target", "pilots_wanted", "cancel_unsent", "outstanding", "unsent", "unconnected"},

@@ -653,6 +653,101 @@ func TestBridgeTiersEndToEnd(t *testing.T) {
 	}
 }
 
+// TestBridgeStandardNeedInBothTiersEndToEnd: work with no floor needs only the standard tier, and the
+// gateway offers it in both apps. A 24 GB host (it may run both apps) takes the big work unit, a 16 GB
+// host the standard one, and as hosts take them the bridge makes the next in the tier that was taken; the
+// work units never outnumber the pilots wanted.
+func TestBridgeStandardNeedInBothTiersEndToEnd(t *testing.T) {
+	t.Parallel()
+	clk := &e2eClock{}
+	const shortKey = "ak-short-project-key-012345678"
+	a := newAcctRigNodes(t, 100, nil, func(c *gateway.Config) {
+		c.Projects = []gateway.Project{{ID: "short", KeySHA256: []string{sha(shortKey)}, AgentOK: true, PilotProbationOK: true}}
+		c.Connectors = []gateway.Connector{{ID: "boinc", KeySHA256: []string{sha(connectorKey)}, MaxPilots: 5, UnsentBuffer: 2,
+			PilotTiers: []gateway.PilotTier{{Name: "standard", Ctx: 81920}, {Name: "big", Ctx: 196608}}}}
+		c.PilotsNow = clk.now
+	})
+	ctx := context.Background()
+	sim := newBoincSim()
+	big := bridge.RemoteFile{URL: "https://models.test/iq4.gguf", NBytes: 14252845984, MD5: strings.Repeat("a", 32)}
+	std := bridge.RemoteFile{URL: "https://models.test/q3.gguf", NBytes: 13146393504, MD5: strings.Repeat("b", 32)}
+	cfg := bridge.Config{Gateway: a.gw.URL, Connector: "boinc", KeyFile: "unused", Batch: 1, ProjectDir: t.TempDir(),
+		Tiers:  []bridge.Tier{{Name: "big", App: "pilot", Model: big}, {Name: "standard", App: "pilot_std", Model: std}},
+		WebURL: "http://boinc.test/proj/"}
+	b, err := bridge.New(cfg, connectorKey, sim, sim, sim, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Now = clk.now
+	for i := range 8 { // four standard pilots' worth
+		task := map[string]any{"id": fmt.Sprintf("short-%d", i), "kind": "other", "created_by": "owner", "spec": map[string]any{"task": i}}
+		if code, out := taskCall(t, a, "POST", "/v1/projects/short/tasks", shortKey, task); code != 201 {
+			t.Fatalf("task: %d %v", code, out)
+		}
+		if code, out := taskCall(t, a, "POST", "/v1/projects/short/tasks/claim", shortKey, map[string]any{"worker": fmt.Sprintf("w%d", i)}); code != 200 {
+			t.Fatalf("claim: %d %v", code, out)
+		}
+	}
+	// unsent: the unsent work units by app; send gives a host the first unsent one of apps.
+	unsent := func() map[string][]string {
+		out := map[string][]string{}
+		for id, j := range sim.jobs {
+			if j.ServerState == bridge.ServerStateUnsent {
+				out[j.App] = append(out[j.App], id)
+			}
+		}
+		return out
+	}
+	send := func(host int64, apps ...string) string {
+		t.Helper()
+		for _, app := range apps {
+			if ids := unsent()[app]; len(ids) > 0 {
+				sim.setJob(ids[0], bridge.Job{App: app, HasResult: true, ServerState: bridge.ServerStateInProgress, User: host, Host: host, Sent: clk.now()})
+				if err := b.Sync(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if p := a.pilotRecord(t, ids[0]); p["state"] != gateway.PilotBound || p["tier"] != map[string]string{"pilot": "big", "pilot_std": "standard"}[app] {
+					t.Fatalf("after BOINC sent it: %v", p)
+				}
+				return app
+			}
+		}
+		return ""
+	}
+	pass := func(wantStd, wantBig int) {
+		t.Helper()
+		clk.add(time.Minute)
+		if err := b.Demand(ctx); err != nil {
+			t.Fatal(err)
+		}
+		u := unsent()
+		if len(u["pilot_std"]) != wantStd || len(u["pilot"]) != wantBig {
+			t.Fatalf("unsent work units %v, want %d standard and %d big", u, wantStd, wantBig)
+		}
+		open := 0
+		for id := range sim.works {
+			if a.pilotRecord(t, id)["state"] != gateway.PilotEnded {
+				open++
+			}
+		}
+		if open > 4 {
+			t.Fatalf("%d pilots for four pilots' worth of work", open)
+		}
+	}
+	pass(1, 1)
+	if got := send(24, "pilot", "pilot_std"); got != "pilot" {
+		t.Fatalf("a 24 GB host got %q", got)
+	}
+	pass(1, 1)
+	if got := send(16, "pilot_std"); got != "pilot_std" {
+		t.Fatalf("a 16 GB host got %q", got)
+	}
+	pass(1, 1)
+	send(25, "pilot", "pilot_std")
+	send(26, "pilot", "pilot_std")
+	pass(0, 0) // four taken, four wanted
+}
+
 // TestBridgeChatPilotsEndToEnd: the chat headroom becomes work units assigned to the BOINC host of an
 // opted-in user that ran a pilot (create_work --target_host), never work units any host may take; none
 // while nobody opted in, and the unsent one is cancelled when its user opts out.
@@ -677,17 +772,23 @@ func TestBridgeChatPilotsEndToEnd(t *testing.T) {
 	chatHosts := func() float64 {
 		return a.connector(t, "GET", "/demand", nil)["chat"].(map[string]any)["hosts"].(float64)
 	}
-	// BOINC user 42's host 7 ran a pilot (it connected, served nothing, and was reported).
+	// ranPilot: BOINC user 42's host 7 runs a pilot of tier (it connects, serves nothing, and is reported).
 	engine := mockEngine(t, false)
 	t.Cleanup(engine.Close)
-	actx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	pid, cred := a.newPilot(t)
-	a.connector(t, "POST", "/pilots/"+pid+"/bind", map[string]any{"user": "42", "host": "7"})
-	a.runPilot(actx, cred, engine.URL)
-	waitUntil(t, "the pilot to connect", func() bool { return a.g.NodeCount() == 1 })
-	a.connector(t, "POST", "/pilots/"+pid+"/reported", map[string]any{"outcome": "success"})
-	cancel()
+	ranPilot := func(tier string) {
+		t.Helper()
+		actx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		out := a.connector(t, "POST", "/pilots", map[string]any{"deadline": time.Now().Add(48 * time.Hour), "tier": tier})
+		pid, cred := out["pilot"].(map[string]any)["id"].(string), out["credential"].(string)
+		a.connector(t, "POST", "/pilots/"+pid+"/bind", map[string]any{"user": "42", "host": "7"})
+		a.runPilot(actx, cred, engine.URL)
+		waitUntil(t, "the pilot to connect", func() bool { return a.g.NodeCount() == 1 })
+		a.connector(t, "POST", "/pilots/"+pid+"/reported", map[string]any{"outcome": "success"})
+		cancel()
+		waitUntil(t, "the pilot to go", func() bool { return a.g.NodeCount() == 0 })
+	}
+	ranPilot("standard")
 	// Chat on pilots, but nobody opted in: no pilot at all (there is no science either).
 	if err := b.Demand(ctx); err != nil {
 		t.Fatal(err)
@@ -740,5 +841,27 @@ func TestBridgeChatPilotsEndToEnd(t *testing.T) {
 	}
 	if len(sim.works) != 1 {
 		t.Fatalf("work units %v after the opt-out", sim.works)
+	}
+	// Host 7 runs a big pilot (its card has 24 GB), and 42 opts in again: the next chat pilot is of the
+	// big tier, in its app with its model.
+	ranPilot("big")
+	if err := a.store.SetServe(acct, gateway.ServeChat); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the gateway to read the opt-in", func() bool { return chatHosts() == 1 })
+	if err := b.Demand(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sim.works) != 2 {
+		t.Fatalf("work units %v, want a second chat pilot", sim.works)
+	}
+	for w := range sim.works {
+		if w == id {
+			continue
+		}
+		if sim.targets[w] != 7 || sim.jobs[w].App != "pilot" || sim.models[w] != big.URL || a.pilotRecord(t, w)["tier"] != "big" {
+			t.Fatalf("chat pilot of a host that ran a big pilot: target %d, app %q, model %q, record %v",
+				sim.targets[w], sim.jobs[w].App, sim.models[w], a.pilotRecord(t, w))
+		}
 	}
 }

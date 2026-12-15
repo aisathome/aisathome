@@ -85,7 +85,7 @@ func fixedCredential(hex string) string {
 	return "pc-" + hex + ".AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 }
 
-// The pilots' calls and the demand, on a tiered connector with chat pilots. Pilot a ran on host h6 and ended,
+// The pilots' calls and the demand, on a tiered connector with chat pilots. Pilot a (standard) ran on host h6 and ended,
 // its credit withheld; a minute later b is created in the big tier, bound, serves one answer for 10 minutes, drops, and is
 // reported; c is a chat pilot for h6.
 func TestConnectorJSON(t *testing.T) {
@@ -93,7 +93,7 @@ func TestConnectorJSON(t *testing.T) {
 	r := pilotTierRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled, c.Connectors[0].ChatHeadroom = true, 1 })
 	h := r.g.Handler()
 	r.optIn("gh:6", "6", true)
-	r.ranPilot("6")
+	r.ranPilotOf("6", "standard")
 	ended, err := r.g.sci.pilots("boinc", PilotEnded, 10)
 	if err != nil || len(ended) != 1 {
 		t.Fatalf("pilots: %v %v", ended, err)

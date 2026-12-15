@@ -18,6 +18,8 @@
 //	              max_pilots − outstanding − unconnected)
 //	cancel_unsent = min(unsent, max(0, outstanding − target))
 //
+// (without pilot tiers; with them, per tier as below, and their sums).
+//
 // The chat pilots are their own kind (connector_chat.go): each is made for one host of an opted-in user
 // ("chat": true at creation), and "chat" in the answer has their numbers. target, outstanding, unsent,
 // pilots_wanted and cancel_unsent above, and the tiers below, count only the other pilots, so the chat
@@ -30,7 +32,9 @@
 //	chat.pilots_wanted = min(max(0, chat.pilots − chat.outstanding), what mint_per_hour and max_pilots
 //	                     leave after pilots_wanted); not bounded by unsent_buffer
 //	chat.cancel        = the ids of the unsent chat pilots to cancel
-//	chat.tier          = the tier to create them in (the smallest), "" without tiers
+//	chat.tier          = the tier to ask for them in (the smallest), "" without tiers; the gateway gives
+//	                     each the largest tier its target host ran a pilot of (connector_chat.go), and
+//	                     the created pilot's tier says which
 //
 // They count in "pilots" (by state) and against max_pilots and mint_per_hour as any pilot does.
 //
@@ -62,15 +66,23 @@
 //     (min_node_ctx) first, each on the slots with the least context that clears its floor;
 //   - what is left of a project's sessions needs pilots of the smallest tier whose ctx clears its
 //     floor (none clears it: no pilot asked for); per tier, ceil(sessions left / sessions_per_slot);
-//     chat pilots are made in the smallest tier, outside these numbers;
+//     chat pilots are outside these numbers;
 //   - max_pilots and the spend cap cut the total target as above, taken from the smallest tiers first:
 //     what only a larger tier can do keeps its pilots;
-//   - each tier's outstanding pilots cover its own target; a larger tier's surplus covers a smaller
-//     tier's need (the larger needs first, each from the closest larger tier), never the reverse;
-//     pilots_wanted per tier is the need left;
-//   - the totals' caps (unsent_buffer − unsent, mint_per_hour left, and max_pilots − outstanding) are
-//     shared out from the largest tier down; cancel_unsent per tier is its unsent pilots that no
-//     tier's target uses.
+//   - the pilots a machine took (bound, connected, disconnected) cover their own tier's target; a
+//     larger tier's surplus covers a smaller tier's need (the larger needs first, each from the
+//     closest larger tier), never the reverse;
+//   - the need left is offered as unsent pilots, one per unit of need, in the need's tier or a larger
+//     one: a larger tier's pilot serves it too, but only a machine whose card has that tier takes it
+//     (the connector sees to that; BOINC: its plan classes). The unsent pilots cover it first (their
+//     own tier's need first, then the closest smaller tier's, the larger needs first) and are kept
+//     whichever tier they are in; those that cover nothing are cancel_unsent;
+//   - what is still needed is pilots_wanted, within the totals' caps (unsent_buffer − unsent,
+//     mint_per_hour left, max_pilots − outstanding), the largest tier's need first: each new pilot in
+//     the tier, of the need's own and the larger ones, with the fewest offers for that need (the
+//     smallest on a tie). So a 24 GB card finds big pilots for work the standard tier can do and a
+//     16 GB card still finds standard ones, and a unit of need is never offered in two tiers at once,
+//     where two machines could take both and one would sit idle.
 //
 // A pilot created without a tier (an older connector), or with a tier the config no longer has,
 // counts as the largest tier. So a connector that names no tier creates only largest-tier pilots for
@@ -295,28 +307,11 @@ func (g *Gateway) demand(c *connector, now time.Time) (*protocol.Demand, error) 
 	}
 	d.Target = limit - chat
 	d.Chat.Pilots = chat
-	// Each tier's outstanding pilots cover its own target; a larger tier's surplus then covers a
-	// smaller tier's need.
-	left, need := make([]int, nt), make([]int, nt)
-	for i := range nt {
-		used := min(out[i], target[i])
-		left[i], need[i] = out[i]-used, target[i]-used
-	}
-	for i := nt - 1; i >= 0; i-- { // the larger needs first: a big surplus goes where only it can serve
-		for j := i + 1; j < nt && need[i] > 0; j++ {
-			k := min(need[i], left[j])
-			need[i] -= k
-			left[j] -= k
-		}
-	}
 	d.MintLeft = max(0, c.MintPerHour-recent)
 	room := min(max(0, c.UnsentBuffer-unsentAll), d.MintLeft, max(0, c.MaxPilots-allOut-allUnconn))
-	wanted, cancel := make([]int, nt), make([]int, nt)
-	for i := nt - 1; i >= 0; i-- { // the largest tier first
-		wanted[i] = min(need[i], room)
-		room -= wanted[i]
+	wanted, cancel := offerPilots(target, out, unsent, room)
+	for i := range nt {
 		d.Wanted += wanted[i]
-		cancel[i] = min(unsent[i], left[i])
 		d.CancelUnsent += cancel[i]
 	}
 	var supply int
@@ -331,6 +326,60 @@ func (g *Gateway) demand(c *connector, now time.Time) (*protocol.Demand, error) 
 		}
 	}
 	return d, nil
+}
+
+// offerPilots is each tier's pilots_wanted and cancel_unsent (Pilot tiers, in the file's comment), from
+// each tier's target, outstanding and unsent pilots (smallest tier first) and the new pilots the caps
+// allow (room). Without tiers it is the one tier's numbers, as the file's formula has them.
+func offerPilots(target, out, unsent []int, room int) (wanted, cancel []int) {
+	nt := len(target)
+	// The pilots a machine took cover their own tier's target, then a larger tier's surplus covers a
+	// smaller tier's need, never the reverse.
+	left, need := make([]int, nt), make([]int, nt)
+	for i := range nt {
+		taken := out[i] - unsent[i]
+		used := min(taken, target[i])
+		left[i], need[i] = taken-used, target[i]-used
+	}
+	for i := nt - 1; i >= 0; i-- { // the larger needs first: a big surplus goes where only it can serve
+		for j := i + 1; j < nt && need[i] > 0; j++ {
+			k := min(need[i], left[j])
+			need[i] -= k
+			left[j] -= k
+		}
+	}
+	// The unsent pilots are the offers: each covers one unit of a need of its tier or a smaller one, its
+	// own tier's first, then the closest larger tier's, the larger needs first. One that covers none is
+	// cancelled; one that does is kept, whichever tier it is in.
+	cancel = slices.Clone(unsent)
+	offers := make([][]int, nt) // offers[i][j]: tier j's offers for tier i's need
+	for i := nt - 1; i >= 0; i-- {
+		offers[i] = make([]int, nt)
+		for j := i; j < nt && need[i] > 0; j++ {
+			k := min(need[i], cancel[j])
+			need[i] -= k
+			cancel[j] -= k
+			offers[i][j] += k
+		}
+	}
+	// The need left gets new offers, within room, the larger needs first: each in the tier, of the
+	// need's own and the larger ones, that has the fewest offers for it, the smallest on a tie. So a
+	// standard need of two is offered as one standard and one big pilot, and as machines take them
+	// the next ones keep the two even.
+	wanted = make([]int, nt)
+	for i := nt - 1; i >= 0; i-- {
+		for ; need[i] > 0 && room > 0; need[i], room = need[i]-1, room-1 {
+			j := i
+			for k := i + 1; k < nt; k++ {
+				if offers[i][k] < offers[i][j] {
+					j = k
+				}
+			}
+			offers[i][j]++
+			wanted[j]++
+		}
+	}
+	return wanted, cancel
 }
 
 func (g *Gateway) handleConnectorDemand(w http.ResponseWriter, r *http.Request) {
@@ -364,7 +413,8 @@ func (g *Gateway) handleConnectorDemand(w http.ResponseWriter, r *http.Request) 
 //	                       last hour, the spend cap − its pilots not ended)
 //	              and 0 for a connector that brings none now: it has not asked for its demand for
 //	              connectorLiveFor (no bridge runs), or a pilot of it was unsent for pilotUnsentStale
-//	              in the last pilotStaleHold and none was bound since (no machine takes its pilots)
+//	              in the last pilotStaleHold and none was bound since (no machine takes its pilots;
+//	              with tiers, takenLately: one tier's pilots taken lately keep it)
 //	reach       = Σ per project min(open tasks, spo × its science slots online
 //	                                 + Σ sessions_per_slot × pilot slots of the connectors that may serve it)
 //	              capped by spo × the slots of the nodes the projects with work may use
@@ -410,8 +460,8 @@ func (c *connector) pilotsToCome(sci *scienceDB, spend func(string) (int, bool),
 		return 0
 	}
 	since := now.Add(-pilotStaleHold)
-	stale, bound, err := sci.unsentRecord(c.ID, now, since)
-	if err != nil || (stale.After(since) && bound.Before(stale)) {
+	marks, err := sci.unsentRecord(c.ID, now, since)
+	if err != nil || !c.takenLately(marks, since) {
 		return 0 // no machine took its pilots lately
 	}
 	byTier, recent, err := sci.pilotCounts(c.ID, now) // all but the chat pilots
@@ -438,6 +488,32 @@ func (c *connector) pilotsToCome(sci *scienceDB, spend func(string) (int, bool),
 		}
 	}
 	return coming + room
+}
+
+// takenLately reports whether machines take c's pilots, by their unsentRecord since: not when a pilot of some
+// tier was unsent for pilotUnsentStale and none of that tier was bound since, while no other tier had one
+// bound after its own last such pilot. A tier whose pilots only some cards can take (a big one, while no
+// such card asks for work) waits unsent while the others' are taken, and says nothing about them.
+func (c *connector) takenLately(marks map[string]unsentMarks, since time.Time) bool {
+	by := make([]unsentMarks, max(len(c.tiers), 1))
+	for name, m := range marks {
+		i := c.tierIndex(name)
+		if m.stale.After(by[i].stale) {
+			by[i].stale = m.stale
+		}
+		if m.bound.After(by[i].bound) {
+			by[i].bound = m.bound
+		}
+	}
+	stuck, taken := false, false
+	for _, m := range by {
+		if m.stale.After(since) && m.bound.Before(m.stale) {
+			stuck = true
+		} else if m.bound.After(since) {
+			taken = true
+		}
+	}
+	return !stuck || taken
 }
 
 // reaches lists t's connectors that can still bring pilots now, with how many (pilotsToCome). A nil
