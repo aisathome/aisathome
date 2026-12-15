@@ -76,7 +76,8 @@
 //     one: a larger tier's pilot serves it too, but only a machine whose card has that tier takes it
 //     (the connector sees to that; BOINC: its plan classes). The unsent pilots cover it first (their
 //     own tier's need first, then the closest smaller tier's, the larger needs first) and are kept
-//     whichever tier they are in; those that cover nothing are cancel_unsent;
+//     whichever tier they are in, but a tier with a pilot left that waited pilotUnsentStale (no card
+//     of that tier asks for work) covers no smaller need; those that cover nothing are cancel_unsent;
 //   - what is still needed is pilots_wanted, within the totals' caps (unsent_buffer − unsent,
 //     mint_per_hour left, max_pilots − outstanding), the largest tier's need first: each new pilot in
 //     the tier, of the need's own and the larger ones, with the fewest offers for that need (the
@@ -236,6 +237,10 @@ func (g *Gateway) demand(c *connector, now time.Time) (*protocol.Demand, error) 
 	if err != nil {
 		return nil, err
 	}
+	waitingBy, err := g.sci.waitingUnsent(c.ID, now.Add(-pilotUnsentStale))
+	if err != nil {
+		return nil, err
+	}
 	chatOpen, err := g.sci.openChatPilots(c.ID)
 	if err != nil {
 		return nil, err
@@ -309,7 +314,11 @@ func (g *Gateway) demand(c *connector, now time.Time) (*protocol.Demand, error) 
 	d.Chat.Pilots = chat
 	d.MintLeft = max(0, c.MintPerHour-recent)
 	room := min(max(0, c.UnsentBuffer-unsentAll), d.MintLeft, max(0, c.MaxPilots-allOut-allUnconn))
-	wanted, cancel := offerPilots(target, out, unsent, room)
+	waiting := make([]int, nt)
+	for name, n := range waitingBy {
+		waiting[c.tierIndex(name)] += n
+	}
+	wanted, cancel := offerPilots(target, out, unsent, waiting, room)
 	for i := range nt {
 		d.Wanted += wanted[i]
 		d.CancelUnsent += cancel[i]
@@ -329,9 +338,10 @@ func (g *Gateway) demand(c *connector, now time.Time) (*protocol.Demand, error) 
 }
 
 // offerPilots is each tier's pilots_wanted and cancel_unsent (Pilot tiers, in the file's comment), from
-// each tier's target, outstanding and unsent pilots (smallest tier first) and the new pilots the caps
-// allow (room). Without tiers it is the one tier's numbers, as the file's formula has them.
-func offerPilots(target, out, unsent []int, room int) (wanted, cancel []int) {
+// each tier's target, outstanding and unsent pilots (smallest tier first), how many of those unsent have
+// waited pilotUnsentStale (waiting) and the new pilots the caps allow (room). Without tiers it is the one
+// tier's numbers, as the file's formula has them.
+func offerPilots(target, out, unsent, waiting []int, room int) (wanted, cancel []int) {
 	nt := len(target)
 	// The pilots a machine took cover their own tier's target, then a larger tier's surplus covers a
 	// smaller tier's need, never the reverse.
@@ -350,16 +360,26 @@ func offerPilots(target, out, unsent []int, room int) (wanted, cancel []int) {
 	}
 	// The unsent pilots are the offers: each covers one unit of a need of its tier or a smaller one, its
 	// own tier's first, then the closest larger tier's, the larger needs first. One that covers none is
-	// cancelled; one that does is kept, whichever tier it is in.
-	cancel = slices.Clone(unsent)
+	// cancelled; one that does is kept, whichever tier it is in. But a tier whose own need leaves one of
+	// its pilots that waited pilotUnsentStale covers no smaller need: no card of that tier asks for work,
+	// while the smaller need's cards may. All its pilots left are cancelled then (the connector cancels
+	// a tier's newest first, so cancelling only the waiting ones would keep them), and the smaller need
+	// is offered again.
+	cancel, waiting = slices.Clone(unsent), slices.Clone(waiting)
 	offers := make([][]int, nt) // offers[i][j]: tier j's offers for tier i's need
 	for i := nt - 1; i >= 0; i-- {
 		offers[i] = make([]int, nt)
 		for j := i; j < nt && need[i] > 0; j++ {
+			if j > i && waiting[j] > 0 {
+				continue
+			}
 			k := min(need[i], cancel[j])
 			need[i] -= k
 			cancel[j] -= k
 			offers[i][j] += k
+			if j == i {
+				waiting[i] = max(0, waiting[i]-k) // its own need keeps the oldest
+			}
 		}
 	}
 	// The need left gets new offers, within room, the larger needs first: each in the tier, of the
