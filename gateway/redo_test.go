@@ -83,7 +83,7 @@ func engineDies(n *redoNode, id string) {
 }
 
 // node connects a node with token and models; paused sends the paused heartbeat right after hello.
-func (r *redoRig) node(id, token string, paused bool, models ...protocol.ModelInfo) {
+func (r *redoRig) node(id, token string, paused bool, models ...protocol.ModelInfo) *redoNode {
 	r.t.Helper()
 	if len(models) == 0 {
 		models = []protocol.ModelInfo{{Name: "qwen3.8-27b-q4", Roles: []string{"deep"}, Slots: 2, Ctx: 32768}}
@@ -141,6 +141,7 @@ func (r *redoRig) node(id, token string, paused bool, models ...protocol.ModelIn
 		defer cn.mu.Unlock()
 		return cn.paused == paused
 	})
+	return n
 }
 
 func (r *redoRig) requests(id string) int {
