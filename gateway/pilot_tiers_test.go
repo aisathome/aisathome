@@ -217,11 +217,13 @@ func TestPilotDemandTiers(t *testing.T) {
 		}
 		checkSums(t, d)
 	})
-	t.Run("no floor: standard", func(t *testing.T) {
+	t.Run("no floor: standard, offered in both tiers", func(t *testing.T) {
 		r := pilotTierRig(t, nil)
 		r.sessions("short", shortProjectKey, "other", 4)
 		d := r.demandNow()
-		if tierNum(t, d, "standard", "pilots_wanted") != 2 || tierNum(t, d, "big", "pilots_wanted") != 0 {
+		// Two standard pilots' worth: one standard and one big pilot, so that a 24 GB card finds a big one.
+		if tierNum(t, d, "standard", "target") != 2 || tierNum(t, d, "big", "target") != 0 ||
+			tierNum(t, d, "standard", "pilots_wanted") != 1 || tierNum(t, d, "big", "pilots_wanted") != 1 {
 			t.Fatalf("%v", d)
 		}
 		checkSums(t, d)
@@ -296,13 +298,13 @@ func TestPilotDemandTiers(t *testing.T) {
 			t.Fatalf("an unsent big pilot covers the standard need: %v", d)
 		}
 		checkSums(t, d)
-		// Two unsent standard pilots now: the standard need is met by its own; both big and one
-		// standard are surplus, and only unsent ones are cancelled.
+		// Two unsent standard pilots now, and a machine took the big one: the pilot taken serves the
+		// standard need, so both standard pilots are surplus, and only unsent ones are cancelled.
 		r.createTier("standard")
 		r.createTier("standard")
 		r.bind(big, "5")
 		d = r.demandNow()
-		if tierNum(t, d, "standard", "cancel_unsent") != 1 || tierNum(t, d, "big", "cancel_unsent") != 0 || dnum(d, "pilots_wanted") != 0 {
+		if tierNum(t, d, "standard", "cancel_unsent") != 2 || tierNum(t, d, "big", "cancel_unsent") != 0 || dnum(d, "pilots_wanted") != 0 {
 			t.Fatalf("surplus: %v", d)
 		}
 		checkSums(t, d)

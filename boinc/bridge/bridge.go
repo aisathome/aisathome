@@ -462,9 +462,10 @@ func (b *Bridge) tierByName(name string) (Tier, bool) {
 	return Tier{}, false
 }
 
-// createPilot creates one pilot of tier t (with chat, a chat pilot) and its work unit in t's app. A
-// pilot whose work unit could not be made is reported as an error, which ends it (the orphan sweep in
-// Sync would, a few minutes later). A chat pilot's work unit is assigned to its target host (BOINC's
+// createPilot creates one pilot of tier t (with chat, a chat pilot) and its work unit in the app of the
+// tier the gateway gave it: t, or for a chat pilot its target host's larger tier. A pilot whose tier the
+// bridge does not have, or whose work unit could not be made, is reported as an error, which ends it
+// (the orphan sweep in Sync would, a few minutes later). A chat pilot's work unit is assigned to its target host (BOINC's
 // host id), so that only that host gets it; one without a target that is a BOINC host id is ended
 // before anything is staged. A chat pilot whose create_work failed after making the work unit is
 // cancelled and ended: its assignment may be missing, and BOINC would then never send it.
@@ -472,6 +473,14 @@ func (b *Bridge) createPilot(ctx context.Context, t Tier, chat bool) error {
 	p, cred, err := b.gw.CreatePilot(ctx, b.Now().Add(time.Duration(b.cfg.DeadlineHours)*time.Hour), t.Name, chat)
 	if err != nil {
 		return err
+	}
+	if len(b.cfg.Tiers) > 0 && p.Tier != "" && p.Tier != t.Name {
+		// The work unit follows the gateway's record: its app decides which cards may get it.
+		var ok bool
+		if t, ok = b.tierByName(p.Tier); !ok {
+			return errors.Join(fmt.Errorf("pilot %s: the gateway gave it tier %q, which this bridge does not have", p.ID, p.Tier),
+				b.report(ctx, p.ID, protocol.OutcomeError, "unknown tier"))
+		}
 	}
 	var target int64
 	if chat {

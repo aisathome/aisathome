@@ -322,7 +322,7 @@ type DemandChat struct {
 	Hosts       int      `json:"hosts"`   // their users' hosts that may get a chat pilot
 	Headroom    int      `json:"headroom"`
 	Pilots      int      `json:"pilots"`      // the chat target, after the caps
-	Tier        string   `json:"tier"`        // the tier to create them in ("" without tiers)
+	Tier        string   `json:"tier"`        // the tier to ask for them in ("" without tiers); each created one's tier says where to make it
 	Outstanding int      `json:"outstanding"` // chat pilots that count toward Pilots
 	Wanted      int      `json:"pilots_wanted"`
 	Cancel      []string `json:"cancel"` // the unsent chat pilots to cancel

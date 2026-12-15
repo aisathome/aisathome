@@ -361,8 +361,10 @@ and `cuda_big_bw`) and `pilot_std` for the standard tier (16 GB cards, `cuda_std
 work units in that tier's app, with that tier's model file. Never run one bridge per app on the same
 connector: a bridge reconciles every pilot of its connector and would end the other's. BOINC's
 plan classes have a minimum GPU memory but no maximum, so a 24 GB host may also get a `pilot_std`
-task: it then serves the standard tier. Both apps' versions take the same four files (same physical
-names, signed once); the pilot finds its tier in the model file.
+task: it then serves the standard tier. The gateway offers work that the standard tier can do in both
+apps (`docs/gateway.md`, "With `pilot_tiers`"), so a 24 GB host also finds `pilot` tasks for it. Both
+apps' versions take the same four files (same physical names, signed once); the pilot finds its tier in
+the model file.
 
 ## Making an app version
 
@@ -531,8 +533,9 @@ pilot serves those only on a host whose BOINC user's AIs@home account chose scie
 headroom would also land on volunteers who signed up for science only, where it serves nothing but
 takes their GPU. So the demand asks for these apart (`chat.pilots_wanted`, `docs/gateway.md`, "Chat
 pilots"): the bridge creates each with `"chat": true`, the gateway picks the BOINC host it is for
-(`target_host`: a host of an opted-in user that ran a pilot in the last 30 days), and the bridge
-makes its work unit in the chat tier's app with `create_work --target_host <host id>`. That is
+(`target_host`: a host of an opted-in user that ran a pilot in the last 30 days) and its tier (the
+largest one of that host's pilots connected with), and the bridge makes its work unit in that tier's
+app with `create_work --target_host <host id>`. That is
 BOINC's assigned work: `create_work` makes the work unit without a result (the transitioner makes
 none for it), and the scheduler makes one only when that host asks for work
 (`sched/sched_assign.cpp`, with `<enable_assignment>` in the project's `config.xml`, which `-check`

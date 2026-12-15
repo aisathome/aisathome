@@ -26,6 +26,10 @@
 // within chatUnsentWindow, while another target host has none, is cancelled (its host may be off),
 // and the next goes to that other host.
 //
+// Its tier is the one asked for, or the largest tier one of its target's pilots connected with when that
+// is larger (chatTier): a 24 GB card that ran a big pilot gets big chat pilots, with the long context.
+// The created pilot's tier says which, and the connector makes it in that tier.
+//
 // Nothing here is a privacy rule: a pilot bound to a user whose account no longer opts in (or did not:
 // a connector that ignored the target) serves science only, as any pilot does (pilotScienceOnly).
 //
@@ -54,6 +58,7 @@ const (
 type chatHost struct {
 	user, host string
 	connected  time.Time // its last pilot's first connection
+	tiers      []string  // the tiers of its pilots that connected
 	open       int
 	last       time.Time
 }
@@ -87,7 +92,7 @@ func (s *scienceDB) openChatPilots(connector string) ([]*Pilot, error) {
 }
 
 // pilotHosts lists connector's hosts of users in users with a pilot that connected since, each with
-// its chat pilots' numbers.
+// the tiers of those pilots and its chat pilots' numbers.
 func (s *scienceDB) pilotHosts(connector string, users []string, since time.Time) ([]chatHost, error) {
 	if len(users) == 0 {
 		return nil, nil
@@ -98,7 +103,7 @@ func (s *scienceDB) pilotHosts(connector string, users []string, since time.Time
 	for _, u := range users {
 		args = append(args, u)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT ext_user, ext_host, MAX(first_connected_at) FROM pilots
+	rows, err := s.db.QueryContext(ctx, `SELECT ext_user, ext_host, MAX(first_connected_at), GROUP_CONCAT(DISTINCT tier) FROM pilots
 		WHERE connector = ? AND first_connected_at > ? AND ext_host != '' AND ext_user IN (?`+strings.Repeat(",?", len(users)-1)+`)
 		GROUP BY ext_user, ext_host`, args...)
 	if err != nil {
@@ -107,14 +112,15 @@ func (s *scienceDB) pilotHosts(connector string, users []string, since time.Time
 	var hosts []chatHost
 	for rows.Next() {
 		var h chatHost
-		var t string
-		if err := rows.Scan(&h.user, &h.host, &t); err != nil {
+		var t, tiers string
+		if err := rows.Scan(&h.user, &h.host, &t, &tiers); err != nil {
 			rows.Close()
 			return nil, s.fail("chat hosts", connector, err)
 		}
 		if p, err := time.Parse(pilotTimeFmt, t); err == nil {
 			h.connected = p
 		}
+		h.tiers = strings.Split(tiers, ",") // tier names have no comma (protocol.ValidTierName)
 		hosts = append(hosts, h)
 	}
 	rows.Close()
@@ -188,6 +194,23 @@ func pickChatHost(g *Gateway, c *connector, now time.Time) (chatHost, error) {
 		}
 		return strings.Compare(a.key(), b.key())
 	}), nil
+}
+
+// chatTier is the tier of a new chat pilot of c for host h when the connector asked for tier: the largest
+// of c's tiers that one of h's pilots connected with (its card ran that tier's model: a pilot connects only
+// after its own check of the card), if larger than the one asked for. A tier c no longer has, or ""
+// (a pilot from before tiers), says nothing about the card.
+func (c *connector) chatTier(h chatHost, tier string) string {
+	best := slices.IndexFunc(c.tiers, func(t PilotTier) bool { return t.Name == tier })
+	for _, name := range h.tiers {
+		if i := slices.IndexFunc(c.tiers, func(t PilotTier) bool { return t.Name == name }); i > best {
+			best = i
+		}
+	}
+	if best < 0 {
+		return tier
+	}
+	return c.tiers[best].Name
 }
 
 // pilotUnconnectedAt reports whether p is bound and has not connected pilotConnectWindow after its bind

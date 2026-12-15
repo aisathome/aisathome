@@ -1221,6 +1221,31 @@ func TestDemandCreatesChatPilotsForTheirHost(t *testing.T) {
 	}
 }
 
+// A chat pilot the gateway gives its target host's larger tier is made in that tier's app, with its
+// model; one given a tier the bridge does not have gets no work unit, and ends.
+func TestChatPilotInItsHostsTier(t *testing.T) {
+	r := tiered(t)
+	r.gw.chatHosts = []string{"42", "43", "44"}
+	r.gw.hostTier = map[string]string{"42": "big", "44": "huge"}
+	r.gw.demand = Demand{Tiers: map[string]TierDemand{"big": {}, "standard": {}}, Chat: ChatDemand{Wanted: 3, Tier: "standard"}}
+	err := r.b.Demand(ctx)
+	if err == nil || !strings.Contains(err.Error(), `"huge"`) {
+		t.Fatalf("a tier the bridge does not have: %v", err)
+	}
+	got := map[string]string{}
+	for _, id := range r.gw.ids() {
+		p := r.gw.pilots[id]
+		got[p.TargetHost] = fmt.Sprintf("%s %s %d %s", p.Tier, r.boinc.jobs[id].App, r.boinc.targets[id], r.boinc.models[id])
+		if p.TargetHost == "44" && (r.gw.reported[id] != "error" || r.boinc.works[id] != "") {
+			t.Errorf("unknown tier: reported %q, work unit %q", r.gw.reported[id], r.boinc.works[id])
+		}
+	}
+	want := map[string]string{"42": "big pilot 42 https://example.org/iq4.gguf", "43": "standard pilot_std 43 https://example.org/q3.gguf", "44": "huge  0 "}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("chat pilots %v, want %v", got, want)
+	}
+}
+
 // A chat pilot whose target is no BOINC host id gets no work unit (it could go to any host), and ends.
 func TestChatPilotWithoutABOINCHost(t *testing.T) {
 	for _, h := range []string{"", "0", "-3", "x7"} {

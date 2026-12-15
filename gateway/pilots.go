@@ -300,23 +300,28 @@ func (s *scienceDB) pilotCounts(connector string, now time.Time) (map[string]map
 	return by, recent, nil
 }
 
-// unsentRecord reads connector's pilots, chat pilots left out (each waits for its own host): stale is the
-// last time at or after since that one of them had been unsent (created, not bound) for pilotUnsentStale
-// or longer (now, while one is), bound the last time at or after since that one was bound; zero when none.
-func (s *scienceDB) unsentRecord(connector string, now, since time.Time) (stale, bound time.Time, err error) {
+// unsentMarks is one tier's part of unsentRecord: stale is the last time at or after since that one of
+// its pilots had been unsent (created, not bound) for pilotUnsentStale or longer (now, while one is),
+// bound the last time at or after since that one was bound; zero when none.
+type unsentMarks struct{ stale, bound time.Time }
+
+// unsentRecord reads connector's pilots, chat pilots left out (each waits for its own host), by the tier
+// they were created for (unsentMarks).
+func (s *scienceDB) unsentRecord(connector string, now, since time.Time) (map[string]unsentMarks, error) {
 	ctx, cancel := pilotCtx()
 	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `SELECT state, created_at, bound_at, ended_at FROM pilots WHERE connector = ?
+	rows, err := s.db.QueryContext(ctx, `SELECT tier, state, created_at, bound_at, ended_at FROM pilots WHERE connector = ?
 		AND target_host = '' AND (state = 'created' OR COALESCE(bound_at, ended_at) >= ?)`, connector, ptime(since))
 	if err != nil {
-		return stale, bound, s.fail("unsent pilots", connector, err)
+		return nil, s.fail("unsent pilots", connector, err)
 	}
 	defer rows.Close()
+	out := map[string]unsentMarks{}
 	for rows.Next() {
-		var st, created string
+		var tier, st, created string
 		var b, e sql.NullString
-		if err := rows.Scan(&st, &created, &b, &e); err != nil {
-			return stale, bound, s.fail("unsent pilots", connector, err)
+		if err := rows.Scan(&tier, &st, &created, &b, &e); err != nil {
+			return nil, s.fail("unsent pilots", connector, err)
 		}
 		c, err := time.Parse(pilotTimeFmt, created)
 		if err != nil {
@@ -331,17 +336,19 @@ func (s *scienceDB) unsentRecord(connector string, now, since time.Time) (stale,
 				continue
 			}
 		}
-		if bt := parsePTime(b); bt != nil && bt.After(bound) {
-			bound = *bt
+		m := out[tier]
+		if bt := parsePTime(b); bt != nil && bt.After(m.bound) {
+			m.bound = *bt
 		}
-		if end.Sub(c) >= pilotUnsentStale && end.After(stale) {
-			stale = *end
+		if end.Sub(c) >= pilotUnsentStale && end.After(m.stale) {
+			m.stale = *end
 		}
+		out[tier] = m
 	}
 	if err := rows.Err(); err != nil {
-		return time.Time{}, time.Time{}, s.fail("unsent pilots", connector, err)
+		return nil, s.fail("unsent pilots", connector, err)
 	}
-	return stale, bound, nil
+	return out, nil
 }
 
 // bindPilot records which machine runs a created pilot and the account that serves through it.

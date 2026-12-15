@@ -466,6 +466,7 @@ func (g *Gateway) handlePilotCreate(w http.ResponseWriter, r *http.Request) {
 			taskError(w, err)
 			return
 		}
+		tier = c.chatTier(target, tier) // the host's card may run a larger tier (connector_chat.go)
 	}
 	p, cred, err := g.sci.createPilot(c.ID, tier, target.user, target.host, body.Deadline, c.MaxPilots, c.MintPerHour, now)
 	if err != nil {

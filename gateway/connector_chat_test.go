@@ -10,9 +10,12 @@ import (
 
 // ranPilot has a pilot of user run on its host "h"+user (bind, connect) and end: that host has run a
 // pilot, as a chat pilot's target must have.
-func (r *pilotRig) ranPilot(user string) {
+func (r *pilotRig) ranPilot(user string) { r.ranPilotOf(user, "-") }
+
+// ranPilotOf is ranPilot with a pilot of tier ("-": none given, the largest).
+func (r *pilotRig) ranPilotOf(user, tier string) {
 	r.t.Helper()
-	id, _ := r.create()
+	id := r.createTier(tier)
 	r.bind(id, user)
 	if ok, err := r.g.sci.pilotConnected(id, "aisathome-node/0.7.0", r.clock()); !ok || err != nil {
 		r.t.Fatalf("connect: %v %v", ok, err)
@@ -217,20 +220,47 @@ func TestChatPilotOnAScienceOnlyHost(t *testing.T) {
 	}
 }
 
-// Without tiers the chat pilots have none; with them, the smallest, and a chat pilot's tier is checked as
-// any pilot's.
+// Without tiers the chat pilots have none; with them, the demand asks for the smallest, and a chat pilot's
+// tier is checked as any pilot's. The gateway gives a chat pilot the largest tier its target host ran a
+// pilot of, never a smaller one than asked for.
 func TestChatPilotTier(t *testing.T) {
 	t.Parallel()
 	r := pilotTierRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled, c.Connectors[0].ChatHeadroom = true, 1 })
 	r.optIn("gh:6", "6", true)
-	r.ranPilot("6")
+	r.ranPilotOf("6", "standard")
 	if d := r.chatDemand(); d["tier"] != "standard" {
 		t.Fatalf("%v", d)
 	}
-	out := r.want(201, "POST", pilotsPath, testConnectorKey, map[string]any{"deadline": r.clock().Add(48 * time.Hour), "chat": true, "tier": "standard"})
-	if p := out["pilot"].(map[string]any); p["tier"] != "standard" || p["target_user"] != "6" {
-		t.Fatalf("%v", p)
+	chatTier := func(asked string) string {
+		t.Helper()
+		out := r.want(201, "POST", pilotsPath, testConnectorKey, map[string]any{"deadline": r.clock().Add(48 * time.Hour), "chat": true, "tier": asked})
+		p := out["pilot"].(map[string]any)
+		if p["target_user"] != "6" {
+			t.Fatalf("%v", p)
+		}
+		r.want(200, "POST", pilotsPath+"/"+p["id"].(string)+"/reported", testConnectorKey, map[string]any{"outcome": "cancelled"})
+		return p["tier"].(string)
 	}
+	// A host that ran standard pilots only (a 16 GB card): standard, or what is asked.
+	if got := chatTier("standard"); got != "standard" {
+		t.Fatalf("a standard host: %q", got)
+	}
+	if got := chatTier("big"); got != "big" {
+		t.Fatalf("big asked for: %q", got)
+	}
+	// A pilot of a tier the config no longer has says nothing about the card.
+	if _, err := r.g.sci.db.Exec(`UPDATE pilots SET tier = 'gone' WHERE target_host = '' AND ext_host = 'h6'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := chatTier("standard"); got != "standard" {
+		t.Fatalf("a removed tier: %q", got)
+	}
+	// It ran a big pilot (a 24 GB card): big chat pilots, with the long context.
+	r.ranPilotOf("6", "big")
+	if got := chatTier("standard"); got != "big" {
+		t.Fatalf("a host that ran a big pilot: %q", got)
+	}
+	r.want(201, "POST", pilotsPath, testConnectorKey, map[string]any{"deadline": r.clock().Add(48 * time.Hour), "chat": true, "tier": "standard"})
 	// It is not in the tier's numbers.
 	if d := r.demandNow(); tierNum(t, d, "standard", "outstanding") != 0 || tierNum(t, d, "standard", "unsent") != 0 {
 		t.Fatalf("chat pilot in the tier's numbers: %v", d)
