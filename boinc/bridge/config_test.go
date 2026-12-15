@@ -29,6 +29,10 @@ func TestLoadConfig(t *testing.T) {
 		c.MinRunwayHours != 54 || c.PollSeconds != 10 || c.DemandSeconds != 60 || c.UnconnectedMinutes != 120 {
 		t.Errorf("defaults: %+v", c)
 	}
+	grant := strings.Replace(good, `"batch": 1`, `"batch": 1, "grant_unreported": "bin/pilot_grant_unreported", "max_granted_credit": 5`, 1)
+	if c, err := LoadConfig(write(grant)); err != nil || c.GrantUnreported != "bin/pilot_grant_unreported" {
+		t.Errorf("grant_unreported: %+v %v", c, err)
+	}
 	// The legacy pilot_gateway (app versions before 1.04) still loads, and is still checked.
 	legacy := strings.Replace(good, `"batch": 1`, `"batch": 1, "pilot_gateway": "wss://api.example.org/v1/node/connect"`, 1)
 	if c, err := LoadConfig(write(legacy)); err != nil || c.PilotGateway != "wss://api.example.org/v1/node/connect" {
@@ -49,6 +53,8 @@ func TestLoadConfig(t *testing.T) {
 		{`"batch": 1`, `"batch": 1, "unconnected_minutes": 5`},
 		{`"batch": 1`, `"batch": 1, "validator": "bin/pilot_validator"`},
 		{`"batch": 1`, `"batch": 1, "validator": "/usr/bin/x", "max_granted_credit": 5`},
+		{`"batch": 1`, `"batch": 1, "grant_unreported": "bin/pilot_grant_unreported"`},
+		{`"batch": 1`, `"batch": 1, "grant_unreported": "../x", "max_granted_credit": 5`},
 	} {
 		if !strings.Contains(good, bad.from) {
 			t.Fatalf("test: %q not in the config", bad.from)

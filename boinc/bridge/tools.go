@@ -128,14 +128,44 @@ func (t *ExecTools) Validate(ctx context.Context, workunitID int64, app string) 
 		"--credit_dir", t.cfg.CreditDir)
 	cmd.Dir = t.cfg.ProjectDir
 	out, err := cmd.CombinedOutput() // BOINC's daemons log to stderr
-	tail := strings.TrimSpace(string(out))
-	if len(tail) > 600 {
-		tail = "..." + tail[len(tail)-600:]
-	}
+	tail := tailOf(out)
 	if err != nil {
 		return tail, fmt.Errorf("%s: %w", t.cfg.Validator, err)
 	}
 	return tail, nil
+}
+
+// GrantUnreported runs the grant program on one result its host never reported (boinc/validator,
+// pilot_grant_unreported), which grants credit (capped by max_granted_credit) through BOINC's own
+// credit code, once.
+func (t *ExecTools) GrantUnreported(ctx context.Context, resultID int64, app string, credit float64) (string, error) {
+	if t.cfg.GrantUnreported == "" {
+		return "", errors.New("no grant_unreported configured")
+	}
+	if !appNameRe.MatchString(app) {
+		return "", fmt.Errorf("grant_unreported: app %q", app)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, filepath.Join(t.cfg.ProjectDir, t.cfg.GrantUnreported), "--app", app,
+		"--result_id", strconv.FormatInt(resultID, 10), "--credit", strconv.FormatFloat(credit, 'f', -1, 64),
+		"--max_granted_credit", strconv.FormatFloat(t.cfg.MaxGrantedCredit, 'f', -1, 64))
+	cmd.Dir = t.cfg.ProjectDir
+	out, err := cmd.CombinedOutput()
+	tail := tailOf(out)
+	if err != nil {
+		return tail, fmt.Errorf("%s: %w", t.cfg.GrantUnreported, err)
+	}
+	return tail, nil
+}
+
+// tailOf is the end of a program's output, for the log.
+func tailOf(out []byte) string {
+	tail := strings.TrimSpace(string(out))
+	if len(tail) > 600 {
+		tail = "..." + tail[len(tail)-600:]
+	}
+	return tail
 }
 
 func (t *ExecTools) Cancel(ctx context.Context, name string) error {

@@ -158,6 +158,16 @@ func TestConnectorContract(t *testing.T) {
 		t.Errorf("reported: %v", err)
 	}
 
+	c.answer(200, "pilot-reported.json") // GET .../pilots/{pid} answers the same PilotAnswer
+	p, err = gw.Pilot(ctx, b)
+	c.want("GET", base+"/pilots/"+b, "")
+	if err != nil || p.ID != b || p.State != protocol.PilotEnded || p.Bound == nil || p.User != "6" || p.Host != "8" {
+		t.Errorf("pilot: %+v %v", p, err)
+	}
+	if _, err := gw.Pilot(ctx, "p-00000000000a"); err == nil {
+		t.Error("no error for an answer about another pilot")
+	}
+
 	c.answer(200, "pilots.json")
 	ps, err := gw.Pilots(ctx, protocol.PilotEnded)
 	c.want("GET", base+"/pilots?limit=500&state=ended", "")

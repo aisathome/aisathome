@@ -13,7 +13,13 @@
 # - a result an earlier run claimed but did not finish (killed between the framework's writes):
 #   nothing granted again, nothing changed;
 # - a pilot whose credit the gateway withheld ("withheld <reason>" in its file): invalid, nothing
-#   granted, no canonical result, the work unit done, and the host's run of valid results reset.
+#   granted, no canonical result, the work unit done, and the host's run of valid results reset;
+# - pilot_grant_unreported on a result its host never reported (no reply by the deadline, or the
+#   client detached): granted once to the host, its user and its team (capped), the result valid
+#   with that credit, the host's quota left alone; refused, changing nothing, for a second run, a
+#   late report, a result that came back, another app's, a host of another user, a work unit with
+#   two results or not a pilot's, and no credit; a late report after the grant is never validated
+#   again.
 #
 #   BOINC=<built tree> MYSQL_HOST=127.0.0.1 MYSQL_PORT=3306 MYSQL_USER=root MYSQL_PASSWORD=... \
 #     boinc/validator/integration_test.sh
@@ -125,8 +131,93 @@ expect "a run once the file is there: valid, granted 0" "1 0" "$(q 'SELECT valid
 expect "and its work unit done" "0 2" \
   "$(q 'SELECT need_validate, canonical_resultid FROM workunit WHERE id = 2')"
 
+# ---- pilot_grant_unreported: results their host never reported.
+my "$db" <<'SQL'
+SET SESSION sql_mode = '';
+INSERT INTO app (id, name, user_friendly_name, create_time) VALUES (2, 'other', 'other', 1);
+INSERT INTO team (id, userid, name, name_lc, create_time) VALUES (1, 2, 't', 't', 1);
+INSERT INTO user (id, name, email_addr, authenticator, cross_project_id, passwd_hash, create_time, teamid)
+  VALUES (2, 'u2', 'u2@nomail.example', 'auth2', 'cpid2', 'x', 1, 1);
+INSERT INTO host (id, userid, create_time) VALUES (2, 2, 1), (3, 1, 1);
+-- As the transitioner leaves a pilot whose result timed out: errored for too many total results.
+INSERT INTO workunit (id, name, appid, need_validate, min_quorum, target_nresults, max_error_results,
+    max_total_results, max_success_results, transition_time, create_time, batch, error_mask, assimilate_state)
+  VALUES (11, 'p-0000000000b1', 1, 0, 1, 1, 1, 1, 1, 2000000000, 1, 1, 8, 1),
+         (12, 'p-0000000000b2', 1, 0, 1, 1, 1, 1, 1, 2000000000, 1, 1, 8, 1),
+         (13, 'p-0000000000b3', 1, 0, 1, 1, 1, 1, 1, 2000000000, 1, 1, 0, 0),
+         (14, 'p-0000000000b4', 1, 0, 1, 1, 1, 1, 1, 2000000000, 1, 1, 8, 1),
+         (15, 'p-0000000000b5', 1, 0, 1, 1, 1, 1, 1, 2000000000, 1, 1, 8, 1),
+         (16, 'p-0000000000b6', 2, 0, 1, 1, 1, 1, 1, 2000000000, 1, 1, 8, 1),
+         (17, 'p-0000000000b7', 1, 0, 1, 1, 1, 1, 1, 2000000000, 1, 1, 8, 1),
+         (18, 'test-by-hand', 1, 0, 1, 1, 1, 1, 1, 2000000000, 1, 1, 8, 1),
+         (19, 'p-0000000000b9', 1, 0, 1, 1, 1, 1, 1, 2000000000, 1, 1, 8, 1);
+-- Result 23 came back (success, waiting for the validator); 24 ran on host 3, which is user 1's now;
+-- 27 and 28 are two results of one work unit.
+INSERT INTO result (id, workunitid, name, server_state, outcome, validate_state, hostid, userid, appid,
+    create_time, sent_time, received_time, app_version_id)
+  VALUES (21, 11, 'p-0000000000b1_0', 5, 4, 0, 2, 2, 1, 1, 1000, 0, 1),
+         (22, 12, 'p-0000000000b2_0', 5, 7, 0, 2, 2, 1, 1, 1000, 0, 1),
+         (23, 13, 'p-0000000000b3_0', 5, 1, 0, 2, 2, 1, 1, 1000, 1, 1),
+         (24, 14, 'p-0000000000b4_0', 5, 4, 0, 3, 2, 1, 1, 1000, 0, 1),
+         (25, 15, 'p-0000000000b5_0', 5, 4, 0, 2, 2, 1, 1, 1000, 0, 1),
+         (26, 16, 'p-0000000000b6_0', 5, 4, 0, 2, 2, 2, 1, 1000, 0, 1),
+         (27, 17, 'p-0000000000b7_0', 5, 4, 0, 2, 2, 1, 1, 1000, 0, 1),
+         (28, 17, 'p-0000000000b7_1', 5, 4, 0, 2, 2, 1, 1, 1000, 0, 1),
+         (29, 18, 'test-by-hand_0', 5, 4, 0, 2, 2, 1, 1, 1000, 0, 1),
+         (30, 19, 'p-0000000000b9_0', 5, 4, 0, 2, 2, 1, 1, 1000, 0, 1);
+-- As BOINC's timeout left host 2's record for app version 1: quota cut, run of valid results reset.
+INSERT INTO host_app_version (host_id, app_version_id, consecutive_valid, max_jobs_per_day) VALUES (2, 1, 0, 3);
+SQL
+grant() { # grant <result id> <credit> [app]: as the bridge runs it; its exit status
+  local st=0
+  timeout 60 env BOINC_PROJECT_DIR="$proj" "$here/pilot_grant_unreported" --app "${3:-pilot}" --result_id "$1" \
+    --credit "$2" --max_granted_credit 1000 -d 3 > "$proj/grant.log" 2>&1 || st=$?
+  echo "$st"
+}
+totals2() { q 'SELECT h.total_credit, u.total_credit, t.total_credit FROM host h, user u, team t WHERE h.id = 2 AND u.id = 2 AND t.id = 1'; }
+
+expect "no reply: granted" "0" "$(grant 21 250.5)"
+expect "the result: valid, granted its credit, claimed" "5 4 1 250.5 1" \
+  "$(q 'SELECT server_state, outcome, validate_state, granted_credit, opaque FROM result WHERE id = 21')"
+expect "host, user and team credited" "250.5 250.5 250.5" "$(totals2)"
+expect "recent averages too" "1 1 1" \
+  "$(q 'SELECT h.expavg_credit > 0, u.expavg_credit > 0, t.expavg_credit > 0 FROM host h, user u, team t WHERE h.id = 2 AND u.id = 2 AND t.id = 1')"
+expect "its work unit left as the transitioner left it" "0 8 0 1" \
+  "$(q 'SELECT need_validate, error_mask, canonical_resultid, assimilate_state FROM workunit WHERE id = 11')"
+expect "the host's quota and run of valid results left alone" "0 3" \
+  "$(q 'SELECT consecutive_valid, max_jobs_per_day FROM host_app_version WHERE host_id = 2 AND app_version_id = 1')"
+expect "a second run: refused" "1" "$(grant 21 250.5)"
+expect "totals unchanged by it" "250.5 250.5 250.5" "$(totals2)"
+# shellcheck disable=SC2015 # echo does not fail
+grep -q 'already validated, granted or claimed' "$proj/grant.log" && echo "ok   and the log says so" || { echo "FAIL no log line for the second run"; fails=$((fails + 1)); }
+
+# The client reports it late after all: the scheduler takes it (sched_result.cpp keeps a late
+# result) and writes outcome success, the validate state it read (valid) and no granted credit.
+my "$db" -e "UPDATE result SET outcome = 1, received_time = 3000 WHERE id = 21; UPDATE workunit SET need_validate = 1 WHERE id = 11"
+echo 250.5 > "$proj/credit/p-0000000000b1"
+expect "a late report: not granted again" "1" "$(grant 21 250.5)"
+run 11
+# shellcheck disable=SC2015 # echo does not fail
+grep -q "claimed by an earlier run" "$proj/validator.log" && echo "ok   the validator refused it as claimed" || { echo "FAIL the validator did not refuse the claimed result"; fails=$((fails + 1)); }
+expect "nor by the validator" "250.5 250.5 250.5" "$(totals2)"
+expect "the result still valid with its credit" "1 250.5" "$(q 'SELECT validate_state, granted_credit FROM result WHERE id = 21')"
+
+expect "client detached: granted" "0" "$(grant 22 10)"
+expect "its result valid with its credit" "1 10 1" "$(q 'SELECT validate_state, granted_credit, opaque FROM result WHERE id = 22')"
+expect "credit above the cap: granted the cap" "0" "$(grant 25 5000)"
+expect "its result" "1 1000" "$(q 'SELECT validate_state, granted_credit FROM result WHERE id = 25')"
+expect "totals" "1260.5 1260.5 1260.5" "$(totals2)"
+for c in "23 5 came back" "24 5 a host of another user now" "26 5 another app's" "27 5 two results" "29 5 not a pilot's" "30 0 no credit" "30 -1 a negative credit" "30 nan not a number"; do
+  read -r id credit what <<< "$c"
+  expect "$what: refused" "1" "$(grant "$id" "$credit")"
+  expect "$what: nothing changed" "0 0 0" "$(q "SELECT validate_state, granted_credit, opaque FROM result WHERE id = $id")"
+done
+expect "totals unchanged by the refusals" "1260.5 1260.5 1260.5" "$(totals2)"
+expect "and user 1's (host 3's user now)" "1123.25" "$(q 'SELECT total_credit FROM user WHERE id = 1')"
+
 if (( fails )); then
   echo "--- validator log (last pass)"; cat "$proj/validator.log"
+  echo "--- grant log (last run)"; cat "$proj/grant.log"
   echo "$fails failure(s)"; exit 1
 fi
 echo "all passed"

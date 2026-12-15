@@ -81,8 +81,14 @@ type Config struct {
 	// file. It must not also run as a daemon for the app: a daemon cannot wait for the file.
 	Validator string `json:"validator,omitempty"`
 	// MaxGrantedCredit caps one result's credit in the validator (--max_granted_credit); needed
-	// with Validator. The gateway caps a pilot's credit too (max_credit_per_pilot).
+	// with Validator and GrantUnreported. The gateway caps a pilot's credit too (max_credit_per_pilot).
 	MaxGrantedCredit float64 `json:"max_granted_credit,omitempty"`
+	// GrantUnreported, if set, is the pilot app's grant program (boinc/validator,
+	// pilot_grant_unreported), relative to ProjectDir ("bin/pilot_grant_unreported"): the bridge runs
+	// it on a result its host never reported (no reply by the deadline, or the client detached) once
+	// the gateway's credit for that pilot is final, more than 0 and not withheld, and the pilot was
+	// bound to the result's host and user. Without it such a result earns nothing in BOINC.
+	GrantUnreported string `json:"grant_unreported,omitempty"`
 
 	// WebURL is the project's web root on its own web server, for the stock RPCs
 	// ("http://apache/project/"). The account RPCs take their parameters in the query string, so
@@ -219,15 +225,15 @@ func (c *Config) check() error {
 	if c.ResultTemplate == "" {
 		c.ResultTemplate = "templates/pilot_out"
 	}
-	if c.Validator != "" && c.MaxGrantedCredit <= 0 {
-		bad("max_granted_credit: needed with validator, more than 0")
+	if (c.Validator != "" || c.GrantUnreported != "") && c.MaxGrantedCredit <= 0 {
+		bad("max_granted_credit: needed with validator and grant_unreported, more than 0")
 	}
-	for _, t := range []string{c.WUTemplate, c.ResultTemplate, c.Validator} {
+	for _, t := range []string{c.WUTemplate, c.ResultTemplate, c.Validator, c.GrantUnreported} {
 		if t == "" {
 			continue
 		}
 		if filepath.IsAbs(t) || strings.HasPrefix(filepath.Clean(t), "..") || strings.HasPrefix(t, "-") {
-			bad("templates and validator: paths relative to project_dir")
+			bad("templates, validator and grant_unreported: paths relative to project_dir")
 		}
 	}
 	if c.TargetHost < 0 {
