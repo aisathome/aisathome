@@ -65,8 +65,11 @@ the node's token logprobs in OpenAI's shape: per streamed chunk, or joined into
 `choices[0].logprobs.content` of a non-streaming answer. Without `"logprobs": true` the
 gateway removes logprobs a node sends anyway. They come from the node, unverified, like the
 answer. With `restore_secrets` the answer text gets the secrets back but the logprobs keep the
-placeholders the node saw. A non-streaming answer is buffered up to 2 MB, about 1,300 tokens
-with `top_logprobs` 20: stream longer ones.
+placeholders the node saw. A non-streaming answer is held whole until its end. It has the same
+budget as a stream, set by its `max_tokens`. All of one node's non-streaming answers share 12 MiB,
+and the gateway holds at most 64 MiB of them. That is about 40,000 tokens of plain text, or about
+8,000 with `top_logprobs` 20. An answer that does not fit is redone on another node, and that
+node is not blamed. Stream longer ones.
 
 ### Which node served a request (operator keys only)
 

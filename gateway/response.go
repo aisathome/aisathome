@@ -242,7 +242,7 @@ func errCategory(msg string) string {
 	case strings.Contains(msg, "ended before the answer was complete"), msg == "engine stream ended early": // the category again (onError's error)
 		return "engine stream ended early"
 	case msg == "node paused", msg == "node disconnected", msg == "node stalled", msg == "client too slow",
-		msg == "node sent more output than requested", msg == "context canceled":
+		msg == "node sent more output than requested", msg == "node token's buffer share full", msg == "context canceled":
 		return msg
 	}
 	return "node error"

@@ -47,10 +47,12 @@ type chatReq struct {
 	unsent int64
 }
 
-// maxCollected bounds a non-streaming answer; all of them share g.buffered.
-const maxCollected = 2 << 20
-
 var errTooMuchOutput = errors.New("node sent more output than requested")
+
+// errBufferShare ends an attempt whose answer, within its own budget, did not fit in what its node
+// token's answers may hold together (maxBufferedPerToken): not the node's fault, so it is redone
+// elsewhere without blame.
+var errBufferShare = errors.New("node token's buffer share full")
 
 // relay is one attempt of a request on one node: what reached the client, what the gateway
 // metered, and what it buffers.
@@ -70,7 +72,7 @@ type relay struct {
 	mt        *count.Meter // the gateway's own token counts, for credit
 	maxTokens int
 	maxChunks int
-	maxBytes  int // what the node may send in all (chunk data), streaming or not (maxCollected bounds a non-streaming answer further)
+	maxBytes  int // what the node may send in all (chunk data), streaming or not: streamBudget of maxChunks
 	t0        time.Time
 	firstText time.Time      // the first chunk with generated text (pressure_node.go)
 	timings   *engineTimings // the engine's own timings, when its chunks carry them
@@ -593,13 +595,21 @@ func (rl *relay) onChunk(m protocol.Msg) error {
 		overToken = rl.tokBuf.Add(int64(len(m.Data))) > maxBufferedPerToken
 		overGlobal = g.buffered.Add(int64(len(m.Data))) > maxBufferedTotal
 	}
-	if overGlobal && !overToken && rl.chunks <= rl.maxChunks && rl.collectedBytes <= maxCollected {
-		g.log.Warn("gateway answer buffers full", "node", rl.n.id)
-		return rl.fail("failed", nil, errGatewayBusy) // not the node's fault: retried, not reported
-	}
-	if rl.chunks > rl.maxChunks || rl.collectedBytes > rl.maxBytes || (!rl.req.clientStream && rl.collectedBytes > maxCollected) || overToken {
+	// Only an answer over the budget its request gave the node (its chunks, and the bytes they may take,
+	// both from max_tokens) is the node's misbehaviour. A non-streaming answer has the same budget as a
+	// stream: an honest one of many thousand tokens is several MiB as the engine streams it. What the
+	// gateway holds of all of them is bounded by the shared buffers below, which are not its node's fault.
+	if rl.chunks > rl.maxChunks || rl.collectedBytes > rl.maxBytes {
 		g.log.Warn("node sent more output than requested", "node", rl.n.id, "chunks", rl.chunks)
 		return rl.failNode(nodeGone("the node sent more output than requested"), errTooMuchOutput)
+	}
+	if overToken { // the node token's answers together: redone on another node, not reported
+		g.log.Warn("node token's answers fill its share of the gateway's buffers", "node", rl.n.id)
+		return rl.fail("failed", nil, errBufferShare)
+	}
+	if overGlobal {
+		g.log.Warn("gateway answer buffers full", "node", rl.n.id)
+		return rl.fail("failed", nil, errGatewayBusy) // not the node's fault: retried, not reported
 	}
 	// The guard reads the chunk as the node wrote it: what the gateway changes afterwards
 	// (clean re-encodes a chunk) must not hide from it what a client would read, such as a key
