@@ -24,6 +24,9 @@ const (
 	OutcomeClientError = 3 // RESULT_OUTCOME_CLIENT_ERROR
 	OutcomeNoReply     = 4 // RESULT_OUTCOME_NO_REPLY: the host did not report by the deadline
 	OutcomeDidntNeed   = 5 // RESULT_OUTCOME_DIDNT_NEED: cancelled before it was sent
+	// RESULT_OUTCOME_CLIENT_DETACHED: the scheduler saw the host's client detach (a new host CPID)
+	// while it had the result.
+	OutcomeClientDetached = 7
 
 	ValidateStateInit  = 0 // VALIDATE_STATE_INIT: not validated yet
 	ValidateStateValid = 1 // VALIDATE_STATE_VALID
@@ -105,7 +108,8 @@ func (j Job) reported() (string, bool) {
 }
 
 // Store reads the project's database. It never writes: work units are created and cancelled
-// through BOINC's tools, and credit reaches BOINC through the validator.
+// through BOINC's tools, and credit reaches BOINC through the validator (or, for a result its host
+// never reported, the pilot app's grant program).
 type Store interface {
 	// Jobs returns the bridge's work units among names (pilot ids), by name. A name with no work
 	// unit of the bridge's batch in one of its apps is missing from the map.
@@ -114,6 +118,11 @@ type Store interface {
 	// waits for the validator (not validated yet, or inconclusive), in result id order, after the
 	// result id afterID: a caller pages through them all.
 	AwaitingCredit(ctx context.Context, afterID int64, limit int) ([]Awaiting, error)
+	// Unreported returns up to limit of the bridge's results that their host never reported (over
+	// with no reply by the deadline, or the client detached), not validated yet, whose deadline is
+	// since or later, in result id order, after the result id afterID: a caller pages through them
+	// all.
+	Unreported(ctx context.Context, since time.Time, afterID int64, limit int) ([]Unreported, error)
 }
 
 // Awaiting is a result that waits for its credit: its id (for paging), its work unit's id and
@@ -125,6 +134,17 @@ type Awaiting struct {
 	App           string // the work unit's BOINC app, whose validator grants it
 	ValidateState int
 	Claimed       bool
+}
+
+// Unreported is a result its host never reported: its id, its work unit's id and name, its app,
+// the BOINC host and user it was sent to, and whether a grant claimed it (result.opaque).
+type Unreported struct {
+	ResultID   int64
+	WorkunitID int64
+	Name       string
+	App        string
+	Host, User int64
+	Claimed    bool
 }
 
 // Tools makes and cancels work units with the project's own programs.
@@ -142,6 +162,10 @@ type Tools interface {
 	// Validate runs the validator for app on one of its work units, whose credit file is written.
 	// It returns the end of the validator's output, for the log when the run did not grant.
 	Validate(ctx context.Context, workunitID int64, app string) (string, error)
+	// GrantUnreported runs the pilot app's grant program (boinc/validator, pilot_grant_unreported)
+	// on one result its host never reported, granting it credit through BOINC's own credit code. It
+	// returns the end of the program's output, for the log when the run did not grant.
+	GrantUnreported(ctx context.Context, resultID int64, app string, credit float64) (string, error)
 }
 
 // Account is what am_get_info.php says about a BOINC user.

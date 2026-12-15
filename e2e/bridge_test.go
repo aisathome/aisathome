@@ -41,6 +41,7 @@ type boincSim struct {
 	users   map[string]*simUser // by account key
 	ids     map[string]int64    // work unit ids
 	valid   []int64             // work units the validator ran on
+	granted map[string]float64  // pilots whose never-reported result the grant program granted, and how much
 	// creditDir, if set, is where the validator reads the bridge's credit files: one that says
 	// "withheld" makes the result invalid, as the pilot validator does (boinc/validator).
 	creditDir string
@@ -87,6 +88,42 @@ func (s *boincSim) AwaitingCredit(_ context.Context, after int64, _ int) ([]brid
 		}
 	}
 	return out, nil
+}
+
+// Unreported: results over with no reply (or the client detached), not validated.
+func (s *boincSim) Unreported(_ context.Context, _ time.Time, after int64, _ int) ([]bridge.Unreported, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if after > 0 {
+		return nil, nil
+	}
+	var out []bridge.Unreported
+	for n, j := range s.jobs {
+		if j.ServerState == bridge.ServerStateOver && (j.Outcome == bridge.OutcomeNoReply || j.Outcome == bridge.OutcomeClientDetached) &&
+			j.ValidateState == bridge.ValidateStateInit {
+			out = append(out, bridge.Unreported{ResultID: s.ids[n] + 1000, WorkunitID: s.ids[n], Name: n, App: j.App,
+				Host: j.Host, User: j.User, Claimed: j.Claimed})
+		}
+	}
+	return out, nil
+}
+
+// GrantUnreported is the grant program (boinc/validator, pilot_grant_unreported): once per result,
+// valid with the credit.
+func (s *boincSim) GrantUnreported(_ context.Context, id int64, _ string, credit float64) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for n, i := range s.ids {
+		if j := s.jobs[n]; i+1000 == id && !j.Claimed {
+			j.ValidateState, j.Claimed = bridge.ValidateStateValid, true
+			s.jobs[n] = j
+			if s.granted == nil {
+				s.granted = map[string]float64{}
+			}
+			s.granted[n] += credit
+		}
+	}
+	return "", nil
 }
 
 func (s *boincSim) Stage(_ context.Context, name string, b []byte) error {
@@ -475,6 +512,96 @@ func TestBridgeEndToEnd(t *testing.T) {
 	if _, page := a.get(t, "/account", s); !strings.Contains(page, "<strong>"+strconv.FormatFloat(want, 'f', 1, 64)+"</strong> in total") ||
 		!strings.Contains(page, "data-pilot-credit-hint") {
 		t.Errorf("the account page lacks the pilot's %v in the account's total", want)
+	}
+}
+
+// TestBridgeUnreportedPilotEndToEnd: a pilot serves science, then its computer goes away before the
+// BOINC client reports the task (rebooted into another system, say). BOINC times the result out; the
+// bridge reports it expired, which ends the pilot, and grants the gateway's final credit for it
+// through the grant program, once; a pilot that served nothing gets nothing.
+func TestBridgeUnreportedPilotEndToEnd(t *testing.T) {
+	t.Parallel()
+	clk := &e2eClock{}
+	a := newAcctRigNodes(t, 100, nil, func(c *gateway.Config) {
+		c.Projects = []gateway.Project{{ID: "lab", KeySHA256: []string{sha(pilotSciKey)}, AgentOK: true, PilotProbationOK: true}}
+		c.Connectors = []gateway.Connector{{ID: "boinc", KeySHA256: []string{sha(connectorKey)}, MaxPilots: 5}}
+		c.QueueTimeoutSec = 2
+		c.PilotsNow = clk.now
+	})
+	engine := mockEngine(t, false)
+	t.Cleanup(engine.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sim := newBoincSim()
+	cfg := bridge.Config{Gateway: a.gw.URL, Connector: "boinc", KeyFile: "unused", Batch: 1, ProjectDir: t.TempDir(),
+		Model:     bridge.RemoteFile{URL: "https://models.test/m.gguf", NBytes: 1, MD5: strings.Repeat("0", 32)},
+		CreditDir: filepath.Join(t.TempDir(), "credit"), WebURL: "http://boinc.test/proj/",
+		Validator: "bin/pilot_validator", GrantUnreported: "bin/pilot_grant_unreported", MaxGrantedCredit: 150000}
+	b, err := bridge.New(cfg, connectorKey, sim, sim, sim, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Now = clk.now
+	for i := 0; i < 2; i++ {
+		task := map[string]any{"id": fmt.Sprintf("T-%d", i), "kind": "other", "created_by": "owner", "spec": map[string]any{"task": i}}
+		if code, out := taskCall(t, a, "POST", "/v1/projects/lab/tasks", pilotSciKey, task); code != 201 {
+			t.Fatalf("task: %d %v", code, out)
+		}
+		if code, out := taskCall(t, a, "POST", "/v1/projects/lab/tasks/claim", pilotSciKey, map[string]any{"worker": fmt.Sprintf("w%d", i)}); code != 200 {
+			t.Fatalf("claim: %d %v", code, out)
+		}
+	}
+	if err := b.Demand(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sim.works) != 1 {
+		t.Fatalf("work units: %v, want 1", sim.works)
+	}
+	var id string
+	for id = range sim.works {
+	}
+	cred := strings.TrimSpace(string(sim.staged[sim.works[id]]))
+	sim.setJob(id, bridge.Job{App: "pilot", HasResult: true, ServerState: bridge.ServerStateInProgress, User: 5, Host: 11, Sent: clk.now()})
+	if err := b.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ag := a.runPilot(ctx, cred, engine.URL)
+	waitUntil(t, "the bound pilot to connect", func() bool { return a.g.NodeCount() == 1 })
+	if code, body := ask(t, a.rig, pilotSciKey, deepBody); code != 200 || !strings.Contains(body, "Hello") {
+		t.Fatalf("science on the pilot: %d %s", code, body)
+	}
+	// The computer goes away: the connection drops, and the client never reports the task.
+	ag.Leave("pilot: sigterm", 2*time.Second)
+	waitUntil(t, "the pilot to disconnect", func() bool { return a.g.NodeCount() == 0 })
+	if err := b.Credit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sim.granted) != 0 {
+		t.Fatalf("granted while the result is in progress: %v", sim.granted)
+	}
+	// BOINC's deadline, two days on: the transitioner times the result out.
+	clk.add(48 * time.Hour)
+	sim.setJob(id, bridge.Job{App: "pilot", HasResult: true, ServerState: bridge.ServerStateOver, Outcome: bridge.OutcomeNoReply,
+		User: 5, Host: 11, ErrorMask: 8})
+	if err := b.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if p := a.pilotRecord(t, id); p["state"] != gateway.PilotEnded || p["end_reason"] != "reported: expired" {
+		t.Fatalf("after the timeout: %v", p)
+	}
+	if err := b.Credit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := a.pilotRecord(t, id)["credit"].(float64)
+	if want <= 0 || len(sim.granted) != 1 || sim.granted[id] != want || len(sim.valid) != 0 {
+		t.Fatalf("granted %v, want %v for %s; validator runs %v", sim.granted, want, id, sim.valid)
+	}
+	clk.add(time.Hour)
+	if err := b.Credit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sim.granted[id] != want {
+		t.Errorf("granted twice: %v", sim.granted)
 	}
 }
 

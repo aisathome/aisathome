@@ -116,6 +116,16 @@ func (g *Gateway) Reported(ctx context.Context, pid, outcome string) error {
 	return g.call(ctx, "POST", protocol.ConnectorPath(protocol.ConnectorReportedPath, pid), protocol.PilotReportRequest{Outcome: outcome}, nil)
 }
 
+// Pilot returns pilot pid's record (ended ones too): whom it was bound to and what it served.
+func (g *Gateway) Pilot(ctx context.Context, pid string) (Pilot, error) {
+	var out protocol.PilotAnswer
+	err := g.call(ctx, "GET", protocol.ConnectorPath(protocol.ConnectorPilotPath, pid), nil, &out)
+	if err == nil && out.Pilot.ID != pid {
+		err = fmt.Errorf("gateway: asked for pilot %s, got %q", pid, out.Pilot.ID)
+	}
+	return out.Pilot, err
+}
+
 func (g *Gateway) Credit(ctx context.Context, pid string) (Credit, error) {
 	var c Credit
 	return c, g.call(ctx, "GET", protocol.ConnectorPath(protocol.ConnectorCreditPath, pid), nil, &c)

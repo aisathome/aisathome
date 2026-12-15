@@ -113,6 +113,17 @@ BOINC can run your other projects. Such a task is valid, with 0 credit.
 A task also shows no credit while it waits for validation: credit becomes final **24 hours
 after the pilot ends**, and BOINC grants it then.
 
+### What if my computer never reports a task?
+
+If your computer goes away before the BOINC client reports a task (it crashes, you reboot it
+into another system, or you detach from the project), BOINC shows the task as "Timed out - no
+response" (or "Abandoned") once its deadline passes, two days after it was sent. If the pilot
+served answers before that, you still get its credit: shortly after the deadline, the project
+grants the gateway's final number for it to the BOINC computer and account it ran on, once, and
+the task shows that credit as granted. A task that served nothing, or whose credit was withheld,
+gets nothing. BOINC still lowers the computer's daily task limit for the missed deadline, as it
+does for any task not reported in time.
+
 ### Is BOINC credit the same as the site's credit?
 
 Same formula, same count: the gateway meters a pilot's answers exactly as a node's, into the
@@ -137,9 +148,10 @@ pilot's answers never also count as a node's. Credit that was withheld adds noth
   with this site's own number, not BOINC's host id.
 - **Counted when final.** It counts on the day it becomes final, like BOINC's credit on the day
   a task is validated.
-- **The site can show a little more than BOINC.** BOINC grants credit only for a task that came
-  back successfully. If a task fails on your computer after it served answers, BOINC grants
-  nothing for it, but the answers were delivered, so this site still counts them.
+- **The site can show a little more than BOINC.** BOINC grants credit for a task that came
+  back successfully, or that your computer never reported ([above](#what-if-my-computer-never-reports-a-task)).
+  If a task fails on your computer after it served answers, BOINC grants nothing for it, but the
+  answers were delivered, so this site still counts them.
 
 ### What runs on my machine?
 

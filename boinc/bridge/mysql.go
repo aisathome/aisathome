@@ -194,3 +194,41 @@ func (m *MySQL) AwaitingCredit(ctx context.Context, afterID int64, limit int) ([
 	}
 	return out, rows.Err()
 }
+
+func (m *MySQL) Unreported(ctx context.Context, since time.Time, afterID int64, limit int) ([]Unreported, error) {
+	apps, err := m.appIDFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]any, 0, len(apps))
+	for id := range apps {
+		ids = append(ids, id)
+	}
+	// result's (appid, server_state) index narrows it to the apps' finished results, as for
+	// AwaitingCredit. Claimed ones too (opaque), so that the bridge can report one whose grant did not
+	// finish.
+	args := append(ids, ServerStateOver, OutcomeNoReply, OutcomeClientDetached, ValidateStateInit, since.Unix(), m.batch,
+		afterID, limit)
+	rows, err := m.db.QueryContext(ctx, `SELECT r.id, w.id, w.name, r.appid, r.hostid, r.userid, r.opaque
+		FROM result r JOIN workunit w ON w.id = r.workunitid
+		WHERE r.appid IN (?`+strings.Repeat(",?", len(ids)-1)+`) AND r.server_state = ? AND r.outcome IN (?, ?)
+			AND r.validate_state = ? AND r.report_deadline >= ? AND w.batch = ? AND r.id > ?
+		ORDER BY r.id LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Unreported
+	for rows.Next() {
+		var u Unreported
+		var appID int64
+		var opaque float64
+		if err := rows.Scan(&u.ResultID, &u.WorkunitID, &u.Name, &appID, &u.Host, &u.User, &opaque); err != nil {
+			return nil, err
+		}
+		u.App = apps[appID]
+		u.Claimed = opaque != 0
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}

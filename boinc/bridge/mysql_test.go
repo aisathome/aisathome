@@ -22,7 +22,7 @@ CREATE TABLE workunit (id integer NOT NULL AUTO_INCREMENT, appid integer NOT NUL
 CREATE TABLE result (id integer NOT NULL AUTO_INCREMENT, workunitid integer NOT NULL, server_state integer NOT NULL,
   outcome integer NOT NULL, validate_state integer NOT NULL, hostid integer NOT NULL, userid integer NOT NULL,
   teamid integer NOT NULL, appid integer NOT NULL, name varchar(254) NOT NULL, opaque double NOT NULL DEFAULT 0,
-  sent_time integer NOT NULL DEFAULT 0, PRIMARY KEY (id),
+  sent_time integer NOT NULL DEFAULT 0, report_deadline integer NOT NULL DEFAULT 0, PRIMARY KEY (id),
   KEY res_app_state (appid, server_state), KEY res_wuid (workunitid));
 CREATE TABLE user (id integer NOT NULL AUTO_INCREMENT, email_addr varchar(254) NOT NULL, PRIMARY KEY (id), UNIQUE KEY (email_addr));
 `
@@ -151,6 +151,57 @@ func TestMySQLStore(t *testing.T) {
 	}
 	if err := NewMySQL(db, 1, "pilot", "nope").Ping(ctx); err == nil {
 		t.Error("no error for a missing second app")
+	}
+}
+
+// Unreported: the bridge's results their host never reported (no reply, or the client detached), not
+// validated yet, with a deadline in the window; claimed ones too.
+func TestMySQLUnreported(t *testing.T) {
+	db := testDB(t)
+	exec := func(q string, a ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, a...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO app (id, name) VALUES (1, 'other'), (2, 'pilot'), (3, 'pilot_std')")
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	in, old := since.Unix()+3600, since.Unix()-1
+	n := 0
+	add := func(app, batch, state, outcome, vstate int, deadline int64, opaque float64) {
+		n++
+		exec("INSERT INTO workunit (id, appid, name, batch) VALUES (?, ?, ?, ?)", n, app, fmt.Sprintf("p-%012d", n), batch)
+		exec(`INSERT INTO result (id, workunitid, server_state, outcome, validate_state, hostid, userid, teamid, appid, name,
+			opaque, report_deadline) VALUES (?, ?, ?, ?, ?, 9, 7, 0, ?, CONCAT('r', ?), ?, ?)`,
+			n+100, n, state, outcome, vstate, app, n, opaque, deadline)
+	}
+	add(2, 1, ServerStateOver, OutcomeNoReply, ValidateStateInit, in, 0)           // 1: timed out
+	add(3, 1, ServerStateOver, OutcomeClientDetached, ValidateStateInit, in, 0)    // 2: detached, the other tier
+	add(2, 1, ServerStateOver, OutcomeNoReply, ValidateStateInit, in, 1)           // 3: claimed by a grant
+	add(2, 1, ServerStateOver, OutcomeNoReply, ValidateStateValid, in, 1)          // 4: granted
+	add(2, 1, ServerStateOver, OutcomeSuccess, ValidateStateInit, in, 0)           // 5: came back
+	add(2, 1, ServerStateOver, OutcomeClientError, ValidateStateInvalid, in, 0)    // 6: an error
+	add(2, 1, ServerStateInProgress, 0, ValidateStateInit, in, 0)                  // 7: still out
+	add(2, 1, ServerStateOver, OutcomeNoReply, ValidateStateInit, old, 0)          // 8: before the window
+	add(2, 2, ServerStateOver, OutcomeNoReply, ValidateStateInit, in, 0)           // 9: another bridge's batch
+	add(1, 1, ServerStateOver, OutcomeNoReply, ValidateStateInit, in, 0)           // 10: another app's
+	add(2, 1, ServerStateOver, OutcomeNoReply, ValidateStateInit, since.Unix(), 0) // 11: at the window's start
+	s := NewMySQL(db, 1, "pilot", "pilot_std")
+	got, err := s.Unreported(ctx, since, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Unreported{
+		{ResultID: 101, WorkunitID: 1, Name: "p-000000000001", App: "pilot", Host: 9, User: 7},
+		{ResultID: 102, WorkunitID: 2, Name: "p-000000000002", App: "pilot_std", Host: 9, User: 7},
+		{ResultID: 103, WorkunitID: 3, Name: "p-000000000003", App: "pilot", Host: 9, User: 7, Claimed: true},
+		{ResultID: 111, WorkunitID: 11, Name: "p-000000000011", App: "pilot", Host: 9, User: 7},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("unreported:\n%+v\nwant\n%+v", got, want)
+	}
+	if page, err := s.Unreported(ctx, since, 101, 1); err != nil || !slices.Equal(page, want[1:2]) {
+		t.Errorf("second page of one: %+v %v", page, err)
 	}
 }
 

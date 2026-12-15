@@ -18,8 +18,9 @@
 // The credit is what the connector is told (GET .../credit): the record's, after the caps (150,000
 // a pilot by default), 0 when withheld (a guard or model-check hold, or a held host): a withheld
 // pilot adds nothing. A hold the record does not have yet is written to it before that 0 is final
-// (pilotCreditNow), so the two never disagree once the hold is lifted. The site counts the gateway's final number; BOINC grants it only for a result
-// that came back (a task that failed on the host after it served gets nothing there).
+// (pilotCreditNow), so the two never disagree once the hold is lifted. The site counts the gateway's final number; BOINC grants it for a result
+// that came back, and (the bridge's grant_unreported) for one its host never reported; a task that failed on the host after it served gets
+// nothing there.
 //
 // Hosts: each connector host (BOINC's host id) the account's pilots ran on is one host in the ledger,
 // keyed "<connector>:<host id>:<account>" in a map of its own (creditFile.PilotHosts), and so one

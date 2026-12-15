@@ -104,8 +104,10 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   node because its unrecorded holds overflowed, the credit is not final yet. A connector removed
   from the config waits the longest hold allowed (14 days) before its pilots go in. The
   leaderboard shows it within a minute or two, `/stats/` at its next hourly rebuild. The same consent applies as for nodes: on the leaderboard and in `/stats/` only with
-  a username. The site counts the gateway's final number; BOINC grants it only for a result that
-  came back (a task that failed on the host after serving gets nothing there).
+  a username. The site counts the gateway's final number; BOINC grants it for a result that came
+  back, and, with the bridge's `grant_unreported`, for one its host never reported (it timed out or
+  the client detached: `boinc/README.md`, "The bridge"); a task that failed on the host after serving
+  gets nothing there.
 - **BOINC hosts.** Each connector host (BOINC host id) an account's pilots ran on is one host of the
   account in the ledger (`pilot_hosts` in `credit.json`, keyed `<connector>:<host id>:<account>`)
   and in `host.gz`, with the ledger's own number like a node, never BOINC's host id.
