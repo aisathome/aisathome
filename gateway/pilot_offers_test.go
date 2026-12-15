@@ -2,6 +2,7 @@
 package gateway
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -71,6 +72,14 @@ func (r offerRig) take(user string, tiers ...string) string {
 		}
 	}
 	return ""
+}
+
+// later moves the clock on by d, with project's n workers still active.
+func (r offerRig) later(d time.Duration, project string, n int) {
+	r.advance(d)
+	for i := range n {
+		r.g.tasks.SawWorker(project, fmt.Sprintf("%s-w%d", project, i), r.clock())
+	}
 }
 
 func (r offerRig) unsentCounts() (std, big int) {
@@ -146,6 +155,39 @@ func TestPilotDemandOneUnitOneOffer(t *testing.T) {
 	r.createTier("big")
 	if d := r.apply(); dnum(d, "target") != 2 || dnum(d, "pilots_wanted") != 0 || dnum(d, "cancel_unsent") != 0 {
 		t.Fatalf("a big pilot covers the second unit: %v", d)
+	}
+}
+
+// The last unit of a standard need offered only as a big pilot: while no 24 GB card takes it for
+// pilotUnsentStale, it stops covering the unit, is cancelled, and the unit is offered as a standard
+// pilot, which a 16 GB card takes. The big tier's own need keeps its waiting pilots.
+func TestPilotDemandWaitingBigPilotGivesWay(t *testing.T) {
+	t.Parallel()
+	r := newOfferRig(t)
+	r.sessions("short", shortProjectKey, "other", 4) // two standard pilots' worth
+	r.apply()
+	if got := r.take("16", "standard"); got != "standard" {
+		t.Fatalf("a 16 GB card got %q", got)
+	}
+	r.later(pilotUnsentStale-time.Minute, "short", 4)
+	if d := r.apply(); dnum(d, "pilots_wanted") != 0 || dnum(d, "cancel_unsent") != 0 {
+		t.Fatalf("the big pilot has not waited long: %v", d)
+	}
+	r.later(time.Minute, "short", 4)
+	d := r.apply()
+	if tierNum(t, d, "big", "cancel_unsent") != 1 || tierNum(t, d, "standard", "pilots_wanted") != 1 || dnum(d, "pilots_wanted") != 1 {
+		t.Fatalf("the big pilot waited %s: %v", pilotUnsentStale, d)
+	}
+	if got := r.take("17", "standard"); got != "standard" {
+		t.Fatalf("a 16 GB card got %q", got)
+	}
+	// A big need's own waiting pilots stay: only a big card can serve it.
+	r2 := newOfferRig(t)
+	r2.sessions("lab", testProjectKey, "p2m-v7", 2)
+	r2.apply()
+	r2.later(pilotUnsentStale, "lab", 2)
+	if d := r2.apply(); dnum(d, "cancel_unsent") != 0 || dnum(d, "pilots_wanted") != 0 {
+		t.Fatalf("a big need's waiting pilot: %v", d)
 	}
 }
 

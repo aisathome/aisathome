@@ -300,6 +300,32 @@ func (s *scienceDB) pilotCounts(connector string, now time.Time) (map[string]map
 	return by, recent, nil
 }
 
+// waitingUnsent counts connector's pilots by tier, chat pilots left out, that are still unsent and were
+// created at or before before.
+func (s *scienceDB) waitingUnsent(connector string, before time.Time) (map[string]int, error) {
+	ctx, cancel := pilotCtx()
+	defer cancel()
+	rows, err := s.db.QueryContext(ctx, `SELECT tier, COUNT(*) FROM pilots WHERE connector = ? AND state = 'created'
+		AND target_host = '' AND created_at <= ? GROUP BY tier`, connector, ptime(before))
+	if err != nil {
+		return nil, s.fail("waiting pilots", connector, err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var tier string
+		var n int
+		if err := rows.Scan(&tier, &n); err != nil {
+			return nil, s.fail("waiting pilots", connector, err)
+		}
+		out[tier] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, s.fail("waiting pilots", connector, err)
+	}
+	return out, nil
+}
+
 // unsentMarks is one tier's part of unsentRecord: stale is the last time at or after since that one of
 // its pilots had been unsent (created, not bound) for pilotUnsentStale or longer (now, while one is),
 // bound the last time at or after since that one was bound; zero when none.

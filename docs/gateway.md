@@ -1522,8 +1522,10 @@ that can serve what is waiting:
 - the need left is offered as unsent pilots, one per unit of need, in the need's tier or a larger
   one: a larger tier's pilot serves it too, but only a machine whose card has that tier can take it.
   The unsent pilots cover it first (a need from its own tier's, then the closest larger tier's, the
-  larger needs first) and are kept whichever tier they are in; a tier's `cancel_unsent` is its
-  unsent pilots that cover nothing;
+  larger needs first) and are kept whichever tier they are in. A tier with an unsent pilot left over
+  from its own need that has waited 30 minutes (no card of that tier asks for work) covers no
+  smaller need: its pilots left are cancelled and the smaller need is offered again. A tier's
+  `cancel_unsent` is its unsent pilots that cover nothing;
 - what is still needed is `pilots_wanted`, within the shared limits (`unsent_buffer − unsent`,
   `mint_per_hour` left, and `max_pilots − outstanding`), the largest tier's need first: each new
   pilot in the tier, of the need's own and the larger ones, with the fewest offers for that need (the
