@@ -181,13 +181,25 @@ int main(int argc, char** argv) {
             result.id, result.name, boincerror(retval));
         return 1;
     }
+    // A partial grant (the user and team totals written, the host's or the per-app ones not) must not
+    // look complete: the result stays claimed and not valid, which the bridge reports as stuck and
+    // never runs again, so the missing totals are fixed by hand.
+    bool partial = false;
     if ((retval = host.update_diff_validator(host_initial))) {
         log_messages.printf(MSG_CRITICAL, "[RESULT#%lu %s] host %lu update failed: %s (check its totals by hand)\n",
             result.id, result.name, host.id, boincerror(retval));
+        partial = true;
     }
     if (config.credit_by_app && (retval = grant_credit_by_app(result, credit))) {
-        log_messages.printf(MSG_CRITICAL, "[RESULT#%lu %s] grant_credit_by_app failed: %s\n", result.id, result.name,
-            boincerror(retval));
+        log_messages.printf(MSG_CRITICAL, "[RESULT#%lu %s] grant_credit_by_app failed: %s (check the per-app totals by hand)\n",
+            result.id, result.name, boincerror(retval));
+        partial = true;
+    }
+    if (partial) {
+        log_messages.printf(MSG_CRITICAL,
+            "[RESULT#%lu %s] granted %f only in part: left claimed and not valid, so it is never run again\n",
+            result.id, result.name, credit);
+        return 1;
     }
     snprintf(buf, sizeof(buf), "granted_credit=%.15e, validate_state=%d", credit, VALIDATE_STATE_VALID);
     retval = result.update_field(buf, "opaque=1");
