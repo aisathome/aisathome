@@ -2,13 +2,17 @@
 // One proved theorem (/science/prove2me/theorems/<leaf>/, pages/science/prove2me/theorems/[leaf].astro): a leaf prove2me accepted a proof of, with its own share card
 // (theorems/<leaf>/og.png) and JSON (theorems/<leaf>.json). Built for every accepted leaf the build's records hold
 // (prove2me-theorems-build.ts); the browser refreshes its facts and its tasks from the gateway's records every minute.
-// The statement itself is on prove2me until this page has a plain-English one. "The tasks": the leaf's tasks in the
-// trial that proved it and who served each (prove2me-proof.ts).
+// "Statement": the theorem as prove2me states it, from the statements' snapshot (prove2me-statements.ts: the Lean
+// statement, the plain-language one, the source paper and prove2me's tags); a theorem the snapshot lacks links its
+// statement on prove2me. "The tasks": the leaf's tasks in the trial that proved it and who served each
+// (prove2me-proof.ts). Breadcrumbs (their JSON-LD: theorems-jsonld.ts), the theorems of the same Lean namespace and the
+// next newer and older proof link the page into the list.
 // SPDX-License-Identifier: Apache-2.0
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { p2m } from '../data/prove2me';
 import { day } from '../data/prove2me-current';
-import { THEOREMS_PATH, ctaHTML, gpuH, headTitle, headTitles, nameOf, pageDescription, shortName, theoremFactsHTML, theoremPath, theoremReuseHTML, updatedText, type TheoremRow } from '../data/prove2me-theorems';
+import { THEOREMS_PATH, ctaHTML, gpuH, headTitle, headTitles, nameOf, namespaceOf, pageDescription, shortName, theoremCrumbs, theoremFactsHTML, theoremNeighbours, theoremPath, theoremReuseHTML, updatedText, type TheoremRow } from '../data/prove2me-theorems';
+import { arxivURL, paperName, plainHTML, statementFor, topics } from '../data/prove2me-statements';
 import { buildTheorems } from '../data/prove2me-theorems-build';
 import { builtDetail, type TrialDetail } from '../data/prove2me-records';
 import { proofLeaf, proofTasksHTML } from '../data/prove2me-proof';
@@ -17,7 +21,9 @@ import '../styles/theorems.css';
 
 const { t } = Astro.props as { t: TheoremRow };
 const { history, records, view, pages } = await buildTheorems();
-const title = headTitles(pages).get(t.leaf) ?? headTitle(t);
+const s = statementFor(t);
+const paper = paperName(s);
+const title = headTitles(pages, (x) => paperName(statementFor(x))).get(t.leaf) ?? headTitle(t, false, paper);
 const name = nameOf(t);
 const at = t.verdict_at ?? t.submitted_at;
 const reuse = t.kind === 'reuse';
@@ -31,7 +37,12 @@ const short = shortName(t);
 const imageAlt = reuse
 	? `${short}: closed by reuse on prove2me, ${day(at)}.`
 	: `${short}: proved by ${p2m.model}, accepted by prove2me on ${day(at)}, ${gpuH(t.hours)} GPU-hours.`;
-const description = pageDescription(t, p2m.model);
+const description = pageDescription(t, p2m.model, paper);
+const crumbs = theoremCrumbs(t);
+const ns = namespaceOf(t);
+const near = theoremNeighbours(pages, t.leaf);
+const leanLines = s ? s.lean.split('\n').length : 0;
+const tags = topics(s);
 ---
 
 <StarlightPage
@@ -50,8 +61,15 @@ const description = pageDescription(t, p2m.model);
 		{ depth: 2, slug: 'statement', text: 'Statement' },
 		{ depth: 2, slug: 'proof', text: 'The proof' },
 		...(reuse ? [] : [{ depth: 2, slug: 'tasks', text: 'The tasks' }]),
+		{ depth: 2, slug: 'more', text: 'More proved theorems' },
 	]}
 >
+	<nav class="th-crumbs not-content" aria-label="Breadcrumbs" data-th-crumbs>
+		<ol>
+			{crumbs.slice(0, -1).map((c) => <li><a href={c.path}>{c.name}</a></li>)}
+			<li aria-current="page">{crumbs[crumbs.length - 1].name}</li>
+		</ol>
+	</nav>
 	<p class="th-kicker">{reuse ? 'Closed by reuse' : 'Accepted by prove2me'} · {day(at)}</p>
 	<aside class="th-cta not-content" data-th-cta data-source="build" set:html={ctaHTML(t)} />
 	<p class="th-updated" data-th-updated data-source="build">{updatedText(view, 'build')}</p>
@@ -60,15 +78,44 @@ const description = pageDescription(t, p2m.model);
 	<script is:inline type="application/json" data-th-known set:html={JSON.stringify(known).replace(/</g, '\\u003c')} />
 
 	<h2 id="statement">Statement</h2>
-	<div class="th-statement not-content">
-		<p>
-			<code>{t.theorem}</code>
-		</p>
-		<p>
-			A plain-English statement is not written yet.{' '}
-			{t.url ? <a href={t.url} data-statement>Statement on prove2me →</a> : 'The statement is on prove2me.'}
-		</p>
-	</div>
+	{
+		s ? (
+			<div class="th-statement not-content" data-th-statement>
+				{(paper || s.arxiv) && (
+					<p class="th-source" data-th-paper>
+						From {paper ? <cite>{paper}</cite> : 'a paper'}
+						{s.arxiv && <Fragment>{' '}(<a href={arxivURL(s.arxiv)}>arXiv:{s.arxiv}</a>)</Fragment>}.
+					</p>
+				)}
+				{s.plain && <div class="th-plain" data-th-plain set:html={plainHTML(s.plain)} />}
+				{
+					leanLines > 24 ? (
+						<details class="th-lean-box">
+							<summary>The Lean statement ({leanLines} lines)</summary>
+							<pre class="th-lean" data-th-lean><code>{s.lean}</code></pre>
+						</details>
+					) : (
+						<pre class="th-lean" data-th-lean><code>{s.lean}</code></pre>
+					)
+				}
+				{tags.length > 0 && <p class="th-tags" data-th-tags>Topics on prove2me: {tags.join(', ')}.</p>}
+				<p class="th-note">
+					The statement as prove2me states it, comments left out, by its prove2me author under the Apache License 2.0; its
+					definitions and imports are on prove2me. <a href={t.url} data-statement>Statement on prove2me →</a>
+				</p>
+			</div>
+		) : (
+			<div class="th-statement not-content">
+				<p>
+					<code>{t.theorem}</code>
+				</p>
+				<p>
+					A plain-English statement is not written yet.{' '}
+					{t.url ? <a href={t.url} data-statement>Statement on prove2me →</a> : 'The statement is on prove2me.'}
+				</p>
+			</div>
+		)
+	}
 	<p>
 		This is a leaf of prove2me: one piece of a theorem from a research paper, stated in Lean 4 by a prove2me user, not by AIs@home. It
 		is one step toward the paper’s result, not the result itself.
@@ -113,6 +160,23 @@ const description = pageDescription(t, p2m.model);
 			</Fragment>
 		)
 	}
+	<h2 id="more">More proved theorems</h2>
+	{
+		near.samePaper.length > 0 && (
+			<Fragment>
+				<p>
+					Proved on prove2me in the same Lean namespace, <code>{ns}</code>, which prove2me’s users give the statements of one paper:
+				</p>
+				<ul data-th-same>
+					{near.samePaper.map((x) => <li><a href={theoremPath(x.leaf)}>{shortName(x)}</a></li>)}
+				</ul>
+			</Fragment>
+		)
+	}
+	<nav class="th-pager not-content" aria-label="Newer and older proofs" data-th-pager>
+		{near.newer && <a rel="prev" href={theoremPath(near.newer.leaf)}><span>← Newer</span> {shortName(near.newer)}</a>}
+		{near.older && <a rel="next" href={theoremPath(near.older.leaf)}><span>Older →</span> {shortName(near.older)}</a>}
+	</nav>
 	<ul>
 		<li><a href={THEOREMS_PATH}>Every proved theorem</a></li>
 		<li><a href={`/science/prove2me/#trial-${t.trial}`}>Trial {t.trial} on the prove2me page</a>, with this leaf’s outlines and tasks</li>

@@ -218,33 +218,75 @@ export function cut(s: string, n: number): string {
 /** A theorem page's <title> is at most this long (what a search result shows before it cuts the title). */
 export const TITLE_MAX = 60;
 type TitleOf = Pick<TheoremRow, 'title' | 'theorem' | 'leaf' | 'kind'>;
+/** The source paper's title of a theorem, when the build knows it (prove2me-statements.ts). */
+export type PaperOf<T extends TitleOf = TitleOf> = (t: T) => string | null | undefined;
 // no " | AIs@home": the name of the theorem is what people search for, and every character of it counts (search results
 // name the site beside the title anyway)
 const titleTail = (t: TitleOf) => (t.kind === 'reuse' ? ' – Lean 4 theorem' : ' – Lean 4 proof');
-/** A theorem page's <title>, not escaped: its name cut to fit TITLE_MAX with what the page is; `withLeaf` names the
- * leaf too (for two theorems whose cut names are the same). */
-export function pageTitle(t: TitleOf, withLeaf = false): string {
+/** What a prove2me title names the result by in its paper ("Lemma 3.3", "§4", "Eq. (139)"): the part before its " — "
+ * or ": ", page references dropped; null when the title has none, or the part is long (then it is the statement). */
+export function resultLabel(title: string): string | null {
+	const m = /^(.{2,70}?)(?: — | – |: )/.exec(plainTitle(title || ''));
+	if (!m) return null;
+	const label = m[1]
+		.replace(/\s*\((?:PDF |continued )[^)]*\)/g, '')
+		.replace(/,?\s*\(?(?:PDF )?pp?\. ?[\w.]+(?:[–-][\w.]+)?\)?/g, '')
+		.replace(/[\s,;]+$/, '')
+		.trim();
+	return label.length >= 2 && label.length <= 40 && !/[=<>≤≥∈]/.test(label) ? label : null;
+}
+/** A theorem page's <title>, not escaped. With the source paper's title known and a result label in prove2me's title:
+ * "Lemma 3.3, <the paper's title, cut> – Lean 4 proof", which names what people search for; else the theorem's name,
+ * cut to fit TITLE_MAX. `withLeaf` names the leaf too (for two theorems whose titles would be the same). */
+export function pageTitle(t: TitleOf, withLeaf = false, paper?: string | null): string {
 	const tail = withLeaf ? ` (${t.leaf})${titleTail(t)}` : titleTail(t);
+	const label = paper ? resultLabel(t.title) : null;
+	if (paper && label) {
+		const room = TITLE_MAX - tail.length - label.length - 2;
+		if (room >= 20) return `${label}, ${cut(paper, room)}${tail}`;
+	}
 	return `${cut(nameOf(t), TITLE_MAX - tail.length)}${tail}`;
 }
 /** A theorem page's <title>, escaped: Starlight writes a head entry's content as raw HTML, and the title comes from
  * prove2me's users through the gateway. */
-export const headTitle = (t: TitleOf, withLeaf = false) => esc(pageTitle(t, withLeaf));
+export const headTitle = (t: TitleOf, withLeaf = false, paper?: string | null) => esc(pageTitle(t, withLeaf, paper));
 /** Every theorem page's <title> (escaped), by leaf: each its own, the leaf named where two would be the same. */
-export function headTitles(pages: TitleOf[]): Map<string, string> {
+export function headTitles<T extends TitleOf>(pages: T[], paperOf: PaperOf<T> = () => null): Map<string, string> {
 	const seen = new Map<string, number>();
-	for (const t of pages) seen.set(pageTitle(t), (seen.get(pageTitle(t)) ?? 0) + 1);
-	return new Map(pages.map((t) => [t.leaf, headTitle(t, seen.get(pageTitle(t))! > 1)]));
+	const plain = (t: T) => pageTitle(t, false, paperOf(t));
+	for (const t of pages) seen.set(plain(t), (seen.get(plain(t)) ?? 0) + 1);
+	return new Map(pages.map((t) => [t.leaf, headTitle(t, seen.get(plain(t))! > 1, paperOf(t))]));
 }
 /** The most a page's meta description holds before search results cut it. */
 export const DESCRIPTION_MAX = 155;
-/** A theorem page's description: the theorem's name, then who proved it and when prove2me accepted it, in
- * DESCRIPTION_MAX characters. */
-export function pageDescription(t: TitleOf & Pick<TheoremRow, 'verdict_at' | 'submitted_at'>, model: string): string {
+/** A theorem page's description, in DESCRIPTION_MAX characters: what the theorem is, then who proved it and when
+ * prove2me accepted it. With the source paper known it leads with the result and its paper ("Lemma 3.3 of “Paper”",
+ * prove2me's statement after it where there is room), or the name (45 characters at least) and the paper (20), else
+ * the name alone. */
+export function pageDescription(t: TitleOf & Pick<TheoremRow, 'verdict_at' | 'submitted_at'>, model: string, paper?: string | null): string {
 	const at = day(t.verdict_at ?? t.submitted_at);
-	const tail = t.kind === 'reuse' ? ` Closed by reuse of a theorem already proved on prove2me, ${at}.` : ` Lean 4 proof by ${model} on AIs@home, accepted by prove2me on ${at}.`;
-	const head = cut(nameOf(t).trim(), DESCRIPTION_MAX - tail.length - 1);
-	return `${/[.…!?]$/.test(head) ? head : `${head}.`}${tail}`;
+	const reuse = t.kind === 'reuse';
+	const tail = reuse ? ` Closed by reuse of a theorem already proved on prove2me, ${at}.` : ` Lean 4 proof by ${model} on AIs@home, accepted by prove2me on ${at}.`;
+	const ended = (h: string) => (/[.…!?]$/.test(h) ? h : `${h}.`);
+	const name = nameOf(t).trim();
+	if (paper) {
+		const room = DESCRIPTION_MAX - tail.length - 1;
+		const label = resultLabel(t.title);
+		if (label) {
+			const lead = `${label} of “${cut(paper, Math.max(20, room - label.length - 6))}”`;
+			const plain = plainTitle(t.title), at0 = plain.indexOf(label);
+			// prove2me's statement after the label and its separator ("Lemma 4 — <this>")
+			const rest = at0 < 0 ? '' : plain.slice(at0 + label.length).replace(/^[^—–:]*[—–:]\s*/, '').trim();
+			const left = room - lead.length - 2;
+			const head = rest && left >= 20 ? `${lead}: ${cut(rest, left)}` : lead;
+			if (head.length <= room) return `${ended(head)}${tail}`;
+		}
+		const frame = ' From “”.'.length;
+		const nameRoom = Math.min(name.length, Math.max(45, room - frame - paper.length));
+		const paperRoom = room - nameRoom - frame;
+		if (paperRoom >= 20) return `${ended(cut(name, nameRoom))} From “${cut(paper, paperRoom)}”.${tail}`;
+	}
+	return `${ended(cut(name, DESCRIPTION_MAX - tail.length - 1))}${tail}`;
 }
 const relationWord = (r?: string) => (r === 'part' ? 'part of' : r === 'import' ? 'imports' : 'same statement as');
 
@@ -454,6 +496,32 @@ export function theoremFactsHTML(t: TheoremRow): string {
 		row('tokens', 'Tokens computed', t.tokens === null ? '–' : `${t.exact ? '' : '≥ '}${esc(compact(t.tokens))}`),
 		row('leaf', 'Leaf', `<code>${esc(t.leaf)}</code>${t.alias ? ` (${esc(t.alias)} in the trials)` : ''}`),
 	].join('');
+}
+
+/** Where a theorem's page sits, for its visible breadcrumbs and their JSON-LD (theorems-jsonld.ts): Science, prove2me,
+ * the proved theorems, the theorem. */
+export const theoremCrumbs = (t: Pick<TheoremRow, 'title' | 'theorem' | 'leaf'>) => [
+	{ name: 'Science', path: '/science/' },
+	{ name: 'prove2me', path: '/science/prove2me/' },
+	{ name: 'Proved theorems', path: THEOREMS_PATH },
+	{ name: shortName(t), path: theoremPath(t.leaf) },
+];
+
+/** A theorem's paper by its Lean name, when nothing better is known: the name's first namespace ("GeneralQPA" of
+ * "GeneralQPA.lemma_S4_8"), which prove2me's users give each paper's statements. */
+export const namespaceOf = (t: Pick<TheoremRow, 'theorem'>) => (/^([A-Za-z][\w']*)\.\S/.exec(t.theorem ?? '')?.[1] ?? null);
+
+/** The neighbours of a theorem's page: the next newer and the next older accepted leaf with a page of their own, and
+ * the others from the same paper (`paperOf`: the paper's key, else the Lean namespace), newest first, at most `max`. */
+export function theoremNeighbours<T extends Pick<TheoremRow, 'leaf' | 'theorem'>>(pages: T[], leaf: string, paperOf: (t: T) => string | null = namespaceOf, max = 12) {
+	const i = pages.findIndex((t) => t.leaf === leaf);
+	if (i < 0) return { newer: null, older: null, samePaper: [] as T[] };
+	const key = paperOf(pages[i]);
+	return {
+		newer: i > 0 ? pages[i - 1] : null,
+		older: i < pages.length - 1 ? pages[i + 1] : null,
+		samePaper: key ? pages.filter((t, j) => j !== i && paperOf(t) === key).slice(0, max) : [],
+	};
 }
 
 /** On a reused leaf's own page: what the accepted proof reused ("imports <a>Name</a> by author"). */
