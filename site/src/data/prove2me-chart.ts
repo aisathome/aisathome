@@ -120,11 +120,13 @@ export function acceptedChartSVG(s: AcceptedSeries, W = 640): string {
 	return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(acceptedSummary(s))}" xmlns="http://www.w3.org/2000/svg">${out.join('')}</svg>`;
 }
 
-/** The table under the chart, newest first: when, trial, the lemma (its prove2me page) and the count so far. */
-export function acceptedRowsHTML(s: AcceptedSeries): string {
+/** The table under the chart, newest first: when, trial, the lemma (its prove2me page) and the count so far; with a
+ * limit, only the newest that many. */
+export function acceptedRowsHTML(s: AcceptedSeries, limit?: number): string {
 	return s.accepted
 		.map((a, i) => ({ a, n: i + 1 }))
 		.reverse()
+		.slice(0, limit && limit > 0 ? limit : undefined)
 		.map(({ a, n }) => `<tr><td>${esc(shortDay(a.at))}</td><td class="num">${a.trial}</td>` +
 			`<td class="lemma">${a.url ? `<a href="${esc(a.url)}">${esc(a.title)}</a>` : esc(a.title)}</td>` +
 			`<td class="num">${n}</td></tr>`)
@@ -139,6 +141,7 @@ export function acceptedRowsHTML(s: AcceptedSeries): string {
 export function mountAcceptedChart(fig: HTMLElement | null): { update: (v: ScienceView) => void; show: (s: AcceptedSeries | null) => void; seed: (s: AcceptedSeries | null) => void } {
 	const box = fig?.querySelector<HTMLElement>('[data-p2m-chart-svg]');
 	const rows = fig?.querySelector<HTMLElement>('[data-p2m-chart-rows]');
+	const limit = Number(fig?.dataset.p2mChartLimit) || undefined;
 	let series: AcceptedSeries | null = null;
 	try {
 		series = JSON.parse(fig?.querySelector('[data-p2m-chart-series]')?.textContent || 'null');
@@ -165,7 +168,7 @@ export function mountAcceptedChart(fig: HTMLElement | null): { update: (v: Scien
 			return;
 		}
 		draw(); // after unhiding: a hidden figure has no width
-		if (rows) setHTML(rows, trusted(acceptedRowsHTML(series))); // every value escaped
+		if (rows) setHTML(rows, trusted(acceptedRowsHTML(series, limit))); // every value escaped
 	};
 	/** The build's series from elsewhere than the figure (the prove2me page's known file): drawn at the real width, unless
 	 * the figure has a series already (inline, or the gateway's). */

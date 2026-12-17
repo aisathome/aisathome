@@ -2,7 +2,7 @@
 title: "AIs@home's contributions to Tau Ceti"
 number: 3
 date: 2026-10-25
-summary: "Five of our twelve Tau Ceti pull requests are merged: what a refactor and a new lemma cost in tokens and GPU time, why the runner stays on the server, and prove2me as a next case."
+summary: "Five of our twelve Tau Ceti pull requests are merged: what a refactor and a new lemma cost in tokens and GPU time, and why the runner stays on the server."
 publish: true
 ---
 

@@ -2,9 +2,11 @@
 title: "Local LLM inference set up in BOINC"
 number: 6
 date: 2026-11-29
-summary: "A BOINC task that runs Qwen3.8 27B on your GPU and serves model calls for Lean proofs: how a pilot works, the 16 and 24 GB tiers, how results are validated without a quorum, how cheating is caught, what we measured, and an invited alpha."
+summary: "A BOINC task that runs Qwen3.8 27B on your GPU for Lean proofs: how a pilot works, the 16 and 24 GB tiers, validation without a quorum, and catching cheats."
 publish: true
 ---
+
+*Update: sign-up is open now (no invitation code), and the app runs on Windows 10 and 11 too. How to attach and what you need: [Run AIs@home in BOINC](/node/boinc/).*
 
 In my [first post](/devlog/1-bringing-ai-into-the-boinc-gridcoin-environment/) I wrote that BOINC is a fit for AI at home, but that it is a lot of work to integrate, and that it doesn't suit streaming inference very well. AIs@home now runs as a BOINC application. You attach a project in the BOINC client you already run, and your GPU runs an open-weight model (Qwen3.8 27B) that answers model calls for maths proofs. Lean checks the proofs on our side, and then prove2me checks them again.
 

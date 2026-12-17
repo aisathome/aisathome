@@ -86,7 +86,7 @@ def test_devlog_3_renders_its_tables_and_links(site_pages, dist_url):
 
 def test_devlog_4_renders_its_table_and_links(site_pages, dist_url):
     """Dev log #4 (2026-11-13): listed in the dev log (newest first, so after any later post), its title and date,
-    the table's total of 28 merged, and its links to #3, the Tau Ceti numbers and the prove2me page, which this
+    the table's total of 27 merged (the model's own; the account's hand-made 34th pull request is not counted), and its links to #3, the Tau Ceti numbers and the prove2me page, which this
     site has."""
     page = site_pages()
     page.goto(dist_url + "/devlog/")
@@ -100,7 +100,8 @@ def test_devlog_4_renders_its_table_and_links(site_pages, dist_url):
     content = page.locator(".sl-markdown-content")
     expect(content.locator("h1")).to_have_count(0)
     expect(content.locator("table")).to_have_count(1)
-    expect(content.locator("table tr", has_text="Total")).to_contain_text("28")
+    expect(content.locator("table tr", has_text="Total")).to_contain_text("27")
+    expect(content).to_contain_text("27 of the 33 pull requests Qwen opened have been merged")
     expect(content.get_by_role("link", name="live numbers")).to_have_attribute("href", "https://aisathome.org/science/tauceti/")
     expect(content.locator("a[href='https://aisathome.org/devlog/3-ais-at-home-contributions-to-tau-ceti/']")).to_have_count(1)
     expect(content.locator("a[href='https://aisathome.org/science/prove2me/']")).to_have_count(1)
@@ -292,6 +293,44 @@ WINDOWS = "/node/windows/"
 GATEWAY_PATHS = ("/account", "/v1/", "/__login", "/stats/", "/link")  # served by the gateway, not the build
 
 
+BOINC_PAGE = "/node/boinc/"
+BOINC_URL = "https://boinc.aisathome.org/aisathome/"
+
+
+def test_boinc_page(site_pages, dist_url):
+    """"Run AIs@home in BOINC": the project URL to attach, what a task needs (Linux or Windows; RTX 50 on Linux only), how
+    to join, the table of BOINC against the standalone node; in the sidebar and linked from the home page, /node/, the
+    docs index and the FAQ; its links within the site resolve, anchors included."""
+    page = site_pages()
+    page.goto(dist_url + BOINC_PAGE)
+    expect(page.locator("h1")).to_have_text("Run AIs@home in BOINC")
+    content = page.locator(".sl-markdown-content")
+    expect(content.locator("pre").first).to_contain_text(BOINC_URL)
+    for want in ("anyone can join", "Windows 10 or 11", "RTX 50 cards run on Linux only", "BOINC 7.20 or newer",
+                 "hardened, not confidential", "No, new user"):
+        expect(content).to_contain_text(re.compile(r"\s+".join(map(re.escape, want.split()))))
+    for name in ("What a task does", "What you need", "How to join", "BOINC or the standalone node"):
+        expect(content.get_by_role("heading", name=name, exact=True)).to_be_visible()
+    expect(content.locator("table tr")).to_have_count(8)
+    expect(page.locator("nav.sidebar a[href='/node/boinc/']")).to_have_attribute("aria-current", "page")
+    hrefs = sorted({h for h in content.locator("a").evaluate_all("els => els.map(e => e.getAttribute('href'))")
+                    if h and h.startswith("/") and not h.startswith(GATEWAY_PATHS)})
+    for href in hrefs:
+        path, _, frag = href.partition("#")
+        r = page.request.get(dist_url + path, max_redirects=0)
+        assert r.status == 200, f"{href}: HTTP {r.status}"
+        if frag:
+            assert re.search(rf'id="{re.escape(frag)}"', r.text()), f"{href}: no element with that id"
+    for path in ("/node/", "/docs/", "/about/faq/"):
+        page.goto(dist_url + path)
+        expect(page.locator(".sl-markdown-content a[href='/node/boinc/']:visible").first).to_be_visible()
+    page.goto(dist_url + "/")
+    boinc = page.locator("[data-home-boinc]")
+    expect(boinc).to_contain_text(BOINC_URL)
+    boinc.get_by_role("link", name="Run AIs@home in BOINC").click()
+    page.wait_for_url(dist_url + BOINC_PAGE)
+
+
 def test_windows_install_page(site_pages, dist_url):
     """"Install on Windows": the download button, the unsigned installer's warning, the setup steps, the hash check and
     the privacy line; in the sidebar and linked from the node pages, the docs index and the FAQ (which no longer says
@@ -363,7 +402,7 @@ def test_node_page_sections_and_the_update_notes(site_pages, dist_url):
     expect(shot).to_have_count(1)
     assert "Uninstall" in shot.get_attribute("alt")
     ld = [json.loads(t) for t in page.locator('script[type="application/ld+json"]').all_inner_texts()]
-    apps = [n for d in ld for n in d["@graph"] if n.get("@type") == "SoftwareApplication"]
+    apps = [n for d in ld for n in d.get("@graph", []) if n.get("@type") == "SoftwareApplication"]
     assert len(apps) == 1 and apps[0]["@id"].endswith("/node/#software"), apps
     assert apps[0]["releaseNotes"].endswith("/releases/tag/v" + apps[0]["softwareVersion"]), apps[0]
     page.goto(dist_url + "/node/update/")

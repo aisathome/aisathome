@@ -2,8 +2,9 @@
 // One dev log post. No author line: posts are by the project's maintainer.
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { render } from 'astro:content';
-import { posts, formatDate, isoDate, feed, type Post } from '../../data/devlog';
+import { posts, formatDate, isoDate, feed, postURL, type Post } from '../../data/devlog';
 import { links } from '../../data/home';
+import { blogPostingJsonLd, jsonLdScript } from '../../data/seo';
 
 export async function getStaticPaths() {
 	return (await posts()).map((post) => ({ params: { slug: post.id }, props: { post } }));
@@ -16,6 +17,14 @@ const draft = !post.data.publish;
 const head = [
 	...(post.data.title.includes('AIs@home') ? [{ tag: 'title' as const, content: post.data.title }] : []),
 	{ tag: 'meta' as const, attrs: { property: 'article:published_time', content: isoDate(post.data.date) } },
+	// The post as a schema.org BlogPosting (seo.ts): its headline, date and publisher, for search and answer engines.
+	...(draft
+		? []
+		: [{
+				tag: 'script' as const,
+				attrs: { type: 'application/ld+json' },
+				content: jsonLdScript(blogPostingJsonLd({ title: post.data.title, summary: post.data.summary, date: isoDate(post.data.date), path: postURL(post) })),
+			}]),
 ];
 ---
 

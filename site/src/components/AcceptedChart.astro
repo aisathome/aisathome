@@ -6,7 +6,8 @@
 // and with the gateway's newer records. With nothing to draw (no proof accepted yet) the figure is there but hidden, so
 // the live records can fill it; a live read with nothing accepted hides it again. Extra attributes go on the figure
 // (the home page keeps data-home-p2m-chart). A reuse is never in the series (prove2me-chart.ts acceptedSeries).
-// inlineSeries={false} leaves the series out of the HTML (the prove2me page, for its weight): the build's drawing then
+// rows={n} keeps only the newest n rows in the table, with a link to the full list (the home page: its weight; the browser
+// keeps the same limit). inlineSeries={false} leaves the series out of the HTML (the prove2me page, for its weight): the build's drawing then
 // scales to its width until the page's script draws it again from the gateway's records.
 import { acceptedChartSVG, acceptedRowsHTML, type AcceptedSeries } from '../data/prove2me-chart';
 
@@ -15,12 +16,15 @@ interface Props {
 	inlineSeries?: boolean;
 	/** In place of the table of the numbers (one row per proof), a link to where they are (the prove2me page: its weight). */
 	numbersHref?: string;
+	/** Only the newest this many rows in the table, and a link to every proof (the proved theorems list). */
+	rows?: number;
 	[attr: string]: unknown;
 }
-const { series, inlineSeries = true, numbersHref, class: cls, ...attrs } = Astro.props;
+const { series, inlineSeries = true, numbersHref, rows, class: cls, ...attrs } = Astro.props;
+const limit = rows && rows > 0 ? rows : undefined;
 ---
 
-<figure class:list={['p2m-chart not-content', cls as string | undefined]} data-p2m-chart data-source="build" hidden={!series} {...attrs}>
+<figure class:list={['p2m-chart not-content', cls as string | undefined]} data-p2m-chart data-source="build" data-p2m-chart-limit={limit} hidden={!series} {...attrs}>
 	<figcaption>Proofs by the model accepted by prove2me, counted up</figcaption>
 	<ul class="legend" aria-hidden="true">
 		<li><span class="swatch dot"></span>Proof</li>
@@ -28,7 +32,7 @@ const { series, inlineSeries = true, numbersHref, class: cls, ...attrs } = Astro
 	</ul>
 	<div class="p2m-svg" data-p2m-chart-svg set:html={series ? acceptedChartSVG(series) : ''} />
 	{numbersHref ? <p class="p2m-chart-numbers"><a href={numbersHref}>Every proof accepted, with its date →</a></p> : <details class="p2m-chart-table">
-		<summary>The numbers</summary>
+		<summary>{limit ? 'The newest proofs' : 'The numbers'}</summary>
 		<div class="p2m-chart-wrap" tabindex="0" role="region" aria-label="Proofs by the model accepted by prove2me, newest first">
 			<table>
 				<thead>
@@ -39,9 +43,10 @@ const { series, inlineSeries = true, numbersHref, class: cls, ...attrs } = Astro
 						<th scope="col" class="num">Total</th>
 					</tr>
 				</thead>
-				<tbody data-p2m-chart-rows set:html={series ? acceptedRowsHTML(series) : ''} />
+				<tbody data-p2m-chart-rows set:html={series ? acceptedRowsHTML(series, limit) : ''} />
 			</table>
 		</div>
+		{limit && <p class="p2m-chart-numbers"><a href="/science/prove2me/theorems/#theorems">Every proof accepted, with its date →</a></p>}
 	</details>}
 	{inlineSeries && <script is:inline type="application/json" data-p2m-chart-series set:html={JSON.stringify(series).replace(/</g, '\\u003c')} />}
 </figure>

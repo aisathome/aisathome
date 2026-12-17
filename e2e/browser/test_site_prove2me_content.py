@@ -1680,12 +1680,14 @@ def test_home_links_to_the_science_and_prove2me(site_pages, dist_url, data):
     expect(line.locator("[data-home-p2m-text]")).to_have_text(re.compile(rf"^Lean proofs? by .+ accepted by prove2me so far, from {k['tried']} open (?:leaf|leaves) tried\.$"))
     expect(section.locator("a[data-home-theorems-link]")).to_have_attribute("href", "/science/prove2me/theorems/")
     expect(line).to_have_attribute("data-source", "build")
-    # the chart beside it (home-science-first): a point per accepted proof, the total at the end, the same rows in its table
+    # the chart beside it (home-science-first): a point per accepted proof, the total at the end, the newest 10 in its
+    # table, and a link to every proof
     chart = section.locator("[data-home-p2m-chart]")
     expect(chart.locator("svg[role=img] circle")).to_have_count(int(k["accepted"]))
     expect(chart.locator("svg text.end-n")).to_have_text(k["accepted"])
     assert chart.locator("svg[role=img]").get_attribute("aria-label").startswith(f"{k['accepted']} proof")
-    expect(chart.locator("tbody tr")).to_have_count(int(k["accepted"]))
+    expect(chart.locator("tbody tr")).to_have_count(min(int(k["accepted"]), 10))
+    expect(chart.locator("p.p2m-chart-numbers a")).to_have_attribute("href", "/science/prove2me/theorems/#theorems")
     box = line.bounding_box()
     tau = section.locator("[data-home-tauceti]")
     if tau.count():

@@ -26,8 +26,11 @@ hidden when that fails. The network page's daily charts (`src/pages/network.astr
 `/v1/stats/history` and stay hidden the same way, and until there are two days with numbers.
 
 Search engines and AI answer engines: `src/data/seo.ts` writes the home page's title and JSON-LD,
-`/robots.txt` and `/llms.txt` (`src/pages/*.txt.ts`); the sitemap is Starlight's
-(`/sitemap-index.xml`; Caddy redirects `/sitemap.xml` there). The share image of every page
+`/robots.txt` and `/llms.txt` (`src/pages/*.txt.ts`; its proof and pull-request counts come from the
+build's records), and the JSON-LD that `src/route-data.ts` adds to docs pages (breadcrumbs, the FAQ's
+FAQPage from its own headings) and the dev log posts their BlogPosting; the sitemap is Starlight's
+(`/sitemap-index.xml`; Caddy redirects `/sitemap.xml` there), with `<lastmod>` only from a page's own
+date (a dev log post's, or when prove2me accepted a proved theorem). The share image of every page
 (`public/og.png`, tags in `astro.config.mjs`) and the logo of the JSON-LD (`public/logo-512.png`)
 are drawn by `scripts/share-image.mjs` with headless Chrome from the site's fonts and committed;
 run it again after changing their copy or design. `npm run check` checks them in the build

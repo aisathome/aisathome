@@ -1,11 +1,23 @@
 ---
 title: FAQ
-description: "Short answers about AIs@home: is it free, is it private, which model runs (Qwen3.8 27B), whether volunteers are paid, Windows and 16 GB GPUs, and BOINC."
+head:
+  - tag: title
+    content: "AIs@home FAQ: cost, privacy, the model, GPUs, BOINC"
+description: "Short answers about AIs@home: what it is, whether it is free or private, the model (Qwen3.8 27B), what a GPU needs, BOINC, the science and payment."
 ---
+
+## What is AIs@home?
+
+AIs@home is a volunteer computing project. Volunteers run the open-weight language model Qwen3.8
+27B on their own NVIDIA GPUs, and the network uses it for science that a machine checks and offers
+it to anyone as a free chat and an OpenAI-compatible API. It is non-commercial and open source
+(Apache-2.0), and an early experiment with a small network. See [Mission](/about/).
 
 ## Is it free?
 
-Yes. Each account has a daily limit so that the volunteers’ GPUs are shared fairly.
+Yes. The [chat](/use/chat/) and the [API](/use/api/) at `https://api.aisathome.org/v1` are free.
+You sign in with GitHub or Google, and each account has a daily limit so that the volunteers’ GPUs
+are shared fairly.
 
 ## Is it private?
 
@@ -23,9 +35,21 @@ a little lower (HumanEval 92.7% against 96.3%). They answer under their own name
 (`qwen3.8-27b`, `qwen3.8-27b-q3`), every answer says which one wrote it, and a conversation
 stays on the one it started on. [Model settings](/node/presets/).
 
-## Do volunteers get paid?
+## What do I need to contribute a GPU?
 
-No. There is no token and no payment; running a node is voluntary.
+An NVIDIA GPU with 16 GB of memory or more (RTX 30, 40 or 50 series class) that passes a speed
+test. There are two ways in: the standalone AIs@home node, on Linux or Windows 10 or 11
+([Run a node](/node/)), or BOINC, on 64-bit Linux or Windows 10 or 11 with BOINC 7.20 or newer
+([Run in BOINC](/node/boinc/)). Cards with 24 GB run the model at higher precision and with longer
+context. AMD, Intel and Apple GPUs are not supported yet.
+
+## Is AIs@home a BOINC project?
+
+Yes. Attach the project URL `https://boinc.aisathome.org/aisathome/` in BOINC Manager. A BOINC
+task loads the model on your GPU for up to 4 hours and serves requests from the network. The
+BOINC project is in alpha, and anyone can join; it runs on Linux and Windows 10 or 11 (RTX 50
+cards on Linux only, for now). There is also a standalone node that does not need BOINC.
+[Run AIs@home in BOINC](/node/boinc/).
 
 ## Can I run a node on Windows or a smaller GPU?
 
@@ -37,12 +61,47 @@ installer yet. Cards under 16 GB, and 16 GB cards that are too slow (the install
 speed), cannot join.
 [What a node needs](/node/).
 
-## Can I use it with BOINC at the same time?
+## Do volunteers get paid? Is there a token?
 
-Pause one while the other runs: the model uses the GPU fully while it serves. BOINC can do
-the pausing itself: see [Running BOINC on the same GPU](/node/operate/#running-boinc-on-the-same-gpu).
-Running both side by side automatically is planned.
+No. Nobody is paid and there is no token; running a node is voluntary. Volunteers earn
+[credit](/node/credit/) in BOINC’s unit, which is recognition, not money.
+
+## What science does it do?
+
+The model works as an agent on [prove2me](/science/prove2me/), a site that states lemmas from
+research papers in Lean 4. Lean checks every proof by machine, and prove2me accepts only proofs
+that pass. Every attempt is published, failed ones included; the live count of accepted proofs is
+on [the proved theorems](/science/prove2me/theorems/). Before that, the model opened pull requests
+on [Tau Ceti](/science/tauceti/), a library of formal mathematics.
+
+## Is it safe to run on my computer?
+
+No download is risk-free, so we don’t call it safe. What we do: the node and the BOINC task only
+connect outward and need no open ports, the model runs sandboxed, and only the model runs on your
+machine (Lean and the agent run on the project’s servers). The code is open source under
+Apache-2.0. The BOINC app is signed by the project; the Windows installer of the standalone node
+is not code-signed yet. [How the node runs](/node/#how-the-node-runs).
+
+## How is AIs@home different from Petals or paid GPU networks?
+
+In Petals, each participant serves part of a model and others serve the rest. On AIs@home, one
+volunteer’s GPU runs the whole model and answers a request by itself. Unlike GPU marketplaces,
+nobody is paid and there is no token. Like a BOINC project, volunteers earn credit, and part of the
+work is science that a machine checks.
+
+## Can I run it next to other BOINC projects?
+
+In BOINC, yes: AIs@home tasks take turns with your other projects, and a task gives the GPU back
+within seconds when BOINC suspends it. The standalone node uses the GPU fully while it serves, so
+pause one while the other runs; BOINC can do the pausing itself: see
+[Running BOINC on the same GPU](/node/operate/#running-boinc-on-the-same-gpu).
+
+## Gridcoin?
+
+Not yet. Gridcoin counts only projects its community has whitelisted in a poll, and AIs@home is
+not whitelisted. [Credit and Gridcoin](/node/credit/#cross-project-ids-and-gridcoin).
 
 ## Why “AIs@home”?
 
-After SETI@home and Einstein@Home: big computations shared across home computers.
+After SETI@home and Einstein@Home: big computations shared across home computers. In web addresses
+it is written “aisathome” (aisathome.org).

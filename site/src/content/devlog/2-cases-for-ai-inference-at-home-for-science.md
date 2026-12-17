@@ -2,7 +2,7 @@
 title: "Cases for AI inference at home for science"
 number: 2
 date: 2026-10-18
-summary: "Why selling tokens is hard, Stockfish and Lean proofs (Tau Ceti) as science cases for AI at home, where agentic work should run, the week’s costs, and the 24 GB limit."
+summary: "Why selling tokens is hard, Stockfish and Lean proofs (Tau Ceti) as science cases for AI at home, where agentic work should run, and the 24 GB limit."
 publish: true
 ---
 

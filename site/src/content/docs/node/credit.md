@@ -1,5 +1,8 @@
 ---
 title: Credit
+head:
+  - tag: title
+    content: "BOINC credit for GPU inference: how AIs@home counts it"
 description: "How AIs@home counts credit for the GPU time a node or BOINC task gives, in BOINC's unit, what credit is not, and answers for BOINC crunchers."
 ---
 
@@ -101,7 +104,7 @@ example with a second account; that is one reason it stays recognition only.
 
 ## BOINC crunchers
 
-On our BOINC project, a task is a **pilot**: it runs the model on your GPU for up to 4 hours
+On our [BOINC project](/node/boinc/), a task is a **pilot**: it runs the model on your GPU for up to 4 hours
 and answers requests from the network. Credit works as above, with a few differences.
 
 ### Why does a task show 0 credit?
@@ -167,10 +170,11 @@ pilot's answers never also count as a node's. Credit that was withheld adds noth
   pinned SHA-256. Any other file ends the task.
 - **A speed test** before it first serves on a card: at least 20 tokens a second after a
   32,000-token prompt. A pass is remembered for 7 days.
-- **A confined engine.** Where the kernel has Landlock (Linux 5.13 and later), the engine can
-  read only its own program, the system's libraries, the model and the GPU's device files, and
-  write only a scratch folder: not your files, nor the BOINC client's folder with your account
-  keys. The pilot runs on **Linux for now**.
+- **A confined engine.** On Linux, where the kernel has Landlock (Linux 5.13 and later), the
+  engine can read only its own program, the system's libraries, the model and the GPU's device
+  files, and write only a scratch folder: not your files, nor the BOINC client's folder with your
+  account keys. On Windows it runs at low integrity: it can write no file outside its scratch
+  folder and cannot read the BOINC client's files with your account keys. The pilot runs on **Linux and Windows 10 or 11** (RTX 50 cards on Linux only, for now).
 - **It gives the GPU back.** It quits within seconds when BOINC suspends it (your activity,
   under your BOINC preferences, or a suspend), when another project's deadline needs the GPU,
   and at its 4-hour limit. When it is idle, it lets BOINC switch to your other projects.

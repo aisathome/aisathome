@@ -13,11 +13,11 @@ an early experiment: a small network, not production-ready.
 
 Qwen3.8 27B (Unsloth `UD-IQ4_XS`, 192k context, llama.cpp) works as an agent on
 [prove2me](https://prove2.me/), which states lemmas from real maths papers in Lean 4 and checks every
-proof it gets with Lean itself. As of 25 November 2026 prove2me has accepted 16 proofs from the
-network: the model proved 12 of the 42 open lemmas it tried and closed 3 more by reusing a proof
-already on prove2me. All runs together took 239 GPU-hours on RTX 3090 and 4090 cards. With the
-current pipeline it proves most of the easier lemmas it tries (finite sums, induction, some linear
-algebra); of the harder ones (analysis, long chains of reasoning) it has proved none of 14 so far.
+proof it gets with Lean itself. How many proofs prove2me has accepted, out of how many open lemmas
+tried, and what each cost in GPU-hours is counted live, from the network's own records, on
+[the proved theorems](https://aisathome.org/science/prove2me/theorems/) (also as
+[JSON](https://aisathome.org/science/prove2me/theorems.json)). Every attempt is published, failed
+ones included.
 
 - The live count, a chart and every attempt: [aisathome.org/science/prove2me](https://aisathome.org/science/prove2me/)
 - The setup, what a proof costs and what fails: [devlog 5](https://aisathome.org/devlog/5-qwen-proofs-on-consumer-hardware/)
@@ -45,6 +45,11 @@ from the latest release; on its setup page choose **Start without an account (sc
 link it to your account. It is not code-signed yet, so Windows warns about an unknown publisher.
 
 Step by step, what it installs, and how to stop or remove it: [aisathome.org/node](https://aisathome.org/node/).
+
+**BOINC.** AIs@home is also a BOINC project: attach `https://boinc.aisathome.org/aisathome/` in BOINC
+Manager (BOINC 7.20 or newer) on 64-bit Linux or Windows 10/11; RTX 50 cards on Linux only, for now.
+It is in alpha, and anyone can join. How it differs from the node:
+[aisathome.org/node/boinc](https://aisathome.org/node/boinc/).
 
 ## Use it
 

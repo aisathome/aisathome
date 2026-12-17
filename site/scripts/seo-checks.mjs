@@ -162,6 +162,50 @@ export function proofJsonLdProblems(d, origin, leaf) {
 	return p;
 }
 
+/** A page's BreadcrumbList (seo.ts breadcrumbJsonLd): positions 1, 2, ..., every item a page of the site, the home page
+ * first and the page itself last. */
+export function breadcrumbProblems(d, origin, url) {
+	const p = [];
+	if (d?.['@context'] !== 'https://schema.org') p.push('@context is not https://schema.org');
+	const items = Array.isArray(d?.itemListElement) ? d.itemListElement : [];
+	if (items.length < 2) p.push('fewer than two items');
+	items.forEach((it, i) => {
+		if (it?.['@type'] !== 'ListItem' || it.position !== i + 1 || !text(it.name)) p.push(`item ${i + 1} is not a numbered, named ListItem`);
+		if (!isURL(it?.item, origin) && it?.item !== `${origin}/`) p.push(`item ${i + 1} is not a page of the site`);
+	});
+	if (items[0]?.item !== `${origin}/`) p.push('does not start at the home page');
+	if (items.length && items[items.length - 1]?.item !== url) p.push(`does not end at the page itself (${url})`);
+	return p;
+}
+
+/** The FAQ's FAQPage (seo.ts faqJsonLd): one Question with an Answer per question on the page (`questions`: the page's
+ * headings, in order). */
+export function faqJsonLdProblems(d, questions) {
+	const p = [];
+	if (d?.['@context'] !== 'https://schema.org') p.push('@context is not https://schema.org');
+	const qs = Array.isArray(d?.mainEntity) ? d.mainEntity : [];
+	if (qs.map((q) => q?.name).join('\n') !== questions.join('\n')) p.push(`its questions are not the page's: ${qs.map((q) => q?.name).join(' | ')}`);
+	for (const q of qs) {
+		if (q?.['@type'] !== 'Question' || !text(q.name) || q.acceptedAnswer?.['@type'] !== 'Answer' || !text(q.acceptedAnswer.text, 20)) p.push(`"${q?.name}" is not a question with an answer`);
+		if (/\]\(|\*\*|`/.test(`${q?.name} ${q?.acceptedAnswer?.text}`)) p.push(`"${q?.name}" has Markdown in it`);
+	}
+	return p;
+}
+
+/** A dev log post's BlogPosting (seo.ts blogPostingJsonLd): its headline, its page, its date, the project as publisher,
+ * and no person. */
+export function blogPostingProblems(d, origin, url, date) {
+	const p = [];
+	if (d?.['@context'] !== 'https://schema.org') p.push('@context is not https://schema.org');
+	if (!text(d?.headline) || !text(d?.description, 50)) p.push('no headline or a short description');
+	if (d?.url !== url || d?.mainEntityOfPage !== url) p.push(`url is not ${url}`);
+	if (!date || d?.datePublished !== date) p.push(`datePublished is ${d?.datePublished}, the page says ${date}`);
+	if (d?.publisher?.['@id'] !== `${origin}/#organization`) p.push('publisher is not the Organization');
+	if (!isURL(d?.image, origin)) p.push('image is not on the site');
+	if (namesAPerson(d)) p.push('names a person or contact');
+	return p;
+}
+
 /** Every application/ld+json script of a built page, parsed; a script that does not parse is an Error in the list. */
 export function jsonLdScripts(html) {
 	return [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => {
