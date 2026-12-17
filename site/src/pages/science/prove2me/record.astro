@@ -20,8 +20,13 @@ const asOf = `${day(rec.updated)}, ${hhmm(rec.updated)}`; // hhmm ends in UTC
 <StarlightPage
 	frontmatter={{
 		title: 'prove2me: the record',
-		head: [{ tag: 'title', content: `Every trial, leaf and task of ${p2m.model} on prove2me - AIs@home` }],
-		description: `The full record of ${p2m.model}'s work on prove2me's Lean 4 leaves on the AIs@home network: every trial's leaves with their outlines and holes, every leaf tried and every task, as of the site's last build.`,
+		// Kept out of search results (and so out of the sitemap): the whole record is one very large page that repeats what
+		// the proved theorems' own pages and /science/prove2me/ say, and would compete with them for their own titles.
+		head: [
+			{ tag: 'title', content: `Every trial, leaf and task of ${p2m.model} on prove2me - AIs@home` },
+			{ tag: 'meta', attrs: { name: 'robots', content: 'noindex' } },
+		],
+		description: `The full record of ${p2m.model} on prove2me's Lean 4 leaves on AIs@home: every trial's leaves with their outlines and holes, every leaf tried and every task.`,
 	}}
 	headings={[
 		{ depth: 2, slug: 'working-on-now', text: 'Working on now' },

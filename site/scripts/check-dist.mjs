@@ -8,7 +8,7 @@
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { createHash } from 'node:crypto';
-import { datasetJsonLdProblems, jsonLdProblems, jsonLdScripts, llmsProblems, nodeJsonLdProblems, pngSize, proofJsonLdProblems, robotsProblems } from './seo-checks.mjs';
+import { blogPostingProblems, breadcrumbProblems, datasetJsonLdProblems, faqJsonLdProblems, jsonLdProblems, jsonLdScripts, llmsProblems, nodeJsonLdProblems, pngSize, proofJsonLdProblems, robotsProblems } from './seo-checks.mjs';
 
 const dist = new URL('../dist/', import.meta.url).pathname;
 const files = (dir) => readdirSync(dir).flatMap((f) => {
@@ -255,17 +255,40 @@ else {
 	}
 }
 
-// /node/: the node software's JSON-LD, once, and the page's own start (the one-liner, the same as the home
-// page's, and the Windows button).
+// /node/: the node software's JSON-LD, once (beside its breadcrumbs), and the page's own start (the one-liner, the
+// same as the home page's, and the Windows button).
 const nodePage = readFileSync(join(dist, 'node', 'index.html'), 'utf8');
-const nodeLd = [...nodePage.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
-if (nodeLd.length !== 1) errors.push(`node/index.html: ${nodeLd.length} JSON-LD scripts (one expected)`);
-else {
-	try {
-		for (const p of nodeJsonLdProblems(JSON.parse(nodeLd[0][1]), origin)) errors.push(`node/index.html: JSON-LD: ${p}`);
-	} catch (e) {
-		errors.push(`node/index.html: JSON-LD does not parse: ${e.message}`);
-	}
+const nodeLd = jsonLdScripts(nodePage);
+const nodeGraphs = nodeLd.filter((d) => !(d instanceof Error) && d?.['@type'] !== 'BreadcrumbList');
+if (nodeLd.some((d) => d instanceof Error)) errors.push('node/index.html: a JSON-LD script does not parse');
+if (nodeGraphs.length !== 1) errors.push(`node/index.html: ${nodeGraphs.length} JSON-LD graphs besides the breadcrumbs (one expected)`);
+else for (const p of nodeJsonLdProblems(nodeGraphs[0], origin)) errors.push(`node/index.html: JSON-LD: ${p}`);
+
+// The docs' breadcrumbs, the FAQ's FAQPage and each dev log post's BlogPosting (seo.ts), once each.
+const ldOfType = (page, type) => {
+	const file = join(dist, page);
+	if (!existsSync(file)) return { html: '', found: [] };
+	const html = readFileSync(file, 'utf8');
+	return { html, found: jsonLdScripts(html).filter((d) => !(d instanceof Error) && d?.['@type'] === type) };
+};
+for (const page of ['docs/index.html', 'node/index.html', 'node/boinc/index.html', 'node/install/index.html', 'use/api/index.html', 'about/index.html', 'about/faq/index.html']) {
+	const { found } = ldOfType(page, 'BreadcrumbList');
+	if (found.length !== 1) errors.push(`${page}: ${found.length} BreadcrumbLists (one expected)`);
+	else for (const p of breadcrumbProblems(found[0], origin, `${origin}/${page.replace(/index\.html$/, '')}`)) errors.push(`${page}: BreadcrumbList: ${p}`);
+}
+{
+	const { html, found } = ldOfType('about/faq/index.html', 'FAQPage');
+	// The page's questions: its own H2s (not Starlight's "On this page"), as text.
+	const questions = [...html.matchAll(/<h2 id="(?!starlight__)[^"]*">([\s\S]*?)<\/h2>/g)].map((m) => m[1].replace(/<[^>]+>/g, '').replace(/&#38;|&amp;/g, '&').trim());
+	if (found.length !== 1) errors.push(`about/faq/index.html: ${found.length} FAQPages (one expected)`);
+	else for (const p of faqJsonLdProblems(found[0], questions)) errors.push(`about/faq/index.html: FAQPage: ${p}`);
+}
+for (const dir of readdirSync(join(dist, 'devlog'), { withFileTypes: true }).filter((d) => d.isDirectory() && /^\d+-/.test(d.name))) {
+	const page = `devlog/${dir.name}/index.html`;
+	const { html, found } = ldOfType(page, 'BlogPosting');
+	const date = html.match(/<meta property="article:published_time" content="([^"]+)"/)?.[1];
+	if (found.length !== 1) errors.push(`${page}: ${found.length} BlogPostings (one expected)`);
+	else for (const p of blogPostingProblems(found[0], origin, `${origin}/devlog/${dir.name}/`, date)) errors.push(`${page}: BlogPosting: ${p}`);
 }
 // The proved theorems (src/data/theorems-jsonld.ts): the list's Dataset and each proof page's CreativeWork, once each.
 const theoremsDir = join(dist, 'science', 'prove2me', 'theorems');

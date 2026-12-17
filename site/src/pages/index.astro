@@ -32,6 +32,8 @@ const p2mView = scienceView(p2mHistory, (await buildRecords()).records);
 // The chart of proofs accepted over time: drawn here at a default width; the browser draws it again at its own width.
 // With nothing accepted yet the figure is there but hidden, so the live records can fill it.
 const p2mSeries = acceptedSeries(p2mView);
+// The chart's table on the home page: the newest proofs only, with a link to every one (the proved theorems list).
+const HOME_ROWS = 10;
 
 // Home GPUs around the gateway: [x, y, scale]. Coordinates in the 560 x 460 viewBox.
 const hub = { x: 280, y: 228 };
@@ -128,7 +130,7 @@ const icons: Record<string, string> = {
 					)}
 					<a class="more" href="/science/" data-home-science-all>All science projects <span aria-hidden="true">→</span></a>
 				</div>
-				<AcceptedChart series={p2mSeries} data-home-p2m-chart />
+				<AcceptedChart series={p2mSeries} rows={HOME_ROWS} data-home-p2m-chart />
 			</div>
 		</section>
 
@@ -145,6 +147,10 @@ const icons: Record<string, string> = {
 			<p class="kicker">{nodeBlock.kicker}</p>
 			<h2 id="b-node">{nodeBlock.title}</h2>
 			<p class="node-intro">{nodeBlock.intro}</p>
+			<p class="node-intro node-boinc" data-home-boinc>
+				<strong>{nodeBlock.boincLead}</strong> {nodeBlock.boincText} <code>{nodeBlock.boincURL}</code>, on Linux or Windows.{' '}
+				<a href={links.boinc}>{nodeBlock.boincLink} <span aria-hidden="true">→</span></a>
+			</p>
 
 			<NodeStart />
 
@@ -497,6 +503,8 @@ const icons: Record<string, string> = {
 	}
 	.node h2 { margin: 0.4rem 0 0.75rem; font-size: clamp(2rem, 4.5vw, 3.2rem); font-weight: 850; text-wrap: balance; }
 	.node-intro { max-width: 46rem; font-size: 1.05rem; line-height: 1.6; }
+	.node-boinc { margin-top: 0.75rem !important; font-size: 0.98rem; }
+	.node-boinc strong { color: var(--sl-color-white); }
 	.node a:not(.more) { color: var(--sl-color-accent-high); text-underline-offset: 3px; }
 	.node-facts {
 		display: grid;

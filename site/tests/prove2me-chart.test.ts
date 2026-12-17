@@ -65,6 +65,15 @@ test('titles and links are escaped; the table lists newest first with the runnin
 	assert.match(acceptedSummary(s), new RegExp(`^${s.accepted.length} proofs by the model accepted by prove2me from .*\\. Leaves closed by reuse are not counted\\.$`));
 });
 
+test('with a limit the table keeps only the newest rows, their running totals unchanged (the home page)', () => {
+	const s = acceptedSeries(scienceView(h, records()))!;
+	const n = s.accepted.length;
+	const totals = (html: string) => [...html.matchAll(/<td class="num">(\d+)<\/td><\/tr>/g)].map((m) => Number(m[1]));
+	assert.deepEqual(totals(acceptedRowsHTML(s, 2)), [n, n - 1]);
+	assert.equal(totals(acceptedRowsHTML(s, n + 5)).length, n);
+	assert.equal(acceptedRowsHTML(s, 0), acceptedRowsHTML(s));
+});
+
 /** The figure of components/AcceptedChart.astro as far as mountAcceptedChart touches it: the SVG box, the table body
  * and the build's series; `hidden` as the build left it. */
 function fakeFigure(series: unknown, hidden: boolean) {

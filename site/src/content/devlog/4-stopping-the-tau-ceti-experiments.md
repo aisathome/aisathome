@@ -2,18 +2,20 @@
 title: "Stopping the Tau Ceti experiments"
 number: 4
 date: 2026-11-13
-summary: "28 of Qwen's 34 Tau Ceti pull requests were merged before the maintainers asked us to stop: what they were, what they cost, and prove2me and a Windows node as next steps."
+summary: "27 of the 33 Tau Ceti pull requests Qwen opened were merged before the maintainers asked us to stop: what they were, what they cost, and what comes next."
 publish: true
 ---
+
+*Corrected: this post first counted the hand-made pull request as the model's, as 28 of 34. The model's own count is 27 of 33, as on the [Tau Ceti page](/science/tauceti/).*
 
 For the past couple of weeks I have been trying quite intensively to investigate how AIs@home could contribute to one of the largest efforts in formalising maths: [Tau Ceti](https://github.com/TauCetiProject/TauCeti).
 
 I did a previous write-up [here](https://aisathome.org/devlog/3-ais-at-home-contributions-to-tau-ceti/), where I showed that at least some of it was possible. I continued to develop the harness and the scaffolding needed to make Qwen able to contribute. That included setting up a new concept called a "runner" in the cloud. The runner runs opencode in a sandbox on an AWS instance, so that it can both be scaled and be detached from the manual/operator mode of computation. Selection of tasks was still manual with the help of a frontier model and based on the roadmap in the Tau Ceti repository.
 
-Sadly I got asked to stop the contributions, since the maintainers are not confident in Qwen's abilities to contribute there. Even though I felt that 28 of 34 pull requests getting through both the CI pipeline and the code review by the frontier models was enough evidence that the model can contribute.
+Sadly I got asked to stop the contributions, since the maintainers are not confident in Qwen's abilities to contribute there. Even though I felt that 27 of 33 pull requests getting through both the CI pipeline and the code review by the frontier models was enough evidence that the model can contribute.
 
 ## What got contributed
-28 of the 34 pull requests Qwen opened have been merged ([all of them here](https://github.com/TauCetiProject/TauCeti/pulls?q=is%3Apr+author%3Aaisathome-agent)). Most of it is housekeeping: moving things into the right Mathlib namespaces, proving a repeated lemma only once, and cleaning up docs. Two of them are new mathematics: [reachability and communication for kernels](https://github.com/TauCetiProject/TauCeti/pull/21266) and [the positive-multiple saturation of an additive submonoid](https://github.com/TauCetiProject/TauCeti/pull/24775). The new lemmas cost 10-30x more tokens than the housekeeping tasks.
+27 of the 33 pull requests Qwen opened have been merged ([all of them here](https://github.com/TauCetiProject/TauCeti/pulls?q=is%3Apr+author%3Aaisathome-agent); the account's 34th, a change of two author lines, was made by hand, not by the model). Most of it is housekeeping: moving things into the right Mathlib namespaces, proving a repeated lemma only once, and cleaning up docs. Two of them are new mathematics: [reachability and communication for kernels](https://github.com/TauCetiProject/TauCeti/pull/21266) and [the positive-multiple saturation of an additive submonoid](https://github.com/TauCetiProject/TauCeti/pull/24775). The new lemmas cost 10-30x more tokens than the housekeeping tasks.
 
 | Type of task | Merged |
 |---|---|
@@ -21,8 +23,7 @@ Sadly I got asked to stop the contributions, since the maintainers are not confi
 | Docs | 8 |
 | New lemma or definition | 2 |
 | Fix | 1 |
-| Chore | 1 |
-| **Total** | **28** |
+| **Total** | **27** |
 
 In total that is 1,140 lines added and 821 removed across 113 files. It took 91 attempts through the harness with opencode, 58.5 GPU hours and about 8M tokens per merged pull request, and 68% were approved at the first review ([live numbers](https://aisathome.org/science/tauceti/)).
 

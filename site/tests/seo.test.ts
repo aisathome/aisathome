@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { homeJsonLd, homeTitle, jsonLdScript, llmsTxt, nodeJsonLd, origin, robotsTxt, searchCrawlers, trainingCrawlers } from '../src/data/seo';
+import { blogPostingJsonLd, breadcrumbJsonLd, docsTrail, faqJsonLd, homeJsonLd, homeTitle, jsonLdScript, llmsTxt, nodeJsonLd, origin, robotsTxt, searchCrawlers, trainingCrawlers } from '../src/data/seo';
+import { readFileSync } from 'node:fs';
 import { nodeRelease } from '../src/data/node-release';
-import { jsonLdProblems, llmsProblems, nodeJsonLdProblems, robotsGroups, robotsProblems } from '../scripts/seo-checks.mjs';
+import { blogPostingProblems, breadcrumbProblems, faqJsonLdProblems, jsonLdProblems, llmsProblems, nodeJsonLdProblems, robotsGroups, robotsProblems } from '../scripts/seo-checks.mjs';
 
 test('the home JSON-LD is an Organization and a WebSite, on the given domain', () => {
 	assert.deepEqual(jsonLdProblems(homeJsonLd(), origin), []);
@@ -83,4 +84,49 @@ test('llms.txt has the llmstxt.org shape, the main links and only the site’s o
 
 test('the home page title names the brand once', () => {
 	assert.equal(homeTitle.match(/AIs@home/g)?.length, 1);
+});
+
+test('llms.txt states the build’s counts, dated, and the BOINC project; without them it leaves those lines out', () => {
+	const facts = { proofs: 220, openTried: 337, asOf: '2026-12-16T08:00:00Z', tauCetiMerged: 27 };
+	const text = llmsTxt(origin, facts);
+	assert.deepEqual(llmsProblems(text, origin), []);
+	assert.match(text, /as of 16 December 2026, prove2me has accepted 220 Lean 4 proofs\s+written by the model on AIs@home, from 337 open leaves tried\./);
+	assert.match(text, /27 pull requests by the model were merged into Tau Ceti/);
+	assert.ok(text.includes('https://boinc.aisathome.org/aisathome/') && text.includes(`${origin}/node/boinc/`));
+	assert.match(llmsTxt(origin, { ...facts, proofs: 1, openTried: 1, asOf: '' }), /so far, prove2me has accepted 1 Lean 4 proof\s+written by the model on AIs@home, from 1 open leaf tried/);
+	assert.ok(!/Science result|Tau Ceti, a library/.test(llmsTxt()));
+});
+
+test('the FAQ’s FAQPage is the page’s own questions and answers, as plain text', () => {
+	const md = readFileSync(new URL('../src/content/docs/about/faq.md', import.meta.url), 'utf8').replace(/^---[\s\S]*?\n---\n/, '');
+	const d = faqJsonLd(md, `${origin}/about/faq/`);
+	const questions = [...md.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+	assert.deepEqual(faqJsonLdProblems(d, questions), []);
+	const boinc = d.mainEntity.find((q) => q.name === 'Is AIs@home a BOINC project?');
+	assert.match(boinc!.acceptedAnswer.text, /^Yes\. Attach the project URL https:\/\/boinc\.aisathome\.org\/aisathome\/ in BOINC Manager\./);
+	assert.ok(!boinc!.acceptedAnswer.text.includes('](/'));
+	assert.ok(faqJsonLdProblems(d, questions.slice(1)).length > 0);
+});
+
+test('docs pages get breadcrumbs from home through their section; other pages none', () => {
+	assert.deepEqual(docsTrail('node/install', 'Install on Linux'), [{ name: 'Docs', path: '/docs/' }, { name: 'Run a node', path: '/node/' }, { name: 'Install on Linux', path: '/node/install/' }]);
+	assert.deepEqual(docsTrail('use/api', 'API and opencode'), [{ name: 'Docs', path: '/docs/' }, { name: 'API and opencode', path: '/use/api/' }]);
+	assert.deepEqual(docsTrail('node', 'Run a node'), [{ name: 'Docs', path: '/docs/' }, { name: 'Run a node', path: '/node/' }]);
+	for (const id of ['', 'index', 'science/prove2me/theorems/p2m-057d7f', 'devlog/6-local-llm-inference-set-up-in-boinc', 'network']) assert.equal(docsTrail(id, 'x'), null, id);
+	const d = breadcrumbJsonLd(docsTrail('about/faq', 'FAQ')!);
+	assert.deepEqual(breadcrumbProblems(d, origin, `${origin}/about/faq/`), []);
+	assert.deepEqual(d.itemListElement.map((i) => i.name), ['AIs@home', 'Docs', 'About', 'FAQ']);
+	assert.ok(breadcrumbProblems(d, origin, `${origin}/about/`).length > 0);
+});
+
+test('a dev log post is a BlogPosting by the project, never a person', () => {
+	const d = blogPostingJsonLd({ title: 'Local LLM inference set up in BOINC', summary: 'A BOINC task that runs Qwen3.8 27B on your GPU for Lean proofs, and how it works.', date: '2026-11-29', path: '/devlog/6-x/' });
+	assert.deepEqual(blogPostingProblems(d, origin, `${origin}/devlog/6-x/`, '2026-11-29'), []);
+	assert.ok(blogPostingProblems({ ...d, author: { '@type': 'Person', name: 'Someone' } }, origin, `${origin}/devlog/6-x/`, '2026-11-29').includes('names a person or contact'));
+	assert.ok(blogPostingProblems(d, origin, `${origin}/devlog/6-x/`, '2026-11-30').length > 0);
+});
+
+test('the Organization’s sameAs names the GitHub organisation and its public repositories', () => {
+	const org = homeJsonLd()['@graph'][0] as { sameAs: string[] };
+	for (const u of ['https://github.com/aisathome', 'https://github.com/aisathome/aisathome', 'https://github.com/aisathome/prove2me-agent']) assert.ok(org.sameAs.includes(u), u);
 });

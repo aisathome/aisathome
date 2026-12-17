@@ -1,6 +1,9 @@
 ---
 title: Docs
-description: "Every AIs@home doc in one place: the chat, the OpenAI-compatible API, running a node on Windows or Linux, credit, privacy and terms."
+head:
+  - tag: title
+    content: "AIs@home docs: chat, free API, run a node on Windows, Linux or BOINC"
+description: "Every AIs@home doc in one place: the chat, the OpenAI-compatible API, running a node on Windows, Linux or in BOINC, credit, privacy and terms."
 ---
 
 ## Use it
@@ -13,6 +16,7 @@ description: "Every AIs@home doc in one place: the chat, the OpenAI-compatible A
 - [Run a node](/node/): one command on Linux, the Windows installer, what you need.
 - [Install on Linux](/node/install/): step by step: the bundle by hand, or building llama.cpp yourself.
 - [Install on Windows](/node/windows/): one installer, a setup page and a tray icon.
+- [Run in BOINC](/node/boinc/): attach https://boinc.aisathome.org/aisathome/ in BOINC Manager; how it differs from the node.
 - [Model settings](/node/presets/): the two tiers by card size, and speculative decoding (MTP).
 - [Day to day](/node/operate/): stopping, starting and removing a node, the local status page, troubleshooting.
 - [Update your node](/node/update/): install a new release, keeping the token and settings.
@@ -22,7 +26,7 @@ description: "Every AIs@home doc in one place: the chat, the OpenAI-compatible A
 ## About
 
 - [Mission](/about/): why this exists, and who runs it.
-- [FAQ](/about/faq/)
+- [FAQ](/about/faq/): what AIs@home is, cost, privacy, the model, GPUs, BOINC.
 - [Privacy](/about/privacy/): what happens to your messages, and what is kept.
 - [Terms of use](/about/terms/)
 

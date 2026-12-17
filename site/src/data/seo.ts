@@ -7,6 +7,10 @@ import { anonCommand, needs, nodeRelease, repoURL } from './node-release';
 
 export const origin = `https://${domain}`;
 export const githubOrg = 'https://github.com/aisathome';
+// The project's public repositories: the code (gateway, node, site, BOINC app) and the proof agent.
+export const githubRepos = [`${githubOrg}/aisathome`, `${githubOrg}/prove2me-agent`];
+// The BOINC project, as BOINC Manager's "Add project" takes it.
+export const boincProjectURL = 'https://boinc.aisathome.org/aisathome/';
 export const tagline = 'Open-weight AI on volunteers’ GPUs';
 export const description = 'Open-weight AI on volunteers’ GPUs. Non-commercial and open source.';
 // The home page's own description (search results show it under the title): what you can do there.
@@ -38,7 +42,7 @@ export function homeJsonLd(base = origin) {
 				url: `${base}/`,
 				logo: { '@type': 'ImageObject', url: `${base}/logo-512.png`, width: 512, height: 512 },
 				description,
-				sameAs: [githubOrg, 'https://www.reddit.com/r/aisathome/'],
+				sameAs: [githubOrg, ...githubRepos, 'https://www.reddit.com/r/aisathome/'],
 			},
 			{
 				'@type': 'WebSite',
@@ -87,6 +91,89 @@ export function nodeJsonLd(base = origin) {
 	};
 }
 
+/** Markdown to the plain text a question's answer is in JSON-LD: links keep their text, emphasis and code marks go,
+ * lines are joined. */
+export const plainText = (md: string) =>
+	md
+		.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+		.replace(/[*_`]+/g, '')
+		.replace(/\s+/g, ' ')
+		.trim();
+
+/** The FAQ's schema.org FAQPage, from the page's own Markdown: every "## " heading is a question and the text under it,
+ * to the next heading, its answer. So the structured data says what the page says, never more. */
+export function faqJsonLd(markdown: string, url: string) {
+	const entries = markdown
+		.split(/^## /m)
+		.slice(1)
+		.map((part) => {
+			const [q, ...rest] = part.split('\n');
+			return { q: plainText(q), a: plainText(rest.join('\n')) };
+		})
+		.filter((e) => e.q && e.a);
+	return {
+		'@context': 'https://schema.org',
+		'@type': 'FAQPage',
+		'@id': `${url}#faq`,
+		url,
+		mainEntity: entries.map((e) => ({ '@type': 'Question', name: e.q, acceptedAnswer: { '@type': 'Answer', text: e.a } })),
+	};
+}
+
+/** A page's schema.org BreadcrumbList: the home page, then each step to the page (`trail`: name and path), the page
+ * last. */
+export function breadcrumbJsonLd(trail: { name: string; path: string }[], base = origin) {
+	return {
+		'@context': 'https://schema.org',
+		'@type': 'BreadcrumbList',
+		itemListElement: [{ name: 'AIs@home', path: '/' }, ...trail].map((t, i) => ({
+			'@type': 'ListItem',
+			position: i + 1,
+			name: t.name,
+			item: `${base}${t.path}`,
+		})),
+	};
+}
+
+// The docs' sections, for their breadcrumbs: a page under one of these paths sits below the section's own page.
+const docSections: { prefix: string; name: string; path: string }[] = [
+	{ prefix: 'node/', name: 'Run a node', path: '/node/' },
+	{ prefix: 'about/', name: 'About', path: '/about/' },
+	{ prefix: 'use/', name: 'Use it', path: '/docs/' },
+];
+
+/** The breadcrumb trail of a docs page (its Starlight route id, such as "node/install"), or null for a page that is no
+ * doc (the home page, the science pages, the dev log). Home > Docs > its section > the page. */
+export function docsTrail(id: string, title: string): { name: string; path: string }[] | null {
+	const docs = { name: 'Docs', path: '/docs/' };
+	if (id === 'docs') return [docs];
+	if (id === 'node' || id === 'about') return [docs, { name: title, path: `/${id}/` }];
+	const section = docSections.find((s) => id.startsWith(s.prefix));
+	if (!section) return null;
+	const page = { name: title, path: `/${id}/` };
+	return section.path === docs.path ? [docs, page] : [docs, { name: section.name, path: section.path }, page];
+}
+
+/** A dev log post's schema.org BlogPosting: headline, dates, publisher (the Organization, by its @id), the share image;
+ * no author line, as on the page. */
+export function blogPostingJsonLd(p: { title: string; summary: string; date: string; path: string }, base = origin) {
+	const url = `${base}${p.path}`;
+	return {
+		'@context': 'https://schema.org',
+		'@type': 'BlogPosting',
+		'@id': `${url}#post`,
+		headline: p.title,
+		description: p.summary,
+		datePublished: p.date,
+		url,
+		mainEntityOfPage: url,
+		image: `${base}/og.png`,
+		inLanguage: 'en',
+		isPartOf: { '@type': 'Blog', '@id': `${base}/devlog/#blog`, name: 'AIs@home dev log', url: `${base}/devlog/` },
+		publisher: { '@type': 'Organization', '@id': `${base}/#organization`, name: 'AIs@home', url: `${base}/` },
+	};
+}
+
 /** JSON for a <script type="application/ld+json">: "<" escaped so no text can close the script. */
 export const jsonLdScript = (data: unknown) => JSON.stringify(data).replace(/</g, '\\u003c');
 
@@ -121,45 +208,82 @@ export function robotsTxt(base = origin) {
 	].join('\n');
 }
 
-/** /llms.txt (https://llmstxt.org): what AIs@home is, and where to read more. */
-export function llmsTxt(base = origin) {
+/** What llms.txt states that changes with the records: filled in by the build (src/pages/llms.txt.ts) from the same
+ * records the pages render, so the file never carries a stale count. */
+export interface LlmsFacts {
+	/** The model's proofs prove2me accepted, the open leaves tried, and the time of the data they come from. */
+	proofs: number;
+	openTried: number;
+	asOf: string;
+	/** Tau Ceti pull requests by the model that were merged (the frozen data of /science/tauceti/). */
+	tauCetiMerged: number;
+}
+
+const longDay = (iso: string) =>
+	new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** /llms.txt (https://llmstxt.org): what AIs@home is, and where to read more. The counts come from `facts`; without
+ * them (the unit tests) the lines that need them are left out. */
+export function llmsTxt(base = origin, facts: LlmsFacts | null = null) {
 	const api = base.replace('https://', 'https://api.');
 	const chat = base.replace('https://', 'https://chat.');
 	const link = (title: string, path: string, about: string) => `- [${title}](${path.startsWith('http') ? path : base + path}): ${about}`;
+	const science = facts
+		? [
+				`- Science result: ${Number.isNaN(Date.parse(facts.asOf)) ? 'so far' : `as of ${longDay(facts.asOf)}`}, prove2me has accepted ${count(facts.proofs, 'Lean 4 proof', 'Lean 4 proofs')}`,
+				`  written by the model on AIs@home, from ${count(facts.openTried, 'open leaf', 'open leaves')} tried. Every attempt is published, failed ones included.`,
+				`- Earlier: ${count(facts.tauCetiMerged, 'pull request', 'pull requests')} by the model were merged into Tau Ceti, a library of formal mathematics;`,
+				'  that work stopped on 7 November 2026 at the maintainers’ request.',
+			].join('\n') + '\n'
+		: '';
 	return `# AIs@home
 
-> AIs@home (written aisathome in web addresses: aisathome.org) runs open-weight AI models on GPUs that volunteers
-> contribute, in the spirit of BOINC, so that AI does not have to go through a handful of big companies. It is a
-> non-commercial, open-source (Apache-2.0) experiment run by one volunteer maintainer: no company, no investors, no
-> token, no ads.
+> AIs@home is a volunteer computing project that runs the open-weight language model Qwen3.8 27B on volunteers'
+> NVIDIA GPUs and offers it as a free chat and a free OpenAI-compatible API. It is also a BOINC project. It is
+> non-commercial and open source (Apache-2.0), run by one volunteer maintainer: no company, no investors, no token,
+> no ads. The name is written "AIs@home"; in web addresses it is "aisathome" (aisathome.org).
+
+Status: an early experiment with a small network, not a production service.
 
 Mission: open-weight models made it possible for anyone to run good AI; AIs@home tries to serve them from volunteers' GPUs
-to people who do not have expensive GPUs themselves.
+to people who do not have expensive GPUs themselves, so that AI does not have to go through a handful of big companies.
 
-Facts:
+Key facts:
 
+- What it does: volunteers' GPUs run Qwen3.8 27B. The network uses the model for science (Lean 4 proofs that a
+  machine checks) and serves a free chat and API.
 - The model is Qwen3.8 27B, an open-weight model, quantised to fit one GPU (about 4 bits on 24 GB cards with 192k
   context, about 3 bits on 16 GB cards with 80k context).
-- A node needs an NVIDIA GPU with 16 GB of memory or more, on Windows 10 or 11 (64-bit) or Linux with systemd.
+- Using the chat and the API is free, with a daily limit per account (sign in with GitHub or Google).
+- Two ways to contribute a GPU (NVIDIA, 16 GB of memory or more):
+  - The AIs@home node, on Linux with systemd or Windows 10 or 11 (64-bit). Windows: one installer, not code-signed
+    yet. Linux: \`${anonCommand}\`
+  - BOINC: attach the project URL ${boincProjectURL} in BOINC Manager (BOINC 7.20 or newer), on
+    64-bit Linux or Windows 10 or 11; RTX 50 cards on Linux only, for now. Status: alpha; anyone can join.
 - Running a node is voluntary and unpaid. Nodes earn credit in BOINC's unit (the cobblestone): recognition, not money;
   there is no token and no payment.
 - Privacy: hardened, not confidential. The volunteer whose GPU answers can technically read the conversation. For each
   request the gateway keeps usage numbers, never the text; when a safety check stops or flags a node's answer, it keeps
   the part that triggered the check (at most 300 characters, known secret formats removed, admins only) for 14 days,
-  which can quote the conversation. Chats are temporary unless you save them.
-- Using the chat and the API is free, with a daily limit per account (sign in with GitHub or Google).
-- The Windows installer is not code-signed yet.
+  which can quote the conversation. Chats are temporary unless you save them. Do not send secrets.
+${science}- How it differs from Petals: in Petals each participant serves part of a model; on AIs@home one volunteer's GPU runs
+  the whole model and answers a request by itself. Nobody is paid and there is no token; as on BOINC projects,
+  volunteers earn credit and part of the work is science that a machine checks.
 
 ## Use it
 
 ${link('Chat', chat, 'the chat (Open WebUI); sign in with GitHub or Google')}
 ${link('API and opencode', '/use/api/', `an OpenAI-compatible API at ${api}/v1 with a personal key, for your own tools and coding agents`)}
 
-## Run a node
+## Contribute a GPU
 
 ${link('Run a node', '/node/', `what a node needs and does. Linux: \`${anonCommand}\` (no account needed; science only until linked); Windows: one installer`)}
 ${link('Install on Windows', '/node/windows/', 'one installer for Windows 10 or 11, step by step')}
 ${link('Install on Linux', '/node/install/', 'the systemd install, step by step')}
+${link('Run in BOINC', '/node/boinc/', `AIs@home as a BOINC project: attach ${boincProjectURL}, what you need, and how it differs from the node`)}
+${link('BOINC project', boincProjectURL, 'the BOINC project itself: join, server status, message boards')}
+${link('BOINC requirements and FAQ', `${boincProjectURL}about.php`, 'the BOINC project’s requirements, how to join, credit and FAQ')}
 ${link('Day to day', '/node/operate/', 'stop, start, update and remove a node; its local page; troubleshooting')}
 ${link('Credit', '/node/credit/', 'how GPU time is counted in BOINC’s unit, and what credit is not')}
 
@@ -167,17 +291,21 @@ ${link('Credit', '/node/credit/', 'how GPU time is counted in BOINC’s unit, an
 
 ${link('Science', '/science/', 'what the open model on the network does for science: work a machine checks, every result counted')}
 ${link('prove2me', '/science/prove2me/', 'research theorems stated in Lean 4 that the model tries to prove; every run counts')}
+${link('Proved theorems', '/science/prove2me/theorems/', 'every proof prove2me accepted, with its GPU-hours')}
+${link('Proved theorems (JSON)', '/science/prove2me/theorems.json', 'the same list, machine-readable, Apache-2.0')}
 ${link('Tau Ceti', '/science/tauceti/', 'pull requests the model opened on a library of formal mathematics (stopped on 7 November 2026 at the maintainers’ request)')}
 
 ## Project
 
 ${link('Network', '/network/', 'nodes online and credit earned by volunteers, live')}
-${link('Dev log', '/devlog/', 'notes from building AIs@home: what we tried, what it cost, what we learned')}
+${link('Dev log', '/devlog/', 'dated notes from building AIs@home: what we tried, what it cost, what we learned')}
 ${link('Mission', '/about/', 'why AIs@home exists and who runs it')}
-${link('FAQ', '/about/faq/', 'common questions: cost, privacy, the model, Windows and smaller GPUs, BOINC')}
+${link('FAQ', '/about/faq/', 'common questions: what it is, cost, privacy, the model, GPUs, BOINC, the science, payment')}
 ${link('Privacy', '/about/privacy/', 'who handles your data and what a volunteer’s GPU can see')}
 ${link('Terms of use', '/about/terms/', 'terms for users and for node operators')}
 ${link('GitHub', githubOrg, 'the source code (Apache-2.0), issues and releases')}
+${link('Source code', githubRepos[0], 'the gateway, the node, the BOINC app and this site (Apache-2.0)')}
+${link('The proof agent', githubRepos[1], 'the agent that runs the prove2me attempts (Apache-2.0)')}
 
 ## Optional
 

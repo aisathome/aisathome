@@ -1157,8 +1157,8 @@ def test_home_and_science_overview_read_the_records(pages, site, records):
 def test_home_chart_of_accepted_proofs(pages, site, records):
     """The home page's science section comes before the live strip and the node block, and carries a chart of the
     proofs prove2me accepted: one point per accepted proof by the model (6 with the records of 2026-11-18; their 2 reuses
-    are not proofs), its total at the end, a text alternative, and the same proofs in its table, newest first. Without
-    JavaScript the build's chart is there."""
+    are not proofs), its total at the end, a text alternative, and the same proofs in its table, newest first (at most
+    10, with a link to every proof). Without JavaScript the build's chart is there."""
     page = _records_page(pages, records, path="/", site=site)
     expect(page.locator("[data-home-prove2me][data-source=live]")).to_be_attached()
     fig = page.locator("[data-home-p2m-chart]")
@@ -1171,6 +1171,8 @@ def test_home_chart_of_accepted_proofs(pages, site, records):
     rows = fig.locator("tbody tr")
     expect(rows).to_have_count(6)
     expect(rows.first.locator("td").last).to_have_text("6")
+    expect(fig).to_have_attribute("data-p2m-chart-limit", "10")
+    expect(fig.locator("p.p2m-chart-numbers a")).to_have_attribute("href", "/science/prove2me/theorems/#theorems")
     order = page.evaluate("""() => [...document.querySelectorAll('[data-home-science], [data-live-stats], [data-home-node], [data-home-devlog]')]
         .map((e) => e.matches('[data-home-science]') ? 'science' : e.matches('[data-live-stats]') ? 'live' : e.matches('[data-home-node]') ? 'node' : 'devlog')""")
     assert order == ["science", "live", "node", "devlog"], order

@@ -7,6 +7,7 @@ export const links = {
 	node: '/node/',
 	nodeAnchor: '#run-a-node',
 	nodeOperate: '/node/operate/',
+	boinc: '/node/boinc/',
 	network: '/network/',
 	privacy: '/about/privacy/',
 	terms: '/about/terms/',
@@ -36,6 +37,11 @@ export const nodeBlock = {
 	title: 'Contribute by running a node',
 	intro:
 		'No account needed to start. A node without an account does science only: it works on prove2me proofs, never on people’s chats. Link it to an account later and it serves chats too and earns credit (recognition, not money).',
+	// The other way in: the BOINC project (its URL, as BOINC Manager takes it), on /node/boinc/.
+	boincLead: 'Already run BOINC?',
+	boincText: 'AIs@home is a BOINC project too: in BOINC Manager, add the project',
+	boincURL: 'https://boinc.aisathome.org/aisathome/',
+	boincLink: 'Run AIs@home in BOINC',
 };
 
 export const steps = [

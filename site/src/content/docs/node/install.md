@@ -1,6 +1,9 @@
 ---
 title: Install on Linux
-description: Install an AIs@home node on Linux with systemd, step by step.
+head:
+  - tag: title
+    content: "Install an AIs@home node on Linux (NVIDIA, systemd)"
+description: "Install an AIs@home node on Linux (x86_64, systemd, an NVIDIA GPU with 16 GB+), step by step: the one command, the bundle by hand, or building llama.cpp yourself."
 ---
 
 The quickest way is one command, which installs a node without an account (science only; link it
