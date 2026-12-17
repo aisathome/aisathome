@@ -8,7 +8,7 @@
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { createHash } from 'node:crypto';
-import { blogPostingProblems, breadcrumbProblems, datasetJsonLdProblems, faqJsonLdProblems, jsonLdProblems, jsonLdScripts, llmsProblems, nodeJsonLdProblems, pngSize, proofJsonLdProblems, robotsProblems } from './seo-checks.mjs';
+import { blogPostingProblems, breadcrumbProblems, datasetJsonLdProblems, faqJsonLdProblems, jsonLdProblems, jsonLdScripts, llmsProblems, nodeJsonLdProblems, pngSize, proofPageJsonLdProblems, robotsProblems } from './seo-checks.mjs';
 
 const dist = new URL('../dist/', import.meta.url).pathname;
 const files = (dir) => readdirSync(dir).flatMap((f) => {
@@ -290,7 +290,8 @@ for (const dir of readdirSync(join(dist, 'devlog'), { withFileTypes: true }).fil
 	if (found.length !== 1) errors.push(`${page}: ${found.length} BlogPostings (one expected)`);
 	else for (const p of blogPostingProblems(found[0], origin, `${origin}/devlog/${dir.name}/`, date)) errors.push(`${page}: BlogPosting: ${p}`);
 }
-// The proved theorems (src/data/theorems-jsonld.ts): the list's Dataset and each proof page's CreativeWork, once each.
+// The proved theorems (src/data/theorems-jsonld.ts): the list's Dataset and each proof page's CreativeWork with its
+// breadcrumbs, once each.
 const theoremsDir = join(dist, 'science', 'prove2me', 'theorems');
 if (existsSync(join(theoremsDir, 'index.html'))) {
 	const one = (page, check) => {
@@ -318,7 +319,7 @@ if (existsSync(join(theoremsDir, 'index.html'))) {
 		if (noindex === inMap) errors.push(`${f}: ${noindex ? 'says noindex but is in the sitemap' : 'not in the sitemap'}`);
 		if (/\sdata-lf-status[\s=>]/.test(text)) {
 			if (jsonLdScripts(text).length) errors.push(`${f}: a leaf page without an accepted proof has JSON-LD`);
-		} else one(f, (d) => proofJsonLdProblems(d, origin, leaf));
+		} else one(f, (d) => proofPageJsonLdProblems(d, origin, leaf));
 	}
 }
 const command = (text) => text.match(/data-node-start-linux[\s\S]*?<pre[\s\S]*?<\/pre>/)?.[0].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');

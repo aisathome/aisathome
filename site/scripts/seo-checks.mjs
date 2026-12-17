@@ -10,7 +10,8 @@ const graphOf = (data, p) => {
 	return (t) => graph.filter((n) => n?.['@type'] === t);
 };
 // The project speaks for itself: no people (the maintainer's name stays off the page's data).
-const namesAPerson = (data) => /"(author|founder|employee|member|contactPoint|@type":"Person)/.test(JSON.stringify(data ?? {}));
+// A key or a type, not a word in a value: a theorem's topic "membership queries" names no one.
+const namesAPerson = (data) => /"(author|founder|employee|member|contactPoint)":|"@type":"Person"/.test(JSON.stringify(data ?? {}));
 
 /** The home page's JSON-LD: an Organization and a WebSite. The node software is on /node/ (nodeJsonLdProblems). */
 export function jsonLdProblems(data, origin) {
@@ -116,6 +117,7 @@ export function robotsProblems(text, origin) {
 
 const LIST = '/science/prove2me/theorems/';
 const STATEMENT = /^https:\/\/prove2\.me\/theorems\/[0-9a-f-]{36}$/;
+const ARXIV = /^https:\/\/arxiv\.org\/abs\/\d{4}\.\d{4,5}$/;
 const isoTime = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/.test(v) && !Number.isNaN(Date.parse(v));
 const isOrg = (o, origin) => o?.['@type'] === 'Organization' && o.name === 'AIs@home' && o.url === `${origin}/` && o['@id'] === `${origin}/#organization`;
 const text = (v, min = 1) => typeof v === 'string' && v.trim().length >= min;
@@ -152,7 +154,14 @@ export function proofJsonLdProblems(d, origin, leaf) {
 	if (d?.url !== url || d?.['@id'] !== `${url}#proof`) p.push(`url or @id is not ${url}`);
 	if (d?.about?.['@type'] !== 'Thing' || !text(d.about.name) || d.about.identifier !== leaf) p.push('about is not the leaf\'s theorem');
 	if (d?.about?.url !== undefined && !STATEMENT.test(d.about.url)) p.push(`about.url ${d.about.url} is not a prove2me theorem`);
-	for (const u of [d?.isBasedOn ?? []].flat()) if (!STATEMENT.test(u)) p.push(`isBasedOn ${u} is not a prove2me theorem`);
+	// based on prove2me theorems, and on the source when the statement names it (a ScholarlyArticle on arXiv, else a
+	// CreativeWork by its title)
+	for (const u of [d?.isBasedOn ?? []].flat()) {
+		if (u?.['@type'] === 'ScholarlyArticle' || u?.['@type'] === 'CreativeWork') {
+			if (!text(u.name) && !u.url) p.push(`isBasedOn has a ${u['@type']} with neither name nor url`);
+			if (u.url !== undefined && !ARXIV.test(u.url)) p.push(`isBasedOn's paper ${u.url} is not an arXiv page`);
+		} else if (!STATEMENT.test(u)) p.push(`isBasedOn ${typeof u === 'string' ? u : JSON.stringify(u)} is not a prove2me theorem`);
+	}
 	if (d?.about?.url && ![d?.isBasedOn ?? []].flat().includes(d.about.url)) p.push('isBasedOn lacks the statement');
 	if (!isOrg(d?.creator, origin)) p.push('creator is not the AIs@home Organization');
 	if (!isoTime(d?.dateCreated)) p.push(`dateCreated is ${d?.dateCreated}`);
@@ -189,6 +198,18 @@ export function faqJsonLdProblems(d, questions) {
 		if (q?.['@type'] !== 'Question' || !text(q.name) || q.acceptedAnswer?.['@type'] !== 'Answer' || !text(q.acceptedAnswer.text, 20)) p.push(`"${q?.name}" is not a question with an answer`);
 		if (/\]\(|\*\*|`/.test(`${q?.name} ${q?.acceptedAnswer?.text}`)) p.push(`"${q?.name}" has Markdown in it`);
 	}
+	return p;
+}
+
+/** One proof page's JSON-LD (theorems-jsonld.ts theoremPageJsonLd): a @graph of its CreativeWork (proofJsonLdProblems)
+ * and its BreadcrumbList (breadcrumbProblems: the home page first, the page itself last). */
+export function proofPageJsonLdProblems(d, origin, leaf) {
+	const p = [];
+	const byType = graphOf(d, p);
+	const works = byType('CreativeWork'), crumbs = byType('BreadcrumbList');
+	if (works.length !== 1 || crumbs.length !== 1) return [...p, 'not exactly one CreativeWork and one BreadcrumbList'];
+	p.push(...proofJsonLdProblems({ '@context': d['@context'], ...works[0] }, origin, leaf));
+	p.push(...breadcrumbProblems({ '@context': d['@context'], ...crumbs[0] }, origin, `${origin}${LIST}${leaf}/`).map((x) => `BreadcrumbList: ${x}`));
 	return p;
 }
 
