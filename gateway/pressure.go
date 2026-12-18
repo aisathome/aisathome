@@ -151,15 +151,19 @@ type pressSample struct {
 	Reach      int `json:"reach"`
 	// Only in "now" too (connectorTable.publicNow, internal/capacity): the open tasks split, the runner workers, the pilots and what
 	// limits science now. The tasks and workers are set by every sample, the rest only for "now".
-	QueuedTasks    int              `json:"queued_tasks"`
-	LeasedTasks    int              `json:"leased_tasks"`
-	Workers        int              `json:"runner_workers"`
-	WorkersWaiting int              `json:"runner_workers_waiting"` // at their slot gate, holding no lease
-	WorkersIdle    int              `json:"runner_workers_idle"`    // of projects with tasks queued: claimed lately and got nothing
-	waitingNoPilot int              // of WorkersWaiting, of projects whose agents may not use pilots
-	Pilots         *capacity.Pilots `json:"pilots,omitempty"`
-	Limit          string           `json:"limit,omitempty"`
-	LimitReason    string           `json:"limit_reason,omitempty"`
+	QueuedTasks    int `json:"queued_tasks"`
+	LeasedTasks    int `json:"leased_tasks"`
+	Workers        int `json:"runner_workers"`
+	WorkersWaiting int `json:"runner_workers_waiting"` // at their slot gate, holding no lease
+	WorkersIdle    int `json:"runner_workers_idle"`    // of projects with tasks queued: claimed lately and got nothing
+	waitingNoPilot int // of WorkersWaiting, of projects whose agents may not use pilots
+	// For the sessions per slot measured (internal/capacity): of every project whose agents may use pilots
+	// (agent_ok), public or not, the tasks leased, the slots their requests hold plus the science
+	// requests waiting for a slot, and the runner workers waiting at their slot gate. Never published.
+	modelLeased, modelSlots, modelWaiting int
+	Pilots                                *capacity.Pilots `json:"pilots,omitempty"`
+	Limit                                 string           `json:"limit,omitempty"`
+	LimitReason                           string           `json:"limit_reason,omitempty"`
 }
 
 // pressBucket is one hour or one day.
@@ -260,6 +264,10 @@ type pressure struct {
 	runners map[runnerKey]*runnerSeen // runners heard from lately (pressure_runner.go); memory only
 	// asked: connector id -> the time.Time of its last demand call (reach, connector_demand.go); memory only
 	asked sync.Map
+	// logged: connector id -> the time.Time its demand was last logged (connector_demand.go); memory only
+	logged sync.Map
+	// meter: the sessions per slot measured from the samples (internal/capacity); memory only
+	meter capacity.Meter
 }
 
 type pressCached struct {
@@ -308,11 +316,12 @@ func (p *pressure) pruneLocked(now time.Time) {
 	}
 }
 
-// sample counts the network as it is at now.
+// sample counts the network as it is at now, and measures its sessions per slot.
 func (p *pressure) sample(s pressSample, now time.Time) {
 	if p == nil { // a gateway built without New (tests)
 		return
 	}
+	p.meter.Observe(s.modelLeased, s.modelSlots, s.modelWaiting, now)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	h, d := p.bucketsLocked(now)
@@ -576,10 +585,25 @@ func (p *pressure) view(rng string, now time.Time) map[string]any {
 // never kept in a bucket. The endpoint's "now" is connectorTable.publicNow.
 func (g *Gateway) pressureNow(pilots []pilotReach) pressSample {
 	var projs []*Project
+	loads := map[string]taskq.Load{}
+	var agents []string // the projects whose agents may use pilots: the sessions per slot measured
+	modelLeased, modelWaiting := 0, 0
 	if pt := g.projects.Load(); pt != nil {
 		for _, id := range pt.ids {
-			if p := pt.byID[id]; p != nil && p.PublicQueue {
+			p := pt.byID[id]
+			if p == nil {
+				continue
+			}
+			if p.PublicQueue {
 				projs = append(projs, p)
+			}
+			if (p.PublicQueue || p.AgentOK) && g.tasks != nil {
+				loads[p.ID] = g.tasks.LoadOf(p.ID)
+			}
+			if p.AgentOK {
+				agents = append(agents, p.ID)
+				modelLeased += loads[p.ID].Leased
+				modelWaiting += loads[p.ID].Waiting
 			}
 		}
 	}
@@ -588,7 +612,7 @@ func (g *Gateway) pressureNow(pilots []pilotReach) pressSample {
 	idle, waitingNoPilot := 0, 0
 	for i, p := range projs {
 		if g.tasks != nil {
-			l := g.tasks.LoadOf(p.ID)
+			l := loads[p.ID]
 			open[i] = l.Queued + l.Leased
 			load.Queued += l.Queued
 			load.Leased += l.Leased
@@ -605,7 +629,7 @@ func (g *Gateway) pressureNow(pilots []pilotReach) pressSample {
 	ownOnly := g.accounts != nil && g.accounts.Settings().OwnOnly()
 	s := pressSample{QueuePeople: int(g.queued.Load()), QueueScience: int(g.queuedSc.Load()), Runners: g.press.runnersFresh(time.Now()),
 		QueuedTasks: load.Queued, LeasedTasks: load.Leased, Workers: load.Workers, WorkersWaiting: load.Waiting,
-		WorkersIdle: idle, waitingNoPilot: waitingNoPilot}
+		WorkersIdle: idle, waitingNoPilot: waitingNoPilot, modelLeased: modelLeased, modelWaiting: modelWaiting}
 	now := time.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -620,7 +644,10 @@ func (g *Gateway) pressureNow(pilots []pilotReach) pressSample {
 			continue
 		}
 		n.mu.Lock()
-		paused, busy := n.paused, n.inflight
+		paused, busy, agentBusy := n.paused, n.inflight, 0
+		for _, id := range agents {
+			agentBusy += max(n.projects[id], 0)
+		}
 		n.mu.Unlock()
 		if paused {
 			continue
@@ -628,6 +655,7 @@ func (g *Gateway) pressureNow(pilots []pilotReach) pressSample {
 		sl := nodeSlots(n)
 		s.Slots += sl
 		s.Busy += min(max(busy, 0), sl)
+		s.modelSlots += min(agentBusy, sl)
 		ups = append(ups, up{n, sl})
 	}
 	// Science: per project, the slots of the nodes its agent requests may use (with the context it asks
@@ -636,7 +664,9 @@ func (g *Gateway) pressureNow(pilots []pilotReach) pressSample {
 	// work may use, each node once: a project without work adds no slot to that cap.
 	all, withWork := map[*nodeConn]int{}, map[*nodeConn]int{}
 	capSum, demand := 0, 0
-	spo, reach, pilotsWork := g.connCfgs.Load().sessionsPerSlot(), 0, map[*connector]int{}
+	// reach counts sessions per slot as each connector's demand does (spsUsed): measured or configured
+	r := g.press.reading()
+	spo, reach, pilotsWork := g.connCfgs.Load().sessionsPerSlot(r, g.press, g.pilotNow()), 0.0, map[*connector]int{}
 	for i, p := range projs {
 		rt := scienceRoute(p, ownOnly)
 		var sl []int
@@ -662,16 +692,16 @@ func (g *Gateway) pressureNow(pilots []pilotReach) pressSample {
 		demand += min(open[i], c)
 		s.OpenTasks += open[i]
 		// reach: the slots online in sessions, and the sessions of the pilots that may still come for it
-		pc := 0
+		pc := 0.0
 		for _, pr := range pilots {
 			if pr.serves(rt, now) {
-				pc += pr.slots * pr.c.SessionsPerSlot
+				pc += float64(pr.slots) * pr.c.spsUsed(r)
 				if open[i] > 0 {
 					pilotsWork[pr.c] = pr.slots
 				}
 			}
 		}
-		reach += min(open[i], spo*c+pc)
+		reach += min(float64(open[i]), spo*float64(c)+pc)
 	}
 	sum := func(m map[*nodeConn]int) int {
 		t := 0
@@ -682,12 +712,13 @@ func (g *Gateway) pressureNow(pilots []pilotReach) pressSample {
 	}
 	s.ScienceSlots = min(sum(all), capSum)
 	s.Demand = min(demand, sum(withWork))
-	pilotSessions := 0
+	pilotSessions := 0.0
 	for c, n := range pilotsWork {
 		s.PilotSlots += n
-		pilotSessions += n * c.SessionsPerSlot
+		pilotSessions += float64(n) * c.spsUsed(r)
 	}
-	s.Reach = min(reach, spo*sum(withWork)+pilotSessions)
+	s.Reach = int(math.Round(min(reach, spo*float64(sum(withWork))+pilotSessions)))
+	s.modelSlots += s.QueueScience // a science request waiting for a slot holds one as soon as one is free
 	return s
 }
 
@@ -742,4 +773,12 @@ func (g *Gateway) projectPublic(id string) bool {
 	}
 	p := pt.byID[id]
 	return p != nil && p.PublicQueue
+}
+
+// reading is the sessions per slot measured so far (internal/capacity); none for a gateway built without New.
+func (p *pressure) reading() capacity.Reading {
+	if p == nil {
+		return capacity.Reading{}
+	}
+	return p.meter.Read()
 }

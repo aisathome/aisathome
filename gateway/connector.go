@@ -49,6 +49,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/aisathome/aisathome/gateway/internal/capacity"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -90,8 +91,15 @@ type Connector struct {
 	// host of an opted-in user (connector_chat.go).
 	ChatHeadroom int `json:"chat_headroom,omitempty"`
 	// SessionsPerSlot: science sessions one GPU slot keeps busy (they alternate model calls with
-	// their own tools). Default 2.
+	// their own tools). Default 2. In measured mode, the most the measured number may be.
 	SessionsPerSlot int `json:"sessions_per_slot,omitempty"`
+	// SessionsPerSlotMode: "configured" (default) counts SessionsPerSlot as set; "measured" counts the
+	// sessions per slot the gateway measures, times TargetUtilisation (internal/capacity, sessions.go). Both
+	// numbers are in the demand answer and the log either way.
+	SessionsPerSlotMode string `json:"sessions_per_slot_mode,omitempty"`
+	// TargetUtilisation: in measured mode, the share of the time a slot should be busy: pilots are asked
+	// for so that the slots run at it. 0.5 to 1; 0: 0.85.
+	TargetUtilisation float64 `json:"target_utilisation,omitempty"`
 	// UnsentBuffer: at most this many created pilots that no machine took yet. Default 2.
 	UnsentBuffer int `json:"unsent_buffer,omitempty"`
 	// MaxCreditPerPilot and MaxCreditPerAccountDay cap pilot credit (0: the defaults below; -1: none).
@@ -260,6 +268,19 @@ func newConnectorTable(cs []Connector, projects *projectTable) (*connectorTable,
 		}
 		if cc.SessionsPerSlot == 0 {
 			cc.SessionsPerSlot = defaultSessionsPerSlot
+		}
+		switch cc.SessionsPerSlotMode {
+		case "":
+			cc.SessionsPerSlotMode = capacity.ModeConfigured
+		case capacity.ModeConfigured, capacity.ModeMeasured:
+		default:
+			return nil, fmt.Errorf("connector %q: sessions_per_slot_mode: %q or %q", c.ID, capacity.ModeConfigured, capacity.ModeMeasured)
+		}
+		if cc.TargetUtilisation == 0 {
+			cc.TargetUtilisation = capacity.DefaultTarget
+		}
+		if !(cc.TargetUtilisation >= 0.5 && cc.TargetUtilisation <= 1) {
+			return nil, fmt.Errorf("connector %q: target_utilisation: 0.5 to 1, or 0 for %g", c.ID, capacity.DefaultTarget)
 		}
 		if cc.UnsentBuffer == 0 {
 			cc.UnsentBuffer = defaultUnsentBuffer

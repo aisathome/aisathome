@@ -42,6 +42,8 @@ package capacity
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"time"
 )
 
@@ -82,25 +84,32 @@ type Now struct {
 // brings no pilot. Each connector is asked for the whole need, so with two the sums are what they would
 // create together.
 type Pilots struct {
-	Connectors      int    `json:"connectors"`        // configured
-	Asking          int    `json:"connectors_asking"` // asked for their demand lately: those added
-	SessionsPerSlot int    `json:"sessions_per_slot"` // the largest of the connectors'
-	SlotsOnline     int    `json:"slots_online"`      // science slots online, the connector's own pilots left out (the largest)
-	Sessions        int    `json:"sessions"`          // min(open tasks, runner workers) per project (the largest)
-	Uncovered       int    `json:"sessions_uncovered"`
-	Needed          int    `json:"needed"` // science pilots the uncovered sessions need, before the caps
-	Target          int    `json:"target"`
-	Outstanding     int    `json:"outstanding"` // science pilots not ended, unconnected ones left out
-	Unsent          int    `json:"unsent"`
-	UnsentStale     int    `json:"unsent_stale"` // of those, unsent for the stale time or longer
-	Bound           int    `json:"bound"`        // taken by a machine, not connected yet
-	Unconnected     int    `json:"unconnected"`
-	Open            int    `json:"open"` // every pilot not ended, chat pilots and unconnected ones too: what max_pilots counts
-	Wanted          int    `json:"pilots_wanted"`
-	Unmet           int    `json:"unmet"` // needed beyond what is offered, wanted or taken: left by max_pilots, the mint or unsent_buffer
-	MaxPilots       int    `json:"max_pilots"`
-	MintLeft        int    `json:"mint_left"`
-	CappedBy        string `json:"capped_by,omitempty"`
+	Connectors      int `json:"connectors"`        // configured
+	Asking          int `json:"connectors_asking"` // asked for their demand lately: those added
+	SessionsPerSlot int `json:"sessions_per_slot"` // the largest of the connectors' (configured)
+	// The sessions per slot measured (Measured) and used (by each connector's mode; the largest), the
+	// mode ("measured" if any connector's is), and the science pilots each mode would need.
+	Mode                    string  `json:"sessions_per_slot_mode,omitempty"`
+	SessionsPerSlotMeasured float64 `json:"sessions_per_slot_measured"`
+	SessionsPerSlotUsed     float64 `json:"sessions_per_slot_used"`
+	NeededConfigured        int     `json:"needed_configured"`
+	NeededMeasured          int     `json:"needed_measured"`
+	SlotsOnline             int     `json:"slots_online"` // science slots online, the connector's own pilots left out (the largest)
+	Sessions                int     `json:"sessions"`     // min(open tasks, runner workers) per project (the largest)
+	Uncovered               int     `json:"sessions_uncovered"`
+	Needed                  int     `json:"needed"` // science pilots the uncovered sessions need, before the caps
+	Target                  int     `json:"target"`
+	Outstanding             int     `json:"outstanding"` // science pilots not ended, unconnected ones left out
+	Unsent                  int     `json:"unsent"`
+	UnsentStale             int     `json:"unsent_stale"` // of those, unsent for the stale time or longer
+	Bound                   int     `json:"bound"`        // taken by a machine, not connected yet
+	Unconnected             int     `json:"unconnected"`
+	Open                    int     `json:"open"` // every pilot not ended, chat pilots and unconnected ones too: what max_pilots counts
+	Wanted                  int     `json:"pilots_wanted"`
+	Unmet                   int     `json:"unmet"` // needed beyond what is offered, wanted or taken: left by max_pilots, the mint or unsent_buffer
+	MaxPilots               int     `json:"max_pilots"`
+	MintLeft                int     `json:"mint_left"`
+	CappedBy                string  `json:"capped_by,omitempty"`
 	// Tiers: per pilot tier, of connectors with tiers; order lists them as first added (smallest first).
 	Tiers         map[string]*Tier `json:"tiers,omitempty"`
 	order         []string
@@ -123,6 +132,9 @@ type Tier struct {
 
 // Connector is one connector's demand, as Add takes it.
 type Connector struct {
+	Mode                                                          string
+	SessionsPerSlotMeasured, SessionsPerSlotUsed                  float64
+	NeededConfigured, NeededMeasured                              int
 	SessionsPerSlot, SlotsOnline, Sessions, Uncovered, Needed     int
 	Target, Wanted, Unmet, MaxPilots, MintLeft, Open, Unconnected int
 	CappedBy                                                      string
@@ -133,6 +145,13 @@ type Connector struct {
 func (p *Pilots) Add(c Connector) {
 	p.Asking++
 	p.SessionsPerSlot = max(p.SessionsPerSlot, c.SessionsPerSlot)
+	p.SessionsPerSlotMeasured = max(p.SessionsPerSlotMeasured, c.SessionsPerSlotMeasured)
+	p.SessionsPerSlotUsed = max(p.SessionsPerSlotUsed, c.SessionsPerSlotUsed)
+	if p.Mode == "" || c.Mode == ModeMeasured {
+		p.Mode = c.Mode
+	}
+	p.NeededConfigured += c.NeededConfigured
+	p.NeededMeasured += c.NeededMeasured
 	p.SlotsOnline = max(p.SlotsOnline, c.SlotsOnline)
 	p.Sessions = max(p.Sessions, c.Sessions) // the same sessions, whichever connector counts them
 	p.Uncovered += c.Uncovered
@@ -242,9 +261,9 @@ func Limit(n Now) (limit, reason string) {
 		return PilotsComing, waits + fmt.Sprintf("; pilots on their way: %d wanted, %d offered and not taken yet, %d taken and starting",
 			p.Wanted, p.Unsent, p.Bound)
 	}
-	return GateNoPilotWanted, waits + fmt.Sprintf("; the demand counts %d slots online at %d sessions per slot and %d pilots as "+
-		"enough for %d sessions, so it asks for none: the runners admit fewer sessions per slot than sessions_per_slot says",
-		p.SlotsOnline, p.SessionsPerSlot, p.Outstanding, p.Sessions)
+	return GateNoPilotWanted, waits + fmt.Sprintf("; the demand counts %d slots online at %s sessions per slot and %d pilots as "+
+		"enough for %d sessions, so it asks for none: the runners admit fewer sessions per slot than that",
+		p.SlotsOnline, num(p.used()), p.Outstanding, p.Sessions)
 }
 
 // staleOffer reports whether some tier has a pilot unsent for the stale time or longer.
@@ -260,3 +279,15 @@ func words(d time.Duration) string {
 	}
 	return d.String()
 }
+
+// used is the sessions per slot the demand counted by: SessionsPerSlotUsed, or (from a Connector without
+// it) SessionsPerSlot.
+func (p *Pilots) used() float64 {
+	if p.SessionsPerSlotUsed > 0 {
+		return p.SessionsPerSlotUsed
+	}
+	return float64(p.SessionsPerSlot)
+}
+
+// num is v with at most two decimals ("2", "1.14").
+func num(v float64) string { return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64) }
