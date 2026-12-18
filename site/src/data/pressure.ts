@@ -53,12 +53,15 @@ export interface Bucket {
 	runner: RunnerStats | null;
 	node: NodeStats | null;
 }
+/** What limits science this moment (gateway internal/capacity): `now.limit` and its one-line reason. */
+export interface NowLimit { limit: string; reason: string }
 export interface PressureView {
 	range: Range;
 	bucket: 'hour' | 'day';
 	buckets: Bucket[];
 	last24h: Bucket;
 	updated: Date;
+	now: NowLimit | null; // null from a gateway without it, or when malformed
 }
 
 /** The ranges the endpoint serves: hourly up to 14 days, daily beyond. */
@@ -162,7 +165,36 @@ export function parsePressure(raw: unknown): PressureView | null {
 	const buckets = o.buckets.map(parseBucket).filter((b): b is Bucket => b !== null && re.test(b.start) && b.samples > 0)
 		.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
 	const range = isRange(o.range) ? o.range : o.bucket === 'hour' ? DEFAULT_RANGE : '30d';
-	return { range, bucket: o.bucket, buckets, last24h, updated };
+	return { range, bucket: o.bucket, buckets, last24h, updated, now: parseNowLimit(o.now) };
+}
+
+const LIMIT = /^[a-z_]{1,40}(:[a-z0-9_-]{1,32})?$/;
+
+/** `now.limit` and `now.limit_reason`, or null when either is missing or not what the gateway sends. */
+export function parseNowLimit(v: unknown): NowLimit | null {
+	const o = obj(v);
+	if (!o || typeof o.limit !== 'string' || !LIMIT.test(o.limit) || typeof o.limit_reason !== 'string') return null;
+	const reason = o.limit_reason.trim();
+	return reason && reason.length <= 400 ? { limit: o.limit, reason } : null;
+}
+
+/** The limits in words (gateway internal/capacity); one the site does not know yet shows by its name. */
+const NOW_LIMIT_WORDS: Record<string, string> = {
+	runners: 'the science runners', workers_idle: 'runner workers that get no task', unknown: 'unknown (the pilot records)',
+	no_connector: 'GPU slots: no connector can bring more', connector_not_asking: 'GPU slots: the BOINC bridge is not asking for pilots',
+	no_pilot_fits: 'GPU slots: no pilot may serve the waiting work', spend: 'the spend cap on pilots', max_pilots: 'the cap on pilots',
+	unsent_not_taken: 'pilots no machine takes', mint_rate: 'the rate pilots are made at', pilots_coming: 'GPU slots, with pilots on their way',
+	workers_at_gate_no_pilot_wanted: 'GPU slots: the gateway asks for no pilot while runner workers wait',
+};
+
+/** "Limited now by …: <reason>." from the gateway's `now`; null without it. */
+export function nowLimitLine(n: NowLimit | null): string | null {
+	if (!n) return null;
+	const end = /[.!?]$/.test(n.reason) ? '' : '.';
+	if (n.limit === 'queue_empty' || n.limit === 'none') return `Nothing limits science now: ${n.reason}${end}`;
+	const [name, tier] = n.limit.split(':');
+	const words = NOW_LIMIT_WORDS[name] ?? name.replaceAll('_', ' ');
+	return `Limited now by ${words}${tier ? ` (${tier})` : ''}: ${n.reason}${end}`;
 }
 
 const startMs = (s: string) => Date.parse(s.length === 10 ? `${s}T00:00Z` : s);

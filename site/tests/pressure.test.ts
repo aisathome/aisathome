@@ -4,8 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-	LEAN_WAIT_LIMIT_S, RUNNER_CPU_LIMIT, RUNNER_FREE_LIMIT_GB, RUNNER_REFAULTS_LIMIT, fmtDuration, limitLine, onGrid, parseBucket, parseNode,
-	parsePressure, parseRunner, rangeWords, runnerLimits, type Bucket,
+	LEAN_WAIT_LIMIT_S, RUNNER_CPU_LIMIT, RUNNER_FREE_LIMIT_GB, RUNNER_REFAULTS_LIMIT, fmtDuration, limitLine, nowLimitLine, onGrid, parseBucket,
+	parseNode, parseNowLimit, parsePressure, parseRunner, rangeWords, runnerLimits, type Bucket,
 } from '../src/data/pressure';
 
 const g = (avg: number, peak = Math.ceil(avg)) => ({ avg, peak });
@@ -165,4 +165,20 @@ test("the thresholds are the runner profile's numbers (a change here is a decisi
 	assert.deepEqual(runnerLimits(r({}, { wait_s: { count: 1, p50: 29, p95: 29 } })), []);
 	assert.deepEqual(runnerLimits(r({ free_gb_low: 4.9 })), ['disk']);
 	assert.deepEqual(runnerLimits(r({ free_gb_low: 5 })), []);
+});
+
+test('the limit now: read from the answer\'s now, in one line', () => {
+	const now = (o: unknown) => parsePressure({ ...answer([raw('2026-11-18T14:00Z')]), now: o })!.now;
+	assert.equal(now({ slots: 4 }), null, 'a gateway without it');
+	assert.equal(now({ limit: 'max pilots', limit_reason: 'x' }), null);
+	assert.equal(now({ limit: 'runners', limit_reason: '' }), null);
+	assert.equal(parseNowLimit(null), null);
+	assert.equal(nowLimitLine(null), null);
+	const reason = '26 tasks queued, 4 runner workers wait at their slot gate for a GPU slot; the demand asks for none';
+	assert.equal(nowLimitLine(now({ limit: 'workers_at_gate_no_pilot_wanted', limit_reason: reason })),
+		`Limited now by GPU slots: the gateway asks for no pilot while runner workers wait: ${reason}.`);
+	assert.equal(nowLimitLine(now({ limit: 'unsent_not_taken:big', limit_reason: '2 big pilots unsent.' })),
+		'Limited now by pilots no machine takes (big): 2 big pilots unsent.');
+	assert.equal(nowLimitLine(now({ limit: 'queue_empty', limit_reason: 'no science task is open' })), 'Nothing limits science now: no science task is open.');
+	assert.equal(nowLimitLine(now({ limit: 'new_limit', limit_reason: 'why' })), 'Limited now by new limit: why.');
 });

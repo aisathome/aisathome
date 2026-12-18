@@ -33,6 +33,9 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/capacity"
+	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
 const (
@@ -146,6 +149,16 @@ type pressSample struct {
 	// online and those.
 	PilotSlots int `json:"pilot_slots"`
 	Reach      int `json:"reach"`
+	// Only in "now" too (connectorTable.publicNow, internal/capacity): the open tasks split, the runner workers, the pilots and what
+	// limits science now. The tasks and workers are set by every sample, the rest only for "now".
+	QueuedTasks    int              `json:"queued_tasks"`
+	LeasedTasks    int              `json:"leased_tasks"`
+	Workers        int              `json:"runner_workers"`
+	WorkersWaiting int              `json:"runner_workers_waiting"` // at their slot gate, holding no lease
+	WorkersIdle    int              `json:"runner_workers_idle"`    // claimed lately and got nothing
+	Pilots         *capacity.Pilots `json:"pilots,omitempty"`
+	Limit          string           `json:"limit,omitempty"`
+	LimitReason    string           `json:"limit_reason,omitempty"`
 }
 
 // pressBucket is one hour or one day.
@@ -559,7 +572,7 @@ func (p *pressure) view(rng string, now time.Time) map[string]any {
 // pressureNow samples the network: nodes and their slots, the queues, science's demand (of the
 // projects that publish their queue) and the runners reporting; with pilots (connectorTable.reaches, read
 // before: it reads the database) also its reach (connector_demand.go). The sampler passes none: reach is
-// never kept in a bucket.
+// never kept in a bucket. The endpoint's "now" is connectorTable.publicNow.
 func (g *Gateway) pressureNow(pilots []pilotReach) pressSample {
 	var projs []*Project
 	if pt := g.projects.Load(); pt != nil {
@@ -570,13 +583,22 @@ func (g *Gateway) pressureNow(pilots []pilotReach) pressSample {
 		}
 	}
 	open := make([]int, len(projs))
+	var load taskq.Load // all of projs together
 	for i, p := range projs {
 		if g.tasks != nil {
-			open[i] = g.tasks.OpenCount(p.ID)
+			l := g.tasks.LoadOf(p.ID)
+			open[i] = l.Queued + l.Leased
+			load.Queued += l.Queued
+			load.Leased += l.Leased
+			load.Workers += l.Workers
+			load.Leasing += l.Leasing
+			load.Waiting += l.Waiting
 		}
 	}
 	ownOnly := g.accounts != nil && g.accounts.Settings().OwnOnly()
-	s := pressSample{QueuePeople: int(g.queued.Load()), QueueScience: int(g.queuedSc.Load()), Runners: g.press.runnersFresh(time.Now())}
+	s := pressSample{QueuePeople: int(g.queued.Load()), QueueScience: int(g.queuedSc.Load()), Runners: g.press.runnersFresh(time.Now()),
+		QueuedTasks: load.Queued, LeasedTasks: load.Leased, Workers: load.Workers, WorkersWaiting: load.Waiting,
+		WorkersIdle: max(0, load.Workers-load.Leasing-load.Waiting)}
 	now := time.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -690,7 +712,7 @@ func (g *Gateway) handlePressure(w http.ResponseWriter, r *http.Request) {
 	if !ok || now.Sub(c.at) >= pressureCacheFor {
 		v := p.view(rng, now)
 		v["updated"] = now.UTC().Format(time.RFC3339)
-		v["now"] = g.pressureNow(g.connCfgs.Load().reaches(g.sci, g.spendCap, p, g.pilotNow()))
+		v["now"] = g.connCfgs.Load().publicNow(g)
 		body, _ := json.Marshal(v)
 		c = pressCached{at: now, body: append(body, '\n')}
 		p.cache[rng] = c

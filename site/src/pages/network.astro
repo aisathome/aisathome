@@ -80,6 +80,7 @@ import LiveStats from '../components/LiveStats.astro';
 	<section class="history pressure not-content" data-pressure hidden aria-labelledby="pressure-title">
 		<h2 id="pressure-title">Pressure</h2>
 		<p class="limit-line" data-pressure-line></p>
+		<p class="limit-now" data-pressure-now hidden></p>
 		<div class="range-picker" role="group" aria-label="Time range" data-pressure-ranges>
 			<button type="button" data-range="24h">24 h</button>
 			<button type="button" data-range="48h">48 h</button>
@@ -392,7 +393,7 @@ import LiveStats from '../components/LiveStats.astro';
 	// on what limits it now (GPU slots or the science runners). Hidden until real numbers arrive, and again on any
 	// failure, like the sections above. The range buttons pick the endpoint's range (?range= in the address keeps it).
 	import {
-		CLASSES, CLASS_LABEL, DEFAULT_RANGE, bucketLabel, fmtDuration, isRange, limitLine, onGrid, parsePressure, rangeWords,
+		CLASSES, CLASS_LABEL, DEFAULT_RANGE, bucketLabel, fmtDuration, isRange, limitLine, nowLimitLine, onGrid, parsePressure, rangeWords,
 		type Bucket, type PressureView, type Range,
 	} from '../data/pressure';
 	import { barChart, lineChart, type Point } from '../data/pressure-chart';
@@ -421,6 +422,9 @@ import LiveStats from '../components/LiveStats.astro';
 		const line = limitLine(v.last24h);
 		if (!line) return hide();
 		box.querySelector('[data-pressure-line]')!.textContent = line;
+		const nowLine = nowLimitLine(v.now), nowEl = box.querySelector<HTMLElement>('[data-pressure-now]')!;
+		nowEl.textContent = nowLine ?? '';
+		nowEl.hidden = !nowLine;
 		const grid = onGrid(v.buckets, v.bucket);
 		const n = grid.length;
 		const unit = v.bucket;
@@ -716,6 +720,7 @@ import LiveStats from '../components/LiveStats.astro';
 	.history-table :global(.num) { text-align: right; font-variant-numeric: tabular-nums; }
 	.pressure[hidden], .pressure .chart[hidden], .pressure details[hidden] { display: none !important; }
 	.limit-line { margin: 0 0 0.5rem; font-size: 1.05rem; font-weight: 600; color: var(--sl-color-white); }
+	.limit-now { margin: 0 0 0.5rem; }
 	.chart :global(.s-util) { fill: var(--h-peak); }
 	.chart :global(.line.s-chat) { stroke: var(--h-chat); }
 	.chart :global(.line.s-agent) { stroke: var(--h-agent); }
