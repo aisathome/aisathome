@@ -18,15 +18,18 @@
 //	                      cap or still starting; the autoscaler's log says which)
 //	                      -- tasks are queued, and runner workers wait at their slot gate for a GPU slot:
 //	unknown               the pilot records could not be read
+//	pilots_private        a project whose agents may use pilots keeps its queue private, so the pilots'
+//	                      numbers are not public and the limit beyond the slot gate is not named
 //	no_connector          no connector can bring pilots
 //	connector_not_asking  no connector asked for its demand lately (its bridge is down)
-//	no_pilot_fits         the slots online do not cover the waiting sessions, and no pilot may serve
-//	                      them (the project's rules, or no tier has the context it asks of a node)
+//	no_pilot_fits         the waiting workers' projects may not use pilots (agent_ok), or the slots online
+//	                      do not cover the waiting sessions and no pilot may serve them (the project's
+//	                      rules, or no tier has the context it asks of a node)
 //	spend                 the spend cap cuts the science pilots needed
-//	max_pilots            max_pilots cuts them, or is reached while some are still to create
+//	max_pilots            max_pilots cuts them, or leaves no room for the pilots still to offer
 //	unsent_not_taken:<tier>  pilots of that tier ("unsent_not_taken" without tiers) waited unsent for the
 //	                      stale time: no machine that can take one asks for work
-//	mint_rate             pilots are still to create and mint_per_hour has none left this hour
+//	mint_rate             pilots are still to offer and mint_per_hour has none left this hour
 //	pilots_coming         pilots are wanted, offered (unsent) or taken and starting: wait for them
 //	workers_at_gate_no_pilot_wanted  none of the above: the demand counts the slots online (times
 //	                      sessions_per_slot) and its pilots as enough for the workers, who still wait. The
@@ -49,6 +52,7 @@ const (
 	WorkersIdle        = "workers_idle"
 	Runners            = "runners"
 	Unknown            = "unknown"
+	PilotsPrivate      = "pilots_private"
 	NoConnector        = "no_connector"
 	ConnectorNotAsking = "connector_not_asking"
 	NoPilotFits        = "no_pilot_fits"
@@ -65,7 +69,8 @@ type Now struct {
 	Queued, Leased int
 	Workers        int // runner workers active lately
 	Waiting        int // of them, waiting at their slot gate and holding no lease
-	Idle           int // of them, claimed lately and got nothing
+	WaitingNoPilot int // of those, of projects whose agents may not use pilots (agent_ok)
+	Idle           int // of them, of projects with tasks queued: claimed lately and got nothing
 	Runners        int // runners reporting
 	Pilots         *Pilots
 	// LiveFor: a connector that has not asked for its demand this long is not asking; Stale: a pilot
@@ -92,13 +97,16 @@ type Pilots struct {
 	Unconnected     int    `json:"unconnected"`
 	Open            int    `json:"open"` // every pilot not ended, chat pilots and unconnected ones too: what max_pilots counts
 	Wanted          int    `json:"pilots_wanted"`
+	Unmet           int    `json:"unmet"` // needed beyond what is offered, wanted or taken: left by max_pilots, the mint or unsent_buffer
 	MaxPilots       int    `json:"max_pilots"`
 	MintLeft        int    `json:"mint_left"`
 	CappedBy        string `json:"capped_by,omitempty"`
 	// Tiers: per pilot tier, of connectors with tiers; order lists them as first added (smallest first).
-	Tiers   map[string]*Tier `json:"tiers,omitempty"`
-	order   []string
-	ReadErr bool `json:"-"` // a connector's records could not be read
+	Tiers         map[string]*Tier `json:"tiers,omitempty"`
+	order         []string
+	untieredStale int  // UnsentStale of the connectors without tiers
+	ReadErr       bool `json:"-"` // a connector's records could not be read
+	Private       bool `json:"-"` // not counted: a project that may use pilots keeps its queue private
 }
 
 // Tier is one pilot tier's part (Name "" for a connector without tiers).
@@ -115,10 +123,10 @@ type Tier struct {
 
 // Connector is one connector's demand, as Add takes it.
 type Connector struct {
-	SessionsPerSlot, SlotsOnline, Sessions, Uncovered, Needed int
-	Target, Wanted, MaxPilots, MintLeft, Open, Unconnected    int
-	CappedBy                                                  string
-	Tiers                                                     []Tier // smallest first; one, Name "", without tiers
+	SessionsPerSlot, SlotsOnline, Sessions, Uncovered, Needed     int
+	Target, Wanted, Unmet, MaxPilots, MintLeft, Open, Unconnected int
+	CappedBy                                                      string
+	Tiers                                                         []Tier // smallest first; one, Name "", without tiers
 }
 
 // Add adds the demand of connector c, which asks for it, to p.
@@ -131,6 +139,7 @@ func (p *Pilots) Add(c Connector) {
 	p.Needed += c.Needed
 	p.Target += c.Target
 	p.Wanted += c.Wanted
+	p.Unmet += c.Unmet
 	p.MaxPilots += c.MaxPilots
 	p.MintLeft += c.MintLeft
 	p.Open += c.Open
@@ -144,6 +153,7 @@ func (p *Pilots) Add(c Connector) {
 		p.UnsentStale += t.UnsentStale
 		p.Bound += t.Bound
 		if t.Name == "" {
+			p.untieredStale += t.UnsentStale
 			continue
 		}
 		if p.Tiers == nil {
@@ -166,17 +176,14 @@ func (p *Pilots) Add(c Connector) {
 }
 
 // staleTier is the first tier (as added, smallest first) with pilots unsent for the stale time or longer,
-// and how many; "" without tiers.
+// and how many; "" for those of connectors without tiers.
 func (p *Pilots) staleTier() (string, int) {
 	for _, name := range p.order {
 		if n := p.Tiers[name].UnsentStale; n > 0 {
 			return name, n
 		}
 	}
-	if len(p.order) > 0 {
-		return "", 0 // of connectors with tiers: none stale (one without tiers is counted below)
-	}
-	return "", p.UnsentStale
+	return "", p.untieredStale
 }
 
 // Limit is the limit that binds in n and a one-line reason (the package comment).
@@ -196,6 +203,10 @@ func Limit(n Now) (limit, reason string) {
 	}
 	waits := fmt.Sprintf("%d tasks queued, %d runner workers wait at their slot gate for a GPU slot", q, w)
 	switch {
+	case w == n.WaitingNoPilot:
+		return NoPilotFits, waits + "; their projects' agents may not use pilots"
+	case p != nil && p.Private:
+		return PilotsPrivate, waits + "; the pilots' numbers are not public while a project that may use them keeps its queue private"
 	case p != nil && p.ReadErr:
 		return Unknown, waits + "; the pilot records could not be read"
 	case p == nil || p.Connectors == 0:
@@ -203,14 +214,13 @@ func Limit(n Now) (limit, reason string) {
 	case p.Asking == 0:
 		return ConnectorNotAsking, waits + fmt.Sprintf("; no connector asked for its demand in the last %s", words(n.LiveFor))
 	}
-	toCreate := max(0, p.Target-p.Outstanding)
 	switch {
 	case p.Needed == 0 && p.Uncovered > 0:
 		return NoPilotFits, waits + fmt.Sprintf("; the slots online leave %d sessions uncovered, and no pilot may serve them "+
 			"(the project's rules, or no tier has the context it asks)", p.Uncovered)
 	case p.Target < p.Needed && p.CappedBy == Spend:
 		return Spend, waits + fmt.Sprintf("; the spend cap cuts the %d science pilots needed to %d", p.Needed, p.Target)
-	case p.Target < p.Needed || (toCreate > 0 && p.Open >= p.MaxPilots):
+	case p.Target < p.Needed || (p.Unmet > 0 && p.Open+p.Wanted >= p.MaxPilots):
 		return MaxPilots, waits + fmt.Sprintf("; max_pilots %d: %d science pilots needed, %d pilots open (%d unconnected)",
 			p.MaxPilots, p.Needed, p.Open, p.Unconnected)
 	}
@@ -222,8 +232,8 @@ func Limit(n Now) (limit, reason string) {
 		return l, waits + fmt.Sprintf("; %d %s unsent for %s or more: no machine that can take one asks for work", k, what, words(n.Stale))
 	}
 	switch {
-	case toCreate > 0 && p.MintLeft == 0:
-		return MintRate, waits + fmt.Sprintf("; %d pilots still to create and mint_per_hour has none left this hour", toCreate)
+	case p.Unmet > 0 && p.MintLeft <= p.Wanted:
+		return MintRate, waits + fmt.Sprintf("; %d pilots still to offer and mint_per_hour has none left this hour", p.Unmet)
 	case p.Wanted > 0 || p.Unsent > 0 || p.Bound > 0:
 		return PilotsComing, waits + fmt.Sprintf("; pilots on their way: %d wanted, %d offered and not taken yet, %d taken and starting",
 			p.Wanted, p.Unsent, p.Bound)

@@ -34,6 +34,8 @@ func TestLimit(t *testing.T) {
 		{"queued, every worker busy", Runners, Now{Queued: 4, Leased: 10, Workers: 10, Runners: 2}},
 		{"queued, a worker idle", WorkersIdle, Now{Queued: 4, Leased: 9, Workers: 10, Idle: 1}},
 		{"waiting, records unreadable", Unknown, queued(&Pilots{Connectors: 1, ReadErr: true})},
+		{"waiting, a pilot project's queue private", PilotsPrivate, queued(&Pilots{Connectors: 1, Private: true})},
+		{"waiting, their project may not use pilots", NoPilotFits, func() Now { n := queued(pilots(nil)); n.WaitingNoPilot = 4; return n }()},
 		{"waiting, no connector", NoConnector, queued(nil)},
 		{"waiting, the connector not asking", ConnectorNotAsking, queued(&Pilots{Connectors: 1})},
 		{"waiting, no pilot may serve", NoPilotFits, queued(pilots(func(c *Connector) { c.Uncovered = 3 }))},
@@ -42,7 +44,12 @@ func TestLimit(t *testing.T) {
 			c.Uncovered, c.Needed, c.Target, c.CappedBy, c.MaxPilots = 10, 5, 0, MaxPilots, 0
 		}))},
 		{"max_pilots reached by unconnected pilots", MaxPilots, queued(pilots(func(c *Connector) {
-			c.Uncovered, c.Needed, c.Target, c.Open, c.Unconnected, c.MaxPilots = 4, 2, 2, 3, 3, 3
+			c.Uncovered, c.Needed, c.Target, c.Unmet, c.Open, c.Unconnected, c.MaxPilots = 4, 2, 2, 2, 3, 3, 3
+		}))},
+		// one standard pilot taken, one big one needed and no room for it: not the gate
+		{"max_pilots leaves no room for a big pilot", MaxPilots, queued(pilots(func(c *Connector) {
+			c.Uncovered, c.Needed, c.Target, c.Unmet, c.Open, c.MaxPilots = 4, 2, 2, 1, 1, 1
+			c.Tiers = []Tier{{Name: "standard", Outstanding: 1}, {Name: "big", Target: 1}}
 		}))},
 		// a stale big pilot comes before the mint rate and the pilots on their way
 		{"a big pilot nobody takes", UnsentNotTaken + ":big", queued(pilots(func(c *Connector) {
@@ -54,7 +61,7 @@ func TestLimit(t *testing.T) {
 			c.Tiers = []Tier{{Target: 1, Outstanding: 1, Unsent: 1, UnsentStale: 1}}
 		}))},
 		{"mint_per_hour spent", MintRate, queued(pilots(func(c *Connector) {
-			c.Uncovered, c.Needed, c.Target, c.MintLeft = 4, 2, 2, 0
+			c.Uncovered, c.Needed, c.Target, c.Unmet, c.MintLeft = 4, 2, 2, 1, 0
 			c.Tiers = []Tier{{Target: 2, Outstanding: 1, Unsent: 1}}
 		}))},
 		{"pilots wanted", PilotsComing, queued(pilots(func(c *Connector) {
@@ -107,5 +114,12 @@ func TestPilotsAdd(t *testing.T) {
 	}
 	if name, n := p.staleTier(); name != "big" || n != 1 {
 		t.Errorf("stale tier %q %d", name, n)
+	}
+	// A connector without tiers beside one with tiers: its stale pilots still count.
+	p = &Pilots{}
+	p.Add(Connector{Tiers: []Tier{{Name: "standard", Unsent: 1}}})
+	p.Add(Connector{Tiers: []Tier{{Unsent: 2, UnsentStale: 2}}})
+	if name, n := p.staleTier(); name != "" || n != 2 {
+		t.Errorf("untiered stale %q %d", name, n)
 	}
 }
