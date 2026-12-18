@@ -713,7 +713,9 @@ reach       = Σ per project min(open tasks, spo × its science slots online
                                 + sessions_per_slot × pilot slots of the connectors that may serve it)
               capped by spo × the slots of the nodes the projects with work may use
               + sessions_per_slot × pilot_slots
-spo         = the largest sessions_per_slot of the connectors (2 without one)
+spo         = the largest sessions per slot the connectors count by (sessions_per_slot, or the measured
+              one in measured mode), of those that asked for their demand in the last 10 minutes, else
+              of all of them (2 without one); each connector's pilots count at its own
 ```
 
 "May serve" is what the pilots' demand asks: the project's `agent_ok` and rules allow a pilot, and
@@ -725,8 +727,41 @@ connector asking, pilots left unsent), `reach` is the sessions of the slots onli
 hold matters because the connector cancels its unsent pilots once the waiting workers are gone. Without
 the hold the signal would clear within minutes, and runners would start again and again for pilots no
 machine takes. A pilot bound ends the hold. Runners
-should claim as many sessions per slot as `sessions_per_slot` says. Only projects with
+should claim as many sessions per slot as `sessions_per_slot` says; in measured mode the gateway follows
+what they do instead. Only projects with
 `public_queue` count, as for `demand`; `reach` and `pilot_slots` are only in `now`, never in a bucket.
+
+### Sessions per slot, measured
+
+A session alternates model calls with its own tools, so one GPU slot serves more than one session: about
+1 / the share of a session's time spent in model calls. That share moves with the workload (the
+scaffold, the tasks, the tools' speed), so a `sessions_per_slot` set by hand goes stale without a word.
+Set too high, the slots online seem to cover the runner workers, and no pilot is asked for while workers
+wait at their slot gate. The gateway measures it every 10 seconds, over the projects whose agents may
+use pilots:
+
+```
+observed = leased tasks / (busy slots of their requests + science requests waiting for a slot)
+average  = exponential moving average of observed, time constant 30 minutes
+measured = clamp(average, 1, sessions_per_slot); 1 before the first observation; while runner workers
+           wait at their slot gate, at most clamp(observed now, 1, sessions_per_slot)
+used     = measured × target_utilisation (0.85)
+```
+
+A request waiting for a slot holds one as soon as one is free, so a full network does not read as more
+sessions per slot. The waiting workers' bound exists because the average lags, while a worker that waits
+says the slots are full now. With `sessions_per_slot_mode` `measured`, the connector counts `used` for
+the slots online and for its pilots ("Pilots wanted"), and `reach` counts the same number, so runners
+and pilots size each other by one value. The target keeps a slot busy about 85% of the time on average,
+so a session's model call seldom waits for one. Volunteers' GPUs then idle part of the time on purpose;
+lower targets idle them more.
+
+Either mode, the demand answer's `science` has `sessions_per_slot` (configured),
+`sessions_per_slot_mode`, `sessions_per_slot_measured`, `sessions_per_slot_used`, `pilots` (by the mode
+in use), and `pilots_configured` and `pilots_measured`: what each mode would want. `now.pilots` of
+`/v1/stats/pressure` has the same, summed. The gateway logs a connector's demand with both numbers
+every 10 minutes ("connector demand"), so the two can be compared for a while before the mode is
+switched. The measurement is in memory: after a restart it starts again from the first busy slot.
 
 ### What limits science now
 
@@ -742,7 +777,7 @@ only, like the rest of the endpoint:
 | `runner_workers` | workers active in the last 5 minutes (a claim, a renewal or a word from the slot gate) |
 | `runner_workers_waiting` | of them, those that last said they wait at their slot gate and hold no lease |
 | `runner_workers_idle` | of them, in projects with tasks queued, those that claimed and got nothing: `runner_workers − leasing − waiting` (a project's workers claim only its own tasks) |
-| `pilots` | the demand ("Pilots wanted") of the connectors that asked for it in the last 10 minutes, for these projects, summed: `connectors` (configured), `connectors_asking`, `sessions_per_slot` (the largest), `slots_online`, `sessions`, `sessions_uncovered` (not covered by the slots online), `needed` (the science pilots for them, before the caps), `target`, `outstanding`, `unsent`, `unsent_stale` (of the unsent pilots kept, those unsent for 30 minutes or more), `bound` (taken, not connected yet), `unconnected`, `open` (every pilot not ended, chat pilots too: what `max_pilots` counts), `pilots_wanted`, `unmet` (needed but not offered: `max_pilots`, the mint or `unsent_buffer` left no room), `max_pilots`, `mint_left`, `capped_by`, and `tiers` with each tier's `target`, `pilots_wanted`, `outstanding`, `unsent`, `unsent_stale`, `bound`, `unconnected`. Missing without connectors, and while a project whose agents may use pilots keeps its queue private: the pilots' numbers move with its work |
+| `pilots` | the demand ("Pilots wanted") of the connectors that asked for it in the last 10 minutes, for these projects, summed: `connectors` (configured), `connectors_asking`, `sessions_per_slot` (the largest configured), `sessions_per_slot_mode` (`measured` if any connector's is), `sessions_per_slot_measured` and `sessions_per_slot_used` (the largest), `needed_configured` and `needed_measured` (the science pilots each mode would need), `slots_online`, `sessions`, `sessions_uncovered` (not covered by the slots online), `needed` (the science pilots for them, before the caps), `target`, `outstanding`, `unsent`, `unsent_stale` (of the unsent pilots kept, those unsent for 30 minutes or more), `bound` (taken, not connected yet), `unconnected`, `open` (every pilot not ended, chat pilots too: what `max_pilots` counts), `pilots_wanted`, `unmet` (needed but not offered: `max_pilots`, the mint or `unsent_buffer` left no room), `max_pilots`, `mint_left`, `capped_by`, and `tiers` with each tier's `target`, `pilots_wanted`, `outstanding`, `unsent`, `unsent_stale`, `bound`, `unconnected`. Missing without connectors, and while a project whose agents may use pilots keeps its queue private: the pilots' numbers move with its work |
 | `limit`, `limit_reason` | the limit that binds, below, and one line of English with its numbers |
 
 `limit` is the first of these that holds:
@@ -764,7 +799,7 @@ only, like the rest of the endpoint:
 | `unsent_not_taken:<tier>` | pilots of that tier (`unsent_not_taken` without tiers) have been unsent for 30 minutes: no machine that can take one asks for work (BOINC: the plan classes, app versions or hosts) |
 | `mint_rate` | pilots are still to offer and `mint_per_hour` has none left this hour |
 | `pilots_coming` | pilots are wanted, offered (unsent) or taken and starting: they should connect within minutes |
-| `workers_at_gate_no_pilot_wanted` | none of the above: workers wait, but the demand counts the slots online times `sessions_per_slot`, plus its pilots, as enough for them and asks for none. The runners admit fewer sessions per slot than `sessions_per_slot` says |
+| `workers_at_gate_no_pilot_wanted` | none of the above: workers wait, but the demand counts the slots online times the sessions per slot it uses, plus its pilots, as enough for them and asks for none. The runners admit fewer sessions per slot than that (measured mode follows them) |
 
 Every connector is asked for the whole need, so with two connectors the sums are what they would create
 together, and a cap is judged on the sums, not per connector. A project that keeps its queue private is
@@ -1188,7 +1223,9 @@ gateway is BOINC-specific beyond the configuration.
 | `pilots_chat_enabled` | Off by default: its pilots serve **science only**. On, the pilots of accounts that chose science, chat and API also serve people's requests. See below. |
 | `no_chat_users` | Its users (connector ids) whose pilots serve science only, whatever else says, an account's setting too: Science United's account, whose hosts cannot reach a person's switch. |
 | `chat_headroom` | Pilots to keep for people's requests, counted only while `pilots_chat_enabled` and at least one account chose science, chat and API (with the operator terms accepted, while the chat rules apply). They are **chat pilots**, each made for one host of such an account's connector user, which alone may take it ("Chat pilots" below), so the headroom never lands on a volunteer who chose science only. |
-| `sessions_per_slot` | Science sessions one GPU slot keeps busy (default 2: a session alternates model calls with its own tools). |
+| `sessions_per_slot` | Science sessions one GPU slot keeps busy (default 2: a session alternates model calls with its own tools). In measured mode, the most the measured number may be. |
+| `sessions_per_slot_mode` | `configured` (default): the demand and `reach` count `sessions_per_slot` as set. `measured`: they count the sessions per slot the gateway measures, times `target_utilisation` ("Sessions per slot, measured" below). The demand answer and the log have both modes' numbers either way. |
+| `target_utilisation` | In measured mode, the share of the time a slot should be busy: pilots are asked for so that the slots run at it (0.5 to 1; default 0.85). |
 | `unsent_buffer` | Created pilots no machine has taken yet, at most (default 2). |
 | `max_credit_per_pilot`, `max_credit_per_account_day` | Credit caps (default 150,000 and 1,800,000; `-1`: none). See `docs/credit.md`. |
 | `credit_hold_minutes` | How long after its last disconnect an ended pilot's credit becomes final (default 1440, a day; 10 to 20160). Until then a guard hold or the model check can still withhold it. Shorten it only where the credit counts for nothing, such as a staging gateway whose bridge grants BOINC credit 0, so that a test sees the credit reach BOINC the same hour. |
@@ -1492,9 +1529,11 @@ aisathome-gateway accounts ban gh:12345 "the terms of use, 4.2: keeping prompts"
 science sessions = Σ over projects with agent_ok:
                    min(open tasks, runner workers active in the last 5 minutes)
                    (active: claimed, renewed a lease, or waits at its slot gate for a model slot)
-have             = sessions_per_slot × GPU slots online that those projects may use
+sps              = sessions_per_slot, or in measured mode the one measured × target_utilisation
+                   ("Sessions per slot, measured")
+have             = sps × GPU slots online that those projects may use
                    (held and paused nodes and this connector's own pilots left out)
-science pilots   = ceil(max(0, science sessions − have) / sessions_per_slot)
+science pilots   = ceil(max(0, science sessions − have) / sps)
 chat pilots      = chat_headroom while pilots_chat_enabled and some account chose chat and API
                    (and accepted the operator terms, under the chat rules), else 0
                    (min(science pilots + chat pilots, max_pilots, spend cap if set) is what may be
@@ -1561,7 +1600,7 @@ that can serve what is waiting:
 - each project's sessions use the slots online first: the projects with the highest
   `min_node_ctx` first, each on the slots with the least context that clears its floor;
 - the sessions left need pilots of the smallest tier whose context clears the project's floor (a
-  floor no tier clears asks for none); per tier, ceil(sessions left / `sessions_per_slot`); chat
+  floor no tier clears asks for none); per tier, ceil(sessions left / sps); chat
   pilots are outside these numbers;
 - `max_pilots` and the spend cap cut the total target from the smallest tiers first: what only a
   larger tier can do keeps its pilots;

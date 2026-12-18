@@ -3,9 +3,11 @@
 //	science  = Σ over projects whose agents may use pilots (agent_ok):
 //	           min(open tasks, runner workers active now)        the sessions runners can feed now
 //	           (active: claimed, renewed a lease, or said it waits at its slot gate for a model slot)
-//	have     = sessions_per_slot × the GPU slots online that those projects may use, pilots of this
+//	sps      = sessions_per_slot, or in measured mode the sessions per slot measured × target_utilisation
+//	           (spsUsed, internal/capacity); counted in thousandths of a session
+//	have     = sps × the GPU slots online that those projects may use, pilots of this
 //	           connector left out (held and paused nodes too)
-//	science pilots = ceil(max(0, science − have) / sessions_per_slot)    (a pilot is one slot)
+//	science pilots = ceil(max(0, science − have) / sps)    (a pilot is one slot)
 //	chat pilots    = chat_headroom while pilots_chat_enabled and some account opted in to chat and
 //	                 API on its pilots of this connector, with the operator terms accepted under the
 //	                 chat rules (opt_ins), and some host of theirs may get a chat pilot (hosts), else 0
@@ -65,7 +67,7 @@
 //   - each project's sessions take the online slots first: projects with the highest floor
 //     (min_node_ctx) first, each on the slots with the least context that clears its floor;
 //   - what is left of a project's sessions needs pilots of the smallest tier whose ctx clears its
-//     floor (none clears it: no pilot asked for); per tier, ceil(sessions left / sessions_per_slot);
+//     floor (none clears it: no pilot asked for); per tier, ceil(sessions left / sps);
 //     chat pilots are outside these numbers;
 //   - max_pilots and the spend cap cut the total target as above, taken from the smallest tiers first:
 //     what only a larger tier can do keeps its pilots;
@@ -96,6 +98,7 @@
 package gateway
 
 import (
+	"math"
 	"net/http"
 	"slices"
 	"time"
@@ -125,8 +128,14 @@ func ctxClears(ctx, floor int) bool { return floor <= 0 || ctx == 0 || ctx >= fl
 // the slots online do not cover (uncovered: before a pilot's rules or tiers are asked, so sessions no pilot
 // may serve count too). publicOnly: only the projects that publish their queue (the public view of
 // /v1/stats/pressure, publicNow), never what a connector is answered.
+//
+// Sessions per slot: the one c uses (spsUsed: its sessions_per_slot, or the measured one in measured
+// mode). The pilots of the other mode are counted too (pilots_configured, pilots_measured), so the two can
+// be compared before measured mode is turned on. Capacities count in thousandths of a session.
 func (g *Gateway) scienceDemand(c *connector, now time.Time, publicOnly bool) (d protocol.DemandScience, pilots []int, uncovered int) {
-	d = protocol.DemandScience{SessionsPerSlot: c.SessionsPerSlot}
+	r := g.press.reading()
+	d = protocol.DemandScience{SessionsPerSlot: c.SessionsPerSlot, SessionsPerSlotMode: c.SessionsPerSlotMode,
+		SessionsPerSlotMeasured: math.Round(capacity.Measured(r, c.SessionsPerSlot)*1000) / 1000, SessionsPerSlotUsed: c.spsUsed(r)}
 	type proj struct {
 		rt       *route
 		sessions int
@@ -149,10 +158,10 @@ func (g *Gateway) scienceDemand(c *connector, now time.Time, publicOnly bool) (d
 	}
 	// The slots online, each node once: one that some project's agents may use, with the context that
 	// project asks of a node. Its slots are shared by its models (nodeSlots); a project can use only
-	// those of a model that clears its floor. Capacities are in sessions.
+	// those of a model that clears its floor.
 	type slot struct {
-		ctx, cap, used int
-		models         []protocol.ModelInfo
+		ctx, slots int
+		models     []protocol.ModelInfo
 	}
 	var slots []slot
 	g.mu.Lock()
@@ -169,7 +178,7 @@ func (g *Gateway) scienceDemand(c *connector, now time.Time, publicOnly bool) (d
 		for _, p := range projs {
 			if p.rt.allows(n, now) && p.rt.nodeClearsFloor(n) {
 				d.SlotsOnline += p.rt.floorSlots(n)
-				slots = append(slots, slot{ctx: nodeCtx(n), cap: nodeSlots(n) * d.SessionsPerSlot, models: slices.Clone(n.models)})
+				slots = append(slots, slot{ctx: nodeCtx(n), slots: nodeSlots(n), models: slices.Clone(n.models)})
 				break
 			}
 		}
@@ -186,45 +195,62 @@ func (g *Gateway) scienceDemand(c *connector, now time.Time, publicOnly bool) (d
 	// Highest floor first: those sessions can use the fewest slots.
 	slices.SortStableFunc(projs, func(a, b proj) int { return b.rt.minCtx - a.rt.minCtx })
 	nt := max(len(c.tiers), 1)
-	gap := make([]int, nt)
 	probe := c.pilotProbe(now, false) // science: the same whether its pilots may chat or not
-	for _, p := range projs {
-		need := p.sessions
-		for i := range slots {
-			if need == 0 {
-				break
-			}
-			fs := 0 // the node's slots this project can use (floorSlots, on the copy taken under g.mu)
-			for _, m := range slots[i].models {
-				if ctxClears(m.Ctx, p.rt.minCtx) {
-					fs = max(fs, m.Slots)
+	// alloc: the sessions take the slots at sps (thousandths of a session per slot); what is left needs
+	// pilots of one slot each, per tier.
+	alloc := func(sps int) (pilots []int, sum, uncovered int) {
+		sps = max(sps, 1)
+		used := make([]int, len(slots))
+		gap := make([]int, nt)
+		for _, p := range projs {
+			need := p.sessions * 1000
+			for i := range slots {
+				if need == 0 {
+					break
+				}
+				fs := 0 // the node's slots this project can use (floorSlots, on the copy taken under g.mu)
+				for _, m := range slots[i].models {
+					if ctxClears(m.Ctx, p.rt.minCtx) {
+						fs = max(fs, m.Slots)
+					}
+				}
+				if k := min(need, min(fs, slots[i].slots)*sps-used[i]); k > 0 {
+					used[i] += k
+					need -= k
 				}
 			}
-			if k := min(need, min(fs*d.SessionsPerSlot, slots[i].cap)-slots[i].used); k > 0 {
-				slots[i].used += k
-				need -= k
+			uncovered += (need + 999) / 1000
+			// Not under the emergency switch: a pilot is nobody's own node.
+			if need == 0 || !p.rt.allows(probe, now) {
+				continue
 			}
-		}
-		uncovered += need
-		// Not under the emergency switch: a pilot is nobody's own node.
-		if need == 0 || !p.rt.allows(probe, now) {
-			continue
-		}
-		t := 0
-		if len(c.tiers) > 0 {
-			t = slices.IndexFunc(c.tiers, func(pt PilotTier) bool { return pt.Ctx >= p.rt.minCtx })
-			if t < 0 {
-				continue // no tier has the context this project asks of a node
+			t := 0
+			if len(c.tiers) > 0 {
+				t = slices.IndexFunc(c.tiers, func(pt PilotTier) bool { return pt.Ctx >= p.rt.minCtx })
+				if t < 0 {
+					continue // no tier has the context this project asks of a node
+				}
 			}
+			gap[t] += need
 		}
-		gap[t] += need
+		pilots = make([]int, nt)
+		for i, s := range gap {
+			pilots[i] = (s + sps - 1) / sps
+			sum += pilots[i]
+		}
+		return pilots, sum, uncovered
 	}
-	pilots = make([]int, nt)
-	for i, s := range gap {
-		pilots[i] = (s + d.SessionsPerSlot - 1) / d.SessionsPerSlot
-		d.Pilots += pilots[i]
-	}
+	milli := func(v float64) int { return int(math.Round(v * 1000)) }
+	pilots, d.Pilots, uncovered = alloc(milli(d.SessionsPerSlotUsed))
+	_, d.PilotsConfigured, _ = alloc(milli(float64(c.SessionsPerSlot)))
+	_, d.PilotsMeasured, _ = alloc(milli(capacity.SessionsPerSlot(capacity.ModeMeasured, c.SessionsPerSlot, c.TargetUtilisation, r)))
 	return d, pilots, uncovered
+}
+
+// spsUsed is the sessions per slot c counts now, by its mode (internal/capacity), from the gateway's
+// measurement r: in its demand, and for reach (below), so that both count by the same number.
+func (c *connector) spsUsed(r capacity.Reading) float64 {
+	return capacity.SessionsPerSlot(c.SessionsPerSlotMode, c.SessionsPerSlot, c.TargetUtilisation, r)
 }
 
 // tierIndex is the index in c.tiers of a pilot's tier: 0 without tiers; the largest for "" (created
@@ -441,6 +467,15 @@ func (g *Gateway) handleConnectorDemand(w http.ResponseWriter, r *http.Request) 
 		taskError(w, err)
 		return
 	}
+	// Both modes' numbers, every demandLogEvery, so they can be compared before measured mode is on.
+	if v, ok := g.press.logged.Load(c.ID); !ok || now.Sub(v.(time.Time)) >= demandLogEvery {
+		g.press.logged.Store(c.ID, now)
+		sc := d.Science
+		g.log.Info("connector demand", "connector", c.ID, "mode", sc.SessionsPerSlotMode, "sessions_per_slot", sc.SessionsPerSlot,
+			"measured", sc.SessionsPerSlotMeasured, "used", sc.SessionsPerSlotUsed, "sessions", sc.Sessions, "waiting", sc.Waiting,
+			"slots_online", sc.SlotsOnline, "pilots_configured", sc.PilotsConfigured, "pilots_measured", sc.PilotsMeasured,
+			"target", d.Target, "pilots_wanted", d.Wanted)
+	}
 	writeJSON(w, http.StatusOK, d)
 }
 
@@ -463,10 +498,12 @@ func (g *Gateway) handleConnectorDemand(w http.ResponseWriter, r *http.Request) 
 //	              in the last pilotStaleHold and none was bound since (no machine takes its pilots;
 //	              with tiers, takenLately: one tier's pilots taken lately keep it)
 //	reach       = Σ per project min(open tasks, spo × its science slots online
-//	                                 + Σ sessions_per_slot × pilot slots of the connectors that may serve it)
+//	                                 + Σ spsUsed × pilot slots of the connectors that may serve it)
 //	              capped by spo × the slots of the nodes the projects with work may use
-//	              + Σ sessions_per_slot × pilot_slots
-//	spo         = the largest sessions_per_slot of the connectors (defaultSessionsPerSlot without one)
+//	              + Σ spsUsed × pilot_slots
+//	spo         = the largest sessions per slot the connectors use (spsUsed: sessions_per_slot, or measured),
+//	              of those that asked for their demand in connectorLiveFor, else of all of them
+//	              (defaultSessionsPerSlot without one); each connector's pilots count at its own
 //
 // Runners sized by reach (ceil(reach / workers per runner)) grow with the open tasks up to the GPUs that
 // can still come; their workers wait at their slot gates, the demand above asks for pilots, and the
@@ -485,6 +522,8 @@ const (
 	// connectorLiveFor: a connector that has not asked for its demand this long brings no pilot to reach.
 	// The BOINC bridge asks every minute.
 	connectorLiveFor = 10 * time.Minute
+	// demandLogEvery: a connector's demand, with both modes' sessions per slot, is logged this often.
+	demandLogEvery = 10 * time.Minute
 )
 
 // pilotReach is the pilot slots one connector can still bring now (pilotsToCome).
@@ -593,18 +632,27 @@ func (pr pilotReach) serves(rt *route, now time.Time) bool {
 	return len(pr.c.tiers) == 0 || slices.ContainsFunc(pr.c.tiers, func(t PilotTier) bool { return ctxClears(t.Ctx, rt.minCtx) })
 }
 
-// sessionsPerSlot is spo (Reach, above): the science sessions one slot online counts for in reach.
-func (t *connectorTable) sessionsPerSlot() int {
-	s := 0
+// sessionsPerSlot is spo (Reach, above): the science sessions one slot online counts for in reach, the
+// largest the connectors use now (spsUsed, by the measurement r) of those that asked for their demand in
+// the last connectorLiveFor, or of all of them when none did. A connector nobody runs (a test connector
+// beside the real one) does not set it.
+func (t *connectorTable) sessionsPerSlot(r capacity.Reading, press *pressure, now time.Time) float64 {
+	asking, all := 0.0, 0.0
 	if t != nil {
 		for _, c := range t.byID {
-			s = max(s, c.SessionsPerSlot)
+			all = max(all, c.spsUsed(r))
+			if press != nil && press.connectorAsked(c.ID, now) {
+				asking = max(asking, c.spsUsed(r))
+			}
 		}
 	}
-	if s == 0 {
-		return defaultSessionsPerSlot
+	switch {
+	case asking > 0:
+		return asking
+	case all > 0:
+		return all
 	}
-	return s
+	return defaultSessionsPerSlot
 }
 
 // pilotsNow is t's connectors' demand for the projects that publish their queue, summed, for the public
@@ -634,7 +682,9 @@ func (t *connectorTable) pilotsNow(g *Gateway, now time.Time) *capacity.Pilots {
 			p.ReadErr = true
 			continue
 		}
-		cd := capacity.Connector{SessionsPerSlot: d.Science.SessionsPerSlot,
+		cd := capacity.Connector{SessionsPerSlot: d.Science.SessionsPerSlot, Mode: d.Science.SessionsPerSlotMode,
+			SessionsPerSlotMeasured: d.Science.SessionsPerSlotMeasured, SessionsPerSlotUsed: d.Science.SessionsPerSlotUsed,
+			NeededConfigured: d.Science.PilotsConfigured, NeededMeasured: d.Science.PilotsMeasured,
 			SlotsOnline: d.Science.SlotsOnline, Sessions: d.Science.Sessions, Uncovered: more.uncovered, Needed: d.Science.Pilots,
 			Target: d.Target, Wanted: d.Wanted, Unmet: more.unmet, MaxPilots: d.MaxPilots, MintLeft: d.MintLeft,
 			Open: d.Pilots[protocol.DemandOutstanding] + d.Pilots[pilotUnconnected], Unconnected: d.Pilots[pilotUnconnected],

@@ -311,8 +311,17 @@ type DemandScience struct {
 	Waiting         int `json:"runner_workers_waiting"` // of Workers: waiting at their slot gate for a model slot
 	Sessions        int `json:"sessions"`               // the sum of min(open tasks, workers)
 	SlotsOnline     int `json:"slots_online"`           // GPU slots science may use now, this connector's pilots left out
-	SessionsPerSlot int `json:"sessions_per_slot"`
+	SessionsPerSlot int `json:"sessions_per_slot"`      // configured: the connector's sessions_per_slot
 	Pilots          int `json:"pilots"`
+	// The sessions per slot the demand counts by: SessionsPerSlotMode "configured" (SessionsPerSlot) or
+	// "measured" (SessionsPerSlotMeasured × the target utilisation); SessionsPerSlotUsed is the one used,
+	// Pilots its pilots. PilotsConfigured and PilotsMeasured are the pilots each mode would want. Absent
+	// from a gateway before measured mode.
+	SessionsPerSlotMode     string  `json:"sessions_per_slot_mode,omitempty"`
+	SessionsPerSlotMeasured float64 `json:"sessions_per_slot_measured,omitempty"`
+	SessionsPerSlotUsed     float64 `json:"sessions_per_slot_used,omitempty"`
+	PilotsConfigured        int     `json:"pilots_configured"`
+	PilotsMeasured          int     `json:"pilots_measured"`
 }
 
 // DemandChat is the chat pilots' part: each kept for one host of a user whose account opted in to chat.

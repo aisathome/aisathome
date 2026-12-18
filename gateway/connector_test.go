@@ -223,6 +223,10 @@ func TestConnectorConfigChecked(t *testing.T) {
 		"negative hold":     {ID: "boinc", KeySHA256: ok.KeySHA256, CreditHoldMinutes: -1},
 		"negative hosthold": {ID: "boinc", KeySHA256: ok.KeySHA256, HoldHours: ptrInt(-1)},
 		"long hosthold":     {ID: "boinc", KeySHA256: ok.KeySHA256, HoldHours: ptrInt(maxHoldHours + 1)},
+		"bad sps mode":      {ID: "boinc", KeySHA256: ok.KeySHA256, SessionsPerSlotMode: "auto"},
+		"low target":        {ID: "boinc", KeySHA256: ok.KeySHA256, TargetUtilisation: 0.4},
+		"high target":       {ID: "boinc", KeySHA256: ok.KeySHA256, TargetUtilisation: 1.1},
+		"nan target":        {ID: "boinc", KeySHA256: ok.KeySHA256, TargetUtilisation: math.NaN()},
 		"twice, same id":    {ID: "boinc", KeySHA256: []string{keyHash("ak-x")}},
 		"twice, same hash":  {ID: "b2", KeySHA256: ok.KeySHA256},
 	} {
@@ -238,6 +242,8 @@ func TestConnectorConfigChecked(t *testing.T) {
 		t.Errorf("valid connector refused: %v", err)
 	} else if h := ct.byID["boinc"].creditHold(); h != 24*time.Hour {
 		t.Errorf("default credit hold %s, want a day", h)
+	} else if c := ct.byID["boinc"]; c.SessionsPerSlotMode != "configured" || c.TargetUtilisation != 0.85 || c.SessionsPerSlot != 2 {
+		t.Errorf("default sessions per slot: %q %v %d", c.SessionsPerSlotMode, c.TargetUtilisation, c.SessionsPerSlot)
 	}
 	shortHold := ok
 	shortHold.CreditHoldMinutes = minCreditHoldMinutes
