@@ -238,11 +238,12 @@ func (c *connector) tierIndex(name string) int {
 
 // demandMore is what the binding limit (internal/capacity, publicNow) reads beside a demand answer: per tier (as
 // c.tiers, one entry without tiers), of the pilots but the chat ones, the target, pilots_wanted, those
-// not ended (outstanding, unconnected left out), unsent, unsent pilotUnsentStale or longer, bound and not
-// connected yet, and unconnected; and the science sessions the slots online do not cover.
+// not ended (outstanding, unconnected left out), unsent, those of the unsent kept (not cancel_unsent) that
+// waited pilotUnsentStale or longer, bound and not connected yet, and unconnected; the science sessions the
+// slots online do not cover; and the need the caps left unoffered (unmet: offerPilots).
 type demandMore struct {
 	target, wanted, out, unsent, staleUnsent, bound, unconnected []int
-	uncovered                                                    int
+	uncovered, unmet                                             int
 }
 
 // demand is c's pilots-wanted answer as of now, of every project its pilots may serve or (publicOnly: the
@@ -335,7 +336,7 @@ func (g *Gateway) demand(c *connector, now time.Time, publicOnly bool) (*protoco
 	for name, n := range waitingBy {
 		waiting[c.tierIndex(name)] += n
 	}
-	wanted, cancel := offerPilots(target, out, unsent, waiting, room)
+	wanted, cancel, unmet := offerPilots(target, out, unsent, waiting, room)
 	for i := range nt {
 		d.Wanted += wanted[i]
 		d.CancelUnsent += cancel[i]
@@ -351,16 +352,22 @@ func (g *Gateway) demand(c *connector, now time.Time, publicOnly bool) (*protoco
 				Outstanding: out[i], Unsent: unsent[i], Unconnected: stale[i]}
 		}
 	}
+	kept := make([]int, nt) // the connector cancels a tier's newest first: the oldest are kept
+	for i := range nt {
+		kept[i] = min(waiting[i], unsent[i]-cancel[i])
+	}
 	more.target, more.wanted, more.out, more.unsent, more.staleUnsent, more.bound, more.unconnected =
-		target, wanted, out, unsent, waiting, bound, stale
+		target, wanted, out, unsent, kept, bound, stale
+	more.unmet = unmet
 	return d, more, nil
 }
 
 // offerPilots is each tier's pilots_wanted and cancel_unsent (Pilot tiers, in the file's comment), from
 // each tier's target, outstanding and unsent pilots (smallest tier first), how many of those unsent have
-// waited pilotUnsentStale (waiting) and the new pilots the caps allow (room). Without tiers it is the one
+// waited pilotUnsentStale (waiting) and the new pilots the caps allow (room); unmet is the need room left
+// unoffered. Without tiers it is the one
 // tier's numbers, as the file's formula has them.
-func offerPilots(target, out, unsent, waiting []int, room int) (wanted, cancel []int) {
+func offerPilots(target, out, unsent, waiting []int, room int) (wanted, cancel []int, unmet int) {
 	nt := len(target)
 	// The pilots a machine took cover their own tier's target, then a larger tier's surplus covers a
 	// smaller tier's need, never the reverse.
@@ -417,8 +424,9 @@ func offerPilots(target, out, unsent, waiting []int, room int) (wanted, cancel [
 			offers[i][j]++
 			wanted[j]++
 		}
+		unmet += need[i] // what room left unoffered
 	}
-	return wanted, cancel
+	return wanted, cancel, unmet
 }
 
 func (g *Gateway) handleConnectorDemand(w http.ResponseWriter, r *http.Request) {
@@ -612,6 +620,10 @@ func (t *connectorTable) pilotsNow(g *Gateway, now time.Time) *capacity.Pilots {
 	}
 	slices.Sort(ids)
 	p := &capacity.Pilots{Connectors: len(ids)}
+	if privatePilotWork(g.projects.Load()) {
+		p.Private = true // the pilots' numbers would show a private queue's work
+		return p
+	}
 	for _, id := range ids {
 		c := t.byID[id]
 		if !g.press.connectorAsked(c.ID, now) {
@@ -624,7 +636,7 @@ func (t *connectorTable) pilotsNow(g *Gateway, now time.Time) *capacity.Pilots {
 		}
 		cd := capacity.Connector{SessionsPerSlot: d.Science.SessionsPerSlot,
 			SlotsOnline: d.Science.SlotsOnline, Sessions: d.Science.Sessions, Uncovered: more.uncovered, Needed: d.Science.Pilots,
-			Target: d.Target, Wanted: d.Wanted, MaxPilots: d.MaxPilots, MintLeft: d.MintLeft,
+			Target: d.Target, Wanted: d.Wanted, Unmet: more.unmet, MaxPilots: d.MaxPilots, MintLeft: d.MintLeft,
 			Open: d.Pilots[protocol.DemandOutstanding] + d.Pilots[pilotUnconnected], Unconnected: d.Pilots[pilotUnconnected],
 			CappedBy: d.CappedBy}
 		for i := range more.target {
@@ -647,9 +659,26 @@ func (t *connectorTable) pilotsNow(g *Gateway, now time.Time) *capacity.Pilots {
 func (t *connectorTable) publicNow(g *Gateway) pressSample {
 	now := g.pilotNow()
 	s := g.pressureNow(t.reaches(g.sci, g.spendCap, g.press, now))
-	s.Pilots = t.pilotsNow(g, now)
+	p := t.pilotsNow(g, now)
 	s.Limit, s.LimitReason = capacity.Limit(capacity.Now{Queued: s.QueuedTasks, Leased: s.LeasedTasks, Workers: s.Workers,
-		Waiting: s.WorkersWaiting, Idle: s.WorkersIdle, Runners: s.Runners, Pilots: s.Pilots, LiveFor: connectorLiveFor,
-		Stale: pilotUnsentStale})
+		Waiting: s.WorkersWaiting, WaitingNoPilot: s.waitingNoPilot, Idle: s.WorkersIdle, Runners: s.Runners, Pilots: p,
+		LiveFor: connectorLiveFor, Stale: pilotUnsentStale})
+	if p != nil && !p.Private {
+		s.Pilots = p
+	}
 	return s
+}
+
+// privatePilotWork reports whether some project whose agents may use pilots (agent_ok) keeps its queue
+// private: the pilots' numbers (created, unsent, bound, the mint) move with its work, so they are not public.
+func privatePilotWork(pt *projectTable) bool {
+	if pt == nil {
+		return false
+	}
+	for _, id := range pt.ids {
+		if p := pt.byID[id]; p != nil && p.AgentOK && !p.PublicQueue {
+			return true
+		}
+	}
+	return false
 }

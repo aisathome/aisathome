@@ -155,7 +155,8 @@ type pressSample struct {
 	LeasedTasks    int              `json:"leased_tasks"`
 	Workers        int              `json:"runner_workers"`
 	WorkersWaiting int              `json:"runner_workers_waiting"` // at their slot gate, holding no lease
-	WorkersIdle    int              `json:"runner_workers_idle"`    // claimed lately and got nothing
+	WorkersIdle    int              `json:"runner_workers_idle"`    // of projects with tasks queued: claimed lately and got nothing
+	waitingNoPilot int              // of WorkersWaiting, of projects whose agents may not use pilots
 	Pilots         *capacity.Pilots `json:"pilots,omitempty"`
 	Limit          string           `json:"limit,omitempty"`
 	LimitReason    string           `json:"limit_reason,omitempty"`
@@ -584,6 +585,7 @@ func (g *Gateway) pressureNow(pilots []pilotReach) pressSample {
 	}
 	open := make([]int, len(projs))
 	var load taskq.Load // all of projs together
+	idle, waitingNoPilot := 0, 0
 	for i, p := range projs {
 		if g.tasks != nil {
 			l := g.tasks.LoadOf(p.ID)
@@ -591,14 +593,19 @@ func (g *Gateway) pressureNow(pilots []pilotReach) pressSample {
 			load.Queued += l.Queued
 			load.Leased += l.Leased
 			load.Workers += l.Workers
-			load.Leasing += l.Leasing
 			load.Waiting += l.Waiting
+			if l.Queued > 0 { // a project's workers claim only its own tasks
+				idle += max(0, l.Workers-l.Leasing-l.Waiting)
+			}
+			if !p.AgentOK {
+				waitingNoPilot += l.Waiting
+			}
 		}
 	}
 	ownOnly := g.accounts != nil && g.accounts.Settings().OwnOnly()
 	s := pressSample{QueuePeople: int(g.queued.Load()), QueueScience: int(g.queuedSc.Load()), Runners: g.press.runnersFresh(time.Now()),
 		QueuedTasks: load.Queued, LeasedTasks: load.Leased, Workers: load.Workers, WorkersWaiting: load.Waiting,
-		WorkersIdle: max(0, load.Workers-load.Leasing-load.Waiting)}
+		WorkersIdle: idle, waitingNoPilot: waitingNoPilot}
 	now := time.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()

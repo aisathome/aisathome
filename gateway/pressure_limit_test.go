@@ -96,13 +96,15 @@ func TestPressureLimitMaxPilots(t *testing.T) {
 	}
 }
 
-// A project that keeps its queue private is in no count of "now", its pilots' demand included, while its
-// connector is still answered its demand.
+// A project that keeps its queue private is in no count of "now", and while its agents may use pilots the
+// pilots' numbers, which move with its work, are not published either; its connector is still answered its
+// demand.
 func TestPressureLimitPrivateQueue(t *testing.T) {
 	t.Parallel()
 	r := limitRig(t, 1, true)
+	r.create()
 	s := r.g.connCfgs.Load().publicNow(r.g)
-	if s.QueuedTasks != 0 || s.Workers != 0 || s.Pilots.Sessions != 0 || s.Pilots.Needed != 0 || s.Limit != capacity.QueueEmpty {
+	if s.QueuedTasks != 0 || s.Workers != 0 || s.Pilots != nil || s.Limit != capacity.QueueEmpty {
 		t.Fatalf("now: %+v pilots %+v", s, s.Pilots)
 	}
 	d := r.want(200, "GET", "/v1/connectors/boinc/demand", testConnectorKey, nil)
@@ -114,12 +116,17 @@ func TestPressureLimitPrivateQueue(t *testing.T) {
 // Tasks queued while every worker holds one: the runners; a worker that claims and gets none: idle.
 func TestPressureLimitRunners(t *testing.T) {
 	t.Parallel()
-	r := newPilotRig(t, func(c *Config) { c.Projects[0].PublicQueue = true })
+	r := newPilotRig(t, func(c *Config) { c.Projects[0].PublicQueue, c.Projects[1].PublicQueue = true, true })
 	r.openTasks(3)
 	tr := &taskRig{t: t, g: r.g}
 	tr.call("POST", "/v1/projects/lab/tasks/claim", testProjectKey, map[string]any{"worker": "a", "lease_seconds": 3600})
 	if s := r.g.connCfgs.Load().publicNow(r.g); s.Limit != capacity.Runners || s.QueuedTasks != 2 || s.Workers != 1 {
 		t.Fatalf("%+v", s)
+	}
+	// A worker of another project with nothing queued idles: lab's workers cannot take its place.
+	tr.call("POST", "/v1/projects/other/tasks/claim", otherProjectKey, map[string]any{"worker": "o"})
+	if s := r.g.connCfgs.Load().publicNow(r.g); s.Limit != capacity.Runners || s.Workers != 2 || s.WorkersIdle != 0 {
+		t.Fatalf("an idle worker of another project: %+v", s)
 	}
 	tr.call("POST", "/v1/projects/lab/tasks/claim", testProjectKey, map[string]any{"worker": "b", "kinds": []string{"other"}})
 	if s := r.g.connCfgs.Load().publicNow(r.g); s.Limit != capacity.WorkersIdle || s.WorkersIdle != 1 {
