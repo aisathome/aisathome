@@ -98,8 +98,10 @@
 package gateway
 
 import (
+	"maps"
 	"math"
 	"net/http"
+	"regexp"
 	"slices"
 	"time"
 
@@ -698,9 +700,62 @@ func (t *connectorTable) pilotsNow(g *Gateway, now time.Time) *capacity.Pilots {
 				Outstanding: more.out[i], Unsent: more.unsent[i], UnsentStale: more.staleUnsent[i], Bound: more.bound[i],
 				Unconnected: more.unconnected[i]})
 		}
+		if v, ok := g.press.hosts.Load(c.ID); ok && now.Sub(v.(hostSeen).at) < hostReportFresh {
+			r := v.(hostSeen).r
+			cd.Hosts = &capacity.Hosts{Asked: r.Asked, Busy: r.Busy, EligibleIdle: r.EligibleIdle, Ineligible: maps.Clone(r.Ineligible)}
+		}
 		p.Add(cd)
 	}
 	return p
+}
+
+// hostReportFresh: a connector's HostReport counts in "now" this long after it came.
+const hostReportFresh = 15 * time.Minute
+
+// hostSeen is a connector's last HostReport (POST /hosts) and when it came; kept in pressure.hosts, in
+// memory only.
+type hostSeen struct {
+	at time.Time
+	r  protocol.HostReport
+}
+
+// hostReasonRe: a HostReport.Ineligible key.
+var hostReasonRe = regexp.MustCompile(`^[a-z_]{1,32}$`)
+
+// hostsAPI is POST /v1/connectors/{id}/hosts: what the connector's machines that asked it for work lately were
+// doing, counts only (protocol.HostReport). "now" of /v1/stats/pressure shows it and names no_eligible_hosts
+// from it (internal/capacity).
+type hostsAPI struct{ g *Gateway }
+
+func (h hostsAPI) post(w http.ResponseWriter, r *http.Request) {
+	g := h.g
+	c := g.connectorFor(w, r)
+	if c == nil {
+		return
+	}
+	var body protocol.HostReport
+	if !decodeTaskBody(w, r, maxConnectorBody, &body) {
+		return
+	}
+	const most = 1_000_000
+	sum, bad := body.Busy+body.EligibleIdle, false
+	for k, n := range body.Ineligible {
+		bad = bad || !hostReasonRe.MatchString(k) || n < 0 || n > most
+		sum += n
+	}
+	switch {
+	case body.WindowMinutes < 1 || body.WindowMinutes > 24*60:
+		apiError(w, http.StatusBadRequest, "window_minutes: 1 to 1440")
+		return
+	case bad || len(body.Ineligible) > protocol.HostReasonsMax:
+		apiError(w, http.StatusBadRequest, "ineligible: at most 16 reasons, each 1-32 lower-case letters or '_', with a count 0 to 1,000,000")
+		return
+	case body.Asked < 0 || body.Asked > most || body.Busy < 0 || body.EligibleIdle < 0 || sum != body.Asked:
+		apiError(w, http.StatusBadRequest, "asked: busy + eligible_idle + the ineligible counts, each 0 to 1,000,000")
+		return
+	}
+	g.press.hosts.Store(c.ID, hostSeen{at: g.pilotNow(), r: body})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // publicNow is the "now" of GET /v1/stats/pressure: the sample (pressureNow) with reach, t's pilots for the

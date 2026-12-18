@@ -45,6 +45,7 @@ var connectorFiles = map[string]any{
 	"ban-notice-request.json":        BanNoticeRequest{},
 	"ban-notice-sent.json":           BanNoticeResult{},
 	"ban-notice-unsent.json":         BanNoticeResult{},
+	"hosts-request.json":             HostReport{},
 	"error.json":                     ErrorBody{},
 }
 

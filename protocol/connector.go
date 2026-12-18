@@ -40,6 +40,7 @@ const (
 	ConnectorRequestPath    = "/requests/{rid}"        // POST RequestAnswer: RequestResult
 	ConnectorBanNoticesPath = "/ban-notices"           // GET: BanNoticeList
 	ConnectorBanNoticePath  = "/ban-notices/{user}"    // POST BanNoticeRequest: BanNoticeResult
+	ConnectorHostsPath      = "/hosts"                 // POST HostReport: 204
 )
 
 // Limits and the pilot list's query.
@@ -442,3 +443,28 @@ type BanNoticeResult struct {
 	Reason string `json:"reason,omitempty"`
 	Sent   bool   `json:"sent"`
 }
+
+// ---------------------------------------------------------------- the machines that ask for work
+
+// HostReport is POST ConnectorHostsPath: what the connector's machines that asked it for work in the last
+// WindowMinutes were doing, as counts only (never a host, user or address). Busy hosts run one of the
+// connector's pilots; the others are EligibleIdle (one of its pilots could run there) or Ineligible, by
+// reason (HostNoNvidiaGPU, ...). A gateway before it answers 404, which changes nothing.
+type HostReport struct {
+	WindowMinutes int            `json:"window_minutes"`
+	Asked         int            `json:"asked"`
+	Busy          int            `json:"busy"`
+	EligibleIdle  int            `json:"eligible_idle"`
+	Ineligible    map[string]int `json:"ineligible"`
+}
+
+// The reasons of HostReport.Ineligible the BOINC bridge gives. A key is 1-32 lower-case letters and "_";
+// at most HostReasonsMax of them.
+const (
+	HostNoNvidiaGPU = "no_nvidia_gpu" // no NVIDIA card
+	HostGPUMemory   = "gpu_memory"    // its largest card has less memory than every plan class asks
+	HostDriver      = "driver"        // its driver is older than every plan class its card fits asks
+	HostPlatform    = "platform"      // no released app version for its platform and the plan classes it fits
+	HostBetaOnly    = "beta_only"     // only beta app versions for them
+	HostReasonsMax  = 16
+)

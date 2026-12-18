@@ -112,6 +112,17 @@ type Config struct {
 	// DemandSeconds: how often demand and credit are (default 60).
 	PollSeconds   int `json:"poll_seconds,omitempty"`
 	DemandSeconds int `json:"demand_seconds,omitempty"`
+
+	// HostReport: every HostReportMinutes (default 5) the bridge counts the BOINC hosts that contacted the
+	// scheduler in the last HostWindowMinutes (default 15), by what they could run, and posts the counts to
+	// the gateway (hosts.go). It reads host (rpc_time, os_name, serialnum, misc), app_version and platform,
+	// so the database user needs SELECT on them; off by default.
+	HostReport        bool `json:"host_report,omitempty"`
+	HostReportMinutes int  `json:"host_report_minutes,omitempty"`
+	HostWindowMinutes int  `json:"host_window_minutes,omitempty"`
+	// PlanClassSpec, relative to ProjectDir (default plan_class_spec.xml): the plan classes' thresholds the
+	// host report compares with.
+	PlanClassSpec string `json:"plan_class_spec,omitempty"`
 }
 
 // Tier is one pilot tier: its name at the gateway, its BOINC app and its model.
@@ -274,6 +285,21 @@ func (c *Config) check() error {
 	}
 	if c.PollSeconds < 1 || c.DemandSeconds < c.PollSeconds {
 		bad("poll_seconds 1 or more, demand_seconds at least poll_seconds")
+	}
+	if c.HostReportMinutes == 0 {
+		c.HostReportMinutes = 5
+	}
+	if c.HostWindowMinutes == 0 {
+		c.HostWindowMinutes = 15
+	}
+	if c.PlanClassSpec == "" {
+		c.PlanClassSpec = "plan_class_spec.xml"
+	}
+	if c.HostReportMinutes < 1 || c.HostWindowMinutes < 1 || c.HostWindowMinutes > 24*60 {
+		bad("host_report_minutes 1 or more, host_window_minutes 1 to 1440")
+	}
+	if filepath.IsAbs(c.PlanClassSpec) || strings.HasPrefix(filepath.Clean(c.PlanClassSpec), "..") {
+		bad("plan_class_spec: a path relative to project_dir")
 	}
 	return errors.Join(errs...)
 }

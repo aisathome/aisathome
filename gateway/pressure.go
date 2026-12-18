@@ -268,6 +268,8 @@ type pressure struct {
 	logged sync.Map
 	// meter: the sessions per slot measured from the samples (internal/capacity); memory only
 	meter capacity.Meter
+	// hosts: connector id -> its last hostSeen (POST /hosts, connector_demand.go); memory only
+	hosts sync.Map
 }
 
 type pressCached struct {
