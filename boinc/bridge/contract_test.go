@@ -157,6 +157,13 @@ func TestConnectorContract(t *testing.T) {
 	if err != nil {
 		t.Errorf("reported: %v", err)
 	}
+	c.answer(204, "error.json") // 204: no body goes out
+	err = gw.HostReport(ctx, protocol.HostReport{WindowMinutes: 15, Asked: 9, Busy: 3, EligibleIdle: 2,
+		Ineligible: map[string]int{"gpu_memory": 2, "no_nvidia_gpu": 1, "platform": 1}})
+	c.want("POST", base+"/hosts", "hosts-request.json")
+	if err != nil {
+		t.Errorf("hosts: %v", err)
+	}
 
 	c.answer(200, "pilot-reported.json") // GET .../pilots/{pid} answers the same PilotAnswer
 	p, err = gw.Pilot(ctx, b)

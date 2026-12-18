@@ -27,8 +27,12 @@
 //	                      rules, or no tier has the context it asks of a node)
 //	spend                 the spend cap cuts the science pilots needed
 //	max_pilots            max_pilots cuts them, or leaves no room for the pilots still to offer
+//	no_eligible_hosts     pilots waited unsent for the stale time, and the connector reports that none of
+//	                      the machines that asked it for work lately and run none of its pilots fits one
+//	                      (Hosts: by memory, driver, platform, app versions)
 //	unsent_not_taken:<tier>  pilots of that tier ("unsent_not_taken" without tiers) waited unsent for the
-//	                      stale time: no machine that can take one asks for work
+//	                      stale time: no machine that can take one asks for work (or, with Hosts, some that
+//	                      fit do and get none: the scheduler's other rules)
 //	mint_rate             pilots are still to offer and mint_per_hour has none left this hour
 //	pilots_coming         pilots are wanted, offered (unsent) or taken and starting: wait for them
 //	workers_at_gate_no_pilot_wanted  none of the above: the demand counts the slots online (times
@@ -42,8 +46,11 @@ package capacity
 
 import (
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -63,6 +70,7 @@ const (
 	UnsentNotTaken     = "unsent_not_taken" // ":<tier>" with tiers
 	MintRate           = "mint_rate"
 	PilotsComing       = "pilots_coming"
+	NoEligibleHosts    = "no_eligible_hosts"
 	GateNoPilotWanted  = "workers_at_gate_no_pilot_wanted"
 )
 
@@ -110,6 +118,9 @@ type Pilots struct {
 	MaxPilots               int     `json:"max_pilots"`
 	MintLeft                int     `json:"mint_left"`
 	CappedBy                string  `json:"capped_by,omitempty"`
+	// Hosts: the machines that asked the connectors for work lately, as they report them; nil without a
+	// fresh report.
+	Hosts *Hosts `json:"hosts,omitempty"`
 	// Tiers: per pilot tier, of connectors with tiers; order lists them as first added (smallest first).
 	Tiers         map[string]*Tier `json:"tiers,omitempty"`
 	order         []string
@@ -130,6 +141,15 @@ type Tier struct {
 	Unconnected int    `json:"unconnected"`
 }
 
+// Hosts are the machines that asked a connector for work lately (protocol.HostReport): those running one
+// of its pilots, those idle that could run one, and the others by reason.
+type Hosts struct {
+	Asked        int            `json:"asked"`
+	Busy         int            `json:"busy"`
+	EligibleIdle int            `json:"eligible_idle"`
+	Ineligible   map[string]int `json:"ineligible"`
+}
+
 // Connector is one connector's demand, as Add takes it.
 type Connector struct {
 	Mode                                                          string
@@ -139,6 +159,7 @@ type Connector struct {
 	Target, Wanted, Unmet, MaxPilots, MintLeft, Open, Unconnected int
 	CappedBy                                                      string
 	Tiers                                                         []Tier // smallest first; one, Name "", without tiers
+	Hosts                                                         *Hosts // its last report, if fresh
 }
 
 // Add adds the demand of connector c, which asks for it, to p.
@@ -165,6 +186,17 @@ func (p *Pilots) Add(c Connector) {
 	p.Unconnected += c.Unconnected
 	if p.CappedBy == "" {
 		p.CappedBy = c.CappedBy
+	}
+	if h := c.Hosts; h != nil {
+		if p.Hosts == nil {
+			p.Hosts = &Hosts{Ineligible: map[string]int{}}
+		}
+		p.Hosts.Asked += h.Asked
+		p.Hosts.Busy += h.Busy
+		p.Hosts.EligibleIdle += h.EligibleIdle
+		for k, n := range h.Ineligible {
+			p.Hosts.Ineligible[k] += n
+		}
 	}
 	for _, t := range c.Tiers {
 		p.Outstanding += t.Outstanding
@@ -252,7 +284,15 @@ func Limit(n Now) (limit, reason string) {
 		if tier != "" {
 			l, what = l+":"+tier, tier+" pilots"
 		}
-		return l, waits + fmt.Sprintf("; %d %s unsent for %s or more: no machine that can take one asks for work", k, what, words(n.Stale))
+		unsent := fmt.Sprintf("; %d %s unsent for %s or more", k, what, words(n.Stale))
+		switch h := p.Hosts; {
+		case h != nil && h.EligibleIdle == 0:
+			return NoEligibleHosts, waits + unsent + fmt.Sprintf(": of %d machines that asked for work lately, %d run a pilot and "+
+				"none of the others fits one (%s)", h.Asked, h.Busy, reasons(h.Ineligible))
+		case h != nil:
+			return l, waits + unsent + fmt.Sprintf(" while %d idle machines that fit asked for work lately and got none", h.EligibleIdle)
+		}
+		return l, waits + unsent + ": no machine that can take one asks for work"
 	}
 	switch {
 	case p.Unmet > 0 && p.MintLeft <= p.Wanted:
@@ -291,3 +331,24 @@ func (p *Pilots) used() float64 {
 
 // num is v with at most two decimals ("2", "1.14").
 func num(v float64) string { return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64) }
+
+// reasons is m in words, largest first: "gpu_memory 3, platform 2"; "none" when empty.
+func reasons(m map[string]int) string {
+	keys := slices.Collect(maps.Keys(m))
+	slices.SortFunc(keys, func(a, b string) int {
+		if m[a] != m[b] {
+			return m[b] - m[a]
+		}
+		return strings.Compare(a, b)
+	})
+	var out []string
+	for _, k := range keys {
+		if m[k] > 0 {
+			out = append(out, fmt.Sprintf("%s %d", k, m[k]))
+		}
+	}
+	if len(out) == 0 {
+		return "none"
+	}
+	return strings.Join(out, ", ")
+}

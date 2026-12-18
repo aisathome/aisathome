@@ -62,6 +62,16 @@ func TestLimit(t *testing.T) {
 			c.Uncovered, c.Needed, c.Target, c.MintLeft = 4, 2, 2, 0
 			c.Tiers = []Tier{{Name: "standard", Target: 2, Unsent: 1}, {Name: "big", Unsent: 1, UnsentStale: 1, Outstanding: 1}}
 		}))},
+		{"no idle machine fits", NoEligibleHosts, queued(pilots(func(c *Connector) {
+			c.Uncovered, c.Needed, c.Target = 2, 1, 1
+			c.Tiers = []Tier{{Target: 1, Outstanding: 1, Unsent: 1, UnsentStale: 1}}
+			c.Hosts = &Hosts{Asked: 6, Busy: 2, Ineligible: map[string]int{"gpu_memory": 3, "platform": 1}}
+		}))},
+		{"machines that fit get none", UnsentNotTaken, queued(pilots(func(c *Connector) {
+			c.Uncovered, c.Needed, c.Target = 2, 1, 1
+			c.Tiers = []Tier{{Target: 1, Outstanding: 1, Unsent: 1, UnsentStale: 1}}
+			c.Hosts = &Hosts{Asked: 6, Busy: 2, EligibleIdle: 3, Ineligible: map[string]int{"platform": 1}}
+		}))},
 		{"a pilot nobody takes, no tiers", UnsentNotTaken, queued(pilots(func(c *Connector) {
 			c.Uncovered, c.Needed, c.Target = 2, 1, 1
 			c.Tiers = []Tier{{Target: 1, Outstanding: 1, Unsent: 1, UnsentStale: 1}}
@@ -127,5 +137,22 @@ func TestPilotsAdd(t *testing.T) {
 	p.Add(Connector{Tiers: []Tier{{Unsent: 2, UnsentStale: 2}}})
 	if name, n := p.staleTier(); name != "" || n != 2 {
 		t.Errorf("untiered stale %q %d", name, n)
+	}
+}
+
+// The reasons in words, largest first.
+func TestLimitHostReasons(t *testing.T) {
+	t.Parallel()
+	p := pilots(func(c *Connector) {
+		c.Uncovered, c.Needed, c.Target = 2, 1, 1
+		c.Tiers = []Tier{{Target: 1, Outstanding: 1, Unsent: 1, UnsentStale: 1}}
+		c.Hosts = &Hosts{Asked: 6, Busy: 2, Ineligible: map[string]int{"platform": 1, "gpu_memory": 3}}
+	})
+	_, why := Limit(Now{Queued: 3, Workers: 3, Waiting: 3, Pilots: p, Stale: 30 * time.Minute})
+	if !strings.HasSuffix(why, "of 6 machines that asked for work lately, 2 run a pilot and none of the others fits one (gpu_memory 3, platform 1)") {
+		t.Errorf("%q", why)
+	}
+	if reasons(nil) != "none" {
+		t.Error(reasons(nil))
 	}
 }

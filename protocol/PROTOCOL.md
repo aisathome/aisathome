@@ -123,6 +123,7 @@ pilots".
 | `POST /requests/<rid>` | `RequestAnswer`: `ok` and `user`, `key`, `password`, or `error` and `reason` (`email_taken`) | `RequestResult` |
 | `GET /ban-notices` | none | `BanNoticeList` |
 | `POST /ban-notices/<user>` | `banned_at`, `email` | `BanNoticeResult`: `sent`, or `reason` |
+| `POST /hosts` | `window_minutes`, `asked`, `busy`, `eligible_idle`, `ineligible` (`HostReport`) | 204 (a gateway before it: 404) |
 
 A pilot's states are `created`, `bound`, `connected`, `disconnected` and `ended`. A pilot id is `p-<12 hex>`, a
 request id `r-<16 hex>`. `testdata/connector/` holds one of each body and answer as it goes over the wire:

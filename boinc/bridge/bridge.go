@@ -114,6 +114,8 @@ type Bridge struct {
 	passStart      time.Time
 	reqNext        map[string]time.Time // request → when to try it again
 	banNext        map[string]time.Time // BOINC user → when to try its ban notice again (bannotice.go)
+	lastHosts      time.Time            // the last host report (hosts.go)
+	hostsOld       bool                 // the gateway answered the host report 404 (logged once)
 	st             counters
 }
 
@@ -182,6 +184,7 @@ func (b *Bridge) Step(ctx context.Context) {
 		b.part(ctx, "demand", b.Demand)
 		b.part(ctx, "credit", b.Credit)
 		b.part(ctx, "ban notices", b.BanNotices)
+		b.part(ctx, "hosts", b.Hosts)
 		b.logStatus()
 	}
 	if now.Sub(b.lastCleanup) >= cleanupEvery {
@@ -206,8 +209,7 @@ func (b *Bridge) logStatus() {
 		"credit_files", b.st.credited, "withheld", b.st.withheld, "held_hosts_binds", b.st.held, "validated", b.st.validated,
 		"unreported_granted", b.st.unreported,
 		"stuck", b.st.stuck, "ban_notices", b.st.banNotices, "errors", b.st.errors)
-	open := b.st.open
-	b.st = counters{open: open}
+	b.st = counters{open: b.st.open}
 }
 
 // openPilots lists the connector's pilots that have not ended.

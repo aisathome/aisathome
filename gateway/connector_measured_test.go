@@ -112,3 +112,48 @@ func TestPilotDemandMeasuredWaitingCorrection(t *testing.T) {
 		t.Fatalf("measured %v", got)
 	}
 }
+
+// POST /hosts: the connector's report of the machines that asked it for work, counts only, checked; "now"
+// shows it, and names no_eligible_hosts when pilots wait unsent and no idle machine fits.
+func TestConnectorHosts(t *testing.T) {
+	t.Parallel()
+	r := measuredRig(t, func(c *Connector) { c.SessionsPerSlot = 1 }, false)
+	post := func(code int, body any) {
+		t.Helper()
+		if w, _ := r.call("POST", "/v1/connectors/boinc/hosts", testConnectorKey, body, ""); w.Code != code {
+			t.Fatalf("%v: HTTP %d %s, want %d", body, w.Code, w.Body, code)
+		}
+	}
+	for _, bad := range []map[string]any{
+		{"window_minutes": 0, "asked": 0, "busy": 0, "eligible_idle": 0, "ineligible": map[string]int{}},
+		{"window_minutes": 15, "asked": 3, "busy": 1, "eligible_idle": 1, "ineligible": map[string]int{}}, // does not add up
+		{"window_minutes": 15, "asked": 1, "busy": 0, "eligible_idle": 0, "ineligible": map[string]int{"GPU": 1}},
+		{"window_minutes": 15, "asked": 0, "busy": 0, "eligible_idle": 0, "ineligible": map[string]int{}, "hosts": []string{"h1"}},
+	} {
+		post(http.StatusBadRequest, bad)
+	}
+	if w, _ := r.call("POST", "/v1/connectors/boinc/hosts", "wrong-key", map[string]any{}, ""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("another key: HTTP %d", w.Code)
+	}
+	r.create()
+	r.create()
+	r.advance(pilotUnsentStale)
+	tr := &taskRig{t: t, g: r.g}
+	for i := 8; i < 12; i++ {
+		tr.call("POST", "/v1/projects/lab/tasks/claim", testProjectKey, map[string]any{"worker": fmt.Sprintf("run%d", i), "waiting": true})
+	}
+	r.asks()
+	if s := r.g.connCfgs.Load().publicNow(r.g); s.Limit != capacity.UnsentNotTaken || s.Pilots.Hosts != nil {
+		t.Fatalf("no report: %s (%s)", s.Limit, s.LimitReason)
+	}
+	post(http.StatusNoContent, map[string]any{"window_minutes": 15, "asked": 5, "busy": 2, "eligible_idle": 0,
+		"ineligible": map[string]int{"gpu_memory": 2, "platform": 1}})
+	s := r.g.connCfgs.Load().publicNow(r.g)
+	if s.Limit != capacity.NoEligibleHosts || s.Pilots.Hosts == nil || s.Pilots.Hosts.Asked != 5 || s.Pilots.Hosts.Ineligible["platform"] != 1 {
+		t.Fatalf("a report: %s (%s), hosts %+v", s.Limit, s.LimitReason, s.Pilots.Hosts)
+	}
+	r.advance(hostReportFresh)
+	if s := r.g.connCfgs.Load().publicNow(r.g); s.Pilots.Hosts != nil {
+		t.Fatalf("a report %s old: %+v", hostReportFresh, s.Pilots.Hosts)
+	}
+}

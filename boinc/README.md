@@ -465,7 +465,7 @@ is on and the BOINC user opted in to it on the account page; never personal data
 credential that the first connection redeems for a per-pilot secret only the real pilot keeps would
 close that; it needs the node agent and the gateway, and is not built yet.
 
-It reads the project's database (SELECT on `workunit`, `result` and `app`, only its own apps' work units, and on `user`'s `id` and `email_addr` for ban emails; give it a user with no
+It reads the project's database (SELECT on `workunit`, `result` and `app`, only its own apps' work units, and on `user`'s `id` and `email_addr` for ban emails, and with `host_report` on `host`'s `id`, `rpc_time`, `os_name`, `serialnum` and `misc`, `app_version` and `platform`; give it a user with no
 other rights, or it uses `config.xml`'s) and never writes it: BOINC's own tools make and cancel work
 units. Its work units carry `create_work --batch <batch>`, and it looks only at its own batch, so a
 test work unit made by hand, or a second bridge for another gateway (a staging one, with
@@ -559,7 +559,22 @@ are deprecated), `app` (`pilot`), `wu_template` and `result_template` (`template
 10: how long after BOINC sent a pilot it may take to connect before the bridge cancels it; a first download of the
 14 GB model took 2 to 8 minutes in tests and still fits at about 17 Mbit/s), `credit_dir`
 (`project_dir/credit`), `zero_credit`, `poll_seconds` (10), `demand_seconds` (60), `grant_unreported`
-(the grant program for results never reported, below; without it they earn nothing in BOINC).
+(the grant program for results never reported, below; without it they earn nothing in BOINC),
+and the host report: `host_report` (off), `host_report_minutes` (5), `host_window_minutes` (15),
+`plan_class_spec` (`plan_class_spec.xml`, relative to `project_dir`).
+
+The host report (`hosts.go`) says why pilots may wait unsent. Every `host_report_minutes` the bridge
+counts the hosts whose last scheduler contact (`rpc_time`) is in the last `host_window_minutes`: those
+that run one of its pilots (`busy`), those idle that could (`eligible_idle`), and the others by reason:
+`no_nvidia_gpu`, `gpu_memory`, `compute_capability`, `driver`, `platform` (no released app version
+for its OS and the plan classes its card fits), `beta_only`. It logs them ("bridge hosts") and posts
+them to the gateway (`POST /v1/connectors/{id}/hosts`, a gateway before it answers 404), which shows
+them in `/v1/stats/pressure` and names `no_eligible_hosts` from them. Counts only: no host, user or
+address leaves the bridge. The card's memory and driver come from `host.misc` (BOINC 8.2 clients;
+`serialnum` before) and the thresholds from `plan_class_spec.xml`. The database has no compute
+capability, so it is judged from the card's name (data-centre, Turing and older cards are outside;
+a name it does not know passes). A host that contacted the scheduler and runs no pilot asked for
+work and got none, or did not want GPU work: the database cannot tell those apart.
 Without `validator` the bridge only writes the credit files; with it or `grant_unreported`,
 `max_granted_credit` is needed (the cap on one result; the gateway caps a pilot's credit too).
 

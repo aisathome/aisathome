@@ -183,6 +183,7 @@ const NOW_LIMIT_WORDS: Record<string, string> = {
 	runners: 'the science runners', workers_idle: 'runner workers that get no task', unknown: 'unknown (the pilot records)',
 	no_connector: 'GPU slots: no connector can bring more', connector_not_asking: 'GPU slots: the BOINC bridge is not asking for pilots',
 	no_pilot_fits: 'GPU slots: no pilot may serve the waiting work', spend: 'the spend cap on pilots', max_pilots: 'the cap on pilots',
+	no_eligible_hosts: 'pilots no volunteer machine can run',
 	unsent_not_taken: 'pilots no machine takes', mint_rate: 'the rate pilots are made at', pilots_coming: 'GPU slots, with pilots on their way',
 	workers_at_gate_no_pilot_wanted: 'GPU slots: the gateway asks for no pilot while runner workers wait',
 };

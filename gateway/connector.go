@@ -437,6 +437,7 @@ func (g *Gateway) connectorRoutes(mux *http.ServeMux) {
 	bans := &banNoticeAPI{g: g} // bannotice.go
 	mux.HandleFunc(route("GET", protocol.ConnectorBanNoticesPath), bans.list)
 	mux.HandleFunc(route("POST", protocol.ConnectorBanNoticePath), bans.post)
+	mux.HandleFunc(route("POST", protocol.ConnectorHostsPath), hostsAPI{g}.post) // connector_demand.go
 }
 
 const maxConnectorBody = protocol.ConnectorBodyMax

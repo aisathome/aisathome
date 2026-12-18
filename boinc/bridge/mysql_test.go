@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +26,11 @@ CREATE TABLE result (id integer NOT NULL AUTO_INCREMENT, workunitid integer NOT 
   sent_time integer NOT NULL DEFAULT 0, report_deadline integer NOT NULL DEFAULT 0, PRIMARY KEY (id),
   KEY res_app_state (appid, server_state), KEY res_wuid (workunitid));
 CREATE TABLE user (id integer NOT NULL AUTO_INCREMENT, email_addr varchar(254) NOT NULL, PRIMARY KEY (id), UNIQUE KEY (email_addr));
+CREATE TABLE host (id integer NOT NULL AUTO_INCREMENT, rpc_time integer NOT NULL DEFAULT 0, serialnum varchar(254) NOT NULL DEFAULT '',
+  os_name varchar(254) NOT NULL DEFAULT '', misc text NOT NULL, PRIMARY KEY (id));
+CREATE TABLE platform (id integer NOT NULL AUTO_INCREMENT, name varchar(191) NOT NULL, deprecated tinyint NOT NULL DEFAULT 0, PRIMARY KEY (id));
+CREATE TABLE app_version (id integer NOT NULL AUTO_INCREMENT, appid integer NOT NULL, platformid integer NOT NULL,
+  deprecated tinyint NOT NULL DEFAULT 0, plan_class varchar(128) NOT NULL DEFAULT '', beta tinyint NOT NULL DEFAULT 0, PRIMARY KEY (id));
 `
 
 func testDB(t *testing.T) *sql.DB {
@@ -51,7 +57,7 @@ func testDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("DROP TABLE IF EXISTS result, workunit, app, user;" + testSchema); err != nil {
+	if _, err := db.Exec("DROP TABLE IF EXISTS result, workunit, app, user, host, platform, app_version;" + testSchema); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -216,5 +222,42 @@ func TestMySQLUserEmail(t *testing.T) {
 	}
 	if got, err := m.UserEmail(t.Context(), 6); err != nil || got != "" {
 		t.Fatalf("no user 6: %q %v", got, err)
+	}
+}
+
+// The host report's reads: hosts by their last contact, the hosts of the bridge's results in progress, and its
+// apps' app versions.
+func TestMySQLHostCensus(t *testing.T) {
+	db := testDB(t)
+	exec := func(q string, a ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, a...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	exec("INSERT INTO app (id, name) VALUES (1, 'other'), (2, 'pilot')")
+	exec("INSERT INTO host (id, rpc_time, os_name, serialnum, misc) VALUES (1, ?, 'Linux', '', '{}'), (2, ?, 'Linux', '[CUDA|x|1|8191MB|57260|300]', ''), (3, ?, 'Linux', '', '{}')",
+		now.Unix(), now.Add(-10*time.Minute).Unix(), now.Add(-time.Hour).Unix())
+	exec("INSERT INTO platform (id, name) VALUES (1, 'x86_64-pc-linux-gnu'), (2, 'windows_x86_64')")
+	exec("INSERT INTO app_version (appid, platformid, plan_class, beta, deprecated) VALUES (2, 1, 'cuda_big', 0, 0), (2, 2, 'cuda_big', 1, 0), (2, 1, 'old', 0, 1), (1, 1, 'cpu', 0, 0)")
+	exec("INSERT INTO workunit (id, appid, name, batch) VALUES (1, 2, 'p-000000000001', 1), (2, 2, 'p-000000000002', 2), (3, 1, 'other', 1)")
+	exec(`INSERT INTO result (workunitid, server_state, outcome, validate_state, hostid, userid, teamid, appid, name) VALUES
+		(1, ?, 0, 0, 2, 1, 0, 2, 'r1'), (2, ?, 0, 0, 3, 1, 0, 2, 'r2'), (3, ?, 0, 0, 1, 1, 0, 1, 'r3')`,
+		ServerStateInProgress, ServerStateInProgress, ServerStateInProgress)
+	m := NewMySQL(db, 1, "pilot")
+	ctx := t.Context()
+	hosts, err := m.ContactedHosts(ctx, now.Add(-15*time.Minute))
+	if err != nil || len(hosts) != 2 || hosts[1].Serial == "" {
+		t.Fatalf("contacted %+v %v", hosts, err)
+	}
+	busy, err := m.BusyHosts(ctx)
+	if err != nil || len(busy) != 1 || !busy[2] {
+		t.Fatalf("busy %v %v", busy, err) // host 3's is another batch's, host 1's another app's
+	}
+	vs, err := m.AppVersions(ctx)
+	slices.SortFunc(vs, func(a, b AppVersion) int { return strings.Compare(a.Platform, b.Platform) })
+	if err != nil || len(vs) != 2 || vs[0] != (AppVersion{"cuda_big", "windows_x86_64", true}) || vs[1] != (AppVersion{"cuda_big", "x86_64-pc-linux-gnu", false}) {
+		t.Fatalf("app versions %+v %v", vs, err)
 	}
 }

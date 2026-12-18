@@ -46,8 +46,10 @@ type fakeGW struct {
 	// hostTier: the tier a chat pilot for a host gets instead of the one asked for (its card's, as the
 	// gateway's chatTier picks it).
 	hostTier map[string]string
-	answerSt int // answer POST .../requests/{rid} with this status instead
-	outageSt int // answer GET .../pilots/{pid} and .../credit with this status instead (an outage)
+	answerSt int                   // answer POST .../requests/{rid} with this status instead
+	outageSt int                   // answer GET .../pilots/{pid} and .../credit with this status instead (an outage)
+	hosts    []protocol.HostReport // POST .../hosts, in turn
+	hostsSt  int                   // answer POST .../hosts with this status instead (404: a gateway before it)
 	n        int
 	now      func() time.Time
 }
@@ -197,6 +199,21 @@ func newFakeGW(t *testing.T, now func() time.Time) (*fakeGW, string) {
 		}
 		f.answers[r.PathValue("rid")] = a
 		writeJ(w, 200, map[string]any{"result": "ok"})
+	}))
+	mux.HandleFunc("POST /v1/connectors/{id}/hosts", auth(func(w http.ResponseWriter, r *http.Request) {
+		if f.hostsSt != 0 {
+			jsonErr(w, f.hostsSt, "no")
+			return
+		}
+		var h protocol.HostReport
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&h); err != nil {
+			jsonErr(w, 400, err.Error())
+			return
+		}
+		f.hosts = append(f.hosts, h)
+		w.WriteHeader(http.StatusNoContent)
 	}))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)

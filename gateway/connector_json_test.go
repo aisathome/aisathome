@@ -140,6 +140,9 @@ func TestConnectorJSON(t *testing.T) {
 	connectorGolden(t, "pilot-reported.json", connectorCall(t, h, 200, "POST", pilotsPath+"/"+b+"/reported", connectorBody(t, "reported-request.json")), fix)
 	connectorGolden(t, "credit-pending.json", connectorCall(t, h, 200, "GET", pilotsPath+"/"+b+"/credit", nil), fix)
 	connectorGolden(t, "demand.json", connectorCall(t, h, 200, "GET", "/v1/connectors/boinc/demand", nil), fix)
+	if b := connectorCall(t, h, 204, "POST", "/v1/connectors/boinc/hosts", connectorBody(t, "hosts-request.json")); len(b) != 0 {
+		t.Errorf("hosts: %s", b)
+	}
 	connectorGolden(t, "pilots.json", connectorCall(t, h, 200, "GET", pilotsPath+"?limit=500&state=ended", nil), fix)
 	r.advance(25 * time.Hour)
 	connectorGolden(t, "credit-final.json", connectorCall(t, h, 200, "GET", pilotsPath+"/"+b+"/credit", nil), fix)
