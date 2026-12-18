@@ -374,7 +374,14 @@
 		"demand": 0,
 		"runners": 0,
 		"pilot_slots": 0,
-		"reach": 0
+		"reach": 0,
+		"queued_tasks": 0,
+		"leased_tasks": 0,
+		"runner_workers": 0,
+		"runner_workers_waiting": 0,
+		"runner_workers_idle": 0,
+		"limit": "queue_empty",
+		"limit_reason": "no science task is open"
 	},
 	"range": "7d",
 	"sample_seconds": 10,

@@ -150,7 +150,10 @@ const { start: _, ...sum } = bucket; // a sum of buckets has no start
 const pressure: Spec = {
 	range: 'string', bucket: 'string', buckets: [bucket], last_24h: sum, updated: 'string',
 	total: ignored('the range’s sum: the section shows the buckets and the last 24 hours'),
-	now: ignored('the network this moment: the section shows what was sampled'),
+	now: {
+		limit: 'string', limit_reason: 'string',
+		'...': ignored('the rest of the network this moment: the section shows what was sampled, and the limit in one line'),
+	},
 	sample_seconds: ignored('the page says 10 seconds in its text'),
 };
 

@@ -100,6 +100,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/capacity"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -120,9 +121,12 @@ func nodeCtx(n *nodeConn) int {
 func ctxClears(ctx, floor int) bool { return floor <= 0 || ctx == 0 || ctx >= floor }
 
 // scienceDemand computes the science part of c's demand from the projects, their queues and the
-// nodes connected now, with the science pilots per tier of c (one entry without tiers).
-func (g *Gateway) scienceDemand(c *connector, now time.Time) (protocol.DemandScience, []int) {
-	d := protocol.DemandScience{SessionsPerSlot: c.SessionsPerSlot}
+// nodes connected now, with the science pilots per tier of c (one entry without tiers) and the sessions
+// the slots online do not cover (uncovered: before a pilot's rules or tiers are asked, so sessions no pilot
+// may serve count too). publicOnly: only the projects that publish their queue (the public view of
+// /v1/stats/pressure, publicNow), never what a connector is answered.
+func (g *Gateway) scienceDemand(c *connector, now time.Time, publicOnly bool) (d protocol.DemandScience, pilots []int, uncovered int) {
+	d = protocol.DemandScience{SessionsPerSlot: c.SessionsPerSlot}
 	type proj struct {
 		rt       *route
 		sessions int
@@ -132,8 +136,8 @@ func (g *Gateway) scienceDemand(c *connector, now time.Time) (protocol.DemandSci
 	if pt := g.projects.Load(); pt != nil {
 		for _, id := range pt.ids {
 			p := pt.byID[id]
-			if !p.AgentOK {
-				continue // its agents never reach a pilot
+			if !p.AgentOK || (publicOnly && !p.PublicQueue) {
+				continue // its agents never reach a pilot; or not counted in public
 			}
 			open, workers, waiting := g.tasks.ScienceLoad(p.ID)
 			d.OpenTasks += open
@@ -201,6 +205,7 @@ func (g *Gateway) scienceDemand(c *connector, now time.Time) (protocol.DemandSci
 				need -= k
 			}
 		}
+		uncovered += need
 		// Not under the emergency switch: a pilot is nobody's own node.
 		if need == 0 || !p.rt.allows(probe, now) {
 			continue
@@ -214,12 +219,12 @@ func (g *Gateway) scienceDemand(c *connector, now time.Time) (protocol.DemandSci
 		}
 		gap[t] += need
 	}
-	pilots := make([]int, nt)
+	pilots = make([]int, nt)
 	for i, s := range gap {
 		pilots[i] = (s + d.SessionsPerSlot - 1) / d.SessionsPerSlot
 		d.Pilots += pilots[i]
 	}
-	return d, pilots
+	return d, pilots, uncovered
 }
 
 // tierIndex is the index in c.tiers of a pilot's tier: 0 without tiers; the largest for "" (created
@@ -231,23 +236,34 @@ func (c *connector) tierIndex(name string) int {
 	return max(len(c.tiers)-1, 0)
 }
 
-// demand is c's pilots-wanted answer as of now.
-func (g *Gateway) demand(c *connector, now time.Time) (*protocol.Demand, error) {
+// demandMore is what the binding limit (internal/capacity, publicNow) reads beside a demand answer: per tier (as
+// c.tiers, one entry without tiers), of the pilots but the chat ones, the target, pilots_wanted, those
+// not ended (outstanding, unconnected left out), unsent, unsent pilotUnsentStale or longer, bound and not
+// connected yet, and unconnected; and the science sessions the slots online do not cover.
+type demandMore struct {
+	target, wanted, out, unsent, staleUnsent, bound, unconnected []int
+	uncovered                                                    int
+}
+
+// demand is c's pilots-wanted answer as of now, of every project its pilots may serve or (publicOnly: the
+// public view, pilotsNow) of those that publish their queue, with demandMore.
+func (g *Gateway) demand(c *connector, now time.Time, publicOnly bool) (*protocol.Demand, demandMore, error) {
+	var more demandMore
 	byTier, recent, err := g.sci.pilotCounts(c.ID, now) // all but the chat pilots
 	if err != nil {
-		return nil, err
+		return nil, more, err
 	}
 	waitingBy, err := g.sci.waitingUnsent(c.ID, now.Add(-pilotUnsentStale))
 	if err != nil {
-		return nil, err
+		return nil, more, err
 	}
 	chatOpen, err := g.sci.openChatPilots(c.ID)
 	if err != nil {
-		return nil, err
+		return nil, more, err
 	}
 	nt := max(len(c.tiers), 1)
 	d := &protocol.Demand{Connector: c.ID, MaxPilots: c.MaxPilots, UnsentBuffer: c.UnsentBuffer, Pilots: map[string]int{}, At: now.UTC()}
-	out, unsent, stale := make([]int, nt), make([]int, nt), make([]int, nt) // per tier
+	out, unsent, stale, bound := make([]int, nt), make([]int, nt), make([]int, nt), make([]int, nt) // per tier
 	outstanding, unsentAll, unconnected := 0, 0, 0
 	for _, st := range pilotStates[:len(pilotStates)-1] { // all but ended
 		d.Pilots[st] = 0
@@ -260,6 +276,7 @@ func (g *Gateway) demand(c *connector, now time.Time) (*protocol.Demand, error) 
 			outstanding += by[st]
 		}
 		unsent[i] += by[PilotCreated]
+		bound[i] += by[PilotBound]
 		unsentAll += by[PilotCreated]
 		stale[i] += by[pilotUnconnected]
 		unconnected += by[pilotUnconnected]
@@ -277,14 +294,14 @@ func (g *Gateway) demand(c *connector, now time.Time) (*protocol.Demand, error) 
 	}
 	d.Pilots[protocol.DemandOutstanding] = allOut
 	var sci []int
-	d.Science, sci = g.scienceDemand(c, now)
+	d.Science, sci, more.uncovered = g.scienceDemand(c, now, publicOnly)
 	d.Chat = protocol.DemandChat{Enabled: c.PilotsChatEnabled, Headroom: c.ChatHeadroom}
 	if len(c.tiers) > 0 {
 		d.Chat.Tier = c.tiers[0].Name // chat: the smallest tier
 	}
 	var hosts []chatHost
 	if d.Chat.OptIns, hosts, err = chatHosts(g, c, now); err != nil {
-		return nil, err
+		return nil, more, err
 	}
 	d.Chat.Hosts = len(hosts)
 	chat := 0
@@ -334,7 +351,9 @@ func (g *Gateway) demand(c *connector, now time.Time) (*protocol.Demand, error) 
 				Outstanding: out[i], Unsent: unsent[i], Unconnected: stale[i]}
 		}
 	}
-	return d, nil
+	more.target, more.wanted, more.out, more.unsent, more.staleUnsent, more.bound, more.unconnected =
+		target, wanted, out, unsent, waiting, bound, stale
+	return d, more, nil
 }
 
 // offerPilots is each tier's pilots_wanted and cancel_unsent (Pilot tiers, in the file's comment), from
@@ -409,7 +428,7 @@ func (g *Gateway) handleConnectorDemand(w http.ResponseWriter, r *http.Request) 
 	}
 	now := g.pilotNow()
 	g.press.asked.Store(c.ID, now) // a connector that asks brings pilots (reach, below)
-	d, err := g.demand(c, now)
+	d, _, err := g.demand(c, now, false)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -577,5 +596,60 @@ func (t *connectorTable) sessionsPerSlot() int {
 	if s == 0 {
 		return defaultSessionsPerSlot
 	}
+	return s
+}
+
+// pilotsNow is t's connectors' demand for the projects that publish their queue, summed, for the public
+// "now" of /v1/stats/pressure (internal/capacity); nil without a connector. It reads the science database
+// and takes g.mu: the caller holds neither.
+func (t *connectorTable) pilotsNow(g *Gateway, now time.Time) *capacity.Pilots {
+	if t == nil || len(t.byID) == 0 || g.sci == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(t.byID))
+	for id := range t.byID {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	p := &capacity.Pilots{Connectors: len(ids)}
+	for _, id := range ids {
+		c := t.byID[id]
+		if !g.press.connectorAsked(c.ID, now) {
+			continue // brings no pilot (reach, above)
+		}
+		d, more, err := g.demand(c, now, true)
+		if err != nil {
+			p.ReadErr = true
+			continue
+		}
+		cd := capacity.Connector{SessionsPerSlot: d.Science.SessionsPerSlot,
+			SlotsOnline: d.Science.SlotsOnline, Sessions: d.Science.Sessions, Uncovered: more.uncovered, Needed: d.Science.Pilots,
+			Target: d.Target, Wanted: d.Wanted, MaxPilots: d.MaxPilots, MintLeft: d.MintLeft,
+			Open: d.Pilots[protocol.DemandOutstanding] + d.Pilots[pilotUnconnected], Unconnected: d.Pilots[pilotUnconnected],
+			CappedBy: d.CappedBy}
+		for i := range more.target {
+			name := ""
+			if len(c.tiers) > 0 {
+				name = c.tiers[i].Name
+			}
+			cd.Tiers = append(cd.Tiers, capacity.Tier{Name: name, Target: more.target[i], Wanted: more.wanted[i],
+				Outstanding: more.out[i], Unsent: more.unsent[i], UnsentStale: more.staleUnsent[i], Bound: more.bound[i],
+				Unconnected: more.unconnected[i]})
+		}
+		p.Add(cd)
+	}
+	return p
+}
+
+// publicNow is the "now" of GET /v1/stats/pressure: the sample (pressureNow) with reach, t's pilots for the
+// public projects (pilotsNow) and what limits science now (internal/capacity). It reads the science
+// database and takes g.mu: the caller holds neither.
+func (t *connectorTable) publicNow(g *Gateway) pressSample {
+	now := g.pilotNow()
+	s := g.pressureNow(t.reaches(g.sci, g.spendCap, g.press, now))
+	s.Pilots = t.pilotsNow(g, now)
+	s.Limit, s.LimitReason = capacity.Limit(capacity.Now{Queued: s.QueuedTasks, Leased: s.LeasedTasks, Workers: s.Workers,
+		Waiting: s.WorkersWaiting, Idle: s.WorkersIdle, Runners: s.Runners, Pilots: s.Pilots, LiveFor: connectorLiveFor,
+		Stale: pilotUnsentStale})
 	return s
 }

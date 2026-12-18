@@ -611,7 +611,8 @@ operators):
   the nodes the projects with work may use (each node once), the signal a runner pool can be sized
   by; `runners` (science runners that reported in the last 150 s). Each of these is sampled every
   10 s and given as `avg` and `peak` (the queue's peak also counts every request that starts to
-  wait). `now` alone also has `pilot_slots` and `reach` ("Science reach", below). `wait_s` (from arrival to a
+  wait). `now` alone also has `pilot_slots` and `reach` ("Science reach", below), and `limit` with the counts
+  behind it ("What limits science now", below). `wait_s` (from arrival to a
   slot, or to giving up) and `first_token_s` (from arrival, once its body is read, to the first
   generated token the gateway receives) per class: `count`, `p50`, `p95`, in seconds, each the
   upper edge of a log-spaced bin (never more than the longest seen; 0 = no wait). `outcomes`: one
@@ -726,6 +727,49 @@ the hold the signal would clear within minutes, and runners would start again an
 machine takes. A pilot bound ends the hold. Runners
 should claim as many sessions per slot as `sessions_per_slot` says. Only projects with
 `public_queue` count, as for `demand`; `reach` and `pilot_slots` are only in `now`, never in a bucket.
+
+### What limits science now
+
+A task reaches a busy GPU through a chain of limits: the runner pool, each runner's slot gate, the pilots'
+demand, the connector's caps, and the machines that take a pilot. Any of them can bind alone. While one
+binds, the others can look healthy: the slots online stay busy, so their utilisation reads high. `now`
+names the limit that binds and gives the counts behind it. These counts cover the `public_queue` projects
+only, like the rest of the endpoint:
+
+| field | what |
+|---|---|
+| `queued_tasks`, `leased_tasks` | `open_tasks` split: waiting for a worker, and held by one |
+| `runner_workers` | workers active in the last 5 minutes (a claim, a renewal or a word from the slot gate) |
+| `runner_workers_waiting` | of them, those that last said they wait at their slot gate and hold no lease |
+| `runner_workers_idle` | of them, those that claimed and got nothing: `runner_workers − leasing − waiting` |
+| `pilots` | the demand ("Pilots wanted") of the connectors that asked for it in the last 10 minutes, for these projects, summed: `connectors` (configured), `connectors_asking`, `sessions_per_slot` (the largest), `slots_online`, `sessions`, `sessions_uncovered` (not covered by the slots online), `needed` (the science pilots for them, before the caps), `target`, `outstanding`, `unsent`, `unsent_stale` (unsent for 30 minutes or more), `bound` (taken, not connected yet), `unconnected`, `open` (every pilot not ended, chat pilots too: what `max_pilots` counts), `pilots_wanted`, `max_pilots`, `mint_left`, `capped_by`, and `tiers` with each tier's `target`, `pilots_wanted`, `outstanding`, `unsent`, `unsent_stale`, `bound`, `unconnected`. Missing without connectors |
+| `limit`, `limit_reason` | the limit that binds, below, and one line of English with its numbers |
+
+`limit` is the first of these that holds:
+
+| `limit` | when |
+|---|---|
+| `queue_empty` | no science task is open |
+| `none` | no task is queued: every open task is leased |
+| `workers_idle` | tasks are queued, no worker waits at its gate, and some workers claimed and got nothing: their kinds or lanes do not match the queued tasks, or they stopped in the last 5 minutes |
+| `runners` | tasks are queued and every worker holds one: more runner workers are needed. The pool may be at its cap or still starting; the autoscaler's log says which |
+| `unknown` | workers wait at their gate (as for every row below) and the pilot records could not be read |
+| `no_connector` | no connector is configured |
+| `connector_not_asking` | no connector asked for its demand in the last 10 minutes (its bridge is down) |
+| `no_pilot_fits` | the slots online leave sessions uncovered, but no pilot may serve them: the project's rules forbid it, or no tier has the context the project asks for |
+| `spend` | the spend cap cuts the science pilots needed |
+| `max_pilots` | `max_pilots` cuts them, or every place under it is taken while pilots are still to be created |
+| `unsent_not_taken:<tier>` | pilots of that tier (`unsent_not_taken` without tiers) have been unsent for 30 minutes: no machine that can take one asks for work (BOINC: the plan classes, app versions or hosts) |
+| `mint_rate` | pilots are still to be created and `mint_per_hour` has none left this hour |
+| `pilots_coming` | pilots are wanted, offered (unsent) or taken and starting: they should connect within minutes |
+| `workers_at_gate_no_pilot_wanted` | none of the above: workers wait, but the demand counts the slots online times `sessions_per_slot`, plus its pilots, as enough for them and asks for none. The runners admit fewer sessions per slot than `sessions_per_slot` says |
+
+Every connector is asked for the whole need, so with two connectors the sums are what they would create
+together. A project that keeps its queue private is in none of these numbers, but its connector's own
+demand still counts it, so the two differ only when such a project has work. The runner autoscaler sizes
+the pool by `reach`; `limit` says why tasks wait. A capacity alert can fire on these fields: tasks
+queued and a `limit` that names a cap or a fault (anything but `none`, `queue_empty`, `pilots_coming`
+and `runners` while the pool is still below its cap).
 
 ### Demand for autoscaling (design; not built yet)
 

@@ -912,40 +912,56 @@ func (s *Store) Waiting(project, worker string) error {
 	return nil
 }
 
-// ScienceLoad is a project's open tasks (queued or leased) and the workers that can run them now:
-// those active within WorkerFresh (a claim, a renewal or a wait at the slot gate), and at least the
-// distinct workers holding a lease (after a restart, before they renew). waiting is how many of
-// those workers last said they wait at the slot gate and hold no lease.
-func (s *Store) ScienceLoad(project string) (open, workers, waiting int) {
+// Load is a project's science load now (ScienceLoad, split): its tasks queued and leased, the workers that
+// can run them, of those the ones that hold a lease (Leasing) and the ones that last said they wait at their
+// slot gate and hold none (Waiting). Workers − Leasing − Waiting claimed lately and got nothing.
+type Load struct {
+	Queued, Leased            int
+	Workers, Leasing, Waiting int
+}
+
+// LoadOf is a project's Load: workers are those active within WorkerFresh (a claim, a renewal or a wait at
+// the slot gate), and at least the distinct workers holding a lease (after a restart, before they renew).
+func (s *Store) LoadOf(project string) Load {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var l Load
 	p, err := s.load(project)
 	if err != nil {
-		return 0, 0, 0
+		return l
 	}
 	now := s.now()
 	leasing := map[string]bool{}
 	for _, t := range p.byID {
 		switch t.State {
 		case TaskQueued:
-			open++
+			l.Queued++
 		case TaskLeased:
-			open++
+			l.Leased++
 			if t.Lease != nil {
 				leasing[t.Lease.Worker] = true
 			}
 		}
 	}
+	l.Leasing = len(leasing)
 	for w, ws := range s.workers[project] {
 		if now.Sub(ws.at) > WorkerFresh {
 			continue
 		}
 		if ws.waiting && !leasing[w] {
-			waiting++
+			l.Waiting++
 		}
 		leasing[w] = true
 	}
-	return open, len(leasing), waiting
+	l.Workers = len(leasing)
+	return l
+}
+
+// ScienceLoad is a project's open tasks (queued or leased) and the workers that can run them now
+// (LoadOf); waiting is how many of those workers last said they wait at the slot gate and hold no lease.
+func (s *Store) ScienceLoad(project string) (open, workers, waiting int) {
+	l := s.LoadOf(project)
+	return l.Queued + l.Leased, l.Workers, l.Waiting
 }
 
 // OpenCount is the number of a project's tasks queued or running; its queue is read from the disk
