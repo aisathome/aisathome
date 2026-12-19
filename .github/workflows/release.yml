@@ -195,12 +195,18 @@ jobs:
       # upstream build the installer ships, checked by size and SHA-256 again here.
       - name: Fetch the Windows engine
         run: go run ./node/packaging/windows/fetch-llama -out "$RUNNER_TEMP/winllama"
+      # The engine bundles for AMD cards: upstream's Vulkan builds of the same commit, pinned likewise.
+      - name: Fetch the Vulkan engines
+        run: |
+          go run ./node/packaging/windows/fetch-llama -build linux-vulkan -out "$RUNNER_TEMP/vulkan"
+          go run ./node/packaging/windows/fetch-llama -build windows-vulkan -out "$RUNNER_TEMP/winvulkan"
       - name: Build
         run: |
           if [ "$IS_TAG" = true ]; then version="$GITHUB_REF_NAME"; else version="dev-${GITHUB_SHA::12}"; fi
           mkdir "$RUNNER_TEMP/llama"
           tar -C "$RUNNER_TEMP/llama" -xf "$RUNNER_TEMP/llama-artifact/llama.tar"
-          LLAMA_DIR="$RUNNER_TEMP/llama" WIN_LLAMA_DIR="$RUNNER_TEMP/winllama/llama" ./scripts/build-release.sh "$version" dist
+          LLAMA_DIR="$RUNNER_TEMP/llama" WIN_LLAMA_DIR="$RUNNER_TEMP/winllama/llama" \
+            VULKAN_DIR="$RUNNER_TEMP/vulkan/llama" WIN_VULKAN_DIR="$RUNNER_TEMP/winvulkan/llama" ./scripts/build-release.sh "$version" dist
           rm -rf "$RUNNER_TEMP/winllama"
           # The installer's agent must be the release's Windows agent, byte for byte.
           cmp "$RUNNER_TEMP/windows/aisathome-node-windows-amd64.exe" dist/aisathome-node-windows-amd64.exe

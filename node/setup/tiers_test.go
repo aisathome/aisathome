@@ -116,6 +116,15 @@ func TestWindowsLlamaPins(t *testing.T) {
 			t.Errorf("bad pin %+v", f)
 		}
 	}
+	for _, v := range []LlamaBuild{LinuxVulkanLlama, WindowsVulkanLlama} {
+		if v.GPU != Vulkan || v.Tag != b.Tag || v.Commit != b.Commit || len(v.Files) != 1 {
+			t.Fatalf("build %+v", v)
+		}
+		if f := v.Files[0]; !strings.HasPrefix(f.URL, llamaRelease+b.Tag+"/llama-"+b.Tag+"-") || !strings.Contains(f.URL, "vulkan-x64") ||
+			!regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(f.SHA256) || f.Size <= 0 {
+			t.Errorf("bad pin %+v", f)
+		}
+	}
 	if b.Driver.CUDA != "12.4" || !strings.Contains(b.Files[0].File(), "cuda-12.4") {
 		t.Errorf("driver requirement for CUDA %s, files %v", b.Driver.CUDA, b.Files)
 	}

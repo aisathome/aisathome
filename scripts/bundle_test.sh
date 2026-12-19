@@ -35,7 +35,13 @@ winllama="$tmp/winllama"
 mkdir -p "$winllama"
 printf 'MZ' > "$winllama/llama-server.exe"; printf 'MZ' > "$winllama/ggml-cuda.dll"; printf 'MZ' > "$winllama/cudart64_12.dll"
 
-LLAMA_DIR="$llama" WIN_LLAMA_DIR="$winllama" ./scripts/build-release.sh v0.0.0-test "$tmp/dist" >/dev/null
+# Stand-ins for fetch-llama's Vulkan builds.
+vk="$tmp/vk" winvk="$tmp/winvk"
+mkdir -p "$vk" "$winvk"
+printf '#!/bin/sh\n' > "$vk/llama-server"; chmod 0755 "$vk/llama-server"; : > "$vk/libllama.so.1.1.0"; ln -s libllama.so.1.1.0 "$vk/libllama.so.1"
+printf 'MZ' > "$winvk/llama-server.exe"; printf 'MZ' > "$winvk/ggml-vulkan.dll"
+
+LLAMA_DIR="$llama" WIN_LLAMA_DIR="$winllama" VULKAN_DIR="$vk" WIN_VULKAN_DIR="$winvk" ./scripts/build-release.sh v0.0.0-test "$tmp/dist" >/dev/null
 b=aisathome-node-bundle-linux-amd64
 (cd "$tmp/dist" && sha256sum -c --quiet SHA256SUMS) || fail "SHA256SUMS does not match"
 grep -q " $b.tar.xz\$" "$tmp/dist/SHA256SUMS" || fail "no $b.tar.xz in SHA256SUMS"
@@ -76,8 +82,23 @@ for f in bin/llama-server.exe bin/ggml-cuda.dll bin/cudart64_12.dll LICENSE THIR
   [[ -f "$tmp/w/$wb/$f" ]] || fail "Windows bundle: $f missing"
 done
 [[ ! -e "$tmp/w/$wb/lib" ]] || fail "Windows bundle: a lib/ folder (the DLLs belong beside llama-server.exe)"
-for want in "llama_cpp_tag=$(sed -n 's/^LLAMA_TAG=//p' scripts/build-llama.sh)" "cuda_version=12.4" "aisathome_version=v0.0.0-test"; do
+for want in "llama_cpp_tag=$(sed -n 's/^LLAMA_TAG=//p' scripts/build-llama.sh)" "backend=cuda" "cuda_version=12.4" "aisathome_version=v0.0.0-test"; do
   grep -qx "$want" "$tmp/w/$wb/BUILD-INFO" || fail "Windows bundle BUILD-INFO lacks $want"
 done
+
+# The AMD engine bundles: the same layout, backend=vulkan, nothing of NVIDIA's.
+for v in linux-amd64-vulkan:llama-server:libllama.so.1.1.0 windows-amd64-vulkan:llama-server.exe:ggml-vulkan.dll; do
+  IFS=: read -r p exe lib <<<"$v"
+  vb="aisathome-node-bundle-$p"
+  grep -q " $vb.tar.xz\$" "$tmp/dist/SHA256SUMS" || fail "no $vb.tar.xz in SHA256SUMS"
+  mkdir "$tmp/$p" && tar -xJf "$tmp/dist/$vb.tar.xz" -C "$tmp/$p"
+  for f in "bin/$exe" "bin/$lib" LICENSE THIRD_PARTY_NOTICES.md BUILD-INFO; do [[ -f "$tmp/$p/$vb/$f" ]] || fail "$vb: $f missing"; done
+  for want in "llama_cpp_tag=$(sed -n 's/^LLAMA_TAG=//p' scripts/build-llama.sh)" backend=vulkan aisathome_version=v0.0.0-test; do
+    grep -qx "$want" "$tmp/$p/$vb/BUILD-INFO" || fail "$vb BUILD-INFO lacks $want"
+  done
+  ! grep -qiE 'cuda|nvidia' "$tmp/$p/$vb/BUILD-INFO" "$tmp/$p/$vb/THIRD_PARTY_NOTICES.md" || fail "$vb names CUDA or NVIDIA"
+done
+v="$tmp/linux-amd64-vulkan/aisathome-node-bundle-linux-amd64-vulkan/bin"
+[[ -x "$v/llama-server" && -L "$v/libllama.so.1" ]] || fail "Linux Vulkan bundle: program not executable or library link not kept"
 
 echo "bundle: all tests passed ($(du -h "$tmp/dist/$b.tar.xz" | cut -f1) with a fake llama-server)"
