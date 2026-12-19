@@ -99,7 +99,7 @@ func TestPilotDemandMeasuredWaitingCorrection(t *testing.T) {
 	t.Parallel()
 	r := measuredRig(t, func(c *Connector) { c.SessionsPerSlot, c.SessionsPerSlotMode, c.UnsentBuffer = 3, "measured", 8 }, true)
 	t0 := r.clock().Add(-time.Minute)
-	r.g.press.meter.Observe(14, 7, 0, t0) // the average: 2
+	r.g.press.meter.Observe(14, 7, 7, 0, t0) // the average: 2
 	r.g.press.sample(r.g.pressureNow(nil), r.clock())
 	if rd := r.g.press.reading(); rd.Average < 1.9 || rd.Waiting != 4 {
 		t.Fatalf("reading %+v", rd)

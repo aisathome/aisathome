@@ -16,20 +16,20 @@ func TestMeter(t *testing.T) {
 	if r := m.Read(); r.OK || Measured(r, 2) != 1 {
 		t.Fatalf("before any observation: %+v", r)
 	}
-	m.Observe(8, 4, 0, t0) // 2 sessions a slot
+	m.Observe(8, 4, 4, 0, t0) // 2 sessions a slot
 	if r := m.Read(); !r.OK || r.Average != 2 || r.Now != 2 {
 		t.Fatalf("the first observation: %+v", r)
 	}
-	m.Observe(4, 4, 0, t0.Add(MeterTau)) // 1 a slot, one time constant later
+	m.Observe(4, 4, 4, 0, t0.Add(MeterTau)) // 1 a slot, one time constant later
 	want := 2 + (1-math.Exp(-1))*(1-2)
 	if r := m.Read(); math.Abs(r.Average-want) > 1e-9 || r.Now != 1 {
 		t.Fatalf("after %s: %+v, want average %.4f", MeterTau, r, want)
 	}
-	m.Observe(0, 3, 5, t0.Add(2*MeterTau)) // nothing leased: the average holds, the waiting count is new
+	m.Observe(0, 3, 3, 5, t0.Add(2*MeterTau)) // nothing leased: the average holds, the waiting count is new
 	if r := m.Read(); math.Abs(r.Average-want) > 1e-9 || r.Waiting != 5 {
 		t.Fatalf("an empty sample: %+v", r)
 	}
-	m.Observe(6, 2, 0, t0.Add(7*MeterTau)) // after a long gap
+	m.Observe(6, 2, 2, 0, t0.Add(7*MeterTau)) // after a long gap
 	if r := m.Read(); r.Average != 3 {
 		t.Fatalf("after a gap: %+v", r)
 	}
@@ -68,5 +68,26 @@ func TestSessionsPerSlot(t *testing.T) {
 		if got := SessionsPerSlot(c.mode, 2, c.target, r); got != c.want {
 			t.Errorf("%q at %v: %v, want %v", c.mode, c.target, got, c.want)
 		}
+	}
+}
+
+// The review's case: one lease per slot at the gates (7 slots online, 7 leases), only 4 of them calling the
+// model now (7/4 = 1.75 a busy slot), and workers waiting: the measured value is the gates' 1, not 1.75, so
+// the demand does not count sessions the gates never admit.
+func TestMeasuredGateBound(t *testing.T) {
+	t.Parallel()
+	var m Meter
+	t0 := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	m.Observe(7, 4, 7, 3, t0)
+	if v := Measured(m.Read(), 2); v != 1 {
+		t.Fatalf("measured %v with workers waiting at a one-per-slot gate, want 1", v)
+	}
+	if v := SessionsPerSlot(ModeMeasured, 2, 0.85, m.Read()); v != 0.85 {
+		t.Fatalf("sessions per slot %v, want 0.85", v)
+	}
+	// the gates admit 2 a slot (14 leases on 7 slots): they no longer bound the average
+	m.Observe(14, 7, 7, 2, t0.Add(time.Minute))
+	if r := m.Read(); Measured(r, 2) != min(max(r.Average, 1), 2) {
+		t.Fatalf("measured %v with gates admitting 2 a slot, average %v", Measured(r, 2), r.Average)
 	}
 }

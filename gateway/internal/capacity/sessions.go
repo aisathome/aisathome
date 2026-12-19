@@ -50,7 +50,8 @@ type Meter struct {
 	now     float64 // the last observation; guarded by mu
 	at      time.Time
 	ok      bool
-	waiting int // runner workers waiting at their slot gate at the last sample; guarded by mu
+	waiting int     // runner workers waiting at their slot gate at the last sample; guarded by mu
+	gate    float64 // leased model tasks per slot online at the last sample: what the slot gates admit; guarded by mu
 }
 
 // Reading is a Meter's state at one moment.
@@ -59,16 +60,21 @@ type Reading struct {
 	Now     float64 // the last observation; 0 before one
 	OK      bool    // some observation was made
 	Waiting int     // runner workers waiting at their slot gate at the last sample
+	Gate    float64 // leased model tasks per slot online at the last sample (0 without a slot online)
 }
 
 // Observe records a sample at now: leased model tasks, the slots they hold or wait for (busy science slots
-// plus science requests waiting for a slot), and the runner workers waiting at their slot gate. A sample
-// without a leased task or a slot in use observes nothing (the average holds), but its waiting workers
-// count.
-func (m *Meter) Observe(leased, slots, waiting int, now time.Time) {
+// plus science requests waiting for a slot), the science slots online, and the runner workers waiting at
+// their slot gate. A sample without a leased task or a slot in use observes nothing (the average holds),
+// but its waiting workers and the gate's admission (leased per slot online) count.
+func (m *Meter) Observe(leased, slots, online, waiting int, now time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.waiting = max(waiting, 0)
+	m.gate = 0
+	if online > 0 {
+		m.gate = float64(max(leased, 0)) / float64(online)
+	}
 	if leased <= 0 || slots <= 0 {
 		return
 	}
@@ -88,7 +94,7 @@ func (m *Meter) Observe(leased, slots, waiting int, now time.Time) {
 func (m *Meter) Read() Reading {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return Reading{Average: m.avg, Now: m.now, OK: m.ok, Waiting: m.waiting}
+	return Reading{Average: m.avg, Now: m.now, OK: m.ok, Waiting: m.waiting, Gate: m.gate}
 }
 
 // Measured is the sessions per slot measured (the file's comment), within [1, ceiling]: 1 before an
@@ -99,8 +105,16 @@ func Measured(r Reading, ceiling int) float64 {
 		return 1
 	}
 	v := min(max(r.Average, 1), hi)
-	if r.Waiting > 0 && r.Now > 0 {
-		v = min(v, min(max(r.Now, 1), hi))
+	if r.Waiting > 0 {
+		// Workers wait at their gates: the gates admit only the leases per slot online they hold now, however
+		// few of those leases call the model at the moment (leased / busy can be well above it). Counting more
+		// would cover the waiting workers with sessions the gates never let in, and ask for no pilot.
+		if r.Gate > 0 { // 0: no slot online or nothing leased at the last sample, so the gates said nothing
+			v = min(v, max(r.Gate, 1))
+		}
+		if r.Now > 0 {
+			v = min(v, max(r.Now, 1))
+		}
 	}
 	return v
 }
