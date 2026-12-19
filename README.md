@@ -47,7 +47,7 @@ link it to your account. It is not code-signed yet, so Windows warns about an un
 Step by step, what it installs, and how to stop or remove it: [aisathome.org/node](https://aisathome.org/node/).
 
 **BOINC.** AIs@home is also a BOINC project: attach `https://boinc.aisathome.org/aisathome/` in BOINC
-Manager (BOINC 7.20 or newer) on 64-bit Linux or Windows 10/11; RTX 50 cards on Linux only, for now.
+Manager (BOINC 7.20 or newer) on 64-bit Linux or Windows 10/11.
 It is in alpha, and anyone can join. How it differs from the node:
 [aisathome.org/node/boinc](https://aisathome.org/node/boinc/).
 

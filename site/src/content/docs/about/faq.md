@@ -41,14 +41,15 @@ An NVIDIA GPU with 16 GB of memory or more (RTX 30, 40 or 50 series class) that 
 test. There are two ways in: the standalone AIs@home node, on Linux or Windows 10 or 11
 ([Run a node](/node/)), or BOINC, on 64-bit Linux or Windows 10 or 11 with BOINC 7.20 or newer
 ([Run in BOINC](/node/boinc/)). Cards with 24 GB run the model at higher precision and with longer
-context. AMD, Intel and Apple GPUs are not supported yet.
+context. Intel and Apple GPUs are not supported yet, and AMD cards only in a test version of the BOINC
+app ([what you need](/node/boinc/#what-you-need)).
 
 ## Is AIs@home a BOINC project?
 
 Yes. Attach the project URL `https://boinc.aisathome.org/aisathome/` in BOINC Manager. A BOINC
 task loads the model on your GPU for up to 4 hours and serves requests from the network. The
-BOINC project is in alpha, and anyone can join; it runs on Linux and Windows 10 or 11 (RTX 50
-cards on Linux only, for now). There is also a standalone node that does not need BOINC.
+BOINC project is in alpha, and anyone can join; it runs on Linux and Windows 10 or 11.
+There is also a standalone node that does not need BOINC.
 [Run AIs@home in BOINC](/node/boinc/).
 
 ## Can I run a node on Windows or a smaller GPU?

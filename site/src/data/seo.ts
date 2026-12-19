@@ -260,7 +260,7 @@ Key facts:
   - The AIs@home node, on Linux with systemd or Windows 10 or 11 (64-bit). Windows: one installer, not code-signed
     yet. Linux: \`${anonCommand}\`
   - BOINC: attach the project URL ${boincProjectURL} in BOINC Manager (BOINC 7.20 or newer), on
-    64-bit Linux or Windows 10 or 11; RTX 50 cards on Linux only, for now. Status: alpha; anyone can join.
+    64-bit Linux or Windows 10 or 11. Status: alpha; anyone can join.
 - Running a node is voluntary and unpaid. Nodes earn credit in BOINC's unit (the cobblestone): recognition, not money;
   there is no token and no payment.
 - Privacy: hardened, not confidential. The volunteer whose GPU answers can technically read the conversation. For each

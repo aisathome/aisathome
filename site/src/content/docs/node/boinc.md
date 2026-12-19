@@ -40,8 +40,9 @@ GPU back.
   at 4 bits with long context; 16 GB cards at 3 bits with about 80,000 tokens of context. A card
   must pass a speed test once: at least 20 tokens a second after a 32,000-token prompt.
 - **64-bit Linux** (x86_64, glibc 2.34 or newer: Ubuntu 22.04, Debian 12 or newer) **or 64-bit
-  Windows 10 or 11.** RTX 50 cards run on Linux only, for now. AMD, Intel and Apple GPUs and macOS
-  are not supported yet.
+  Windows 10 or 11.** Intel and Apple GPUs and macOS are not supported yet.
+- **AMD cards: a test version only**, for cards with 16 GB or more. It has not passed the speed
+  test on a card yet. To try it, turn on "Run test applications" in your project preferences.
 - **BOINC 7.20 or newer.** Older clients read every NVIDIA card as 4 GB and get no work. Ubuntu
   22.04's own package is too old: install a current release from boinc.berkeley.edu.
 - **Disk:** the first task downloads the app (about 0.5 GB) and the model (about 14.3 GB for the
@@ -71,7 +72,7 @@ The same model and the same network, through two pieces of software. You need on
 | | In BOINC | The standalone node |
 |---|---|---|
 | Software | the BOINC client (7.20 or newer) you may already run | the AIs@home node: [one command on Linux](/node/install/) or [an installer on Windows](/node/windows/) |
-| System | 64-bit Linux (glibc 2.34+) or Windows 10/11; RTX 50 on Linux only | Linux (x86_64, systemd, glibc 2.35+) or Windows 10/11 |
+| System | 64-bit Linux (glibc 2.34+) or Windows 10/11 | Linux (x86_64, systemd, glibc 2.35+) or Windows 10/11 |
 | GPU | NVIDIA, 16 GB or more | NVIDIA, 16 GB or more |
 | When it runs | tasks of up to 4 hours, when BOINC schedules them; shares the GPU with your other projects | while the node runs, until you stop it |
 | Account | a BOINC account on the project | none to start (science only); link one for chats and credit |
