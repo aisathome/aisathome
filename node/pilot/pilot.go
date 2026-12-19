@@ -181,9 +181,20 @@ type Deps struct {
 	Devices func(ctx context.Context, cmd engine.Command) (Device, error)
 	// SpeedTest measures the running engine at its base URL; default: setup.SpeedTest.
 	SpeedTest func(ctx context.Context, base string) (setup.Speed, error)
+	// ShortSpeedTest is the same after a short prompt, and WatchGPU watches the card's use until the
+	// function it returns is called (enginePID is the engine's process then). Both are for a Vulkan
+	// engine's log only (gpudiag.go); defaults: setup.SpeedTest, the operating system's counters.
+	ShortSpeedTest func(ctx context.Context, base string) (setup.Speed, error)
+	WatchGPU       func(enginePID func() int) (gpuStop, error)
 	// ModelPin is the model file the tier must have (size and SHA-256); default: the tier's own,
 	// from node/setup/tiers.json. Tests pin their small files.
 	ModelPin func(t setup.Tier) setup.Model
+	// pick, when set, chooses the card from the engine's listing (a test on a card that the
+	// backend's own choice leaves out).
+	pick func([]Device) (Device, error)
+	// command, when set, changes the engine's command before its first use (the same test: the Vulkan
+	// sandbox hides an NVIDIA card).
+	command func(*engine.Command)
 	// WorkDir is the pilot's own folder, where the engine's API key file lives while the pilot runs
 	// (engineKeyFile); default: the working folder, the task's slot.
 	WorkDir string
@@ -279,6 +290,7 @@ type pilotRun struct {
 	// tail is the end of the engine's output since its last exit; serving is set once the pilot
 	// connects (serve): from then on the output may tell of requests, and stays out of the log.
 	tail       engineTail
+	facts      engineFacts // what a Vulkan engine's output says of the card (gpudiag.go)
 	serving    atomic.Bool
 	lastExit   error // why the engine last ended or could not start (its sandbox, say)
 	engineDown chan struct{}
@@ -308,15 +320,26 @@ func newPilotRun(o Options, d Deps) *pilotRun {
 	}
 	r := &pilotRun{key: newEngineKey()}
 	if d.Devices == nil {
-		out := d.EngineOutput
+		out := io.Writer(&r.facts)
+		if d.EngineOutput != nil {
+			out = io.MultiWriter(d.EngineOutput, &r.facts)
+		}
 		d.Devices = func(ctx context.Context, cmd engine.Command) (Device, error) {
-			return listDevices(ctx, cmd, r.backend, out)
+			return listDevices(ctx, cmd, r.backend, d.pick, out)
 		}
 	}
 	if d.SpeedTest == nil {
 		d.SpeedTest = func(ctx context.Context, base string) (setup.Speed, error) {
-			return speedTest(ctx, r.engineClient, base, r.key)
+			return speedTest(ctx, r.engineClient, base, r.key, setup.SpeedPromptTokens, setup.SpeedPredict)
 		}
+	}
+	if d.ShortSpeedTest == nil {
+		d.ShortSpeedTest = func(ctx context.Context, base string) (setup.Speed, error) {
+			return speedTest(ctx, r.engineClient, base, r.key, shortPromptTokens, shortPredict)
+		}
+	}
+	if d.WatchGPU == nil {
+		d.WatchGPU = watchGPU
 	}
 	if d.ModelPin == nil {
 		d.ModelPin = func(t setup.Tier) setup.Model { return t.Model }
@@ -604,7 +627,7 @@ func (r *pilotRun) engineCommand() (Result, bool) {
 	if r.backend == setup.Vulkan {
 		r.cmd.Sandbox = r.cmd.Sandbox.ForVulkan()
 		// Mesa's shader cache is in the home folder otherwise, which the sandbox closes.
-		r.cmd.Env = append(r.cmd.Env, "MESA_SHADER_CACHE_DIR="+r.scratch)
+		r.cmd.Env = append(r.cmd.Env, "MESA_SHADER_CACHE_DIR="+r.scratch, envEngineVerbosity)
 	}
 	if runtime.GOOS == "windows" {
 		r.cmd.Env = append(r.cmd.Env, "TEMP="+r.scratch, "TMP="+r.scratch)
@@ -614,6 +637,9 @@ func (r *pilotRun) engineCommand() (Result, bool) {
 	}
 	if r.libDir != "" {
 		r.cmd.Env = append(r.cmd.Env, "LD_LIBRARY_PATH="+r.libDir)
+	}
+	if r.d.command != nil {
+		r.d.command(&r.cmd)
 	}
 	return Result{}, false
 }
@@ -703,10 +729,14 @@ func (r *pilotRun) makeEngine() {
 				OnExit: onExit, PreStart: s.CheckPort, StopWait: 2 * time.Second})
 		}
 	}
-	out := io.Writer(&r.tail)
+	outs := []io.Writer{&r.tail}
 	if r.d.EngineOutput != nil {
-		out = io.MultiWriter(r.d.EngineOutput, &r.tail)
+		outs = append(outs, r.d.EngineOutput)
 	}
+	if r.backend == setup.Vulkan {
+		outs = append(outs, &r.facts)
+	}
+	out := io.MultiWriter(outs...)
 	r.eng = newEngine(r.cmd, r.s, out, r.engineExited)
 }
 
@@ -978,7 +1008,7 @@ func (r *pilotRun) ready(ctx context.Context) (float64, string, error) {
 		return 0, "", nil
 	}
 	log.Info("speed test", "prompt_tokens", setup.SpeedPromptTokens, "min_tps", max(o.MinTPS, 0))
-	sp, over, err := r.speedTested(pctx)
+	sp, over, err := r.testedWithUse(pctx)
 	if over {
 		return ended()
 	}
@@ -992,12 +1022,17 @@ func (r *pilotRun) ready(ctx context.Context) (float64, string, error) {
 				log.Warn("cannot remember the speed test", "err", err)
 			}
 		}
+		r.speedExtras(pctx)
 		return sp.TPS, ReasonSlow, slowError(r.dev, sp, o.MinTPS)
 	}
 	if o.MinTPS > 0 {
 		if err := rememberPass(o.EngineDir, key, r.slow, speedPass{TPS: sp.TPS, At: d.Now()}); err != nil {
 			log.Warn("cannot remember the speed test", "err", err)
 		}
+	}
+	// SIGTERM or the engine's end during the extras ends the pilot as during the test itself.
+	if r.speedExtras(pctx); pctx.Err() != nil {
+		return ended()
 	}
 	return sp.TPS, "", nil
 }

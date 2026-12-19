@@ -278,6 +278,20 @@ and the pilot finds the card itself (exactly one AMD card; integrated graphics b
   own) the client reports none. It reports the best GPU of the type, so integrated graphics with much
   RAM can hide a card; `<ignore_ati_dev>` in `cc_config.xml`, or turning them off, shows it.
 - **On Linux the Vulkan loader (`libvulkan.so.1`) is the machine's**, with the AMD driver.
+- **A slow card explains itself in the task's log** (stderr, on the result page), around the speed test:
+  - `vulkan driver`: what the engine found. `matrix_cores=none`, `int_dot=0` or `fp16=0` means a fast path
+    is missing, which slows the prompt most.
+  - `engine memory`: where the engine asked for its buffers. About 640 MiB in the machine's RAM is normal
+    (the token embeddings and transfer buffers).
+  - `gpu use during the speed test`: what the operating system counted. On Windows, per process: much
+    `engine_ram_mib` means that Windows moved the model out of the card's memory, which the engine does not
+    see; `others_busy_pct` and `others_vram_mib` are other programs'. On Linux, per card: `ram_used_mib`,
+    `busy_before_pct` (other programs: the engine is idle then) and the clock, `core_mhz`. Windows has no
+    counter for the clock.
+  - `gpu memory offered to a new process`, before and after: the driver's estimate, which may count memory
+    that the engine already fills.
+  - `short prompt`: the speed after 256 tokens. A card that is slow there too is slow at everything, not at
+    long prompts.
 
 ## Windows
 
