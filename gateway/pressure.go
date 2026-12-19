@@ -323,7 +323,7 @@ func (p *pressure) sample(s pressSample, now time.Time) {
 	if p == nil { // a gateway built without New (tests)
 		return
 	}
-	p.meter.Observe(s.modelLeased, s.modelSlots, s.modelWaiting, now)
+	p.meter.Observe(s.modelLeased, s.modelSlots, s.ScienceSlots, s.modelWaiting, now)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	h, d := p.bucketsLocked(now)
