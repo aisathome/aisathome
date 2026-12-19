@@ -169,9 +169,6 @@ if (existsSync(sciFile)) {
 	if (noPR !== (sci.tasks_without_pr ?? []).length) errors.push(`science/tauceti/: ${noPR} rows without a PR, the JSON has ${(sci.tasks_without_pr ?? []).length}`);
 	const tokenSum = [...sci.prs, ...(sci.tasks_without_pr ?? [])].reduce((a, p) => a + (p.qwen_tokens ?? 0), 0);
 	if (sci.totals?.qwen_tokens !== undefined && tokenSum !== sci.totals.qwen_tokens) errors.push(`science/tauceti.json: row tokens sum to ${tokenSum}, totals say ${sci.totals.qwen_tokens}`);
-	const merged = sci.prs.filter((p) => p.state === 'merged').length;
-	const shown = readFileSync(join(dist, 'index.html'), 'utf8').match(/data-home-science-merged[^>]*>(\d+)</);
-	if (merged > 0 && Number(shown?.[1]) !== merged) errors.push(`index.html: the science section shows ${shown?.[1]} merged, the JSON ${merged}`);
 }
 
 // Search engines and AI answer engines (src/data/seo.ts, astro.config.mjs). The deploy builds with

@@ -247,7 +247,7 @@ def per_merged(v, merged: int, text) -> str:
 
 def test_tauceti_shows_as_finished(site_pages, dist_url, posted):
     """A finished project (no PRs since 2026-11-07, at its maintainers' request): the
-    page says so above the numbers, and the home page's science block in its text."""
+    page says so above the numbers, and the home page no longer names it."""
     page = fresh_page(site_pages, dist_url)
     note = page.locator("aside.starlight-aside--note")
     expect(note).to_be_visible()
@@ -258,7 +258,8 @@ def test_tauceti_shows_as_finished(site_pages, dist_url, posted):
     assert note.bounding_box()["y"] < page.locator("[data-science-kpis] div").first.bounding_box()["y"]
     home = site_pages()
     home.goto(dist_url + "/")
-    expect(home.locator("[data-home-science] [data-home-tauceti]")).to_contain_text("merged into Tau Ceti")  # one short line
+    expect(home.locator("[data-home-science]")).to_be_visible()
+    expect(home.locator("[data-home-science]")).not_to_contain_text("Tau Ceti")
 
 
 def test_insights_come_first_and_the_list_is_closed(site_pages, dist_url, posted):
@@ -672,8 +673,7 @@ def test_tau_cetis_own_progress(site_pages, dist_url, posted):
 
 
 def test_the_page_asks_nothing_live(site_pages, dist_url, posted):
-    """The Tau Ceti page and the home page ask the gateway for nothing about Tau Ceti; the home page's count is the
-    final data's."""
+    """The Tau Ceti page and the home page ask the gateway for nothing about Tau Ceti."""
     for path in (PAGE, "/"):
         page = site_pages()
         asked = []
@@ -681,10 +681,9 @@ def test_the_page_asks_nothing_live(site_pages, dist_url, posted):
         page.goto(dist_url + path)
         page.wait_for_load_state("networkidle")
         assert not [u for u in asked if "/v1/projects/tauceti" in u or u.endswith(DATA_JSON)], f"{path} asked {asked}"
-    expect(page.locator("[data-home-science-merged]")).to_have_text(str(sum(p["state"] == "merged" for p in posted["prs"])))
 
 
-# ---- the page as the build renders it, the home page's line, the menu
+# ---- the page as the build renders it, the home page's section, the menu
 
 # The stop (2026-11-07): at Tau Ceti's request we closed our open PRs, and tasks that passed their checks were never
 # sent (they read as rejections and as pending before).
@@ -845,50 +844,22 @@ def test_science_pause_says_who_closed_and_what_is_not_sent(site_pages, dist_url
     expect(page.locator("[data-science-prs]")).not_to_contain_text("Waiting for internal review")
 
 
-def test_home_page_science_section(site_pages, dist_url, posted):
-    """Right after the hero, before the live strip, the node block and the dev log: the merged count from the JSON in
-    Tau Ceti's one line, and a link to the science page."""
+def test_home_page_science_section(site_pages, dist_url):
+    """Right after the hero, before the live strip, the node block and the dev log, with a link to the science overview,
+    which is where the finished Tau Ceti project is."""
     page = site_pages()
-    page.route(f"**{OLD_LIVE}", lambda route: route.abort())
     page.goto(dist_url + "/")
-    merged = sum(p["state"] == "merged" for p in posted["prs"])
     section = page.locator("[data-home-science]")
-    if not merged:
-        expect(section.locator("[data-home-tauceti]")).to_have_count(0)
-        return
     expect(section.locator("h2")).to_have_text("Our GPUs prove theorems")
-    expect(section.locator("[data-home-tauceti]")).to_contain_text("merged into Tau Ceti")
-    expect(section.locator("[data-home-science-merged]")).to_have_text(str(merged))
     hero = page.locator("h1#_top").bounding_box()
     box = section.bounding_box()
     assert box["y"] > hero["y"] + hero["height"], "the section is not after the hero"
     order = page.evaluate("""() => [...document.querySelectorAll('[data-home-science], [data-live-stats], [data-home-node], [data-home-devlog]')]
         .map((e) => e.matches('[data-home-science]') ? 'science' : e.matches('[data-live-stats]') ? 'live' : e.matches('[data-home-node]') ? 'node' : 'devlog')""")
     assert order == ["science", "live", "node", "devlog"], f"home page order: {order}"
-    section.locator("[data-home-tauceti] a").click()
-    page.wait_for_url(dist_url + PAGE)
-
-
-def test_home_science_count_is_the_final_data(site_pages, dist_url, posted):
-    """Tau Ceti is finished, so the home count is the final data's and nothing is asked live: even newer data offered
-    at the old address changes nothing."""
-    merged = sum(p["state"] == "merged" for p in posted["prs"])
-    if not merged:
-        pytest.skip("no merges in the build's data: no home section")
-    more = json.loads(json.dumps(posted))
-    p = next(p for p in more["prs"] if p["state"] == "open" or p["state"] == "closed")
-    p.update(state="merged", merged=p["opened"], closed=None)
-    more["generated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    page = site_pages()
-    asked = []
-    page.route(f"**{OLD_LIVE}", lambda route: (asked.append(route.request.url),
-                                               route.fulfill(status=200, content_type="application/json", body=json.dumps(more))))
-    page.goto(dist_url + "/")
-    page.wait_for_load_state("networkidle")
-    section = page.locator("[data-home-science]")
-    expect(section.locator("[data-home-science-merged]")).to_have_text(str(merged))
-    expect(section).not_to_have_attribute("data-source", "live")
-    assert not asked, f"the home page asked {asked}"
+    section.locator("a[data-home-science-all]").click()
+    page.wait_for_url(dist_url + "/science/")
+    expect(page.locator("li[data-project=tauceti]")).to_be_visible()
 
 
 def test_menu_and_sidebar_link_to_science(site_pages, dist_url):
