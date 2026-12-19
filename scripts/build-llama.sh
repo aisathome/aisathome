@@ -140,6 +140,7 @@ caps="$(tr ';' '\n' <<<"$archs" | sed -E 's/a?(-real)?$//; s/^([0-9]+)([0-9])$/\
 cat > "$out/BUILD-INFO" <<INFO
 llama_cpp_tag=$LLAMA_TAG
 llama_cpp_commit=$LLAMA_COMMIT
+backend=cuda
 cuda_version=$cuda_version
 cuda_archs=$archs
 compute_caps=$caps

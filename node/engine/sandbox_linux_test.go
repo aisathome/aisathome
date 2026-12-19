@@ -146,6 +146,25 @@ func TestLlamaSandbox(t *testing.T) {
 	}
 }
 
+// A Vulkan engine's sandbox: render nodes instead of NVIDIA's files, nothing more to write or run, and
+// the sandbox it came from unchanged.
+func TestSandboxForVulkan(t *testing.T) {
+	sb := LlamaSandbox("/p/engine/b/bin/llama-server", "/p/engine/b/lib", []string{"/p/model.gguf"}, "/slot/engine-tmp", 41234)
+	reads := len(sb.Read)
+	v := sb.ForVulkan()
+	for _, d := range v.Devices {
+		if !strings.HasPrefix(d, "/dev/dri/renderD") && !slices.Contains(harmlessDevices, d) {
+			t.Errorf("the sandbox opens device path %s", d)
+		}
+	}
+	if !slices.Contains(v.Read, "/dev/dri") || !slices.Contains(v.Read, "/p/model.gguf") || len(sb.Read) != reads {
+		t.Errorf("reads %q, from %q", v.Read, sb.Read)
+	}
+	if !slices.Equal(v.Write, sb.Write) || !slices.Equal(v.Exec, sb.Exec) || v.Port != sb.Port || !v.OwnThreads {
+		t.Errorf("%+v, from %+v", v, sb)
+	}
+}
+
 // llama-server's rules keep /proc read-only: no rule lets it write, create or remove anything in
 // /proc. Its own threads' files (/proc/<pid>/task) are the launcher's one rule (ownTask), and
 // Sandbox paths that would open /proc further are refused.

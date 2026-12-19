@@ -2,9 +2,11 @@
 package main
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -48,7 +50,7 @@ func release(t *testing.T, files map[string][]byte) (setup.LlamaBuild, setup.Dow
 		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
 	}))
 	t.Cleanup(srv.Close)
-	var b setup.LlamaBuild
+	b := setup.LlamaBuild{Exe: "llama-server.exe"}
 	for _, name := range []string{"llama.zip", "cudart.zip"} {
 		body, ok := files[name]
 		if !ok {
@@ -134,5 +136,78 @@ func TestPins(t *testing.T) {
 	}
 	if smokeModel.File() != "Qwen3.5-0.8B-Q4_0.gguf" || len(smokeModel.SHA256) != 64 || smokeModel.Size <= 0 {
 		t.Errorf("smoke model %+v", smokeModel)
+	}
+}
+
+// makeTar is a .tar.gz of entries in order: a name ending in "/" is a folder, a body "-> x" a link to x.
+func makeTar(t *testing.T, entries ...[2]string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	gz := gzip.NewWriter(&b)
+	w := tar.NewWriter(gz)
+	for _, e := range entries {
+		h := &tar.Header{Name: e[0], Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(e[1]))}
+		body := e[1]
+		if strings.HasSuffix(e[0], "/") {
+			h.Typeflag = tar.TypeDir
+		} else if to, ok := strings.CutPrefix(body, "-> "); ok {
+			h.Typeflag, h.Linkname, h.Size, body = tar.TypeSymlink, to, 0, ""
+		}
+		if err := w.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		w.Write([]byte(body))
+	}
+	w.Close()
+	gz.Close()
+	return b.Bytes()
+}
+
+func TestUntarFlat(t *testing.T) {
+	unpack := func(entries ...[2]string) (string, error) {
+		p := filepath.Join(t.TempDir(), "llama.tar.gz")
+		os.WriteFile(p, makeTar(t, entries...), 0o644)
+		dir := filepath.Join(t.TempDir(), "llama")
+		os.Mkdir(dir, 0o755)
+		_, err := untarFlat(p, dir)
+		return dir, err
+	}
+	dir, err := unpack([2]string{"llama-b1/", ""}, [2]string{"llama-b1/llama-server", "ELF"},
+		[2]string{"llama-b1/libllama.so.1", "-> libllama.so.1.1.0"}, [2]string{"llama-b1/libllama.so.1.1.0", "lib"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "libllama.so.1")); err != nil || string(b) != "lib" {
+		t.Errorf("through the link: %q %v", b, err)
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "llama-server")); err != nil || fi.Mode()&0o100 == 0 && os.PathSeparator == '/' {
+		t.Errorf("llama-server: %v %v, want executable", fi, err)
+	}
+	for name, e := range map[string][][2]string{
+		"parent":         {{"llama-b1/../evil", "x"}},
+		"absolute":       {{"/evil", "x"}},
+		"deeper":         {{"llama-b1/sub/evil", "x"}},
+		"another folder": {{"llama-b1/a", "x"}, {"other/evil", "x"}},
+		"no folder":      {{"evil", "x"}},
+		"link outside":   {{"llama-b1/evil", "-> ../../evil"}},
+		"through a link": {{"llama-b1/evil", "-> a"}, {"llama-b1/evil", "x"}},
+	} {
+		if _, err := unpack(e...); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// BUILD-INFO names the backend the node reads (setup.BackendFromBuildInfo), and only a CUDA build has
+// CUDA's lines.
+func TestBuildInfoBackend(t *testing.T) {
+	for name, b := range builds {
+		info := buildInfo(b)
+		if got, err := setup.BackendFromBuildInfo(info); err != nil || got != b.GPU || strings.HasSuffix(name, "vulkan") != (got == setup.Vulkan) {
+			t.Errorf("%s: %q %v", name, got, err)
+		}
+		if strings.Contains(info, "cuda_version=") != (b.GPU == setup.CUDA) {
+			t.Errorf("%s:\n%s", name, info)
+		}
 	}
 }

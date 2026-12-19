@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build static release binaries and their SHA256SUMS into an empty directory.
 #
-#   [LLAMA_DIR=<dir>] [WIN_LLAMA_DIR=<dir>] ./scripts/build-release.sh <version> <outdir>
+#   [LLAMA_DIR=<dir>] [WIN_LLAMA_DIR=<dir>] [VULKAN_DIR=<dir> WIN_VULKAN_DIR=<dir>] ./scripts/build-release.sh <version> <outdir>
 #
 # Assets are named aisathome-<command>-<os>-<arch>[.exe]; install.sh relies on that.
 # With LLAMA_DIR (the output of scripts/build-llama.sh) it also packs the prebuilt node
@@ -9,12 +9,15 @@
 # and its libraries, ready for `sudo ./install.sh`. With WIN_LLAMA_DIR (fetch-llama's llama/
 # folder: the pinned upstream Windows build, llama-server.exe beside its DLLs) it packs the
 # Windows engine bundle aisathome-node-bundle-windows-amd64.tar.xz for the BOINC pilot's Windows
-# app versions: bin/ with that folder, BUILD-INFO (fetch-llama -info), the licences.
+# app versions: bin/ with that folder, BUILD-INFO (fetch-llama -info), the licences. VULKAN_DIR and
+# WIN_VULKAN_DIR (fetch-llama -build linux-vulkan, windows-vulkan) give the same for AMD cards:
+# aisathome-node-bundle-linux-amd64-vulkan.tar.xz and aisathome-node-bundle-windows-amd64-vulkan.tar.xz,
+# the engine alone.
 #
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
-[[ $# -eq 2 ]] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ $# -eq 2 ]] || { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 version="$1" out="$2"
 [[ "$version" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad version: $version" >&2; exit 2; }
 mkdir -p "$out"
@@ -22,6 +25,8 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 if [[ -n "${LLAMA_DIR:-}" ]]; then LLAMA_DIR="$(cd "$LLAMA_DIR" && pwd)"; fi
 if [[ -n "${WIN_LLAMA_DIR:-}" ]]; then WIN_LLAMA_DIR="$(cd "$WIN_LLAMA_DIR" && pwd)"; fi
+if [[ -n "${VULKAN_DIR:-}" ]]; then VULKAN_DIR="$(cd "$VULKAN_DIR" && pwd)"; fi
+if [[ -n "${WIN_VULKAN_DIR:-}" ]]; then WIN_VULKAN_DIR="$(cd "$WIN_VULKAN_DIR" && pwd)"; fi
 cd "$(dirname "$0")/.."
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
@@ -59,15 +64,24 @@ if [[ -n "${LLAMA_DIR:-}" ]]; then
   echo "aisathome_version=$version" >> "$stage/$bundle/BUILD-INFO"
   pack "$bundle"
 fi
+# engine_bundle <bundle> <fetch-llama's folder> <its -build> <program> <notices>: an engine-only bundle.
+engine_bundle() {
+  [[ -f "$2/$4" ]] || { echo "$2: no $4 (see node/packaging/windows/fetch-llama, -build $3)" >&2; exit 1; }
+  mkdir -p "$stage/$1/bin"
+  cp -a "$2/." "$stage/$1/bin/"
+  install -m 0644 LICENSE "$stage/$1/"
+  install -m 0644 "$5" "$stage/$1/THIRD_PARTY_NOTICES.md"
+  { go run ./node/packaging/windows/fetch-llama -build "$3" -info; echo "aisathome_version=$version"; } > "$stage/$1/BUILD-INFO"
+  pack "$1"
+}
 if [[ -n "${WIN_LLAMA_DIR:-}" ]]; then
-  [[ -f "$WIN_LLAMA_DIR/llama-server.exe" ]] ||
-    { echo "WIN_LLAMA_DIR=$WIN_LLAMA_DIR: no llama-server.exe (see node/packaging/windows/fetch-llama)" >&2; exit 1; }
-  wbundle=aisathome-node-bundle-windows-amd64
-  mkdir -p "$stage/$wbundle/bin"
-  cp -a "$WIN_LLAMA_DIR/." "$stage/$wbundle/bin/"
-  install -m 0644 LICENSE node/packaging/windows/THIRD_PARTY_NOTICES.md "$stage/$wbundle/"
-  { go run ./node/packaging/windows/fetch-llama -info; echo "aisathome_version=$version"; } > "$stage/$wbundle/BUILD-INFO"
-  pack "$wbundle"
+  engine_bundle aisathome-node-bundle-windows-amd64 "$WIN_LLAMA_DIR" windows-cuda llama-server.exe node/packaging/windows/THIRD_PARTY_NOTICES.md
+fi
+if [[ -n "${VULKAN_DIR:-}" ]]; then
+  engine_bundle aisathome-node-bundle-linux-amd64-vulkan "$VULKAN_DIR" linux-vulkan llama-server node/packaging/vulkan/THIRD_PARTY_NOTICES.md
+fi
+if [[ -n "${WIN_VULKAN_DIR:-}" ]]; then
+  engine_bundle aisathome-node-bundle-windows-amd64-vulkan "$WIN_VULKAN_DIR" windows-vulkan llama-server.exe node/packaging/vulkan/THIRD_PARTY_NOTICES.md
 fi
 (cd "$out" && sha256sum aisathome-* > SHA256SUMS)
 cat "$out/SHA256SUMS"

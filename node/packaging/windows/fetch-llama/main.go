@@ -1,21 +1,24 @@
-// Command fetch-llama downloads the pinned upstream llama.cpp build for the Windows node
-// (setup.WindowsLlama), checks each file's size and SHA-256, and unpacks the zips into one
-// folder: llama-server.exe beside its DLLs. CI runs it; the installer ships the result (the
-// node itself never downloads code). It runs on any platform.
+// Command fetch-llama downloads a pinned upstream llama.cpp build (-build: windows-cuda, the
+// default, the Windows node's; linux-vulkan or windows-vulkan, for AMD cards), checks each file's
+// size and SHA-256, and unpacks them into one folder: llama-server beside its libraries. CI runs
+// it; the installer and the engine bundles ship the result (the node itself never downloads code).
+// It runs on any platform.
 //
-//	go run ./node/packaging/windows/fetch-llama -out <dir> [-smoke-model]
-//	go run ./node/packaging/windows/fetch-llama -info
+//	go run ./node/packaging/windows/fetch-llama [-build B] -out <dir> [-smoke-model]
+//	go run ./node/packaging/windows/fetch-llama [-build B] -info
 //
-// <dir>/download holds the zips (a rerun resumes and checks them again), <dir>/llama the
+// <dir>/download holds the archives (a rerun resumes and checks them again), <dir>/llama the
 // unpacked build. -smoke-model also fetches a small pinned GGUF to <dir>/smoke-model.gguf, for
 // running llama-server on a CPU in CI. -info downloads nothing: it prints the pinned build as
-// key=value lines, the BUILD-INFO of the Windows engine bundle (scripts/build-release.sh).
+// key=value lines, the BUILD-INFO of its engine bundle (scripts/build-release.sh).
 //
 // SPDX-License-Identifier: Apache-2.0
 package main
 
 import (
+	"archive/tar"
 	"archive/zip"
+	"compress/gzip"
 	"context"
 	"errors"
 	"flag"
@@ -43,35 +46,46 @@ var smokeModel = setup.Model{
 	Size:   563036064,
 }
 
+// builds are what -build names.
+var builds = map[string]setup.LlamaBuild{
+	"windows-cuda":   setup.WindowsLlama,
+	"windows-vulkan": setup.WindowsVulkanLlama,
+	"linux-vulkan":   setup.LinuxVulkanLlama,
+}
+
 func main() {
+	name := flag.String("build", "windows-cuda", "which build: windows-cuda, windows-vulkan or linux-vulkan")
 	out := flag.String("out", "", "output folder")
 	withModel := flag.Bool("smoke-model", false, "also fetch the small test model")
 	info := flag.Bool("info", false, "print the pinned build (key=value lines) and exit")
 	flag.Parse()
-	if *info && *out == "" && flag.NArg() == 0 {
-		fmt.Print(buildInfo(setup.WindowsLlama))
+	build, known := builds[*name]
+	if known && *info && *out == "" && flag.NArg() == 0 {
+		fmt.Print(buildInfo(build))
 		return
 	}
-	if *out == "" || flag.NArg() > 0 {
-		fmt.Fprintln(os.Stderr, "usage: fetch-llama -out <dir> [-smoke-model] | -info")
+	if !known || *out == "" || flag.NArg() > 0 {
+		fmt.Fprintln(os.Stderr, "usage: fetch-llama [-build windows-cuda|windows-vulkan|linux-vulkan] -out <dir> [-smoke-model] | -info")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := fetch(ctx, setup.WindowsLlama, *out, *withModel, setup.DownloadOptions{}); err != nil {
+	if err := fetch(ctx, build, *out, *withModel, setup.DownloadOptions{}); err != nil {
 		fmt.Fprintln(os.Stderr, "fetch-llama:", err)
 		os.Exit(1)
 	}
 }
 
-// buildInfo is b as key=value lines: the release and its commit, the CUDA version and drivers,
-// and each zip with its SHA-256.
+// buildInfo is b as key=value lines: the release and its commit, the backend, a CUDA build's version
+// and drivers, and each archive with its SHA-256.
 func buildInfo(b setup.LlamaBuild) string {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "llama_cpp_tag=%s\nllama_cpp_commit=%s\nsource=upstream llama.cpp release (Windows x64, CUDA)\n", b.Tag, b.Commit)
-	fmt.Fprintf(&sb, "cuda_version=%s\nmin_driver=%s\nmin_driver_ptx=%s\nmin_driver_cc12=%s\n",
-		b.Driver.CUDA, b.Driver.MinDriver, b.Driver.MinDriverPTX, b.Driver.MinDriverCC12)
-	fmt.Fprintf(&sb, "compute_caps=%s\nptx_from=%s\n", strings.Join(b.Driver.Native, " "), b.Driver.PTXFrom)
+	fmt.Fprintf(&sb, "llama_cpp_tag=%s\nllama_cpp_commit=%s\nsource=upstream llama.cpp release (%s)\nbackend=%s\n", b.Tag, b.Commit, b.Name, b.GPU)
+	if b.GPU == setup.CUDA {
+		fmt.Fprintf(&sb, "cuda_version=%s\nmin_driver=%s\nmin_driver_ptx=%s\nmin_driver_cc12=%s\n",
+			b.Driver.CUDA, b.Driver.MinDriver, b.Driver.MinDriverPTX, b.Driver.MinDriverCC12)
+		fmt.Fprintf(&sb, "compute_caps=%s\nptx_from=%s\n", strings.Join(b.Driver.Native, " "), b.Driver.PTXFrom)
+	}
 	for i, f := range b.Files {
 		fmt.Fprintf(&sb, "zip_%d=%s sha256=%s size=%d\n", i+1, f.URL, f.SHA256, f.Size)
 	}
@@ -98,14 +112,18 @@ func fetch(ctx context.Context, b setup.LlamaBuild, out string, withModel bool, 
 		if err := setup.Download(ctx, f, p, o); err != nil {
 			return fmt.Errorf("%s: %w", f.File(), err)
 		}
-		n, err := unzipFlat(p, dest)
+		unpack := unzipFlat
+		if strings.HasSuffix(p, ".tar.gz") {
+			unpack = untarFlat
+		}
+		n, err := unpack(p, dest)
 		if err != nil {
 			return fmt.Errorf("%s: %w", f.File(), err)
 		}
 		fmt.Printf("  checked; %d files unpacked\n", n)
 	}
-	if _, err := os.Stat(filepath.Join(dest, "llama-server.exe")); err != nil {
-		return fmt.Errorf("no llama-server.exe in the build: %w", err)
+	if _, err := os.Stat(filepath.Join(dest, b.Exe)); err != nil {
+		return fmt.Errorf("no %s in the build: %w", b.Exe, err)
 	}
 	if withModel {
 		p := filepath.Join(out, "smoke-model.gguf")
@@ -129,7 +147,7 @@ func unzipFlat(zipPath, dir string) (int, error) {
 	n := 0
 	for _, f := range r.File {
 		name := f.Name
-		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\:`) {
+		if !plainName(name) {
 			return n, fmt.Errorf("unexpected path %q in the zip", name)
 		}
 		if !f.Mode().IsRegular() {
@@ -161,6 +179,71 @@ func extract(f *zip.File, path string) error {
 	if _, err := io.Copy(w, rc); err != nil {
 		w.Close()
 		return fmt.Errorf("%s: %w", f.Name, err)
+	}
+	return w.Close()
+}
+
+// untarFlat unpacks the .tar.gz's files into dir. Upstream's hold one folder of files and of symbolic
+// links between them (libllama.so.1 -> libllama.so.1.1.0); anything deeper, a link to anywhere else, a
+// name another entry already used or another kind of entry is refused.
+func untarFlat(path, dir string) (int, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return 0, err
+	}
+	top, n := "", 0
+	for tr := tar.NewReader(gz); ; {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return n, nil
+		}
+		if err != nil {
+			return n, err
+		}
+		folder, name, _ := strings.Cut(h.Name, "/")
+		if top == "" {
+			top = folder
+		}
+		if folder != top || !plainName(folder) || (name != "" && !plainName(name)) {
+			return n, fmt.Errorf("unexpected path %q in the archive", h.Name)
+		}
+		dest := filepath.Join(dir, name)
+		switch {
+		case h.Typeflag == tar.TypeDir && name == "":
+			continue
+		case h.Typeflag == tar.TypeSymlink && name != "" && plainName(h.Linkname):
+			err = os.Symlink(h.Linkname, dest)
+		case h.Typeflag == tar.TypeReg && name != "":
+			err = writeNew(dest, tr, 0o644|os.FileMode(h.Mode)&0o111)
+		default:
+			return n, fmt.Errorf("unexpected entry %q in the archive", h.Name)
+		}
+		if err != nil {
+			return n, fmt.Errorf("%s: %w", name, err)
+		}
+		n++
+	}
+}
+
+// plainName: a file name alone, no path.
+func plainName(s string) bool {
+	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, `/\:`)
+}
+
+// writeNew writes r to a file that must not exist yet.
+func writeNew(path string, r io.Reader, mode os.FileMode) error {
+	w, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(w, r); err != nil {
+		w.Close()
+		return err
 	}
 	return w.Close()
 }

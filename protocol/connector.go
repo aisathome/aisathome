@@ -461,7 +461,7 @@ type HostReport struct {
 // The reasons of HostReport.Ineligible the BOINC bridge gives. A key is 1-32 lower-case letters and "_";
 // at most HostReasonsMax of them.
 const (
-	HostNoNvidiaGPU = "no_nvidia_gpu" // no NVIDIA card
+	HostNoNvidiaGPU = "no_nvidia_gpu" // no NVIDIA card (nor an AMD GPU, when the project has plan classes for one)
 	HostGPUMemory   = "gpu_memory"    // its largest card has less memory than every plan class asks
 	HostDriver      = "driver"        // its driver is older than every plan class its card fits asks
 	HostPlatform    = "platform"      // no released app version for its platform and the plan classes it fits

@@ -51,6 +51,9 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
   `/dev/random` and `/dev/urandom` (not the rest of `/dev`, nor `/dev/shm`), and a scratch folder
   `engine-tmp` in the task's folder (`TMPDIR`, emptied for each run, the only place it may create
   files).
+  - **Vulkan engines:** a bundle whose `BUILD-INFO` says `backend=vulkan` (AMD cards; none is
+    released yet) gets the kernel's render nodes (`/dev/dri/renderD*`) instead of NVIDIA's files,
+    and may read `/dev/dri`, `/etc/vulkan` and `/etc/drirc`. Not tested on an AMD card yet.
   - **Launcher:** the pilot starts the engine through itself (`aisathome-node engine-exec`, its
     own executable): that process confines itself and then executes llama-server in place, so the
     engine keeps its pid. The pilot itself is never confined.
@@ -257,6 +260,24 @@ work unit. The bridge's `pilot_gateway` (legacy) keeps putting it there: set it 
 versions can still be sent, and remove it once they are deprecated. A 1.04 pilot accepts it,
 because it is the same URL.
 
+## AMD cards
+
+Not released yet, and not run on an AMD card yet. AMD cards run the same apps, work units and model
+files under their own plan classes, `amd_big` (24 GB) and `amd_std` (16 GB); the app version's engine
+bundle is the Vulkan one (release assets `aisathome-node-bundle-linux-amd64-vulkan.tar.xz` and
+`-windows-amd64-vulkan.tar.xz`: upstream's pinned Vulkan build), and `app-version.sh` refuses any other
+pairing. The wrapper, the node and the job files are the same: Vulkan ignores `CUDA_VISIBLE_DEVICES`,
+and the pilot finds the card itself (exactly one AMD card; integrated graphics beside it are left out).
+
+- **The plan classes' names must contain `amd`**: BOINC's scheduler takes the GPU type an app version
+  needs from its plan class's name (`plan_class_to_proc_type`), and one it does not know counts as a CPU's.
+- **They need `min_gpu_peak_flops`.** Integrated graphics report the machine's RAM as their memory, so
+  `min_gpu_ram_mb` alone lets them in.
+- **BOINC finds AMD cards through OpenCL**: without an OpenCL driver (on Linux often a package of its
+  own) the client reports none. It reports the best GPU of the type, so integrated graphics with much
+  RAM can hide a card; `<ignore_ati_dev>` in `cc_config.xml`, or turning them off, shows it.
+- **On Linux the Vulkan loader (`libvulkan.so.1`) is the machine's**, with the AMD driver.
+
 ## Windows
 
 The Windows app versions (platform `windows_x86_64`, the same apps and plan classes) take four
@@ -361,7 +382,7 @@ CUDA at low integrity on an NVIDIA driver, and a real client (attach, download, 
 The project has one app per tier, because a work unit brings its model as an input file and its app
 decides which hosts may get it: `pilot` for the big tier (cards with 24 GB, plan classes `cuda_big`
 and `cuda_big_bw`) and `pilot_std` for the standard tier (16 GB cards, `cuda_std` and
-`cuda_std_bw`). One bridge serves both apps, on one connector and one batch: it creates each tier's
+`cuda_std_bw`), and for AMD cards `amd_big` and `amd_std`. One bridge serves both apps, on one connector and one batch: it creates each tier's
 work units in that tier's app, with that tier's model file. Never run one bridge per app on the same
 connector: a bridge reconciles every pilot of its connector and would end the other's. BOINC's
 plan classes have a minimum GPU memory but no maximum, so a 24 GB host may also get a `pilot_std`
@@ -570,7 +591,7 @@ and the host report: `host_report` (off), `host_report_minutes` (5), `host_windo
 The host report (`hosts.go`) says why pilots may wait unsent. Every `host_report_minutes` the bridge
 counts the hosts whose last scheduler contact (`rpc_time`) is in the last `host_window_minutes`: those
 that run one of its pilots (`busy`), those idle that could (`eligible_idle`), and the others by reason:
-`no_nvidia_gpu`, `gpu_memory`, `compute_capability`, `driver`, `platform` (no released app version
+`no_nvidia_gpu`, `integrated_gpu` (AMD's, once there are AMD plan classes), `gpu_memory`, `compute_capability`, `driver`, `platform` (no released app version
 for its OS and the plan classes its card fits), `beta_only`. It logs them ("bridge hosts") and posts
 them to the gateway (`POST /v1/connectors/{id}/hosts`, a gateway before it answers 404), which shows
 them in `/v1/stats/pressure` and names `no_eligible_hosts` from them. Counts only: no host, user or

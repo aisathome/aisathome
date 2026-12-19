@@ -41,13 +41,13 @@ func tierNamed(t *testing.T, name string) setup.Tier {
 // --list-devices' output as llama.cpp prints it: ggml's own lines on stderr, the list on stdout.
 func TestParseDevices(t *testing.T) {
 	good := "Available devices:\n  CUDA0: NVIDIA GeForce RTX 4080 (16375 MiB, 15800 MiB free)\n"
-	d, err := parseDevices([]byte(good))
+	d, err := parseDevices([]byte(good), setup.CUDA)
 	if err != nil || d != card4080 {
 		t.Fatalf("%+v %v", d, err)
 	}
 	two := "ggml_cuda_init: found 2 CUDA devices\nAvailable devices:\n  CUDA0: NVIDIA GeForce RTX 3090 (24135 MiB, 23800 MiB free)\n" +
 		"  CUDA1: NVIDIA GeForce RTX 4080 (16375 MiB, 15800 MiB free)\n"
-	if d, err := parseDevices([]byte(two)); err != nil || d != card3090 {
+	if d, err := parseDevices([]byte(two), setup.CUDA); err != nil || d != card3090 {
 		t.Errorf("two devices: %+v %v, want the first", d, err)
 	}
 	for name, out := range map[string]string{
@@ -57,7 +57,7 @@ func TestParseDevices(t *testing.T) {
 		"junk":           "Available devices:\n  CUDA0: NVIDIA GeForce RTX 4080 (lots of memory)\n",
 		"number too big": "Available devices:\n  CUDA0: X (99999999999999999999999 MiB, 1 MiB free)\n",
 	} {
-		if d, err := parseDevices([]byte(out)); err == nil {
+		if d, err := parseDevices([]byte(out), setup.CUDA); err == nil {
 			t.Errorf("%s: %+v, want an error", name, d)
 		}
 	}
@@ -651,7 +651,7 @@ func TestListDevices(t *testing.T) {
 echo "ggml_cuda_init: found 1 CUDA devices" >&2
 printf 'Available devices:\n  CUDA0: NVIDIA GeForce RTX 4080 (16375 MiB, 15800 MiB free)\n'
 `)
-	if d, err := listDevices(context.Background(), ok, &out); err != nil || d != card4080 {
+	if d, err := listDevices(context.Background(), ok, setup.CUDA, &out); err != nil || d != card4080 {
 		t.Fatalf("%+v %v", d, err)
 	}
 	if !strings.Contains(out.String(), "found 1 CUDA devices") {
@@ -660,18 +660,18 @@ printf 'Available devices:\n  CUDA0: NVIDIA GeForce RTX 4080 (16375 MiB, 15800 M
 	out.Reset()
 	bad := script("bad", `echo "/home/alice/boinc/projects/x/llama-server: error while loading shared libraries" >&2; exit 127
 `)
-	_, err := listDevices(context.Background(), bad, &out)
+	_, err := listDevices(context.Background(), bad, setup.CUDA, &out)
 	if err == nil || strings.Contains(err.Error(), "alice") || !strings.Contains(out.String(), "alice") {
 		t.Errorf("err %v, log %q", err, out.String())
 	}
-	if _, err := listDevices(context.Background(), engine.Command{Path: filepath.Join(dir, "none")}, nil); err == nil || strings.Contains(err.Error(), dir) {
+	if _, err := listDevices(context.Background(), engine.Command{Path: filepath.Join(dir, "none")}, setup.CUDA, nil); err == nil || strings.Contains(err.Error(), dir) {
 		t.Errorf("missing program: %v", err)
 	}
 	none := script("none", "echo 'Available devices:'\n")
-	if _, err := listDevices(context.Background(), none, nil); !errors.Is(err, errNoGPU) {
+	if _, err := listDevices(context.Background(), none, setup.CUDA, nil); !errors.Is(err, errNoGPU) {
 		t.Errorf("no device listed: %v", err)
 	}
-	if _, err := listDevices(context.Background(), bad, nil); errors.Is(err, errNoGPU) {
+	if _, err := listDevices(context.Background(), bad, setup.CUDA, nil); errors.Is(err, errNoGPU) {
 		t.Errorf("a failing engine is not one that lists no GPU: %v", err)
 	}
 }

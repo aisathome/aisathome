@@ -33,11 +33,11 @@ import (
 // and from the card when the file is none of the tiers' files.
 const TierAuto = "auto"
 
-// Device is the card as the engine sees it: the first device `llama-server --list-devices`
-// lists under the task's environment, which holds the CUDA_VISIBLE_DEVICES the BOINC client
-// assigned (job.xml). Memory is in MiB.
+// Device is the card as the engine sees it, from `llama-server --list-devices` under the task's
+// environment, which with CUDA holds the CUDA_VISIBLE_DEVICES the BOINC client assigned (job.xml);
+// parseDevices picks it. Memory is in MiB.
 type Device struct {
-	Name     string // the engine's device name ("CUDA0")
+	Name     string // the engine's device name ("CUDA0", "Vulkan0")
 	Desc     string // the card ("NVIDIA GeForce RTX 4080")
 	TotalMiB int
 	FreeMiB  int
@@ -47,9 +47,53 @@ type Device struct {
 // common/arg.cpp; the same in the node's bundles).
 var deviceLine = regexp.MustCompile(`^\s+(\S+): (.+) \((\d+) MiB, (\d+) MiB free\)\s*$`)
 
-// parseDevices returns the first device of --list-devices' output, which follows its
-// "Available devices:" line.
-func parseDevices(out []byte) (Device, error) {
+// parseDevices returns the card to use from --list-devices' output: with CUDA the first device
+// listed (CUDA_VISIBLE_DEVICES leaves only the assigned card), with Vulkan pickVulkan's.
+func parseDevices(out []byte, b setup.Backend) (Device, error) {
+	devs := listedDevices(out)
+	if b == setup.Vulkan {
+		return pickVulkan(devs)
+	}
+	if len(devs) == 0 {
+		return Device{}, errNoGPU
+	}
+	return devs[0], nil
+}
+
+// pickVulkan is the machine's one AMD card. Vulkan lists every GPU, integrated graphics too, which
+// share the machine's RAM and so report more memory than a card has. The device number the BOINC client
+// assigns is no help: it counts OpenCL's AMD devices, in an order of their own. With two cards it would
+// not say which one is this task's, and two tasks could share one card: refused.
+func pickVulkan(devs []Device) (Device, error) {
+	var cards []Device
+	var other []string
+	for _, d := range devs {
+		if setup.DiscreteAMD(d.Desc) {
+			cards = append(cards, d)
+		} else {
+			other = append(other, d.Desc)
+		}
+	}
+	switch {
+	case len(cards) == 1:
+		return cards[0], nil
+	case len(cards) > 1:
+		return Device{}, fmt.Errorf("the machine has %d AMD graphics cards; the node supports one for now", len(cards))
+	case len(other) > 0:
+		return Device{}, noAMDCard("the engine lists no AMD graphics card, only " + strings.Join(other, ", ") + "; integrated graphics cannot run the model")
+	}
+	return Device{}, noAMDCard("the engine lists no GPU (is the AMD driver installed, with Vulkan?)")
+}
+
+// noAMDCard is errNoGPU with Vulkan's words.
+type noAMDCard string
+
+func (e noAMDCard) Error() string        { return string(e) }
+func (e noAMDCard) Is(target error) bool { return target == errNoGPU }
+
+// listedDevices are the devices in --list-devices' output, which follow its "Available devices:" line.
+func listedDevices(out []byte) []Device {
+	var devs []Device
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	listed := false
 	for sc.Scan() {
@@ -70,9 +114,9 @@ func parseDevices(out []byte) (Device, error) {
 		if err1 != nil || err2 != nil {
 			continue
 		}
-		return Device{Name: m[1], Desc: strings.TrimSpace(m[2]), TotalMiB: total, FreeMiB: free}, nil
+		devs = append(devs, Device{Name: m[1], Desc: strings.TrimSpace(m[2]), TotalMiB: total, FreeMiB: free})
 	}
-	return Device{}, errNoGPU
+	return devs
 }
 
 // errNoGPU: the engine ran and listed no GPU.
@@ -86,7 +130,7 @@ const listDevicesWait = time.Minute
 // machine), never into the error: the pilot's log is shown on the project's public result page,
 // and a loader error names local paths (a failed start's error keeps only their last elements).
 // errNoGPU when the engine ran and listed none.
-func listDevices(ctx context.Context, cmd engine.Command, out io.Writer) (Device, error) {
+func listDevices(ctx context.Context, cmd engine.Command, b setup.Backend, out io.Writer) (Device, error) {
 	ctx, cancel := context.WithTimeout(ctx, listDevicesWait)
 	defer cancel()
 	c := engine.Command{Path: cmd.Path, Args: []string{"--list-devices"}, Env: cmd.Env, Dir: cmd.Dir, Sandbox: cmd.Sandbox}
@@ -96,7 +140,7 @@ func listDevices(ctx context.Context, cmd engine.Command, out io.Writer) (Device
 	if out != nil {
 		out.Write(listed)
 	}
-	if d, perr := parseDevices(listed); perr == nil {
+	if d, perr := parseDevices(listed, b); perr == nil {
 		return d, nil
 	} else if err == nil {
 		return Device{}, perr
@@ -223,7 +267,7 @@ func speedKey(d Device, tier, engineID string) string {
 }
 
 // slowKey names a refusal of one card, tier and engine for the cache: also by the BOINC device the
-// card is (gpu, the CUDA_VISIBLE_DEVICES the client assigned), so that one slow card of a machine
+// card is (gpu, the CUDA_VISIBLE_DEVICES the client assigned, or Vulkan's device name), so that one slow card of a machine
 // does not stop its other cards of the same model.
 func slowKey(d Device, tier, engineID, gpu string) string {
 	return "slow|" + speedKey(d, tier, engineID) + "|gpu=" + gpu

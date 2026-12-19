@@ -10,6 +10,9 @@
 # windows_x86_64: BOINC's Windows wrapper (.exe), aisathome-node built for windows/amd64 (.exe), the
 # Windows engine bundle (aisathome-node-bundle-windows-amd64.tar.xz) and job-windows.xml (or
 # job-windows-staging.xml); the two programs' physical names end in .exe, which Windows needs.
+# An AMD plan class (amd_big, amd_std) takes the Vulkan engine bundle of its platform
+# (aisathome-node-bundle-linux-amd64-vulkan.tar.xz, -windows-amd64-vulkan.tar.xz), any other the CUDA
+# one; the other three files are the same.
 # Signing is offline, with the project's code-signing
 # key (BOINC's sign_executable on the offline machine; a <file>.sig beside each file): this
 # script never sees a key. Each file's physical name carries the first 12 hex digits of its
@@ -25,7 +28,7 @@
 # (expected-windows.sha256).
 set -euo pipefail
 
-usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 version="" wrapper="" node="" bundle="" out="" app=pilot plan=cuda_big beta=0 staging=0
 platform=x86_64-pc-linux-gnu
 while [[ $# -gt 0 ]]; do
@@ -72,7 +75,12 @@ esac
 for f in "$wrapper" "$node"; do
   [[ "$(magic "$f")" == "$want" ]] || { echo "$f is not a program for $platform" >&2; exit 2; }
 done
-[[ "$(basename "$bundle")" == "$stem"* ]] || { echo "--bundle must be $stem.tar.xz for $platform" >&2; exit 2; }
+# The engine must be the plan class's: the wrong one would fail on every host, after the download.
+cuda="$stem"
+[[ "$plan" != amd_* ]] || stem="$stem-vulkan"
+base="$(basename "$bundle")"
+[[ "$base" == "$stem"* && ( "$stem" != "$cuda" || "$base" != "$cuda-vulkan"* ) ]] ||
+  { echo "--bundle must be $stem.tar.xz for $platform and plan class $plan" >&2; exit 2; }
 
 dir="$out/$app/$version/${platform}__$plan"
 [[ ! -e "$dir" ]] || { echo "$dir exists; a published app version never changes" >&2; exit 1; }
