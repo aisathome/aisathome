@@ -60,14 +60,6 @@ func parseDevices(out []byte, b setup.Backend) (Device, error) {
 	return devs[0], nil
 }
 
-// discreteAMD matches the names of AMD's cards ("AMD Radeon RX 9070 XT", "AMD Radeon AI PRO R9700",
-// with Mesa's "(RADV NAVI48)" after it or not). Integrated graphics are "AMD Radeon(TM) Graphics",
-// "AMD Radeon(TM) 610M", "AMD Radeon 780M Graphics" or "AMD Radeon(TM) RX Vega 11 Graphics".
-var (
-	discreteAMD   = regexp.MustCompile(`(?i)\bradeon\b.*\b(RX|PRO|VII)\b`)
-	integratedAMD = regexp.MustCompile(`(?i)\bgraphics\b`)
-)
-
 // pickVulkan is the machine's one AMD card. Vulkan lists every GPU, integrated graphics too, which
 // share the machine's RAM and so report more memory than a card has. The device number the BOINC client
 // assigns is no help: it counts OpenCL's AMD devices, in an order of their own. With two cards it would
@@ -76,7 +68,7 @@ func pickVulkan(devs []Device) (Device, error) {
 	var cards []Device
 	var other []string
 	for _, d := range devs {
-		if discreteAMD.MatchString(d.Desc) && !integratedAMD.MatchString(d.Desc) {
+		if setup.DiscreteAMD(d.Desc) {
 			cards = append(cards, d)
 		} else {
 			other = append(other, d.Desc)

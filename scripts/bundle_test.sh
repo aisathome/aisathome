@@ -101,4 +101,21 @@ done
 v="$tmp/linux-amd64-vulkan/aisathome-node-bundle-linux-amd64-vulkan/bin"
 [[ -x "$v/llama-server" && -L "$v/libllama.so.1" ]] || fail "Linux Vulkan bundle: program not executable or library link not kept"
 
+# boinc/app-version.sh pairs each plan class with its engine: AMD's with Vulkan, the others with CUDA.
+appv() {  # appv <plan class> <platform> <node> <bundle>
+  ./boinc/app-version.sh --version 1 --wrapper "$tmp/dist/$3" --node "$tmp/dist/$3" --bundle "$tmp/dist/$4" \
+    --out "$tmp/apps" --plan-class "$1" --platform "$2" 2>&1
+}
+nodes=(x86_64-pc-linux-gnu:aisathome-node-linux-amd64:linux-amd64 windows_x86_64:aisathome-node-windows-amd64.exe:windows-amd64)
+for n in "${nodes[@]}"; do
+  IFS=: read -r plat node os <<<"$n"
+  for pc in cuda_big: amd_big:-vulkan amd_std:-vulkan; do
+    pcn="${pc%%:*}" sfx="${pc#*:}" wrong=-vulkan; [[ -z "$sfx" ]] || wrong=""
+    ! o="$(appv "$pcn" "$plat" "$node" "aisathome-node-bundle-$os$wrong.tar.xz")" || fail "$pcn took the other backend's bundle"
+    [[ "$o" == *"--bundle must be aisathome-node-bundle-$os$sfx.tar.xz"* ]] || fail "$pcn, wrong bundle: $o"
+    o="$(appv "$pcn" "$plat" "$node" "aisathome-node-bundle-$os$sfx.tar.xz")" || fail "$pcn on $plat: $o"
+    compgen -G "$tmp/apps/pilot/1/${plat}__$pcn/aisathome-node-bundle-$os${sfx}_*.tar.xz" >/dev/null || fail "$pcn on $plat: no engine bundle laid out"
+  done
+done
+
 echo "bundle: all tests passed ($(du -h "$tmp/dist/$b.tar.xz" | cut -f1) with a fake llama-server)"

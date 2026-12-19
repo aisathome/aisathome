@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -64,4 +65,18 @@ func buildInfoValue(info, key string) string {
 		}
 	}
 	return ""
+}
+
+// discreteAMD matches the names of AMD's cards ("AMD Radeon RX 9070 XT", "AMD Radeon AI PRO R9700",
+// with Mesa's "(RADV NAVI48)" after it or not). Integrated graphics are "AMD Radeon(TM) Graphics",
+// "AMD Radeon(TM) 610M", "AMD Radeon 780M Graphics" or "AMD Radeon(TM) RX Vega 11 Graphics".
+var (
+	discreteAMD   = regexp.MustCompile(`(?i)\bradeon\b.*\b(RX|PRO|VII)\b`)
+	integratedAMD = regexp.MustCompile(`(?i)\bgraphics\b`)
+)
+
+// DiscreteAMD says whether name (Vulkan's or OpenCL's) is an AMD graphics card's, not integrated
+// graphics', which share the machine's RAM and report more memory than a card has.
+func DiscreteAMD(name string) bool {
+	return discreteAMD.MatchString(name) && !integratedAMD.MatchString(name)
 }
