@@ -220,6 +220,10 @@ func Limit(n Now) (limit, reason string) {
 			"(the project's rules, or no tier has the context it asks)", p.Uncovered)
 	case p.Target < p.Needed && p.CappedBy == Spend:
 		return Spend, waits + fmt.Sprintf("; the spend cap cuts the %d science pilots needed to %d", p.Needed, p.Target)
+	case p.Open+p.Wanted < p.MaxPilots && staleOffer(p):
+		// the cap may cut the target, but places under it are free and an offer waits untaken: the machines bind,
+		// not max_pilots (the stale tier below names it)
+		break
 	case p.Target < p.Needed || (p.Unmet > 0 && p.Open+p.Wanted >= p.MaxPilots):
 		return MaxPilots, waits + fmt.Sprintf("; max_pilots %d: %d science pilots needed, %d pilots open (%d unconnected)",
 			p.MaxPilots, p.Needed, p.Open, p.Unconnected)
@@ -241,6 +245,12 @@ func Limit(n Now) (limit, reason string) {
 	return GateNoPilotWanted, waits + fmt.Sprintf("; the demand counts %d slots online at %d sessions per slot and %d pilots as "+
 		"enough for %d sessions, so it asks for none: the runners admit fewer sessions per slot than sessions_per_slot says",
 		p.SlotsOnline, p.SessionsPerSlot, p.Outstanding, p.Sessions)
+}
+
+// staleOffer reports whether some tier has a pilot unsent for the stale time or longer.
+func staleOffer(p *Pilots) bool {
+	_, k := p.staleTier()
+	return k > 0
 }
 
 // words is d in minutes ("10 min"), or as Go writes it below a minute.

@@ -51,6 +51,12 @@ func TestLimit(t *testing.T) {
 			c.Uncovered, c.Needed, c.Target, c.Unmet, c.Open, c.MaxPilots = 4, 2, 2, 1, 1, 1
 			c.Tiers = []Tier{{Name: "standard", Outstanding: 1}, {Name: "big", Target: 1}}
 		}))},
+		// the cap cuts the target (16 needed, max_pilots 15) but only 6 pilots are open and a standard one waits
+		// unsent: the offers are not taken, not the cap
+		{"a cut target with free places and a stale offer", UnsentNotTaken + ":standard", queued(pilots(func(c *Connector) {
+			c.Uncovered, c.Needed, c.Target, c.CappedBy, c.Open, c.Unmet = 16, 16, 15, MaxPilots, 6, 13
+			c.Tiers = []Tier{{Name: "standard", Target: 15, Unsent: 1, UnsentStale: 1, Outstanding: 4}, {Name: "big", Unsent: 1}}
+		}))},
 		// a stale big pilot comes before the mint rate and the pilots on their way
 		{"a big pilot nobody takes", UnsentNotTaken + ":big", queued(pilots(func(c *Connector) {
 			c.Uncovered, c.Needed, c.Target, c.MintLeft = 4, 2, 2, 0
