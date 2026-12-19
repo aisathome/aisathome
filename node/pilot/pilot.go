@@ -665,6 +665,9 @@ func (r *pilotRun) engineExited(err error, in time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.exits++
+	// The log and the summary are public, and a failed start names the program's full path (on Windows
+	// with the account's name).
+	err = errors.New(basePaths(err.Error()))
 	r.lastExit = err
 	r.log.Warn("engine ended", "err", err, "restart_in", in, "count", r.exits)
 	// Before it served, the engine's own last lines are the only account of why it ended that
@@ -678,6 +681,16 @@ func (r *pilotRun) engineExited(err error, in time.Duration) {
 	if r.exits == engineFailures {
 		close(r.engineDown)
 	}
+}
+
+// withLastExit adds to err why the engine last ended on its own, if it did.
+func (r *pilotRun) withLastExit(err error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.lastExit == nil {
+		return err
+	}
+	return fmt.Errorf("%w (last: %v)", err, r.lastExit)
 }
 
 // makeEngine makes the engine for the command; it does not run yet.
@@ -752,11 +765,9 @@ func (r *pilotRun) awaitReady(ctx context.Context) (Result, bool) {
 		Tier: r.tier.Name, SpeedTPS: speed}
 	code := 0
 	if why != ReasonSigterm {
-		r.mu.Lock()
-		if why == ReasonEngine && r.lastExit != nil {
-			err = fmt.Errorf("%w (last: %v)", err, r.lastExit)
+		if why == ReasonEngine {
+			err = r.withLastExit(err)
 		}
-		r.mu.Unlock()
 		sum.Error = err.Error()
 		code = engineExitCode(servedBefore(o))
 		log.Error("pilot cannot serve", "reason", why, "err", err)
@@ -889,6 +900,13 @@ func (r *pilotRun) finish(reason string, connected, marked bool) Result {
 	sum := Summary{Agent: node.AgentVersion(), Reason: reason, ServedSeconds: int64(r.d.Now().Sub(r.start) / time.Second),
 		Connected: connected, Requests: st.Total.Requests, Failed: st.Total.Failed,
 		PromptTokens: st.Total.PromptTokens, CompletionTokens: st.Total.CompletionTokens, Tier: r.tier.Name, SpeedTPS: r.speed}
+	select {
+	case <-r.engineDown:
+		if reason == ReasonEngine {
+			sum.Error = r.withLastExit(errors.New("the engine kept failing while the pilot served")).Error()
+		}
+	default: // the agent ended by itself: the engine is not why
+	}
 	writeSummary(o.Summary, sum, log)
 	if reason == ReasonTime || reason == ReasonIdle {
 		writeFraction(o.FractionDone, 1)
