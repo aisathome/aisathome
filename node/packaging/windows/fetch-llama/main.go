@@ -69,6 +69,7 @@ func main() {
 func buildInfo(b setup.LlamaBuild) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "llama_cpp_tag=%s\nllama_cpp_commit=%s\nsource=upstream llama.cpp release (Windows x64, CUDA)\n", b.Tag, b.Commit)
+	fmt.Fprintf(&sb, "backend=%s\n", setup.CUDA)
 	fmt.Fprintf(&sb, "cuda_version=%s\nmin_driver=%s\nmin_driver_ptx=%s\nmin_driver_cc12=%s\n",
 		b.Driver.CUDA, b.Driver.MinDriver, b.Driver.MinDriverPTX, b.Driver.MinDriverCC12)
 	fmt.Fprintf(&sb, "compute_caps=%s\nptx_from=%s\n", strings.Join(b.Driver.Native, " "), b.Driver.PTXFrom)

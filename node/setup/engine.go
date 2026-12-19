@@ -69,6 +69,9 @@ type EngineSettings struct {
 	// CUDADevice pins the engine to one card (CUDA_VISIBLE_DEVICES) when the machine has
 	// several (Choice.Several): the card's UUID. Empty: no pin.
 	CUDADevice string
+	// Device is the engine's own name for the card to run on ("Vulkan1", from --list-devices), for a
+	// Vulkan engine, which also lists integrated graphics. Empty: every device the engine sees.
+	Device string
 	// Speculative decoding (WithSpec): the mode, its --spec-type, the draft model file and
 	// --spec-draft-n-max. Spec empty: none.
 	Spec, SpecType, Draft string
@@ -158,6 +161,9 @@ func (e EngineSettings) Args() []string {
 	}
 	if e.Spec != "" {
 		args = append(args, "--spec-type", e.SpecType, "-md", e.Draft, "--spec-draft-n-max", strconv.Itoa(e.DraftMax))
+	}
+	if e.Device != "" {
+		args = append(args, "--device", e.Device)
 	}
 	if e.APIKeyFile != "" {
 		args = append(args, "--api-key-file", e.APIKeyFile)

@@ -51,6 +51,9 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
   `/dev/random` and `/dev/urandom` (not the rest of `/dev`, nor `/dev/shm`), and a scratch folder
   `engine-tmp` in the task's folder (`TMPDIR`, emptied for each run, the only place it may create
   files).
+  - **Vulkan engines:** a bundle whose `BUILD-INFO` says `backend=vulkan` (AMD cards; none is
+    released yet) gets the kernel's render nodes (`/dev/dri/renderD*`) instead of NVIDIA's files,
+    and may read `/dev/dri`, `/etc/vulkan` and `/etc/drirc`. Not tested on an AMD card yet.
   - **Launcher:** the pilot starts the engine through itself (`aisathome-node engine-exec`, its
     own executable): that process confines itself and then executes llama-server in place, so the
     engine keeps its pid. The pilot itself is never confined.
