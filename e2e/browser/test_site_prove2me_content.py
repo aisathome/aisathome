@@ -1668,7 +1668,7 @@ def test_overview_fits_a_phone_in_both_themes(site_pages, dist_url, theme):
 
 def test_home_links_to_the_science_and_prove2me(site_pages, dist_url, data):
     """The home page's science section names prove2me first with its page's accepted and open-leaf counts (the build's
-    records), links its page and the overview, and keeps Tau Ceti's line; the volunteer pitch and the live strip stay."""
+    records), links its page and the overview, and leaves the finished Tau Ceti to the overview; the volunteer pitch and the live strip stay."""
     k = _built_kpis(site_pages, dist_url)
     page = _page(site_pages, "fail")
     page.route("**/v1/projects/tauceti/science", lambda r: r.abort())
@@ -1688,10 +1688,7 @@ def test_home_links_to_the_science_and_prove2me(site_pages, dist_url, data):
     assert chart.locator("svg[role=img]").get_attribute("aria-label").startswith(f"{k['accepted']} proof")
     expect(chart.locator("tbody tr")).to_have_count(min(int(k["accepted"]), 10))
     expect(chart.locator("p.p2m-chart-numbers a")).to_have_attribute("href", "/science/prove2me/theorems/#theorems")
-    box = line.bounding_box()
-    tau = section.locator("[data-home-tauceti]")
-    if tau.count():
-        assert box["y"] < tau.bounding_box()["y"], "prove2me is not first"
+    expect(section).not_to_contain_text("Tau Ceti")
     expect(page.locator("[data-live-stats]")).to_have_count(1)
     section.locator("a[data-home-p2m-link]").click()
     page.wait_for_url(dist_url + PAGE)
