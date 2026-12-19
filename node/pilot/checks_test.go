@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -423,9 +424,9 @@ func TestSlowRefusalRemembered(t *testing.T) {
 	}
 	engines := 0
 	newEngine := r.d.NewEngine
-	r.d.NewEngine = func(cmd engine.Command, s setup.EngineSettings, onExit func(error, time.Duration)) Engine {
+	r.d.NewEngine = func(cmd engine.Command, s setup.EngineSettings, out io.Writer, onExit func(error, time.Duration)) Engine {
 		engines++
-		return newEngine(cmd, s, onExit)
+		return newEngine(cmd, s, out, onExit)
 	}
 	again := func(what string, wantTests int32, wantEngines int, says string) {
 		t.Helper()

@@ -228,7 +228,9 @@ type fakeEngine struct {
 	socket     string // the pilot's Unix socket for it (Windows): listen there instead
 	chunks     int
 	chunkDelay time.Duration
-	failRuns   int // call onExit this many times right away (an engine that keeps crashing)
+	failRuns   int       // call onExit this many times right away (an engine that keeps crashing)
+	failOutput string    // what each of those runs writes to out first
+	out        io.Writer // the engine's output, as the pilot gave it
 	onExit     func(error, time.Duration)
 	stopped    atomic.Bool
 	stuck      chan struct{} // when set, Run returns only once it is closed: an engine slow to stop
@@ -250,6 +252,7 @@ func (f *fakeEngine) Status() engine.Status {
 
 func (f *fakeEngine) Run(ctx context.Context) error {
 	for i := 0; i < f.failRuns; i++ {
+		io.WriteString(f.out, f.failOutput)
 		f.onExit(errors.New("exit status 1"), time.Millisecond)
 	}
 	if f.keyFile != "" {
@@ -383,8 +386,8 @@ func newRig(t *testing.T) *rig {
 		Log:     slog.New(slog.NewTextHandler(lockedWriter{&r.logm, r.log}, nil)),
 		Tick:    10 * time.Millisecond,
 		Now:     func() time.Time { return time.Now().Add(time.Duration(r.skew.Load())) },
-		NewEngine: func(cmd engine.Command, s setup.EngineSettings, onExit func(error, time.Duration)) Engine {
-			r.eng.port, r.eng.socket, r.eng.onExit, r.eng.keyFile = s.Port, s.Socket, onExit, s.APIKeyFile
+		NewEngine: func(cmd engine.Command, s setup.EngineSettings, out io.Writer, onExit func(error, time.Duration)) Engine {
+			r.eng.port, r.eng.socket, r.eng.onExit, r.eng.keyFile, r.eng.out = s.Port, s.Socket, onExit, s.APIKeyFile, out
 			return r.eng
 		},
 		AgentConfig: func(c *node.Config) {
@@ -713,6 +716,41 @@ func TestEngineFailure(t *testing.T) {
 	}
 }
 
+// An engine that ends before the pilot served: its last lines go to the pilot's log, which BOINC
+// uploads (engine.log is deleted with the slot folder), with each path cut to its last element.
+func TestEngineFailureLogsItsOutput(t *testing.T) {
+	r := newRig(t)
+	r.eng.failRuns = engineFailures
+	r.eng.failOutput = "load_backend: loaded CUDA backend from C:\\Users\\someone\\BOINC\\ggml-cuda.dll\r\n" +
+		"llama_model_load: error loading model: unable to allocate CUDA0 buffer\r\n" +
+		"main: exiting due to model loading error\r\n"
+	if res := wait(t, r.run(context.Background()), 10*time.Second); res.Reason != ReasonEngine {
+		t.Fatalf("result %+v, want engine", res)
+	}
+	logs := r.logs()
+	if n := strings.Count(logs, `msg="engine output" line="llama_model_load: error loading model: unable to allocate CUDA0 buffer"`); n != engineFailures {
+		t.Errorf("the engine's error is in the log %d times, want once per run (%d):\n%s", n, engineFailures, logs)
+	}
+	if strings.Contains(logs, "someone") || !strings.Contains(logs, `...\\ggml-cuda.dll`) {
+		t.Errorf("a path in the engine's output is not cut to its last element:\n%s", logs)
+	}
+}
+
+// Once the pilot served, the engine's output stays out of its log: it may tell of requests.
+func TestEngineOutputAfterServingStaysOutOfTheLog(t *testing.T) {
+	r := newRig(t)
+	ch := r.run(context.Background())
+	connected(t, r.gw)
+	for i := 0; i < engineFailures; i++ {
+		io.WriteString(r.eng.out, "srv  operator(): got exception: a request's text\n")
+		r.eng.onExit(errors.New("exit status 1"), time.Millisecond)
+	}
+	wait(t, ch, 10*time.Second)
+	if logs := r.logs(); strings.Contains(logs, "a request's text") {
+		t.Errorf("the engine's output after the pilot connected is in its log:\n%s", logs)
+	}
+}
+
 // An engine that keeps failing after the pilot served an answer: exit 0, so that BOINC validates
 // the result and the served work earns its credit; the close reason still says engine, and the
 // task's folder records that it served.
@@ -923,11 +961,11 @@ func TestEngineSandbox(t *testing.T) {
 	newEngine := r.d.NewEngine
 	scratch := filepath.Join(r.slot, engineScratchDir)
 	stale := true
-	r.d.NewEngine = func(c engine.Command, s setup.EngineSettings, onExit func(error, time.Duration)) Engine {
+	r.d.NewEngine = func(c engine.Command, s setup.EngineSettings, out io.Writer, onExit func(error, time.Duration)) Engine {
 		cmd, port = c, s.Port
 		_, err := os.Stat(filepath.Join(scratch, "left"))
 		stale = err == nil
-		return newEngine(c, s, onExit)
+		return newEngine(c, s, out, onExit)
 	}
 	os.Mkdir(scratch, 0o755)
 	os.WriteFile(filepath.Join(scratch, "left"), []byte("from a run that was killed"), 0o600)
