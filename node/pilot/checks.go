@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,14 +51,20 @@ var deviceLine = regexp.MustCompile(`^\s+(\S+): (.+) \((\d+) MiB, (\d+) MiB free
 // parseDevices returns the card to use from --list-devices' output: with CUDA the first device
 // listed (CUDA_VISIBLE_DEVICES leaves only the assigned card), with Vulkan pickVulkan's.
 func parseDevices(out []byte, b setup.Backend) (Device, error) {
-	devs := listedDevices(out)
+	return pickFor(b)(listedDevices(out))
+}
+
+// pickFor is how the backend chooses the card from those listed.
+func pickFor(b setup.Backend) func([]Device) (Device, error) {
 	if b == setup.Vulkan {
-		return pickVulkan(devs)
+		return pickVulkan
 	}
-	if len(devs) == 0 {
-		return Device{}, errNoGPU
+	return func(devs []Device) (Device, error) {
+		if len(devs) == 0 {
+			return Device{}, errNoGPU
+		}
+		return devs[0], nil
 	}
-	return devs[0], nil
 }
 
 // pickVulkan is the machine's one AMD card. Vulkan lists every GPU, integrated graphics too, which
@@ -130,17 +137,23 @@ const listDevicesWait = time.Minute
 // machine), never into the error: the pilot's log is shown on the project's public result page,
 // and a loader error names local paths (a failed start's error keeps only their last elements).
 // errNoGPU when the engine ran and listed none.
-func listDevices(ctx context.Context, cmd engine.Command, b setup.Backend, out io.Writer) (Device, error) {
+func listDevices(ctx context.Context, cmd engine.Command, b setup.Backend, pick func([]Device) (Device, error), out io.Writer) (Device, error) {
+	if pick == nil {
+		pick = pickFor(b)
+	}
 	ctx, cancel := context.WithTimeout(ctx, listDevicesWait)
 	defer cancel()
 	c := engine.Command{Path: cmd.Path, Args: []string{"--list-devices"}, Env: cmd.Env, Dir: cmd.Dir, Sandbox: cmd.Sandbox}
+	if b == setup.Vulkan {
+		c.Env = append(slices.Clip(c.Env), envListVerbosity) // on stderr: what is parsed stays as it was
+	}
 	var stdout syncBuffer // a process that cannot be stopped may still write after Run
 	err := engine.Run(ctx, c, &stdout, out)
 	listed := stdout.Bytes()
 	if out != nil {
 		out.Write(listed)
 	}
-	if d, perr := parseDevices(listed, b); perr == nil {
+	if d, perr := pick(listedDevices(listed)); perr == nil {
 		return d, nil
 	} else if err == nil {
 		return Device{}, perr
@@ -212,8 +225,8 @@ func checkCard(t setup.Tier, d Device) error {
 
 // speedTest is the installer's speed test against the engine at base, with its API key
 // (setup.SpeedTest).
-func speedTest(ctx context.Context, c *http.Client, base, key string) (setup.Speed, error) {
-	return setup.SpeedTest(ctx, setup.HTTPEngine{BaseURL: base, Client: c, Key: key}, setup.SpeedPromptTokens, setup.SpeedPredict)
+func speedTest(ctx context.Context, c *http.Client, base, key string, promptTokens, nPredict int) (setup.Speed, error) {
+	return setup.SpeedTest(ctx, setup.HTTPEngine{BaseURL: base, Client: c, Key: key}, promptTokens, nPredict)
 }
 
 // waitHealthy waits until the engine at base answers /health with 200 (it answers 503 while it

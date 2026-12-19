@@ -651,7 +651,7 @@ func TestListDevices(t *testing.T) {
 echo "ggml_cuda_init: found 1 CUDA devices" >&2
 printf 'Available devices:\n  CUDA0: NVIDIA GeForce RTX 4080 (16375 MiB, 15800 MiB free)\n'
 `)
-	if d, err := listDevices(context.Background(), ok, setup.CUDA, &out); err != nil || d != card4080 {
+	if d, err := listDevices(context.Background(), ok, setup.CUDA, nil, &out); err != nil || d != card4080 {
 		t.Fatalf("%+v %v", d, err)
 	}
 	if !strings.Contains(out.String(), "found 1 CUDA devices") {
@@ -660,18 +660,18 @@ printf 'Available devices:\n  CUDA0: NVIDIA GeForce RTX 4080 (16375 MiB, 15800 M
 	out.Reset()
 	bad := script("bad", `echo "/home/alice/boinc/projects/x/llama-server: error while loading shared libraries" >&2; exit 127
 `)
-	_, err := listDevices(context.Background(), bad, setup.CUDA, &out)
+	_, err := listDevices(context.Background(), bad, setup.CUDA, nil, &out)
 	if err == nil || strings.Contains(err.Error(), "alice") || !strings.Contains(out.String(), "alice") {
 		t.Errorf("err %v, log %q", err, out.String())
 	}
-	if _, err := listDevices(context.Background(), engine.Command{Path: filepath.Join(dir, "none")}, setup.CUDA, nil); err == nil || strings.Contains(err.Error(), dir) {
+	if _, err := listDevices(context.Background(), engine.Command{Path: filepath.Join(dir, "none")}, setup.CUDA, nil, nil); err == nil || strings.Contains(err.Error(), dir) {
 		t.Errorf("missing program: %v", err)
 	}
 	none := script("none", "echo 'Available devices:'\n")
-	if _, err := listDevices(context.Background(), none, setup.CUDA, nil); !errors.Is(err, errNoGPU) {
+	if _, err := listDevices(context.Background(), none, setup.CUDA, nil, nil); !errors.Is(err, errNoGPU) {
 		t.Errorf("no device listed: %v", err)
 	}
-	if _, err := listDevices(context.Background(), bad, setup.CUDA, nil); errors.Is(err, errNoGPU) {
+	if _, err := listDevices(context.Background(), bad, setup.CUDA, nil, nil); errors.Is(err, errNoGPU) {
 		t.Errorf("a failing engine is not one that lists no GPU: %v", err)
 	}
 }
