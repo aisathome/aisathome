@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -430,9 +431,9 @@ func probes(r *rig) *atomic.Int32 {
 func TestModelRefused(t *testing.T) {
 	newEngine := func(r *rig, started *atomic.Bool) {
 		orig := r.d.NewEngine
-		r.d.NewEngine = func(cmd engine.Command, s setup.EngineSettings, onExit func(error, time.Duration)) Engine {
+		r.d.NewEngine = func(cmd engine.Command, s setup.EngineSettings, out io.Writer, onExit func(error, time.Duration)) Engine {
 			started.Store(true)
-			return orig(cmd, s, onExit)
+			return orig(cmd, s, out, onExit)
 		}
 	}
 	t.Run("sha256", func(t *testing.T) {

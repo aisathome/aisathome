@@ -165,8 +165,8 @@ type Engine interface {
 type Deps struct {
 	Log          *slog.Logger // the pilot's and the agent's log (BOINC uploads stderr: keep it free of secrets)
 	EngineOutput io.Writer    // llama-server's output; nil discards it
-	// NewEngine returns the engine for cmd; default: an engine.Supervisor.
-	NewEngine func(cmd engine.Command, s setup.EngineSettings, onExit func(error, time.Duration)) Engine
+	// NewEngine returns the engine for cmd, with its output to out; default: an engine.Supervisor.
+	NewEngine func(cmd engine.Command, s setup.EngineSettings, out io.Writer, onExit func(error, time.Duration)) Engine
 	Tick      time.Duration // how often the pilot checks its exit rules; default 1 s
 	// Parent is the parent's pid (the wrapper), which changes when the wrapper is gone; default
 	// os.Getppid on Linux, and on Windows (which never gives an orphan a new parent) the wrapper's
@@ -273,8 +273,12 @@ type pilotRun struct {
 	cmd     engine.Command
 
 	// From makeEngine, makeAgent and startEngine. mu guards exits and lastExit.
-	mu         sync.Mutex
-	exits      int
+	mu    sync.Mutex
+	exits int
+	// tail is the end of the engine's output since its last exit; serving is set once the pilot
+	// connects (serve): from then on the output may tell of requests, and stays out of the log.
+	tail       engineTail
+	serving    atomic.Bool
 	lastExit   error // why the engine last ended or could not start (its sandbox, say)
 	engineDown chan struct{}
 	eng        Engine
@@ -638,6 +642,14 @@ func (r *pilotRun) engineExited(err error, in time.Duration) {
 	r.exits++
 	r.lastExit = err
 	r.log.Warn("engine ended", "err", err, "restart_in", in, "count", r.exits)
+	// Before it served, the engine's own last lines are the only account of why it ended that
+	// reaches the project (engine.log goes with the slot folder): a start that fails every time
+	// ("exit status 1": a model, memory or socket error) is otherwise not diagnosable.
+	if tail := r.tail.take(); tail != "" && !r.serving.Load() {
+		for _, l := range strings.Split(tail, "\n") {
+			r.log.Warn("engine output", "line", l)
+		}
+	}
 	if r.exits == engineFailures {
 		close(r.engineDown)
 	}
@@ -648,12 +660,16 @@ func (r *pilotRun) makeEngine() {
 	r.engineDown = make(chan struct{})
 	newEngine := r.d.NewEngine
 	if newEngine == nil {
-		newEngine = func(cmd engine.Command, s setup.EngineSettings, onExit func(error, time.Duration)) Engine {
-			return engine.New(cmd, engine.Options{Output: r.d.EngineOutput, Log: r.log.With("part", "engine"),
+		newEngine = func(cmd engine.Command, s setup.EngineSettings, out io.Writer, onExit func(error, time.Duration)) Engine {
+			return engine.New(cmd, engine.Options{Output: out, Log: r.log.With("part", "engine"),
 				OnExit: onExit, PreStart: s.CheckPort, StopWait: 2 * time.Second})
 		}
 	}
-	r.eng = newEngine(r.cmd, r.s, r.engineExited)
+	out := io.Writer(&r.tail)
+	if r.d.EngineOutput != nil {
+		out = io.MultiWriter(r.d.EngineOutput, &r.tail)
+	}
+	r.eng = newEngine(r.cmd, r.s, out, r.engineExited)
 }
 
 // makeAgent makes the node agent that will serve the gateway from the engine; it does not run yet.
@@ -730,6 +746,7 @@ func (r *pilotRun) awaitReady(ctx context.Context) (Result, bool) {
 func (r *pilotRun) serve(ctx context.Context) Result {
 	actx, stopAgent := context.WithCancel(context.Background())
 	agentDone := make(chan error, 1)
+	r.serving.Store(true)
 	go func() { agentDone <- r.agent.Run(actx) }()
 	r.log.Info("pilot started", "agent", node.AgentVersion(), "tier", r.tier.Name, "max_serve", r.o.MaxServe, "idle_exit", r.o.IdleExit)
 

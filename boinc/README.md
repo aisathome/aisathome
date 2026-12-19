@@ -190,7 +190,11 @@ that name, so the name must not appear either: `job.xml` passes the logical name
 rather than `boinc_resolve(credential)`, which the wrapper would print resolved, and the pilot
 follows BOINC's soft-link file itself and names no file in its errors. The pilot's own log
 (stderr) holds no secrets for the same reason; llama-server's output goes to `engine.log` in the
-task folder, which is not uploaded.
+task folder, which is not uploaded. When the engine ends before the pilot connected (a start that
+fails), the pilot logs its last lines (at most 20, 2 KiB) as `engine output`, each absolute path
+cut to its last element: the slot folder is deleted with the task, so they are the only account of
+why that reaches the project. Once the pilot has connected the engine's output stays out of the
+log, because it may tell of requests.
 
 **What a work unit can make the pilot read and send.** A work unit is not signed, and its input
 files can be anything its maker chose. So the pilot follows a link to the credential (BOINC's

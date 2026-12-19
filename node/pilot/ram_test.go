@@ -4,6 +4,7 @@ package pilot
 import (
 	"context"
 	"encoding/xml"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -193,9 +194,9 @@ func TestPilotCacheFromClientPrefs(t *testing.T) {
 	r.o.IdleExit = 200 * time.Millisecond
 	got := -1
 	newEngine := r.d.NewEngine
-	r.d.NewEngine = func(cmd engine.Command, s setup.EngineSettings, onExit func(error, time.Duration)) Engine {
+	r.d.NewEngine = func(cmd engine.Command, s setup.EngineSettings, out io.Writer, onExit func(error, time.Duration)) Engine {
 		got = s.CacheRAMMiB
-		return newEngine(cmd, s, onExit)
+		return newEngine(cmd, s, out, onExit)
 	}
 	if res := wait(t, r.run(context.Background()), 10*time.Second); res.Reason != ReasonIdle {
 		t.Fatalf("%+v", res)
