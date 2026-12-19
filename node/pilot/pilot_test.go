@@ -762,7 +762,7 @@ func TestEngineFailureAfterServing(t *testing.T) {
 	r.gw.until(t, "the answer to end", func() bool { return r.gw.done["one"] == protocol.TypeDone })
 	time.Sleep(200 * time.Millisecond) // the agent counts the answer after its last chunk
 	for i := 0; i < engineFailures; i++ {
-		r.eng.onExit(errors.New("exit status 1"), time.Millisecond)
+		r.eng.onExit(errors.New(`fork/exec C:\Users\Alice Smith\BOINC\llama-server.exe: not found`), time.Millisecond)
 	}
 	res := wait(t, ch, 10*time.Second)
 	if res.Reason != ReasonEngine || res.Code != 0 {
@@ -771,8 +771,11 @@ func TestEngineFailureAfterServing(t *testing.T) {
 	if got := r.gw.closeReason(t); got != "pilot: engine" {
 		t.Errorf("close reason %q", got)
 	}
-	if s := r.summary(); s.Reason != ReasonEngine || s.Requests != 1 {
+	if s := r.summary(); s.Reason != ReasonEngine || s.Requests != 1 || !strings.Contains(s.Error, "llama-server.exe: not found)") || strings.Contains(s.Error, "Alice") {
 		t.Errorf("summary %+v", s)
+	}
+	if logs := r.logs(); strings.Contains(logs, "Alice") {
+		t.Errorf("the log names the account:\n%s", logs)
 	}
 	if _, err := os.Stat(r.o.Checkpoint + ".served"); err != nil {
 		t.Errorf("no record that the task served: %v", err)
