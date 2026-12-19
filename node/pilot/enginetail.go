@@ -3,10 +3,32 @@ package pilot
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 	"sync"
 	"unicode"
 )
+
+// userDir matches a home folder's owner in a path, with the separator after it: C:\Users\<name>\,
+// /home/<name>/, /Users/<name>/. The name may hold spaces or quotes ("Alice Smith", "O'Connor"), so it
+// runs to the next separator, not to the next space.
+var userDir = regexp.MustCompile(`(?i)\b(Users|home|Documents and Settings)([\\/])[^\\/\r\n]+([\\/]|$)`)
+
+// scrubPaths makes one line of engine output fit for the public log: home folders' owners become
+// <user>, absolute paths are cut to their last element (basePaths), and then every word that still
+// holds a path separator keeps only its last element, so that a relative path or the rest of a path
+// split at a space names no folder.
+func scrubPaths(l string) string {
+	l = basePaths(userDir.ReplaceAllString(l, "$1$2<user>$3"))
+	f := strings.Fields(l)
+	for i, w := range f {
+		rest := strings.TrimPrefix(strings.TrimPrefix(w, `...\`), ".../") // basePaths' own mark stays
+		if j := strings.LastIndexAny(rest, `\/`); j >= 0 && j < len(rest)-1 {
+			f[i] = rest[j+1:]
+		}
+	}
+	return strings.Join(f, " ")
+}
 
 // Engine output kept for the pilot's log: the last engineTailLines lines, at most engineTailBytes.
 // BOINC uploads the pilot's stderr and shows it on the public result page, where the 64 KiB the
@@ -53,6 +75,14 @@ func (t *engineTail) take() string {
 	lines := strings.Split(string(b), "\n")
 	if cut && len(lines) > 1 {
 		lines = lines[1:]
+	} else if cut {
+		// one line longer than the limit: its start is cut inside a word, which may be part of a path
+		// (a user name), so the first word goes too
+		if i := strings.IndexAny(lines[0], " \t"); i >= 0 {
+			lines[0] = lines[0][i+1:]
+		} else {
+			lines = nil
+		}
 	}
 	if len(lines) > engineTailLines {
 		lines = lines[len(lines)-engineTailLines:]
@@ -66,7 +96,7 @@ func (t *engineTail) take() string {
 			return -1
 		}, l)
 		if l = strings.TrimSpace(l); l != "" {
-			out = append(out, basePaths(l))
+			out = append(out, scrubPaths(l))
 		}
 	}
 	return strings.Join(out, "\n")
