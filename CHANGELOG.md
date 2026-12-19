@@ -7,6 +7,345 @@ and **(site)** are live on aisathome.org once deployed.
 
 ## [Unreleased]
 
+## [v0.10.0] — 2026-12-19
+
+The BOINC pilot now runs on Windows, and a pilot whose engine fails at start writes the engine's last
+lines to the task's log, so a failure on a volunteer's machine says why. The node's state files survive a
+crash or power loss mid-write, the diagnostics bundle redacts every credential the gateway issues, and
+quitting the Windows tray asks whether to stop the engine too. The release adds a new asset, the Windows
+engine bundle the BOINC pilot's Windows app versions are made from. The engine (llama.cpp) and the model
+files are the same as in v0.9.0, so an update downloads nothing large. The gateway changes in this
+release are already live on aisathome.org.
+
+### Added
+
+- **A banned BOINC volunteer with a real address gets one email: the rule and how to appeal.**
+  `aisathome-gateway accounts ban <id> "<rule>"` records the rule; each BOINC user linked to the
+  account gets one plain-text line saying it was banned on that day for breaking that rule, that a
+  person decided it, and that an appeal goes to contact@aisathome.org within 30 days (by the date),
+  as the BOINC project's terms of use (§6) say. Holds never send it, a ban sends it at most once, and
+  pseudonymous `nomail` addresses get nothing. The gateway keeps no address: the bridge reads it from
+  BOINC's user table and posts it (`GET`/`POST /v1/connectors/{id}/ban-notices`), and the gateway
+  sends it through its sign-in mail's SMTP server and logs only the BOINC user id. Off unless the
+  connector's `ban_notices` is on; an account linked to a BOINC user can only be banned with the
+  rule. (gateway)
+- **BOINC pilot credit counts on the site once it is final.** Within a minute of a pilot's credit
+  becoming final (a day after it ends), the gateway adds that number once to its ledger: the
+  account's today and total, the network page's totals and, with a username, the leaderboard and
+  `/stats/` (`user.gz`, `host.gz`, `tables.xml`; at their next hourly rebuild). A pilot's answers still never count as a node's,
+  withheld credit adds nothing, and the 150,000 cap per pilot stands. Each BOINC computer an
+  account's pilots ran on is one host of that account in `host.gz`, with the ledger's own number.
+  An unclaimed BOINC user's credit counts as anonymous and moves to the person's account when they
+  claim it. Pilots whose credit was final before the upgrade are added at the first pass after it,
+  as credit of that day. (gateway)
+- **A BOINC task your computer never reported still gets its credit.** When the computer goes away
+  before the BOINC client reports a pilot (it crashed, was rebooted into another system, or
+  detached), BOINC times the task out and granted nothing, although the pilot had served. After the
+  deadline, the bridge now grants the gateway's final credit for it through BOINC's own credit code,
+  once, to the BOINC host and user the pilot ran for; withheld or zero credit still grants nothing.
+  (boinc)
+- **"Run on BOINC" asks you to accept the BOINC project's terms of use.** With the connector's
+  new `terms_url` set, the form has an unticked box linking to the terms, and the BOINC bridge
+  passes the consent to `create_account.php` (`consent_flag` and `source`), so BOINC records it
+  and a project that requires consent for new accounts accepts them. (gateway)
+- **"Show my BOINC password".** A BOINC account made with "Run on BOINC" without a chosen password
+  now has one you can see: the button on the BOINC card asks the bridge, which derives the password
+  it chose, checks it with BOINC and answers it. The page shows it once, with your login and where to
+  sign in to change the password or the address; it is never stored or logged. At most 3 a day; once
+  the password was changed on the BOINC site it is "not available". The bridge's new `password_secret_file` keeps those passwords
+  through a new connector key. (gateway, bridge)
+- **The BOINC pilot runs on Windows.** A `windows_x86_64` app version can be laid out
+  (`boinc/app-version.sh --platform windows_x86_64`) from BOINC's pinned Windows wrapper, the
+  Windows node, `boinc/job-windows.xml` and a new release asset, the Windows engine bundle
+  (`aisathome-node-bundle-windows-amd64.tar.xz`, the pinned upstream llama.cpp CUDA build). On
+  Windows the pilot completes the environment the wrapper leaves out, tells the wrapper's end by a
+  handle, keeps the engine's key file to its owner, and runs llama-server at low integrity in a
+  Job object of one process, with the task's account key and credential hidden from it, reached
+  over a Unix socket that only the volunteer's account can use (a loopback port is not exclusive on
+  Windows); it has no drain, since the wrapper ends tasks there at once. (node)
+- **The task queue claims by campaign priority, and an operator can reorder it after posting.** A
+  campaign (the value of a project's `campaign_labels`, else its `campaign_auto_finish` labels) can
+  get a priority from -1000 to 1000, higher claimed first: after requeued tasks and before a task's
+  own `order`. A campaign without a record ranks 0, so the claim order stays as before until one is
+  set. A record without a number takes its class's default (trial 0, bench -100, probe -200; a
+  `bench-` id is a bench), so trials go before benches. `PUT`/`DELETE
+  /v1/projects/{id}/campaigns/{campaign}/priority` and `POST .../tasks/{task}/order` change it with
+  the project's key and are logged with who and why. The harness's `queuectl` is the command line,
+  and its slot gate sorts by the new order. (gateway, harness)
+- **`/v1/stats/pressure` says what limits science now.** `now.limit` names the limit that binds
+  while science tasks wait: the runner pool, workers that get no task, the slot gate while the
+  pilots' demand asks for none, `max_pilots`, the spend cap, the mint rate, pilots no machine takes
+  (by tier), a connector that stopped asking, or none. `now.limit_reason` gives one line with the
+  numbers. `now` also has the counts behind it: tasks queued and leased, runner workers active,
+  waiting at their gate and idle, and the pilots' demand summed over the connectors (needed,
+  target, wanted, unsent and stale, bound, open, per tier). Public-queue projects only, as before.
+  The network page shows the limit in one line. (gateway) (site)
+- **Sessions per slot, measured.** The gateway measures how many science sessions one GPU slot
+  serves (leased tasks over busy slots, 30-minute average, at most `sessions_per_slot`, and no
+  more than now while workers wait at their slot gate). A connector with `sessions_per_slot_mode`
+  `measured` sizes its pilots by it, times `target_utilisation` (0.85), and `reach` counts the same
+  number. The default, `configured`, is unchanged; the demand answer, `now.pilots` and the log
+  carry both modes' numbers so they can be compared first. (gateway)
+- **The BOINC bridge reports its hosts.** With `host_report` on, the bridge counts the hosts that
+  contacted the scheduler lately: running a pilot, idle and able to run one, or not by reason (GPU
+  memory, compute capability, driver, platform, beta only, no NVIDIA card). Counts only. The
+  gateway shows them in `now.pilots.hosts` and names `no_eligible_hosts` when pilots wait unsent
+  and no idle host fits. (bridge) (gateway)
+- **A page for running AIs@home in BOINC.** `/node/boinc/` gives the project URL to attach in BOINC
+  Manager, what a task does and needs (Linux or Windows 10/11; RTX 50 cards on Linux only), how to
+  join, and how BOINC differs from the standalone node. The home page, `/node/`, the FAQ, the docs
+  and `llms.txt` link to it. The FAQ answers more questions (what AIs@home is, what a GPU needs,
+  the science, Petals) and carries them as structured data; `llms.txt` takes its proof and
+  pull-request counts from the build's records. (site)
+- **A proved theorem's page shows the theorem as prove2me states it.** Each page under
+  /science/prove2me/theorems/ now has the Lean statement (comments left out), prove2me's
+  plain-language statement where it has one, the source paper's title and arXiv link, and its
+  topics, from a snapshot of prove2me's public theorem pages that keeps only statements under its
+  Apache-2.0 terms. With the paper known, the title and description name the result and its paper
+  ("Lemma 3.3, <paper> – Lean 4 proof"). Each page has breadcrumbs (also as BreadcrumbList
+  JSON-LD), links to the next newer and older proof and to the other proofs of the same Lean
+  namespace, and its CreativeWork JSON-LD is based on the paper too. (site)
+- **A project's own view of a running task lists its model calls.** `live.calls` in `GET
+  /v1/projects/{id}/tasks/{task}` gives each counted call's end, time, model and the serving node
+  as a pseudonym of the project, so a project can tell which node served which step. Never in a
+  task list or a public view, and never a node id. (gateway)
+
+### Changed
+
+- **The account page is simpler: two settings instead of four, in three sections.** "You" (username,
+  email), "Use AIs@home" (chat, today's tokens, API keys, where your requests run) and "Contribute"
+  (what your machines serve, your nodes, BOINC with its pilots). **What your machines serve**,
+  "Science only" or "Science, chat and API", is one setting for nodes and BOINC pilots alike;
+  choosing chat and API accepts the operator terms, as before. It replaces the operator terms card
+  and the pilots' own switch, which could contradict each other. **Where your requests run**, "Any
+  node", "My nodes first" or "Only my nodes", is one account setting that every API key follows,
+  requests with tools included; the per-key box "Run requests through nodes operated by other
+  people" is gone. Every existing account starts at "Science only" and the page asks it to choose once;
+  an account with a key whose box was unticked gets "Only my nodes", and the page says why.
+  `PATCH /v1/account/settings` takes `{"serve": "science" | "chat"}` and answers whether the machines
+  serve chat now (`serves_chat`); `chat_on_pilots: false` still chooses science only, but
+  `chat_on_pilots: true`, which covered the pilots only, is refused unless chat is chosen already. Nodes are deleted with "Delete" (and a confirmation), their ids
+  moved to a details line; numbers have thousands separators; "Claim" shows only before a BOINC
+  account is linked, "Update the key" after. (gateway)
+- **A 24 GB card can get the big tier for work the standard tier can do.** With pilot tiers, the
+  demand used to ask for such work only in the standard tier, so a 24 GB BOINC host got the 16 GB
+  model with the short context. The pilots it asks for now are shared between that tier and every
+  larger one, one pilot per unit of work and never one in each tier, so a 16 GB card still finds
+  standard pilots and no pilot is made twice. A chat pilot gets the largest tier its host has run a
+  pilot of, and the BOINC bridge makes it in that tier's app. Big pilots left unsent while only
+  16 GB cards ask for work no longer make the connector count as bringing no pilots. (gateway)
+- **Chat headroom pilots go only to volunteers who opted in to chat.** The pilots a connector keeps
+  for people's chats and API calls (`chat_headroom`) are now chat pilots, each made for one host
+  that ran a pilot and whose user's account chose science, chat and API, and the BOINC bridge
+  assigns each one's work unit to that host (`create_work --target_host`). A volunteer who signed up
+  for science only no longer gets them; ordinary science pilots still go to any host. The demand
+  counts chat pilots apart, in `chat`. The pilot validator now finds the pilot of a result BOINC
+  made for assigned work. (gateway, bridge)
+- **BOINC volunteers learn that the first task downloads about 15 GB once.** The credit page's
+  "What runs on my machine?" and the attach steps on the account page say that the first task
+  downloads the app and the model, can look stuck for 5 to 30 minutes while it does, and that
+  later tasks start in about a minute. (site, gateway)
+- **"Run on BOINC" makes the account with your real email address, so your credit adds up across
+  BOINC projects.** BOINC's cross-project id comes from the address, so statistics sites and
+  Gridcoin join our credit to your other projects only when the address is the same. The form asks
+  for the address, starting with your verified contact address. An address the gateway already
+  knows is yours (that one, or the address an email account signs in with) is used at once; any
+  other gets a six-digit code by email first, so nobody can put someone else's address on our
+  project. Without email sign-in configured, only a known address is taken. If our BOINC project
+  already has an account with that address, the card offers to link it with its BOINC password,
+  which goes to BOINC as its hash only. "Claim" takes the email and password as well as the account
+  key. Without a chosen password the bridge still makes one, "Show my BOINC password" still shows
+  it (type the account's address), and BOINC's own password reset works too. New links never get a
+  made-up address; old ones keep it, and their card says their credit stays apart from your other
+  BOINC projects, with the steps to change the address. The bridge answers `"reason":
+  "email_taken"` for an address that has a user already (science database migration 8). (gateway)
+- **A config key the gateway does not know stops it instead of becoming a default.** A misspelt
+  setting (`state_dri`, `accounts.emial`) used to be ignored without a word; now the gateway does
+  not
+  start, a reload keeps the config in use, and the operator commands (`accounts`, `keys`) stop, each
+  naming every such key by its path, never an API key or node token. `aisathome-gateway -config
+  gateway.json -check` reads the file the same way and exits: run a new release with it against the
+  config in use before replacing the running gateway. Removed fields that were accepted before
+  (`min_trust`, `trust`, ...) still are. (gateway)
+- **Every config key is in the docs.** `docs/gateway.md` now describes `gateway_id`,
+  `max_nodes_per_token`, `default_max_tokens`, `max_max_tokens`, `first_chunk_timeout_seconds`,
+  `idle_timeout_seconds`, a key's `tokens_per_day` and `user_limits`, and the accounts' `limits`,
+  `cookie_domain` and `chat_url`; a test fails when a key is added without being named there. (docs)
+- **The credit page answers BOINC crunchers.** It says that accounts on the BOINC project have a
+  cross-project id (standalone nodes have none) and that Gridcoin comes later, after a whitelist
+  vote; describes the replay checks, with withholding off by default; and adds short answers on
+  why a task can show 0 credit, how BOINC credit relates to the site's, what a task runs on the
+  machine, credit per hour, and held hosts with withheld credit. (site)
+- **The prove2me pages are never built from an old copy of the records.** The site's build reads
+  the gateway's public prove2me records and now fails, naming the URL and the cause, when it cannot;
+  it no longer falls back on a copy committed to the repository, which was weeks old. A deploy that
+  cannot reach the gateway leaves the site as it was. (site)
+- **A proved theorem's page has a short title and a plain description.** Each page under
+  /science/prove2me/theorems/ is titled with the theorem's name and "– Lean 4 proof" (or "– Lean 4
+  theorem" for a reuse) in at most 60 characters, naming the leaf only where two titles would be the
+  same. Its description is the theorem's name, then who proved it and when prove2me accepted it, in
+  at most 155 characters. (site)
+- **Quitting the Windows tray asks whether to stop the engine too.** **Quit tray** in the tray menu
+  used to close the icon and leave the node running, so the GPU stayed busy with no icon to stop it.
+  Now **Quit...** asks, as BOINC Manager does on exit: Yes (the default) stops the engine, which
+  frees the GPU, then closes the icon; No closes the icon and the node keeps running; Cancel keeps
+  it. When the engine cannot be stopped the tray says why and stays. The installer's `aisathome-tray
+  -quit` still closes the tray without asking. (node)
+
+### Fixed
+
+- **"Only my nodes" and "Science only" hold everywhere.** A request already waiting for a node when
+  its account saves "Only my nodes" no longer goes to someone else's node once a slot frees, nor
+  waits past its deadline for a slot it stopped science for there.
+  "Science only" now holds for nodes on a gateway with `chat_rules_off` too, as it did for pilots
+  (creating a node there chooses chat, as the form now says), and choosing chat there no longer
+  records an acceptance of operator terms the page did not show. A node
+  link that expires while it is approved no longer leaves chat on for the account's other machines,
+  and one approved just before a withdrawal no longer undoes it.
+  A model served only by science-only nodes or pilots is refused as `science_only`, not
+  `operator_terms` or probation. The BOINC card and its Run and Claim forms say what that
+  connector's pilots serve, pilots of a connector without a card show in "Your other pilots" (on
+  the waitlist too), and each Copy button copies its own attach command. (gateway)
+- **An older release no longer drops what a newer one wrote in the accounts file.** The file is
+  written whole at every change, so a gateway or an `accounts` command from an older release, after
+  a rollback or with an old binary left on the server, wrote it back without the keys it did not
+  know: a consent or a setting was gone without an error. Such a file is now read and not written:
+  accounts, keys and node tokens keep working, every change fails with a message saying why, and the
+  gateway logs it at start. (gateway)
+- **A guard's hold that the accounts file did not take survives a restart.** It was held in memory
+  only; it is now also kept in `state_dir/unrecorded-holds.json` until the file takes it. (gateway)
+- **The accounts file is read and written less.** A call that changes nothing (a sign-in again)
+  writes nothing, the gateway's check for an operator's change parses the file only when its bytes
+  changed, and an account is found by its id without a scan. (gateway)
+- **The BOINC bridge asks about a pilot the gateway does not know once an hour, also for an older
+  credit file.** Checking a credit file written by a bridge from before "withheld" retried every
+  five minutes for as long as the gateway answered 404; a new file already waited an hour. (bridge)
+- **A BOINC pilot's runtime estimate is hours, not 526 days.** The work unit's `rsc_fpops_est`
+  goes from 5e17 to 1.4e14, so the client estimates at most the pilot's 4 hours (3.5 hours on a
+  host without a CPU benchmark, less on most) instead of months on a 2-day deadline. The pilot no
+  longer pushes the client into running it ahead of the volunteer's other projects' GPU work or
+  skews their work fetch, and hosts with other GPU work queued can now get a pilot.
+  `rsc_fpops_bound` goes from 1e19 to 1e22 so the client's time limit stays far above a pilot's run.
+  (bridge)
+- **A guard gives the same tool call the same verdict every time.** The strings in a call's arguments
+  were collected in Go's map order, which differs from run to run, and joined into one command text,
+  where a line continuation joins a string to the next: a call with nested objects could be stopped
+  on one run and pass on another. An object's strings are now taken by key. (gateway)
+- **An unreadable model-check results file no longer switches withholding off for 3 days.** The
+  gateway started afresh, which restarted the days of observing before `model_check.withhold` takes
+  effect, so failing nodes were not held. With `withhold` on, it now stops at start and names the
+  file; with it off it still starts afresh. (gateway)
+- **A node with two models counts its slots once.** Its models share the node's slots, but
+  `/v1/stats` added them up, and the node's status on the account page could not say busy until
+  that sum was reached. Both now take the largest model's count, as routing already did. (gateway)
+- **Long non-streaming answers no longer fail.** A non-streaming answer was cut at 2 MiB as the
+  engine streamed it, about 8,500 tokens. The gateway then counted the node as having sent "more
+  output than requested", blamed it and redid the request on another node, which failed the same
+  way. A non-streaming answer now has the same budget as a stream, set by its `max_tokens`. A node
+  that sends more than that is still stopped, blamed and replaced. An answer that does not fit in
+  the buffers its node shares is redone elsewhere without blaming the node. (gateway)
+- **State files survive a crash or power loss mid-write.** The node's config (`node.json`, which
+  holds its token), its status file, the BOINC pilot's progress files, and the gateway's
+  model-check and replay-check results and credit corrections were written through a fixed
+  `.tmp` name and renamed without being flushed to disk. A crash could leave an empty or partial
+  file, and two writers could write into each other's temporary file. Every one now goes through
+  one writer that flushes first and gives each write a temporary file of its own. (node, gateway)
+- **Whether a node's answer is guarded is decided under the routing lock.** The check that the
+  answering node is the requester's own (whose answers are not guarded) read the node's routing
+  state without the lock that the periodic sweep writes it under; it could race with a linked node
+  being confirmed. (gateway)
+- **A BOINC pilot whose engine fails at start says why.** llama-server's output went only to
+  `engine.log` in the task's folder, which BOINC deletes when the task ends, so a host whose
+  engine ended at every start left nothing but `exit status 1` on the result page. Before the
+  pilot connects, each engine exit now adds the engine's last lines to the task's log, with every
+  path cut to its file name; after it connects, the engine's output stays out of it. (node)
+- **A reload names the settings it does not apply.** SIGHUP applies keys, node tokens, projects and
+  connectors and read every other setting without using it, while the log said only "config
+  reloaded". A reload that finds another setting changed now logs a warning naming those keys,
+  which take effect at the next restart. (gateway)
+- **Science capacity can grow past the GPUs online.** `GET /v1/stats/pressure` gains `now.reach`
+  and `now.pilot_slots`. `reach` is the science sessions the open tasks could keep busy on the
+  slots online plus the pilots the connectors can still bring: what is left under `max_pilots`,
+  `mint_per_hour` and the spend cap, and pilots already on their way. A runner pool sized by
+  `demand` (min(open tasks, slots online)) never grew beyond the GPUs online. Pilots were asked for
+  only for the workers beyond those GPUs, so tasks waited while no pilot was wanted. A runner pool
+  sized by `reach` grows until pilots are asked for. A connector brings no pilots in that count
+  while it has not asked for its demand for 10 minutes. It also brings none for 3 hours after one
+  of its pilots was left unsent for 30 minutes, unless a machine takes a pilot meanwhile. `demand`
+  is unchanged. (gateway)
+- **The site's build reads every record or fails.** Reading the gateway's prove2me records, it stopped
+  at 20 pages of a list (10,000 tasks) or at a cursor seen before, and it left out a row it could not
+  parse, then published history and GPU-hour totals with those records missing. It now reads up to
+  200 pages and fails, naming the page and why, when a list cannot be read whole, so a deploy keeps
+  the site it serves. The browser's live view still shows what it can read. (site)
+- **A prove2me record and a leaf's page say "UTC" once.** Their "As of" line added UTC after a time
+  that already ends in it. The site's build check now fails on a doubled UTC. (site)
+- **The usage log's replay at start reads past a damaged line.** A line longer than 1 MiB stopped
+  it without a word, so today's and all-time statistics and the history missed every record after
+  it. Such a line, and one that is not a record, is now skipped and counted in the log, and a read
+  error or an unreadable file is logged. (gateway)
+
+### Security
+
+- **The gateway and the node are built with Go 1.27.5.** Go 1.27.4 has six standard library
+  advisories that reach the gateway's code and that 1.27.5 fixes. Five let a peer make a server
+  spend memory or processor time: in `net/http`
+  ([GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052),
+  [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051),
+  [GO-2026-7037](https://pkg.go.dev/vuln/GO-2026-7037)), `mime/multipart`
+  ([GO-2026-7039](https://pkg.go.dev/vuln/GO-2026-7039)) and `encoding/json`
+  ([GO-2026-7038](https://pkg.go.dev/vuln/GO-2026-7038)). The sixth is about confidentiality:
+  with [GO-2026-7049](https://pkg.go.dev/vuln/GO-2026-7049), an `https://` proxy that a `net/http`
+  client sends its requests through could read the content of HTTPS requests, after a plain HTTP
+  request to the same host went through it. That concerns a gateway or node whose outgoing
+  requests are set to go through such a proxy; one without a proxy is not affected by it. The Go
+  modules are unchanged. (gateway, node)
+- **The diagnostics bundle redacts every credential the gateway issues.** `aisathome-node diagnose`
+  used to hide only an account node's token; now a token of a node without an account, a pilot's
+  credential, an API key and a config node token are redacted too, by the gateway's own grammar,
+  and so is a token kept in `token.env` beside `node.json`, in any form. (node)
+- **A private key written on one line is redacted whole.** The placeholder for a private key block
+  kept the block's first and last lines as its armour. When the block had no line breaks of its own
+  (a JSON key file's escaped `\n`, an `.env` value) or key data on an armour's line, those "lines"
+  held the key, and it reached the node. The placeholder is now built from the armour labels alone.
+  (gateway)
+- **Public task text refuses a node token without an account also when it is glued to a word.**
+  The check matched an account node's token (`nt-n-…`) right after a letter or digit, but a token
+  of a node without an account (`nt-a-…`) only after a word boundary. (gateway)
+
+### Known issues
+
+- **The Windows installer is still not code-signed.** SmartScreen, Defender or the browser may warn
+  when you download or start it. Check its SHA-256 against `SHA256SUMS`, then choose **More info →
+  Run anyway**. (node)
+- **The BOINC pilot's changes need new app versions.** A BOINC project serves them only once it
+  publishes new app versions made with `boinc/app-version.sh` from this release's files. (node, boinc)
+
+### Updating a node
+
+**Linux:** run the one-line install again; it finds the installed node and updates it, keeping its
+settings, token, model file and start at boot:
+
+```
+curl -fsSL https://aisathome.org/node.sh | sh
+```
+
+Or by hand:
+
+```
+u=https://github.com/aisathome/aisathome/releases/download/v0.10.0
+curl -fLO $u/aisathome-node-bundle-linux-amd64.tar.xz && curl -fLO $u/SHA256SUMS \
+  && grep ' aisathome-node-bundle-linux-amd64.tar.xz$' SHA256SUMS | sha256sum -c - \
+  && tar -xJf aisathome-node-bundle-linux-amd64.tar.xz \
+  && cd aisathome-node-bundle-linux-amd64 && sudo ./install.sh
+```
+
+The model files are unchanged, so nothing large is downloaded.
+
+**Windows:** download `AIsAtHome-node-setup-v0.10.0.exe` (or `AIsAtHome-node-setup.exe`, the same
+file) and `SHA256SUMS` from the release, check the hash (`Get-FileHash
+AIsAtHome-node-setup-v0.10.0.exe` in PowerShell), and run it over the installed node.
+
 ## [v0.9.0] — 2026-12-06
 
 v0.8.0 was tagged but never published, so this release comes after v0.7.0 for every node. A node
@@ -1680,7 +2019,8 @@ https://aisathome.org/node/
 
 **Full changelog:** https://github.com/aisathome/aisathome/commits/v0.1.0
 
-[Unreleased]: https://github.com/aisathome/aisathome/compare/v0.9.0...main
+[Unreleased]: https://github.com/aisathome/aisathome/compare/v0.10.0...main
+[v0.10.0]: https://github.com/aisathome/aisathome/compare/v0.9.0...v0.10.0
 [v0.9.0]: https://github.com/aisathome/aisathome/compare/v0.8.0...v0.9.0
 [v0.8.0]: https://github.com/aisathome/aisathome/compare/v0.7.0...v0.8.0
 [v0.7.0]: https://github.com/aisathome/aisathome/compare/v0.6.0...v0.7.0
