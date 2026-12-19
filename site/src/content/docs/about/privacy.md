@@ -181,7 +181,7 @@ eu-north-1). It stores what every BOINC project stores:
   on aisathome.org, linked to your BOINC user id (not your email address). It holds your pilots' records and the chat
   switch. You can claim it on aisathome.org with your BOINC account key; until then nobody signs in to it.
 
-**Statistics exports and your CPID.** Like every BOINC project, we publish daily statistics files (users, teams,
+**Statistics exports and your CPID.** Like every BOINC project, we publish statistics files (users, teams,
 computers) at boinc.aisathome.org/aisathome/stats/, which statistics sites (such as Free-DC and BOINCstats) and
 Gridcoin copy. **They list every account, not only those who opt in**: BOINC's consent switch for the statistics files
 is off on our project.

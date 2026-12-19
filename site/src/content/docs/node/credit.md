@@ -76,7 +76,7 @@ an hour. BOINC statistics sites could read them; none does yet.
 ## Cross-project ids and Gridcoin
 
 - **BOINC crunchers have a CPID.** Your account on our BOINC project has a BOINC cross-project
-  id (CPID), as on any BOINC project, and the project's daily statistics files include it. The
+  id (CPID), as on any BOINC project, and the project's statistics files include it. The
   BOINC client links it with your other projects that use the same email address, so
   statistics sites can add up your credit. With a made-up nomail address it is ours only.
 - **Standalone nodes have none.** A node you install yourself, outside BOINC, earns credit in
