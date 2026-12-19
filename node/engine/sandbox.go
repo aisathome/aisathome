@@ -27,6 +27,8 @@ type Sandbox struct {
 	Exec []string
 	// Read: read and list only: the model file, its key file, /proc, /sys, the loader's cache.
 	Read []string
+	// List: list the folders below these, without reading the files.
+	List []string
 	// Write: read, create, write and remove files and folders below these: its own scratch folder.
 	Write []string
 	// Devices: read, write and ioctl these device files (or below these folders): the GPU's.
@@ -70,13 +72,28 @@ func LlamaSandbox(exe, libDir string, read []string, scratch string, port int) *
 	}
 }
 
+// ForVulkan is s for a Vulkan engine on an AMD card: the kernel driver's render nodes instead of
+// NVIDIA's device files. Mesa lists /dev/dri to find them; the card nodes there (/dev/dri/card*, the
+// displays) cannot be opened. It reads the loader's and its own settings in /etc.
+func (s *Sandbox) ForVulkan() *Sandbox {
+	v := *s
+	render, _ := filepath.Glob("/dev/dri/renderD*")
+	v.Devices = append(render, harmlessDevices...)
+	v.Read = append(append([]string(nil), s.Read...), "/etc/vulkan", "/etc/drirc")
+	v.List = []string{"/dev/dri"}
+	return &v
+}
+
+// harmlessDevices are the device files any program may need.
+var harmlessDevices = []string{"/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom"}
+
 // engineDevices are the device files the engine may use: the NVIDIA driver's (/dev/nvidia0 and the
 // other cards, nvidiactl, nvidia-uvm, nvidia-modeset and the nvidia-caps folder; what CUDA opened in
 // a trace of llama-server) and /dev/null, /dev/zero, /dev/full, /dev/random and /dev/urandom. Not
 // the rest of /dev: /dev/shm holds other programs' shared memory as plain files.
 func engineDevices() []string {
 	devs, _ := filepath.Glob("/dev/nvidia*")
-	return append(devs, "/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom")
+	return append(devs, harmlessDevices...)
 }
 
 func isDir(p string) bool {

@@ -103,12 +103,7 @@ func LlamaBuildNumber(s string) (int, bool) {
 
 // BuildInfoTag is llama_cpp_tag from a Linux bundle's BUILD-INFO text (scripts/build-llama.sh).
 func BuildInfoTag(info string) string {
-	for _, l := range strings.Split(info, "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(l), "llama_cpp_tag="); ok {
-			return v
-		}
-	}
-	return ""
+	return buildInfoValue(info, "llama_cpp_tag")
 }
 
 // SpecFor is the drafter for mode on this tier with this llama.cpp build (0: not known), or why

@@ -94,7 +94,7 @@ func buildRuleset(abi int, s Sandbox) ruleset {
 	for _, g := range []struct {
 		paths  []string
 		access uint64
-	}{{s.Exec, execRights}, {s.Read, readRights}, {s.Write, writeRights}, {s.Devices, deviceRights}} {
+	}{{s.Exec, execRights}, {s.Read, readRights}, {s.List, unix.LANDLOCK_ACCESS_FS_READ_DIR}, {s.Write, writeRights}, {s.Devices, deviceRights}} {
 		for _, p := range g.paths {
 			if p != "" {
 				r.paths = append(r.paths, pathRule{p, g.access & r.handledFS})

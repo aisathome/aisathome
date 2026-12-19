@@ -10,7 +10,9 @@
 // GPU type's model, count, memory and driver, but no compute capability, so that is judged from the
 // card's name (ccOutside). The plan classes' thresholds come from the project's plan_class_spec.xml; a
 // host passes a plan class if one card fits its memory, driver and compute capability and a released app
-// version of the bridge's apps for that class exists for the host's OS family. Beta app versions reach
+// version of the bridge's apps for that class exists for the host's OS family. AMD cards count once the
+// file has AMD plan classes; integrated graphics, which those keep out by their speed (not in the
+// database), are told by their name. Beta app versions reach
 // only users who chose them, so a host that fits only those counts as beta_only.
 //
 // SPDX-License-Identifier: Apache-2.0
@@ -28,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aisathome/aisathome/node/setup"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -66,6 +69,14 @@ type PlanClass struct {
 	MinGPURAM int    `xml:"min_gpu_ram_mb"`
 }
 
+// gpuType is the class's GPU type as host.misc names it.
+func (c PlanClass) gpuType() string {
+	if c.GPUType == "ati" { // BOINC's other name for it
+		return "amd"
+	}
+	return c.GPUType
+}
+
 // ReadPlanClasses reads plan_class_spec.xml.
 func ReadPlanClasses(path string) (map[string]PlanClass, error) {
 	b, err := os.ReadFile(path)
@@ -94,26 +105,31 @@ type gpu struct {
 	Driver string `json:"driver_version"`
 }
 
-// serialCUDA: the NVIDIA part of serialnum, "[CUDA|NVIDIA GeForce RTX 3060 Ti|1|8191MB|57260|300]".
-var serialCUDA = regexp.MustCompile(`\[CUDA\|([^|\]]*)\|(\d+)\|(\d+)MB\|(\d+)`)
+// serialGPU: the NVIDIA and AMD parts of serialnum, "[CUDA|NVIDIA GeForce RTX 3060 Ti|1|8191MB|57260|300]"
+// and "[CAL|AMD Radeon RX 6800|1|16368MB|1.4.1848|200]".
+var serialGPU = map[string]*regexp.Regexp{
+	"nvidia": regexp.MustCompile(`\[CUDA\|([^|\]]*)\|(\d+)\|(\d+)MB\|(\d+)`),
+	"amd":    regexp.MustCompile(`\[CAL\|([^|\]]*)\|(\d+)\|(\d+)MB\|([^|\]]*)`),
+}
 
-// nvidiaOf returns the host's NVIDIA cards (BOINC reports the best one of a type, and how many there are).
-func nvidiaOf(h HostInfo) (gpu, bool) {
+// gpuOf returns the host's cards of a type, "nvidia" or "amd" (BOINC reports the best one of a type, and how
+// many there are).
+func gpuOf(h HostInfo, typ string) (gpu, bool) {
 	var misc struct {
 		GPUs []gpu `json:"gpus"`
 	}
 	if json.Unmarshal([]byte(h.Misc), &misc) == nil && len(misc.GPUs) > 0 {
 		for _, g := range misc.GPUs {
-			if g.Type == "nvidia" && g.Count > 0 {
+			if g.Type == typ && g.Count > 0 {
 				return g, true
 			}
 		}
 		return gpu{}, false
 	}
-	if m := serialCUDA.FindStringSubmatch(h.Serial); m != nil {
+	if m := serialGPU[typ].FindStringSubmatch(h.Serial); m != nil {
 		n, _ := strconv.Atoi(m[2])
 		ram, _ := strconv.Atoi(m[3])
-		return gpu{Type: "nvidia", Model: m[1], Count: n, RAMMB: ram, Driver: m[4]}, n > 0
+		return gpu{Type: typ, Model: m[1], Count: n, RAMMB: ram, Driver: m[4]}, n > 0
 	}
 	return gpu{}, false
 }
@@ -162,20 +178,40 @@ func osFamily(s string) string {
 	return ""
 }
 
-// classify says why host h cannot run one of the bridge's pilots, or "" when it can. Each step keeps the
-// plan classes that pass so far; the reason is the first step that leaves none.
+// classify says why host h cannot run one of the bridge's pilots, or "" when it can. A host with an NVIDIA
+// and an AMD card has the reason of the one that came further.
 func classify(h HostInfo, versions []AppVersion, classes map[string]PlanClass) string {
-	g, ok := nvidiaOf(h)
-	if !ok {
-		return protocol.HostNoNvidiaGPU
-	}
-	driver, _ := strconv.Atoi(g.Driver)
-	var fit []PlanClass
-	for _, c := range classes {
-		if c.GPUType == "nvidia" {
-			fit = append(fit, c)
+	why, best := protocol.HostNoNvidiaGPU, -1
+	for _, typ := range []string{"nvidia", "amd"} {
+		g, ok := gpuOf(h, typ)
+		if !ok {
+			continue
+		}
+		var of []PlanClass
+		for _, c := range classes {
+			if c.gpuType() == typ {
+				of = append(of, c)
+			}
+		}
+		if typ == "amd" && len(of) == 0 {
+			continue // a project without AMD plan classes
+		}
+		reason, step := classifyGPU(g, h.OS, versions, of)
+		if reason == "" {
+			return ""
+		}
+		if step > best {
+			why, best = reason, step
 		}
 	}
+	return why
+}
+
+// classifyGPU is classify for one card and its type's plan classes. Each step keeps the plan classes that
+// pass so far; the reason is the first step that leaves none, whose number it returns too.
+func classifyGPU(g gpu, os string, versions []AppVersion, fit []PlanClass) (string, int) {
+	amd := g.Type == "amd"
+	driver, _ := strconv.Atoi(g.Driver) // NVIDIA's; AMD's says nothing without BOINC's CAL, and no class asks it
 	keep := func(f func(PlanClass) bool) {
 		var out []PlanClass
 		for _, c := range fit {
@@ -189,22 +225,37 @@ func classify(h HostInfo, versions []AppVersion, classes map[string]PlanClass) s
 		reason string
 		ok     func(PlanClass) bool
 	}{
+		{hostIntegratedGPU, func(PlanClass) bool { return !amd || !integrated(g.Model) }},
 		{protocol.HostGPUMemory, func(c PlanClass) bool { return g.RAMMB >= c.MinGPURAM }},
-		{hostComputeCapability, func(c PlanClass) bool { return !ccOutside(g, c) }},
-		{protocol.HostDriver, func(c PlanClass) bool { return c.MinDriver == 0 || driver >= c.MinDriver }},
-		{protocol.HostPlatform, func(c PlanClass) bool { return hasVersion(versions, c.Name, h.OS, true) }},
-		{protocol.HostBetaOnly, func(c PlanClass) bool { return hasVersion(versions, c.Name, h.OS, false) }},
+		{hostSeveralGPUs, func(PlanClass) bool { return !amd || g.Count == 1 }},
+		{hostComputeCapability, func(c PlanClass) bool { return amd || !ccOutside(g, c) }},
+		{protocol.HostDriver, func(c PlanClass) bool { return amd || c.MinDriver == 0 || driver >= c.MinDriver }},
+		{protocol.HostPlatform, func(c PlanClass) bool { return hasVersion(versions, c.Name, os, true) }},
+		{protocol.HostBetaOnly, func(c PlanClass) bool { return hasVersion(versions, c.Name, os, false) }},
 	}
 	if len(fit) == 0 {
-		return protocol.HostGPUMemory // no NVIDIA plan class at all: nothing fits
+		return protocol.HostGPUMemory, 0 // no plan class of the type at all: nothing fits
 	}
-	for _, s := range steps {
+	for i, s := range steps {
 		if keep(s.ok); len(fit) == 0 {
-			return s.reason
+			return s.reason, i
 		}
 	}
-	return ""
+	return "", len(steps)
 }
+
+// integrated says whether an AMD GPU's name is integrated graphics'. A name it does not know (a bare
+// "gfx1201") passes, so the report errs towards eligible.
+func integrated(model string) bool {
+	return strings.Contains(strings.ToLower(model), "radeon") && !setup.DiscreteAMD(model)
+}
+
+// hostIntegratedGPU: the only AMD GPU that BOINC reports is integrated graphics, which may hide a card: BOINC
+// reports the one with the most memory, and integrated graphics count the machine's RAM.
+const hostIntegratedGPU = "integrated_gpu"
+
+// hostSeveralGPUs: the host has two or more AMD cards, which the pilot refuses (node/pilot pickVulkan).
+const hostSeveralGPUs = "several_gpus"
 
 // hostComputeCapability: the card's compute capability, judged by its name (ccOutside), fits no plan class.
 const hostComputeCapability = "compute_capability"

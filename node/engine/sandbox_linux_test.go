@@ -26,7 +26,7 @@ import (
 // its own rights (masked to the ABI's), empty paths are left out, and network rules come with ABI 4
 // only: TCP binds on the engine's port, TCP connects nowhere.
 func TestBuildRuleset(t *testing.T) {
-	sb := Sandbox{Exec: []string{"/opt/bundle/bin", ""}, Read: []string{"/m.gguf"}, Write: []string{"/slot/tmp"},
+	sb := Sandbox{Exec: []string{"/opt/bundle/bin", ""}, Read: []string{"/m.gguf"}, List: []string{"/dev/dri"}, Write: []string{"/slot/tmp"},
 		Devices: []string{"/dev"}, OwnThreads: true, Port: 8123}
 	if r := buildRuleset(0, sb); r.handledFS != 0 || r.handledNet != 0 || len(r.paths) != 0 {
 		t.Errorf("no Landlock: %+v", r)
@@ -58,6 +58,7 @@ func TestBuildRuleset(t *testing.T) {
 		want := map[string]uint64{
 			"/opt/bundle/bin": read | exec,
 			"/m.gguf":         read,
+			"/dev/dri":        unix.LANDLOCK_ACCESS_FS_READ_DIR,
 			"/slot/tmp":       read | write | trunc | mkreg | unix.LANDLOCK_ACCESS_FS_MAKE_DIR | unix.LANDLOCK_ACCESS_FS_REMOVE_FILE | unix.LANDLOCK_ACCESS_FS_REMOVE_DIR,
 			"/dev":            read | write | trunc | ioctl,
 		}
@@ -143,6 +144,31 @@ func TestLlamaSandbox(t *testing.T) {
 		if got := LlamaSandbox(exe, "", nil, "/s", 1).Exec; !slices.Equal(got[:len(want)], want) || got[len(want)] != systemLibraries[0] {
 			t.Errorf("%s: runs %q, want %q", exe, got, want)
 		}
+	}
+}
+
+// A Vulkan engine's sandbox: render nodes instead of NVIDIA's files, nothing more to write or run, and
+// the sandbox it came from unchanged.
+func TestSandboxForVulkan(t *testing.T) {
+	sb := LlamaSandbox("/p/engine/b/bin/llama-server", "/p/engine/b/lib", []string{"/p/model.gguf"}, "/slot/engine-tmp", 41234)
+	reads := len(sb.Read)
+	v := sb.ForVulkan()
+	for _, d := range v.Devices {
+		if !strings.HasPrefix(d, "/dev/dri/renderD") && !slices.Contains(harmlessDevices, d) {
+			t.Errorf("the sandbox opens device path %s", d)
+		}
+	}
+	nodes, _ := filepath.Glob("/dev/dri/renderD*")
+	for _, d := range nodes {
+		if !slices.Contains(v.Devices, d) {
+			t.Errorf("the sandbox leaves out %s", d)
+		}
+	}
+	if slices.Contains(v.Read, "/dev/dri") || !slices.Equal(v.List, []string{"/dev/dri"}) || !slices.Contains(v.Read, "/p/model.gguf") || len(sb.Read) != reads {
+		t.Errorf("reads %q, from %q", v.Read, sb.Read)
+	}
+	if !slices.Equal(v.Write, sb.Write) || !slices.Equal(v.Exec, sb.Exec) || v.Port != sb.Port || !v.OwnThreads {
+		t.Errorf("%+v, from %+v", v, sb)
 	}
 }
 

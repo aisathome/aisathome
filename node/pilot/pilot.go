@@ -260,6 +260,7 @@ type pilotRun struct {
 	// From resolve: the credential, and the engine's program and library folder.
 	cred        string
 	exe, libDir string
+	backend     setup.Backend // the engine's, from its bundle
 	// From verifyModel: the model file's size and SHA-256.
 	modelSize int64
 	modelSum  string
@@ -305,11 +306,13 @@ func newPilotRun(o Options, d Deps) *pilotRun {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
+	r := &pilotRun{key: newEngineKey()}
 	if d.Devices == nil {
 		out := d.EngineOutput
-		d.Devices = func(ctx context.Context, cmd engine.Command) (Device, error) { return listDevices(ctx, cmd, out) }
+		d.Devices = func(ctx context.Context, cmd engine.Command) (Device, error) {
+			return listDevices(ctx, cmd, r.backend, out)
+		}
 	}
-	r := &pilotRun{key: newEngineKey()}
 	if d.SpeedTest == nil {
 		d.SpeedTest = func(ctx context.Context, base string) (setup.Speed, error) {
 			return speedTest(ctx, r.engineClient, base, r.key)
@@ -441,6 +444,9 @@ func (r *pilotRun) resolve(ctx context.Context) (Result, bool) {
 			return r.fail(err), true
 		}
 	}
+	if r.backend, err = setup.BackendOf(r.exe); err != nil {
+		return r.fail(err), true
+	}
 	return Result{}, false
 }
 
@@ -504,7 +510,11 @@ func (r *pilotRun) chooseTier(ctx context.Context) (Result, bool) {
 	}
 	// A refusal below the speed floor on this card, recently: refuse again before loading the model.
 	r.eid = engineID(o, r.exe)
-	r.slow = slowKey(dev, tier.Name, r.eid, os.Getenv("CUDA_VISIBLE_DEVICES"))
+	gpu := os.Getenv("CUDA_VISIBLE_DEVICES")
+	if r.backend == setup.Vulkan {
+		gpu = dev.Name
+	}
+	r.slow = slowKey(dev, tier.Name, r.eid, gpu)
 	if p, ok := cachedSlow(o.EngineDir, r.slow, d.Now()); ok && o.MinTPS > 0 && p.TPS < o.MinTPS {
 		err := slowAgainError(dev, p, o.MinTPS)
 		log.Error("pilot cannot serve", "reason", ReasonSlow, "err", err)
@@ -563,6 +573,9 @@ func (r *pilotRun) engineCommand() (Result, bool) {
 	if runtime.GOOS == "windows" {
 		s.Socket = filepath.Join(r.scratch, engineSocket)
 	}
+	if r.backend == setup.Vulkan {
+		s.Device = r.dev.Name // not the integrated graphics beside it
+	}
 	if err := s.Validate(); err != nil {
 		return r.fail(fmt.Errorf("engine: %w", err)), true
 	}
@@ -588,6 +601,11 @@ func (r *pilotRun) engineCommand() (Result, bool) {
 	// modules the first time (nvidia-modprobe, a setuid program), which no_new_privs would stop.
 	r.cmd = engine.Command{Path: r.exe, Args: s.Args(), Env: append(s.Env(), "TMPDIR="+r.scratch, "CUDA_CACHE_PATH="+r.scratch),
 		Dir: filepath.Dir(r.exe), Sandbox: engine.LlamaSandbox(r.exe, r.libDir, []string{o.Model, s.APIKeyFile}, r.scratch, s.Port)}
+	if r.backend == setup.Vulkan {
+		r.cmd.Sandbox = r.cmd.Sandbox.ForVulkan()
+		// Mesa's shader cache is in the home folder otherwise, which the sandbox closes.
+		r.cmd.Env = append(r.cmd.Env, "MESA_SHADER_CACHE_DIR="+r.scratch)
+	}
 	if runtime.GOOS == "windows" {
 		r.cmd.Env = append(r.cmd.Env, "TEMP="+r.scratch, "TMP="+r.scratch)
 		// Reads are not limited there: hide the secrets from the engine (the client's
@@ -609,7 +627,14 @@ func (r *pilotRun) checkSandbox(ctx context.Context) (Result, bool) {
 		return Result{}, false
 	}
 	o, d, log, cmd := r.o, r.d, r.log, r.cmd
-	_, err := d.Devices(ctx, engine.Command{Path: cmd.Path, Env: cmd.Env, Dir: cmd.Dir, Sandbox: cmd.Sandbox})
+	dev, err := d.Devices(ctx, engine.Command{Path: cmd.Path, Env: cmd.Env, Dir: cmd.Dir, Sandbox: cmd.Sandbox})
+	if err == nil && r.backend == setup.Vulkan && dev.Name != r.s.Device {
+		// Vulkan numbers the devices it finds, and the sandbox hides some (an NVIDIA card beside the
+		// AMD one): the engine gets the card's name there. It is the same card, the machine's one.
+		log.Info("the card has another name in the engine's sandbox", "outside", r.s.Device, "inside", dev.Name)
+		r.s.Device = dev.Name
+		r.cmd.Args = r.s.Args()
+	}
 	if err == nil {
 		return Result{}, false
 	}
@@ -619,8 +644,8 @@ func (r *pilotRun) checkSandbox(ctx context.Context) (Result, bool) {
 	reason, code := ReasonSandbox, engineExitCode(servedBefore(o))
 	if errors.Is(err, errNoGPU) {
 		reason = ReasonNoGPU
-		err = fmt.Errorf("CUDA does not start in the engine's sandbox: the engine lists the GPU outside "+
-			"it but not in it (its messages are in engine.log): %w", err)
+		err = fmt.Errorf("%s does not start in the engine's sandbox: the engine lists the GPU outside "+
+			"it but not in it (its messages are in engine.log): %w", r.backend.Label(), err)
 		if code != 0 {
 			code = ExitNoGPU
 		}

@@ -130,12 +130,8 @@ func engineSettings(cfg *node.Config, layout node.Layout, exeDir string) (*setup
 // BUILD-INFO (bin/llama-server beside it, or one folder up), else its --version output (0 when
 // neither tells). A variable for tests.
 var engineBuild = func(exe string) int {
-	for _, info := range []string{filepath.Join(filepath.Dir(exe), "BUILD-INFO"), filepath.Join(filepath.Dir(filepath.Dir(exe)), "BUILD-INFO")} {
-		if b, err := os.ReadFile(info); err == nil {
-			if n, ok := setup.LlamaBuildNumber(setup.BuildInfoTag(string(b))); ok {
-				return n
-			}
-		}
+	if n, ok := setup.LlamaBuildNumber(setup.BuildInfoTag(setup.ReadBuildInfo(exe))); ok {
+		return n
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
