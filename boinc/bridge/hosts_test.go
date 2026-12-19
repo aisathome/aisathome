@@ -87,6 +87,44 @@ func TestClassify(t *testing.T) {
 	}
 }
 
+// With AMD plan classes in the project's file an AMD card counts; without them it is no card for the bridge.
+func TestClassifyAMD(t *testing.T) {
+	t.Parallel()
+	classes := testClasses(t)
+	classes["amd_big"] = PlanClass{Name: "amd_big", GPUType: "amd", MinGPURAM: 23000}
+	classes["amd_std"] = PlanClass{Name: "amd_std", GPUType: "ati", MinGPURAM: 15500}
+	versions := append([]AppVersion{{"amd_std", "windows_x86_64", false}, {"amd_std", "x86_64-pc-linux-gnu", true}}, testVersions...)
+	amd := func(model string, ram int) string {
+		return strings.Replace(misc(model, ram, ""), `"nvidia"`, `"amd"`, 1)
+	}
+	both := func(nvidia, amd string) string {
+		return `{"gpus": [` + strings.TrimSuffix(strings.SplitN(nvidia, "[", 2)[1], "]}") + "," + strings.SplitN(amd, "[", 2)[1]
+	}
+	const win = "Microsoft Windows 11"
+	for _, c := range []struct {
+		name string
+		h    HostInfo
+		want string
+	}{
+		{"RX 9070 XT on Windows", HostInfo{OS: win, Misc: amd("AMD Radeon RX 9070 XT", 16304)}, ""},
+		{"RX 9070 XT on Linux: beta only", HostInfo{OS: "Linux", Misc: amd("AMD Radeon RX 9070 XT", 16304)}, protocol.HostBetaOnly},
+		{"RX 6700 XT, 12 GB", HostInfo{OS: win, Misc: amd("AMD Radeon RX 6700 XT", 12272)}, protocol.HostGPUMemory},
+		{"integrated, reporting the RAM", HostInfo{OS: win, Misc: amd("AMD Radeon(TM) Graphics", 37000)}, hostIntegratedGPU},
+		{"two cards", HostInfo{OS: win, Misc: strings.Replace(amd("AMD Radeon RX 9070 XT", 16304), `"count": 1`, `"count": 2`, 1)}, hostSeveralGPUs},
+		{"a name it does not know", HostInfo{OS: win, Misc: amd("gfx1201", 16304)}, ""},
+		{"old client, serialnum", HostInfo{OS: win, Serial: "[BOINC|7.24.1][CAL|AMD Radeon RX 6800|1|16368MB|1.4.1848|200]"}, ""},
+		{"integrated beside an NVIDIA card that fits", HostInfo{OS: "Linux",
+			Misc: both(misc("NVIDIA GeForce RTX 4090", 24080, "57260"), amd("AMD Radeon(TM) Graphics", 37000))}, ""},
+		{"integrated beside a small NVIDIA card", HostInfo{OS: "Linux",
+			Misc: both(misc("NVIDIA GeForce RTX 3060", 12288, "57260"), amd("AMD Radeon(TM) Graphics", 37000))}, protocol.HostGPUMemory},
+		{"no GPU", HostInfo{OS: win, Misc: `{}`}, protocol.HostNoNvidiaGPU},
+	} {
+		if got := classify(c.h, versions, classes); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 func TestCensus(t *testing.T) {
 	t.Parallel()
 	classes := testClasses(t)

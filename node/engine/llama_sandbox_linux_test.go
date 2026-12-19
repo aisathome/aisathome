@@ -24,6 +24,10 @@ import (
 // must be listed in the sandbox and the serving engine itself must hold at least half the model's
 // size in GPU memory (nvidia-smi), so a CPU fallback fails it. It needs AISATHOME_LLAMA_SERVER and
 // AISATHOME_SMOKE_MODEL, and AISATHOME_LLAMA_LIB for a bundle's lib/ folder; otherwise it is skipped.
+// AISATHOME_VULKAN_DEVICE (a name of --list-devices, "Vulkan0") is the same check for a Vulkan engine,
+// in its sandbox (ForVulkan): the device must be listed there, and the engine serves with --device. Without
+// an AMD card, Mesa's software driver stands in: VK_ICD_FILENAMES=.../lvp_icd.x86_64.json
+// GGML_VK_VISIBLE_DEVICES=0.
 func TestLlamaServerSandboxed(t *testing.T) {
 	exe, model := os.Getenv("AISATHOME_LLAMA_SERVER"), os.Getenv("AISATHOME_SMOKE_MODEL")
 	if exe == "" || model == "" {
@@ -52,8 +56,16 @@ func TestLlamaServerSandboxed(t *testing.T) {
 	if lib != "" {
 		cmd.Env = append(cmd.Env, "LD_LIBRARY_PATH="+lib)
 	}
+	device := "CUDA0"
+	vulkan := os.Getenv("AISATHOME_VULKAN_DEVICE")
+	if vulkan != "" {
+		device, e.Device = vulkan, vulkan
+		cmd.Args = e.Args()
+		cmd.Sandbox = cmd.Sandbox.ForVulkan()
+		cmd.Env = append(cmd.Env, "MESA_SHADER_CACHE_DIR="+scratch)
+	}
 	// With a GPU named, the driver works in the sandbox: the engine lists the card.
-	if gpu := os.Getenv("CUDA_VISIBLE_DEVICES"); gpu != "" {
+	if gpu := os.Getenv("CUDA_VISIBLE_DEVICES"); gpu != "" || vulkan != "" {
 		lc := cmd
 		lc.Args = []string{"--list-devices"}
 		w := &lockedWriter{}
@@ -67,10 +79,10 @@ func TestLlamaServerSandboxed(t *testing.T) {
 		w.mu.Lock()
 		listed := w.b.String()
 		w.mu.Unlock()
-		if !strings.Contains(listed, "CUDA0:") {
-			t.Fatalf("no CUDA device listed in the sandbox (CUDA_VISIBLE_DEVICES=%s):\n%s", gpu, listed)
+		if !strings.Contains(listed, device+":") {
+			t.Fatalf("no %s listed in the sandbox (CUDA_VISIBLE_DEVICES=%s):\n%s", device, gpu, listed)
 		}
-		t.Logf("in the sandbox: %s", strings.TrimSpace(listed[strings.Index(listed, "CUDA0:"):]))
+		t.Logf("in the sandbox: %s", strings.TrimSpace(listed[strings.Index(listed, device+":"):]))
 	}
 	var logs lockedBuffer
 	out := &lockedWriter{}
@@ -108,7 +120,7 @@ func TestLlamaServerSandboxed(t *testing.T) {
 	if !strings.Contains(string(status), "NoNewPrivs:\t1") {
 		t.Error("llama-server runs without no_new_privs")
 	}
-	if os.Getenv("CUDA_VISIBLE_DEVICES") != "" {
+	if os.Getenv("CUDA_VISIBLE_DEVICES") != "" && vulkan == "" {
 		fi, _ := os.Stat(model)
 		used, err := gpuMiB(s.Status().PID)
 		if err != nil {
