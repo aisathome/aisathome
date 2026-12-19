@@ -174,7 +174,7 @@ pilot's answers never also count as a node's. Credit that was withheld adds noth
   engine can read only its own program, the system's libraries, the model and the GPU's device
   files, and write only a scratch folder: not your files, nor the BOINC client's folder with your
   account keys. On Windows it runs at low integrity: it can write no file outside its scratch
-  folder and cannot read the BOINC client's files with your account keys. The pilot runs on **Linux and Windows 10 or 11** (RTX 50 cards on Linux only, for now).
+  folder and cannot read the BOINC client's files with your account keys. The pilot runs on **Linux and Windows 10 or 11**.
 - **It gives the GPU back.** It quits within seconds when BOINC suspends it (your activity,
   under your BOINC preferences, or a suspend), when another project's deadline needs the GPU,
   and at its 4-hour limit. When it is idle, it lets BOINC switch to your other projects.
