@@ -45,3 +45,30 @@ func TestEngineTail(t *testing.T) {
 		t.Errorf("buffer holds %d bytes after take", n)
 	}
 }
+
+// A home folder's owner never reaches the public log, whatever its name holds, nor does a path cut
+// at a space or by the limit.
+func TestEngineTailUserNames(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ in, leak string }{
+		{`load_backend: loaded CUDA backend from C:\Users\O'Connor\AppData\Local\boinc\ggml-cuda.dll`, "Connor"},
+		{`error: failed to open /home/Alice Smith/boinc/slots/3/model.gguf`, "Alice"},
+		{`error: failed to open /home/Alice Smith/boinc/slots/3/model.gguf`, "Smith"},
+		{`opening C:\Users\Bob Jones\BOINC\slots\2\engine.sock failed`, "Jones"},
+		{`model: /Users/carol/Library/boinc/model.gguf`, "carol"},
+		{`relative path Smith\boinc\slots\x.dll`, "boinc"},
+	} {
+		var tl engineTail
+		_, _ = tl.Write([]byte(c.in + "\n"))
+		if got := tl.take(); strings.Contains(got, c.leak) {
+			t.Errorf("%q kept %q: %q", c.in, c.leak, got)
+		}
+	}
+	// one line over the limit, cut inside a user name: the cut word goes
+	var tl engineTail
+	_, _ = tl.Write([]byte(strings.Repeat("x", engineTailBytes) + "ice Smith\\boinc\\ggml.dll not found\n"))
+	tl.buf = []byte("Alice Smith\\boinc\\ggml.dll not found " + strings.Repeat("y", engineTailBytes))
+	if got := tl.take(); strings.Contains(got, "Alice") || strings.Contains(got, "boinc") {
+		t.Errorf("a cut line kept a path: %q", got)
+	}
+}
