@@ -57,7 +57,8 @@ func parseDevices(out []byte, b setup.Backend) (Device, error) {
 // pickFor is how the backend chooses the card from those listed.
 func pickFor(b setup.Backend) func([]Device) (Device, error) {
 	if b == setup.Vulkan {
-		return pickVulkan
+		// The wrapper puts the assigned card's number here for every app version (job.xml).
+		return func(devs []Device) (Device, error) { return pickVulkan(devs, os.Getenv("CUDA_VISIBLE_DEVICES")) }
 	}
 	return func(devs []Device) (Device, error) {
 		if len(devs) == 0 {
@@ -67,11 +68,12 @@ func pickFor(b setup.Backend) func([]Device) (Device, error) {
 	}
 }
 
-// pickVulkan is the machine's one AMD card. Vulkan lists every GPU, integrated graphics too, which
-// share the machine's RAM and so report more memory than a card has. The device number the BOINC client
-// assigns is no help: it counts OpenCL's AMD devices, in an order of their own. With two cards it would
-// not say which one is this task's, and two tasks could share one card: refused.
-func pickVulkan(devs []Device) (Device, error) {
+// pickVulkan is the AMD card to run on. Vulkan lists every GPU, integrated graphics too, which
+// share the machine's RAM and so report more memory than a card has. assigned is the device number the
+// BOINC client gave the task: it counts OpenCL's AMD devices, whose order may not be Vulkan's. Among
+// identical cards that does not matter, as tasks with different numbers get different cards (another
+// project's task may then share a card with this one). Among different cards it could be the wrong one: refused.
+func pickVulkan(devs []Device, assigned string) (Device, error) {
 	var cards []Device
 	var other []string
 	for _, d := range devs {
@@ -85,7 +87,17 @@ func pickVulkan(devs []Device) (Device, error) {
 	case len(cards) == 1:
 		return cards[0], nil
 	case len(cards) > 1:
-		return Device{}, fmt.Errorf("the machine has %d AMD graphics cards; the node supports one for now", len(cards))
+		for _, c := range cards[1:] {
+			if c.Desc != cards[0].Desc || c.TotalMiB != cards[0].TotalMiB {
+				return Device{}, fmt.Errorf("the machine has %d AMD graphics cards that are not the same (%s, %d MiB; %s, %d MiB); the node supports several only when they are identical",
+					len(cards), cards[0].Desc, cards[0].TotalMiB, c.Desc, c.TotalMiB)
+			}
+		}
+		n, err := strconv.Atoi(assigned)
+		if err != nil || n < 0 || n >= len(cards) {
+			return Device{}, fmt.Errorf("the machine has %d AMD graphics cards, and the assigned device number %q is none of them", len(cards), assigned)
+		}
+		return cards[n], nil
 	case len(other) > 0:
 		return Device{}, noAMDCard("the engine lists no AMD graphics card, only " + strings.Join(other, ", ") + "; integrated graphics cannot run the model")
 	}

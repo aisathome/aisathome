@@ -26,20 +26,34 @@ func watchGPU(func() int) (gpuStop, error) {
 	}, nil
 }
 
-// amdCard is the folder of the AMD graphics device with the most memory of its own below root
-// (<root>/card<n>/device): the card, not integrated graphics beside it. "" without one.
-func amdCard(root string) string {
+// amdCard is the folder of the AMD graphics device whose own memory is used most, below root
+// (<root>/card<n>/device): the engine has loaded its model there, so it is the engine's card, not
+// integrated graphics or an idle card beside it. Of equals, the one with more memory; "" without one.
+// With a task on each of two cards it may be the other one: cards, the number of devices with at least
+// half its memory, says so.
+func amdCard(root string) (dir string, cards int) {
 	dirs, _ := filepath.Glob(filepath.Join(root, "card*", "device"))
-	best, most := "", 0
+	best, most, size := "", -1, 0
+	var sizes []int
 	for _, d := range dirs {
 		if v, _ := os.ReadFile(filepath.Join(d, "vendor")); strings.TrimSpace(string(v)) != "0x1002" {
 			continue
 		}
-		if n, ok := sysfsInt(d, "mem_info_vram_total"); ok && n > most {
-			best, most = d, n
+		total, ok := sysfsInt(d, "mem_info_vram_total")
+		if !ok {
+			continue
+		}
+		sizes = append(sizes, total)
+		if used, _ := sysfsInt(d, "mem_info_vram_used"); used > most || used == most && total > size {
+			best, most, size = d, used, total
 		}
 	}
-	return best
+	for _, n := range sizes {
+		if n >= size/2 {
+			cards++
+		}
+	}
+	return best, cards
 }
 
 func sysfsInt(dir, name string) (int, bool) {
@@ -71,7 +85,7 @@ func coreMHz(dir string) (int, bool) {
 // load before the test (the engine is idle then) is other programs', and memory in "gtt" is the
 // machine's RAM that the card uses.
 func watchSysfs(root string, tick <-chan time.Time) (gpuStop, error) {
-	dir := amdCard(root)
+	dir, cards := amdCard(root)
 	if dir == "" {
 		return nil, errors.New("no amdgpu card in sysfs")
 	}
@@ -112,6 +126,9 @@ func watchSysfs(root string, tick <-chan time.Time) (gpuStop, error) {
 		}
 		if n, ok := median(clocks); ok {
 			a = append(a, "core_mhz", n)
+		}
+		if len(a) > 0 && cards > 1 {
+			a = append(a, "amd_cards", cards)
 		}
 		if len(a) == 0 {
 			return nil, errors.New("the amdgpu card has none of the counters in sysfs")

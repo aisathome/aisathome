@@ -22,7 +22,7 @@ func vkList(lines ...string) []byte {
 	return []byte("Available devices:\n  " + strings.Join(lines, "\n  ") + "\n")
 }
 
-// With Vulkan the card is the machine's one AMD graphics card, wherever it is in the list: never the
+// With Vulkan the card is an AMD graphics card, wherever it is in the list: never the
 // integrated graphics, which report a share of the machine's RAM as their memory.
 func TestParseDevicesVulkan(t *testing.T) {
 	const (
@@ -52,8 +52,21 @@ func TestParseDevicesVulkan(t *testing.T) {
 			t.Errorf("%s: %v, want no GPU, naming it", integrated, err)
 		}
 	}
-	if _, err := parseDevices(vkList(xt, r9700), setup.Vulkan); err == nil || errors.Is(err, errNoGPU) || !strings.Contains(err.Error(), "2 AMD graphics cards") {
-		t.Errorf("two cards: %v", err)
+	// Identical cards: the one at the number that the client assigned. Different ones are refused.
+	const (
+		pro0 = "Vulkan0: AMD Radeon Pro VII (RADV VEGA20) (16368 MiB, 16300 MiB free)"
+		pro1 = "Vulkan2: AMD Radeon Pro VII (RADV VEGA20) (16368 MiB, 15900 MiB free)"
+	)
+	for assigned, want := range map[string]string{"0": "Vulkan0", "1": "Vulkan2", "2": "", "-1": "", "": ""} {
+		t.Setenv("CUDA_VISIBLE_DEVICES", assigned)
+		d, err := parseDevices(vkList(pro0, strings.Replace(igpu, "Vulkan0", "Vulkan1", 1), pro1), setup.Vulkan)
+		if d.Name != want || (err == nil) != (want != "") || errors.Is(err, errNoGPU) {
+			t.Errorf("identical cards, assigned %q: %+v %v, want %q", assigned, d, err, want)
+		}
+	}
+	t.Setenv("CUDA_VISIBLE_DEVICES", "0")
+	if _, err := parseDevices(vkList(xt, r9700), setup.Vulkan); err == nil || errors.Is(err, errNoGPU) || !strings.Contains(err.Error(), "2 AMD graphics cards that are not the same") {
+		t.Errorf("different cards: %v", err)
 	}
 	if _, err := parseDevices([]byte("Available devices:\n"), setup.Vulkan); !errors.Is(err, errNoGPU) || strings.Contains(err.Error(), "NVIDIA") {
 		t.Errorf("none: %v", err)
