@@ -34,6 +34,8 @@ import (
 const (
 	// maxStatusBody bounds a posted status (trial 2's queue of eight attempts is about 6 KB).
 	maxStatusBody = 64 << 10
+	// maxStatusTokens bounds used_tokens and budget_tokens of an attempt.
+	maxStatusTokens = 1_000_000_000
 	// statusMinInterval: a project posts at most this often (the runner posts every minute).
 	statusMinInterval = 10 * time.Second
 	// statusMaxAge refuses a status generated longer ago (or this far in the future: clock skew).
@@ -85,9 +87,13 @@ type statusAttempt struct {
 	StepCap  int `json:"step_cap,omitempty"`
 	// UsedMin is what the time cap counts (BudgetKind "model": the model's own time; "awake":
 	// the harness's awake time, before 2026-10-24's model-time cap); AwakeMin is awake time.
-	UsedMin       float64     `json:"used_min"`
-	BudgetMin     float64     `json:"budget_min,omitempty"`
-	BudgetKind    string      `json:"budget_kind,omitempty"`
+	UsedMin    float64 `json:"used_min"`
+	BudgetMin  float64 `json:"budget_min,omitempty"`
+	BudgetKind string  `json:"budget_kind,omitempty"`
+	// UsedTokens and BudgetTokens: the round's generated (completion) tokens and its cap in them, from a
+	// runner whose caps count tokens; BudgetMin is then the time limit that still applies beside it.
+	UsedTokens    int         `json:"used_tokens,omitempty"`
+	BudgetTokens  int         `json:"budget_tokens,omitempty"`
 	AwakeMin      float64     `json:"awake_min"`
 	CacheHit      *float64    `json:"cache_hit,omitempty"` // cached prompt tokens / prompt tokens, 0-1
 	Interruptions int         `json:"interruptions"`
@@ -248,6 +254,9 @@ func (s *runnerStatus) validate(now time.Time) error {
 		}
 		errs = append(errs, fieldcheck.Num(f+".used_min", a.UsedMin, 1e5), fieldcheck.Num(f+".budget_min", a.BudgetMin, 1e5),
 			fieldcheck.Num(f+".awake_min", a.AwakeMin, 1e5), fieldcheck.Text(f+".outcome", a.Outcome, 200))
+		if a.UsedTokens < 0 || a.UsedTokens > maxStatusTokens || a.BudgetTokens < 0 || a.BudgetTokens > maxStatusTokens {
+			errs = append(errs, fmt.Errorf("%s: used_tokens or budget_tokens out of range", f))
+		}
 		if a.CacheHit != nil {
 			errs = append(errs, fieldcheck.Num(f+".cache_hit", *a.CacheHit, 1))
 		}

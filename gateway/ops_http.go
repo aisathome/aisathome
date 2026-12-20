@@ -252,8 +252,19 @@ func ago(d time.Duration) string {
 	return fmt.Sprintf("%d days ago", int(d.Hours()/24))
 }
 
-// eta is when a running attempt is expected to end: at its pace, by the step cap or the time
-// budget, whichever comes first (in wall-clock time from the awake pace).
+// kTokens writes a token count in thousands: "330k"; below a thousand, the number.
+func kTokens(n int) string {
+	if n < 1000 {
+		return fmt.Sprint(n)
+	}
+	return fmt.Sprintf("%dk", (n+500)/1000)
+}
+
+// etaMaxMin: an end further off than this (30 days) is not estimated.
+const etaMaxMin = 30 * 24 * 60
+
+// eta is when a running attempt is expected to end: at its pace, by the step cap, the time budget or
+// the token budget, whichever comes first (in wall-clock time from the awake pace).
 func eta(a statusAttempt, now time.Time) string {
 	if a.State != "running" || a.Steps <= 0 || a.AwakeMin <= 0 {
 		return ""
@@ -270,8 +281,15 @@ func eta(a statusAttempt, now time.Time) string {
 			left, why = b, "time"
 		}
 	}
-	if math.IsInf(left, 1) {
-		return ""
+	if a.BudgetTokens > 0 && a.UsedTokens > 0 {
+		// budget tokens still left, in awake minutes at the attempt's ratio so far
+		b := float64(max(a.BudgetTokens-a.UsedTokens, 0)) * a.AwakeMin / float64(a.UsedTokens)
+		if b < left {
+			left, why = b, "tokens"
+		}
+	}
+	if math.IsInf(left, 1) || left > etaMaxMin {
+		return "" // no cap in sight: nothing useful to say (and no time.Duration that holds it)
 	}
 	return fmt.Sprintf("%s UTC (%s)", now.Add(time.Duration(left*float64(time.Minute))).UTC().Format("15:04"), why)
 }
@@ -343,6 +361,9 @@ func (g *Gateway) opsData(project string, now time.Time) opsData {
 				if a.BudgetKind == "model" {
 					row.Used += " (model)"
 				}
+			}
+			if a.BudgetTokens > 0 {
+				row.Used += fmt.Sprintf(" · %s of %s tokens", kTokens(a.UsedTokens), kTokens(a.BudgetTokens))
 			}
 			switch a.State {
 			case "running", "interrupted":
