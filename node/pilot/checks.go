@@ -42,6 +42,8 @@ type Device struct {
 	Desc     string // the card ("NVIDIA GeForce RTX 4080")
 	TotalMiB int
 	FreeMiB  int
+	Cards    int // with Vulkan, the identical AMD cards it was picked from, when there are several; else 0
+	Card     int // its place among them, from 0
 }
 
 // deviceLine is one line of llama.cpp's --list-devices ("  %s: %s (%zu MiB, %zu MiB free)",
@@ -73,6 +75,8 @@ func pickFor(b setup.Backend) func([]Device) (Device, error) {
 // BOINC client gave the task: it counts OpenCL's AMD devices, whose order may not be Vulkan's. Among
 // identical cards that does not matter, as tasks with different numbers get different cards (another
 // project's task may then share a card with this one). Among different cards it could be the wrong one: refused.
+// The number may count integrated graphics too (1 and 2 for two cards behind them), so it wraps around;
+// where that gives two tasks one card, the second finds no free memory there (checkCard).
 func pickVulkan(devs []Device, assigned string) (Device, error) {
 	var cards []Device
 	var other []string
@@ -94,10 +98,13 @@ func pickVulkan(devs []Device, assigned string) (Device, error) {
 			}
 		}
 		n, err := strconv.Atoi(assigned)
-		if err != nil || n < 0 || n >= len(cards) {
-			return Device{}, fmt.Errorf("the machine has %d AMD graphics cards, and the assigned device number %q is none of them", len(cards), assigned)
+		if err != nil || n < 0 {
+			return Device{}, fmt.Errorf("the machine has %d AMD graphics cards, and the BOINC client gave no device number (%q)", len(cards), assigned)
 		}
-		return cards[n], nil
+		n %= len(cards)
+		card := cards[n]
+		card.Cards, card.Card = len(cards), n
+		return card, nil
 	case len(other) > 0:
 		return Device{}, noAMDCard("the engine lists no AMD graphics card, only " + strings.Join(other, ", ") + "; integrated graphics cannot run the model")
 	}
@@ -286,9 +293,15 @@ type speedPass struct {
 	At  time.Time `json:"at"`
 }
 
-// speedKey names one card, tier and engine for the cache.
+// speedKey names one card, tier and engine for the cache. Of several identical AMD cards each has its
+// own: one may be slower, behind a narrower slot for example. It is the card's place among them, as Vulkan's
+// name for it (Vulkan1) changes when another GPU comes or goes.
 func speedKey(d Device, tier, engineID string) string {
-	return fmt.Sprintf("%s|%d|%s|%s", d.Desc, d.TotalMiB, tier, engineID)
+	k := fmt.Sprintf("%s|%d|%s|%s", d.Desc, d.TotalMiB, tier, engineID)
+	if d.Cards > 1 {
+		k += "|card=" + strconv.Itoa(d.Card)
+	}
+	return k
 }
 
 // slowKey names a refusal of one card, tier and engine for the cache: also by the BOINC device the

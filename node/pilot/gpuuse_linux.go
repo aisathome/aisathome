@@ -2,6 +2,7 @@
 package pilot
 
 import (
+	"cmp"
 	"errors"
 	"os"
 	"path/filepath"
@@ -26,34 +27,36 @@ func watchGPU(func() int) (gpuStop, error) {
 	}, nil
 }
 
-// amdCard is the folder of the AMD graphics device whose own memory is used most, below root
-// (<root>/card<n>/device): the engine has loaded its model there, so it is the engine's card, not
-// integrated graphics or an idle card beside it. Of equals, the one with more memory; "" without one.
-// With a task on each of two cards it may be the other one: cards, the number of devices with at least
-// half its memory, says so.
+// amdCard is the folder of the engine's card below root (<root>/card<n>/device), "" without one: among the
+// AMD devices with at least half the memory of the largest, which leaves integrated graphics out, the one
+// whose memory is used most, since the engine has loaded its model there; of equals the largest. cards is
+// how many there are: with a task on each, it may be another task's.
 func amdCard(root string) (dir string, cards int) {
+	type device struct {
+		dir         string
+		total, used int // used is 0 when the driver does not say
+	}
+	var devs []device
+	largest := 0
 	dirs, _ := filepath.Glob(filepath.Join(root, "card*", "device"))
-	best, most, size := "", -1, 0
-	var sizes []int
 	for _, d := range dirs {
 		if v, _ := os.ReadFile(filepath.Join(d, "vendor")); strings.TrimSpace(string(v)) != "0x1002" {
 			continue
 		}
-		total, ok := sysfsInt(d, "mem_info_vram_total")
-		if !ok {
-			continue
-		}
-		sizes = append(sizes, total)
-		if used, _ := sysfsInt(d, "mem_info_vram_used"); used > most || used == most && total > size {
-			best, most, size = d, used, total
+		if total, ok := sysfsInt(d, "mem_info_vram_total"); ok {
+			used, _ := sysfsInt(d, "mem_info_vram_used")
+			devs = append(devs, device{d, total, used})
+			largest = max(largest, total)
 		}
 	}
-	for _, n := range sizes {
-		if n >= size/2 {
-			cards++
-		}
+	devs = slices.DeleteFunc(devs, func(d device) bool { return d.total < largest/2 })
+	if len(devs) == 0 {
+		return "", 0
 	}
-	return best, cards
+	best := slices.MaxFunc(devs, func(a, b device) int {
+		return cmp.Or(cmp.Compare(a.used, b.used), cmp.Compare(a.total, b.total))
+	})
+	return best.dir, len(devs)
 }
 
 func sysfsInt(dir, name string) (int, bool) {

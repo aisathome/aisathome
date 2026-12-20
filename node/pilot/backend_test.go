@@ -36,10 +36,10 @@ func TestParseDevicesVulkan(t *testing.T) {
 		out  []byte
 		want Device
 	}{
-		"beside integrated graphics": {vkList(igpu, xt), Device{"Vulkan1", "AMD Radeon RX 9070 XT", 16304, 15600}},
-		"Mesa's name":                {vkList(xtx), Device{"Vulkan0", "AMD Radeon RX 7900 XTX (RADV NAVI31)", 24560, 24000}},
-		"beside an NVIDIA card":      {vkList(nv, xt), Device{"Vulkan1", "AMD Radeon RX 9070 XT", 16304, 15600}},
-		"workstation card":           {vkList(igpu, r9700), Device{"Vulkan2", "AMD Radeon AI PRO R9700 (RADV GFX1201)", 32624, 32000}},
+		"beside integrated graphics": {vkList(igpu, xt), Device{Name: "Vulkan1", Desc: "AMD Radeon RX 9070 XT", TotalMiB: 16304, FreeMiB: 15600}},
+		"Mesa's name":                {vkList(xtx), Device{Name: "Vulkan0", Desc: "AMD Radeon RX 7900 XTX (RADV NAVI31)", TotalMiB: 24560, FreeMiB: 24000}},
+		"beside an NVIDIA card":      {vkList(nv, xt), Device{Name: "Vulkan1", Desc: "AMD Radeon RX 9070 XT", TotalMiB: 16304, FreeMiB: 15600}},
+		"workstation card":           {vkList(igpu, r9700), Device{Name: "Vulkan2", Desc: "AMD Radeon AI PRO R9700 (RADV GFX1201)", TotalMiB: 32624, FreeMiB: 32000}},
 	} {
 		if d, err := parseDevices(c.out, setup.Vulkan); err != nil || d != c.want {
 			t.Errorf("%s: %+v %v, want %+v", name, d, err, c.want)
@@ -52,12 +52,13 @@ func TestParseDevicesVulkan(t *testing.T) {
 			t.Errorf("%s: %v, want no GPU, naming it", integrated, err)
 		}
 	}
-	// Identical cards: the one at the number that the client assigned. Different ones are refused.
+	// Identical cards: the one at the number that the client assigned, which may count integrated
+	// graphics too (1 and 2 for two cards). Different ones are refused.
 	const (
 		pro0 = "Vulkan0: AMD Radeon Pro VII (RADV VEGA20) (16368 MiB, 16300 MiB free)"
 		pro1 = "Vulkan2: AMD Radeon Pro VII (RADV VEGA20) (16368 MiB, 15900 MiB free)"
 	)
-	for assigned, want := range map[string]string{"0": "Vulkan0", "1": "Vulkan2", "2": "", "-1": "", "": ""} {
+	for assigned, want := range map[string]string{"0": "Vulkan0", "1": "Vulkan2", "2": "Vulkan0", "-1": "", "": ""} {
 		t.Setenv("CUDA_VISIBLE_DEVICES", assigned)
 		d, err := parseDevices(vkList(pro0, strings.Replace(igpu, "Vulkan0", "Vulkan1", 1), pro1), setup.Vulkan)
 		if d.Name != want || (err == nil) != (want != "") || errors.Is(err, errNoGPU) {
@@ -140,6 +141,44 @@ func TestPilotBackend(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A sandbox that hides one of two identical cards ends the pilot: the assigned number could then mean the
+// card of another task.
+func TestPilotSandboxHidesACard(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		t.Skip("the sandbox is Linux's and Windows'")
+	}
+	r := newRig(t)
+	os.WriteFile(filepath.Join(filepath.Dir(r.o.LlamaServer), "BUILD-INFO"), []byte("backend=vulkan\n"), 0o644)
+	r.o.Tier = "standard"
+	r.d.Devices = func(_ context.Context, cmd engine.Command) (Device, error) {
+		d := Device{Name: "Vulkan1", Desc: "AMD Radeon Pro VII", TotalMiB: 16368, FreeMiB: 16300, Cards: 2}
+		if cmd.Sandbox != nil {
+			d.Name, d.Cards = "Vulkan0", 0
+		}
+		return d, nil
+	}
+	refused(t, r, ReasonSandbox, "another number of identical AMD cards (1) than outside it (2)")
+}
+
+// Each of several identical cards passes the speed test for itself; a machine's one card keeps its key.
+func TestSpeedKeyPerCard(t *testing.T) {
+	one := Device{Name: "Vulkan0", Desc: "AMD Radeon Pro VII", TotalMiB: 16368}
+	a, b := one, one
+	a.Cards, b.Cards, b.Card, b.Name = 2, 2, 1, "Vulkan1"
+	if speedKey(a, "standard", "e") == speedKey(b, "standard", "e") {
+		t.Error("two cards share a key")
+	}
+	// Another GPU before them is gone: the second card now has the first one's old name.
+	moved := b
+	a.Name, b.Name, moved.Name = "Vulkan1", "Vulkan2", "Vulkan1"
+	if k := speedKey(moved, "standard", "e"); k != speedKey(b, "standard", "e") || k == speedKey(a, "standard", "e") {
+		t.Errorf("a card's key follows Vulkan's number: %q", k)
+	}
+	if k := speedKey(one, "standard", "e"); k != "AMD Radeon Pro VII|16368|standard|e" {
+		t.Errorf("one card: %q", k)
 	}
 }
 
