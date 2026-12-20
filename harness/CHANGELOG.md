@@ -7,6 +7,13 @@ releases are `v<version>` in the repository's own CHANGELOG.md). The format foll
 
 ## [Unreleased]
 
+## [0.5.0] - unreleased
+
+The claim order by campaign priority, with its client calls and command line, two fixes to the session loop, and
+the loop split into its steps (no change in what a session does). The package on main had changed since the tag
+`harness-v0.4.2` while still numbered 0.4.2; this version number tells the two apart for a project's `harness_min`.
+From here a check in CI (`scripts/harness_version.py`) fails when the package differs from the tag of its version.
+
 ### Fixed
 
 - **An error is taken for the endpoint's only when it says so.** The check for an endpoint error (busy, a
