@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -44,7 +45,9 @@ func TestEngineErrorKind(t *testing.T) {
 func TestFailureCountsFromRequests(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	g := newTestGateway(t, Config{StateDir: dir, DefaultMaxTokens: 100, MaxMaxTokens: 1000,
+	// The node below sends no heartbeats, and counting the long prompt's tokens takes over a minute on a busy
+	// machine under -race: with the default timeout the gateway drops the node meanwhile (HTTP 503).
+	g := newTestGateway(t, Config{StateDir: dir, DefaultMaxTokens: 100, MaxMaxTokens: 1000, HeartbeatTimeout: 30 * time.Minute,
 		Keys:       map[string]KeyInfo{"user-key": {User: "alice"}},
 		NodeTokens: map[string]NodeToken{"node-token": {Operator: "op1", OperatorTerms: OperatorTermsVersion}}})
 	closed := false
