@@ -555,7 +555,12 @@ when it opens it, also for `accounts list`, and drops the keys it does not know.
 
 **The science database.** `state_dir/science.db`, SQLite (WAL), with the schema's version in its
 `user_version`; the gateway brings it up to date at start. A database that is damaged, or from a
-newer gateway, stops the start with a message saying so, rather than losing records. Backups: the
+newer gateway, stops the start with a message saying so, rather than losing records. The version
+a commit's gateway writes is published as data in `gateway/science_schema.json`
+(`science_schema_version`): a deployment reads that file at the code commit it deploys, to know
+before a deploy or a rollback whether an existing database fits the build (the same version or a
+lower one does, a higher one does not). A change that adds a migration raises the number in the
+same change; a test fails until it does. Backups: the
 data volume's snapshots hold it like any file (SQLite recovers its write-ahead log as after a
 crash), and once a UTC day the gateway writes a clean copy beside it, `science-YYYY-MM-DD.db`
 (`VACUUM INTO`), keeping the two newest, so every snapshot also holds a consistent copy that opens

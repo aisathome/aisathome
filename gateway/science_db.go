@@ -59,7 +59,9 @@ const (
 )
 
 // scienceMigrations are the schema's versions: migration i takes the database from user_version i
-// to i+1. Append only; never change one that has shipped.
+// to i+1. Append only; never change one that has shipped. Their number is published as data in
+// science_schema.json, which deployments read: a new migration raises it there too
+// (science_schema_test.go).
 var scienceMigrations = []string{
 	// 1: campaigns, their items, external results (campaigns.go). Times are RFC 3339 UTC text with
 	// seconds ("2026-11-17T20:15:00Z"), which sorts as it reads.
