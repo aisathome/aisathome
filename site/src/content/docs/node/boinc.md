@@ -38,7 +38,7 @@ GPU back.
 
 - An **NVIDIA GPU with 16 GB or more** (RTX 30, 40 or 50 series class). 24 GB cards run the model
   at 4 bits with long context; 16 GB cards at 3 bits with about 80,000 tokens of context. A card
-  must pass a speed test once: at least 20 tokens a second after a 32,000-token prompt.
+  must pass a speed test once: at least 12 tokens a second after a 32,000-token prompt.
 - **64-bit Linux** (x86_64, glibc 2.34 or newer: Ubuntu 22.04, Debian 12 or newer) **or 64-bit
   Windows 10 or 11.** Intel and Apple GPUs and macOS are not supported yet.
 - **AMD cards: a test version only**, for cards with 16 GB or more. It has not passed the speed

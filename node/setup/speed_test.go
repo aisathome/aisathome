@@ -64,11 +64,11 @@ func TestSpeedTestHTTP(t *testing.T) {
 
 func TestCheckSpeed(t *testing.T) {
 	g := GPU{Index: 0, Name: "NVIDIA GeForce RTX 5070 Ti"}
-	err := CheckSpeed(g, Speed{TPS: 16.6, PromptTokens: 32000}, MinDecodeTPS)
+	err := CheckSpeed(g, Speed{TPS: 11.8, PromptTokens: 32000}, MinDecodeTPS)
 	if err == nil {
-		t.Fatal("16.6 tokens/s passed")
+		t.Fatal("11.8 tokens/s passed")
 	}
-	for _, want := range []string{"writes 16.6 tokens/s after a 32000-token prompt; the network needs at least 20", "BOINC GPU tasks", "clocks or power limit are locked"} {
+	for _, want := range []string{"writes 11.8 tokens/s after a 32000-token prompt; the network needs at least 12", "BOINC GPU tasks", "clocks or power limit are locked"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal lacks %q: %v", want, err)
 		}

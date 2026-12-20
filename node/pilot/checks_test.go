@@ -207,8 +207,12 @@ func TestTierFromCard(t *testing.T) {
 func refused(t *testing.T, r *rig, reason, says string) {
 	t.Helper()
 	res := wait(t, r.run(context.Background()), 15*time.Second)
-	if res.Reason != reason || res.Code != 1 {
-		t.Fatalf("result %+v, want %s, 1; log:\n%s", res, reason, r.logs())
+	code := 1
+	if reason == ReasonSlow && canPostpone {
+		code = 0 // the task is postponed (TestSlowPostpones)
+	}
+	if res.Reason != reason || res.Code != code {
+		t.Fatalf("result %+v, want %s, %d; log:\n%s", res, reason, code, r.logs())
 	}
 	select {
 	case <-r.gw.ready:
@@ -341,17 +345,16 @@ func TestBasePaths(t *testing.T) {
 	}
 }
 
-// Below the speed floor: reason slow, exit 1, the speed in the summary, never connected, and the
-// engine stopped.
+// Below the speed floor: reason slow, the speed in the summary, never connected, and the engine stopped.
 func TestSpeedFloor(t *testing.T) {
 	r := newRig(t)
 	r.o.EngineDir = filepath.Join(r.slot, "engine")
 	os.MkdirAll(r.o.EngineDir, 0o755)
 	r.speedHook = func(context.Context, string) (setup.Speed, error) {
-		return setup.Speed{TPS: 13.8, PromptTokens: 32000}, nil
+		return setup.Speed{TPS: 11.8, PromptTokens: 32000}, nil
 	}
-	refused(t, r, ReasonSlow, "13.8 tokens/s")
-	if s := r.summary(); s.SpeedTPS != 13.8 {
+	refused(t, r, ReasonSlow, "11.8 tokens/s")
+	if s := r.summary(); s.SpeedTPS != 11.8 {
 		t.Errorf("summary %+v", s)
 	}
 	if !r.eng.stopped.Load() {

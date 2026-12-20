@@ -36,7 +36,7 @@ Requirements:
 - an NVIDIA GPU with compute capability 8.6, 8.9 or 12.0 (RTX 30, 40, 50 series) with 16 GB
   or more, and enough of it free for its tier (below): 14,300 MiB on a 16 GB card (room for a
   light desktop of about 1.5 GB), 18,500 MiB on 24 GB and more;
-- a decode speed of at least 20 tokens/s after a 32,000-token prompt (measured at install);
+- a decode speed of at least 12 tokens/s after a 32,000-token prompt (measured at install);
 - NVIDIA driver **525.60.13 or newer**, and **570.26 or newer** on an RTX 50;
 - about 16.5 GB free in `/var/lib` (the tier's model, 13.1 or 14.3 GB, plus 2 GB).
 
@@ -207,7 +207,7 @@ session never switches between the two files midway; both serve the roles `deep`
   used and `llama-server` is pinned to it (`CUDA_VISIBLE_DEVICES=<uuid>`).
 - **Speed test.** After the model has loaded and before the agent connects, the installer
   sends a 32,000-token prompt to `llama-server` and reads its decode speed for 256 tokens. Below
-  20 tokens/s it stops and disables the node. A short prompt would misrank cards: an RTX 5070
+  12 tokens/s it stops and disables the node. A short prompt would misrank cards: an RTX 5070
   Ti writes 47 tokens/s at 200 tokens but 29 at 32k and 17 at 78k with `q4_0` KV (`UD-IQ4_XS`;
   `UD-Q3_K_XL`: 49, 30 at 32k, 17 at 80k).
 - **Measured** with llama.cpp v0.5.0. Standard, `UD-Q3_K_XL` on an RTX 5070 Ti (15,839 MiB

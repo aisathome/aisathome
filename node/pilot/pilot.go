@@ -12,7 +12,8 @@
 //   - when the model file is not a tier's pinned file (SHA-256, checked before anything of the
 //     engine runs, even its device listing; a match is remembered for that file), the card cannot
 //     hold its tier or is below the speed floor (checked before it connects, since no installer
-//     ran): exits 1 without connecting, with the reason "engine" or "slow";
+//     ran): exits 1 without connecting, with the reason "engine" or "slow". On Linux a "slow" task
+//     is postponed instead, until the card is tested again, and exits 0 (postpone.go);
 //   - when the engine lists no GPU in its sandbox (Linux, Windows), though it does outside it: exits
 //     ExitNoGPU (3) without connecting, with the reason "no_gpu", before the model loads; when it
 //     cannot list the GPUs there at all: exits 1 with the reason "sandbox";
@@ -279,6 +280,7 @@ type pilotRun struct {
 	dev       Device
 	tier      setup.Tier
 	eid, slow string
+	slowAt    time.Time // when ready's speed test refused the card
 	// From engineSettings, engineScratch and engineCommand.
 	s       setup.EngineSettings
 	scratch string
@@ -543,7 +545,7 @@ func (r *pilotRun) chooseTier(ctx context.Context) (Result, bool) {
 		log.Error("pilot cannot serve", "reason", ReasonSlow, "err", err)
 		writeSummary(o.Summary, Summary{Agent: node.AgentVersion(), Reason: ReasonSlow,
 			ServedSeconds: int64(d.Now().Sub(r.start) / time.Second), Tier: tier.Name, Error: err.Error()}, log)
-		code := engineExitCode(servedBefore(o))
+		code := r.refuseSlow(p)
 		log.Info("pilot ended", "reason", ReasonSlow, "requests", 0, "code", code)
 		return Result{Reason: ReasonSlow, Code: code}, true
 	}
@@ -804,8 +806,12 @@ func (r *pilotRun) awaitReady(ctx context.Context) (Result, bool) {
 			err = r.withLastExit(err)
 		}
 		sum.Error = err.Error()
-		code = engineExitCode(servedBefore(o))
 		log.Error("pilot cannot serve", "reason", why, "err", err)
+		if why == ReasonSlow {
+			code = r.refuseSlow(speedPass{TPS: speed, At: r.slowAt})
+		} else {
+			code = engineExitCode(servedBefore(o))
+		}
 	}
 	writeSummary(o.Summary, sum, log)
 	log.Info("pilot ended", "reason", why, "requests", 0, "code", code)
@@ -1022,8 +1028,9 @@ func (r *pilotRun) ready(ctx context.Context) (float64, string, error) {
 	}
 	log.Info("speed test done", "tps", sp.TPS, "prompt_tokens", sp.PromptTokens, "prompt_s", sp.PromptSeconds)
 	if o.MinTPS > 0 && sp.TPS < o.MinTPS {
+		r.slowAt = d.Now()
 		if sp.TPS > 0 {
-			if err := rememberSlow(o.EngineDir, r.slow, speedPass{TPS: sp.TPS, At: d.Now()}); err != nil {
+			if err := rememberSlow(o.EngineDir, r.slow, speedPass{TPS: sp.TPS, At: r.slowAt}); err != nil {
 				log.Warn("cannot remember the speed test", "err", err)
 			}
 		}

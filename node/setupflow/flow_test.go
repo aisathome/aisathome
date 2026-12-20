@@ -243,11 +243,11 @@ func TestCardChecks(t *testing.T) {
 // the engine starts.
 func TestSpeedTestFailures(t *testing.T) {
 	e := newEnv(t, card4080)
-	e.tps = 12
+	e.tps = 11
 	e.step(t, e.f.CheckCard)
 	e.step(t, e.f.Download)
 	st := e.step(t, e.f.SpeedTest)
-	if st.Speed.Passed || !strings.Contains(st.Speed.Error, "12.0 tokens/s") {
+	if st.Speed.Passed || !strings.Contains(st.Speed.Error, "11.0 tokens/s") {
 		t.Fatalf("slow card: %+v", st.Speed)
 	}
 	if err := e.f.Start("nt-n-0000000a.secret", ""); err == nil {

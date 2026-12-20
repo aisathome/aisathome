@@ -72,7 +72,7 @@ The installer then:
   `llama-server`, and a hook that stops the node around suspend, and waits until the model
   is loaded;
 - runs a **speed test** (a minute or two): a 32,000-token prompt, then it measures how fast
-  the card writes. Below 20 tokens/s it stops the node and says so. Pause BOINC GPU work and
+  the card writes. Below 12 tokens/s it stops the node and says so. Pause BOINC GPU work and
   games during the install, or the test measures them too.
 
 Add `--enable-at-boot` to start the node at boot. On a slow connection, download the model
