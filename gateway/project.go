@@ -102,8 +102,8 @@ type Project struct {
 	// campaign items and external results may link to (campaigns.go); none: they carry no links.
 	PublicLinks []string `json:"public_links,omitempty"`
 	// CampaignAutoFinish: the gateway finishes the project's running campaigns once their tasks have
-	// been idle a while, and reopens a finished one that gets a new task (campaigns_auto.go). Off
-	// without it.
+	// been idle a while, and reopens a finished one that gets a new task (but not one of its
+	// keep_finished_roles) (campaigns_auto.go). Off without it.
 	CampaignAutoFinish *CampaignAutoFinish `json:"campaign_auto_finish,omitempty"`
 	// CampaignLabels: the task labels whose value is the id of the campaign a task belongs to, for
 	// campaign priority (tasks_priority.go); 1 to maxAutoFinishLabels names. None: campaign_auto_finish's
@@ -120,6 +120,10 @@ type CampaignAutoFinish struct {
 	// unchanged) before it is finished; more than 0, at most maxAutoFinishIdleHours; 0 =
 	// defaultAutoFinishIdle.
 	IdleHours float64 `json:"idle_hours,omitempty"`
+	// KeepFinishedRoles: task roles that never reopen a finished campaign ("submit": a late
+	// resubmission adds its result without reopening the trial); at most maxKeepFinishedRoles. While a
+	// campaign runs, such a task keeps it open as any task does. None: every new task reopens.
+	KeepFinishedRoles []string `json:"keep_finished_roles,omitempty"`
 }
 
 // projectPageRe: a project's page, a site path.
@@ -183,6 +187,7 @@ func newProjectTable(ps []Project) (*projectTable, error) {
 				return nil, fmt.Errorf("project %q: campaign_auto_finish: %w", p.ID, err)
 			}
 			af.Labels = slices.Clone(af.Labels)
+			af.KeepFinishedRoles = slices.Clone(af.KeepFinishedRoles)
 			p.CampaignAutoFinish = &af
 		}
 		if p.CampaignLabels != nil {

@@ -26,6 +26,16 @@
 // are serialised, so a task created while a sweep runs either keeps the campaign open (the sweep saw
 // it) or reopens it right after (it did not). A failed reopen is logged; the task stands.
 //
+// Except a task whose role is one of keep_finished_roles (prove2me: "submit"): it belongs to its
+// campaigns as any task does (while one runs, the task keeps it open and its end counts for ended_at),
+// but it never reopens a finished one, which keeps its status and its ended_at. Such a task adds an
+// after-the-fact step to finished work (a late resubmission of a proof the campaign already made); its
+// outcome reaches the campaign as an external result, which does not touch the campaign's status. A
+// task with any other role (a late proof task) still reopens it: that is new work for the campaign.
+// Such a task created while the campaign is running and idle can land between the sweep's read of the
+// queue and its write: the campaign is then finished at the earlier end with that task still open,
+// which is the outcome the role asks for (a moment earlier, the task would have kept it open).
+//
 // Finishing by hand (PATCH {"status": "finished"}) still works and is an override: the sweep only
 // ever finishes running campaigns, and only the next new task reopens one.
 //
@@ -36,6 +46,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -54,7 +65,12 @@ const (
 	maxAutoFinishIdleHours = 720
 	// maxAutoFinishLabels bounds campaign_auto_finish.labels.
 	maxAutoFinishLabels = 4
+	// maxKeepFinishedRoles bounds campaign_auto_finish.keep_finished_roles.
+	maxKeepFinishedRoles = 8
 )
+
+// keepRoleRe: a role in keep_finished_roles (as a task's public role is, taskq).
+var keepRoleRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 // check validates a project's campaign_auto_finish.
 func (a *CampaignAutoFinish) check() error {
@@ -64,6 +80,14 @@ func (a *CampaignAutoFinish) check() error {
 	for i, l := range a.Labels {
 		if !taskq.LabelKeyRe.MatchString(l) || slices.Contains(a.Labels[:i], l) {
 			return fmt.Errorf("labels: %q: a label name (lower-case letters, digits and _, a letter first), once", l)
+		}
+	}
+	if len(a.KeepFinishedRoles) > maxKeepFinishedRoles {
+		return fmt.Errorf("keep_finished_roles: at most %d roles", maxKeepFinishedRoles)
+	}
+	for i, r := range a.KeepFinishedRoles {
+		if !keepRoleRe.MatchString(r) || slices.Contains(a.KeepFinishedRoles[:i], r) {
+			return fmt.Errorf("keep_finished_roles: %q: a task role (lower-case letters, digits, _ and -, a letter first), once", r)
 		}
 	}
 	if math.IsNaN(a.IdleHours) || a.IdleHours < 0 || a.IdleHours > maxAutoFinishIdleHours {
@@ -200,10 +224,11 @@ func (a *scienceAPI) finishIdleCampaigns(project string, af *CampaignAutoFinish,
 }
 
 // campaignTaskCreated reopens the finished campaigns a project's new task belongs to, for a project
-// with campaign_auto_finish. A failure is logged; the task stands.
-func (a *scienceAPI) campaignTaskCreated(project string, labels map[string]string) {
+// with campaign_auto_finish, unless the task's role is one of its keep_finished_roles. A failure is
+// logged; the task stands.
+func (a *scienceAPI) campaignTaskCreated(project, role string, labels map[string]string) {
 	af := a.autoFinish(project)
-	if af == nil {
+	if af == nil || (role != "" && slices.Contains(af.KeepFinishedRoles, role)) {
 		return
 	}
 	ids := taskq.Campaigns(labels, af.Labels)

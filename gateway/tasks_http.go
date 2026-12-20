@@ -174,7 +174,7 @@ func (a *scienceAPI) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 	code := http.StatusOK
 	if created {
 		code = http.StatusCreated
-		a.campaignTaskCreated(id, t.Labels) // a finished campaign it belongs to is running again
+		a.campaignTaskCreated(id, t.Role, t.Labels) // a finished campaign it belongs to is running again (unless a kept role)
 	}
 	writeJSON(w, code, map[string]any{"created": created, "task": t})
 }

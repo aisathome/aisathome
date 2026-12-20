@@ -184,7 +184,7 @@ an account's budget, the lowest priority, and a cap on its share of the nodes:
   "page": "/science/prove2me/",
   "page_anchor": "leaf",
   "public_links": ["https://prove2.me/theorems/"],
-  "campaign_auto_finish": {"labels": ["trial", "campaign"], "idle_hours": 6}
+  "campaign_auto_finish": {"labels": ["trial", "campaign"], "idle_hours": 6, "keep_finished_roles": ["submit"]}
 }]
 ```
 
@@ -205,7 +205,7 @@ an account's budget, the lowest priority, and a cap on its share of the nodes:
 | `task_compact_days` | Days after a finished task's end until it is compacted (below), 1-3650; default 30. |
 | `public_links` | The https prefixes (each ending in `/`, at most 8) that the project's campaign items and external results may link to (below). None: they carry no links. |
 | `campaign_labels` | The task labels whose value is the id of the campaign a task belongs to, for campaign priority (below, "Campaign priority"): 1-4 label names, such as `["trial", "campaign"]`. None: `campaign_auto_finish`'s labels; without either, no task belongs to a campaign and every priority is 0. |
-| `campaign_auto_finish` | Finish the project's campaigns by themselves (below, "Campaigns that finish by themselves"): `{"labels": ["trial", "campaign"], "idle_hours": 6}`. `labels` (1-4 label names) are the task labels whose value is the id of the campaign a task belongs to; `idle_hours` (more than 0, at most 720; default 6) is how long its tasks must be idle. None: off, and campaigns end only when the project finishes them. |
+| `campaign_auto_finish` | Finish the project's campaigns by themselves (below, "Campaigns that finish by themselves"): `{"labels": ["trial", "campaign"], "idle_hours": 6}`. `labels` (1-4 label names) are the task labels whose value is the id of the campaign a task belongs to; `idle_hours` (more than 0, at most 720; default 6) is how long its tasks must be idle; `keep_finished_roles` (at most 8 task roles, such as `["submit"]`) are roles whose new tasks never reopen a finished campaign. None: off, and campaigns end only when the project finishes them. |
 
 Before the typed task schema the gateway also ran TauCeti's review loop (`auto_rounds`, `review_loop`,
 `max_review_rounds`, and the `review`, `decide` and `continue` calls) and kept TauCeti's public
@@ -512,6 +512,14 @@ while a sweep runs either keeps its campaign open or reopens it right after. A f
 logged and the task stands. `PATCH {"status": "finished"}` still finishes a campaign at once, for
 instance with an `ended_at` of the project's choosing: an override the sweep never undoes (only a
 new task reopens it).
+
+A task whose `role` is one of `keep_finished_roles` never reopens a finished campaign: the campaign
+keeps its status, `ended_at` and `updated_at` while that task waits, runs and ends. It is meant for a
+step that follows finished work, such as prove2me's late resubmission of a proof the trial already
+made (role `submit`); its verdict reaches the campaign as an external result, which never changes a
+campaign's status. While a campaign is `running`, such a task belongs to it as any task does: it
+keeps the campaign open and its end counts for `ended_at`. A task of any other role, or none,
+reopens it as above (a late proof task is new work for the campaign).
 
 Reads take no key for a project with `public_queue` (cached 15 s); another project's need its key:
 

@@ -56,8 +56,17 @@ func (r *taskRig) camp(project, id string) *Campaign {
 // addTask creates a task through the API (the path that reopens campaigns); want is its HTTP code.
 func (r *taskRig) addTask(project, id string, labels map[string]string, want int) {
 	r.t.Helper()
-	r.want(want, "POST", "/v1/projects/"+project+"/tasks", projectKey(project), map[string]any{
-		"id": id, "kind": "other", "title": id, "created_by": "owner", "spec": map[string]any{"leaf": id}, "labels": labels})
+	r.addRoleTask(project, id, "", labels, want)
+}
+
+// addRoleTask is addTask with a role ("" for none).
+func (r *taskRig) addRoleTask(project, id, role string, labels map[string]string, want int) {
+	r.t.Helper()
+	body := map[string]any{"id": id, "kind": "other", "title": id, "created_by": "owner", "spec": map[string]any{"leaf": id}, "labels": labels}
+	if role != "" {
+		body["role"] = role
+	}
+	r.want(want, "POST", "/v1/projects/"+project+"/tasks", projectKey(project), body)
 }
 
 // lease claims a queued task and returns its lease id.
@@ -228,6 +237,75 @@ func TestCampaignAutoFinishReopen(t *testing.T) {
 
 func ptr[T any](v T) *T { return &v }
 
+// A task whose role is one of keep_finished_roles (a late resubmission, role submit) never reopens a
+// finished campaign: the campaign keeps its status, its ended_at and its updated_at while the task is
+// queued, leased and done, and later sweeps leave it alone. While the campaign runs, such a task keeps
+// it open as any task does. The role decides, not the label: a task of another role or none (a late
+// proof task, or a submission without the role) still reopens it, and the sweep finishes it again at
+// the last task's end.
+func TestCampaignAutoFinishKeepFinishedRoles(t *testing.T) {
+	t.Parallel()
+	af := p2mAuto()
+	af.KeepFinishedRoles = []string{"submit"}
+	r := autoRig(t, af)
+	t0 := r.now
+	for _, id := range []string{"t11", "t12", "t13"} {
+		r.putCamp("prove2me", id, CampaignRunning, nil)
+		r.addRoleTask("prove2me", id+"-a", "outline", map[string]string{"trial": id}, 201)
+	}
+	r.setNow(t0.Add(time.Hour))
+	for _, id := range []string{"t11", "t12", "t13"} {
+		r.done("prove2me", id+"-a")
+	}
+	first := r.now
+	// t13: a submission made while the trial runs keeps it open until it is done.
+	r.addRoleTask("prove2me", "t13-a-submit", "submit", map[string]string{"campaign": "t13"}, 201)
+	r.setNow(first.Add(7 * time.Hour))
+	r.g.sciAPI.sweepCampaigns(r.now)
+	r.wantStatus("prove2me", "t11", CampaignFinished, &first)
+	r.wantStatus("prove2me", "t12", CampaignFinished, &first)
+	r.wantStatus("prove2me", "t13", CampaignRunning, nil)
+	r.done("prove2me", "t13-a-submit")
+	subEnd := r.now
+	r.setNow(subEnd.Add(6 * time.Hour))
+	r.g.sciAPI.sweepCampaigns(r.now)
+	r.wantStatus("prove2me", "t13", CampaignFinished, &subEnd)
+
+	// t11: a late resubmission leaves the finished trial as it is, queued, leased and done.
+	before := r.camp("prove2me", "t11")
+	r.setNow(first.Add(30 * time.Hour))
+	r.addRoleTask("prove2me", "t11-a-submit-r2", "submit", map[string]string{"campaign": "t11", "leaf": "p2m-aaaaaa"}, 201)
+	r.wantStatus("prove2me", "t11", CampaignFinished, &first)
+	r.advance(time.Minute)
+	r.g.sciAPI.sweepCampaigns(r.now)
+	lease := r.claimFor("prove2me", "t11-a-submit-r2")
+	r.advance(7 * time.Hour)
+	r.g.sciAPI.sweepCampaigns(r.now)
+	r.wantStatus("prove2me", "t11", CampaignFinished, &first) // leased
+	if _, err := r.g.tasks.Complete("prove2me", "t11-a-submit-r2", "w1", lease, &taskq.TaskResult{Outcome: "accepted"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	r.advance(7 * time.Hour)
+	r.g.sciAPI.sweepCampaigns(r.now)
+	if c := r.wantStatus("prove2me", "t11", CampaignFinished, &first); !c.UpdatedAt.Equal(before.UpdatedAt) || !sameTime(c.StartedAt, before.StartedAt) {
+		t.Fatalf("a resubmission rewrote t11: updated %v (was %v) started %v", c.UpdatedAt, before.UpdatedAt, c.StartedAt)
+	}
+
+	// t11: a late proof task still reopens it; the sweep finishes it again at that task's end.
+	r.addRoleTask("prove2me", "t11-b", "outline", map[string]string{"trial": "t11"}, 201)
+	r.wantStatus("prove2me", "t11", CampaignRunning, nil)
+	r.advance(time.Hour)
+	r.done("prove2me", "t11-b")
+	proofEnd := r.now
+	r.setNow(proofEnd.Add(6 * time.Hour))
+	r.g.sciAPI.sweepCampaigns(r.now)
+	r.wantStatus("prove2me", "t11", CampaignFinished, &proofEnd)
+
+	// t12: a submission without the role reopens it (the label alone decides nothing).
+	r.addTask("prove2me", "t12-a-submit-r2", map[string]string{"campaign": "t12"}, 201)
+	r.wantStatus("prove2me", "t12", CampaignRunning, nil)
+}
+
 // The campaign itself must have been unchanged for the idle time: one put back to running by hand
 // (or by a new plan) is not finished under it; its ended_at is never before its started_at; and a
 // campaign that changed after the sweep read it is left alone.
@@ -343,6 +421,10 @@ func TestCampaignAutoFinishConfig(t *testing.T) {
 		{Labels: []string{"trial"}, IdleHours: -1},
 		{Labels: []string{"trial"}, IdleHours: math.NaN()},
 		{Labels: []string{"trial"}, IdleHours: 721},
+		{Labels: []string{"trial"}, KeepFinishedRoles: []string{"Submit"}},
+		{Labels: []string{"trial"}, KeepFinishedRoles: []string{"submit", "submit"}},
+		{Labels: []string{"trial"}, KeepFinishedRoles: []string{""}},
+		{Labels: []string{"trial"}, KeepFinishedRoles: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"}},
 	} {
 		if _, err := newProjectTable(base(af)); err == nil || !strings.Contains(err.Error(), "campaign_auto_finish") {
 			t.Errorf("%+v: %v", af, err)
@@ -364,8 +446,14 @@ func TestCampaignAutoFinishConfig(t *testing.T) {
 	if af.idle() != 30*time.Minute {
 		t.Fatalf("idle %v", af.idle())
 	}
-	in.Labels[0] = "x" // the table keeps its own copy
-	if af == in || af.Labels[0] != "a" {
+	in = &CampaignAutoFinish{Labels: []string{"a", "b", "c", "d"}, IdleHours: 0.5, KeepFinishedRoles: []string{"submit", "re-check"}}
+	tab, err = newProjectTable(base(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	af = tab.byID["p"].CampaignAutoFinish
+	in.Labels[0], in.KeepFinishedRoles[0] = "x", "x" // the table keeps its own copy
+	if af == in || af.Labels[0] != "a" || af.KeepFinishedRoles[0] != "submit" {
 		t.Fatalf("the table shares the config's campaign_auto_finish")
 	}
 	if _, err := newProjectTable(base(&CampaignAutoFinish{Labels: []string{"trial"}, IdleHours: 720})); err != nil {
