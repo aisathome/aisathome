@@ -661,9 +661,10 @@ jobs:
   harness:
     # harness/ (the Python package aisathome_harness): its lint, type check and offline tests. Standard
     # library only, so the runner's own Python 3.12 (Ubuntu 24.04) runs the tests; only the lint and type
-    # check install anything (ruff and mypy, pinned by SHA-256 in harness/requirements-dev.txt).
+    # check install anything (ruff and mypy, pinned by SHA-256 in harness/requirements-dev.txt). The kernel
+    # replay's Lean program is then run by a real Lean, which its other tests only read.
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -673,6 +674,33 @@ jobs:
         run: |
           python3 -c 'import sys; assert sys.version_info[:2] >= (3, 12), sys.version'
           python3 -m unittest discover -s tests -t . -v
+      - name: Lean for the kernel replay's own tests
+        # The workers' Lean (harness/examples/lean/exercise/lean-toolchain), the release's own archive by SHA-256,
+        # with no package: the replay program's tests need nothing but Lean's core library.
+        id: lean
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/lean
+          key: lean-4.33.1-linux-890afd185370f85666025b883914ab4f4b339136f8c96167b69cfb62aecaf235
+      - name: download Lean
+        if: ${{ steps.lean.outputs.cache-hit != 'true' }}
+        env:
+          LEAN_URL: https://github.com/leanprover/lean4/releases/download/v4.33.1/lean-4.33.1-linux.tar.zst
+          LEAN_SHA256: 890afd185370f85666025b883914ab4f4b339136f8c96167b69cfb62aecaf235
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/lean.tar.zst" "$LEAN_URL"
+          echo "$LEAN_SHA256  $RUNNER_TEMP/lean.tar.zst" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP/lean" --strip-components=1
+          rm "$RUNNER_TEMP/lean.tar.zst"
+      - name: harness tests (the kernel replay, by a real Lean)
+        working-directory: harness
+        env:
+          AISATHOME_TEST_LEAN: "1"
+        run: |
+          export PATH="$RUNNER_TEMP/lean/bin:$PATH"
+          grep -qx "leanprover/lean4:v$(lean --version | sed -n 's/^Lean (version \([0-9.]*\),.*/\1/p')" examples/lean/exercise/lean-toolchain
+          python3 -m unittest -v tests.test_isolation.RealLeanReplay
       - name: ruff and mypy (harness)
         # also when the tests failed, and the tests run whatever this finds; their settings and what
         # they leave out, with the reasons: harness/pyproject.toml

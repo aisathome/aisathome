@@ -10,7 +10,8 @@
 - lean.toolchain / lean.pkgsets: what a jail may write in a workspace, and the package set readable for its uid.
 - lean.replay: the trusted snapshot and the proof's .olean are never read through a symlink; the check program
   never imports the proof's module; a recursive definition's `_unsafe_rec` is left out of the replay, nothing else
-  that is not safe (with AISATHOME_TEST_LEAN=1, the program run by a real `lean` on PATH, no jail).
+  that is not safe; a repeated declaration of the target's own module is left out only when it is the same constant
+  (with AISATHOME_TEST_LEAN=1, the program run by a real `lean` on PATH, no jail).
 """
 from __future__ import annotations
 
@@ -451,6 +452,29 @@ class Replay(unittest.TestCase):
         self.assertIn("return d.safety matches .safe", f)              # `f` itself a safe definition of the module
         self.assertIn("unless d.safety matches .safe do", p)            # every other definition still safe
 
+    def test_a_repeated_declaration_passes_only_as_the_targets_own_and_the_same(self):
+        p = replay.PROGRAM
+        loop = p[p.index("for n in mod.constNames, ci in mod.constants do", p.index("unsafe def check")):
+                 p.index("let env ← try env.replay news")]
+        known = loop[loop.index("if let some old := kenv0.find? n then"):loop.index("match ci with")]
+        # before the rule on kinds (a structure of the target's is an inductive type), and never added to the replay
+        self.assertLess(loop.index("if let some old := kenv0.find? n then"), loop.index("match ci with"))
+        self.assertTrue(known.rstrip().endswith("continue"))
+        self.assertNotIn("news.insert", known)
+        # never `decl` or the target, and only a constant of the target's own module
+        self.assertIn("if n == decl || n == target || env.getModuleIdxFor? n != some tgtIdx then", known)
+        self.assertIn("let some tgtIdx := env.getModuleIdx? tgtMod", p)
+        self.assertIn("if let some what := differs env ci old then", known)   # anything that differs is refused
+        self.assertEqual(known.count("return (← fail"), 2)
+        f = p[p.index("def differs"):p.index("unsafe def check")]
+        self.assertIn("| _, _ => some \"kind\"", f)                          # another kind is never the same
+        self.assertIn("if a.levelParams.length != b.levelParams.length then some", f)
+        self.assertIn("if x.levelParams != y.levelParams then some", f)       # an inductive type's by name too
+        for field in ("x.safety != y.safety", "!same x.value y.value", "x.ctors != y.ctors", "x.numParams != y.numParams",
+                      "| .ctorInfo x, .ctorInfo y => if x == y then none", "| .recInfo x, .recInfo y => if x == y then none"):
+            self.assertIn(field, f)
+        self.assertEqual(f.count("Kernel.isDefEqGuarded env {}"), 1)       # the kernel's own equality, nothing else
+
 
 # A recursive helper (Lean adds `pow2._unsafe_rec`) and what must still be refused, against a real Lean.
 REPLAY_TARGET = "theorem p2m_check_target : ∀ n : Nat, 0 < 2 ^ n := sorry\n"
@@ -466,10 +490,87 @@ REPLAY_PROOFS = {
                         "`sneaky` is not a safe definition"),
 }
 
+# A statement whose definitions come with it (no module to import): the target's module declares them, and a proof
+# must repeat them to compile. `count` is recursive (Lean adds `N.count.match_1`), `Pair` a structure, and `Side`
+# an enumeration (the universe parameter of its `noConfusion` is named after the module).
+DEFS_DEP = "def N.other : Nat := 1\n"
+DEFS = ("namespace N\n"
+        "def dbl (n : Nat) : Nat := n + n\n"
+        "structure Pair where\n  a : Nat\n  b : Nat\n"
+        "inductive Side where\n  | l\n  | r\n"
+        "def Side.flip : Side → Side\n  | .l => .r\n  | .r => .l\n"
+        "def Pair.sum (p : Pair) : Nat := p.a + p.b\n"
+        "def count : List Bool → Nat\n  | [] => 0\n  | b :: bs => (if b then 1 else 0) + count bs\n"
+        "theorem dbl_zero : dbl 0 = 0 := rfl\n"
+        "end N\n")
+DEFS_STATEMENT = "∀ p : N.Pair, N.dbl p.sum = p.sum + p.sum + N.count []"
+DEFS_TARGET = "import Targets.Dep\n" + DEFS + f"theorem p2m_check_target : {DEFS_STATEMENT} := sorry\n"
+DEFS_SOLUTION = f"theorem solution : {DEFS_STATEMENT} := by\n  intro p\n  simp [N.dbl, N.count]\n"
+DIFFERS = "`{0}` is declared already, and differs from the target's `{0}` ({1})"
+DEFS_PROOFS = {
+    # the same definitions, repeated: left out of the replay, the proof judged against the target's copies
+    "repeated": (DEFS + DEFS_SOLUTION, None),
+    "repeated_noncomputable": (DEFS.replace("def dbl", "noncomputable def dbl") + DEFS_SOLUTION, None),
+    # a definition with another body: `solution` would be about another `dbl`
+    "other_body": (DEFS.replace(":= n + n", ":= n * 3")
+                   + f"theorem solution : {DEFS_STATEMENT} := sorry\n", DIFFERS.format("N.dbl", "value")),
+    "other_type": (DEFS.replace("def dbl (n : Nat) : Nat := n + n", "def dbl (n : Nat) : Int := n + n")
+                   .replace("theorem dbl_zero : dbl 0 = 0 := rfl\n", "")
+                   + "theorem solution : True := trivial\n", DIFFERS.format("N.dbl", "type")),
+    # a structure with another field: which of its constants is met first is not fixed
+    "other_field": (DEFS.replace("  b : Nat\n", "  b : Int\n").replace("p.a + p.b", "p.a")
+                    + "theorem solution : True := trivial\n", "`N.Pair."),
+    "extra_constructor": (DEFS.replace("structure Pair where\n  a : Nat\n  b : Nat\n",
+                                       "inductive Pair where\n  | mk (a b : Nat)\n  | none\n"
+                                       "def Pair.a : Pair → Nat\n  | .mk a _ => a\n  | .none => 0\n"
+                                       "def Pair.b : Pair → Nat\n  | .mk _ b => b\n  | .none => 0\n")
+                          + "theorem solution : True := trivial\n", "`N.Pair"),
+    # a theorem of the target's under another statement, to prove `solution` from
+    "other_statement": (DEFS.replace("theorem dbl_zero : dbl 0 = 0 := rfl", "theorem dbl_zero : dbl 0 = 1 := sorry")
+                        + "theorem solution : True := trivial\n", DIFFERS.format("N.dbl_zero", "statement")),
+    "other_kind": (DEFS.replace("theorem dbl_zero : dbl 0 = 0 := rfl", "def dbl_zero : Nat := 0")
+                   + "theorem solution : True := trivial\n", DIFFERS.format("N.dbl_zero", "kind")),
+    # the target itself, and a name of another module the target imports: never left out
+    "the_target": (DEFS + f"theorem p2m_check_target : {DEFS_STATEMENT} := sorry\n"
+                   + f"theorem solution : {DEFS_STATEMENT} := p2m_check_target\n",
+                   "`p2m_check_target` is declared already\n"),
+    "another_modules": (DEFS_DEP + DEFS + DEFS_SOLUTION, "`N.other` is declared already\n"),
+    # a structure of the proof's own is still no theorem or definition
+    "own_structure": (DEFS + "structure Mine where\n  x : Nat\n" + DEFS_SOLUTION, "`Mine"),
+}
+
 
 @unittest.skipUnless(os.environ.get("AISATHOME_TEST_LEAN") == "1", "needs `lean` on PATH (AISATHOME_TEST_LEAN=1)")
 class RealLeanReplay(unittest.TestCase):
     """replay.PROGRAM run by a real `lean` (the workers' toolchain), without the jail: the proofs above."""
+
+    def test_repeated_definitions_pass_only_when_they_are_the_targets(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "lib" / "Targets").mkdir(parents=True)
+            (d / "Replay.lean").write_text(replay.PROGRAM)
+            env = dict(os.environ, LEAN_PATH=str(d / "lib"))
+            for name, text in (("Dep", DEFS_DEP), ("Sol_d", DEFS_TARGET)):
+                (d / "lib" / "Targets" / f"{name}.lean").write_text(text)
+                subprocess.run(["lean", "-o", f"Targets/{name}.olean", f"Targets/{name}.lean"], cwd=d / "lib", env=env,
+                               check=True, capture_output=True)
+            for name, (text, refused) in DEFS_PROOFS.items():
+                (d / f"{name}.lean").write_text(text)
+                c = subprocess.run(["lean", "-o", f"{name}.olean", f"{name}.lean"], cwd=d, env=env,
+                                   capture_output=True, text=True)
+                self.assertEqual(c.returncode, 0, (name, c.stdout, c.stderr))
+                r = subprocess.run(["lean", "--run", "Replay.lean", "M", "p2m_check_target", "solution", "Targets.Sol_d",
+                                    f"{name}.olean", "Init,Std,Targets", "propext", "Classical.choice", "Quot.sound"],
+                                   cwd=d, env=env, capture_output=True, text=True, timeout=300)
+                if refused is None:
+                    self.assertEqual(r.returncode, 0, (name, r.stdout, r.stderr))
+                    self.assertIn("M_OK", r.stdout, name)
+                else:
+                    self.assertEqual(r.returncode, 2, (name, r.stdout, r.stderr))
+                    self.assertIn("M_FAIL not_allowed: " + refused, r.stdout, name)
+                    self.assertNotIn("M_OK", r.stdout, name)
+                    self.assertEqual("differs from the target's" in r.stdout, name.startswith(("other_", "extra_")),
+                                     (name, r.stdout))
 
     def test_a_recursive_helper_passes_and_nothing_else_unsafe_does(self):
         with tempfile.TemporaryDirectory() as d:
