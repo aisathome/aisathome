@@ -227,7 +227,6 @@ func classifyGPU(g gpu, os string, versions []AppVersion, fit []PlanClass) (stri
 	}{
 		{hostIntegratedGPU, func(PlanClass) bool { return !amd || !integrated(g.Model) }},
 		{protocol.HostGPUMemory, func(c PlanClass) bool { return g.RAMMB >= c.MinGPURAM }},
-		{hostSeveralGPUs, func(PlanClass) bool { return !amd || g.Count == 1 }},
 		{hostComputeCapability, func(c PlanClass) bool { return amd || !ccOutside(g, c) }},
 		{protocol.HostDriver, func(c PlanClass) bool { return amd || c.MinDriver == 0 || driver >= c.MinDriver }},
 		{protocol.HostPlatform, func(c PlanClass) bool { return hasVersion(versions, c.Name, os, true) }},
@@ -253,9 +252,6 @@ func integrated(model string) bool {
 // hostIntegratedGPU: the only AMD GPU that BOINC reports is integrated graphics, which may hide a card: BOINC
 // reports the one with the most memory, and integrated graphics count the machine's RAM.
 const hostIntegratedGPU = "integrated_gpu"
-
-// hostSeveralGPUs: the host has two or more AMD cards, which the pilot refuses (node/pilot pickVulkan).
-const hostSeveralGPUs = "several_gpus"
 
 // hostComputeCapability: the card's compute capability, judged by its name (ccOutside), fits no plan class.
 const hostComputeCapability = "compute_capability"

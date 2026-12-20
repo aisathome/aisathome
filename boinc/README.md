@@ -268,7 +268,10 @@ files under their own plan classes, `amd_big` (24 GB) and `amd_std` (16 GB); the
 bundle is the Vulkan one (release assets `aisathome-node-bundle-linux-amd64-vulkan.tar.xz` and
 `-windows-amd64-vulkan.tar.xz`: upstream's pinned Vulkan build), and `app-version.sh` refuses any other
 pairing. The wrapper, the node and the job files are the same: Vulkan ignores `CUDA_VISIBLE_DEVICES`,
-and the pilot finds the card itself (exactly one AMD card; integrated graphics beside it are left out).
+and the pilot finds the card itself (integrated graphics are left out). Of several identical AMD cards it
+takes the one at the number the client assigned (`$GPU_DEVICE_NUM`, which `job.xml` puts in that variable), so
+two tasks never share one; but OpenCL's order, which BOINC counts in, may not be Vulkan's, so another
+project's task on "the other" card can land on the same one. AMD cards that differ are refused.
 
 - **The plan classes' names must contain `amd`**: BOINC's scheduler takes the GPU type an app version
   needs from its plan class's name (`plan_class_to_proc_type`), and one it does not know counts as a CPU's.
@@ -286,7 +289,8 @@ and the pilot finds the card itself (exactly one AMD card; integrated graphics b
   - `gpu use during the speed test`: what the operating system counted. On Windows, per process: much
     `engine_ram_mib` means that Windows moved the model out of the card's memory, which the engine does not
     see; `others_busy_pct` and `others_vram_mib` are other programs'. On Linux, per card: `ram_used_mib`,
-    `busy_before_pct` (other programs: the engine is idle then) and the clock, `core_mhz`. Windows has no
+    `busy_before_pct` (other programs: the engine is idle then) and the clock, `core_mhz`; with `amd_cards`
+    (several), they are those of the card whose memory is used most, which may be another task's. Windows has no
     counter for the clock.
   - `gpu memory offered to a new process`, before and after: the driver's estimate, which may count memory
     that the engine already fills.
@@ -606,7 +610,7 @@ and the host report: `host_report` (off), `host_report_minutes` (5), `host_windo
 The host report (`hosts.go`) says why pilots may wait unsent. Every `host_report_minutes` the bridge
 counts the hosts whose last scheduler contact (`rpc_time`) is in the last `host_window_minutes`: those
 that run one of its pilots (`busy`), those idle that could (`eligible_idle`), and the others by reason:
-`no_nvidia_gpu`, `integrated_gpu` and `several_gpus` (AMD's, once there are AMD plan classes), `gpu_memory`, `compute_capability`, `driver`, `platform` (no released app version
+`no_nvidia_gpu`, `integrated_gpu` (AMD's, once there are AMD plan classes), `gpu_memory`, `compute_capability`, `driver`, `platform` (no released app version
 for its OS and the plan classes its card fits), `beta_only`. It logs them ("bridge hosts") and posts
 them to the gateway (`POST /v1/connectors/{id}/hosts`, a gateway before it answers 404), which shows
 them in `/v1/stats/pressure` and names `no_eligible_hosts` from them. Counts only: no host, user or

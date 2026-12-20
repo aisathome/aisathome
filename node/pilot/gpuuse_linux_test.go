@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// The card is the AMD device with the most memory of its own; a driver without a counter leaves it out.
+// The card is the AMD device whose memory is used most; a driver without a counter leaves it out.
 func TestWatchSysfs(t *testing.T) {
 	root := t.TempDir()
 	add := func(card string, files map[string]string) string {
@@ -26,7 +26,7 @@ func TestWatchSysfs(t *testing.T) {
 	}
 	add("card0", map[string]string{"vendor": "0x10de", "mem_info_vram_total": "99999999999"})
 	add("card1", map[string]string{"vendor": "0x1002", "mem_info_vram_total": "536870912", "gpu_busy_percent": "77"})
-	if d := amdCard(filepath.Join(root, "none")); d != "" {
+	if d, _ := amdCard(filepath.Join(root, "none")); d != "" {
 		t.Errorf("a card in an empty folder: %s", d)
 	}
 	card := add("card2", map[string]string{"vendor": "0x1002", "mem_info_vram_total": "17095983104", "mem_info_vram_used": "14680064000",
@@ -48,6 +48,14 @@ func TestWatchSysfs(t *testing.T) {
 	}
 	if got, err := stop(); err != nil || !reflect.DeepEqual(got, want[:6]) {
 		t.Errorf("no sample, no clock: %v %v", got, err)
+	}
+	// A second card, idle: the first is still the engine's, and the log says that there are two.
+	add("card0", map[string]string{"vendor": "0x1002", "mem_info_vram_total": "17095983104", "mem_info_vram_used": "20971520"})
+	if stop, err = watchSysfs(root, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := stop(); err != nil || !reflect.DeepEqual(got, append(want[:6:6], "amd_cards", 2)) {
+		t.Errorf("two cards: %v %v", got, err)
 	}
 	if _, err := watchSysfs(t.TempDir(), nil); err == nil {
 		t.Error("no AMD card, no error")
