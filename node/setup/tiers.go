@@ -126,11 +126,12 @@ func mustTiers(b []byte) []Tier {
 
 // The speed test (install.sh's speed_probe and min_tps): decode speed after a long prompt,
 // because a short one misranks cards. Measured at 32k: RTX 4080 35.6 tokens/s, RTX 3090 35.1,
-// RTX 5070 Ti 28.9, RTX 5060 Ti 13.8; a 5070 Ti with locked clocks 16.6.
+// RTX 5070 Ti 28.9, RTX 5060 Ti 13.8; a 5070 Ti with locked clocks 16.6; with Vulkan, Radeon Pro VII 18.4.
+// The floor, the same for the installed node and a BOINC pilot, takes all of these.
 const (
 	SpeedPromptTokens = 32000
 	SpeedPredict      = 256
-	MinDecodeTPS      = 20.0
+	MinDecodeTPS      = 12.0
 )
 
 // TierByName is the tier called name, or false.

@@ -101,8 +101,9 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
     host). The card must be listed in the sandbox, and the serving engine must hold the model in
     GPU memory (`nvidia-smi`); `LLAMA_ARG_*` variables are cleared for it;
 - runs the installer's speed test before it connects, since no installer ran on the machine: at
-  least 20 tokens/s after a 32,000-token prompt (`--min-tps`; 0 measures and never refuses). Below
-  that it ends with the reason `slow` and exits 1 without connecting. A pass is remembered for 7
+  least 12 tokens/s after a 32,000-token prompt (`--min-tps`; 0 measures and never refuses).
+  Below the floor it ends with the reason `slow` without connecting, and not as an error where the
+  client allows it ("A card below the speed floor", under "Open"). A pass is remembered for 7
   days per card, tier and engine bundle in `speed-checks.json` in the engine folder, so a task the
   client restarts, and the next tasks on the same card, start serving at once. A refusal is
   remembered there too, for 6 hours and for that card only (the BOINC device it was given): the
@@ -760,13 +761,33 @@ late report after the grant is granted nothing more, by it or by the validator.
 - The client counts the pilot's whole working set, prompt cache included, against its limit; the
   cache rule above keeps the pilot to half of it and to the declared 6 GiB, measured only on one
   32 GB machine (3.0 GB before the cache filled).
-- A card below the speed floor (an RTX 5060 Ti 16 GB: 13.8 tokens/s at 32k) still gets tasks and
-  downloads the model once: plan classes cannot tell its speed. Its first task ends with `slow` after
-  the test, the next ones at once (the refusal is remembered), each as an error. BOINC's quota for
-  failing hosts then cuts the tasks the host gets: each error lowers its jobs a day for that app
-  version by one, down to one, and each success doubles them again, up to the project's
-  `daily_result_quota` (`config.xml`). It only bites with a small quota: `make_project`'s default,
-  500, lets a failing host take hundreds of tasks a day, so the project sets a small one.
+- **A card below the speed floor** still gets tasks and downloads the model once: plan classes cannot
+  tell its speed. Its first task ends with `slow` after the test, the next ones at once (the refusal is
+  remembered for 6 hours).
+  - **On Linux** the pilot asks the client to postpone the task until the next test, as BOINC's
+    `boinc_temporary_exit` does (`node/pilot/postpone.go`). The client shows "Postponed: this GPU writes
+    11.8 tokens/s after a long prompt, AIs@home needs 12; ...", records no error, gives the GPU to other
+    projects, and fetches no GPU work from this project meanwhile (also after the client restarts; seen with
+    client 7.24.1 and the stock wrapper). The bridge cancels the work unit
+    after `unconnected_minutes`, as for any pilot that never connects; the client then drops the task
+    ("Cancelled by server", which does not lower the quota) and may take another, which is postponed at
+    once for the time that is left. A task that is not cancelled completes without an error or credit when
+    the delay is over, and the next one tests the card. The client also ends the delay when any other GPU
+    task on the machine ends, so there it completes sooner; BOINC counts it as a success, which raises the
+    host's quota, up to `daily_result_quota`. And a postponed task holds back new work for the machine's
+    other cards of the same maker, also for one that is fast enough. So such a card holds one pilot at a
+    time, about one every 2 hours, and the gateway counts each as supply for its first 30 minutes.
+  - **On Windows** each such task is still an error: the client there looks at the stock wrapper's finish
+    file before the postponement, and an exit 0 would count as a success, for which BOINC raises the quota.
+    It needs a wrapper that ends without a finish file when its app asked to be postponed. Until then BOINC's
+    quota for failing hosts cuts the tasks the host gets: each error lowers its jobs a day for that app
+    version by one, down to one, and each success doubles them again, up to the project's
+    `daily_result_quota` (`config.xml`). It only bites with a small quota: `make_project`'s default,
+    500, lets a failing host take hundreds of tasks a day, so the project sets a small one.
+- **A card that reads slowly** passes the floor, which measures writing. The node agent gives up on a request
+  whose first token takes over 300 seconds (the gateway after 330) and the gateway redoes it on another node.
+  A Radeon Pro VII with Vulkan reads about 150 tokens/s, so there a new prompt of more than about 45,000
+  tokens fails after 5 minutes, though its context is 81,920.
 - The gateway mints per-pilot credentials (`pc-<hex>.<secret>`, "Connectors and pilots" in
   `docs/gateway.md`): one pilot, one connection at a time, until the pilot ends or its deadline
   passes; the node agent takes its node id from it. The bridge (below) requests them; a test work

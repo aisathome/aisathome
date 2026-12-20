@@ -119,7 +119,7 @@ check_tier() {  # check_tier <FAKE_MEM> <tier> <ctx>
   has "tier $2 ($1)" "-np 1 --kv-unified-per-slot $3 "
   has "tier $2 ($1)" "-ctk q4_0 -ctv q4_0 "
   has "tier $2 ($1)" "--reasoning-budget 8192 "; has "tier $2 ($1)" "--cache-ram $want_cache "; has "tier $2 ($1)" "--host 127.0.0.1 "
-  has "tier $2 ($1)" "at least 20 tokens/s after a 32000-token prompt"
+  has "tier $2 ($1)" "at least 12 tokens/s after a 32000-token prompt"
 }
 run -- --dry-run
 ok default; has default "GPU 0: NVIDIA GeForce RTX 3090, 24576 MiB: the big tier (UD-IQ4_XS, 192k context)"
@@ -841,31 +841,31 @@ die() { echo "$1"; return 1; }
 speed() {  # speed <tokens/s the fake reports> [min]: runs speed_check, sets out and code (UPD: "updating node_on_before llama_on_before")
   echo "$1" > "$fs/tps"; : > "$e/systemctl.log"
   # die ends the run here, as in the installer (the "return 1" stand-in would run on past a failed probe).
-  out="$(die() { echo "$1"; exit 1; }; export PATH="$e:$PATH"; read -r updating node_on_before llama_on_before <<<"${UPD:-0 0 0}"; engine_url="http://127.0.0.1:$(cat "$fs/port")" speed_ctx=32000 min_tps="${2:-20}" \
-    gpu_idx=0 gpu_name="NVIDIA GeForce RTX 5060 Ti" speed_check 2>&1)"; code=$?
+  out="$(die() { echo "$1"; exit 1; }; export PATH="$e:$PATH"; read -r updating node_on_before llama_on_before <<<"${UPD:-0 0 0}"; engine_url="http://127.0.0.1:$(cat "$fs/port")" speed_ctx=32000 min_tps="${2:-12}" \
+    gpu_idx=0 gpu_name="NVIDIA GeForce RTX 4060 Ti" speed_check 2>&1)"; code=$?
   out+=$'\n'"$(cat "$e/systemctl.log")"
 }
 speed 28.9
-ok "speed fast enough"; has "speed fast enough" "speed: 28.9 tokens/s after a 32000-token prompt (read in 23 s); the network needs at least 20"
+ok "speed fast enough"; has "speed fast enough" "speed: 28.9 tokens/s after a 32000-token prompt (read in 23 s); the network needs at least 12"
 lacks "speed fast enough" "systemctl disable"
 python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r["prompt_len"] == 32000 and r["n_predict"] == 256 and r["ignore_eos"] and r["cache_prompt"] is False else 1)' "$fs/req.json" ||
   fail "speed test request: $(cat "$fs/req.json")"
-speed 13.8
+speed 11.8
 [[ $code -eq 1 ]] || fail "speed too slow: exit $code, want 1"
-has "speed too slow" "GPU 0 (NVIDIA GeForce RTX 5060 Ti) writes 13.8 tokens/s after a 32000-token prompt; the network needs at least 20"
+has "speed too slow" "GPU 0 (NVIDIA GeForce RTX 4060 Ti) writes 11.8 tokens/s after a 32000-token prompt; the network needs at least 12"
 has "speed too slow" "systemctl disable --now aisathome-node aisathome-llama"
-speed 20.0
+speed 12.0
 ok "speed at the floor"
-speed 13.8 0
+speed 11.8 0
 ok "MIN_DECODE_TPS=0 never refuses"
 speed -1
 [[ $code -eq 1 ]] || fail "speed test error: exit $code, want 1"; has "speed test error" "the speed test failed (HTTPError"
 has "speed test error" "systemctl disable --now"
 # An update: start at boot is left alone, and each service goes back to how it was before the install.
-UPD="1 1 1" speed 13.8
+UPD="1 1 1" speed 11.8
 [[ $code -eq 1 ]] || fail "update, speed too slow: exit $code, want 1"; has "update, speed too slow" "the node runs again as before it"
 has "update, speed too slow" "systemctl start aisathome-node"; lacks "update, speed too slow" "disable"
-UPD="1 0 0" speed 13.8
+UPD="1 0 0" speed 11.8
 has "update of a stopped node, speed too slow" "the node is stopped as it was before it"
 has "update of a stopped node, speed too slow" "systemctl stop aisathome-node"$'\n'"systemctl stop aisathome-llama"; lacks "update of a stopped node, speed too slow" "disable"
 # A speed test that failed (the engine answers /health but not a generation): stopped and disabled on an

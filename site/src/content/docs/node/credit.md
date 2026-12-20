@@ -168,8 +168,9 @@ pilot's answers never also count as a node's. Credit that was withheld adds noth
 - **Disk:** BOINC lets a task use up to about 17.5 GB, so leave that much free for it.
 - **A checked model file.** Before the engine starts, the pilot checks the file against its
   pinned SHA-256. Any other file ends the task.
-- **A speed test** before it first serves on a card: at least 20 tokens a second after a
-  32,000-token prompt. A pass is remembered for 7 days.
+- **A speed test** before it first serves on a card: at least 12 tokens a second after a
+  32,000-token prompt. A pass is remembered for 7 days. A card below that is tested again after
+  6 hours; on Linux, BOINC shows the task as postponed until then, with the reason.
 - **A confined engine.** On Linux, where the kernel has Landlock (Linux 5.13 and later), the
   engine can read only its own program, the system's libraries, the model and the GPU's device
   files, and write only a scratch folder: not your files, nor the BOINC client's folder with your

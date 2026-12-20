@@ -344,7 +344,7 @@ def test_windows_install_page(site_pages, dist_url):
     assert re.fullmatch(r"https://github\.com/aisathome/aisathome/releases/(latest/download|download/v[^/]+)/AIsAtHome-node-setup(-v[^/]+)?\.exe",
                         button.get_attribute("href")), button.get_attribute("href")
     for want in ("Get-FileHash .\\AIsAtHome-node-setup*.exe", "not code-signed yet",
-                 "More info → Run anyway", "http://127.0.0.1:7381/", "20 tokens/s", "Other gateway",
+                 "More info → Run anyway", "http://127.0.0.1:7381/", "12 tokens/s", "Other gateway",
                  "Stop engine", "Collect diagnostics", "aisathome-node.exe\" diagnose",
                  "Settings → Apps → AIs@home node", "151 requests", "hardened, not confidential"):
         expect(content).to_contain_text(re.compile(r"\s+".join(map(re.escape, want.split()))))

@@ -30,7 +30,7 @@ What this means:
   graphics (integrated GPU). On a 16 GB card a desktop with a browser fits if it stays under
   about 1.5 GB of GPU memory; a heavy desktop of 2 GB does not.
 - **A speed test at install.** After the model has loaded, the installer sends a 32,000-token
-  prompt and measures how fast the card writes after it. Below **20 tokens/s** it stops the
+  prompt and measures how fast the card writes after it. Below **12 tokens/s** it stops the
   node: users would wait too long on long prompts. Measured at 32k: RTX 4080 36, RTX 3090
   35, RTX 5070 Ti 29 (30 with `UD-Q3_K_XL`), RTX 5060 Ti 14 tokens/s. Stop BOINC GPU tasks or
   games during the install, or the test measures them too.

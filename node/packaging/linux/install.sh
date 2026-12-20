@@ -146,7 +146,7 @@ slots="${SLOTS:-1}" ctx_per_slot="${CTX_PER_SLOT:-}" kv_type="${KV_TYPE:-}"
 # prompt misranks cards (an RTX 5070 Ti is the fastest 16 GB card at 200 tokens and slow at
 # 64k with q4_0 KV). Measured at 32k: RTX 4080 35.6, RTX 3090 35.1, RTX 5070 Ti 28.9,
 # RTX 5060 Ti 13.8. MIN_DECODE_TPS overrides it, for testing only (0: measure, never refuse).
-min_tps="${MIN_DECODE_TPS:-20}" speed_ctx=32000
+min_tps="${MIN_DECODE_TPS:-12}" speed_ctx=32000
 # Thinking budget in tokens (-1 = unlimited). Unlimited thinking ran for 8 minutes and filled
 # the context; after the budget the model is told to answer.
 reasoning_budget="${REASONING_BUDGET:-8192}"
