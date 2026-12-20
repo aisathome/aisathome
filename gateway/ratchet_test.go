@@ -30,6 +30,14 @@ const (
 	// predicates in routingPredicates: a node's routing flags are guarded by the routing lock, and pick
 	// hands out the node; later steps take this to zero.
 	maxUsesNodeRouting = 26
+	// functions without a receiver, in non-test files, with a parameter of type Gateway or *Gateway: a
+	// method of Gateway in all but name, which maxGatewayMethods does not count
+	maxGatewayFuncs = 25
+	// methods of other types, in non-test files, with such a parameter
+	maxGatewayParamMethods = 4
+	// struct types other than Gateway, in non-test files, with a field of type Gateway or *Gateway (named
+	// or embedded): their methods reach every field of Gateway through it
+	maxGatewayHolders = 4
 )
 
 // routingPredicates are the methods of route that read a node's routing flags (nodeConn.routing). They
@@ -46,6 +54,14 @@ var routingPredicates = map[string]bool{"allows": true, "own": true, "gatedBy": 
 // It also counts the uses of a node's routing flags (nodeConn.routing) outside that type's methods and
 // the route predicates that read them under its lock (routingPredicates). A routing: key in a nodeConn
 // literal is not a use: it sets the flags of a node not yet shared (connector.pilotProbe).
+//
+// Three more numbers keep code from going around the cap on methods: the functions without a receiver
+// that take the gateway as a parameter (func f(g *Gateway, ...)), the methods of other types that do, and
+// the struct types that hold a pointer back to it. All reach all of Gateway, as a method does. They count
+// by the type the parameter or field resolves to, whatever it is named and through an alias; a function
+// counts once however many such parameters it has, and a type declared inside a function counts too. A
+// function literal, and a parameter or field whose type only contains Gateway (a slice, a func, a defined
+// pointer type), do not count.
 //
 // It parses the package's non-test files as the Linux build sees them and type-checks them with go/types,
 // so a use counts by the field it resolves to, whatever the variable is called (g.mu, gw.mu, rl.g.mu) and
@@ -152,6 +168,68 @@ func TestGatewayRatchets(t *testing.T) {
 		}
 	}
 
+	// funcs: the functions without a receiver that take the gateway; methods: the methods of other types
+	// that do; holders: the struct types that hold it. The maps name them for the failure message; the
+	// numbers are counted apart, since two declarations in one file may share a name (methods of two
+	// types, types declared in two functions).
+	funcs, methods, holders := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	nFuncs, nMethods, nHolders := 0, 0, 0
+	isGateway := func(typ types.Type) bool {
+		if p, ok := types.Unalias(typ).(*types.Pointer); ok {
+			typ = p.Elem()
+		}
+		return types.Unalias(typ) == types.Type(named)
+	}
+	for name, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.FuncDecl:
+				fn, _ := info.Defs[x.Name].(*types.Func)
+				if fn == nil {
+					return true
+				}
+				sig := fn.Type().(*types.Signature)
+				into, n, what := funcs, &nFuncs, x.Name.Name
+				if recv := sig.Recv(); recv != nil {
+					if isGateway(recv.Type()) {
+						return true // counted by maxGatewayMethods
+					}
+					into, n, what = methods, &nMethods, receiverType(x.Recv.List[0].Type)+"."+what
+				}
+				for i := 0; i < sig.Params().Len(); i++ {
+					if isGateway(sig.Params().At(i).Type()) {
+						into[name+": "+what] = true
+						*n++
+						break
+					}
+				}
+			case *ast.TypeSpec:
+				tn, _ := info.Defs[x.Name].(*types.TypeName)
+				if tn == nil || tn == obj {
+					return true
+				}
+				// An alias counts only when it names a struct written in place (type h = struct{...}): an
+				// alias of a declared type is that type, counted where it is declared.
+				typ := tn.Type()
+				if tn.IsAlias() {
+					typ = types.Unalias(typ)
+				} else {
+					typ = typ.Underlying()
+				}
+				if s, ok := typ.(*types.Struct); ok {
+					for i := 0; i < s.NumFields(); i++ {
+						if isGateway(s.Field(i).Type()) {
+							holders[name+": "+x.Name.Name] = true
+							nHolders++
+							break
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+
 	const (
 		fileHint = "Code that needs none of the gateway's core types goes in a package of its own under\n" +
 			"gateway/internal. Raising this needs a sentence in the pull request saying which of those types\n" +
@@ -162,6 +240,10 @@ func TestGatewayRatchets(t *testing.T) {
 			"goes through that type's operations instead of locking g.mu itself, and a decision on guarded\n" +
 			"state re-reads it under the lock where the decision is made (CONTRIBUTING.md, \"A snapshot is\n" +
 			"advisory\")."
+		reachHint = "A function that takes the gateway, or a type that holds it, reaches all of Gateway, as a method\n" +
+			"does. New code keeps its state in its own type and asks the rest of the gateway for the few things\n" +
+			"it needs through a small interface that Gateway implements, as scienceAPI does with scienceHost\n" +
+			"(tasks_http.go). This number only goes down (CONTRIBUTING.md, \"Gateway code\")."
 	)
 	check := func(what string, got, limit int, files map[string]bool, hint string) {
 		t.Helper()
@@ -187,6 +269,9 @@ func TestGatewayRatchets(t *testing.T) {
 	check("uses of Gateway.mu in non-test files", count["mu"], maxUsesGatewayMu, nil, lockHint)
 	check("uses of nodeConn.routing outside routingState and the route predicates", count["routing"],
 		maxUsesNodeRouting, nil, lockHint)
+	check("functions without a receiver that take the gateway", nFuncs, maxGatewayFuncs, funcs, reachHint)
+	check("methods of other types that take the gateway", nMethods, maxGatewayParamMethods, methods, reachHint)
+	check("struct types that hold the gateway", nHolders, maxGatewayHolders, holders, reachHint)
 }
 
 // countGatewayFiles is the number of non-test .go files in this directory, whatever platform they build
