@@ -260,4 +260,9 @@ claimed, stopped halfway and given back, then resumed from its checkpoint by a w
 
 ## Releases
 
-Tags `harness-v<version>` (the node's releases are `v<version>`).
+Tags `harness-v<version>` (the node's releases are `v<version>`). A version names one package: once
+`harness-v<version>` is tagged, a change to `aisathome_harness/`, or to what `pyproject.toml` says of
+the package (its `[project]`, `[build-system]` and `[tool.setuptools]` tables), raises the version in
+`pyproject.toml` and `__version__`, with a section in [CHANGELOG.md](CHANGELOG.md), in the same pull
+request. CI checks it (`python3 scripts/harness_version.py`, which needs the tags: `git fetch --tags`).
+A version with no tag yet is the next release being prepared, and may still change.

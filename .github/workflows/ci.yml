@@ -194,6 +194,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # the harness-v* tags, for the harness version check below (a shallow checkout has none)
+          fetch-depth: 0
+      - name: the harness's version identifies it
+        # A change to the harness package after the tag harness-v<its version> needs a new version:
+        # projects pin the harness by that number (harness/README.md, "Releases"). Here, not in the
+        # harness job, because this job is part of the required check.
+        run: |
+          python3 scripts/harness_version_test.py
+          python3 scripts/harness_version.py --require-tags
       - id: go
         uses: ./.github/actions/go
         with:
