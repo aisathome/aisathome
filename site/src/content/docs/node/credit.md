@@ -169,8 +169,10 @@ pilot's answers never also count as a node's. Credit that was withheld adds noth
 - **A checked model file.** Before the engine starts, the pilot checks the file against its
   pinned SHA-256. Any other file ends the task.
 - **A speed test** before it first serves on a card: at least 12 tokens a second after a
-  32,000-token prompt. A pass is remembered for 7 days. A card below that is tested again after
-  6 hours; on Linux, BOINC shows the task as postponed until then, with the reason.
+  32,000-token prompt. A pass is remembered for 7 days. A card below that is not tested again for
+  6 hours. On Linux, BOINC shows its task as postponed meanwhile, with the reason. We cancel a
+  postponed task after about 2 hours, and BOINC may then fetch another, which is postponed too.
+  A cancelled task does not lower the number of tasks your computer may get.
 - **A confined engine.** On Linux, where the kernel has Landlock (Linux 5.13 and later), the
   engine can read only its own program, the system's libraries, the model and the GPU's device
   files, and write only a scratch folder: not your files, nor the BOINC client's folder with your
