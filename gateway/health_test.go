@@ -107,6 +107,13 @@ func TestHealthRules(t *testing.T) {
 			quiet: func(s *runnerStatus) {
 				s.Attempts = []statusAttempt{run(statusAttempt{Steps: 40, StepCap: 80, UsedMin: 48, BudgetMin: 60, AwakeMin: 1})}
 			}},
+		{name: "token budget", rule: ruleBudget,
+			fires: func(s *runnerStatus) {
+				s.Attempts = []statusAttempt{run(statusAttempt{Steps: 39, StepCap: 80, UsedMin: 60, BudgetMin: 220, UsedTokens: 264000, BudgetTokens: 330000, AwakeMin: 1})}
+			},
+			quiet: func(s *runnerStatus) {
+				s.Attempts = []statusAttempt{run(statusAttempt{Steps: 39, StepCap: 80, UsedMin: 60, BudgetMin: 220, UsedTokens: 263999, BudgetTokens: 330000, AwakeMin: 1})}
+			}},
 		// Recorded times: three queue-service stops on 2026-10-24 (raw/2026-10-24/runner/service.jsonl).
 		{name: "interruptions", rule: ruleInterrupted,
 			fires: func(s *runnerStatus) {

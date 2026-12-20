@@ -18,7 +18,7 @@ const (
 	stallAfter       = 10 * time.Minute // a running attempt with no session event for this long
 	slowFactor       = 2.0              // minutes per step above this times the task type's median
 	slowMinSteps     = 5                // too few steps say nothing about the pace
-	budgetUsedShare  = 0.8              // this share of the time budget used ...
+	budgetUsedShare  = 0.8              // this share of the time or token budget used ...
 	budgetStepsShare = 0.5              // ... with fewer than this share of the steps
 	interruptWindow  = 2 * time.Hour
 	interruptMax     = 2 // this many interruptions within the window
@@ -100,6 +100,9 @@ func health(s *storedStatus, nodesOnline int, now time.Time) []healthWarning {
 		if a.BudgetMin > 0 && a.StepCap > 0 && a.UsedMin >= budgetUsedShare*a.BudgetMin && float64(a.Steps) < budgetStepsShare*float64(a.StepCap) {
 			add(ruleBudget, a.Attempt, "%s: %.0f of %.0f budget minutes used (%.0f%%) with %d of %d steps.",
 				a.Attempt, a.UsedMin, a.BudgetMin, 100*a.UsedMin/a.BudgetMin, a.Steps, a.StepCap)
+		} else if a.BudgetTokens > 0 && a.StepCap > 0 && float64(a.UsedTokens) >= budgetUsedShare*float64(a.BudgetTokens) && float64(a.Steps) < budgetStepsShare*float64(a.StepCap) {
+			add(ruleBudget, a.Attempt, "%s: %d of %d budget tokens used (%.0f%%) with %d of %d steps.",
+				a.Attempt, a.UsedTokens, a.BudgetTokens, 100*float64(a.UsedTokens)/float64(a.BudgetTokens), a.Steps, a.StepCap)
 		}
 	}
 	seen := map[time.Time]bool{}

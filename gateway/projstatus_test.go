@@ -132,14 +132,16 @@ func TestStatusPostSchema(t *testing.T) {
 	}
 	att := func(m map[string]any) map[string]any { return m["attempts"].([]any)[0].(map[string]any) }
 	cases := map[string][]byte{
-		"unknown top-level field": mod(func(m map[string]any) { m["prompt"] = "the task text" }),
-		"unknown attempt field":   mod(func(m map[string]any) { att(m)["session"] = "ses_x" }),
-		"wrong schema":            mod(func(m map[string]any) { m["schema"] = 2 }),
-		"wrong type":              mod(func(m map[string]any) { att(m)["steps"] = "twelve" }),
-		"bad state":               mod(func(m map[string]any) { att(m)["state"] = "exploded" }),
-		"bad attempt id":          mod(func(m map[string]any) { att(m)["attempt"] = "../../etc/passwd" }),
-		"negative minutes":        mod(func(m map[string]any) { att(m)["used_min"] = -1 }),
-		"cache hit above 1":       mod(func(m map[string]any) { att(m)["cache_hit"] = 1.5 }),
+		"unknown top-level field":  mod(func(m map[string]any) { m["prompt"] = "the task text" }),
+		"unknown attempt field":    mod(func(m map[string]any) { att(m)["session"] = "ses_x" }),
+		"wrong schema":             mod(func(m map[string]any) { m["schema"] = 2 }),
+		"wrong type":               mod(func(m map[string]any) { att(m)["steps"] = "twelve" }),
+		"bad state":                mod(func(m map[string]any) { att(m)["state"] = "exploded" }),
+		"bad attempt id":           mod(func(m map[string]any) { att(m)["attempt"] = "../../etc/passwd" }),
+		"negative minutes":         mod(func(m map[string]any) { att(m)["used_min"] = -1 }),
+		"negative tokens":          mod(func(m map[string]any) { att(m)["used_tokens"] = -1 }),
+		"a token budget too large": mod(func(m map[string]any) { att(m)["budget_tokens"] = 2_000_000_000 }),
+		"cache hit above 1":        mod(func(m map[string]any) { att(m)["cache_hit"] = 1.5 }),
 		"an API key in a reason": mod(func(m map[string]any) {
 			m["ci"] = map[string]any{"pause": true, "reasons": []any{"key ak-Zm9vYmFyYmF6cXV4cXV1eHh5eXp6MTIzNDU2Nzg5MA"}, "checked_at": now.UTC().Format(time.RFC3339)}
 		}),
@@ -181,4 +183,42 @@ func loadStatusFixture(t *testing.T, name string) *runnerStatus {
 		t.Fatalf("%s: %v", name, err)
 	}
 	return &st
+}
+
+// A runner whose caps count generated tokens posts them beside the minutes; the estimate of the end and
+// the page's cell read them, and a status without them reads as before.
+func TestStatusTokenBudget(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	m := minimalStatus(now)
+	a := m["attempts"].([]any)[0].(map[string]any)
+	a["used_tokens"], a["budget_tokens"] = 120000, 330000
+	st, err := decodeStatus(statusJSON(m), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Attempts[0]; got.UsedTokens != 120000 || got.BudgetTokens != 330000 {
+		t.Fatalf("tokens %d of %d, want 120000 of 330000", got.UsedTokens, got.BudgetTokens)
+	}
+	// 30 steps in 60 awake minutes: the step cap ends it in 100 minutes, the time limit (60 of 220 model
+	// minutes) in 160, the token budget (300k of 330k) in 6
+	run := statusAttempt{State: "running", Steps: 30, StepCap: 80, UsedMin: 60, BudgetMin: 220, AwakeMin: 60,
+		UsedTokens: 300000, BudgetTokens: 330000}
+	if got := eta(run, now); !strings.HasSuffix(got, "(tokens)") {
+		t.Errorf("eta %q, want the token budget to end it", got)
+	}
+	run.UsedTokens, run.BudgetTokens = 0, 0
+	if got := eta(run, now); !strings.HasSuffix(got, "(steps)") {
+		t.Errorf("eta without tokens %q, want the step cap to end it", got)
+	}
+	// a budget so large that its end is beyond any useful estimate: none, not a time in the past
+	far := statusAttempt{State: "running", Steps: 1, UsedMin: 1, AwakeMin: 1, UsedTokens: 1, BudgetTokens: maxStatusTokens}
+	if got := eta(far, now); got != "" {
+		t.Errorf("eta of a far end %q, want none", got)
+	}
+	for n, want := range map[int]string{0: "0", 999: "999", 1000: "1k", 329600: "330k"} {
+		if got := kTokens(n); got != want {
+			t.Errorf("kTokens(%d) = %q, want %q", n, got, want)
+		}
+	}
 }
