@@ -19,9 +19,16 @@ scope (a global instance or notation can make it say something else, and `isDefE
 3. The proof's module is read as data (its .olean) and every constant in it is sent to the kernel
    (`Environment.replay`). Only theorems, safe definitions and axioms are accepted (an axiom then fails the axiom
    check); an inductive type, an opaque or unsafe constant, or a name the environment already has is refused.
-   One exception: the partial `<f>._unsafe_rec` that Lean adds for every recursive definition `f` of the module
-   (structural recursion too; the compiler runs it, the logic never uses it) is left out of the replay. A safe
-   constant may not use a partial one, and one left out is unknown to the kernel, so nothing that used it replays.
+   Two exceptions, both constants that are left out of the replay:
+   - the partial `<f>._unsafe_rec` that Lean adds for every recursive definition `f` of the module (structural
+     recursion too; the compiler runs it, the logic never uses it). A safe constant may not use a partial one, and
+     one left out is unknown to the kernel, so nothing that used it replays;
+   - a constant that the target's own module declares already, when the proof's copy is the same constant
+     (`differs`): a statement whose definitions come with it, not from a module the proof imports, has them in the
+     target's module, and a proof must repeat them to compile. The proof's copy is dropped, whatever its kind
+     (a structure and what Lean derives from it too), so every other constant of the proof is checked by the kernel
+     against the target's copy, and the axioms are those of the target's copy. A copy that differs is refused by
+     name, and so is a name another import has, `decl` and the target.
 4. `decl` must be a theorem of the proof's module whose type is the target constant's type: the same expression
    (`same_expr`), or definitionally equal by the kernel (`Kernel.isDefEq`, which knows no instances, notation
    or unification hints). The universe parameters must match in number.
@@ -98,6 +105,41 @@ def unsafeRecOf (mod : ModuleData) (n : Name) : Bool := Id.run do
       return false
   return false
 
+/-- What makes the proof's constant `a` another constant than `b`, the one the target's module has under the same
+name: `none` when they are the same. Types and a definition's value count as the same when they are the same
+expression or definitionally equal by the kernel (in `env`, which holds `b` and nothing of the proof), and a
+theorem by its statement alone: the proof's copy is dropped and `b` stays, so only `b`'s proof is ever used. An
+inductive type, a constructor and a recursor must agree in every field, as expressions. The universe parameters
+must be as many; of a definition or theorem they may be named otherwise (Lean names some after the module, as for
+an enumeration's `noConfusion`), and `b`'s are put for `a`'s before the comparison. -/
+def differs (env : Environment) (a b : ConstantInfo) : Option String :=
+  let inst (e : Expr) : Expr := e.instantiateLevelParams a.levelParams (b.levelParams.map mkLevelParam)
+  let same (x y : Expr) : Bool := inst x == y || Kernel.isDefEqGuarded env {} (inst x) y
+  if a.levelParams.length != b.levelParams.length then some "universe parameters" else
+  match a, b with
+  | .defnInfo x, .defnInfo y =>
+    if x.safety != y.safety then some "safety"
+    else if !same x.type y.type then some "type"
+    else if !same x.value y.value then some "value" else none
+  | .thmInfo x, .thmInfo y => if same x.type y.type then none else some "statement"
+  | .axiomInfo x, .axiomInfo y =>
+    if x.isUnsafe != y.isUnsafe then some "safety" else if same x.type y.type then none else some "type"
+  | .opaqueInfo x, .opaqueInfo y =>
+    if x.isUnsafe != y.isUnsafe then some "safety"
+    else if !same x.type y.type then some "type"
+    else if !same x.value y.value then some "value" else none
+  | .inductInfo x, .inductInfo y =>
+    if x.levelParams != y.levelParams then some "universe parameters"
+    else if x.type != y.type then some "type"
+    else if x.ctors != y.ctors then some "constructors"
+    else if x.numParams != y.numParams || x.numIndices != y.numIndices || x.all != y.all
+        || x.numNested != y.numNested || x.isRec != y.isRec || x.isUnsafe != y.isUnsafe
+        || x.isReflexive != y.isReflexive then some "shape"
+    else none
+  | .ctorInfo x, .ctorInfo y => if x == y then none else some "constructor"
+  | .recInfo x, .recInfo y => if x == y then none else some "recursor"
+  | _, _ => some "kind"
+
 unsafe def check (mark : String) (target decl tgtMod : Name) (olean : System.FilePath) (roots allowed : List Name) :
     IO UInt32 := do
   let fail (reason detail : String) : IO UInt32 := do
@@ -119,19 +161,29 @@ unsafe def check (mark : String) (target decl tgtMod : Name) (olean : System.Fil
   let imports := mod.imports.push { module := tgtMod }
   let (_, s) ← (importModulesCore imports).run
   let env ← finalizeImport s imports {} 0 false false (isModule := false)
+  let kenv0 := env.toKernelEnv
+  let some tgtIdx := env.getModuleIdx? tgtMod | fail "check_error" s!"target module {tgtMod} not imported"
   let mut news : Std.HashMap Name ConstantInfo := {}
   for n in mod.constNames, ci in mod.constants do
-    match ci with
-    | .thmInfo _ | .axiomInfo _ => pure ()
-    | .defnInfo d =>
+    if let .defnInfo d := ci then
       -- Lean compiles every recursive `def` (structural too) through a partial `<f>._unsafe_rec` it adds itself;
       -- the logic never uses it. It is left out of the replay: a constant that used it would not replay.
       if d.safety matches .partial && unsafeRecOf mod n then continue
+    if let some old := kenv0.find? n then
+      -- A name the environment has. Only the target's own module may have it too (the definitions a statement
+      -- brings with it, which the proof must repeat), and only as the same constant: then the proof's copy is
+      -- left out, and the target's copy is the one everything else is checked against. Never `decl` or the target.
+      if n == decl || n == target || env.getModuleIdxFor? n != some tgtIdx then
+        return (← fail "not_allowed" s!"`{n}` is declared already")
+      if let some what := differs env ci old then
+        return (← fail "not_allowed" s!"`{n}` is declared already, and differs from the target's `{n}` ({what})")
+      continue
+    match ci with
+    | .thmInfo _ | .axiomInfo _ => pure ()
+    | .defnInfo d =>
       unless d.safety matches .safe do
         return (← fail "not_allowed" s!"`{n}` is not a safe definition")
     | _ => return (← fail "not_allowed" s!"`{n}` is not a theorem or a definition")
-    if env.contains n then
-      return (← fail "not_allowed" s!"`{n}` is declared already")
     news := news.insert n ci
   let env ← try env.replay news catch e => return (← fail "kernel" (toString e))
   let kenv := env.toKernelEnv

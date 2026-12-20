@@ -25,6 +25,17 @@ From here a check in CI (`scripts/harness_version.py`) fails when the package di
   early, the prompt to go on counted the steps of the round's first attempt too, so it named fewer steps than
   the retry's cap left, and with one left or fewer it was not told to go on at all.
 
+- **A proof may repeat the definitions its statement brings with it.** The kernel replay (`lean.replay`) refused
+  every name of the proof's file that the checking environment already had. A statement whose definitions are
+  written in front of it, with no module to import them from, has them in the target's module, and a proof has to
+  repeat them to compile, so no proof of such a statement could pass (`... is declared already`). A constant that
+  the target's own module declares is now left out of the replay when the proof's copy is the same constant: the
+  same kind, as many universe parameters, and the same type and value (as expressions, or definitionally equal by the
+  kernel; a theorem by its statement; an inductive type, constructor or recursor field by field). The rest of the
+  proof is then checked against the target's copy. A copy that differs is refused and named
+  (`... is declared already, and differs from the target's ... (value)`), and so are a name of any other import,
+  the checked declaration and the target itself, as before.
+
 ### Added
 
 - **The claim order by campaign priority.** The gateway now claims requeued tasks first, then by the priority of
