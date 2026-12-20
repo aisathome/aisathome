@@ -17,8 +17,9 @@ import {
 import { provesLeaf } from '../src/data/prove2me-outcomes';
 import {
 	acceptedOf, cardNumbers, cardStatus, headlineStripHTML, homeLine, kpisHTML, newestFirst, plainHTML, smallNumbersHTML, submissionRowHTML, submissionRowsHTML, trialDetailHTML, trialFacts,
-	trialPlainRowHTML, trialSummaryHTML, trialsFootHTML, trialsNewestFirst,
+	trialListHTML, trialPlainRowHTML, trialSummaryHTML, trialsFootHTML, trialsNewestFirst,
 } from '../src/data/prove2me-view';
+import { nowBlocksHTML } from '../src/data/prove2me-now';
 
 const p2m = raw as unknown as Prove2me;
 const h = historyOf(p2m);
@@ -180,6 +181,24 @@ test('a trial’s list: generated facts, the campaign’s own text as plain text
 	assert.match(trialDetailHTML(ds[2]), /try 1: a sorry left; try 2 cancelled: outline abandoned after hole 1 failed/);
 	assert.doesNotMatch(trialDetailHTML(ds[2]), /closed by another task/);
 	assert.ok(n13.detail.rows.length > 5);
+	// a leaf still going (trial 8): under its line, what "Working on now" says of it, from the same renderer: the holes
+	// solved of its newest outline (none before an outline has holes) and the GPU-hours so far; with every open task
+	// waiting it reads "Queued". A finished leaf's cell is as it was, and so is every cell of a finished trial.
+	const cellOf = (list: string, alias: string) => new RegExp(`<tr data-leaf="${alias}" [^>]*data-outcome="(\\w+)">.*?data-cell="result">(.*?)</td>`, 's').exec(list)!.slice(1);
+	const l8 = trialListHTML(ds[2], false);
+	assert.deepEqual(cellOf(l8, 'N14'), ['running', 'Running<span class="sub" data-leaf-line>Running: outline 1, hole 2</span><span class="sub" data-leaf-now><span data-now-holes="0/3">0 of 3 holes solved</span> · <span data-now-hours="1.735">1.74 GPU-h so far</span></span>']);
+	assert.deepEqual(cellOf(l8, 'N13'), ['running', 'Running<span class="sub" data-leaf-line>Running: outline 2 (being written)</span><span class="sub" data-leaf-now><span data-now-hours="10.643">10.6 GPU-h so far</span></span>']);
+	assert.deepEqual(cellOf(l8, 'N11'), ['running', 'Queued<span class="sub" data-leaf-line>Queued: outline 2, holes 1, 2, 3, 4, 5, 6 and 7</span><span class="sub" data-leaf-now><span data-now-holes="0/7">0 of 7 holes solved</span> · <span data-now-hours="7.062">7.06 GPU-h so far</span></span>']);
+	assert.deepEqual(cellOf(l8, 'N12'), ['proved', 'Proved<span class="sub" data-leaf-line>Proved: outline 1 assembled</span>']);
+	assert.doesNotMatch(trialListHTML(d7, false) + trialListHTML(ds[0], false), /data-leaf-now|data-now-/);
+	// the two views never differ: each going leaf's numbers in the list are its line's in "Working on now"
+	const now = nowBlocksHTML(nowDocs(null, r), r.tasks, { compact: true });
+	for (const alias of ['N11', 'N13', 'N14', 'N15']) {
+		const nums = /<span class="sub" data-leaf-now>(.*?)<\/span><\/td>/.exec(new RegExp(`<tr data-leaf="${alias}" .*?</tr>`, 's').exec(l8)![0])![1].split(' · ');
+		const line = new RegExp(`<li[^>]*data-current-leaf="${alias}".*?</li>`, 's').exec(now)![0];
+		assert.equal(/<span class="now-nums">(.*?)<\/span><\/p>/.exec(line)![1], nums.join(''), alias);
+	}
+	assert.match(l8, /<th scope="col">Result<\/th><th scope="col" class="num">Tasks<\/th><th scope="col" class="num">Model min<\/th><th scope="col" class="num">Tokens computed<\/th>/);
 	// the build's list of a trial it has (trial 7) and of one it lacks (none)
 	const b7 = builtDetail(p2m, h, 7)!;
 	assert.equal(b7.sum.source, 'build');

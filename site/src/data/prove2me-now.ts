@@ -13,7 +13,7 @@
 import { esc } from './html';
 import { day, submissionText, theoremURL, trialQueue, type CurrentDoc, type TasksView } from './prove2me-current';
 import { leafTokensText, liveLeaves, taskTableHTML, type LiveLeaf } from './prove2me-live';
-import { leafPlan, leafPlanHTML, type LeafPlan } from './prove2me-outlines';
+import { leafNumsHTML, leafPlan, leafPlanHTML, type LeafPlan } from './prove2me-outlines';
 import { texText } from './tex-text';
 import { lazyHTML, leafIdHTML } from './prove2me-view';
 import { nowDocs, type Records } from './prove2me-records';
@@ -101,18 +101,6 @@ export function shortTitle(title: string | undefined, theorem: string, max = 70)
 	return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
 }
 
-/** The newest outline's holes as "3 of 5 holes solved"; '' before an outline has holes. The assembly is no hole. */
-export function holesDone(p: LeafPlan | null): { solved: number; total: number; text: string } | null {
-	const o = p?.outlines[0];
-	const hs = o?.holes.filter((h) => h.kind !== 'assembly') ?? [];
-	if (!hs.length) return null;
-	const solved = hs.filter((h) => h.state === 'solved').length;
-	return { solved, total: hs.length, text: `${solved} of ${hs.length} ${hs.length === 1 ? 'hole' : 'holes'} solved` };
-}
-
-/** GPU-hours as the theorems page writes them: two decimals under 10, one above. */
-const gpuText = (h: number) => `${h < 10 ? h.toFixed(2) : h.toFixed(1)} GPU-h`;
-
 /** A leaf's outlines and holes (leafPlan): closed by reuse, the theorem its accepted proof imports (the document's,
  * else the build's). */
 function planOf(doc: CurrentDoc, l: CurrentDoc['leaves'][number] | undefined, live: LiveLeaf | undefined, ctx: NowCtx): LeafPlan | null {
@@ -148,11 +136,9 @@ function leafHTML(doc: CurrentDoc, l: CurrentDoc['leaves'][number] | undefined, 
 		meta.push(`<span data-submission="${esc(s.verdict)}">${esc(`${submissionText(s)} (${day(s.verdict_at ?? s.submitted_at, false)})`)}</span>`);
 	const plan = planOf(doc, l, live, ctx);
 	const words = state === 'planned' || !plan ? 'Not started yet' : plan.summary;
-	const holes = holesDone(plan);
-	const minutes = d ? d.rows.reduce((a, r) => a + (r.minutes ?? 0), 0) : 0;
+	const nums = leafNumsHTML(plan, d, state === 'running' || state === 'queued');
 	const title = shortTitle(ctx.titles?.[leafID], theorem || leafID);
 	if (ctx.compact) {
-		const going = state === 'running' || state === 'queued';
 		const done = bench ? ctx.accepted?.[leafID] : undefined;
 		const line = done ? `Already proved (trial ${done}) · ${words}` : words;
 		return (
@@ -162,8 +148,7 @@ function leafHTML(doc: CurrentDoc, l: CurrentDoc['leaves'][number] | undefined, 
 			`<span class="now-title" data-now-title${title !== theorem ? ` title="${esc(theorem)}"` : ''}>${esc(title)}</span>` +
 			`<span class="state state-${esc(state)}" data-progress="${esc(plan?.summary ?? '')}" data-leaf-summary${done ? ` data-already="${done}"` : ''}>${esc(line)}</span>` +
 			`<span class="now-nums">` +
-			(holes ? `<span data-now-holes="${holes.solved}/${holes.total}">${esc(holes.text)}</span>` : '') +
-			(d && d.rows.length ? `<span data-now-hours="${(minutes / 60).toFixed(3)}">${esc(gpuText(minutes / 60))}${going ? ' so far' : ''}</span>` : '') +
+			nums.join('') +
 			`</span></p></li>`
 		);
 	}
@@ -174,8 +159,7 @@ function leafHTML(doc: CurrentDoc, l: CurrentDoc['leaves'][number] | undefined, 
 		`<span class="now-title" data-now-title${title !== theorem ? ` title="${esc(theorem)}"` : ''}>${esc(title)}</span>` +
 		`<span class="state state-${esc(state)}" data-progress="${esc(plan?.summary ?? '')}" data-leaf-summary>${esc(words)}</span>` +
 		`<span class="now-nums">` +
-		(holes ? `<span data-now-holes="${holes.solved}/${holes.total}">${esc(holes.text)}</span>` : '') +
-		(d && d.rows.length ? `<span data-now-hours="${(minutes / 60).toFixed(3)}">${esc(gpuText(minutes / 60))}${state === 'running' || state === 'queued' ? ' so far' : ''}</span>` : '') +
+		nums.join('') +
 		`</span>` +
 		`</summary>`;
 	const more =
