@@ -1,6 +1,6 @@
 ---
 title: Run AIs@home in BOINC
-description: "AIs@home is a BOINC project: attach https://boinc.aisathome.org/aisathome/ in BOINC Manager and your NVIDIA GPU (16 GB+) runs Qwen3.8 27B for science."
+description: "AIs@home is a BOINC project: attach https://boinc.aisathome.org/aisathome/ in BOINC Manager and your NVIDIA or AMD GPU (16 GB+) runs Qwen3.8 27B for science."
 head:
   - tag: title
     content: "AIs@home BOINC project: run an open LLM on your GPU in BOINC"
@@ -12,7 +12,7 @@ AIs@home is also a **BOINC project**. If you already run BOINC, attach the proje
 https://boinc.aisathome.org/aisathome/
 ```
 
-in BOINC Manager (**Add project**) and your NVIDIA GPU gets AIs@home tasks next to your other
+in BOINC Manager (**Add project**) and your GPU gets AIs@home tasks next to your other
 projects. The project is in **alpha, and anyone can join**. Its own pages have the details:
 [about the project](https://boinc.aisathome.org/aisathome/about.php) (requirements, how to join,
 FAQ) and the [rules and policies](https://boinc.aisathome.org/aisathome/info.php).
@@ -41,8 +41,12 @@ GPU back.
   must pass a speed test once: at least 12 tokens a second after a 32,000-token prompt.
 - **64-bit Linux** (x86_64, glibc 2.34 or newer: Ubuntu 22.04, Debian 12 or newer) **or 64-bit
   Windows 10 or 11.** Intel and Apple GPUs and macOS are not supported yet.
-- **AMD cards: a test version only**, for cards with 16 GB or more. It has not passed the speed
-  test on a card yet. To try it, turn on "Run test applications" in your project preferences.
+- **AMD cards with 16 GB or more: new**, since app version 1.13, in BOINC only. The model runs
+  through Vulkan, and BOINC must find the card, which it does through OpenCL. One card has passed
+  the speed test so far, a Radeon Pro VII on Linux. None has passed on Windows yet: the one card
+  measured there was far below the floor, with part of the model in system RAM while other
+  programs held memory on the card. A machine with several AMD cards runs tasks only when they are
+  identical (the same model and memory); integrated graphics do not count.
 - **BOINC 7.20 or newer.** Older clients read every NVIDIA card as 4 GB and get no work. Ubuntu
   22.04's own package is too old: install a current release from boinc.berkeley.edu.
 - **Disk:** the first task downloads the app (about 0.5 GB) and the model (about 14.3 GB for the
@@ -73,7 +77,7 @@ The same model and the same network, through two pieces of software. You need on
 |---|---|---|
 | Software | the BOINC client (7.20 or newer) you may already run | the AIs@home node: [one command on Linux](/node/install/) or [an installer on Windows](/node/windows/) |
 | System | 64-bit Linux (glibc 2.34+) or Windows 10/11 | Linux (x86_64, systemd, glibc 2.35+) or Windows 10/11 |
-| GPU | NVIDIA, 16 GB or more | NVIDIA, 16 GB or more |
+| GPU | NVIDIA, 16 GB or more; AMD, 16 GB or more (new) | NVIDIA, 16 GB or more |
 | When it runs | tasks of up to 4 hours, when BOINC schedules them; shares the GPU with your other projects | while the node runs, until you stop it |
 | Account | a BOINC account on the project | none to start (science only); link one for chats and credit |
 | Credit | BOINC credit with a cross-project id, also counted on this site | this site's credit, no cross-project id |

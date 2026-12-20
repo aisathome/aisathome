@@ -256,11 +256,12 @@ Key facts:
 - The model is Qwen3.8 27B, an open-weight model, quantised to fit one GPU (about 4 bits on 24 GB cards with 192k
   context, about 3 bits on 16 GB cards with 80k context).
 - Using the chat and the API is free, with a daily limit per account (sign in with GitHub or Google).
-- Two ways to contribute a GPU (NVIDIA, 16 GB of memory or more):
+- Two ways to contribute a GPU with 16 GB of memory or more (NVIDIA; AMD in BOINC only):
   - The AIs@home node, on Linux with systemd or Windows 10 or 11 (64-bit). Windows: one installer, not code-signed
     yet. Linux: \`${anonCommand}\`
   - BOINC: attach the project URL ${boincProjectURL} in BOINC Manager (BOINC 7.20 or newer), on
-    64-bit Linux or Windows 10 or 11. Status: alpha; anyone can join.
+    64-bit Linux or Windows 10 or 11. Status: alpha; anyone can join. AMD cards are new here: none has
+    passed the speed test on Windows yet.
 - Running a node is voluntary and unpaid. Nodes earn credit in BOINC's unit (the cobblestone): recognition, not money;
   there is no token and no payment.
 - Privacy: hardened, not confidential. The volunteer whose GPU answers can technically read the conversation. For each
