@@ -57,6 +57,13 @@ func TestWatchSysfs(t *testing.T) {
 	if got, err := stop(); err != nil || !reflect.DeepEqual(got, append(want[:6:6], "amd_cards", 2)) {
 		t.Errorf("two cards: %v %v", got, err)
 	}
+	// A card that does not say what is used: the largest, not integrated graphics that do.
+	os.WriteFile(filepath.Join(root, "card1", "device", "mem_info_vram_used"), []byte("268435456\n"), 0o644)
+	os.Remove(filepath.Join(root, "card0", "device", "mem_info_vram_total"))
+	os.Remove(filepath.Join(card, "mem_info_vram_used"))
+	if d, n := amdCard(root); d != card || n != 1 {
+		t.Errorf("no used memory: %s, %d cards", d, n)
+	}
 	if _, err := watchSysfs(t.TempDir(), nil); err == nil {
 		t.Error("no AMD card, no error")
 	}

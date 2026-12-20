@@ -654,9 +654,14 @@ func (r *pilotRun) checkSandbox(ctx context.Context) (Result, bool) {
 	}
 	o, d, log, cmd := r.o, r.d, r.log, r.cmd
 	dev, err := d.Devices(ctx, engine.Command{Path: cmd.Path, Env: cmd.Env, Dir: cmd.Dir, Sandbox: cmd.Sandbox})
+	if err == nil && dev.Cards != r.dev.Cards {
+		// With another number of cards to choose from, the assigned number may mean another task's card.
+		err = fmt.Errorf("it shows another number of identical AMD cards (%d) than outside it (%d)", max(dev.Cards, 1), max(r.dev.Cards, 1))
+	}
 	if err == nil && r.backend == setup.Vulkan && dev.Name != r.s.Device {
 		// Vulkan numbers the devices it finds, and the sandbox hides some (an NVIDIA card beside the
-		// AMD one): the engine gets the card's name there. It is the same card, the machine's one.
+		// AMD one): the engine gets the card's name there. It is the same card: the machine's one, or
+		// the one at the same place among as many identical ones.
 		log.Info("the card has another name in the engine's sandbox", "outside", r.s.Device, "inside", dev.Name)
 		r.s.Device = dev.Name
 		r.cmd.Args = r.s.Args()

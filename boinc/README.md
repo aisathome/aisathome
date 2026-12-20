@@ -270,8 +270,9 @@ bundle is the Vulkan one (release assets `aisathome-node-bundle-linux-amd64-vulk
 pairing. The wrapper, the node and the job files are the same: Vulkan ignores `CUDA_VISIBLE_DEVICES`,
 and the pilot finds the card itself (integrated graphics are left out). Of several identical AMD cards it
 takes the one at the number the client assigned (`$GPU_DEVICE_NUM`, which `job.xml` puts in that variable), so
-two tasks never share one; but OpenCL's order, which BOINC counts in, may not be Vulkan's, so another
-project's task on "the other" card can land on the same one. AMD cards that differ are refused.
+two tasks do not share one (the number wraps around where the client counts integrated graphics too); but
+OpenCL's order, which BOINC counts in, may not be Vulkan's, so another project's task on "the other" card can
+land on the same one. AMD cards that differ are refused.
 
 - **The plan classes' names must contain `amd`**: BOINC's scheduler takes the GPU type an app version
   needs from its plan class's name (`plan_class_to_proc_type`), and one it does not know counts as a CPU's.
