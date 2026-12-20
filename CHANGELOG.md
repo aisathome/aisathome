@@ -7,6 +7,119 @@ and **(site)** are live on aisathome.org once deployed.
 
 ## [Unreleased]
 
+## [v0.11.0] — 2026-12-20
+
+The speed floor is now 12 tokens a second after a long prompt, down from 20, and it is the same for the
+installed node and the BOINC pilot, so more 16 GB cards can join. On Linux, a BOINC card below the floor
+has its task postponed with the reason instead of ending each task as an error. The release adds two
+assets, the Vulkan engine bundles that BOINC app versions for AMD cards are made from; AMD cards are new,
+in BOINC only, and the installers are still for NVIDIA cards only. The engine (llama.cpp) and the model files
+are the same as in v0.10.0, so an update downloads nothing large. Nothing changes for a node that is
+already installed and serving, and no setting needs to change.
+
+### Added
+
+- **Engine bundles and BOINC app versions for AMD cards (Vulkan).** The release packs
+  `aisathome-node-bundle-linux-amd64-vulkan.tar.xz` and `aisathome-node-bundle-windows-amd64-vulkan.tar.xz`
+  from upstream llama.cpp's Vulkan builds of the pinned commit, checked by size and SHA-256. A bundle's
+  `BUILD-INFO` names its backend (`backend=cuda` or `backend=vulkan`; none means CUDA), and
+  `boinc/app-version.sh` pairs the `amd_big` and `amd_std` plan classes with the Vulkan bundle and
+  every other class with the CUDA one. With a Vulkan engine the pilot picks the machine's AMD card,
+  never its integrated graphics, and on Linux the engine's sandbox opens the render nodes
+  (`/dev/dri/renderD*`) instead of NVIDIA's device files. The Linux bundle and the Windows installer
+  do not use it. (node, boinc)
+- **A machine with several identical AMD cards runs a BOINC task on each.** The pilot takes the card
+  at the number the BOINC client assigned, and each card passes the speed test for itself. AMD cards
+  that differ are refused. (node, boinc)
+- **A Vulkan engine's speed test says in the task's log why a card is slow.** Around the test the
+  pilot logs what the driver offers (`vulkan driver`), where the engine put its buffers (`engine
+  memory`), the card's memory and load as the operating system counts them (`gpu use during the speed
+  test`) and the speed after a short prompt. `boinc/README.md`, "AMD cards", explains the lines.
+  (node, boinc)
+- **The science database's schema version as data: `gateway/science_schema.json`.** The file holds
+  the version a commit's gateway writes into `science.db`, so a deployment can check before a
+  deploy or a rollback whether an existing database fits the build, without reading the Go
+  source. A test keeps it equal to the number of migrations. (gateway)
+
+### Changed
+
+- **The speed floor is 12 tokens a second, was 20.** A card must write at least 12 tokens a second
+  after a 32,000-token prompt. It is one number for the Linux installer (`install.sh`), the Windows
+  app's setup and the BOINC pilot (`--min-tps`). A card that was refused between 12 and 20 passes
+  when the install or the setup is run again with this release. A node that already serves passed
+  the old floor and keeps its settings. (node, boinc)
+- **On Linux, a BOINC card below the speed floor has its task postponed, not failed.** The pilot asks
+  the BOINC client to postpone the task until the card is tested again (6 hours after a refusal), as
+  BOINC's `boinc_temporary_exit` does. The client shows "Postponed" with the measured speed and the
+  time of the next test, records no error, gives the GPU to other projects and fetches no GPU work
+  from this project meanwhile. A task that served before the refusal ends at once, for its credit.
+  On Windows such a task still ends as an error (see Known issues). (node, boinc)
+- **The home page's science section is about prove2me only.** (site)
+- **A trial's list shows a running leaf's progress.** On the prove2me page, a leaf that is still
+  running or queued now has, under its result in its trial's list, the holes solved and the
+  GPU-hours so far, as "Working on now" shows them; a leaf whose open tasks all wait reads
+  "Queued", not "Running". (site)
+- **The BOINC page and the FAQ say that AMD cards work in BOINC.** AMD cards with 16 GB or more get
+  tasks since app version 1.13, without "Run test applications". It is new: one card, a Radeon Pro VII
+  on Linux, has passed the speed test so far, and none on Windows yet. The installed node still
+  needs an NVIDIA card. (site)
+
+### Fixed
+
+- **A BOINC task whose engine fails while serving says why in its summary.** An engine that gave up
+  right after the readiness check ended the pilot with a summary without an error. Local paths are
+  cut from the error in the summary and the log, which are public. (node, boinc)
+- **Several identical AMD cards, a card behind integrated graphics, and the sandbox.** A card is no
+  longer refused where the BOINC client counts integrated graphics too (the client's device number
+  wraps around). A sandbox that shows another number of identical cards ends the pilot, since the
+  number could then mean another task's card. On Linux the card's load is read from a card, never
+  from integrated graphics beside it. (node, boinc)
+
+### Known issues
+
+- **On Windows, a BOINC task on a card below the speed floor still ends as an error.** The Windows
+  client reads the stock wrapper's finish file before the postponement. BOINC then gives such a
+  computer fewer tasks a day. (node, boinc)
+- **AMD cards are new, and in BOINC only.** One card, a Radeon Pro VII on Linux, has passed the
+  speed test so far, and none on Windows yet. The Linux installer and the Windows app support
+  NVIDIA cards only. (node, boinc)
+- **The Windows installer is still not code-signed.** SmartScreen, Defender or the browser may warn
+  when you download or start it. Check its SHA-256 against `SHA256SUMS`, then choose **More info →
+  Run anyway**. (node)
+- **The BOINC pilot's changes need new app versions.** A BOINC project serves them only once it
+  publishes new app versions made with `boinc/app-version.sh` from this release's files. (node, boinc)
+
+### Updating a node
+
+A node that serves today has nothing to do: the update is optional, and it changes neither the engine
+nor the model. Update if the speed test refused your card between 12 and 20 tokens a second.
+
+**Linux:** run the one-line install again; it finds the installed node and updates it, keeping its
+settings, token, model file and start at boot:
+
+```
+curl -fsSL https://aisathome.org/node.sh | sh
+```
+
+Or by hand:
+
+```
+u=https://github.com/aisathome/aisathome/releases/download/v0.11.0
+curl -fLO $u/aisathome-node-bundle-linux-amd64.tar.xz && curl -fLO $u/SHA256SUMS \
+  && grep ' aisathome-node-bundle-linux-amd64.tar.xz$' SHA256SUMS | sha256sum -c - \
+  && tar -xJf aisathome-node-bundle-linux-amd64.tar.xz \
+  && cd aisathome-node-bundle-linux-amd64 && sudo ./install.sh
+```
+
+The model files are unchanged, so nothing large is downloaded.
+
+**Windows:** download `AIsAtHome-node-setup-v0.11.0.exe` (or `AIsAtHome-node-setup.exe`, the same
+file) and `SHA256SUMS` from the release, check the hash (`Get-FileHash
+AIsAtHome-node-setup-v0.11.0.exe` in PowerShell), and run it over the installed node.
+
+**BOINC volunteers** have nothing to install: the project publishes new app versions and the BOINC
+client fetches them.
+
 ## [v0.10.0] — 2026-12-19
 
 The BOINC pilot now runs on Windows, and a pilot whose engine fails at start writes the engine's last
@@ -2019,7 +2132,8 @@ https://aisathome.org/node/
 
 **Full changelog:** https://github.com/aisathome/aisathome/commits/v0.1.0
 
-[Unreleased]: https://github.com/aisathome/aisathome/compare/v0.10.0...main
+[Unreleased]: https://github.com/aisathome/aisathome/compare/v0.11.0...main
+[v0.11.0]: https://github.com/aisathome/aisathome/compare/v0.10.0...v0.11.0
 [v0.10.0]: https://github.com/aisathome/aisathome/compare/v0.9.0...v0.10.0
 [v0.9.0]: https://github.com/aisathome/aisathome/compare/v0.8.0...v0.9.0
 [v0.8.0]: https://github.com/aisathome/aisathome/compare/v0.7.0...v0.8.0
