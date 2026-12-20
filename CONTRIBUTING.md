@@ -133,9 +133,13 @@ A new gateway feature keeps its state in its own type, with its own lock: in
 `route`, ...), else in its own file in `gateway`. `Gateway` gets at most the one field that holds
 it. `TestGatewayRatchets` (`gateway/ratchet_test.go`) fails when package `gateway` gains a file,
 when `Gateway` gains fields or methods, or when more files use its lock `mu` or its node map `node`
-directly, outside the methods of `routingState`, the type that owns them. Its numbers go down with
-the change that lowers them. A change that has to raise one says why in the pull request: for a new
-file, which of the core types it needs.
+directly, outside the methods of `routingState`, the type that owns them. It counts the ways around
+a method too: a function or another type's method that takes the gateway as a parameter
+(`func f(g *Gateway, ...)`), and a struct that holds a `*Gateway`. Each of those reaches all of
+`Gateway`; new code asks for the few things it needs through a small interface that `Gateway`
+implements, as `scienceAPI` does with `scienceHost` (`gateway/tasks_http.go`). Its numbers go down
+with the change that lowers them. A change that has to raise one says why in the pull request: for a
+new file, which of the core types it needs.
 
 ## Pull requests
 
