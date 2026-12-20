@@ -49,7 +49,8 @@ var WindowsLlama = LlamaBuild{
 // LinuxVulkanLlama and WindowsVulkanLlama are upstream's Vulkan builds of the same commit, for AMD
 // cards. Checked 2026-12-19: the release's target commit, the assets' sizes and digests; the Linux
 // build needs glibc 2.34 and the system's Vulkan loader (libvulkan.so.1), and passed the model check
-// on an RTX 4090 with both tiers' files. Not run on an AMD card yet.
+// on an RTX 4090 with both tiers' files. On an AMD card, the Linux build has since passed the speed
+// test in a BOINC task (a Radeon Pro VII); the Windows build has not passed it on one yet.
 var (
 	LinuxVulkanLlama = LlamaBuild{
 		Name: "Linux x64, Vulkan", GPU: Vulkan, Exe: "llama-server", Tag: WindowsLlama.Tag, Commit: WindowsLlama.Commit,

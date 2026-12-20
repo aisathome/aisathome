@@ -51,10 +51,11 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
   `/dev/random` and `/dev/urandom` (not the rest of `/dev`, nor `/dev/shm`), and a scratch folder
   `engine-tmp` in the task's folder (`TMPDIR`, emptied for each run, the only place it may create
   files).
-  - **Vulkan engines:** a bundle whose `BUILD-INFO` says `backend=vulkan` (AMD cards; none is
-    released yet) gets the kernel's render nodes (`/dev/dri/renderD*`) instead of NVIDIA's files,
+  - **Vulkan engines:** a bundle whose `BUILD-INFO` says `backend=vulkan` (AMD cards) gets the
+    kernel's render nodes (`/dev/dri/renderD*`) instead of NVIDIA's files,
     and may list `/dev/dri` and read `/etc/vulkan` and `/etc/drirc`. Tested with Mesa's software driver
-    (`TestLlamaServerSandboxed`, `AISATHOME_VULKAN_DEVICE`), not on an AMD card yet.
+    (`TestLlamaServerSandboxed`, `AISATHOME_VULKAN_DEVICE`); on a real card, a Radeon Pro VII has run a
+    full task on Linux.
   - **Launcher:** the pilot starts the engine through itself (`aisathome-node engine-exec`, its
     own executable): that process confines itself and then executes llama-server in place, so the
     engine keeps its pid. The pilot itself is never confined.
@@ -264,7 +265,14 @@ because it is the same URL.
 
 ## AMD cards
 
-Not released yet, and not run on an AMD card yet. AMD cards run the same apps, work units and model
+Released as a normal app version since 1.13; before that only hosts that had chosen test applications
+got it. It is new. One card has passed the speed test in a real task so far: a Radeon Pro VII on Linux,
+18.6 tokens/s against the floor of 12, and it served requests for the whole task. None has passed on
+Windows yet: an RX 9070 XT measured far below the floor there, with part of the engine's memory in the
+machine's RAM while other programs held memory on the card. The installed node (`install.sh`, the Windows
+installer) still supports NVIDIA cards only.
+
+AMD cards run the same apps, work units and model
 files under their own plan classes, `amd_big` (24 GB) and `amd_std` (16 GB); the app version's engine
 bundle is the Vulkan one (release assets `aisathome-node-bundle-linux-amd64-vulkan.tar.xz` and
 `-windows-amd64-vulkan.tar.xz`: upstream's pinned Vulkan build), and `app-version.sh` refuses any other
@@ -612,7 +620,7 @@ and the host report: `host_report` (off), `host_report_minutes` (5), `host_windo
 The host report (`hosts.go`) says why pilots may wait unsent. Every `host_report_minutes` the bridge
 counts the hosts whose last scheduler contact (`rpc_time`) is in the last `host_window_minutes`: those
 that run one of its pilots (`busy`), those idle that could (`eligible_idle`), and the others by reason:
-`no_nvidia_gpu`, `integrated_gpu` (AMD's, once there are AMD plan classes), `gpu_memory`, `compute_capability`, `driver`, `platform` (no released app version
+`no_nvidia_gpu`, `integrated_gpu` (AMD's, when the plan class file has AMD plan classes), `gpu_memory`, `compute_capability`, `driver`, `platform` (no released app version
 for its OS and the plan classes its card fits), `beta_only`. It logs them ("bridge hosts") and posts
 them to the gateway (`POST /v1/connectors/{id}/hosts`, a gateway before it answers 404), which shows
 them in `/v1/stats/pressure` and names `no_eligible_hosts` from them. Counts only: no host, user or

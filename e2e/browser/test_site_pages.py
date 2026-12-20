@@ -298,7 +298,7 @@ BOINC_URL = "https://boinc.aisathome.org/aisathome/"
 
 
 def test_boinc_page(site_pages, dist_url):
-    """"Run AIs@home in BOINC": the project URL to attach, what a task needs (Linux or Windows; AMD cards a test version), how
+    """"Run AIs@home in BOINC": the project URL to attach, what a task needs (Linux or Windows; AMD cards are new), how
     to join, the table of BOINC against the standalone node; in the sidebar and linked from the home page, /node/, the
     docs index and the FAQ; its links within the site resolve, anchors included."""
     page = site_pages()
@@ -306,7 +306,7 @@ def test_boinc_page(site_pages, dist_url):
     expect(page.locator("h1")).to_have_text("Run AIs@home in BOINC")
     content = page.locator(".sl-markdown-content")
     expect(content.locator("pre").first).to_contain_text(BOINC_URL)
-    for want in ("anyone can join", "Windows 10 or 11", "AMD cards: a test version only", "BOINC 7.20 or newer",
+    for want in ("anyone can join", "Windows 10 or 11", "AMD cards with 16 GB or more: new", "BOINC 7.20 or newer",
                  "hardened, not confidential", "No, new user"):
         expect(content).to_contain_text(re.compile(r"\s+".join(map(re.escape, want.split()))))
     for name in ("What a task does", "What you need", "How to join", "BOINC or the standalone node"):

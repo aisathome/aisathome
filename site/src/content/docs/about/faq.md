@@ -41,8 +41,9 @@ An NVIDIA GPU with 16 GB of memory or more (RTX 30, 40 or 50 series class) that 
 test. There are two ways in: the standalone AIs@home node, on Linux or Windows 10 or 11
 ([Run a node](/node/)), or BOINC, on 64-bit Linux or Windows 10 or 11 with BOINC 7.20 or newer
 ([Run in BOINC](/node/boinc/)). Cards with 24 GB run the model at higher precision and with longer
-context. Intel and Apple GPUs are not supported yet, and AMD cards only in a test version of the BOINC
-app ([what you need](/node/boinc/#what-you-need)).
+context. Intel and Apple GPUs are not supported yet. AMD cards with 16 GB or more work in BOINC
+only, since app version 1.13. That is new: one card, a Radeon Pro VII on Linux, has passed the speed
+test so far, and none on Windows yet ([what you need](/node/boinc/#what-you-need)).
 
 ## Is AIs@home a BOINC project?
 
