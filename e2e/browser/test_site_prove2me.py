@@ -743,6 +743,26 @@ def test_the_numbers_submissions_and_trials_come_live_from_the_records(pages, si
     now = page.locator("[data-p2m-now][data-source=live][data-trial=t8]")
     expect(now.locator("[data-now-head]")).to_have_text("Trial 8, since 16 November 2026 · scaffold v9")
     expect(now.locator("li[data-current-leaf]")).to_have_count(6)
+    # a leaf still going says in the trial's list what "Working on now" says of it, under its line: the holes solved of
+    # its newest outline (none before an outline has holes) and the GPU-hours so far; one with every open task waiting
+    # reads "Queued"; a finished leaf's cell is as it was
+    going = {"N14": ("Running", "Running: outline 1, hole 2", "0 of 3 holes solved · 1.74 GPU-h so far"),
+             "N13": ("Running", "Running: outline 2 (being written)", "10.6 GPU-h so far"),
+             "N11": ("Queued", "Queued: outline 2, holes 1, 2, 3, 4, 5, 6 and 7", "0 of 7 holes solved · 7.06 GPU-h so far")}
+    for alias, (word, line, nums) in going.items():
+        cell = d8.locator(f"tr[data-leaf={alias}][data-outcome=running] td[data-cell=result]")
+        expect(cell).to_have_text(word + line + nums)
+        expect(cell.locator("[data-leaf-line]")).to_have_text(line)
+        expect(cell.locator("[data-leaf-now]")).to_have_text(nums)
+        row = now.locator(f"li[data-current-leaf={alias}] .now-row")
+        for sel in ("[data-now-holes]", "[data-now-hours]"):
+            assert cell.locator(sel).all_inner_texts() == row.locator(sel).all_inner_texts(), (alias, sel)
+    expect(d8.locator("tr[data-leaf=N13] [data-now-holes]")).to_have_count(0)
+    done = d8.locator("tr[data-leaf=N12] td[data-cell=result]")
+    expect(done).to_have_text("ProvedProved: outline 1 assembled")
+    expect(done.locator("[data-leaf-now]")).to_have_count(0)
+    expect(d7.locator("[data-leaf-now]")).to_have_count(0)
+    assert d8.locator("table.p2m-leaves thead th").all_text_contents() == ["Leaf", "Theorem", "Kind", "Result", "Tasks", "Model min", "Tokens computed"]
     expect(now.locator("[data-now-asof]")).to_have_text("Live, updated 14:58 UTC.")
     # every task: trial 8's cancelled try says why
     page.locator("[data-p2m-alltasks] > summary").click()

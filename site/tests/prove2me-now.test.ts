@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import fixture from './fixtures/prove2me-records-2026-11-18.json';
 import type { PublicTask } from '../src/data/prove2me-current';
 import { parseCampaigns, parseResults, type Records } from '../src/data/prove2me-records';
-import { benchDocs, holesDone, nowAll, nowBlocksHTML, nowHead, shortTitle } from '../src/data/prove2me-now';
+import { benchDocs, nowAll, nowBlocksHTML, nowHead, shortTitle } from '../src/data/prove2me-now';
+import { holesDone } from '../src/data/prove2me-outlines';
 
 const records = (): Records => ({
 	updated: fixture.tasks.updated,

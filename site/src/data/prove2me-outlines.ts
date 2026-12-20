@@ -432,6 +432,30 @@ export function leafPlan(d: LeafDetail, doc: OutlineHoles[] = [], reuse?: string
 }
 
 
+/** The newest outline's holes as "3 of 5 holes solved"; '' before an outline has holes. The assembly is no hole. */
+export function holesDone(p: LeafPlan | null): { solved: number; total: number; text: string } | null {
+	const o = p?.outlines[0];
+	const hs = o?.holes.filter((h) => h.kind !== 'assembly') ?? [];
+	if (!hs.length) return null;
+	const solved = hs.filter((h) => h.state === 'solved').length;
+	return { solved, total: hs.length, text: `${solved} of ${hs.length} ${hs.length === 1 ? 'hole' : 'holes'} solved` };
+}
+
+/** GPU-hours as the theorems page writes them: two decimals under 10, one above. */
+const gpuText = (h: number) => `${h < 10 ? h.toFixed(2) : h.toFixed(1)} GPU-h`;
+
+/** A leaf's two numbers, each a span: the holes solved of its newest outline's (holesDone; none before an outline has
+ * holes) and its GPU-hours, "so far" while it is `going` (running or queued; none before it has a task). One renderer
+ * for "Working on now" and a trial's list, so the two never say different things. */
+export function leafNumsHTML(p: LeafPlan | null, d: LeafDetail | undefined, going: boolean): string[] {
+	const holes = holesDone(p);
+	const hours = d ? d.rows.reduce((a, r) => a + (r.minutes ?? 0), 0) / 60 : 0;
+	return [
+		...(holes ? [`<span data-now-holes="${holes.solved}/${holes.total}">${esc(holes.text)}</span>`] : []),
+		...(d && d.rows.length ? [`<span data-now-hours="${hours.toFixed(3)}">${esc(gpuText(hours))}${going ? ' so far' : ''}</span>`] : []),
+	];
+}
+
 /** The outlines as HTML: per outline a heading line (name, state, cost) and a list of its holes. With `summary`, the
  * leaf's line first (the trials' history; "Working on now" has it on the leaf's own line). */
 export function leafPlanHTML(leaf: string, p: LeafPlan, summary = false): string {

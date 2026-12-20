@@ -1551,6 +1551,10 @@ def test_a_finished_v5_trial_keeps_its_tasks(site_pages, dist_url, data):
             if r["outcome"] == "proved" and ngen > 1:
                 expect(row.locator(".result")).to_contain_text(f"Proved with outline {r['proved_in_outline']}")
             expect(row.locator("th a[data-leaf-link]")).to_have_attribute("href", f"/science/prove2me/theorems/{lids[r['leaf']]}/")
+        # a finished trial's leaves are not going: no holes-solved or GPU-hours line under a result (a running leaf's:
+        # test_site_prove2me.py, with the gateway's records)
+        expect(details.locator("table.p2m-leaves [data-leaf-now]")).to_have_count(0)
+        assert details.locator("table.p2m-leaves thead th").all_text_contents() == ["Leaf", "Theorem", "Kind", "Result", "Tasks", "Model min", "Tokens computed"]
 
     for tr in v5:
         expect(now).not_to_have_attribute("data-trial", f"t{tr['trial']}")
