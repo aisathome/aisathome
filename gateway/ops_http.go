@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway/internal/capprobe"
+	"github.com/aisathome/aisathome/gateway/internal/hostclass"
 	"github.com/aisathome/aisathome/gateway/internal/taskq"
 	"github.com/aisathome/aisathome/node/modelcheck"
 )
@@ -91,6 +92,7 @@ type opsNode struct {
 	ID, Version, Operator, Since, Contract, Load string
 	Protocol, Science                            int
 	Paused, Held                                 bool
+	report                                       hostclass.Report // what it reported, for the host classes
 }
 
 // opsHold is one row of the held nodes card.
@@ -140,7 +142,8 @@ type opsData struct {
 	Replay      *opsReplay     // nil: the replay checks are off (replay_ops.go)
 	Checks      []opsCheck     // answer checks and signals per node since the start (verify.go)
 	CheckMode   string
-	Funnel      *opsFunnel // from a visit to a node connecting, per day (funnel.go)
+	HostClasses []opsHostClass // the checks above and the model check by host class (hostclass)
+	Funnel      *opsFunnel     // from a visit to a node connecting, per day (funnel.go)
 }
 
 // opsModelCheck is the model check card (modelcheck.go).
@@ -163,6 +166,88 @@ type opsMCRow struct {
 type opsCheck struct {
 	Node, Rules, Voided, Length, BadCalls, Discarded, Degenerate string
 	Answers, Failed                                              int
+}
+
+// opsHostClass is one row of the card "By host class": a cell's nodes, answers and checks.
+type opsHostClass struct {
+	Cell, GPUs, Engines, MC, Rules, KL, TPS string
+	Hosts, Nodes, Accounts, Answers, Failed int
+	MCChecks, Flips                         int
+}
+
+// hostClassRows builds the card "By host class" from what the gateway has: the nodes online (what they
+// announced), the pilots' records (sci, for those offline; nil: none), the answer checks since the start and
+// the model check's results (nil: off). Classes are reported, never checked, and choose nothing.
+func hostClassRows(nodes []opsNode, checks []NodeCheckStats, mc *ModelCheckState, sci *scienceDB) []opsHostClass {
+	reports := map[string]hostclass.Report{}
+	for _, n := range nodes {
+		reports[n.ID] = n.report
+	}
+	answers := make([]hostclass.Answers, 0, len(checks))
+	for _, c := range checks {
+		for model, m := range c.ByModel {
+			answers = append(answers, hostclass.Answers{Node: c.Node, Operator: c.Operator, Model: model, Answers: m.Answers,
+				Failed: m.Failed, ByRule: m.ByRule, TPS: m.TPS})
+		}
+	}
+	results := HostModelChecks(mc)
+	var offline []string
+	seen := map[string]bool{}
+	for _, id := range slices.Concat(nodeIDs(answers), resultIDs(results)) {
+		if _, on := reports[id]; !on && !seen[id] && validPilotID(id) {
+			seen[id] = true
+			offline = append(offline, id)
+		}
+	}
+	if sci != nil && len(offline) > 0 {
+		if ps, err := sci.pilotsByID(offline); err == nil { // a failure is logged; the rows show unknown
+			for id, p := range ps {
+				reports[id] = pilotReport(p)
+			}
+		}
+	}
+	// Per cell, with the cards and engines in each listed: the classes within a cell are few nodes each.
+	cells := hostclass.Aggregate(reports, answers, results, true)
+	full := hostclass.Aggregate(reports, answers, results, false)
+	engines := map[hostclass.Class][]string{}
+	for _, r := range full {
+		c := r.Class.Cell()
+		if !slices.Contains(engines[c], r.Engine) {
+			engines[c] = append(engines[c], r.Engine)
+		}
+	}
+	out := make([]opsHostClass, 0, len(cells))
+	for _, r := range cells {
+		e := engines[r.Class]
+		sort.Strings(e)
+		row := opsHostClass{Cell: r.Class.String(), GPUs: strings.Join(r.GPUs, ", "), Engines: strings.Join(e, ", "), MC: r.MCText(),
+			Rules: r.Rules(), Hosts: r.Hosts, Nodes: r.Nodes, Accounts: r.Accounts, Answers: r.Answers, Failed: r.Failed,
+			MCChecks: r.MCChecks, Flips: r.Flips, KL: "–", TPS: "–"}
+		if r.KLN > 0 {
+			row.KL = fmt.Sprintf("%.4f / %.4f", r.WorstKL, r.MedianKL)
+		}
+		if r.TPSN > 0 {
+			row.TPS = fmt.Sprintf("%.1f / %.1f (%d)", r.TPS50, r.TPS10, r.TPSN)
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+func nodeIDs(as []hostclass.Answers) []string {
+	out := make([]string, len(as))
+	for i, a := range as {
+		out[i] = a.Node
+	}
+	return out
+}
+
+func resultIDs(ms []hostclass.ModelCheck) []string {
+	out := make([]string, len(ms))
+	for i, m := range ms {
+		out[i] = m.Node
+	}
+	return out
 }
 
 // share is n of all as "n (p%)", or "0".
@@ -313,7 +398,11 @@ func (g *Gateway) opsNodes(contracts map[string]*time.Time) []opsNode {
 		n.mu.Unlock()
 		row := opsNode{ID: n.id, Version: strings.TrimPrefix(n.agent, "aisathome-node/"), Protocol: n.proto,
 			Operator: n.operator, Since: n.since.UTC().Format("01-02 15:04"), Load: fmt.Sprintf("%d of %d", busy, slots),
-			Science: sci, Paused: paused, Held: n.routing.held}
+			Science: sci, Paused: paused, Held: n.routing.held,
+			report: hostclass.Report{Node: n.id, Agent: n.agent, Connector: n.connector, Host: n.extHost}}
+		if len(n.models) > 0 {
+			row.report.Model = n.models[0].Name // until it answers or is checked under one
+		}
 		if c := contracts[n.id]; c != nil {
 			row.Contract = c.UTC().Format("2006-01-02 15:04")
 		}
@@ -423,7 +512,14 @@ func (g *Gateway) opsData(project string, now time.Time) opsData {
 		}
 	}
 	d.CheckMode = g.cfg.Verify.Mode
-	for _, c := range g.checks.snapshot() {
+	checks := g.checks.snapshot()
+	var mcState *ModelCheckState
+	if g.mc != nil {
+		st := g.mc.snapshot()
+		mcState = &st
+	}
+	d.HostClasses = hostClassRows(d.Nodes, checks, mcState, g.sci)
+	for _, c := range checks {
 		d.Checks = append(d.Checks, opsCheck{Node: c.Node, Answers: c.Answers, Failed: c.Failed, Rules: c.rules(),
 			Voided: fmt.Sprintf("%.1f", c.Voided), Length: share(c.Length, c.Answers), BadCalls: share(c.BadCalls, c.ToolCalls),
 			Discarded: share(c.Discarded, c.Answers), Degenerate: share(c.Degenerate, c.Answers)})
@@ -702,6 +798,13 @@ Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release 
 {{range .Checks}}<tr data-check="{{.Node}}"{{if .Failed}} class="warn"{{end}}><td data-label="Node"><code>{{.Node}}</code></td><td data-label="Answers" class="num">{{.Answers}}</td><td data-label="Failed" class="num" data-failed>{{.Failed}}</td>
 <td data-label="Rules" data-rules>{{.Rules}}</td><td data-label="Voided" class="num">{{.Voided}}</td><td data-label="At max_tokens" class="num">{{.Length}}</td><td data-label="Bad tool calls" class="num">{{.BadCalls}}</td><td data-label="Discarded" class="num">{{.Discarded}}</td><td data-label="Degenerate" class="num">{{.Degenerate}}</td></tr>{{end}}</table></div>
 {{else}}<p class="mut">No answers since the gateway started.</p>{{end}}</div>
+<div class="card" id="host-classes"><h2>By host class</h2>
+<p class="mut small">The answer checks and the model check above, per cell: the kind of node, the model name and the file its tier pins, the backend and the OS. Since the gateway started (speeds: each node's latest 128 per model); model check: each node's latest checks. <strong>Reported, never checked</strong>: the model name and node version are what each node announced; the gateway learns no OS, card or backend of a node (a pilot's connector passes its host's id only), so those show unknown. For reading only: a class chooses no verifier, limit, route or credit. Over days, with the operator's host file: <code>aisathome-gateway accounts host-classes</code>.</p>
+{{if .HostClasses}}<div class="table-wrap"><table><tr><th>Cell</th><th class="num">Hosts</th><th class="num">Nodes</th><th class="num">Accounts</th><th class="num">Answers</th><th class="num">Failed</th><th>Rules</th><th>Model check (nodes)</th><th class="num">Checks</th><th class="num">KL largest / median</th><th class="num">Flips</th><th class="num">Tok/s median / p10 (answers)</th></tr>
+{{range .HostClasses}}<tr data-host-class="{{.Cell}}"{{if .Failed}} class="warn"{{end}}><td data-label="Cell">{{.Cell}}{{if .GPUs}}<br><span class="mut small">{{.GPUs}}</span>{{end}}{{if .Engines}}<br><span class="mut small">{{.Engines}}</span>{{end}}</td>
+<td data-label="Hosts" class="num">{{.Hosts}}</td><td data-label="Nodes" class="num">{{.Nodes}}</td><td data-label="Accounts" class="num">{{.Accounts}}</td><td data-label="Answers" class="num">{{.Answers}}</td><td data-label="Failed" class="num" data-failed>{{.Failed}}</td>
+<td data-label="Rules" data-rules>{{.Rules}}</td><td data-label="Model check" data-mc>{{.MC}}</td><td data-label="Checks" class="num">{{.MCChecks}}</td><td data-label="KL" class="num" data-kl>{{.KL}}</td><td data-label="Flips" class="num">{{.Flips}}</td><td data-label="Tok/s" class="num" data-tps>{{.TPS}}</td></tr>{{end}}</table></div>
+{{else}}<p class="mut">No answers or model checks yet.</p>{{end}}</div>
 {{if not .Status}}<p class="mut">No status from the runner yet: it posts one every minute (research tools/status_report.py).</p>{{end}}
 {{if gt (len .ProjectList) 1}}<p class="small">Projects: {{range .ProjectList}}<a href="/account/ops?project={{.}}">{{.}}</a> {{end}}</p>{{end}}
 </div>{{end}}
