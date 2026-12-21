@@ -1194,12 +1194,15 @@ The page keeps a node's counts for its latest four models.
 A class is **reported, never checked**, and is for reading only: it chooses no verifier, limit, route or
 credit, and nothing may be built on it that does. The gateway knows only what nodes announce: the model name
 and the node software's version (`hello`), and for a pilot its connector and host id, its tier and the node
-software of its latest connection. A node's OS, card and memory (`/v1/node/link`'s `os`, `gpu`, `vram_mib`)
-are shown to the person approving a link and not kept; a connector passes no OS, card, plan class or app
-version. So the operations page (card "By host class", since the gateway started, by cell, with each cell's
-cards and engines) shows those as unknown. The offline command can join them from a **host file** the operator
-writes, for example from the BOINC database (`host.os_name`, the cards in `host.misc`, the result's plan
-class and app version), one JSON object a line:
+software of its latest connection, and what its connector reported about the machine (`reported_host`,
+below: the BOINC bridge sends it after the bind). From that report a pilot's class takes the OS, the
+platform, the plan class, the app version and the card the plan class runs on (of its vendor, `amd_*`
+AMD and `cuda_*` NVIDIA, the one with the most memory) with its memory. A node's OS, card and memory
+(`/v1/node/link`'s `os`, `gpu`, `vram_mib`) are shown to the person approving a link and not kept, so the
+operations page (card "By host class", since the gateway started, by cell, with each cell's cards and
+engines) shows those as unknown, as it does a pilot's whose connector reported nothing. The offline command
+can join them from a **host file** the operator writes, for example from the BOINC database (`host.os_name`,
+the cards in `host.misc`, the result's plan class and app version), one JSON object a line:
 
 ```json
 {"connector": "boinc", "host": "123", "os": "Microsoft Windows", "gpu": "NVIDIA GeForce RTX 4060 Ti", "vram_mib": 16380}
@@ -1209,7 +1212,8 @@ class and app version), one JSON object a line:
 A line with `node` (a pilot's id is its work unit's name) is about that node, one with `connector` and `host`
 about every pilot on that host; a node's line wins over its host's, also where a class is derived (its plan
 class over the host's backend, its platform over the host's OS, its app version over the host's engine build),
-and neither replaces what the gateway knows. The backend is the line's `backend`, else its plan class's (`amd_*`: Vulkan; others: CUDA), else the
+and neither replaces what the gateway knows. A pilot's connector report sits between the two: the node's line
+wins over it, and it over the host's line, in the same way. The backend is the line's `backend`, else its plan class's (`amd_*`: Vulkan; others: CUDA), else the
 one bundle its card's vendor gets. `accounts host-classes [days] [-cells] [-hosts FILE] [-science-db FILE]`
 reads the usage log over the days (default 7), the model check's results (`state_dir/model-check.json`, each
 node's latest checks) and the pilots' records from `state_dir/science.db` (or a daily copy), opened
@@ -1384,8 +1388,9 @@ gateway and the BOINC bridge both use ([PROTOCOL.md](../protocol/PROTOCOL.md), "
 | `GET /v1/connectors/{id}/demand` | How many pilots to create now (`pilots_wanted`), how many unsent ones to cancel (`cancel_unsent`), the `unsent_buffer`, and the numbers behind them (below); with `pilot_tiers`, the same per tier in `tiers` |
 | `POST /v1/connectors/{id}/pilots` `{"deadline": "<RFC 3339>", "tier": "<name>", "chat": false}` | Create a pilot: `{"pilot": {...}, "credential": "pc-…"}`, 201. The credential is shown only here; only its SHA-256 is stored. `tier` is one of `pilot_tiers` (none given: the largest, so a connector from before tiers keeps working; an unknown one, or any for a connector without tiers, 400); the record keeps it as `tier`. `"chat": true` makes a chat pilot, with the host it is for as `target_user` and `target_host` (409 when there is none; "Chat pilots" below), in that host's larger tier if it ran one; the connector makes it in the answer's `tier`. 409 at `max_pilots`, 429 over `mint_per_hour` |
 | `GET /v1/connectors/{id}/pilots?state=&limit=` | Its pilots, newest first (`limit` 1-500, default 100) |
-| `GET /v1/connectors/{id}/pilots/{pid}` | One pilot: `tier` (with `pilot_tiers`), state, deadline, user/host/team, `account` (`linked` or `unclaimed`, never which), times, `close_reason`, `end_reason`, `connections`, `served_seconds`, `requests` (answers that went to the client, whole or in part), `failed` (the others), `self_served`, `tokens`, `metered_credit`, `credit`, `withheld`, `agent` |
+| `GET /v1/connectors/{id}/pilots/{pid}` | One pilot: `tier` (with `pilot_tiers`), state, deadline, user/host/team, `account` (`linked` or `unclaimed`, never which), times, `close_reason`, `end_reason`, `connections`, `served_seconds`, `requests` (answers that went to the client, whole or in part), `failed` (the others), `self_served`, `tokens`, `metered_credit`, `credit`, `withheld`, `agent`, and `reported_host` once its connector sent one (below; not in the list) |
 | `POST /v1/connectors/{id}/pilots/{pid}/bind` `{"user", "host", "team"}` | Who runs it: the connector's own ids (1-64 letters, digits, `.`, `_`, `:` or `-`; never an address). Binding again with the same ids changes nothing; other ids, or an ended pilot, get 409. Answer: `{"pilot": {...}}`; when the host (or, with `hold_users`, the user) is held, the pilot is ended at once (`state` `ended`, `end_reason` `host held: <rule>`, `withheld` set): the bind still succeeds, since BOINC has already sent the work unit |
+| `POST /v1/connectors/{id}/pilots/{pid}/reported-host` `{"plan_class", "app_version", "platform", "os", "os_version", "client_version", "gpus": [{"type", "model", "count", "vram_mib", "driver"}]}` | What the connector's records say about the machine that runs a bound pilot (an ended one too, if it was bound): its hardware class. Every field is optional (the BOINC bridge sends what BOINC has, once after the bind). **Reported by the connector, not checked**: the gateway keeps it cleaned on the record as `reported_host` (control and format characters dropped, each text cut to 128 bytes, at most 4 cards, a count or memory out of range left out; the body at most 16 KiB) and shows it, and nothing reads it to choose a pilot's verifiers, limits, routing or credit. The latest report stands; one that says nothing clears it. 204; a pilot never bound: 409; a gateway before it answers 404, and a connector goes on without it |
 | `POST /v1/connectors/{id}/pilots/{pid}/reported` `{"outcome": "success\|error\|cancelled\|expired"}` | Its work item is done (or was cancelled): the pilot ends (`end_reason` `reported: <outcome>`) and its connection, if any, is closed. Idempotent |
 | `POST /v1/connectors/{id}/users/{user}/operator-terms` `{"version", "accepted_at"}` | The connector's user accepted the operator terms (BOINC: the bridge, when BOINC records the user's ENROLL consent to `terms_of_use.txt`, which holds the operator terms). `version` the terms version accepted, `accepted_at` when (RFC 3339; stored as sent; at most a minute ahead of the gateway's clock, more is refused; a withdrawal is recorded after any acceptance it withdraws and never moves back, so a retried record never undoes it). An optional `country` is accepted and ignored. Recorded on the user's account, the linked one or a new unclaimed one; a record older than the account's acceptance or withdrawal changes nothing. Answer: `{"recorded", "current", "current_version", "account_kind"}`: `recorded` whether this call changed the record, `current` whether the account's acceptance is current now (its pilots serve chat only once it has also chosen science, chat and API, "What a pilot may serve"). The user's connected pilots follow within the call |
 | `GET /v1/connectors/{id}/pilots/{pid}/credit` | `{"pilot", "state", "final", "final_at", "credit", "withheld"}`: `credit` only once `final`; until then `final_at` says when (null while the pilot has not ended). The gateway adds the same final credit once to its own ledger, leaderboard and `/stats/` ([credit.md](credit.md), "Pilots") |

@@ -117,6 +117,10 @@ type Bridge struct {
 	lastHosts      time.Time            // the last host report (hosts.go)
 	hostsOld       bool                 // the gateway answered the host report 404 (logged once)
 	st             counters
+
+	// reportedHost: the gateway answered a reported host 404, a read of one failed (each logged once;
+	// reportedhost.go).
+	reportedHost struct{ old, readFailed bool }
 }
 
 // counters since the last status line.
@@ -249,6 +253,7 @@ func (b *Bridge) Sync(ctx context.Context) error {
 	now := b.Now()
 	counts := map[string]int{}
 	var errs []error
+	var bound []string
 	for _, p := range open {
 		counts[p.State]++
 		j, ok := jobs[p.ID]
@@ -270,6 +275,7 @@ func (b *Bridge) Sync(ctx context.Context) error {
 				continue
 			}
 			b.st.bound++
+			bound = append(bound, p.ID) // what BOINC says about the machine, for display only: after the pass
 			if bp.State == protocol.PilotEnded {
 				// The gateway holds this BOINC host (or user): it ended the pilot at the bind, so its
 				// credential is refused and its credit withheld. The task runs on the host, cannot
@@ -292,6 +298,7 @@ func (b *Bridge) Sync(ctx context.Context) error {
 		}
 	}
 	b.st.open = counts
+	b.reportHosts(ctx, bound)
 	return errors.Join(errs...)
 }
 

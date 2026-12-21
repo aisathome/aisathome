@@ -177,8 +177,9 @@ type opsHostClass struct {
 }
 
 // hostClassRows builds the card "By host class" from what the gateway has: the nodes online (what they
-// announced), the pilots' records (sci, for those offline; nil: none), the answer checks since the start and
-// the model check's results (nil: off). Classes are reported, never checked, and choose nothing.
+// announced), the pilots' records (sci: the whole record for those offline, what their connector reported
+// about the machine for all; nil: none), the answer checks since the start and the model check's results
+// (nil: off). Classes are reported, never checked, and choose nothing.
 func hostClassRows(nodes []opsNode, checks []NodeCheckStats, mc *ModelCheckState, sci *scienceDB) []opsHostClass {
 	reports := map[string]hostclass.Report{}
 	for _, n := range nodes {
@@ -192,18 +193,24 @@ func hostClassRows(nodes []opsNode, checks []NodeCheckStats, mc *ModelCheckState
 		}
 	}
 	results := HostModelChecks(mc)
-	var offline []string
+	// The pilots' records: the whole report for those offline, and what the connector reported about the
+	// machine for those online (their connection says nothing of it).
+	var pilots []string
 	seen := map[string]bool{}
 	for _, id := range slices.Concat(nodeIDs(answers), resultIDs(results)) {
-		if _, on := reports[id]; !on && !seen[id] && validPilotID(id) {
+		if !seen[id] && validPilotID(id) {
 			seen[id] = true
-			offline = append(offline, id)
+			pilots = append(pilots, id)
 		}
 	}
-	if sci != nil && len(offline) > 0 {
-		if ps, err := sci.pilotsByID(offline); err == nil { // a failure is logged; the rows show unknown
+	if sci != nil && len(pilots) > 0 {
+		if ps, err := sci.pilotsByID(pilots); err == nil { // a failure is logged; the rows show unknown
 			for id, p := range ps {
-				reports[id] = pilotReport(p)
+				if r, on := reports[id]; on {
+					reports[id] = withPilotMachine(r, p)
+				} else {
+					reports[id] = pilotReport(p)
+				}
 			}
 		}
 	}
@@ -808,7 +815,7 @@ Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release 
 <td data-label="Rules" data-rules>{{.Rules}}</td><td data-label="Voided" class="num">{{.Voided}}</td><td data-label="At max_tokens" class="num">{{.Length}}</td><td data-label="Bad tool calls" class="num">{{.BadCalls}}</td><td data-label="Discarded" class="num">{{.Discarded}}</td><td data-label="Degenerate" class="num">{{.Degenerate}}</td></tr>{{end}}</table></div>
 {{else}}<p class="mut">No answers since the gateway started.</p>{{end}}</div>
 <div class="card" id="host-classes"><h2>By host class</h2>
-<p class="mut small">The answer checks and the model check above, per cell: the kind of node, the model name and the file its tier pins, the backend and the OS. Since the gateway started (speeds: each node's latest 128 per model); model check: each node's latest checks. <strong>Reported, never checked</strong>: the model name and node version are what each node announced; the gateway learns no OS, card or backend of a node (a pilot's connector passes its host's id only), so those show unknown. For reading only: a class chooses no verifier, limit, route or credit. Over days, with the operator's host file: <code>aisathome-gateway accounts host-classes</code>.</p>
+<p class="mut small">The answer checks and the model check above, per cell: the kind of node, the model name and the file its tier pins, the backend and the OS. Since the gateway started (speeds: each node's latest 128 per model); model check: each node's latest checks. <strong>Reported, never checked</strong>: the model name and node version are what each node announced; the gateway learns no OS, card or backend of a node, so those show unknown, and a pilot's are what its connector reported (BOINC: OS, plan class, app version, card and memory). For reading only: a class chooses no verifier, limit, route or credit. Over days, with the operator's host file: <code>aisathome-gateway accounts host-classes</code>.</p>
 {{if .HostClasses}}<div class="table-wrap"><table><tr><th>Cell</th><th class="num">Hosts</th><th class="num">Nodes</th><th class="num">Accounts</th><th class="num">Answers</th><th class="num">Failed</th><th>Rules</th><th>Model check (nodes)</th><th class="num">Checks</th><th class="num">KL largest / median</th><th class="num">Flips</th><th class="num">Tok/s median / p10 (answers)</th></tr>
 {{range .HostClasses}}<tr data-host-class="{{.Cell}}"{{if .Failed}} class="warn"{{end}}><td data-label="Cell">{{.Cell}}{{if .GPUs}}<br><span class="mut small">{{.GPUs}}</span>{{end}}{{if .Engines}}<br><span class="mut small">{{.Engines}}</span>{{end}}</td>
 <td data-label="Hosts" class="num">{{.Hosts}}</td><td data-label="Nodes" class="num">{{.Nodes}}</td><td data-label="Accounts" class="num">{{.Accounts}}</td><td data-label="Answers" class="num">{{.Answers}}</td><td data-label="Failed" class="num" data-failed>{{.Failed}}</td>

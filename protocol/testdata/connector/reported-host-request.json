@@ -1,0 +1,1 @@
+{"plan_class":"cuda_std","app_version":"113","platform":"windows_x86_64","os":"Microsoft Windows","os_version":"Professional x64 Edition, (10.00.22631.00)","client_version":"8.2.4","gpus":[{"type":"nvidia","model":"NVIDIA GeForce RTX 4060 Ti","count":1,"vram_mib":16380,"driver":"57260"}]}

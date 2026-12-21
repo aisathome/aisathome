@@ -52,11 +52,17 @@ type fakeGW struct {
 	hostsSt  int                   // answer POST .../hosts with this status instead (404: a gateway before it)
 	n        int
 	now      func() time.Time
+
+	// reportedHosts: POST .../reported-host by pilot (cleaned as the gateway cleans it); reportedHostSt: answer
+	// with this status instead (404: a gateway before the call).
+	reportedHosts  map[string]protocol.ReportedHost
+	reportedHostSt int
 }
 
 func newFakeGW(t *testing.T, now func() time.Time) (*fakeGW, string) {
 	f := &fakeGW{pilots: map[string]*Pilot{}, creds: map[string]string{}, credits: map[string]Credit{},
-		answers: map[string]Answer{}, binds: map[string][3]string{}, reported: map[string]string{}, now: now}
+		answers: map[string]Answer{}, binds: map[string][3]string{}, reported: map[string]string{}, now: now,
+		reportedHosts: map[string]protocol.ReportedHost{}}
 	mux := http.NewServeMux()
 	auth := func(h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -199,6 +205,25 @@ func newFakeGW(t *testing.T, now func() time.Time) (*fakeGW, string) {
 		}
 		f.answers[r.PathValue("rid")] = a
 		writeJ(w, 200, map[string]any{"result": "ok"})
+	}))
+	mux.HandleFunc("POST /v1/connectors/{id}/pilots/{pid}/reported-host", auth(func(w http.ResponseWriter, r *http.Request) {
+		if f.reportedHostSt != 0 {
+			jsonErr(w, f.reportedHostSt, "no")
+			return
+		}
+		var h protocol.ReportedHost
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&h); err != nil {
+			jsonErr(w, 400, err.Error())
+			return
+		}
+		if p := f.pilots[r.PathValue("pid")]; p == nil || p.Bound == nil {
+			jsonErr(w, 409, "never bound")
+			return
+		}
+		f.reportedHosts[r.PathValue("pid")] = h.Clean()
+		w.WriteHeader(http.StatusNoContent)
 	}))
 	mux.HandleFunc("POST /v1/connectors/{id}/hosts", auth(func(w http.ResponseWriter, r *http.Request) {
 		if f.hostsSt != 0 {

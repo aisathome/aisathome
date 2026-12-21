@@ -30,6 +30,7 @@ var connectorFiles = map[string]any{
 	"bind-request.json":              PilotBindRequest{},
 	"pilot-bind.json":                PilotAnswer{},
 	"reported-request.json":          PilotReportRequest{},
+	"reported-host-request.json":     ReportedHost{},
 	"pilot-reported.json":            PilotAnswer{},
 	"credit-pending.json":            PilotCredit{},
 	"credit-final.json":              PilotCredit{},

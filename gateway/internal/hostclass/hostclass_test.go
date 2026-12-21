@@ -91,6 +91,29 @@ func TestHostFile(t *testing.T) {
 	if c := derived.Fill(Report{Node: "p-00000000000e", Connector: "boinc", Host: "8"}).Class(); c.Backend != "cuda" || c.OS != "linux" || c.Engine != "b12000" {
 		t.Errorf("the host's line alone: %+v", c)
 	}
+	// What the pilot's connector reported sits between: the node's line beats it, it beats the host's line,
+	// also where the class is derived.
+	layered, err := ReadHostFile(strings.NewReader(`{"connector":"boinc","host":"9","os":"Linux","gpu":"NVIDIA GeForce RTX 3060","vram_mib":12288,"engine":"b12000","plan_class":"cuda_std"}
+{"node":"p-00000000000f","platform":"windows_x86_64"}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reported := Report{Node: "p-00000000000f", Connector: "boinc", Host: "9", Agent: "aisathome-node/0.11.0",
+		OS: "Linux", PlanClass: "amd_std", AppVersion: "113", GPU: "AMD Radeon RX 7800 XT", VRAMMiB: 16368}
+	got = layered.Fill(reported)
+	if got.Platform != "windows_x86_64" || got.OS != "" || got.PlanClass != "amd_std" || got.AppVersion != "113" || got.Engine != "" ||
+		got.GPU != "AMD Radeon RX 7800 XT" || got.VRAMMiB != 16368 || got.Agent != "aisathome-node/0.11.0" {
+		t.Errorf("layered %+v", got)
+	}
+	if c := got.Class(); c.OS != "windows" || c.Backend != "vulkan" || c.Engine != "app 113" || c.VRAM != "16-23 GB" {
+		t.Errorf("layered class %+v", c)
+	}
+	// Without a node line, the report beats the host's line field by field and the host fills the rest.
+	got = layered.Fill(Report{Node: "p-000000000010", Connector: "boinc", Host: "9", PlanClass: "amd_std"})
+	if c := got.Class(); c.Backend != "vulkan" || c.OS != "linux" || c.Engine != "b12000" || c.GPU != "NVIDIA GeForce RTX 3060" {
+		t.Errorf("report over host %+v", c)
+	}
 	if got := (*HostFile)(nil).Fill(Report{Node: "n-1"}); got != (Report{Node: "n-1"}) {
 		t.Errorf("nil file: %+v", got)
 	}

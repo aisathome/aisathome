@@ -20,6 +20,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // ---------------------------------------------------------------- calls
@@ -41,6 +43,9 @@ const (
 	ConnectorBanNoticesPath = "/ban-notices"           // GET: BanNoticeList
 	ConnectorBanNoticePath  = "/ban-notices/{user}"    // POST BanNoticeRequest: BanNoticeResult
 	ConnectorHostsPath      = "/hosts"                 // POST HostReport: 204
+
+	// ConnectorReportedHostPath: POST ReportedHost, 204 (a gateway before it: 404).
+	ConnectorReportedHostPath = "/pilots/{pid}/reported-host"
 )
 
 // Limits and the pilot list's query.
@@ -201,6 +206,9 @@ type Pilot struct {
 	Credit      float64     `json:"credit"`         // after the caps; final only as PilotCredit says
 	Withheld    string      `json:"withheld,omitempty"`
 	Agent       string      `json:"agent,omitempty"` // the node software of its latest connection
+	// ReportedHost: what its connector said about the machine (POST ConnectorReportedHostPath), cleaned;
+	// nil when it said nothing, and always in a PilotList. Reported by the connector, not checked.
+	ReportedHost *ReportedHost `json:"reported_host,omitempty"`
 }
 
 // PilotTokens are the tokens of a pilot's answers.
@@ -245,6 +253,103 @@ type PilotBindRequest struct {
 	Host string `json:"host"`
 	Team string `json:"team"`
 	User string `json:"user"`
+}
+
+// ReportedHost is the body of POST ConnectorReportedHostPath: what the connector's own records say about the
+// machine that runs a bound pilot, its hardware class (BOINC: the host record and the app version the result
+// was sent with). It is **reported by the connector, not checked**: the gateway keeps it on the pilot's record
+// and shows it, and never lets it choose a pilot's verifiers, limits, routing or credit. Every field is
+// optional; the connector sends what it has, once after the bind (an ended pilot that was bound too, a held
+// host's), and the latest report stands. 204; a pilot never bound: 409; a gateway before it: 404, which
+// changes nothing. Clean bounds and cleans it; both sides apply it, so the body fits ReportedHostBodyMax.
+type ReportedHost struct {
+	PlanClass  string `json:"plan_class,omitempty"`     // BOINC: the app version's plan class ("cuda_std")
+	AppVersion string `json:"app_version,omitempty"`    // BOINC: the app version's number ("113")
+	Platform   string `json:"platform,omitempty"`       // BOINC: the app version's platform ("windows_x86_64")
+	OS         string `json:"os,omitempty"`             // the OS's name ("Microsoft Windows", "Linux")
+	OSVersion  string `json:"os_version,omitempty"`     // its version, as the client gave it
+	Client     string `json:"client_version,omitempty"` // the connector's client software (BOINC's, "8.2.4")
+	// GPUs: one entry a kind of card (BOINC reports the best card of a type and how many there are).
+	GPUs []ReportedGPU `json:"gpus,omitempty"`
+}
+
+// ReportedGPU is one kind of card of a ReportedHost.
+type ReportedGPU struct {
+	Type    string `json:"type,omitempty"`  // "nvidia", "amd", "intel", ...
+	Model   string `json:"model,omitempty"` // "NVIDIA GeForce RTX 4060 Ti"
+	Count   int    `json:"count,omitempty"`
+	VRAMMiB int    `json:"vram_mib,omitempty"`
+	Driver  string `json:"driver,omitempty"` // "57260" (NVIDIA's major*100+minor in BOINC)
+}
+
+// A ReportedHost's bounds (Clean): each text at most ReportedHostTextMax bytes, at most ReportedHostGPUsMax
+// cards, counts and memory in range or left out. A body of one is at most ReportedHostBodyMax bytes (more
+// than ConnectorBodyMax, since JSON may escape every character of a text in six).
+const (
+	ReportedHostTextMax  = 128
+	ReportedHostGPUsMax  = 4
+	ReportedHostCountMax = 64
+	ReportedHostVRAMMax  = 1 << 21 // MiB: 2 TiB
+	ReportedHostBodyMax  = 16 << 10
+)
+
+// Clean returns h bounded and cleaned: control and format characters (newlines, escapes, bidi and
+// zero-width marks) and invalid UTF-8 dropped, spaces trimmed and runs of them made one, each text cut to
+// ReportedHostTextMax bytes; the first ReportedHostGPUsMax cards with anything left, and a count or memory
+// out of range left out. Nil GPUs when none is left.
+func (h ReportedHost) Clean() ReportedHost {
+	out := ReportedHost{PlanClass: cleanText(h.PlanClass), AppVersion: cleanText(h.AppVersion), Platform: cleanText(h.Platform),
+		OS: cleanText(h.OS), OSVersion: cleanText(h.OSVersion), Client: cleanText(h.Client)}
+	for _, g := range h.GPUs {
+		if len(out.GPUs) == ReportedHostGPUsMax {
+			break
+		}
+		c := ReportedGPU{Type: cleanText(g.Type), Model: cleanText(g.Model), Driver: cleanText(g.Driver)}
+		if g.Count > 0 && g.Count <= ReportedHostCountMax {
+			c.Count = g.Count
+		}
+		if g.VRAMMiB > 0 && g.VRAMMiB <= ReportedHostVRAMMax {
+			c.VRAMMiB = g.VRAMMiB
+		}
+		if c != (ReportedGPU{}) {
+			out.GPUs = append(out.GPUs, c)
+		}
+	}
+	return out
+}
+
+// Empty says whether h says nothing.
+func (h ReportedHost) Empty() bool {
+	return h.PlanClass == "" && h.AppVersion == "" && h.Platform == "" && h.OS == "" && h.OSVersion == "" &&
+		h.Client == "" && len(h.GPUs) == 0
+}
+
+// cleanText is one text of a ReportedHost, cleaned (Clean).
+func cleanText(s string) string {
+	var b strings.Builder
+	space := false
+	for _, r := range strings.ToValidUTF8(s, "") {
+		switch {
+		case unicode.IsSpace(r):
+			space = b.Len() > 0
+			continue
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r), unicode.In(r, unicode.Co, unicode.Cs), r == utf8.RuneError:
+			continue
+		}
+		n := utf8.RuneLen(r)
+		if space {
+			n++
+		}
+		if b.Len()+n > ReportedHostTextMax {
+			break
+		}
+		if space {
+			b.WriteByte(' ')
+			space = false
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // PilotReportRequest is the body of POST ConnectorReportedPath: the pilot's work item is done, with one of

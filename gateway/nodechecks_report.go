@@ -9,11 +9,14 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/aisathome/aisathome/gateway/internal/hostclass"
 	"github.com/aisathome/aisathome/node/setup"
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // NodeCheckRow is one node's answers, checks and signals in a span of the usage log.
@@ -326,7 +329,8 @@ func HostModelChecks(st *ModelCheckState) []hostclass.ModelCheck {
 }
 
 // pilotReport is what the gateway knows of a pilot's machine: its connector and host, the node software of
-// its latest connection and its tier's model name (no OS, card or backend: the connector passes none).
+// its latest connection and its tier's model name, with what its connector reported about the machine
+// (withPilotMachine).
 func pilotReport(p *Pilot) hostclass.Report {
 	r := hostclass.Report{Node: p.ID, Connector: p.Connector, Host: p.Host, Agent: p.Agent}
 	if p.Tier != "" {
@@ -334,7 +338,58 @@ func pilotReport(p *Pilot) hostclass.Report {
 			r.Model = t.Alias
 		}
 	}
+	return withPilotMachine(r, p)
+}
+
+// withPilotMachine fills r's empty machine fields from what pilot p's connector reported about the machine
+// (p.ReportedHost; nil: nothing): its OS, platform, plan class and app version, and the card the plan class runs on
+// with its memory (reportedCard). Reported by the connector, not checked: for the host classes, which are
+// for reading only, as everything else that reads it (pilots.go).
+func withPilotMachine(r hostclass.Report, p *Pilot) hostclass.Report {
+	h := p.ReportedHost
+	if h == nil {
+		return r
+	}
+	fill := func(a *string, b string) {
+		if *a == "" {
+			*a = b
+		}
+	}
+	fill(&r.OS, h.OS)
+	fill(&r.Platform, h.Platform)
+	fill(&r.PlanClass, h.PlanClass)
+	fill(&r.AppVersion, h.AppVersion)
+	if g, ok := reportedCard(h); ok && r.GPU == "" && r.VRAMMiB == 0 { // one card's model and memory, never two cards'
+		r.GPU, r.VRAMMiB = g.Model, g.VRAMMiB
+	}
 	return r
+}
+
+// reportedCard is the card of h that its plan class runs on: of the plan class's vendor (amd_*: AMD; cuda_*
+// and nvidia_*: NVIDIA; another or none: any), the one with the most memory, the first of those on a tie.
+// None when h names no such card.
+func reportedCard(h *protocol.ReportedHost) (protocol.ReportedGPU, bool) {
+	var vendor []string
+	switch p := strings.ToLower(h.PlanClass); {
+	case strings.HasPrefix(p, "amd"):
+		vendor = []string{"amd", "ati"}
+	case strings.HasPrefix(p, "cuda"), strings.HasPrefix(p, "nvidia"):
+		vendor = []string{"nvidia", "cuda"}
+	}
+	var best protocol.ReportedGPU
+	found := false
+	for _, g := range h.GPUs {
+		if g.Model == "" && g.VRAMMiB == 0 {
+			continue
+		}
+		if vendor != nil && !slices.Contains(vendor, strings.ToLower(g.Type)) {
+			continue
+		}
+		if !found || g.VRAMMiB > best.VRAMMiB {
+			best, found = g, true
+		}
+	}
+	return best, found
 }
 
 // ReadPilotReports reads, from the science database at path (state_dir/science.db or a daily copy) opened
