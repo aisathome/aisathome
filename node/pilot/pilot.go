@@ -1324,7 +1324,13 @@ func readCredentialFile(path, projectDir string) ([]byte, error) {
 		return nil, pathless(err)
 	}
 	if fi.Mode()&fs.ModeSymlink != 0 {
-		return readInProject(path, projectDir)
+		// A symlink (BOINC makes them on Unix only) is followed as the system follows it: resolved,
+		// so a ".." after a linked folder in it means what it means to the system.
+		real, err := resolvedAbs(path)
+		if err != nil {
+			return nil, err
+		}
+		return readInProject(real, projectDir)
 	}
 	if !fi.Mode().IsRegular() {
 		return nil, errors.New("not a regular file")
@@ -1370,21 +1376,15 @@ func secretFiles(slot, credential, projectDir string) []string {
 		return out
 	}
 	add(credential)
-	if fi, err := os.Lstat(credential); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-		if real, err := resolvedAbs(credential); err == nil {
-			add(real)
-		}
-	} else if b, err := readSmall(func() (*os.File, error) { return os.Open(credential) }); err == nil {
-		if link, ok := softLink(b); ok {
-			if !filepath.IsAbs(link) {
-				link = filepath.Join(filepath.Dir(credential), link)
-			}
-			if real, err := resolvedAbs(link); err == nil && projectDir != "" {
-				if root, err := resolvedAbs(projectDir); err == nil {
-					if rel, err := filepath.Rel(root, real); err == nil && filepath.IsLocal(rel) {
-						add(real)
-					}
-				}
+	if target, ok := linkTarget(credential); ok && projectDir != "" {
+		if rel, ok := inProject(target, projectDir); ok {
+			// The label goes on the file a path names when engine.Hide runs, again later: by its
+			// resolved path, so no folder link on the way, changed later, leads the label elsewhere;
+			// by the path as named only when it does not resolve (a junction Go cannot follow).
+			if real, err := resolvedAbs(target); err == nil {
+				add(real)
+			} else if abs, err := filepath.Abs(projectDir); err == nil {
+				add(filepath.Join(abs, rel))
 			}
 		}
 	}
@@ -1421,36 +1421,112 @@ func clientSecrets(slot string) []string {
 // errOutsideProject: a link to the credential leads out of the project folder.
 var errOutsideProject = errors.New("it links to a file outside the BOINC project folder")
 
-// readInProject reads the file that target (a path, or a symlink) resolves to, if that file is in
-// projectDir once every symlink in both is resolved. The read goes through an os.Root at the
-// resolved project folder, so a symlink swapped in after the check cannot lead out of it either.
+// errProjectFolder: the project folder (from job.xml) cannot be opened. The text is for the volunteer.
+var errProjectFolder = errors.New("the BOINC project folder for AIs@home cannot be opened as a folder: if it, " +
+	"or a folder above it, was moved or made a link, move it back or reset the project in BOINC Manager " +
+	"(Projects, Reset project)")
+
+// readInProject reads the file target names, if it is in projectDir. The read goes through an
+// os.Root at the project folder, so no symlink on the way, also one swapped in after the check,
+// leads out of it. The project folder itself is opened as it is named, not resolved first: a folder
+// that is, or is under, a link or a Windows junction (a BOINC folder moved to another drive) is
+// still the project folder. target is matched to it by path first, then with every symlink in both
+// resolved (a link inside the folder that os.Root does not follow, such as an absolute one, or a
+// route to the same folder by another name).
 func readInProject(target, projectDir string) ([]byte, error) {
 	if projectDir == "" {
 		return nil, errors.New("it is a link, and no --project-dir says where it may lead")
 	}
-	root, err := resolvedAbs(projectDir)
+	r, err := os.OpenRoot(projectDir)
 	if err != nil {
-		return nil, fmt.Errorf("project folder: %w", err)
-	}
-	real, err := resolvedAbs(target)
-	if err != nil {
-		return nil, err
-	}
-	rel, err := filepath.Rel(root, real)
-	if err != nil || !filepath.IsLocal(rel) {
-		return nil, errOutsideProject
-	}
-	r, err := os.OpenRoot(root)
-	if err != nil {
-		return nil, fmt.Errorf("project folder: %w", pathless(err))
+		return nil, errProjectFolder
 	}
 	defer r.Close()
-	if fi, err := r.Lstat(rel); err != nil {
+	err = errOutsideProject
+	if rel, ok := relIn(target, projectDir, filepath.Abs); ok {
+		var b []byte
+		if b, err = readRegular(r, rel); err == nil {
+			return b, nil
+		}
+	}
+	if rel, ok := relIn(target, projectDir, resolvedAbs); ok {
+		root, rerr := resolvedAbs(projectDir)
+		if rerr == nil {
+			if rr, rerr := os.OpenRoot(root); rerr == nil {
+				defer rr.Close()
+				return readRegular(rr, rel)
+			}
+		}
+	}
+	return nil, err
+}
+
+// readRegular reads rel in r if it is a regular file: its type is checked before it is opened (a
+// FIFO would block the open) and again on the open file.
+func readRegular(r *os.Root, rel string) ([]byte, error) {
+	if fi, err := r.Stat(rel); err != nil {
 		return nil, pathless(err)
 	} else if !fi.Mode().IsRegular() {
 		return nil, errors.New("it links to something that is not a regular file")
 	}
-	return readSmall(func() (*os.File, error) { return r.Open(rel) })
+	f, err := r.Open(rel)
+	if err != nil {
+		return nil, pathless(err)
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil {
+		return nil, pathless(err)
+	} else if !fi.Mode().IsRegular() {
+		return nil, errors.New("it links to something that is not a regular file")
+	}
+	return readSmall(func() (*os.File, error) { return f, nil })
+}
+
+// relIn is target's name relative to projectDir, both made absolute by abs, if it is in it.
+func relIn(target, projectDir string, abs func(string) (string, error)) (string, bool) {
+	t, err := abs(target)
+	if err != nil {
+		return "", false
+	}
+	root, err := abs(projectDir)
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(root, t)
+	return rel, err == nil && filepath.IsLocal(rel)
+}
+
+// inProject is target's name relative to projectDir, if it is in it: by path, else resolved
+// (readInProject).
+func inProject(target, projectDir string) (string, bool) {
+	if rel, ok := relIn(target, projectDir, filepath.Abs); ok {
+		return rel, true
+	}
+	return relIn(target, projectDir, resolvedAbs)
+}
+
+// linkTarget is where the file at path leads, if it is a link: a symlink resolved, or a BOINC
+// soft-link file's path, made relative to path's folder.
+func linkTarget(path string) (string, bool) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return "", false
+	}
+	var link string
+	if fi.Mode()&fs.ModeSymlink != 0 {
+		real, err := resolvedAbs(path)
+		return real, err == nil
+	} else if b, err := readSmall(func() (*os.File, error) { return os.Open(path) }); err != nil {
+		return "", false
+	} else if l, ok := softLink(b); ok {
+		link = l
+	} else {
+		return "", false
+	}
+	if !filepath.IsAbs(link) {
+		link = filepath.Join(filepath.Dir(path), link)
+	}
+	return link, true
 }
 
 // resolvedAbs is p made absolute with every symlink in it resolved and cleaned.

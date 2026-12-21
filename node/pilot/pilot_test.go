@@ -1389,3 +1389,79 @@ func TestPilotUnpacksWithoutPath(t *testing.T) {
 		t.Errorf("result %+v; log:\n%s", res, r.logs())
 	}
 }
+
+// A BOINC folder moved to another drive and left behind as a link (a symlink here; a junction on
+// Windows, which this test does not reach) is still the project folder: the pilot opens it as it is
+// named and reads the linked credential, also when a folder above it is the link. A link in it
+// that leads out is still refused, and a project folder that cannot be opened says what to do,
+// without a path.
+func TestCredentialProjectFolderMoved(t *testing.T) {
+	linuxBundle(t) // symlinks
+	base := t.TempDir()
+	moved := filepath.Join(base, "otherdrive", "BOINC")
+	for _, d := range []string{filepath.Join(moved, "projects", "example.org_x"), filepath.Join(base, "home")} {
+		os.MkdirAll(d, 0o755)
+	}
+	os.WriteFile(filepath.Join(moved, "projects", "example.org_x", "pc_abc"), []byte(testCred+"\n"), 0o600)
+	os.WriteFile(filepath.Join(base, "home", "secret"), []byte(pilotCred("outsidesecret")+"\n"), 0o600)
+	os.Symlink(filepath.Join(base, "home"), filepath.Join(moved, "projects", "example.org_x", "out"))
+
+	for name, data := range map[string]func() string{
+		// <data> is the link: the whole BOINC folder moved
+		"data folder": func() string {
+			d := filepath.Join(base, "a", "BOINC")
+			os.MkdirAll(filepath.Join(d, "slots", "0"), 0o755)
+			os.Remove(filepath.Join(d, "projects"))
+			os.Symlink(filepath.Join(moved, "projects"), filepath.Join(d, "projects"))
+			return d
+		},
+		// the project folder alone is the link
+		"project folder": func() string {
+			d := filepath.Join(base, "b", "BOINC")
+			os.MkdirAll(filepath.Join(d, "slots", "0"), 0o755)
+			os.MkdirAll(filepath.Join(d, "projects"), 0o755)
+			os.Symlink(filepath.Join(moved, "projects", "example.org_x"), filepath.Join(d, "projects", "example.org_x"))
+			return d
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := data()
+			slot := filepath.Join(d, "slots", "0")
+			// as --project-dir-of-model names it: the model's folder, from the slot folder
+			project := filepath.Join(slot, "..", "..", "projects", "example.org_x")
+			soft := func(target string) string {
+				p := filepath.Join(slot, "credential")
+				os.WriteFile(p, []byte("<soft_link>"+target+"</soft_link>\n"), 0o644)
+				return p
+			}
+			if c, err := readCredential(soft("../../projects/example.org_x/pc_abc"), project); err != nil || c != testCred {
+				t.Errorf("a soft link into the moved project folder: %q %v", c, err)
+			}
+			got := secretFiles(slot, soft("../../projects/example.org_x/pc_abc"), project)
+			want, _ := filepath.EvalSymlinks(filepath.Join(project, "pc_abc")) // by its resolved path
+			if !slices.Contains(got, want) {
+				t.Errorf("the linked credential is not hidden from the engine: %q, want %q in it", got, want)
+			}
+			for _, target := range []string{"../../projects/example.org_x/out/secret", "../../projects/example.org_x/../../../../home/secret"} {
+				if c, err := readCredential(soft(target), project); err == nil {
+					t.Errorf("%s: read %q", target, c)
+				} else if strings.Contains(err.Error(), base) {
+					t.Errorf("%s: the error names a path: %v", target, err)
+				}
+			}
+		})
+	}
+
+	// No project folder to open: the volunteer is told what to do, and no path is named.
+	slot := filepath.Join(base, "c", "slots", "0")
+	os.MkdirAll(slot, 0o755)
+	p := filepath.Join(slot, "credential")
+	os.WriteFile(p, []byte("<soft_link>../../projects/example.org_x/pc_abc</soft_link>\n"), 0o644)
+	_, err := readCredential(p, filepath.Join(slot, "..", "..", "projects", "example.org_x"))
+	if err == nil || !strings.Contains(err.Error(), "the BOINC project folder for AIs@home cannot be opened as a folder: if it, or a "+
+		"folder above it, was moved or made a link, move it back or reset the project in BOINC Manager (Projects, Reset project)") {
+		t.Errorf("a missing project folder: %v", err)
+	} else if strings.Contains(err.Error(), base) {
+		t.Errorf("the error names a path: %v", err)
+	}
+}
