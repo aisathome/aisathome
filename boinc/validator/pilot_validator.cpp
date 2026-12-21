@@ -14,7 +14,7 @@
 //   pilot_validator --app pilot --one_pass --one_pass_N_WU 1 --min_wu_id N --max_wu_id N
 //       --post_assigned_credit --max_granted_credit 150000 --credit_dir /home/boincadm/project/credit
 //
-// Why not a daemon that waits: the gateway holds credit for a day after the pilot ends, and the
+// Why not a daemon that waits: the gateway holds credit for hours after the pilot ends, and the
 // framework cannot wait on a work unit with one result. If a pass finds no canonical result (the
 // usual transient error of init_result), it marks the result inconclusive, raises
 // target_nresults and transitions the work unit at once, which with max_total_results 1 errors

@@ -660,7 +660,7 @@ pilot_validator --app pilot --one_pass --one_pass_N_WU 1 --min_wu_id N --max_wu_
   --post_assigned_credit --max_granted_credit 150000 --credit_dir /home/boincadm/project/credit
 ```
 
-The gateway holds credit for a day after a pilot ends, and BOINC's framework cannot wait on a work
+The gateway holds credit for hours after a pilot ends, and BOINC's framework cannot wait on a work
 unit with one result. If a pass finds no canonical result (the usual "transient error, try later"),
 it marks the result inconclusive, raises the work unit's `target_nresults` and transitions it at
 once: with `max_total_results` 1 that errors the work unit, and the transitioner never asks again for

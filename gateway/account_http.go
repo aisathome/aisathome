@@ -1026,7 +1026,7 @@ key at the top, 32 letters and digits, <strong>not</strong> the weak key below i
 {{if $.Pilots}}<div id="pilots"><h4>Your pilots</h4>
 <div class="table-wrap"><table><tr><th>Pilot</th><th>State</th><th>Host</th><th>Started</th><th class="num">Served</th><th class="num">Answers</th><th class="num">Credit</th></tr>
 {{range $.Pilots}}{{if eq .Connector $c.ID}}{{template "pilot-row" .}}{{end}}{{end}}</table></div>
-<p class="hint" data-pilot-credit-hint>A pilot's credit is final 24 hours after it ends. {{$c.Name}} grants it then, and it counts in your credit here and, if you set a username, on the leaderboard.</p></div>
+<p class="hint" data-pilot-credit-hint>A pilot's credit is final {{$c.CreditHold}} after it ends. {{$c.Name}} grants it then, and it counts in your credit here and, if you set a username, on the leaderboard.</p></div>
 {{else if $c.Links}}<div id="pilots"><p class="mut">No pilots yet.</p></div>{{end}}
 {{template "held-hosts" $}}
 </div>{{end}}{{end}}

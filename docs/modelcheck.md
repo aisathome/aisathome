@@ -400,7 +400,8 @@ tested (`gateway/replay_source.go`); the gateway refuses the source until the re
     can outvote an honest one.
   - Each replay costs k extra prefills of a long context on volunteers' GPUs.
   - Mitigations: random selection across accounts, users and networks; the per-node rate; and pilot
-    credit held for 24 hours, so a verdict lands before the credit is final.
+    credit held after the pilot ends (a day by default, 6 hours on the project's BOINC connector), so
+    a verdict lands before the credit is final.
 
 ## File format
 

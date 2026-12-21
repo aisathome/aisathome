@@ -30,7 +30,7 @@ GPU back.
   people's chats only if you switch that on on your [account page](/account), and chats are
   hardened, not confidential.
 - **No open ports.** The task only connects outward.
-- **Credit in BOINC's unit,** granted 24 hours after a task ends, for the answers it served:
+- **Credit in BOINC's unit,** granted 6 hours after a task ends, for the answers it served:
   [credit for BOINC crunchers](/node/credit/#boinc-crunchers). Recognition, not money; there is
   no token.
 
