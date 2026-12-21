@@ -66,6 +66,20 @@ func TestRulesAnswer(t *testing.T) {
 	if a, _ := rulesAnswer(r0); !a.Reasoned {
 		t.Error("an answer with reasoning not counted as reasoned")
 	}
+	// A live answer with thinking on that thought nothing: checked all the same; one with thinking
+	// off (reasoning not counted) is not. Only the gateway's own counts are checked for max_tokens.
+	lv := rec("ok", 10, 1000, 10)
+	lv.facts.out, lv.facts.reasoning, lv.Counted = 10, 0, "gateway"
+	if a, _ := rulesAnswer(lv); !a.Reasoned || !a.Counted {
+		t.Errorf("a live answer with thinking on: %+v", a)
+	}
+	lv.facts.reasoning = -1
+	if a, _ := rulesAnswer(lv); a.Reasoned {
+		t.Error("a live answer with thinking off counted as reasoned")
+	}
+	if a, _ := rulesAnswer(rec("ok", 10, 1000, 10)); a.Counted {
+		t.Error("a record without the gateway's count counted for max_tokens")
+	}
 	// No signals (an older record): the count.
 	r := rec(outcomePreempted, 700, 1000, 0)
 	r.Signals = nil
@@ -75,6 +89,28 @@ func TestRulesAnswer(t *testing.T) {
 	for _, r := range []*usageRecord{rec("failed", 10, 1, 1), rec(outcomeBlocked, 10, 1, 1), {Node: "n", Outcome: "ok"}, {Outcome: "ok", Tokens: &creditTokens{}}} {
 		if _, ok := rulesAnswer(r); ok {
 			t.Errorf("checked: %+v", r)
+		}
+	}
+}
+
+// The speed what-if decides as the check does, at the exact limit too: 185 tokens in 285 ms after a
+// burst of 128 need 200 tok/s by division (200.00000000000003), and pass the check at 200.
+func TestRulesWhatIfAgreesWithTheCheck(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		out   int
+		ms    int64
+		rate  float64
+		burst int
+	}{{185, 285, 200, 128}, {186, 285, 200, 128}, {128 + 57, 285, 199.99, 128}, {1000, 3000, 290.6, 128}, {300, 0, 50, 128}} {
+		v := VerifyConfig{SpeedRate: c.rate, SpeedBurst: c.burst}
+		want := len(v.failedChecks(answerFacts{out: c.out, durMs: c.ms, reasoning: -1})) > 0
+		w := rulestats.NewWindow(c.burst, time.Hour)
+		now := time.Now()
+		w.Add(rulestats.Answer{Time: now, Node: "n-0000000a", Account: "acct", Out: c.out, DurMs: c.ms})
+		rep := w.Report(rulestats.Since(now, 1), nil, c.rate)
+		if wi := rep.WhatIf[0]; (wi.Answers == 1) != want || (wi.Nodes == 1) != want || (wi.Accounts == 1) != want {
+			t.Errorf("%d tokens in %d ms at %v: what-if %+v, the check fails it: %v", c.out, c.ms, c.rate, wi, want)
 		}
 	}
 }

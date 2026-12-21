@@ -175,3 +175,37 @@ func TestModelCoverage(t *testing.T) {
 		t.Errorf("empty %+v", c)
 	}
 }
+
+// At the exact limit the what-if decides by multiplication, as the check: 185 tokens in 285 ms after
+// a burst of 128 pass at 200 tok/s (their needed rate divides to 200.00000000000003); one more fails.
+func TestWhatIfAtTheExactLimit(t *testing.T) {
+	now := time.Date(2026, 3, 10, 12, 30, 0, 0, time.UTC)
+	if Fails(185, 285, 128, 200) || !Fails(186, 285, 128, 200) || Needed(185, 285, 128) <= 200 {
+		t.Fatal("Fails or Needed at the limit")
+	}
+	w := NewWindow(128, 24*time.Hour)
+	w.Add(Answer{Time: now, Node: "n-a", Account: "x", Out: 185, DurMs: 285})
+	if wi := w.Report(Since(now, 1), nil, 200).WhatIf[0]; wi.Answers != 0 || wi.Nodes != 0 || wi.Accounts != 0 {
+		t.Errorf("at the limit: %+v", wi)
+	}
+	w.Add(Answer{Time: now, Node: "n-b", Out: 186, DurMs: 285})
+	if wi := w.Report(Since(now, 1), nil, 200).WhatIf[0]; wi.Answers != 1 || wi.Nodes != 1 || wi.Accounts != 0 {
+		t.Errorf("one past it: %+v", wi)
+	}
+}
+
+// A node fails with any answer that fails, not only with its answer of the largest needed rate: 185
+// tokens in 285 ms after a burst of 128 rank above 1,934 in 9,030 ms by division, yet only the second
+// fails at 200 tok/s.
+func TestWhatIfNodeFailsWithAnyAnswer(t *testing.T) {
+	now := time.Date(2026, 3, 10, 12, 30, 0, 0, time.UTC)
+	if Fails(185, 285, 128, 200) || !Fails(1934, 9030, 128, 200) || Needed(185, 285, 128) <= Needed(1934, 9030, 128) {
+		t.Fatal("the case's premises")
+	}
+	w := NewWindow(128, 24*time.Hour)
+	w.Add(Answer{Time: now, Node: "n-a", Account: "x", Out: 185, DurMs: 285})
+	w.Add(Answer{Time: now, Node: "n-a", Account: "x", Out: 1934, DurMs: 9030})
+	if wi := w.Report(Since(now, 1), nil, 200).WhatIf[0]; wi.Answers != 1 || wi.Nodes != 1 || wi.Accounts != 1 {
+		t.Errorf("what-if %+v, want 1 answer, 1 node, 1 account", wi)
+	}
+}

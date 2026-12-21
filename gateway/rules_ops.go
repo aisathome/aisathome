@@ -86,8 +86,15 @@ func rulesAnswer(rec *usageRecord) (rulestats.Answer, bool) {
 			out = low
 		}
 	}
+	// The reasoning-budget rule runs on an answer with thinking on that the gateway counted: a live
+	// answer says so (its reasoning count, 0 or more); the usage log keeps only a count above 0, so an
+	// answer from it that thought nothing at all is not counted as checked.
+	reasoned := rec.Signals != nil && rec.Signals.Reasoning > 0
+	if rec.facts.out > 0 {
+		reasoned = rec.facts.reasoning >= 0 && rec.Counted == "gateway"
+	}
 	return rulestats.Answer{Time: rec.Time, Node: rec.Node, Account: rulesAccount(rec.Node, rec.Operator), Out: out, DurMs: dur,
-		Checks: rec.Checks, Reasoned: rec.Signals != nil && rec.Signals.Reasoning > 0}, true
+		Checks: rec.Checks, Reasoned: reasoned, Counted: rec.Counted == "gateway"}, true
 }
 
 // rulesAccount is the account behind node's answers, by the kind of node its id says: an account's
@@ -228,7 +235,8 @@ func rulesCard(in rulesInput, w *rulestats.Window, days int, rates []float64, no
 		Description: "More reasoning than the budget in force: the request's thinking budget, else the nodes' default; llama-server stops thinking there itself.",
 		Catches:     "A modified node that thinks past its budget to earn more tokens.",
 		Limits:      "budget + forced message + 32 tokens + 2%; nodes' default budget " + nodeBudget}
-	maxTok := RuleRow{Name: checkMaxTokens, Mode: v.Mode, Checked: rep.Checked, Flagged: rep.Flagged[checkMaxTokens],
+	maxTok := RuleRow{Name: checkMaxTokens, Mode: v.Mode, Checked: rep.Counted, Flagged: rep.Flagged[checkMaxTokens],
+		CheckedNote: "answers the gateway counted itself (a node's count is clamped to max_tokens)",
 		Description: "More output than the request's max_tokens; llama-server never goes past it, and output past it earns nothing.",
 		Catches:     "A modified engine that writes past max_tokens.",
 		Limits:      "max_tokens + 32 tokens + 2%"}
@@ -316,26 +324,40 @@ func ReadRules(cfg *Config, r io.Reader, mc *ModelCheckState, days int, rates []
 	}
 	since := rulestats.Since(now, days)
 	w := rulestats.NewWindow(v.SpeedBurst, now.Sub(since)+time.Hour)
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64<<10), 4<<20)
-	skipped := 0
-	for sc.Scan() {
+	// Line by line as the gateway's replay reads the log (stats.go): a line longer than maxUsageLine,
+	// or one that is not a record, is skipped and counted, and the rest is read.
+	rd := bufio.NewReaderSize(r, 64<<10)
+	var line []byte
+	skipped, long := 0, false
+	for {
+		part, err := rd.ReadSlice('\n')
+		if !long && len(line)+len(part) <= maxUsageLine {
+			line = append(line, part...)
+		} else {
+			long, line = true, line[:0]
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue // the line goes on
+		}
 		var rec usageRecord
-		if err := json.Unmarshal(sc.Bytes(), &rec); err != nil {
-			if len(bytes.TrimSpace(sc.Bytes())) > 0 {
-				skipped++
+		switch {
+		case long:
+			skipped++
+		case len(bytes.TrimSpace(line)) == 0:
+		case json.Unmarshal(line, &rec) != nil:
+			skipped++
+		case !rec.Time.Before(since):
+			if a, ok := rulesAnswer(&rec); ok {
+				w.Add(a)
 			}
-			continue
 		}
-		if rec.Time.Before(since) {
-			continue
+		line, long = line[:0], false
+		if err == io.EOF {
+			break
 		}
-		if a, ok := rulesAnswer(&rec); ok {
-			w.Add(a)
+		if err != nil {
+			return nil, err
 		}
-	}
-	if err := sc.Err(); err != nil {
-		return nil, err
 	}
 	in := rulesInput{verify: v, tokenizer: cfg.TokenizerFile != ""}
 	if m := cfg.ModelCheck; m != nil && m.Enabled {

@@ -36,13 +36,15 @@ type Answer struct {
 	Out     int      // output tokens as the speed check counted them, before any max_tokens cap
 	DurMs   int64    // the answer's time as the gateway timed it
 	Checks  []string // the rules it failed when it was checked, as recorded
-	// Reasoned: it has reasoning tokens counted (thinking was on, and the gateway counts tokens).
+	// Reasoned: the reasoning-budget rule could run on it (thinking was on, and the gateway counted).
 	Reasoned bool
+	// Counted: the gateway counted its tokens itself (the max-tokens rule could run on it).
+	Counted bool
 }
 
 // Needed is the rate (tokens per second) an answer of out tokens in durMs needed to pass the speed
 // check at burst: 0 inside the burst (it can never fail), +Inf for one outside it without a time.
-// It fails at rate r exactly when Needed > r, as the check's out > burst + r x seconds.
+// Whether it fails at a rate is Fails: dividing can round the other way at the exact limit.
 func Needed(out int, durMs int64, burst int) float64 {
 	if out <= burst {
 		return 0
@@ -51,6 +53,22 @@ func Needed(out int, durMs int64, burst int) float64 {
 		return math.Inf(1)
 	}
 	return float64(out-burst) / (float64(durMs) / 1000)
+}
+
+// Fails reports whether an answer of out tokens in durMs fails the speed check at rate and burst,
+// computed as the check computes it: out > burst + rate x seconds.
+func Fails(out int, durMs int64, burst int, rate float64) bool {
+	secs := float64(max(durMs, 0)) / 1000
+	return float64(out) > float64(burst)+rate*secs
+}
+
+// need is an answer's needed rate, with its tokens and time to compare it as the check does, and
+// its node and account.
+type need struct {
+	rate          float64
+	out           int
+	durMs         int64
+	node, account string
 }
 
 // MaxDays bounds a window (ten years): longer ones are cut to it, so the span cannot overflow.
@@ -63,36 +81,38 @@ func Since(now time.Time, days int) time.Time {
 	return now.Add(-time.Duration(days) * 24 * time.Hour).UTC().Truncate(time.Hour)
 }
 
-// ids is a bounded set of node or account ids, with a value per id (the largest needed rate).
+// ids is a bounded set of node or account ids, with a value per id (its answer of the largest needed
+// rate).
 type ids struct {
-	m    map[string]float64
+	m    map[string]need
 	over bool // ids not counted: the bound was reached
 }
 
-func (s *ids) add(id string, v float64) {
+func (s *ids) add(id string, v need) {
 	if id == "" {
 		return
 	}
 	if s.m == nil {
-		s.m = map[string]float64{}
+		s.m = map[string]need{}
 	}
 	old, ok := s.m[id]
 	if !ok && len(s.m) >= maxIDs {
 		s.over = true
 		return
 	}
-	if !ok || v > old {
+	if !ok || v.rate > old.rate {
 		s.m[id] = v
 	}
 }
 
-// minHeap keeps the largest needed rates of an hour (its smallest on top, to be replaced).
-type minHeap []float64
+// minHeap keeps the answers of the largest needed rates of an hour (its smallest on top, to be
+// replaced).
+type minHeap []need
 
 func (h minHeap) Len() int           { return len(h) }
-func (h minHeap) Less(i, j int) bool { return h[i] < h[j] }
+func (h minHeap) Less(i, j int) bool { return h[i].rate < h[j].rate }
 func (h minHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *minHeap) Push(x any)        { *h = append(*h, x.(float64)) }
+func (h *minHeap) Push(x any)        { *h = append(*h, x.(need)) }
 func (h *minHeap) Pop() any {
 	old := *h
 	x := old[len(old)-1]
@@ -109,7 +129,8 @@ type flags struct {
 // hour is one hour's sums.
 type hour struct {
 	checked, inBurst int
-	reasoned         int     // answers with reasoning tokens counted
+	reasoned         int     // answers the reasoning-budget rule could run on
+	counted          int     // answers whose tokens the gateway counted
 	outside          int     // answers outside the burst (needed > 0)
 	rates            minHeap // the largest needed rates, at most keepRates
 	nodes, accounts  ids     // every node and account with an answer, with its largest needed rate
@@ -167,20 +188,23 @@ func (w *Window) Add(a Answer) {
 	if a.Reasoned {
 		h.reasoned++
 	}
-	need := Needed(a.Out, a.DurMs, w.burst)
-	if need == 0 {
+	if a.Counted {
+		h.counted++
+	}
+	nd := need{rate: Needed(a.Out, a.DurMs, w.burst), out: a.Out, durMs: a.DurMs, node: a.Node, account: a.Account}
+	if nd.rate == 0 {
 		h.inBurst++
 	} else {
 		h.outside++
 		if len(h.rates) < keepRates {
-			heap.Push(&h.rates, need)
-		} else if need > h.rates[0] {
-			h.rates[0] = need
+			heap.Push(&h.rates, nd)
+		} else if nd.rate > h.rates[0].rate {
+			h.rates[0] = nd
 			heap.Fix(&h.rates, 0)
 		}
 	}
-	h.nodes.add(a.Node, need)
-	h.accounts.add(a.Account, need)
+	h.nodes.add(a.Node, nd)
+	h.accounts.add(a.Account, nd)
 	for _, r := range a.Checks {
 		f := h.flagged[r]
 		if f == nil {
@@ -188,8 +212,8 @@ func (w *Window) Add(a Answer) {
 			h.flagged[r] = f
 		}
 		f.answers++
-		f.nodes.add(a.Node, 0)
-		f.accounts.add(a.Account, 0)
+		f.nodes.add(a.Node, need{})
+		f.accounts.add(a.Account, need{})
 	}
 }
 
@@ -221,6 +245,8 @@ type Report struct {
 	// Reasoned are those with reasoning tokens counted: the answers the reasoning-budget rule runs on
 	// when every answer has a budget in force (the record keeps neither the budget nor thinking off).
 	Reasoned int
+	// Counted are those whose tokens the gateway counted: the answers the max-tokens rule runs on.
+	Counted int
 	// NoTime are answers outside the burst without a time (they fail at any rate).
 	NoTime int
 	// MaxNeeded and P99Needed are the largest and the 99th percentile (over all answers checked,
@@ -266,9 +292,9 @@ func (w *Window) Report(since time.Time, rates []float64, current float64) Repor
 		return rep
 	}
 	rep.Burst = w.burst
-	nodes, accounts := map[string]float64{}, map[string]float64{}
+	nodes, accounts := map[string]need{}, map[string]need{}
 	fl := map[string]*flagSum{}
-	var kept []float64
+	var kept []need
 	w.mu.Lock()
 	start := since.UTC().Truncate(time.Hour).Unix()
 	for k, h := range w.hours {
@@ -278,15 +304,20 @@ func (w *Window) Report(since time.Time, rates []float64, current float64) Repor
 		rep.Checked += h.checked
 		rep.InBurst += h.inBurst
 		rep.Reasoned += h.reasoned
+		rep.Counted += h.counted
 		if h.outside > len(h.rates) || h.nodes.over || h.accounts.over {
 			rep.Approx = true
 		}
 		kept = append(kept, h.rates...)
 		for id, v := range h.nodes.m {
-			nodes[id] = max(nodes[id], v)
+			if old, ok := nodes[id]; !ok || v.rate > old.rate {
+				nodes[id] = v
+			}
 		}
 		for id, v := range h.accounts.m {
-			accounts[id] = max(accounts[id], v)
+			if old, ok := accounts[id]; !ok || v.rate > old.rate {
+				accounts[id] = v
+			}
 		}
 		for rule, f := range h.flagged {
 			s := fl[rule]
@@ -311,34 +342,50 @@ func (w *Window) Report(since time.Time, rates []float64, current float64) Repor
 	for rule, s := range fl {
 		rep.Flagged[rule] = Count{Answers: s.answers, Nodes: len(s.nodes), Accounts: len(s.accounts)}
 	}
-	sort.Sort(sort.Reverse(sort.Float64Slice(kept))) // largest first
+	sort.Slice(kept, func(i, j int) bool { return kept[i].rate > kept[j].rate }) // largest first
 	for _, v := range kept {
-		if math.IsInf(v, 1) {
+		if math.IsInf(v.rate, 1) {
 			rep.NoTime++
 		}
 	}
 	if len(kept) > 0 {
-		rep.MaxNeeded = kept[0]
+		rep.MaxNeeded = kept[0].rate
 	}
 	if n := rep.Checked; n > 0 {
 		// The 99th percentile as in node-checks: the value at index min(n-1, n*99/100) ascending.
 		if j := n - 1 - min(n-1, n*99/100); j < len(kept) {
-			rep.P99Needed = kept[j]
+			rep.P99Needed = kept[j].rate
 		}
 	}
+	fails := func(v need, r float64) bool { return v.rate > 0 && Fails(v.out, v.durMs, w.burst, r) }
 	for _, r := range rates {
 		wi := WhatIf{Rate: r, Current: r == current}
-		wi.Answers = sort.Search(len(kept), func(i int) bool { return kept[i] <= r }) // kept[:i] > r
-		for _, v := range nodes {
-			if v > r {
-				wi.Nodes++
+		// A node or account fails with any of its kept answers that fails; one whose failing answers
+		// were not kept (an hour beyond the bound) still fails with its answer of the largest needed
+		// rate. That answer alone is not enough: at the limit, dividing and multiplying can order two
+		// answers differently.
+		failN, failA := map[string]bool{}, map[string]bool{}
+		for _, v := range kept {
+			if fails(v, r) {
+				wi.Answers++
+				failN[v.node] = true
+				if v.account != "" {
+					failA[v.account] = true
+				}
 			}
 		}
-		for _, v := range accounts {
-			if v > r {
-				wi.Accounts++
+		for id, v := range nodes {
+			if fails(v, r) {
+				failN[id] = true
 			}
 		}
+		for id, v := range accounts {
+			if fails(v, r) {
+				failA[id] = true
+			}
+		}
+		delete(failN, "")
+		wi.Nodes, wi.Accounts = len(failN), len(failA)
 		rep.WhatIf = append(rep.WhatIf, wi)
 	}
 	return rep
