@@ -45,16 +45,24 @@ func nodeChecks(out io.Writer, path string, args []string, now time.Time) error 
 	}
 	fmt.Fprintf(out, "Answer checks and signals per node, last %d days (answers that could earn credit)\n\n", days)
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NODE\tANSWERS\tFAILED\tRULES\tVOIDED\tCREDIT\tTOK/S p50/p99/max\tAT MAX_TOKENS\tBAD TOOL CALLS\tDISCARDED\tDEGENERATE\tTASKS")
+	fmt.Fprintln(tw, "NODE\tANSWERS\tFAILED\tRULES\tVOIDED\tCREDIT\tTOK/S p50/p99/max\tAT MAX_TOKENS\tBAD TOOL CALLS\tDISCARDED\tDEGENERATE\tTASKS\tCOPIED/RUN\tOUT p50\tOUT VS OTHERS")
 	shown := 0
 	for _, r := range rows {
 		if node != "" && r.Node != node {
 			continue
 		}
 		shown++
-		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%.1f\t%.1f\t%.1f/%.1f/%.1f\t%s\t%s\t%s\t%s\t%d\n", r.Node, r.Answers, pc(r.Failed, r.Answers),
+		copied, vs := "-", "-"
+		if r.CopyWords > 0 {
+			copied = fmt.Sprintf("%.1f%%/%d", 100*r.CopiedShare(), r.CopyRunMax)
+		}
+		if r.OutCompared > 0 {
+			vs = fmt.Sprintf("%.2f (%d)", r.OutVsOthers, r.OutCompared)
+		}
+		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%.1f\t%.1f\t%.1f/%.1f/%.1f\t%s\t%s\t%s\t%s\t%d\t%s\t%d\t%s\n", r.Node, r.Answers, pc(r.Failed, r.Answers),
 			dash(r.Rules()), r.Voided, r.Credit, r.TPS50, r.TPS99, r.TPSMax, pc(r.Length, r.Answers),
-			pc(r.BadCalls, r.ToolCalls), pc(r.Discarded, r.Answers), pc(r.Degenerate, r.Answers), r.DistinctTasks)
+			pc(r.BadCalls, r.ToolCalls), pc(r.Discarded, r.Answers), pc(r.Degenerate, r.Answers), r.DistinctTasks,
+			copied, r.Out50, vs)
 	}
 	tw.Flush()
 	if shown == 0 {

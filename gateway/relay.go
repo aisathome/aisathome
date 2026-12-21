@@ -422,7 +422,7 @@ func (rl *relay) commit(rec *usageRecord) {
 	g, n, req := rl.g, rl.n, rl.req
 	rec.Discarded, req.discarded = req.discarded, nil
 	rl.final = rec
-	rec.Signals = signalsOf(&rl.mt.Output, rec.facts.out, rec.facts.reasoning, rec.Usage.DurationMs)
+	rec.Signals = signalsOf(&rl.mt.Output, rec.facts.out, rec.facts.reasoning, rec.Usage.DurationMs, rec.facts.copy)
 	g.checkAnswer(rec, req.body, rl.maxTokens) // in enforce mode a failed answer's credit is voided here
 	if n.anon {
 		rec.Credit = 0 // a node without an account earns no credit (anon.go)

@@ -103,16 +103,16 @@ func TestSignalsOf(t *testing.T) {
 	o.Chunk([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"name":"edit","arguments":"{oops"}}]}}]}`))
 	o.Chunk([]byte(`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`))
 	o.Chunk([]byte(`{"choices":[],"usage":{"completion_tokens":9}}`)) // no finish: the last one stays
-	s := signalsOf(&o, 50, 7, 2000)
+	s := signalsOf(&o, 50, 7, 2000, nil)
 	if s.Finish != "tool_calls" || s.ToolCalls != 2 || s.BadCalls != 1 || s.TPS != 25 || s.Reasoning != 7 || s.Text != nil || s.Degenerate {
 		t.Fatalf("%+v", s)
 	}
-	if s := signalsOf(&count.Output{}, 0, -1, 0); s.TPS != 0 || s.Reasoning != 0 {
+	if s := signalsOf(&count.Output{}, 0, -1, 0, nil); s.TPS != 0 || s.Reasoning != 0 {
 		t.Fatalf("empty: %+v", s)
 	}
 	var long count.Output
 	long.Content.WriteString(strings.Repeat("pad ", 500))
-	if s := signalsOf(&long, 500, -1, 10); s.Text == nil || !s.Degenerate {
+	if s := signalsOf(&long, 500, -1, 10, nil); s.Text == nil || !s.Degenerate {
 		t.Fatalf("padding: %+v", s)
 	}
 }
