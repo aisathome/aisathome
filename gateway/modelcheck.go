@@ -35,6 +35,12 @@
 // model_check.withhold is on and the gateway has observed for mcObserveFirst: then a node that
 // fails holds like a guard hit (its pilot's credit withheld), cleared with `accounts node-clear`.
 //
+// The capacity probe (capClaim, capRun; gateway/internal/capprobe) is one request per node and model, or
+// per pilot's host, agent and model, whose prompt fills the tier's context with a code to give back. It
+// takes a node's first slot at its connection, before a pilot is routable, and waiting requests wait for
+// it: a pilot's slot is rarely free for the ordinary probes in its short life. It observes only unless
+// model_check.capacity.withhold is on as well as withhold.
+//
 // SPDX-License-Identifier: Apache-2.0
 package gateway
 
@@ -55,6 +61,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/capprobe"
+	"github.com/aisathome/aisathome/gateway/internal/count"
 	"github.com/aisathome/aisathome/gateway/internal/guard"
 	"github.com/aisathome/aisathome/gateway/internal/privacy"
 	"github.com/aisathome/aisathome/node/modelcheck"
@@ -107,6 +115,9 @@ type ModelCheckConfig struct {
 	CoverShare *float64 `json:"cover_share,omitempty"`
 	// Replay turns on the replay checks of science answers (replay.go).
 	Replay *ReplayConfig `json:"replay,omitempty"`
+	// Capacity turns on the capacity probe (gateway/internal/capprobe): once per node, or per pilot's
+	// host and agent, and model, a prompt that fills the tier's context with a code to give back.
+	Capacity *capprobe.Config `json:"capacity,omitempty"`
 
 	// For tests: the scheduler's tick, the intervals, and the clock.
 	Tick      time.Duration    `json:"-"`
@@ -204,6 +215,8 @@ type ModelCheckNode struct {
 	Used     []string           `json:"used"`    // prompts this node has been sent, until the pool is used up
 	LastSeen time.Time          `json:"last_seen"`
 	HeldAt   time.Time          `json:"held_at,omitzero"` // when the check held it (withholding on)
+	// CapacityKey is the key of its capacity probe's record (ModelCheckState.Capacity), "" without one.
+	CapacityKey string `json:"capacity,omitempty"`
 }
 
 // Status is the node's result over its window: the verdict, the largest check KL and the
@@ -237,6 +250,9 @@ type ModelCheckState struct {
 	Withhold       bool                       `json:"withhold"` // the switch as configured (not whether it is in effect yet)
 	Nodes          map[string]*ModelCheckNode `json:"nodes"`
 	Uses           map[string]int             `json:"uses"` // prompt id: times sent, over all nodes
+	// Capacity is the capacity probe's records, by key (capprobe.Key): per node and model, or per
+	// pilot's connector host, agent and model. Absent while the probe is off.
+	Capacity map[string]*capprobe.Record `json:"capacity,omitempty"`
 }
 
 // ReadModelCheckState reads the result file the running gateway saves in stateDir.
@@ -301,8 +317,13 @@ type modelChecker struct {
 	pilotLast map[string]time.Time
 	// lastSet: node id: the set its last probe came from, whose kind its cover follows (coverFor).
 	lastSet map[string]*mcRef
-	dirty   bool
-	rng     *rand.Rand
+	// capCfg is the capacity probe's config, nil when it is off; capRunning: record key: the node whose
+	// capacity probe is in flight; capHolding: node id: a capacity probe's hold is being applied.
+	capCfg     *capprobe.Config
+	capRunning map[string]string
+	capHolding map[string]bool
+	dirty      bool
+	rng        *rand.Rand
 }
 
 func (mc *modelChecker) now() time.Time {
@@ -334,8 +355,8 @@ func newModelChecker(cfg ModelCheckConfig, stateDir string, log *slog.Logger) (*
 			cfg.IntervalSec, cfg.RecheckSec, cfg.AdmitSec, cfg.PilotIdleSec)
 	}
 	mc := &modelChecker{cfg: cfg, th: modelcheck.DefaultThresholds, refs: map[string]*mcRef{}, shaped: map[string]*mcRef{}, admits: map[string]*mcRef{},
-		lastSet: map[string]*mcRef{},
-		cover:   defaultCoverShare, log: log,
+		lastSet: map[string]*mcRef{}, capRunning: map[string]string{}, capHolding: map[string]bool{},
+		cover: defaultCoverShare, log: log,
 		next: map[string]time.Time{}, pending: map[string][]mcAnswer{}, running: map[string]bool{}, pilotLast: map[string]time.Time{},
 		rng: rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))}
 	if cfg.CoverShare != nil {
@@ -424,8 +445,15 @@ func newModelChecker(cfg ModelCheckConfig, stateDir string, log *slog.Logger) (*
 			}
 		}
 	}
+	if c := cfg.Capacity; c != nil && c.Enabled {
+		cc := *c
+		if err := cc.Normalize(); err != nil {
+			return nil, err
+		}
+		mc.capCfg = &cc
+	}
 	mc.frames = newFrameWatch(mc.shaped)
-	mc.st = ModelCheckState{Nodes: map[string]*ModelCheckNode{}, Uses: map[string]int{}}
+	mc.st = ModelCheckState{Nodes: map[string]*ModelCheckNode{}, Uses: map[string]int{}, Capacity: map[string]*capprobe.Record{}}
 	if stateDir != "" {
 		mc.path = filepath.Join(stateDir, ModelCheckFile)
 		if s, err := ReadModelCheckState(stateDir); err == nil {
@@ -435,6 +463,9 @@ func newModelChecker(cfg ModelCheckConfig, stateDir string, log *slog.Logger) (*
 			}
 			if mc.st.Uses == nil {
 				mc.st.Uses = map[string]int{}
+			}
+			if mc.st.Capacity == nil {
+				mc.st.Capacity = map[string]*capprobe.Record{}
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			if cfg.Withhold {
@@ -499,6 +530,12 @@ func (mc *modelChecker) saveChecks() error {
 			mc.dirty = true
 		}
 	}
+	for key, r := range mc.st.Capacity { // a key not seen for as long is probed again when it comes back
+		if now.Sub(r.LastSeen) > mcKeepNodes && mc.capRunning[key] == "" {
+			delete(mc.st.Capacity, key)
+			mc.dirty = true
+		}
+	}
 	if !mc.dirty && now.Sub(mc.st.LastSaved) < time.Hour {
 		mc.mu.Unlock()
 		return nil
@@ -536,6 +573,10 @@ func (mc *modelChecker) snapshot() ModelCheckState {
 		s.Nodes[id] = &c
 	}
 	s.Uses = nil
+	s.Capacity = make(map[string]*capprobe.Record, len(mc.st.Capacity))
+	for k, r := range mc.st.Capacity {
+		s.Capacity[k] = r.Clone()
+	}
 	return s
 }
 
@@ -898,14 +939,18 @@ func (g *Gateway) mcTick() {
 			g.mu.Lock()
 			held := n.routing.held
 			g.mu.Unlock()
-			if held || mc.running[n.id] { // held, or its hold is being applied
+			if held || mc.running[n.id] || mc.capHolding[n.id] { // held, or its hold is being applied
 				mc.mu.Unlock()
 				continue
 			}
-			// The operator cleared the hold (`accounts node-clear`): the node starts afresh.
+			// The operator cleared the hold (`accounts node-clear`): the node starts afresh, its
+			// capacity probe too (at its next connection).
 			mc.log.Info("model check: a held node was cleared; its checks start afresh", "node", n.id)
 			s.HeldAt, s.Checks = time.Time{}, nil
 			mc.pending[n.id] = nil
+			if s.CapacityKey != "" && mc.capRunning[s.CapacityKey] == "" {
+				delete(mc.st.Capacity, s.CapacityKey)
+			}
 			mc.dirty = true
 		}
 		if mc.running[n.id] || now.Before(next) {
@@ -1183,6 +1228,218 @@ func (g *Gateway) mcFileLocked(n *nodeConn, s *ModelCheckNode, c ModelCheckResul
 		mc.th.MaxCheckKL, flips, len(s.Checks))
 }
 
+// capClaim takes n's first slot for its capacity probe when one is due for a model it serves, and
+// returns that model and the probe's record key ("" when none is due). It runs once per connection,
+// just after the node is registered (nodeconn.go) and, for a pilot, before it is routable, so the probe is
+// a pilot's first request: the ordinary probes' free-slot rule (mcReserve) almost never finds a pilot's
+// slot free in its short life. A key is due until a probe passed or MaxJudged were judged; its other
+// nodes (a host's next pilots) are not probed meanwhile or after. Every connection refreshes the node's
+// record and links it to a key (ModelCheckNode.CapacityKey).
+//
+// A key whose final result is a fail holds n when withholding counts it (hold: why; the caller holds n),
+// also when the fail was filed while the probe only observed. stillHeld reports whether the node that
+// such a key last held is held still: once the operator cleared it (`accounts node-clear`), the key is
+// probed afresh, whichever of its nodes comes next.
+func (mc *modelChecker) capClaim(n *nodeConn, stillHeld func(id string) bool) (model, key, hold string) {
+	if mc == nil || mc.capCfg == nil || (n.pilot != "" && !time.Now().Before(n.deadline)) {
+		return "", "", ""
+	}
+	now := mc.now()
+	mc.mu.Lock()
+	link := ""
+	var s *ModelCheckNode
+	for _, m := range n.models {
+		ctx := mc.capCfg.Ctx(m.Name)
+		if ctx == 0 || m.Slots <= 0 {
+			continue
+		}
+		k := capprobe.Key(n.id, n.pilot, n.connector, n.extHost, n.agent, m.Name)
+		r := mc.st.Capacity[k]
+		if r == nil {
+			r = &capprobe.Record{Key: k, Model: m.Name, Agent: n.agent, FirstSeen: now.UTC()}
+			if n.pilot != "" && n.extHost != "" {
+				r.Host = n.connector + "/" + n.extHost
+			}
+			mc.st.Capacity[k] = r
+		}
+		r.Node, r.Operator, r.Ctx, r.NodeCtx, r.LastSeen = n.id, n.operator, ctx, m.Ctx, now.UTC()
+		if s = mc.st.Nodes[n.id]; s == nil {
+			s = &ModelCheckNode{Node: n.id, Operator: n.operator, Model: m.Name, LastSeen: now.UTC()}
+			mc.st.Nodes[n.id] = s
+		}
+		mc.dirty = true
+		if link == "" {
+			link = k
+		}
+		if r.HeldNode != "" && r.HeldNode != n.id && mc.capRunning[k] == "" && stillHeld != nil && !stillHeld(r.HeldNode) {
+			mc.log.Info("capacity probe: the node its fail held was cleared; the key is probed afresh", "key", k, "cleared", r.HeldNode)
+			r.Attempts, r.Dropped, r.LastDrop, r.HeldNode = nil, 0, "", ""
+		}
+		switch {
+		case hold == "" && r.FinalFail() && mc.capCfg.Withhold && mc.withholdingLocked():
+			link = k
+			if s.HeldAt.IsZero() {
+				s.HeldAt, r.HeldNode = now.UTC(), n.id
+				mc.capHolding[n.id] = true // until capHeld
+				hold = "failed the capacity probe: " + r.Attempts[len(r.Attempts)-1].Reason
+			}
+		case key == "" && !r.Final() && mc.capRunning[k] == "":
+			mc.capRunning[k] = n.id
+			model, key, link = m.Name, k, k
+		}
+	}
+	if s != nil {
+		s.CapacityKey = link
+	}
+	if hold != "" && key != "" { // held: no probe
+		delete(mc.capRunning, key)
+		model, key = "", ""
+	}
+	mc.mu.Unlock()
+	if key == "" {
+		return "", "", hold
+	}
+	n.mu.Lock() // not under mc.mu
+	free := !n.paused && n.inflight < n.slots(model)
+	if free {
+		n.inflight++ // sendCheck frees it
+	}
+	n.mu.Unlock()
+	if !free { // a request was quicker (a node that is no pilot is routable once registered)
+		mc.mu.Lock()
+		delete(mc.capRunning, key)
+		mc.mu.Unlock()
+		return "", "", ""
+	}
+	return model, key, ""
+}
+
+// capRun runs the capacity probe capClaim claimed for n: it builds a fresh prompt of the tier's context
+// (counted with tok, estimated without), sends it with send on the claimed slot (release frees the slot
+// when nothing was sent), judges the answer and files it. It returns why to hold n when the probe's final
+// result is a fail and both capacity.withhold and model_check.withhold are in effect, else "".
+func (mc *modelChecker) capRun(n *nodeConn, model, key string, tok *Tokenizer, send func(raw []byte, o checkOpts) checkRun, release func()) (hold string) {
+	cfg := mc.capCfg
+	var counter capprobe.Counter
+	if tok != nil {
+		counter = func(text string) int {
+			rendered, _ := count.RenderPrompt(capprobe.Body(model, text, cfg.AnswerTokens))
+			return tok.Count(rendered)
+		}
+	}
+	mc.mu.Lock()
+	ctx := 0
+	if r := mc.st.Capacity[key]; r != nil {
+		ctx = r.Ctx
+	}
+	mc.mu.Unlock()
+	p, err := capprobe.Build(ctx, cfg.Fill, cfg.AnswerTokens, counter)
+	var run checkRun
+	var text strings.Builder
+	var first time.Time
+	t0 := time.Now()
+	if err != nil {
+		release()
+		run.why = err.Error()
+	} else {
+		body := capprobe.Body(model, p.Text, cfg.AnswerTokens)
+		body["stream"], body["stream_options"] = true, map[string]any{"include_usage": true}
+		raw, _ := json.Marshal(body)
+		t0 = time.Now()
+		run = send(raw, checkOpts{bound: 2*cfg.AnswerTokens + 16, deadline: cfg.Deadline(), stay: true, chunk: func(d []byte) {
+			if t := capprobe.ChunkText(d); t != "" {
+				if first.IsZero() {
+					first = time.Now()
+				}
+				if text.Len() < 4096 {
+					text.WriteString(t)
+				}
+			}
+		}})
+	}
+	stopped := run.why == whyLate || run.why == "stalled"
+	// Stopped before any text: late. Stopped after text came (a node that stalls after its first tokens):
+	// judged on what came, with its prefill as measured.
+	a := capprobe.Answer{OK: run.ok || (stopped && !first.IsZero()), Text: text.String(), Late: stopped && first.IsZero()}
+	if !first.IsZero() {
+		a.Prefill = first.Sub(t0)
+	}
+	if e, ok := strings.CutPrefix(run.why, mcNodeError); ok {
+		a.Error = e
+	}
+	if run.usage != nil {
+		a.NodePromptTokens = run.usage.PromptTokens
+	}
+	now := mc.now()
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	delete(mc.capRunning, key)
+	r := mc.st.Capacity[key]
+	if r == nil { // never: a record is not dropped while its probe runs
+		return ""
+	}
+	mc.dirty = true
+	if p == nil {
+		r.Drop(run.why)
+		mc.log.Error("capacity probe: no prompt", "node", n.id, "err", run.why)
+		return ""
+	}
+	at, err := capprobe.Judge(p, a, cfg.Deadline(), *cfg.MinPrefillTPS, n.id, now)
+	if err != nil {
+		r.Drop(run.why)
+		mc.log.Debug("capacity probe got no answer", "node", n.id, "key", key, "why", run.why)
+		return ""
+	}
+	wasFinal := r.Final()
+	r.File(at)
+	mc.log.Info("capacity probe", "node", n.id, "operator", n.operator, "model", model, "key", key, "verdict", at.Verdict,
+		"prompt_tokens", at.PromptTokens, "counted", at.Counted, "node_prompt_tokens", at.NodePromptTokens,
+		"prefill_ms", at.PrefillMs, "prefill_tps", at.PrefillTPS, "result", r.Result(), "reason", at.Reason)
+	if !r.FinalFail() {
+		return ""
+	}
+	if !cfg.Withhold || !mc.withholdingLocked() {
+		if !wasFinal {
+			mc.log.Warn("capacity probe: failed (observe-only: not held)", "node", n.id, "operator", n.operator, "key", key, "reason", at.Reason)
+		}
+		return ""
+	}
+	s := mc.st.Nodes[n.id]
+	if s == nil || !s.HeldAt.IsZero() {
+		return ""
+	}
+	s.HeldAt, r.HeldNode = now.UTC(), n.id
+	mc.capHolding[n.id] = true // until capHeld: the scheduler must not take the hold as cleared meanwhile
+	return "failed the capacity probe: " + at.Reason
+}
+
+// capMode is how the capacity probe's results count: "observe-only", or towards withholding.
+func (mc *modelChecker) capMode() string {
+	switch {
+	case !mc.capCfg.Withhold || !mc.cfg.Withhold:
+		return "observe-only"
+	case mc.withholding():
+		return "counts towards withholding"
+	}
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	return "observe-only (counts towards withholding from " + mc.st.ObservingSince.Add(mcObserveFirst).UTC().Format("2006-01-02 15:04") + " UTC)"
+}
+
+// capRelease gives up a claim that capRun will not run (the gateway is closing).
+func (mc *modelChecker) capRelease(key string) {
+	mc.mu.Lock()
+	delete(mc.capRunning, key)
+	mc.mu.Unlock()
+}
+
+// capHeld ends a hold capRun or capClaim asked for, once the node is held.
+func (mc *modelChecker) capHeld(node string) {
+	mc.mu.Lock()
+	delete(mc.capHolding, node)
+	mc.mu.Unlock()
+}
+
 // ruleModelCheck is the hold rule of a node the model check stopped.
 const ruleModelCheck = "model-check"
 
@@ -1261,14 +1518,71 @@ func (g *Gateway) mcSend(n *nodeConn, model string, rq modelcheck.Request, res *
 		}
 	}
 	raw, _ := json.Marshal(body)
-	return sendForTokens(g, n, raw, hasTools(body), len(res.Tokens)+1, bound, 0)
+	sink := &tokenSink{limit: len(res.Tokens) + 1}
+	return sink.answer(sendCheck(g, n, raw, checkOpts{tools: hasTools(body), bound: bound, chunk: sink.chunk}))
 }
 
-// sendForTokens sends one check request (a probe, or a replay: replay.go) with body raw to n, on a slot
-// reserved for it, and returns the answer's first limit positions. ok is false when there is no answer
-// to judge: the node failed it, left, stalled, a waiting request took the slot, or the deadline (0: none)
-// passed. An answer that goes on past bound chunks is stopped and judged on what it gave.
-func sendForTokens(g *Gateway, n *nodeConn, raw []byte, tools bool, limit, bound int, deadline time.Duration) (toks []modelcheck.Token, ok bool, why string) {
+// tokenSink collects an answer's first positions from its chunks (a probe's, or a replay's).
+type tokenSink struct {
+	limit  int
+	toks   []modelcheck.Token
+	broken bool // a logprob entry that is not one (no logprob, no alternatives)
+}
+
+// chunk takes one chunk's positions, up to limit. Logprobs may come in a chunk of their own or several in
+// one (llama-server holds text back at an incomplete character): positions are counted from the entries.
+func (s *tokenSink) chunk(data []byte) {
+	if len(s.toks) >= s.limit || s.broken {
+		return
+	}
+	t, err := modelcheck.ChunkTokens(data, len(s.toks))
+	if err != nil {
+		s.broken = true
+		return
+	}
+	s.toks = append(s.toks, t...)
+}
+
+// answer is the run's answer as positions: ok false when there is none to judge; an answer whose
+// logprobs were broken is one without (usable) logprobs.
+func (s *tokenSink) answer(r checkRun) (toks []modelcheck.Token, ok bool, why string) {
+	switch {
+	case !r.ok:
+		return nil, false, r.why
+	case s.broken:
+		return nil, true, ""
+	}
+	return s.toks, true, ""
+}
+
+// checkOpts is how sendCheck runs a check request.
+type checkOpts struct {
+	tools    bool
+	bound    int           // chunks after which the answer is stopped and judged on what came
+	deadline time.Duration // 0: none
+	// stay: a request that waits for the node does not stop it (the capacity probe, which takes a node's
+	// first slot); a person's request still does (preempt.go).
+	stay  bool
+	chunk func(data []byte) // each chunk's data, in order
+}
+
+// checkRun is how a check request ended: ok false when there is no answer to judge (why says why); the
+// node's own usage from its done message, nil without one.
+type checkRun struct {
+	ok    bool
+	why   string
+	usage *protocol.Usage
+}
+
+// whyLate is checkRun.why for a check request stopped at its deadline.
+const whyLate = "past its deadline"
+
+// sendCheck sends one check request (a probe, a replay: replay.go, or a capacity probe) with body raw to
+// n, on a slot reserved for it, and hands each chunk to o.chunk. ok is false when there is no answer to
+// judge: the node failed it, left, stalled, a waiting request took the slot, or the deadline passed. An
+// answer that goes on past o.bound chunks is stopped and judged on what it gave.
+func sendCheck(g *Gateway, n *nodeConn, raw []byte, o checkOpts) (run checkRun) {
+	tools, bound, deadline := o.tools, o.bound, o.deadline
 	reqID := newID()
 	p := g.newPending(n)
 	sr := g.addScience(n) // a person's request that waits for this node stops the probe (preempt.go)
@@ -1309,16 +1623,16 @@ func sendForTokens(g *Gateway, n *nodeConn, raw []byte, tools bool, limit, bound
 		n.mu.Unlock()
 		free()
 	}()
-	stop := func(reason string) (bool, string) {
+	stop := func(reason string) checkRun {
 		cancelOnNode(n, reqID)
 		stopping = true
-		return false, reason
+		return checkRun{why: reason}
 	}
 	sctx, scancel := context.WithTimeout(context.Background(), 15*time.Second)
 	err := n.send(sctx, protocol.Msg{Type: protocol.TypeRequest, ReqID: reqID, Body: raw})
 	scancel()
 	if err != nil {
-		return nil, false, "send: " + err.Error()
+		return checkRun{why: "send: " + err.Error()}
 	}
 	var late <-chan time.Time // nil, never ready: no deadline
 	if deadline > 0 {
@@ -1331,64 +1645,44 @@ func sendForTokens(g *Gateway, n *nodeConn, raw []byte, tools bool, limit, bound
 	// people only, and science must not wait behind a probe either (code review, 2026-11-20).
 	yield := time.NewTicker(time.Second)
 	defer yield.Stop()
-	broken := false // a logprob entry that is not one (no logprob, no alternatives)
 	stall := time.NewTimer(time.Duration(g.cfg.FirstChunkTimeoutSec) * time.Second)
 	defer stall.Stop()
 	for {
 		select {
 		case <-stall.C:
-			ok, why = stop("stalled")
-			return nil, ok, why
+			return stop("stalled")
 		case <-late:
-			ok, why = stop("past its deadline")
-			return nil, ok, why
+			return stop(whyLate)
 		case <-sr.stop:
-			ok, why = stop("a person's request took the slot")
-			return nil, ok, why
+			return stop("a person's request took the slot")
 		case <-yield.C:
-			if g.mcWanted(n) {
-				ok, why = stop("a waiting request wants the slot")
-				return nil, ok, why
+			if !o.stay && g.mcWanted(n) {
+				return stop("a waiting request wants the slot")
 			}
 		case <-g.stop:
-			ok, why = stop("gateway stopping")
-			return nil, ok, why
+			return stop("gateway stopping")
 		case <-n.closed:
-			return nil, false, "node left"
+			return checkRun{why: "node left"}
 		case m := <-p.ch:
 			p.took(m)
 			stall.Reset(time.Duration(g.cfg.IdleTimeoutSec) * time.Second)
 			switch m.Type {
 			case protocol.TypeError:
 				free()
-				return nil, false, mcNodeError + errCategory(m.Error)
+				return checkRun{why: mcNodeError + errCategory(m.Error)}
 			case protocol.TypeDone:
-				if broken {
-					return nil, true, "" // judged as an answer without (usable) logprobs
-				}
-				return toks, true, ""
+				return checkRun{ok: true, usage: m.Usage}
 			case protocol.TypeChunk:
 				chunks++
 				if chunks > bound {
 					// Stopped as a request is when its client goes away, and judged on what came: an
 					// answer without (usable) logprobs fails however long it runs.
 					stop("")
-					if broken {
-						return nil, true, ""
-					}
-					return toks, true, ""
+					return checkRun{ok: true}
 				}
-				// Logprobs may come in a chunk of their own or several in one (llama-server holds
-				// text back at an incomplete character): positions are counted from the entries.
-				if len(toks) >= limit || broken {
-					continue
+				if o.chunk != nil {
+					o.chunk(m.Data)
 				}
-				t, err := modelcheck.ChunkTokens(m.Data, len(toks))
-				if err != nil {
-					broken = true
-					continue
-				}
-				toks = append(toks, t...)
 			}
 		}
 	}
@@ -1457,7 +1751,7 @@ func heldNow(g *Gateway, n *nodeConn) bool {
 
 // reserveCheckSlot takes a free slot of n for a check request on model (a replay: replay.go), as
 // mcReserve does for a probe: not when n may not get requests now, or when any request is waiting
-// for a node. sendForTokens frees it.
+// for a node. sendCheck frees it.
 func reserveCheckSlot(g *Gateway, n *nodeConn, model string) bool {
 	now := time.Now()
 	g.mu.Lock()

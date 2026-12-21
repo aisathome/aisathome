@@ -162,6 +162,11 @@ references; `-ref` takes another reference file, or an `https://` address togeth
 The prompts are public, so this is a check of your own setup, not a way for the network to check
 nodes.
 
+The network checks nodes with secret prompts of its own. One of them comes once per node and model
+(on BOINC, once per host, app version and model), as the first request after the node connects: a single
+prompt that fills the tier's whole context and asks for a detail from early in it. It takes one to four
+minutes of the GPU, earns no credit, and shows that the card really serves the tier's context.
+
 **Speculative decoding.** On 24 GB cards the Linux installer turns on MTP by default when the card
 has 21,000 MiB free; otherwise the node runs without it, and the install says why. To turn it off,
 run the installer with `--speculation off` (it is remembered on updates). See

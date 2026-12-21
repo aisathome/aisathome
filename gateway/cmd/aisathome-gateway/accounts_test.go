@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/gateway/internal/capprobe"
 	"github.com/aisathome/aisathome/node/modelcheck"
 )
 
@@ -626,8 +627,12 @@ func TestAccountsModelCheck(t *testing.T) {
 	st := gateway.ModelCheckState{ObservingSince: now.Add(-time.Hour), Thresholds: modelcheck.DefaultThresholds, Withhold: true,
 		Nodes: map[string]*gateway.ModelCheckNode{
 			"n-good": {Node: "n-good", Operator: "alice", Model: "qwen3.8-27b", Pass: 5, Checks: []gateway.ModelCheckResult{pass}},
-			"p-bad":  {Node: "p-bad", Operator: "bob", Model: "qwen3.8-27b", Pass: 1, Fail: 2, Dropped: 1, Checks: []gateway.ModelCheckResult{fail, pass, fail}},
-		}}
+			"p-bad": {Node: "p-bad", Operator: "bob", Model: "qwen3.8-27b", Pass: 1, Fail: 2, Dropped: 1, Checks: []gateway.ModelCheckResult{fail, pass, fail},
+				CapacityKey: "host:boinc/11|aisathome-node/0.11.0|qwen3.8-27b"},
+		},
+		Capacity: map[string]*capprobe.Record{"host:boinc/11|aisathome-node/0.11.0|qwen3.8-27b": {Key: "host:boinc/11|aisathome-node/0.11.0|qwen3.8-27b",
+			Node: "p-bad", Host: "boinc/11", Agent: "aisathome-node/0.11.0", Model: "qwen3.8-27b", Ctx: 196608,
+			Attempts: []capprobe.Attempt{{At: now, Node: "p-bad", Verdict: "fail", Reason: "the engine refused the prompt for its length", PromptTokens: 176900, Counted: true}}}}}
 	raw, _ = json.Marshal(st)
 	os.WriteFile(filepath.Join(state, gateway.ModelCheckFile), raw, 0o600)
 	out, err := run("model-check")
@@ -635,11 +640,12 @@ func TestAccountsModelCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out, "observe-only, withholding from") || strings.Index(out, "p-bad") > strings.Index(out, "n-good") ||
-		!strings.Contains(out, "fail") || !strings.Contains(out, "0.0311") || !strings.Contains(out, "1 pass, 2 fail") {
+		!strings.Contains(out, "fail") || !strings.Contains(out, "0.0311") || !strings.Contains(out, "1 pass, 2 fail") ||
+		!strings.Contains(out, "boinc/11") || !strings.Contains(out, "fail (open)") || !strings.Contains(out, "176900/196608") {
 		t.Fatalf("model-check:\n%s", out)
 	}
 	if out, err := run("model-check", "p-bad"); err != nil || strings.Contains(out, "n-good") || !strings.Contains(out, "prompts s5,s6,s7,s8") ||
-		!strings.Contains(out, "above the limit") {
+		!strings.Contains(out, "above the limit") || !strings.Contains(out, "refused the prompt for its length") {
 		t.Fatalf("model-check p-bad: %v\n%s", err, out)
 	}
 	if _, err := run("model-check", "n-none"); err == nil {

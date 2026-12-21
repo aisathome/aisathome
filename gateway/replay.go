@@ -981,7 +981,9 @@ func replayRun(g *Gateway, c *replayCapture, src replaySource, chosen []replayCa
 			continue
 		}
 		t0 := time.Now()
-		toks, ok, _ := sendForTokens(g, ch.n, body, hasTools(c.rawFields()), replayTokens+1, 2*replayTokens+64, replayDeadline)
+		sink := &tokenSink{limit: replayTokens + 1}
+		toks, ok, _ := sink.answer(sendCheck(g, ch.n, body, checkOpts{tools: hasTools(c.rawFields()), bound: 2*replayTokens + 64,
+			deadline: replayDeadline, chunk: sink.chunk}))
 		spent += time.Since(t0)
 		if !ok {
 			continue

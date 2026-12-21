@@ -139,9 +139,12 @@ gateway's secrets and pinned):
                  {"model": "qwen3.8-27b", "file": "/etc/aisathome/gateway/modelcheck-iq4xs-shaped.json.gz", "sha256": "<64 hex>", "project": "prove2me"}],
   "admit_references": [{"model": "qwen3.8-27b", "file": "/etc/aisathome/gateway/modelcheck-admit-iq4xs.json.gz", "sha256": "<64 hex>"}],
   "interval_seconds": 1800, "recheck_seconds": 300, "admit_seconds": 20, "pilot_idle_seconds": 600,
-  "withhold": false, "cover_share": 0.2
+  "withhold": false, "cover_share": 0.2,
+  "capacity": {"enabled": true, "fill": 0.9, "answer_tokens": 32, "deadline_seconds": 240, "min_prefill_tps": 200, "withhold": false}
 }
 ```
+
+`capacity` is the capacity probe ("Capacity probe" below); without it, or with `enabled` false, there is none.
 
 `project` only for a reference in a request shape (the project it was taken from); such a reference
 comes in addition to the model's format-1 one, never instead. One format-1 reference per model name
@@ -184,6 +187,84 @@ which science never does, so on a science-only pilot every request without tools
 reference in a request shape removes the request's fields as a sign (see "Request shapes" for what
 remains). The check proves that the right model was reachable when probed, not that it wrote the
 other answers: that is the job of the replay checks ("Replay checks" below).
+
+### Capacity probe (`model_check.capacity`)
+
+The probes above compare the first positions of short answers, and close quants pass them. A smaller
+model file on a card under the tier's size has a second limit: the card holds the file only with a cut
+context. The capacity probe makes each node show, once, that its engine takes a prompt of its tier's full
+context and reads across it.
+
+- **The request.** One `request` like any other (a fresh id, streamed, nothing in the protocol marks it):
+  one user message, temperature 0, `enable_thinking` false, no tools, `max_tokens` `answer_tokens` (32).
+  The message is notes of random sentences of common English words, drawn afresh for every probe from the
+  system's random source, up to `fill` (0.9) of the context. One sentence, at a random place between 5%
+  and 25% of the notes, gives an access code of 8 random characters; the last sentence asks for it.
+  Nothing in the prompt comes from a file or a set, so it cannot be cached, precomputed or looked up.
+  Early, so that an engine that keeps only the end of a prompt too long for it loses the code; not at the
+  very start, which a cut that keeps both ends would keep.
+- **The size.** The context is the tier's whose `alias` is the model's name (`node/setup/tiers.json`:
+  `qwen3.8-27b-q3` 81,920, `qwen3.8-27b` 196,608), or the entry for the model in `models` (0: not
+  probed). Nothing the node announces but its model's name chooses it: the context it announces is
+  recorded (`node_ctx`) and never used. The prompt is counted with the gateway's tokenizer
+  (`tokenizer_file`), chat template included, to `fill` times the context and never more than the context
+  less `answer_tokens` and 64. Without a tokenizer it is sized at 3.5 characters a token, which errs
+  towards a smaller prompt, and the record says `counted` false.
+- **When.** At a node's connection: just after it is registered and, for a pilot, before it is routable,
+  the probe takes the node's first slot, so it is a pilot's first request. Once per key: a node's id and
+  model; for a pilot its connector host (the BOINC host from its bind), its agent version (from its hello,
+  the gateway's stand-in for the BOINC app version, which it does not know; empty for an agent that sends
+  none) and model, so a host's later pilots are not probed again until its agent or model changes. A key
+  is probed at each connection until a probe passes or two were judged; a probe without an answer (the
+  node left or paused, a person's request took the slot) is tried at the next connection, at most 10
+  times. One probe per key at a time. The ordinary probes above wait for a free slot that no waiting
+  request could use, which a pilot in its short life rarely has; this one does not.
+- **Waiting requests.** A request that waits for the node does not stop the probe: it waits for it, at
+  most `deadline_seconds` (240), so a science project's `queue_timeout_seconds` must be longer (a node
+  that does not end the stopped probe keeps its slot up to `cancel_ack_timeout_seconds` more). A person's
+  request still stops it (preemption, as for science). It runs in a pilot's first minutes, while the
+  pilot's own idle clock counts it as work, so the pilot-idle rule above is not touched.
+- **Judging.** **pass**: the engine took the prompt and the answer gives the code back (letters and
+  digits, case ignored). **fail**: the engine refused the prompt for its length (`context_length_exceeded`),
+  answered with another error, or the answer lacks the code. **slow**: no text within `deadline_seconds`,
+  or the node's engine timed out before its first token: neither a pass nor a fail. Each judged probe
+  records the prompt's tokens (the gateway's count), the node's own count (from its `done`), where the
+  code stood, and the prefill: the gateway's time from sending to the first text (network and node agent
+  included) and the prompt tokens a second over it. An answered probe below `min_prefill_tps` (200; 0:
+  off) is marked `slow_mark`; the mark changes no verdict. A key's result is pass if a probe passed, else
+  the latest verdict, and open until it is decided.
+- **Time to a verdict.** Within `deadline_seconds` of the probe's start, which is the node's connection: a
+  pilot's verdict comes while it runs, well inside its connector's credit hold.
+- **Results.** In `state_dir/model-check.json`: `capacity`, the records by key (`host`, `agent`,
+  `model`, `ctx`, `node_ctx`, `attempts` with `verdict`, `reason`, `prompt_tokens`, `counted`,
+  `node_prompt_tokens`, `needle_depth`, `prefill_ms`, `prefill_tps`, `slow_mark`; `dropped`,
+  `last_drop`), and each node's record names its key (`capacity`). They are on the "Capacity probe" card
+  of `/account/ops` and in `aisathome-gateway accounts model-check [node]`. A key not seen for 30 days is
+  dropped, and probed again when it comes back. No prompt or answer text is kept.
+- **Observe-only.** `withhold` (under `capacity`) is off. With it on, and `model_check.withhold` in
+  effect, a key's final fail (two judged fails) holds the node as a failed model check does (rule
+  `model-check`; a pilot's credit withheld, its BOINC host held). A key that failed while the probe only
+  observed holds the next of its nodes that connects once withholding is in effect. `accounts node-clear`
+  of the node a key's fail held lets the key be probed afresh at the next connection of any of its nodes
+  (a host's next pilot). **slow** never counts, not even beside a fail. Credit is never touched otherwise.
+- **Cost.** One cold prefill of `fill` times the tier's context per key, about 74,000 tokens on the
+  standard tier and 177,000 on the big one, on the node's GPU, without credit: about one to four minutes
+  at the prefill speeds of 16 and 24 GB cards, once per node and model, or per BOINC host, agent version
+  and model. The first science request a pilot gets waits that long. The request is about 0.4 MB (standard)
+  to 1 MB (big) on the node's connection.
+- **What it catches and what not.** It catches stock software on a card that cannot hold the tier: an
+  engine started with a smaller context refuses the prompt or cuts it and loses the code, and one that
+  keeps part of its cache in system memory shows in the prefill. It is not built against a node agent
+  modified to recognise it, and it is easy to recognise: the first request on a new key, one long user
+  message with no system prompt or tools, ending in a question about a code. Such an agent can send it to
+  the right model on other hardware, or find the code with a pattern. From the timing alone a pilot can
+  infer that its first request on a new BOINC host, or after an agent update, may be the probe, and that
+  later pilots of that host get none: a host that passed once with the right setup is not probed again
+  when it changes card or file. The ordinary probes and the replay checks are what look at the work after.
+- **Calibrate first.** Before `withhold`, read the results of honest nodes: the share of passes per tier,
+  the prefill speeds, and whether honest 24 GB cards answer the big tier within the deadline (the node
+  agent stops a request after 300 seconds without a first token). If they come back slow, lower `fill`
+  or raise `deadline_seconds` (at most 600, and below `first_chunk_timeout_seconds`).
 
 ### Request shapes (format 2)
 
