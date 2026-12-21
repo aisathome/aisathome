@@ -22,9 +22,9 @@ func TestAccountsNodeChecks(t *testing.T) {
 	now := time.Now().UTC()
 	at := func(d time.Duration) string { return now.Add(-d).Format(time.RFC3339Nano) }
 	lines := []string{
-		fmt.Sprintf(`{"time":%q,"node":"n-bad","operator":"op","outcome":"ok","credit":0,"voided":250,"checks":["speed"],"task":"t1","signals":{"tps":3000,"finish":"stop","tool_calls":2,"bad_calls":1,"degenerate":true}}`, at(time.Hour)),
-		fmt.Sprintf(`{"time":%q,"node":"n-bad","outcome":"ok","credit":10,"signals":{"tps":40,"finish":"length"}}`, at(2*time.Hour)),
-		fmt.Sprintf(`{"time":%q,"node":"n-good","outcome":"ok","credit":20,"signals":{"tps":42},"discarded":[{"req_id":"r1","node":"n-bad"}]}`, at(time.Hour)),
+		fmt.Sprintf(`{"time":%q,"node":"n-bad","operator":"op","outcome":"ok","credit":0,"voided":250,"checks":["speed"],"task":"t1","counted":"gateway","tokens":{"completion":900},"signals":{"tps":3000,"finish":"stop","tool_calls":2,"bad_calls":1,"degenerate":true,"copy":{"words":200,"copied":150,"run":120}}}`, at(time.Hour)),
+		fmt.Sprintf(`{"time":%q,"node":"n-bad","outcome":"ok","credit":10,"counted":"gateway","tokens":{"completion":900},"signals":{"tps":40,"finish":"length"}}`, at(2*time.Hour)),
+		fmt.Sprintf(`{"time":%q,"node":"n-good","operator":"op2","outcome":"ok","credit":20,"counted":"gateway","tokens":{"completion":300},"signals":{"tps":42},"discarded":[{"req_id":"r1","node":"n-bad"}]}`, at(time.Hour)),
 		fmt.Sprintf(`{"time":%q,"node":"n-good","outcome":"failed"}`, at(time.Hour)),
 		fmt.Sprintf(`{"time":%q,"node":"n-old","outcome":"ok","credit":5}`, at(10*24*time.Hour)),
 		`not json`,
@@ -51,7 +51,8 @@ func TestAccountsNodeChecks(t *testing.T) {
 		switch f[0] {
 		case "n-bad":
 			bad = i
-			for _, want := range []string{"2", "1 (50.0%)", "speed 1", "250.0", "10.0", "40.0/3000.0/3000.0", "1 (50.0%)", "1 (50.0%)"} {
+			for _, want := range []string{"2", "1 (50.0%)", "speed 1", "250.0", "10.0", "40.0/3000.0/3000.0", "1 (50.0%)", "1 (50.0%)",
+				"75.0%/120", "900", "3.00 (2)"} {
 				if !strings.Contains(l, want) {
 					t.Errorf("n-bad lacks %q: %s", want, l)
 				}

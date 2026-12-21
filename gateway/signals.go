@@ -15,7 +15,9 @@
 //     beyond the honest 0.1%/99.9% tails measured on 5,695 honest prove2me messages (gz < 0.218 or
 //     > 0.757, rep > 0.779, odd > 0.069: 0.37% of honest messages, 100% of random or repeated
 //     padding, 25% of word salad, measured on our own transcripts). Go's zlib
-//     compresses a little differently from Python's, so the gz tails are approximate.
+//     compresses a little differently from Python's, so the gz tails are approximate;
+//   - copy: how much of the credited text is a copy of the answer's own prompt (internal/overlap): words,
+//     copied words and the longest copied stretch. It has no honest tail yet, so nothing is flagged.
 //
 // The statistics are computed in memory from the text the meter already holds; no text is kept.
 // The usage record also names the task the request named (X-Aisathome-Task), and a discarded
@@ -33,17 +35,19 @@ import (
 	"unicode"
 
 	"github.com/aisathome/aisathome/gateway/internal/count"
+	"github.com/aisathome/aisathome/gateway/internal/overlap"
 )
 
 // answerSignals are one answer's signals (usageRecord.Signals).
 type answerSignals struct {
-	TPS        float64    `json:"tps,omitempty"`
-	Reasoning  int        `json:"reasoning,omitempty"`
-	Finish     string     `json:"finish,omitempty"`
-	ToolCalls  int        `json:"tool_calls,omitempty"`
-	BadCalls   int        `json:"bad_calls,omitempty"`
-	Text       *textStats `json:"text,omitempty"` // nil below degenMinBytes
-	Degenerate bool       `json:"degenerate,omitempty"`
+	TPS        float64        `json:"tps,omitempty"`
+	Reasoning  int            `json:"reasoning,omitempty"`
+	Finish     string         `json:"finish,omitempty"`
+	ToolCalls  int            `json:"tool_calls,omitempty"`
+	BadCalls   int            `json:"bad_calls,omitempty"`
+	Text       *textStats     `json:"text,omitempty"` // nil below degenMinBytes
+	Degenerate bool           `json:"degenerate,omitempty"`
+	Copy       *overlap.Stats `json:"copy,omitempty"` // overlap with its own prompt (internal/overlap); nil below overlap.N words
 }
 
 // textStats are the degeneracy statistics of an answer's generated text.
@@ -74,12 +78,7 @@ func measureText(t string) *textStats {
 		return nil
 	}
 	n := len(t)
-	if len(t) > degenMaxBytes {
-		t = t[:degenMaxBytes]
-		for len(t) > 0 && !utf8Start(t[len(t)-1]) {
-			t = t[:len(t)-1]
-		}
-	}
+	t = overlap.CutUTF8(t, degenMaxBytes)
 	var buf bytes.Buffer
 	zw, _ := zlib.NewWriterLevel(&buf, 6)
 	zw.Write([]byte(t))
@@ -118,9 +117,6 @@ func measureText(t string) *textStats {
 // asciiPunct is Python's string.punctuation.
 const asciiPunct = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 
-// utf8Start reports whether b can begin a UTF-8 sequence (not a continuation byte).
-func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
-
 // degenerate reports whether s is beyond the honest tails.
 func (s *textStats) degenerate() bool {
 	return s != nil && (s.GZ < degenGZLow || s.GZ > degenGZHigh || s.Rep > degenRepHigh || s.Odd > degenOddHigh)
@@ -140,9 +136,10 @@ func badCall(c *count.ToolCall) bool {
 }
 
 // signalsOf computes the signals of the output o (all the node generated) of an answer whose
-// output tokens were out over durMs, with reasoning tokens (-1 = not counted).
-func signalsOf(o *count.Output, out, reasoning int, durMs int64) *answerSignals {
-	s := &answerSignals{Finish: o.Finish}
+// output tokens were out over durMs, with reasoning tokens (-1 = not counted) and cp its overlap with
+// its prompt (countOutput, nil = not measured).
+func signalsOf(o *count.Output, out, reasoning int, durMs int64, cp *overlap.Stats) *answerSignals {
+	s := &answerSignals{Finish: o.Finish, Copy: cp}
 	if durMs > 0 && out > 0 {
 		s.TPS = math.Round(float64(out)/(float64(durMs)/1000)*10) / 10
 	}

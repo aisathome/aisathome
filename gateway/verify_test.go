@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/overlap"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -157,12 +158,16 @@ func TestNodeChecksCounts(t *testing.T) {
 	var c nodeChecks
 	now := time.Now()
 	c.add(&usageRecord{Node: "a", Operator: "op", Outcome: "ok", Time: now, Checks: []string{checkSpeed, checkMaxTokens}, Voided: 3,
-		Task: "t1", Signals: &answerSignals{Finish: "length", ToolCalls: 2, BadCalls: 1, Degenerate: true}})
-	c.add(&usageRecord{Node: "a", Outcome: "failed", Time: now})
+		Task: "t1", Signals: &answerSignals{Finish: "length", ToolCalls: 2, BadCalls: 1, Degenerate: true, Copy: &overlap.Stats{Words: 100, Copied: 60, Run: 50}}})
+	c.add(&usageRecord{Node: "a", Outcome: "cancelled", Time: now, Signals: &answerSignals{Copy: &overlap.Stats{Words: 300, Copied: 0}}})
+	c.add(&usageRecord{Node: "a", Outcome: "failed", Time: now, Signals: &answerSignals{Copy: &overlap.Stats{Words: 50, Copied: 50, Run: 50}}})
 	c.add(&usageRecord{Node: "b", Outcome: "ok", Time: now})
 	c.discarded("b", now)
 	s := c.snapshot()
-	if len(s) != 2 || s[0].Node != "a" || s[0].Answers != 1 || s[0].Failed != 1 || s[0].Voided != 3 || s[0].Length != 1 ||
+	if a := s[0]; a.CopyWords != 400 || a.CopiedWords != 60 || a.CopyRunMax != 50 || a.CopiedShare() != 0.15 || s[1].CopiedShare() != 0 {
+		t.Fatalf("overlap (a failed answer is not counted): %+v", s)
+	}
+	if len(s) != 2 || s[0].Node != "a" || s[0].Answers != 2 || s[0].Failed != 1 || s[0].Voided != 3 || s[0].Length != 1 ||
 		s[0].BadCalls != 1 || s[0].ToolCalls != 2 || s[0].Degenerate != 1 || s[0].Tasks != 1 || s[0].Operator != "op" ||
 		s[0].rules() != "max-tokens 1, speed 1" || s[1].Discarded != 1 || s[1].Failed != 0 {
 		t.Fatalf("%+v", s)

@@ -1090,10 +1090,50 @@ computed in memory; no text is kept. None of them changes credit: they are compa
 of the maintainer's own nodes, and decide what a person, and later the replay sampler, looks at. Honest rates of
 discarded answers and `length` endings are still to be measured on our own nodes.
 
+**Overlap with the prompt** (`signals.copy`, `gateway/internal/overlap`). Text the model predicts well passes
+any check of its likelihood, and nothing predicts better than the prompt it was just given: an honest
+answer padded with a copy of its prompt up to `max_tokens` would earn several times its credit. So each
+answer that can earn credit also records `copy: {"words", "copied", "run"}`, defined so that a script
+over stored transcripts computes the same numbers:
+
+- *answer*: the generated text the gateway counts for credit: the reasoning, the end of thinking
+  (`</think>`), the answer and its tool calls as the chat template renders them (one `<parameter=…>` per
+  argument, string values as they are), without a continued assistant message the engine streamed back;
+  for a cancelled answer, what reached the client. At most its first 256 KiB, cut on a character.
+- *prompt*: the request as the chat template renders it (the `<|im_start|>` … `<|im_end|>` form the
+  node's engine sees, with the tool definitions). A script that joins the messages' texts with
+  newlines instead differs only where the template writes a marker onto a word (`<|im_end|>` after a
+  message's last word).
+- *words*: the maximal runs of characters that are not white space (Go's `unicode.IsSpace`, as
+  `strings.Fields`; Python's `str.split()` also splits at U+001C–U+001F).
+- an answer word is *copied* when it lies inside a run of 8 consecutive answer words that also occurs,
+  word for word, somewhere in the prompt. `words` is the answer's word count, `copied` its copied
+  words, `run` the longest stretch of consecutive copied words. Answers under 8 words have no `copy`.
+
+The gateway hashes the 8-word runs (64-bit; a false match is negligible), so the memory is bounded by
+the answer and a 180k-token prompt is read once, in about 5 ms. Honest answers copy little prose, but
+tool calls that edit a file copy the text they replace, so `copy` has no honest tail yet and flags
+nothing: it is collected to set one.
+
+**Output length against other accounts** (`accounts node-checks` only, from the usage log). Each `ok`
+answer's output tokens (`tokens.completion`, counted by the gateway: answers counted by the node,
+`counted: "node"`, are left out) are compared with the other accounts'
+`ok` answers on the same traffic: the same model, workload class and science project. An account is
+the node's operator (the last one the span names); a node without one is an account of its own. A
+node's `OUT VS OTHERS` is the median, over its `ok` answers, of the answer's output divided by the
+median output of the other accounts' answers on that traffic (the mean of the middle two for an even
+count), with the number of answers that had such a median; `OUT p50` is the node's own median output
+(the lower middle). A node that pads every answer to `max_tokens` stands out by a factor; a node alone
+on its traffic has no comparison.
+
 The operations page (`/account/ops`, card "Answer checks") shows per node since the gateway started:
 answers, failed checks by rule, credit voided, answers at `max_tokens`, bad tool calls, discarded and
 degenerate answers. `accounts node-checks [days] [node]` gives the same from the usage log over days
-(default 7), with credit and output tok/s (median, 99th percentile, max).
+(default 7), with credit and output tok/s (median, 99th percentile, max), `COPIED/RUN` (the share of
+the measured answer words that are copied from their prompt, summed over the node's answers, and the
+longest copied stretch of any one answer) and the output length against other accounts (`OUT p50`,
+`OUT VS OTHERS`). Every signal is in the answer's usage record when the answer ends, so a node's
+numbers include it at once.
 
 **Failures per node and tier** (`gateway/failures.go`). The usage log holds only attempts that produced
 output, and does not tell a cut at `max_tokens` from one at the end of the context, so it cannot say whether

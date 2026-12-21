@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway/internal/count"
+	"github.com/aisathome/aisathome/gateway/internal/overlap"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -136,6 +137,10 @@ func (g *Gateway) countOutput(rec *usageRecord, mt *count.Meter, sent *delivered
 	t := *rec.Tokens
 	rec.facts.reasoning = -1
 	gen := mt.Generated(out, closeThink)
+	rec.facts.copy = nil
+	if credited(rec.Outcome) { // the signal is of the text that earns credit (internal/overlap)
+		rec.facts.copy = overlap.Measure(mt.Prompt, gen, degenMaxBytes)
+	}
 	if g.tok != nil {
 		t.Completion = g.tok.Count(gen)
 		if ended {

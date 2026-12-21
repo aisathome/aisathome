@@ -36,6 +36,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/overlap"
 )
 
 // Check modes.
@@ -106,12 +108,13 @@ func (v VerifyConfig) withDefaults() (VerifyConfig, error) {
 
 // answerFacts is what the checks read about one answer, all as the gateway counted or timed it.
 type answerFacts struct {
-	out       int   // output tokens (reasoning, answer, tool calls), before the max_tokens cap
-	reasoning int   // reasoning tokens; -1 = not counted (no tokenizer, or thinking off)
-	durMs     int64 // from sending the request to the node to the answer's end
-	maxTokens int   // the request's max_tokens
-	budget    int   // the reasoning budget in force; -1 = none
-	budgetMsg int   // tokens of the text forced at the budget
+	out       int            // output tokens (reasoning, answer, tool calls), before the max_tokens cap
+	reasoning int            // reasoning tokens; -1 = not counted (no tokenizer, or thinking off)
+	durMs     int64          // from sending the request to the node to the answer's end
+	maxTokens int            // the request's max_tokens
+	budget    int            // the reasoning budget in force; -1 = none
+	budgetMsg int            // tokens of the text forced at the budget
+	copy      *overlap.Stats // the credited text's overlap with the prompt (internal/overlap), a signal only
 }
 
 // allowance is the room given for counting text again instead of taking the engine's tokens
@@ -213,7 +216,40 @@ type NodeCheckStats struct {
 	Degenerate int
 	Discarded  int
 	Tasks      int // answers to a request that named its task
-	Last       time.Time
+	// Overlap with the prompt (internal/overlap), over the answers measured: their words, the copied ones,
+	// and the longest copied stretch of any one answer.
+	CopyWords   int
+	CopiedWords int
+	CopyRunMax  int
+	Last        time.Time
+}
+
+// addSignals counts one credited answer's signals sg into s (live and from the usage log alike).
+func (s *NodeCheckStats) addSignals(sg *answerSignals) {
+	if sg == nil {
+		return
+	}
+	if sg.Finish == "length" {
+		s.Length++
+	}
+	s.ToolCalls += sg.ToolCalls
+	s.BadCalls += sg.BadCalls
+	if sg.Degenerate {
+		s.Degenerate++
+	}
+	if c := sg.Copy; c != nil {
+		s.CopyWords += c.Words
+		s.CopiedWords += c.Copied
+		s.CopyRunMax = max(s.CopyRunMax, c.Run)
+	}
+}
+
+// CopiedShare is the share of the measured answer words that are copies of their prompt.
+func (s NodeCheckStats) CopiedShare() float64 {
+	if s.CopyWords == 0 {
+		return 0
+	}
+	return float64(s.CopiedWords) / float64(s.CopyWords)
 }
 
 func (c *nodeChecks) get(node, operator string, now time.Time) *NodeCheckStats {
@@ -260,16 +296,7 @@ func (c *nodeChecks) add(rec *usageRecord) {
 	if rec.Task != "" {
 		s.Tasks++
 	}
-	if sg := rec.Signals; sg != nil {
-		if sg.Finish == "length" {
-			s.Length++
-		}
-		s.ToolCalls += sg.ToolCalls
-		s.BadCalls += sg.BadCalls
-		if sg.Degenerate {
-			s.Degenerate++
-		}
-	}
+	s.addSignals(rec.Signals)
 }
 
 // discarded counts an answer of node that its requester discarded (discard.go).
