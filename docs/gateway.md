@@ -1103,9 +1103,14 @@ second) can count as passing. So no field was added to the usage record. The rec
 either: a rule's answers are those it runs on under the config in force (none when `verify.mode` is
 off, or for the two token rules without `tokenizer_file`). The reasoning-budget rule runs only on
 answers with thinking on and a budget in force; the record keeps neither the budget nor thinking off, so
-its answers are those with reasoning tokens counted (`signals.reasoning`), and with
-`node_reasoning_budget: -1` (only budgets a request sets) the card says it cannot tell. The command
-counts the usage log lines that are not a record and says how many it skipped. Nodes
+its answers are those with thinking on as the gateway saw them live, and from the usage log those with
+reasoning tokens counted (`signals.reasoning` above 0: an answer that thought nothing at all is not
+counted there), and with `node_reasoning_budget: -1` (only budgets a request sets) the card says it
+cannot tell. The max-tokens rule's answers are those the gateway counted itself (`counted: "gateway"`):
+a node's own count is clamped to `max_tokens` and can never fail it. The command reads the log as the
+gateway's start does: a line that is not a record, or longer than 1 MiB, is skipped, and it says how
+many it skipped. The what-if decides each rate as the check does, `output > speed_burst + rate x
+seconds`, so the two agree at the exact limit; the needed rate is shown for reading. Nodes
 without an account are held on a failed model check whatever `withhold` says (their admission). For the model check
 it shows the **coverage**: of the nodes that answered in the window, were seen by the check in it or
 are online (the page), how many have a check in it and which never had one, the checks in it that
