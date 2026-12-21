@@ -137,6 +137,7 @@ type opsData struct {
 	SignedOut   bool
 	Error       string // a clear that failed
 	ProjectList []string
+	Rules       *RulesCard     // every check and rule, its mode and limits, over the last days (rules_ops.go)
 	ModelCheck  *opsModelCheck // nil: the model check is off
 	Capacity    *capprobe.Card // nil: the capacity probe is off (modelcheck.go)
 	Replay      *opsReplay     // nil: the replay checks are off (replay_ops.go)
@@ -525,6 +526,7 @@ func (g *Gateway) opsData(project string, now time.Time) opsData {
 			Discarded: share(c.Discarded, c.Answers), Degenerate: share(c.Degenerate, c.Answers)})
 	}
 	g.opsTasks(&d, project, now)
+	d.Rules = opsRulesCard(g.rules, g.cfg.Verify, g.tok != nil, g.mc, d.Nodes, nil, now)
 	d.ModelCheck = g.opsModelCheck(connected, now)
 	if g.mc != nil && g.mc.capCfg != nil {
 		d.Capacity = capprobe.NewCard(g.mc.snapshot().Capacity, g.mc.capMode(), func(id string) bool { return connected[id] }, ago, now)
@@ -610,7 +612,13 @@ func (g *Gateway) opsPage(w http.ResponseWriter, r *http.Request, status int, fa
 				project = ids[0]
 			}
 		}
-		d = g.opsData(project, time.Now())
+		now := time.Now()
+		d = g.opsData(project, now)
+		if q := r.URL.Query().Get("rates"); q != "" {
+			if rates, err := ParseRulesRates(q); err == nil {
+				d.Rules = opsRulesCard(g.rules, g.cfg.Verify, g.tok != nil, g.mc, d.Nodes, rates, now)
+			}
+		}
 		d.Error = failed
 	}
 	d.shell = shell{Title: "Operations", ChatURL: g.acfg.ChatURL, Theme: themeOf(r), Back: "/account/ops", Head: opsRefresh + opsHead}
@@ -782,6 +790,7 @@ var opsTmpl = newPage("ops", template.FuncMap{
 <p class="mut small">Totals only. Visitors, node page views ({{nodepages}}) and install starts (distinct clients fetching <code>/node.sh</code>; curl/wget: their fetches of all fetches) come from the site statistics; a visitor on two days counts twice. {{.SiteNote}}
 No account: nodes registered without an account; to an account: nodes added to an account (account page or link), by link: of those, by an approved link; no account linked: nodes without an account linked to one; first connect: distinct nodes connected for the first time{{with .Since}} (gateway counts since {{.}}; – before){{end}}. "own": the admin accounts' nodes, the project's own; nodes without an account cannot be told apart, and nodes on the config's tokens are not counted.
 Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release page</a>.</p></div>{{end}}
+{{template "rules" .}}
 {{with .ModelCheck}}<div class="card" id="model-check"><div class="card-head"><h2>Model check</h2><span class="badge {{if eq .Mode "withholding"}}held{{else}}paused{{end}}" data-mode>{{.Mode}}</span></div>
 <p class="mut small">Secret probe prompts compared with the reference's logprobs; observing since {{.Since}}. A node fails with two failed checks, or too many confident flips, among its last checks. Limits: {{.Limits}}. <code>aisathome-gateway accounts model-check [node]</code> lists the checks.</p>
 {{if .Rows}}<div class="table-wrap"><table><tr><th>Node</th><th>Result</th><th>Checks</th><th class="num">Largest KL</th><th class="num">Flips</th><th>Last check</th><th class="num">No answer</th></tr>
@@ -816,4 +825,5 @@ Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release 
 <td data-label="First connect" class="num" data-first>{{.FirstConnect}}{{if .OwnFirst}} <span class="mut small">({{.OwnFirst}} own)</span>{{end}}</td>
 {{else}}<td data-label="No account" class="num mut">–</td><td data-label="To an account" class="num mut">–</td><td data-label="By link" class="num mut">–</td><td data-label="No account linked" class="num mut">–</td><td data-label="First connect" class="num mut">–</td>{{end}}</tr>{{end}}
 {{define "replay"}}`+opsReplayTmpl+`{{end}}
-{{define "capacity"}}`+capprobe.CardTemplate+`{{end}}`)
+{{define "capacity"}}`+capprobe.CardTemplate+`{{end}}
+{{define "rules"}}`+opsRulesTmpl+`{{end}}`)

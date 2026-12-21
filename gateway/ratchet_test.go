@@ -19,8 +19,8 @@ import (
 // the new state or method cannot live in its own type, or the new file in a package of its own under
 // gateway/internal (CONTRIBUTING.md, "Gateway code").
 const (
-	maxGatewayFiles   = 85  // non-test .go files of package gateway, on every platform
-	maxGatewayFields  = 73  // fields of Gateway (an embedded struct counts as one)
+	maxGatewayFiles   = 86  // non-test .go files of package gateway, on every platform
+	maxGatewayFields  = 74  // fields of Gateway (an embedded struct counts as one)
 	maxRoutingFields  = 10  // fields of routingState, embedded in Gateway: its fields are not counted above
 	maxGatewayMethods = 214 // methods declared on Gateway or *Gateway
 	maxFilesGatewayMu = 12  // non-test files that use the field Gateway.mu (lock, unlock or any other use)

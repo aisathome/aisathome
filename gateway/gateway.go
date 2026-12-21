@@ -18,6 +18,7 @@ import (
 
 	"github.com/aisathome/aisathome/gateway/internal/failures"
 	"github.com/aisathome/aisathome/gateway/internal/guard"
+	"github.com/aisathome/aisathome/gateway/internal/rulestats"
 	"github.com/aisathome/aisathome/gateway/internal/taskq"
 	"github.com/aisathome/aisathome/gateway/internal/tokenizer"
 	"github.com/aisathome/aisathome/protocol"
@@ -89,6 +90,7 @@ type Gateway struct {
 	discards      *discardTracker // answers whose requester may still throw them away (discard.go)
 	checks        nodeChecks      // per node: answers, failed checks and signals since the start (verify.go)
 	credit        *creditLedger
+	rules         *rulestats.Window // the answer checks over the last days, for the card "Checks and rules" (rules_ops.go)
 	corrMu        sync.Mutex
 	corrSeen      map[string]bool // credit corrections logged in this run (credit_correct.go)
 	statsOut      statsCache      // the leaderboard and the BOINC-format exports
@@ -310,10 +312,12 @@ func (g *Gateway) setup(cfg Config) (err error) {
 	// The usage log rebuilds today's and all-time statistics, the history's request and token
 	// counts of the days it still covers, and who served each task (tasks_served.go).
 	fromLog := newHistory()
+	g.rules = rulestats.NewWindow(cfg.Verify.SpeedBurst, rulesSpan)
 	replayUsage(cfg.UsageLog, log, func(r usageRecord) {
 		g.stats.add(r)
 		fromLog.add(r)
 		g.served.add(&r)
+		rulesAdd(g.rules, &r)
 	})
 	g.hist.merge(fromLog)
 	return nil
