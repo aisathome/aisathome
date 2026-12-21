@@ -27,7 +27,11 @@
 // (withholdPilotCredit).
 //
 // The records live in the science database (science_db.go, migration 2; the tier, migration 5; a chat
-// pilot's target, migration 10).
+// pilot's target, migration 10; what its connector reported about its machine, migration 11).
+//
+// That report (reported_host, setReportedHost) is the connector's word only: the gateway cleans it, keeps
+// it and shows it, and nothing reads it to choose a pilot's verifiers, limits, routing or credit
+// (TestReportedHostReadOnlyForDisplay holds the line).
 //
 // SPDX-License-Identifier: Apache-2.0
 package gateway
@@ -35,6 +39,7 @@ package gateway
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
@@ -116,7 +121,7 @@ func parsePTime(s sql.NullString) *time.Time {
 const pilotCols = `id, connector, state, deadline, ext_user, ext_host, ext_team, account, created_at, bound_at,
 	first_connected_at, connected_at, disconnected_at, seen_at, ended_at, close_reason, end_reason, connections,
 	served_ms, requests, failed, self_served, prompt_tokens, cached_tokens, completion_tokens, metered, credit,
-	withheld, agent, tier, target_user, target_host`
+	withheld, agent, tier, target_user, target_host, reported_host`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -124,13 +129,15 @@ func scanPilot(r rowScanner) (*Pilot, error) {
 	var p Pilot
 	var deadline, created string
 	var bound, first, conn, disc, seen, ended sql.NullString
+	var reported string
 	err := r.Scan(&p.ID, &p.Connector, &p.State, &deadline, &p.User, &p.Host, &p.Team, &p.account, &created, &bound,
 		&first, &conn, &disc, &seen, &ended, &p.CloseReason, &p.EndReason, &p.Connections, &p.servedMs, &p.Requests,
 		&p.Failed, &p.SelfServed, &p.Tokens.Prompt, &p.Tokens.Cached, &p.Tokens.Completion, &p.Metered, &p.Credit,
-		&p.Withheld, &p.Agent, &p.Tier, &p.TargetUser, &p.TargetHost)
+		&p.Withheld, &p.Agent, &p.Tier, &p.TargetUser, &p.TargetHost, &reported)
 	if err != nil {
 		return nil, err
 	}
+	p.ReportedHost = parseReportedHost(reported)
 	if t := parsePTime(sql.NullString{String: deadline, Valid: true}); t != nil {
 		p.Deadline = *t
 	}
@@ -141,6 +148,18 @@ func scanPilot(r rowScanner) (*Pilot, error) {
 		parsePTime(disc), parsePTime(seen), parsePTime(ended)
 	p.ServedSec = p.servedMs / 1000
 	return &p, nil
+}
+
+// parseReportedHost is a pilot's reported_host as stored: nil for none, an empty one or one that does not read.
+func parseReportedHost(s string) *protocol.ReportedHost {
+	if s == "" {
+		return nil
+	}
+	var h protocol.ReportedHost
+	if json.Unmarshal([]byte(s), &h) != nil || h.Empty() {
+		return nil
+	}
+	return &h
 }
 
 var errNoPilot = &taskErr{code: http.StatusNotFound, msg: "no such pilot"}
@@ -222,13 +241,26 @@ func (s *scienceDB) pilot(connector, id string) (*Pilot, error) {
 }
 
 // pilotHostCols are the columns pilotsByID reads: only what the host classes use (pilotReport), all of them
-// in the first schema's pilots or in migration 5, so that a daily copy from an older gateway reads too.
+// in the first schema's pilots or in migration 5, so that a daily copy from an older gateway reads too. The
+// connector's report on the machine (reported_host, migration 11) is read where the copy has it.
 const pilotHostCols = `id, connector, ext_host, agent, tier`
 
 // pilotsByID returns the pilots of ids that the database has, by id, with only their id, connector, host,
-// node software and tier filled (the host classes: hostclass).
+// node software, tier and, from a database with migration 11, what the connector reported about the machine
+// filled (the host classes: hostclass).
 func (s *scienceDB) pilotsByID(ids []string) (map[string]*Pilot, error) {
 	out := map[string]*Pilot{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	reported, err := s.pilotsHave("reported_host")
+	if err != nil {
+		return nil, s.fail("pilot read", "", err)
+	}
+	cols := pilotHostCols + ", ''"
+	if reported {
+		cols = pilotHostCols + ", reported_host"
+	}
 	for len(ids) > 0 {
 		batch := ids[:min(len(ids), 500)] // well under SQLite's bound on parameters
 		ids = ids[len(batch):]
@@ -237,18 +269,20 @@ func (s *scienceDB) pilotsByID(ids []string) (map[string]*Pilot, error) {
 			args[i] = id
 		}
 		ctx, cancel := pilotCtx()
-		rows, err := s.db.QueryContext(ctx, `SELECT `+pilotHostCols+` FROM pilots WHERE id IN (?`+strings.Repeat(",?", len(batch)-1)+`)`, args...)
+		rows, err := s.db.QueryContext(ctx, `SELECT `+cols+` FROM pilots WHERE id IN (?`+strings.Repeat(",?", len(batch)-1)+`)`, args...)
 		if err != nil {
 			cancel()
 			return nil, s.fail("pilot read", "", err)
 		}
 		for rows.Next() {
 			var p Pilot
-			if err := rows.Scan(&p.ID, &p.Connector, &p.Host, &p.Agent, &p.Tier); err != nil {
+			var rh string
+			if err := rows.Scan(&p.ID, &p.Connector, &p.Host, &p.Agent, &p.Tier, &rh); err != nil {
 				rows.Close()
 				cancel()
 				return nil, s.fail("pilot read", "", err)
 			}
+			p.ReportedHost = parseReportedHost(rh)
 			out[p.ID] = &p
 		}
 		err = rows.Err()
@@ -259,6 +293,15 @@ func (s *scienceDB) pilotsByID(ids []string) (map[string]*Pilot, error) {
 		}
 	}
 	return out, nil
+}
+
+// pilotsHave says whether the database's pilots table has column (a daily copy may be from an older gateway).
+func (s *scienceDB) pilotsHave(column string) (bool, error) {
+	ctx, cancel := pilotCtx()
+	defer cancel()
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('pilots') WHERE name = ?`, column).Scan(&n)
+	return n > 0, err
 }
 
 // pilotByCredential returns the pilot whose credential has hash h.
@@ -445,6 +488,38 @@ func (s *scienceDB) bindPilot(connector, id, user, host, team, account string, n
 		return nil, terr(http.StatusConflict, "pilot %s is bound to another user, host or team", id)
 	}
 	return p, nil
+}
+
+// setReportedHost keeps what connector said about the machine of its pilot id (cleaned, protocol.ReportedHost;
+// one that says nothing clears it). Only for a pilot that was bound: errNoPilot for none, 409 for one
+// never bound (still created, or ended unsent). The latest report stands.
+func (s *scienceDB) setReportedHost(connector, id string, h protocol.ReportedHost) error {
+	if !validPilotID(id) {
+		return errNoPilot
+	}
+	h = h.Clean()
+	v := ""
+	if !h.Empty() {
+		b, err := json.Marshal(h)
+		if err != nil {
+			return err
+		}
+		v = string(b)
+	}
+	ctx, cancel := pilotCtx()
+	defer cancel()
+	res, err := s.db.ExecContext(ctx, `UPDATE pilots SET reported_host = ? WHERE id = ? AND connector = ? AND bound_at IS NOT NULL`,
+		v, id, connector)
+	if err != nil {
+		return s.fail("pilot reported host", connector, err)
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		return nil
+	}
+	if _, err := s.pilot(connector, id); err != nil {
+		return err
+	}
+	return terr(http.StatusConflict, "pilot %s was never bound", id)
 }
 
 // pilotConnected marks a bound or disconnected pilot connected (or one still marked connected: the

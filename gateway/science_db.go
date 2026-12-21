@@ -236,6 +236,9 @@ var scienceMigrations = []string{
 	`ALTER TABLE pilots ADD COLUMN target_user TEXT NOT NULL DEFAULT '';
 	ALTER TABLE pilots ADD COLUMN target_host TEXT NOT NULL DEFAULT '';
 	CREATE INDEX pilots_by_target ON pilots (connector, target_user, target_host) WHERE target_host != '';`,
+	// 11: what a pilot's connector reported about its machine (pilots.go, setReportedHost): the cleaned
+	// protocol.ReportedHost as JSON, '' for none and for every pilot from before. Display only.
+	`ALTER TABLE pilots ADD COLUMN reported_host TEXT NOT NULL DEFAULT '';`,
 }
 
 // scienceDB is the open database.

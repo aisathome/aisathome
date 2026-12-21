@@ -119,6 +119,7 @@ pilots".
 | `POST /pilots/<pid>/bind` | `user`, `host`, `team` (the connector's ids) | `PilotAnswer`; `ended` at once (`end_reason` `host held: <rule>`) for a held host or user |
 | `POST /pilots/<pid>/reported` | `outcome`: `success`, `error`, `cancelled` or `expired` | `PilotAnswer`: the pilot has ended |
 | `GET /pilots/<pid>/credit` | none | `PilotCredit`: `final`, `final_at`, `credit` (once final), `withheld` |
+| `POST /pilots/<pid>/reported-host` | `ReportedHost`: `plan_class`, `app_version`, `platform`, `os`, `os_version`, `client_version`, `gpus` (`type`, `model`, `count`, `vram_mib`, `driver`), all optional; at most 16 KiB | 204; 409 for a pilot never bound; a gateway before it: 404. Kept cleaned as the pilot's `reported_host` (in `PilotAnswer`, not in `PilotList`): reported by the connector, not checked, display only |
 | `GET /requests` | none | `RequestList`: people's pending requests (`create_link`, `claim`, `show_password`, `set_email`), at most 50 |
 | `POST /requests/<rid>` | `RequestAnswer`: `ok` and `user`, `key`, `password`, or `error` and `reason` (`email_taken`) | `RequestResult` |
 | `GET /ban-notices` | none | `BanNoticeList` |

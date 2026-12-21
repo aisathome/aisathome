@@ -1,5 +1,5 @@
 {
   "schema": 1,
   "about": "The version of the gateway's science database (state_dir/science.db) that this commit's gateway writes: the number of its migrations (scienceMigrations in gateway/science_db.go), which is the database's PRAGMA user_version once this gateway has opened it. A gateway opens and migrates a database at this version or lower, and refuses to start on a higher one. Deployments read this file at the code commit they deploy, to know before a deploy or a rollback whether an existing database fits the build. A change that adds a migration raises science_schema_version by one (gateway/science_schema_test.go fails until it does). schema changes only when a field is renamed or removed or its meaning changes; new fields may be added without it.",
-  "science_schema_version": 10
+  "science_schema_version": 11
 }

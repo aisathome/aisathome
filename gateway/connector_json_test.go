@@ -124,6 +124,9 @@ func TestConnectorJSON(t *testing.T) {
 	connectorGolden(t, "pilot-create.json", createB, fix)
 	connectorGolden(t, "pilot-create-chat.json", createC, fix)
 	connectorGolden(t, "pilot-bind.json", connectorCall(t, h, 200, "POST", pilotsPath+"/"+b+"/bind", connectorBody(t, "bind-request.json")), fix)
+	if out := connectorCall(t, h, 204, "POST", pilotsPath+"/"+b+"/reported-host", connectorBody(t, "reported-host-request.json")); len(out) != 0 {
+		t.Errorf("reported host: %s", out)
+	}
 
 	since := r.clock()
 	if ok, err := r.g.sci.pilotConnected(b, "aisathome-node/0.9.0", since); !ok || err != nil {

@@ -11,6 +11,7 @@
 //	POST /v1/connectors/{id}/pilots/{pid}/bind       {"user", "host", "team"}: who runs it
 //	POST /v1/connectors/{id}/pilots/{pid}/reported   {"outcome"}: the work item is done; the pilot ends
 //	GET  /v1/connectors/{id}/pilots/{pid}/credit     its final credit, or not yet
+//	POST /v1/connectors/{id}/pilots/{pid}/reported-host  what the connector knows of its machine (display only)
 //	GET  /v1/connectors/{id}/requests                people's pending requests (connector_requests.go)
 //	POST /v1/connectors/{id}/requests/{rid}          a request's result
 //	GET  /v1/connectors/{id}/ban-notices             users of accounts banned with a rule, to be told once
@@ -433,6 +434,7 @@ func (g *Gateway) connectorRoutes(mux *http.ServeMux) {
 	mux.HandleFunc(route("POST", protocol.ConnectorBindPath), g.handlePilotBind)
 	mux.HandleFunc(route("POST", protocol.ConnectorReportedPath), g.handlePilotReported)
 	mux.HandleFunc(route("GET", protocol.ConnectorCreditPath), g.handlePilotCredit)
+	mux.HandleFunc(route("POST", protocol.ConnectorReportedHostPath), hostsAPI{g}.reportedHost)
 	mux.HandleFunc(route("POST", "/users/{user}/operator-terms"), g.handleConnectorTerms) // chatrules.go; no connector here calls it
 	mux.HandleFunc(route("GET", protocol.ConnectorRequestsPath), g.handleRequestList)
 	mux.HandleFunc(route("POST", protocol.ConnectorRequestPath), g.handleRequestResult)
@@ -528,6 +530,9 @@ func (g *Gateway) handlePilotList(w http.ResponseWriter, r *http.Request) {
 	out := protocol.PilotList{Pilots: make([]protocol.Pilot, len(ps))}
 	for i, p := range ps {
 		out.Pilots[i] = g.pilotView(p)
+		// Not in the list: 500 reports of up to ReportedHostBodyMax each would outgrow what a connector
+		// reads of one answer. GET .../pilots/{pid} has it.
+		out.Pilots[i].ReportedHost = nil
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -599,6 +604,26 @@ func (g *Gateway) handlePilotBind(w http.ResponseWriter, r *http.Request) {
 	}
 	g.log.Info("pilot bound", "connector", c.ID, "pilot", pid)
 	writeJSON(w, http.StatusOK, protocol.PilotAnswer{Pilot: g.pilotView(p)})
+}
+
+// reportedHost is POST /v1/connectors/{id}/pilots/{pid}/reported-host: what the connector says about a bound
+// pilot's machine (protocol.ReportedHost), reported, not checked, kept for display only (pilots.go). 204. On
+// hostsAPI, the other call about the connector's machines, so the Gateway gets no method for it.
+func (h hostsAPI) reportedHost(w http.ResponseWriter, r *http.Request) {
+	g := h.g
+	c := g.connectorFor(w, r)
+	if c == nil {
+		return
+	}
+	var body protocol.ReportedHost
+	if !decodeTaskBody(w, r, protocol.ReportedHostBodyMax, &body) {
+		return
+	}
+	if err := g.sci.setReportedHost(c.ID, r.PathValue("pid"), body); err != nil {
+		taskError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (g *Gateway) handlePilotReported(w http.ResponseWriter, r *http.Request) {

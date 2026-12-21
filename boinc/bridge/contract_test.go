@@ -20,6 +20,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -109,6 +110,10 @@ func utc(y int, m time.Month, d, h, min int) time.Time {
 	return time.Date(y, m, d, h, min, 0, 0, time.UTC)
 }
 
+// contractHost is the reported host in the golden files: what reported() makes of a BOINC 8.2 host.
+var contractHost = hostRecord{HostInfo: HostInfo{OS: "Microsoft Windows", Misc: misc("NVIDIA GeForce RTX 4060 Ti", 16380, "57260")},
+	OSVersion: "Professional x64 Edition, (10.00.22631.00)", PlanClass: "cuda_std", VersionNum: 113, Platform: "windows_x86_64"}.reported().Clean()
+
 func TestConnectorContract(t *testing.T) {
 	c, gw := newContractGW(t)
 	ctx := context.Background()
@@ -151,6 +156,12 @@ func TestConnectorContract(t *testing.T) {
 	if err != nil || p.ID != b || p.State != protocol.PilotBound || p.User != "6" || p.Host != "8" || p.Team != "3" || p.EndReason != "" {
 		t.Errorf("bind: %+v %v", p, err)
 	}
+	c.answer(204, "error.json") // 204: no body goes out
+	err = gw.ReportHost(ctx, b, contractHost)
+	c.want("POST", base+"/pilots/"+b+"/reported-host", "reported-host-request.json")
+	if err != nil {
+		t.Errorf("reported host: %v", err)
+	}
 	c.answer(200, "pilot-reported.json")
 	err = gw.Reported(ctx, b, "success")
 	c.want("POST", base+"/pilots/"+b+"/reported", "reported-request.json")
@@ -170,6 +181,9 @@ func TestConnectorContract(t *testing.T) {
 	c.want("GET", base+"/pilots/"+b, "")
 	if err != nil || p.ID != b || p.State != protocol.PilotEnded || p.Bound == nil || p.User != "6" || p.Host != "8" {
 		t.Errorf("pilot: %+v %v", p, err)
+	}
+	if p.ReportedHost == nil || !reflect.DeepEqual(*p.ReportedHost, contractHost) {
+		t.Errorf("pilot's reported host: %+v, want %+v", p.ReportedHost, contractHost)
 	}
 	if _, err := gw.Pilot(ctx, "p-00000000000a"); err == nil {
 		t.Error("no error for an answer about another pilot")

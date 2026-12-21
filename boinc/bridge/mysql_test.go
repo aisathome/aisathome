@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/protocol"
 	"github.com/go-sql-driver/mysql"
 )
 
@@ -24,13 +26,15 @@ CREATE TABLE result (id integer NOT NULL AUTO_INCREMENT, workunitid integer NOT 
   outcome integer NOT NULL, validate_state integer NOT NULL, hostid integer NOT NULL, userid integer NOT NULL,
   teamid integer NOT NULL, appid integer NOT NULL, name varchar(254) NOT NULL, opaque double NOT NULL DEFAULT 0,
   sent_time integer NOT NULL DEFAULT 0, report_deadline integer NOT NULL DEFAULT 0, elapsed_time double NOT NULL DEFAULT 0,
-  PRIMARY KEY (id), KEY res_app_state (appid, server_state), KEY res_wuid (workunitid), KEY res_hostid_id (hostid, id DESC));
+  app_version_num integer NOT NULL DEFAULT 0, app_version_id integer NOT NULL DEFAULT 0, PRIMARY KEY (id),
+  KEY res_app_state (appid, server_state), KEY res_wuid (workunitid), KEY res_hostid_id (hostid, id DESC));
 CREATE TABLE user (id integer NOT NULL AUTO_INCREMENT, email_addr varchar(254) NOT NULL, PRIMARY KEY (id), UNIQUE KEY (email_addr));
 CREATE TABLE host (id integer NOT NULL AUTO_INCREMENT, rpc_time integer NOT NULL DEFAULT 0, serialnum varchar(254) NOT NULL DEFAULT '',
-  os_name varchar(254) NOT NULL DEFAULT '', misc text NOT NULL, PRIMARY KEY (id));
+  os_name varchar(254) NOT NULL DEFAULT '', os_version varchar(254) NOT NULL DEFAULT '', misc text NOT NULL, PRIMARY KEY (id));
 CREATE TABLE platform (id integer NOT NULL AUTO_INCREMENT, name varchar(191) NOT NULL, deprecated tinyint NOT NULL DEFAULT 0, PRIMARY KEY (id));
 CREATE TABLE app_version (id integer NOT NULL AUTO_INCREMENT, appid integer NOT NULL, platformid integer NOT NULL,
-  deprecated tinyint NOT NULL DEFAULT 0, plan_class varchar(128) NOT NULL DEFAULT '', beta tinyint NOT NULL DEFAULT 0, PRIMARY KEY (id));
+  deprecated tinyint NOT NULL DEFAULT 0, plan_class varchar(128) NOT NULL DEFAULT '', beta tinyint NOT NULL DEFAULT 0,
+  version_num integer NOT NULL DEFAULT 0, PRIMARY KEY (id));
 `
 
 func testDB(t *testing.T) *sql.DB {
@@ -275,5 +279,47 @@ func TestMySQLHostCensus(t *testing.T) {
 	slices.SortFunc(vs, func(a, b AppVersion) int { return strings.Compare(a.Platform, b.Platform) })
 	if err != nil || len(vs) != 2 || vs[0] != (AppVersion{"cuda_big", "windows_x86_64", true}) || vs[1] != (AppVersion{"cuda_big", "x86_64-pc-linux-gnu", false}) {
 		t.Fatalf("app versions %+v %v", vs, err)
+	}
+}
+
+// The reported host's read: the host of the pilot's result and the app version it was sent with; an anonymous
+// platform's result (no app version row) has its version number only; no result, or another batch's: none.
+func TestMySQLReportedHost(t *testing.T) {
+	db := testDB(t)
+	exec := func(q string, a ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, a...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO app (id, name) VALUES (2, 'pilot')")
+	exec(`INSERT INTO host (id, os_name, os_version, serialnum, misc) VALUES (9, 'Microsoft Windows', 'Professional x64 Edition', '', ?),
+		(10, 'Linux', 'Ubuntu 24.04.1 LTS', '[BOINC|7.24.1][CUDA|NVIDIA GeForce RTX 3090|1|24576MB|57260|300]', '')`,
+		misc("NVIDIA GeForce RTX 4060 Ti", 16380, "57260"))
+	exec("INSERT INTO platform (id, name) VALUES (1, 'x86_64-pc-linux-gnu'), (2, 'windows_x86_64')")
+	exec("INSERT INTO app_version (id, appid, platformid, plan_class, version_num) VALUES (5, 2, 2, 'cuda_std', 113)")
+	exec(`INSERT INTO workunit (id, appid, name, batch) VALUES (1, 2, 'p-000000000001', 1), (2, 2, 'p-000000000002', 1),
+		(3, 2, 'p-000000000003', 1), (4, 2, 'p-000000000004', 2)`)
+	exec(`INSERT INTO result (workunitid, server_state, outcome, validate_state, hostid, userid, teamid, appid, name, app_version_id, app_version_num) VALUES
+		(1, ?, 0, 0, 9, 1, 0, 2, 'r1', 5, 113), (2, ?, 0, 0, 10, 1, 0, 2, 'r2', -1, 112), (4, ?, 0, 0, 9, 1, 0, 2, 'r4', 5, 113)`,
+		ServerStateInProgress, ServerStateInProgress, ServerStateInProgress)
+	m := NewMySQL(db, 1, "pilot")
+	ctx := t.Context()
+	h, ok, err := m.ReportedHost(ctx, "p-000000000001")
+	want := protocol.ReportedHost{PlanClass: "cuda_std", AppVersion: "113", Platform: "windows_x86_64", OS: "Microsoft Windows",
+		OSVersion: "Professional x64 Edition", Client: "8.2.4",
+		GPUs: []protocol.ReportedGPU{{Type: "nvidia", Model: "NVIDIA GeForce RTX 4060 Ti", Count: 1, VRAMMiB: 16380, Driver: "57260"}}}
+	if err != nil || !ok || !reflect.DeepEqual(h, want) {
+		t.Fatalf("host 9: %+v %v %v", h, ok, err)
+	}
+	h, ok, err = m.ReportedHost(ctx, "p-000000000002")
+	if err != nil || !ok || h.PlanClass != "" || h.AppVersion != "112" || h.Platform != "" || h.Client != "7.24.1" ||
+		len(h.GPUs) != 1 || h.GPUs[0].Model != "NVIDIA GeForce RTX 3090" {
+		t.Fatalf("anonymous platform, older client: %+v %v %v", h, ok, err)
+	}
+	for _, name := range []string{"p-000000000003", "p-000000000004", "p-000000000099"} {
+		if h, ok, err := m.ReportedHost(ctx, name); err != nil || ok {
+			t.Errorf("%s: %+v %v %v", name, h, ok, err)
+		}
 	}
 }
