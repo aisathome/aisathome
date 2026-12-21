@@ -1027,6 +1027,7 @@ aisathome-gateway accounts host-clear boinc host 11 # lift a connector's hold on
 aisathome-gateway accounts guard-log [n-1a2b3c4d] # recent stops, holds and flags with what matched (14 days)
 aisathome-gateway accounts node-checks [7] [n-1a2b3c4d] # answer checks and signals per node over the last days
 aisathome-gateway accounts node-failures [7] [n-1a2b3c4d] # how attempts ended per node and model (tier): cut, context exceeded, parse errors, failures, refusals
+aisathome-gateway accounts rules [7] [-rates 150,200,250] # every check: mode, limits, what it flagged; the speed what-if; model check coverage
 aisathome-gateway accounts routing own-only       # emergency: every request, waiting ones too, only to its sender's own nodes (no stranger's node serves anything, science neither); "any" to undo
 aisathome-gateway accounts ban gh:12345           # also deletes the account's node tokens
 aisathome-gateway accounts ban gh:12345 "the terms of use, 4.2: keeping prompts" # with the rule: its BOINC users get one email ("Ban emails")
@@ -1076,6 +1077,43 @@ next is the switch `verify.mode`:
 
 All keys are optional (the reasoning values shown are the defaults, the installer's;
 `node_reasoning_budget: -1` checks only budgets a request sets). The public wording is "spot-checked".
+
+**Checks and rules** (`gateway/rules_ops.go`, `gateway/internal/rulestats`). To decide when and at
+which limits to enforce, the operations page's card "Checks and rules" and `accounts rules [days]
+[-rates 150,200,250]` show every answer check and the model check: its mode, its limits as the gateway
+loaded them, what it would catch, and over a window (7 days on the page, from the hour 7 days back;
+the command's days likewise) the answers checked (those that can earn credit) and flagged, with the
+distinct nodes and accounts. An account is told by the node's id, as the gateway assigns them: an
+account's node (`n-`) and a pilot (`p-`, whose account may be one a connector made for a user not linked
+yet) count under their operator; a node without an account (`a-`, its operator a pseudonym) and a node
+on a config token (any other id, its operator a label) count under none. For `speed` the flags are computed again at the
+current limits from each record's tokens and time (the count recorded when checked is shown when it
+differs); the other two rules' limits are each request's, so their flags are the recorded `checks`.
+For `speed` it also shows a **what-if**: the answers, nodes and accounts that would fail at other rates
+(default 150, 200 and 250 tok/s; `?rates=` on the page, `-rates` for the command) and at the current
+one, at the current burst; the share of answers inside the burst (they can never fail); and the highest
+rate an answer needed, `(output - speed_burst) / seconds`, its maximum and 99th percentile over all the
+answers checked. The output is the record's `tokens.completion`, except for an answer cut at
+`max_tokens`, whose count is capped there: then the least count that rounds to `signals.tps` over
+`usage.duration_ms` (the check's own count to a tenth of a token per second), so the what-if never fails
+an answer the check passed; a live answer uses the check's own count. The trade-off: after a restart
+and in the command, such an answer that failed by less than that rounding (a tenth of a token per
+second) can count as passing. So no field was added to the usage record. The record keeps no mode
+either: a rule's answers are those it runs on under the config in force (none when `verify.mode` is
+off, or for the two token rules without `tokenizer_file`). The reasoning-budget rule runs only on
+answers with thinking on and a budget in force; the record keeps neither the budget nor thinking off, so
+its answers are those with reasoning tokens counted (`signals.reasoning`), and with
+`node_reasoning_budget: -1` (only budgets a request sets) the card says it cannot tell. The command
+counts the usage log lines that are not a record and says how many it skipped. Nodes
+without an account are held on a failed model check whatever `withhold` says (their admission). For the model check
+it shows the **coverage**: of the nodes that answered in the window, were seen by the check in it or
+are online (the page), how many have a check in it and which never had one, the checks in it that
+passed, failed or could not be judged (of each node's latest 25), and the probe prompts never
+answered, all time (the check keeps no times for them; a pilot that leaves or is preempted leaves its
+probes unanswered). The page's window is filled from the usage log at start and from each answer
+after, in memory, by the hour; per hour it keeps the 4,096 largest needed rates and 65,536 nodes and
+accounts, beyond which the counts are lower bounds and say so. The card and the command change
+nothing.
 
 **Signals** (`gateway/signals.go`, `discard.go`): each usage record also carries `task` (the
 `X-Aisathome-Task` a project's request named, a well-formed task name) and `signals`: `tps` (output tokens per second

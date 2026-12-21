@@ -99,6 +99,14 @@ const accountsUsage = `usage: aisathome-gateway accounts [-config gateway.json |
                        state_dir): answers, cut at max_tokens or at the context, context
                        exceeded, tool calls the engine could not parse, bad tool calls, other
                        failures by category, and requests refused before any node; counts only
+  rules [days] [-rates 150,200,250]
+                       every answer check and the model check: its mode and limits as the
+                       config loads them, and over the last days (default 7) the answers
+                       checked and flagged, with distinct nodes and accounts; the speed
+                       rule's what-if at other rates (default 150,200,250 tok/s), the share
+                       inside the burst and the highest rate an answer needed; the model
+                       check's coverage (needs -config with usage_log; state_dir for the
+                       model check's results). Shows, changes nothing
   credit-adjust        the credit corrections: applied (as of the gateway's last save) and
                        pending (needs -config with state_dir)
   credit-adjust <node> <credit> "<reason>"
@@ -188,6 +196,7 @@ var accountsCommands = []accountsCommand{
 	{name: "node-checks", needs: needUsageLog, missing: "node-checks needs -config with a usage_log", run: accountsNodeChecks},
 	{name: "node-failures", needs: needStateDir,
 		missing: "node-failures needs -config with a state_dir: the gateway keeps its failure counts there", run: accountsNodeFailures},
+	{name: "rules", needs: needUsageLog, missing: "rules needs -config with a usage_log (and a state_dir for the model check)", run: accountsRules},
 	{name: "credit-adjust", needs: needStateDir,
 		missing: "credit-adjust needs -config with a state_dir: the gateway keeps its ledger there", run: accountsCreditAdjust},
 	{name: "routing", args: exactArgs(1), run: accountsRouting},
