@@ -154,6 +154,9 @@ func (r *pilotRun) testedWithUse(ctx context.Context) (sp setup.Speed, over bool
 		var use []any
 		if use, werr = stop(); werr == nil {
 			log.Info("gpu use during the speed test", use...)
+			if mib, ok := attrMiB(use, "others_vram_mib"); ok {
+				r.othersDuring = mib
+			}
 		}
 	}
 	if werr != nil {
@@ -194,6 +197,26 @@ func (r *pilotRun) logFree(ctx context.Context, when string) {
 		return
 	}
 	r.log.Info("gpu memory offered to a new process", "when", when, "free_mib", d.FreeMiB, "total_mib", d.TotalMiB)
+}
+
+// attrMiB is the value of the log attribute name in a (key, value pairs), a number of MiB; false
+// without it.
+func attrMiB(a []any, name string) (int, bool) {
+	for i := 0; i+1 < len(a); i += 2 {
+		if a[i] != name {
+			continue
+		}
+		switch v := a[i+1].(type) {
+		case float64:
+			if v >= 0 && v < math.MaxInt32 {
+				return int(math.Round(v)), true
+			}
+		case int:
+			return v, v >= 0
+		}
+		return 0, false
+	}
+	return 0, false
 }
 
 // gpuStop ends a watch and returns its log attributes.

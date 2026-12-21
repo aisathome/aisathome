@@ -60,8 +60,9 @@ func wrapperLayout(t *testing.T, job string) (slot, project string) {
 	return slot, project
 }
 
-// runWrapper runs the wrapper in slot with the work unit's arguments, as the client would.
-func runWrapper(t *testing.T, wrapper, slot string, timeout time.Duration, args ...string) (time.Duration, string) {
+// runWrapper runs the wrapper in slot with the work unit's arguments, as the client would; it returns how
+// long it ran, its output and its exit code.
+func runWrapper(t *testing.T, wrapper, slot string, timeout time.Duration, args ...string) (time.Duration, string, int) {
 	t.Helper()
 	c := exec.Command(wrapper, args...)
 	c.Dir = slot
@@ -73,12 +74,12 @@ func runWrapper(t *testing.T, wrapper, slot string, timeout time.Duration, args 
 	}()
 	select {
 	case out := <-done:
-		return time.Since(start), string(out)
+		return time.Since(start), string(out), c.ProcessState.ExitCode()
 	case <-time.After(timeout):
 		c.Process.Kill()
 		t.Fatalf("the wrapper did not end within %s", timeout)
 	}
-	return 0, ""
+	return 0, "", 0
 }
 
 func TestWindowsWrapper(t *testing.T) {
@@ -98,7 +99,7 @@ func TestWindowsWrapper(t *testing.T) {
 	// and after PrepareEnv it can use the network.
 	t.Run("job-windows.xml", func(t *testing.T) {
 		slot, project := wrapperLayout(t, string(job))
-		took, out := runWrapper(t, wrapper, slot, 2*time.Minute, "--passthrough_child", "--tier", "big")
+		took, out, _ := runWrapper(t, wrapper, slot, 2*time.Minute, "--passthrough_child", "--tier", "big")
 		t.Logf("wrapper (%s):\n%s", took, out)
 		b, err := os.ReadFile(filepath.Join(slot, "probe.json"))
 		if err != nil {
@@ -158,7 +159,7 @@ func TestWindowsWrapper(t *testing.T) {
 	t.Run("time limit", func(t *testing.T) {
 		slot, _ := wrapperLayout(t, `<job_desc><task><application>aisathome-node</application>`+
 			`<command_line>sleep</command_line><time_limit>3</time_limit></task></job_desc>`)
-		took, out := runWrapper(t, wrapper, slot, 45*time.Second)
+		took, out, _ := runWrapper(t, wrapper, slot, 45*time.Second)
 		t.Logf("wrapper (%s):\n%s", took, out)
 		b, _ := os.ReadFile(filepath.Join(slot, "probe.json"))
 		if string(b) != `"sleeping"` {
@@ -171,6 +172,45 @@ func TestWindowsWrapper(t *testing.T) {
 		errTxt, _ := os.ReadFile(filepath.Join(slot, "stderr.txt"))
 		if !strings.Contains(out+string(errTxt), "reached time limit") {
 			t.Errorf("the wrapper did not report the time limit:\n%s\n%s", out, errTxt)
+		}
+	})
+	// A slow pilot postpones its task (node/pilot, postpone.go): it ends the wrapper with code 0 before it
+	// exits, so the wrapper writes no finish file and its checkpoint says its task is not done, and the
+	// client, which looks for the finish file first, takes the postponement. Started again after the delay
+	// (the client removes the postponement first), the wrapper runs the pilot again, and then finishes.
+	t.Run("postpone", func(t *testing.T) {
+		slot, project := wrapperLayout(t, `<job_desc><task><application>aisathome-node</application>`+
+			`<command_line>postpone</command_line></task></job_desc>`)
+		// As the client runs it: from the project folder, beside the pilot (the probe), which ends only
+		// a wrapper there.
+		b, err := os.ReadFile(wrapper)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wrapper := filepath.Join(project, "wrapper_test.exe")
+		if err := os.WriteFile(wrapper, b, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		probe := func() string {
+			b, _ := os.ReadFile(filepath.Join(slot, "probe.json"))
+			return string(b)
+		}
+		exists := func(name string) bool {
+			_, err := os.Stat(filepath.Join(slot, name))
+			return err == nil
+		}
+		took, out, code := runWrapper(t, wrapper, slot, time.Minute)
+		t.Logf("wrapper (%s, code %d):\n%s", took, code, out)
+		cp, _ := os.ReadFile(filepath.Join(slot, "wrapper_checkpoint.txt"))
+		if p := probe(); p != `"ended"` || code != 0 || exists("boinc_finish_called") || !exists("boinc_temporary_exit") || !strings.HasPrefix(string(cp), "0 ") {
+			t.Fatalf("probe %s, code %d, finish file %v, postponement %v, checkpoint %q: want \"ended\", 0, none, there, 0 tasks done",
+				p, code, exists("boinc_finish_called"), exists("boinc_temporary_exit"), cp)
+		}
+		os.Remove(filepath.Join(slot, "boinc_temporary_exit"))
+		took, out, code = runWrapper(t, wrapper, slot, time.Minute)
+		t.Logf("wrapper again (%s, code %d):\n%s", took, code, out)
+		if p := probe(); p != `"ran again"` || code != 0 || !exists("boinc_finish_called") {
+			t.Errorf("probe %s, code %d, finish file %v: want \"ran again\", 0, there", p, code, exists("boinc_finish_called"))
 		}
 	})
 }

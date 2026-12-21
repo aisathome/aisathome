@@ -3,7 +3,9 @@
 // whether the network works after pilot.PrepareEnv, into probe.json in its working folder (the
 // slot). With "sleep" as its first argument it instead waits a minute, writing "interrupted" into
 // probe.json if a console event or signal reaches it first (it does not: the wrapper ends a task
-// with TerminateProcess).
+// with TerminateProcess). With "postpone" it postpones the task as a slow pilot does on Windows: the
+// postponement in the slot, then the wrapper ended (pilot.EndWrapper), and "ended" or the error in
+// probe.json; run again after that (the client's restart), it writes "ran again".
 //
 // SPDX-License-Identifier: Apache-2.0
 package main
@@ -37,6 +39,20 @@ func main() {
 			os.WriteFile("probe.json", []byte(`"interrupted"`), 0o644)
 		case <-time.After(time.Minute):
 		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "postpone" {
+		if _, err := os.Stat("probe.json"); err == nil {
+			os.WriteFile("probe.json", []byte(`"ran again"`), 0o644)
+			return
+		}
+		os.WriteFile("boinc_temporary_exit", []byte("60\nslow\n"), 0o644)
+		res := "ended"
+		if err := pilot.EndWrapper(os.Getppid()); err != nil {
+			res = err.Error()
+		}
+		b, _ := json.Marshal(res)
+		os.WriteFile("probe.json", b, 0o644)
 		return
 	}
 	p := probe{Args: os.Args[1:], Env: os.Environ()}

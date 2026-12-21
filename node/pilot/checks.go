@@ -291,6 +291,51 @@ const (
 type speedPass struct {
 	TPS float64   `json:"tps"`
 	At  time.Time `json:"at"`
+	// A refusal's: the memory other programs held on the card, in MiB, and when it was counted (othersDuring,
+	// othersBefore); none when it was not counted or was less than othersMaterialMiB (othersOn).
+	OthersMiB  int    `json:"others_mib,omitempty"`
+	OthersWhen string `json:"others_when,omitempty"`
+}
+
+// othersMaterialMiB is the least memory of other programs on the card that a refusal names: below it is
+// a desktop's, and no reason for a slow card.
+const othersMaterialMiB = 1024
+
+// When the other programs' memory was counted: during the speed test, by the operating system per
+// process, or before the engine loaded the model, as the memory the card did not offer then.
+const (
+	othersDuring = "during"
+	othersBefore = "before"
+)
+
+// othersOn is the memory other programs held on the card dev for a refusal, and when it was counted
+// (speedPass.OthersWhen); 0 and "" when it was not counted or is not material. during is their memory
+// during the speed test, -1 when the system does not count it per process: Windows does (gpuinst.go);
+// Linux's sysfs counts the card's memory only, the engine's included (gpuuse_linux.go), and CUDA is not
+// watched. Without it, it is what the card's listing before the engine loaded did not offer (total minus
+// free, chooseTier's Device): every program's but the engine's, which did not run yet.
+func othersOn(during int, dev Device) (int, string) {
+	mib, when := during, othersDuring
+	if during < 0 {
+		mib, when = dev.TotalMiB-dev.FreeMiB, othersBefore
+	}
+	if mib < othersMaterialMiB || dev.TotalMiB <= 0 {
+		return 0, ""
+	}
+	return mib, when
+}
+
+// gb is MiB in GB with one decimal, as a card's memory is written (16 GB).
+func gb(mib int) string { return strconv.FormatFloat(float64(mib)/1024, 'f', 1, 64) }
+
+// othersAdvice is a refusal's advice to the volunteer: with the other programs' memory on the card of
+// totalMiB when it was counted, else as it always was.
+func (p speedPass) othersAdvice(totalMiB int) string {
+	if p.OthersMiB <= 0 || totalMiB <= 0 || (p.OthersWhen != othersDuring && p.OthersWhen != othersBefore) {
+		return "If other programs used the GPU during the test, or its clocks or power limit are lowered, undo that"
+	}
+	return fmt.Sprintf("Other programs used %s GB of the card's %s GB of memory %s the test: close them (a game, a browser, "+
+		"another GPU task), or undo lowered clocks or power limits", gb(p.OthersMiB), gb(totalMiB), p.OthersWhen)
 }
 
 // speedKey names one card, tier and engine for the cache. Of several identical AMD cards each has its
@@ -486,20 +531,18 @@ func rememberSpeed(dir, key string, p speedPass, forget string) error {
 	return writeCache(dir, speedCacheFile, b)
 }
 
-// slowError is the refusal of a card below the speed floor.
-func slowError(d Device, s setup.Speed, minTPS float64) error {
-	return fmt.Errorf("the GPU (%s) writes %.1f tokens/s after a %d-token prompt; the network needs at least %g. "+
-		"If other programs used the GPU during the test, or its clocks or power limit are lowered, undo that",
-		d.Desc, s.TPS, s.PromptTokens, minTPS)
+// slowError is the refusal of a card below the speed floor; p is the refusal as it is remembered.
+func slowError(d Device, s setup.Speed, p speedPass, minTPS float64) error {
+	return fmt.Errorf("the GPU (%s) writes %.1f tokens/s after a %d-token prompt; the network needs at least %g. %s",
+		d.Desc, s.TPS, s.PromptTokens, minTPS, p.othersAdvice(d.TotalMiB))
 }
 
 // slowAgainError is the refusal of a card that was below the speed floor at its test at p.At: no new
 // test before slowCacheFor has passed.
 func slowAgainError(d Device, p speedPass, minTPS float64) error {
 	return fmt.Errorf("the GPU (%s) wrote %.1f tokens/s at its speed test at %s; the network needs at least %g. "+
-		"It is tested again from %s. If other programs used the GPU during the test, or its clocks or power "+
-		"limit are lowered, undo that", d.Desc, p.TPS, p.At.UTC().Format(time.RFC3339), minTPS,
-		p.At.Add(slowCacheFor).UTC().Format(time.RFC3339))
+		"It is tested again from %s. %s", d.Desc, p.TPS, p.At.UTC().Format(time.RFC3339), minTPS,
+		p.At.Add(slowCacheFor).UTC().Format(time.RFC3339), p.othersAdvice(d.TotalMiB))
 }
 
 // syncBuffer is a bytes.Buffer that one goroutine may write while another reads a copy.
