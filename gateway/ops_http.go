@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/capprobe"
 	"github.com/aisathome/aisathome/gateway/internal/taskq"
 	"github.com/aisathome/aisathome/node/modelcheck"
 )
@@ -135,6 +136,7 @@ type opsData struct {
 	Error       string // a clear that failed
 	ProjectList []string
 	ModelCheck  *opsModelCheck // nil: the model check is off
+	Capacity    *capprobe.Card // nil: the capacity probe is off (modelcheck.go)
 	Replay      *opsReplay     // nil: the replay checks are off (replay_ops.go)
 	Checks      []opsCheck     // answer checks and signals per node since the start (verify.go)
 	CheckMode   string
@@ -428,6 +430,9 @@ func (g *Gateway) opsData(project string, now time.Time) opsData {
 	}
 	g.opsTasks(&d, project, now)
 	d.ModelCheck = g.opsModelCheck(connected, now)
+	if g.mc != nil && g.mc.capCfg != nil {
+		d.Capacity = capprobe.NewCard(g.mc.snapshot().Capacity, g.mc.capMode(), func(id string) bool { return connected[id] }, ago, now)
+	}
 	d.Replay = opsReplayCard(g, connected, now)
 	d.Funnel = g.opsFunnel(now)
 	return d
@@ -689,6 +694,7 @@ Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release 
 <td data-label="Checks">{{.Checks}}</td><td data-label="Largest KL" class="num">{{.WorstKL}}</td><td data-label="Flips" class="num">{{.Flips}}</td>
 <td data-label="Last check">{{.Last}}</td><td data-label="No answer" class="num">{{.Dropped}}</td></tr>{{end}}</table></div>
 {{else}}<p class="mut">No node checked yet.</p>{{end}}</div>{{end}}
+{{template "capacity" .Capacity}}
 {{template "replay" .}}
 <div class="card" id="checks"><h2>Answer checks</h2>
 <p class="mut small">Since the gateway started, mode <strong data-mode>{{.CheckMode}}</strong>: answers that failed a check (too fast, reasoning past its budget, output past max_tokens; in enforce mode they earn nothing) and the signals that are compared with our own nodes, never a verdict alone. Over days: <code>aisathome-gateway accounts node-checks</code>.</p>
@@ -706,4 +712,5 @@ Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release 
 <td data-label="By link" class="num" data-links>{{.Links}}{{if .OwnLinks}} <span class="mut small">({{.OwnLinks}} own)</span>{{end}}</td><td data-label="No account linked" class="num" data-anon-linked>{{.AnonLinked}}</td>
 <td data-label="First connect" class="num" data-first>{{.FirstConnect}}{{if .OwnFirst}} <span class="mut small">({{.OwnFirst}} own)</span>{{end}}</td>
 {{else}}<td data-label="No account" class="num mut">–</td><td data-label="To an account" class="num mut">–</td><td data-label="By link" class="num mut">–</td><td data-label="No account linked" class="num mut">–</td><td data-label="First connect" class="num mut">–</td>{{end}}</tr>{{end}}
-{{define "replay"}}`+opsReplayTmpl+`{{end}}`)
+{{define "replay"}}`+opsReplayTmpl+`{{end}}
+{{define "capacity"}}`+capprobe.CardTemplate+`{{end}}`)

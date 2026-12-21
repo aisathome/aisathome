@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -79,8 +80,10 @@ const accountsUsage = `usage: aisathome-gateway accounts [-config gateway.json |
                        days) with what matched: a piece of the node's answer, secrets redacted;
                        as of the gateway's last save (every 5 s; needs -config with state_dir)
   model-check [node]   the model check's result per node (pass, suspect, fail, unknown), with each
-                       node's latest checks (KL, confident flips, the secret prompts' ids), as of
-                       the gateway's last save (every 5 s; needs -config with state_dir)
+                       node's latest checks (KL, confident flips, the secret prompts' ids), and the
+                       capacity probe's per node or pilot host (pass, fail, slow, pending: prompt
+                       size, prefill time), as of the gateway's last save (every 5 s; needs
+                       -config with state_dir)
   replay-check [node]  the replay checks of science answers: per model what was replayed and its
                        cost (kept, sent, compared, positions, KL per replay, reference time),
                        and per node its result, with a node's latest replays (request ids,
@@ -710,7 +713,60 @@ func printModelCheck(out io.Writer, st *gateway.ModelCheckState, node string, no
 			fmt.Fprintln(out)
 		}
 	}
+	printCapacity(out, st, node)
 	return nil
+}
+
+// printCapacity prints the capacity probe's records (all, or node's one with its attempts); nothing
+// while there are none.
+func printCapacity(out io.Writer, st *gateway.ModelCheckState, node string) {
+	keys := make([]string, 0, len(st.Capacity))
+	for k, r := range st.Capacity {
+		if node == "" || (st.Nodes[node] != nil && st.Nodes[node].CapacityKey == k) || r.Node == node {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	sort.Strings(keys)
+	fmt.Fprintln(out, "\ncapacity probe (a pilot's per BOINC host, agent and model):")
+	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "NODE OR HOST\tAGENT\tMODEL\tRESULT\tJUDGED\tNO ANSWER\tPROMPT TOKENS\tPREFILL\tLAST NODE")
+	for _, k := range keys {
+		r := st.Capacity[k]
+		where, res := r.Node, r.Result()
+		if r.Host != "" {
+			where = r.Host
+		}
+		if !r.Final() {
+			res += " (open)"
+		}
+		prompt, prefill := "-", "-"
+		if n := len(r.Attempts); n > 0 {
+			a := r.Attempts[n-1]
+			prompt = fmt.Sprintf("%d/%d", a.PromptTokens, r.Ctx)
+			if !a.Counted {
+				prompt += "~"
+			}
+			prefill = fmt.Sprintf("%.1fs %.0f tok/s", float64(a.PrefillMs)/1000, a.PrefillTPS)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\n", where, cmp.Or(r.Agent, "-"), r.Model, res, len(r.Attempts), r.Dropped, prompt, prefill, r.Node)
+	}
+	tw.Flush()
+	if node == "" {
+		return
+	}
+	for _, k := range keys {
+		for _, a := range st.Capacity[k].Attempts {
+			fmt.Fprintf(out, "%s  %s  node %s  prompt %d tokens (node counted %d)  needle at %.0f%%  prefill %d ms", a.At.UTC().Format("2006-01-02 15:04:05"),
+				a.Verdict, a.Node, a.PromptTokens, a.NodePromptTokens, 100*a.NeedleDepth, a.PrefillMs)
+			if a.Reason != "" {
+				fmt.Fprintf(out, "  (%s)", a.Reason)
+			}
+			fmt.Fprintln(out)
+		}
+	}
 }
 
 // printReplayCheck prints the replay checks' numbers per model and result per node (one node's latest

@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/guard"
 	"github.com/aisathome/aisathome/protocol"
 	"github.com/coder/websocket"
 )
@@ -389,6 +390,7 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	h.capacityProbe(n)
 	if h.pl != nil {
 		h.pilotReadAgain(n)
 	} else if h.account != "" {
@@ -549,6 +551,44 @@ func (h *nodeHandshake) register(n *nodeConn, first time.Time) (old *nodeConn, f
 		return nil, 0, false
 	}
 	return old, flaps, true
+}
+
+// capacityProbe starts the model check's capacity probe on the registered node's first slot when one is
+// due (modelcheck.go, capClaim): before a pilot is made routable, so that it is the pilot's first request.
+// Waiting requests do not stop it; they wait for it, at most its deadline.
+func (h *nodeHandshake) capacityProbe(n *nodeConn) {
+	g := h.g
+	if g.mc == nil || heldNow(g, n) {
+		return
+	}
+	model, key, hold := g.mc.capClaim(n, g.nodeHeld)
+	if hold != "" { // its key failed while the probe observed, and withholding counts it now
+		g.holdNode(n, guard.Hit{Rule: ruleModelCheck, Why: hold}, "")
+		g.mc.capHeld(n.id)
+		return
+	}
+	if key == "" {
+		return
+	}
+	g.closeMu.RLock() // Close waits for g.bg only after it set closed: no probe starts after that
+	if g.closed {
+		g.closeMu.RUnlock()
+		releaseCheckSlot(g, n)
+		g.mc.capRelease(key)
+		return
+	}
+	g.bg.Add(1)
+	g.closeMu.RUnlock()
+	go func() {
+		defer g.bg.Done()
+		hold := g.mc.capRun(n, model, key, g.tok,
+			func(raw []byte, o checkOpts) checkRun { return sendCheck(g, n, raw, o) },
+			func() { releaseCheckSlot(g, n) })
+		if hold != "" {
+			g.holdNode(n, guard.Hit{Rule: ruleModelCheck, Why: hold}, "")
+			g.mc.capHeld(n.id)
+		}
+	}()
 }
 
 // pilotReadAgain makes a registered pilot routable, or closes it, by its record, account, link and
