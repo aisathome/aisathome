@@ -287,7 +287,7 @@ func (b *Bridge) Sync(ctx context.Context) error {
 			errs = append(errs, b.report(ctx, p.ID, outcome, ""))
 			continue
 		}
-		if p.State == protocol.PilotBound && j.inProgress() && !j.Sent.IsZero() && now.Sub(j.Sent) >= b.cfg.unconnected() {
+		if p.State == protocol.PilotBound && j.inProgress() && !j.Sent.IsZero() && now.Sub(j.Sent) >= b.cfg.unconnected(j) {
 			errs = append(errs, b.cancelUnconnected(ctx, p.ID, j, now))
 		}
 	}
@@ -295,7 +295,8 @@ func (b *Bridge) Sync(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// cancelUnconnected ends a pilot that BOINC sent UnconnectedMinutes ago and that never connected
+// cancelUnconnected ends a pilot that BOINC sent UnconnectedMinutes ago (FirstUnconnectedMinutes
+// for a host that never ran the app, which downloads the model first) and that never connected
 // to the gateway (a pilot that connected once is "connected" or "disconnected" there, never "bound"
 // again). Its host has vanished, is off, or holds it behind other work: either way it serves
 // nothing, and until BOINC's deadline (the work unit's delay bound, two days) it would hold one of
@@ -311,7 +312,7 @@ func (b *Bridge) cancelUnconnected(ctx context.Context, pid string, j Job, now t
 	}
 	b.st.cancelled++
 	b.log.Info("pilot never connected; cancelled", "pilot", pid, "boinc_host", j.Host,
-		"sent", j.Sent.UTC().Format(time.RFC3339), "after", now.Sub(j.Sent).Round(time.Minute))
+		"sent", j.Sent.UTC().Format(time.RFC3339), "after", now.Sub(j.Sent).Round(time.Minute), "ran_before", j.RanBefore)
 	return b.report(ctx, pid, protocol.OutcomeCancelled, "never connected")
 }
 

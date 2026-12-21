@@ -64,11 +64,16 @@ type Config struct {
 	// MinRunwayHours: at least the work unit's delay_bound plus a pilot's run (default 54: 48 h
 	// and 4 h, plus 2).
 	MinRunwayHours int `json:"min_runway_hours,omitempty"`
-	// UnconnectedMinutes: a pilot that BOINC sent this long ago and that has never connected to the
-	// gateway is cancelled (cancel_jobs) and reported, so it no longer holds one of the connector's
-	// pilots for the work unit's two days (default 120: a first download of the model, 14 GB, takes
-	// 2 to 8 minutes at 28 to 100 MB/s and still fits at about 17 Mbit/s).
+	// UnconnectedMinutes: a pilot that BOINC sent this long ago to a host that ran a task of its app
+	// before, and that has never connected to the gateway, is cancelled (cancel_jobs) and reported, so
+	// it no longer holds one of the connector's pilots for the work unit's two days (default 120).
 	UnconnectedMinutes int `json:"unconnected_minutes,omitempty"`
+	// FirstUnconnectedMinutes: the same for a host that never ran a task of the pilot's app, whose
+	// client downloads the model (13-14 GB) first (default 360, at least UnconnectedMinutes). The
+	// clock runs from the send, and the download and the client's own queue count: a volunteer's
+	// line of about 15 Mbit/s takes 2 hours for the model, and at 120 minutes such hosts lost their
+	// first pilot while still downloading it, then ran the next one at once.
+	FirstUnconnectedMinutes int `json:"first_unconnected_minutes,omitempty"`
 
 	// CreditDir is where the bridge writes each pilot's final credit for the validator (default
 	// ProjectDir/credit).
@@ -265,6 +270,17 @@ func (c *Config) check() error {
 	if c.UnconnectedMinutes < 10 {
 		bad("unconnected_minutes: at least 10 (a host may take minutes to download the model)")
 	}
+	// The default never refuses a configuration that loaded before first_unconnected_minutes existed,
+	// even one whose unconnected_minutes is longer than the deadline.
+	if c.FirstUnconnectedMinutes == 0 {
+		c.FirstUnconnectedMinutes = max(c.UnconnectedMinutes, min(360, c.DeadlineHours*60))
+	}
+	if c.FirstUnconnectedMinutes < c.UnconnectedMinutes {
+		bad("first_unconnected_minutes: at least unconnected_minutes (a first task also downloads the model)")
+	}
+	if c.FirstUnconnectedMinutes > max(c.DeadlineHours*60, c.UnconnectedMinutes) { // also keeps the duration from overflowing
+		bad("first_unconnected_minutes: at most deadline_hours (the pilot's credential is refused then)")
+	}
 	if c.CreditDir == "" && filepath.IsAbs(c.ProjectDir) {
 		c.CreditDir = filepath.Join(c.ProjectDir, "credit")
 	}
@@ -341,7 +357,11 @@ func (c *Config) Apps() []string {
 	return out
 }
 
-func (c *Config) unconnected() time.Duration {
+// unconnected is how long after BOINC sent j the bridge waits for its pilot to connect.
+func (c *Config) unconnected(j Job) time.Duration {
+	if !j.RanBefore {
+		return time.Duration(c.FirstUnconnectedMinutes) * time.Minute
+	}
 	return time.Duration(c.UnconnectedMinutes) * time.Minute
 }
 func (c *Config) poll() time.Duration   { return time.Duration(c.PollSeconds) * time.Second }

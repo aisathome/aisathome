@@ -189,7 +189,7 @@ func TestSyncPilotSentToAHeldHost(t *testing.T) {
 	r.gw.heldHost = map[string]string{"9": "model check"}
 	ids := r.created(t, 2)
 	r.boinc.setJob(ids[0], Job{HasResult: true, ServerState: ServerStateInProgress, User: 7, Host: 9})
-	r.boinc.setJob(ids[1], Job{HasResult: true, ServerState: ServerStateInProgress, User: 7, Host: 10, Sent: r.clk.now()})
+	r.boinc.setJob(ids[1], Job{HasResult: true, ServerState: ServerStateInProgress, User: 7, Host: 10, Sent: r.clk.now(), RanBefore: true})
 	if err := r.b.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -241,13 +241,13 @@ func TestSyncCancelsAPilotThatNeverConnected(t *testing.T) {
 	ids := r.created(t, 3)
 	sent := r.clk.now()
 	for i, id := range ids {
-		r.boinc.setJob(id, Job{HasResult: true, ServerState: ServerStateInProgress, User: 7, Host: int64(9 + i), Sent: sent})
+		r.boinc.setJob(id, Job{HasResult: true, ServerState: ServerStateInProgress, User: 7, Host: int64(9 + i), Sent: sent, RanBefore: true})
 	}
 	if err := r.b.Sync(ctx); err != nil { // binds all three
 		t.Fatal(err)
 	}
-	r.gw.pilots[ids[1]].State = protocol.PilotDisconnected // it connected, then BOINC suspended it
-	r.clk.add(r.cfg.unconnected() - time.Minute)           // still downloading, perhaps
+	r.gw.pilots[ids[1]].State = protocol.PilotDisconnected           // it connected, then BOINC suspended it
+	r.clk.add(r.cfg.unconnected(Job{RanBefore: true}) - time.Minute) // behind other work, perhaps
 	if err := r.b.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -275,13 +275,51 @@ func TestSyncCancelsAPilotThatNeverConnected(t *testing.T) {
 	}
 }
 
+// A host that never ran the app downloads the model before its first task starts, which a slow line
+// takes hours for: its pilot gets first_unconnected_minutes, a returning host's unconnected_minutes.
+func TestSyncWaitsLongerForAHostsFirstTask(t *testing.T) {
+	r := newRig(t)
+	ids := r.created(t, 2)
+	sent := r.clk.now()
+	r.boinc.setJob(ids[0], Job{HasResult: true, ServerState: ServerStateInProgress, User: 7, Host: 9, Sent: sent})
+	r.boinc.setJob(ids[1], Job{HasResult: true, ServerState: ServerStateInProgress, User: 8, Host: 10, Sent: sent, RanBefore: true})
+	if err := r.b.Sync(ctx); err != nil { // binds both
+		t.Fatal(err)
+	}
+	first, again := r.cfg.unconnected(Job{}), r.cfg.unconnected(Job{RanBefore: true})
+	if first != 6*time.Hour || again != 2*time.Hour {
+		t.Fatalf("windows %v and %v, want the defaults 6h and 2h", first, again)
+	}
+	r.clk.add(again)
+	if err := r.b.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.boinc.cancelled, ids[1:]) || r.gw.reported[ids[0]] != "" {
+		t.Fatalf("cancelled %v, reported %v at %v: want only the returning host's pilot", r.boinc.cancelled, r.gw.reported, again)
+	}
+	r.clk.add(first - again - time.Minute) // still downloading
+	if err := r.b.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.boinc.cancelled) != 1 {
+		t.Fatalf("cancelled %v before the first task's window", r.boinc.cancelled)
+	}
+	r.clk.add(time.Minute)
+	if err := r.b.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.boinc.cancelled, []string{ids[1], ids[0]}) || r.gw.reported[ids[0]] != "cancelled" {
+		t.Fatalf("cancelled %v, reported %v", r.boinc.cancelled, r.gw.reported)
+	}
+}
+
 // A failed cancel_jobs leaves the pilot as it was; the next pass tries again.
 func TestSyncUnconnectedCancelFails(t *testing.T) {
 	r := newRig(t)
 	id := r.created(t, 1)[0]
-	r.boinc.setJob(id, Job{HasResult: true, ServerState: ServerStateInProgress, User: 7, Host: 9, Sent: r.clk.now()})
+	r.boinc.setJob(id, Job{HasResult: true, ServerState: ServerStateInProgress, User: 7, Host: 9, Sent: r.clk.now(), RanBefore: true})
 	r.b.Sync(ctx)
-	r.clk.add(r.cfg.unconnected())
+	r.clk.add(r.cfg.unconnected(Job{RanBefore: true}))
 	r.boinc.cancelErr = errors.New("cancel_jobs: exit status 1")
 	if err := r.b.Sync(ctx); err == nil || r.gw.reported[id] != "" {
 		t.Fatalf("err %v, reported %v: a pilot whose work unit was not cancelled must not be ended", err, r.gw.reported)

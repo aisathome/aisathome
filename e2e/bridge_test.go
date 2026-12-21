@@ -647,7 +647,9 @@ func TestBridgeUnconnectedPilotEndToEnd(t *testing.T) {
 	for id = range sim.works {
 	}
 	cred := strings.TrimSpace(string(sim.staged[sim.works[id]]))
-	sim.setJob(id, bridge.Job{App: "pilot", HasResult: true, ServerState: bridge.ServerStateInProgress, User: 5, Host: 4, Sent: clk.now()})
+	// A host that ran the app before (a first task's host gets first_unconnected_minutes instead).
+	sim.setJob(id, bridge.Job{App: "pilot", HasResult: true, ServerState: bridge.ServerStateInProgress, User: 5, Host: 4, Sent: clk.now(),
+		RanBefore: true})
 	if err := b.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
