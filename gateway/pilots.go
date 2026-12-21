@@ -221,6 +221,46 @@ func (s *scienceDB) pilot(connector, id string) (*Pilot, error) {
 	return p, nil
 }
 
+// pilotHostCols are the columns pilotsByID reads: only what the host classes use (pilotReport), all of them
+// in the first schema's pilots or in migration 5, so that a daily copy from an older gateway reads too.
+const pilotHostCols = `id, connector, ext_host, agent, tier`
+
+// pilotsByID returns the pilots of ids that the database has, by id, with only their id, connector, host,
+// node software and tier filled (the host classes: hostclass).
+func (s *scienceDB) pilotsByID(ids []string) (map[string]*Pilot, error) {
+	out := map[string]*Pilot{}
+	for len(ids) > 0 {
+		batch := ids[:min(len(ids), 500)] // well under SQLite's bound on parameters
+		ids = ids[len(batch):]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		ctx, cancel := pilotCtx()
+		rows, err := s.db.QueryContext(ctx, `SELECT `+pilotHostCols+` FROM pilots WHERE id IN (?`+strings.Repeat(",?", len(batch)-1)+`)`, args...)
+		if err != nil {
+			cancel()
+			return nil, s.fail("pilot read", "", err)
+		}
+		for rows.Next() {
+			var p Pilot
+			if err := rows.Scan(&p.ID, &p.Connector, &p.Host, &p.Agent, &p.Tier); err != nil {
+				rows.Close()
+				cancel()
+				return nil, s.fail("pilot read", "", err)
+			}
+			out[p.ID] = &p
+		}
+		err = rows.Err()
+		rows.Close()
+		cancel()
+		if err != nil {
+			return nil, s.fail("pilot read", "", err)
+		}
+	}
+	return out, nil
+}
+
 // pilotByCredential returns the pilot whose credential has hash h.
 func (s *scienceDB) pilotByCredential(h string) (*Pilot, error) {
 	ctx, cancel := pilotCtx()

@@ -37,6 +37,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -305,6 +306,32 @@ func openScienceDBWith(dir string, migrations []string) (_ *scienceDB, err error
 	// blanked request's values, so truncate it now; a busy one sets walDirty and the sweep retries.
 	s.dropWAL()
 	return s, nil
+}
+
+// openScienceDBReadOnly opens the database at path for reading only, for the operator's offline commands:
+// SQLite's mode=ro and query_only, no migration, nothing written (a running gateway's WAL is read as it
+// stands). A database from a newer gateway is read too: the columns read must still be there.
+func openScienceDBReadOnly(path string) (*scienceDB, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(abs); err != nil { // mode=ro creates nothing, but say why plainly
+		return nil, fmt.Errorf("science database: %w", err)
+	}
+	u := url.URL{Scheme: "file", Path: abs, RawQuery: "mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)"}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return nil, fmt.Errorf("science database: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("science database %s: %w", abs, err)
+	}
+	return &scienceDB{db: db, path: abs}, nil
 }
 
 // migrateScience applies the migrations (scienceMigrations, or a prefix of it in tests) the database

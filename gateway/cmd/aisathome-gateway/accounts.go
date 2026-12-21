@@ -93,6 +93,17 @@ const accountsUsage = `usage: aisathome-gateway accounts [-config gateway.json |
                        from the usage log (needs -config with usage_log): answers, failed
                        checks by rule, credit voided, output tok/s, answers cut at
                        max_tokens, bad tool calls, discarded answers, degenerate texts
+  host-classes [days] [-cells] [-hosts FILE] [-science-db FILE]
+                       the same answer checks (default 7 days) and the model check's results
+                       by host class: kind, model name and its file, backend, OS, card memory,
+                       card and engine, all as reported (never checked; for reading only), with
+                       hosts, nodes, accounts, failed checks by rule, model-check verdicts, KL
+                       and flips, and output tok/s (median, 10th percentile, slowest); -cells
+                       groups by kind, model, file, backend and OS only; -hosts reads the
+                       operator's host file (OS, card, plan class per node or connector host,
+                       one JSON object a line); pilots are read from state_dir's science.db
+                       (or -science-db, e.g. a daily copy), opened read-only (needs -config
+                       with usage_log and state_dir)
   node-failures [days] [node]
                        how attempts ended per node and model (the tier) over the last UTC days
                        (default 7), as of the gateway's last save (needs -config with
@@ -186,6 +197,7 @@ var accountsCommands = []accountsCommand{
 	{name: "replay-check", args: atMostOneArg("replay-check takes at most one argument, a node"), needs: needStateDir,
 		missing: "replay-check needs -config with a state_dir: the gateway keeps its results there", run: accountsReplayCheck},
 	{name: "node-checks", needs: needUsageLog, missing: "node-checks needs -config with a usage_log", run: accountsNodeChecks},
+	{name: "host-classes", needs: needUsageLog, missing: "host-classes needs -config with a usage_log and a state_dir", run: accountsHostClasses},
 	{name: "node-failures", needs: needStateDir,
 		missing: "node-failures needs -config with a state_dir: the gateway keeps its failure counts there", run: accountsNodeFailures},
 	{name: "credit-adjust", needs: needStateDir,
@@ -523,6 +535,13 @@ func accountsReplayCheck(c *accountsCall) error {
 
 func accountsNodeChecks(c *accountsCall) error {
 	return nodeChecks(c.out, c.cfg.UsageLog, c.a[1:], time.Now())
+}
+
+func accountsHostClasses(c *accountsCall) error {
+	if c.cfg.StateDir == "" {
+		return errors.New("host-classes needs -config with a usage_log and a state_dir")
+	}
+	return hostClasses(c.out, c.cfg, c.a[1:], time.Now())
 }
 
 func accountsNodeFailures(c *accountsCall) error {

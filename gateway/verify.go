@@ -31,7 +31,9 @@ package gateway
 
 import (
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -222,6 +224,10 @@ type NodeCheckStats struct {
 	CopiedWords int
 	CopyRunMax  int
 	Last        time.Time
+	// ByModel splits its answers that could earn credit by the model they were served under, with
+	// speeds, for the host classes (hostclass): at most maxCheckModels, the least recently answered
+	// one going first.
+	ByModel map[string]*NodeModelChecks
 }
 
 // addSignals counts one credited answer's signals sg into s (live and from the usage log alike).
@@ -251,6 +257,23 @@ func (s NodeCheckStats) CopiedShare() float64 {
 	}
 	return float64(s.CopiedWords) / float64(s.CopyWords)
 }
+
+// NodeModelChecks are a node's answers under one model: counts as in NodeCheckStats, and the output
+// tok/s of its latest ok answers, at most checkTPSWindow, in no order.
+type NodeModelChecks struct {
+	Answers, Failed int
+	ByRule          map[string]int
+	TPS             []float64
+	tpsNext         int       // where the next speed goes once TPS is full
+	last            time.Time // its latest answer
+}
+
+// checkTPSWindow bounds the speeds kept per node for the host classes' distribution.
+const checkTPSWindow = 128
+
+// maxCheckModels bounds the models kept per node in ByModel: a node serves one at a time, and one that
+// keeps reconnecting under new names does not grow the counts that the operations page copies.
+const maxCheckModels = 4
 
 func (c *nodeChecks) get(node, operator string, now time.Time) *NodeCheckStats {
 	if c.by == nil {
@@ -286,6 +309,39 @@ func (c *nodeChecks) add(rec *usageRecord) {
 		return
 	}
 	s.Answers++
+	if s.ByModel == nil {
+		s.ByModel = map[string]*NodeModelChecks{}
+	}
+	m := s.ByModel[rec.Model]
+	if m == nil {
+		if len(s.ByModel) >= maxCheckModels {
+			var oldest string
+			for k, x := range s.ByModel {
+				if oldest == "" || x.last.Before(s.ByModel[oldest].last) {
+					oldest = k
+				}
+			}
+			delete(s.ByModel, oldest)
+		}
+		m = &NodeModelChecks{ByRule: map[string]int{}}
+		s.ByModel[rec.Model] = m
+	}
+	m.last = rec.Time
+	m.Answers++
+	if len(rec.Checks) > 0 {
+		m.Failed++
+		for _, r := range rec.Checks {
+			m.ByRule[r]++
+		}
+	}
+	if sg := rec.Signals; sg != nil && sg.TPS > 0 && rec.Outcome == "ok" { // as node-checks reads them
+		if len(m.TPS) < checkTPSWindow {
+			m.TPS = append(m.TPS, sg.TPS)
+		} else {
+			m.TPS[m.tpsNext] = sg.TPS
+			m.tpsNext = (m.tpsNext + 1) % checkTPSWindow
+		}
+	}
 	if len(rec.Checks) > 0 {
 		s.Failed++
 		for _, r := range rec.Checks {
@@ -316,6 +372,12 @@ func (c *nodeChecks) snapshot() []NodeCheckStats {
 		cp.ByRule = make(map[string]int, len(s.ByRule))
 		for k, v := range s.ByRule {
 			cp.ByRule[k] = v
+		}
+		cp.ByModel = make(map[string]*NodeModelChecks, len(s.ByModel))
+		for k, m := range s.ByModel {
+			mc := *m
+			mc.ByRule, mc.TPS = maps.Clone(m.ByRule), slices.Clone(m.TPS)
+			cp.ByModel[k] = &mc
 		}
 		out = append(out, cp)
 	}

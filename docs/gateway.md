@@ -1026,6 +1026,7 @@ aisathome-gateway accounts node-clear n-1a2b3c4d  # let a held node serve again 
 aisathome-gateway accounts host-clear boinc host 11 # lift a connector's hold on a host (or "user 5")
 aisathome-gateway accounts guard-log [n-1a2b3c4d] # recent stops, holds and flags with what matched (14 days)
 aisathome-gateway accounts node-checks [7] [n-1a2b3c4d] # answer checks and signals per node over the last days
+aisathome-gateway accounts host-classes [7] [-cells] [-hosts hosts.jsonl] # the same and the model check by host class (reported, never checked)
 aisathome-gateway accounts node-failures [7] [n-1a2b3c4d] # how attempts ended per node and model (tier): cut, context exceeded, parse errors, failures, refusals
 aisathome-gateway accounts routing own-only       # emergency: every request, waiting ones too, only to its sender's own nodes (no stranger's node serves anything, science neither); "any" to undo
 aisathome-gateway accounts ban gh:12345           # also deletes the account's node tokens
@@ -1134,6 +1135,43 @@ the measured answer words that are copied from their prompt, summed over the nod
 longest copied stretch of any one answer) and the output length against other accounts (`OUT p50`,
 `OUT VS OTHERS`). Every signal is in the answer's usage record when the answer ends, so a node's
 numbers include it at once.
+
+**By host class** (`gateway/internal/hostclass`). Whether a kind of machine drifts from the model check's
+reference (recorded on one CUDA card) or trips the answer checks is read per **host class**: the kind of node
+(node, pilot, without an account), the model name and the file its tier pins (`node/setup/tiers.json`), the
+backend, the OS family, the card's memory band, the card and the engine build (else a BOINC app version, else
+the node software's version). The **cell** is the first five. Per class: hosts (a pilot's connector host, so
+one machine's pilots count once), nodes, accounts (of account nodes and pilots; a node without an account or a
+config token has none), answers that could earn credit, failed checks by rule, the nodes' model-check verdicts
+(pass, suspect, fail; unknown for a node with answers and no complete check), the checks in their windows with
+the largest and median KL of those that measured one (a check whose answers had no usable logprobs failed
+without a KL) and the confident flips, and the output tok/s of ok answers (median, 10th percentile, slowest).
+The page keeps a node's counts for its latest four models.
+
+A class is **reported, never checked**, and is for reading only: it chooses no verifier, limit, route or
+credit, and nothing may be built on it that does. The gateway knows only what nodes announce: the model name
+and the node software's version (`hello`), and for a pilot its connector and host id, its tier and the node
+software of its latest connection. A node's OS, card and memory (`/v1/node/link`'s `os`, `gpu`, `vram_mib`)
+are shown to the person approving a link and not kept; a connector passes no OS, card, plan class or app
+version. So the operations page (card "By host class", since the gateway started, by cell, with each cell's
+cards and engines) shows those as unknown. The offline command can join them from a **host file** the operator
+writes, for example from the BOINC database (`host.os_name`, the cards in `host.misc`, the result's plan
+class and app version), one JSON object a line:
+
+```json
+{"connector": "boinc", "host": "123", "os": "Microsoft Windows", "gpu": "NVIDIA GeForce RTX 4060 Ti", "vram_mib": 16380}
+{"node": "p-0123456789ab", "plan_class": "cuda_std", "app_version": "113"}
+```
+
+A line with `node` (a pilot's id is its work unit's name) is about that node, one with `connector` and `host`
+about every pilot on that host; a node's line wins over its host's, also where a class is derived (its plan
+class over the host's backend, its platform over the host's OS, its app version over the host's engine build),
+and neither replaces what the gateway knows. The backend is the line's `backend`, else its plan class's (`amd_*`: Vulkan; others: CUDA), else the
+one bundle its card's vendor gets. `accounts host-classes [days] [-cells] [-hosts FILE] [-science-db FILE]`
+reads the usage log over the days (default 7), the model check's results (`state_dir/model-check.json`, each
+node's latest checks) and the pilots' records from `state_dir/science.db` (or a daily copy), opened
+read-only; it writes nothing, so it can be run against a live gateway's state. No prompt or answer text is
+read.
 
 **Failures per node and tier** (`gateway/failures.go`). The usage log holds only attempts that produced
 output, and does not tell a cut at `max_tokens` from one at the end of the context, so it cannot say whether

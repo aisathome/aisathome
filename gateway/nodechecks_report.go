@@ -11,6 +11,9 @@ import (
 	"io"
 	"sort"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/hostclass"
+	"github.com/aisathome/aisathome/node/setup"
 )
 
 // NodeCheckRow is one node's answers, checks and signals in a span of the usage log.
@@ -247,3 +250,117 @@ func ReadNodeChecks(r io.Reader, since time.Time) ([]NodeCheckRow, error) {
 
 // Rules is the row's failed rules as "max-tokens 1, speed 2".
 func (r NodeCheckRow) Rules() string { return r.rules() }
+
+// ---------------------------------------------------------------- by host class (hostclass)
+
+// ReadHostAnswers sums the usage log r per node and model from since on, for the host classes: answers
+// that could earn credit, failed checks by rule, and every ok answer's speed.
+func ReadHostAnswers(r io.Reader, since time.Time) ([]hostclass.Answers, error) {
+	type key struct{ node, model string }
+	by := map[key]*hostclass.Answers{}
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64<<10), 4<<20)
+	for sc.Scan() {
+		var rec usageRecord
+		if json.Unmarshal(sc.Bytes(), &rec) != nil || rec.Node == "" || rec.Time.Before(since) || !credited(rec.Outcome) {
+			continue
+		}
+		k := key{rec.Node, rec.Model}
+		a := by[k]
+		if a == nil {
+			a = &hostclass.Answers{Node: rec.Node, Model: rec.Model, ByRule: map[string]int{}}
+			by[k] = a
+		}
+		if rec.Operator != "" {
+			a.Operator = rec.Operator
+		}
+		a.Answers++
+		if len(rec.Checks) > 0 {
+			a.Failed++
+			for _, c := range rec.Checks {
+				a.ByRule[c]++
+			}
+		}
+		if sg := rec.Signals; sg != nil && sg.TPS > 0 && rec.Outcome == "ok" {
+			a.TPS = append(a.TPS, sg.TPS)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]hostclass.Answers, 0, len(by))
+	for _, a := range by {
+		out = append(out, *a)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Node != out[j].Node {
+			return out[i].Node < out[j].Node
+		}
+		return out[i].Model < out[j].Model
+	})
+	return out, nil
+}
+
+// HostModelChecks is the model check's result per node (modelcheck.go) for the host classes: its verdict
+// over its window, the KL of each check that measured one and the confident flips. A check whose answers
+// were unusable (no logprobs, an error) failed without a KL: it counts, but its zero is no measurement.
+func HostModelChecks(st *ModelCheckState) []hostclass.ModelCheck {
+	if st == nil {
+		return nil
+	}
+	out := make([]hostclass.ModelCheck, 0, len(st.Nodes))
+	for _, s := range st.Nodes {
+		v, _, flips := s.Status(st.Thresholds)
+		m := hostclass.ModelCheck{Node: s.Node, Operator: s.Operator, Model: s.Model, Verdict: v, Flips: flips}
+		for _, c := range s.Checks {
+			if c.Positions > 0 { // modelcheck.Compare measured it (no positions: no KL)
+				m.KL = append(m.KL, c.KL)
+			} else {
+				m.Unmeasured++
+			}
+		}
+		out = append(out, m)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Node < out[j].Node })
+	return out
+}
+
+// pilotReport is what the gateway knows of a pilot's machine: its connector and host, the node software of
+// its latest connection and its tier's model name (no OS, card or backend: the connector passes none).
+func pilotReport(p *Pilot) hostclass.Report {
+	r := hostclass.Report{Node: p.ID, Connector: p.Connector, Host: p.Host, Agent: p.Agent}
+	if p.Tier != "" {
+		if t, ok := setup.TierByName(p.Tier); ok {
+			r.Model = t.Alias
+		}
+	}
+	return r
+}
+
+// ReadPilotReports reads, from the science database at path (state_dir/science.db or a daily copy) opened
+// read-only, what the gateway knows of the machines of the pilots among nodes.
+func ReadPilotReports(path string, nodes []string) (map[string]hostclass.Report, error) {
+	var ids []string
+	for _, n := range nodes {
+		if validPilotID(n) {
+			ids = append(ids, n)
+		}
+	}
+	out := map[string]hostclass.Report{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	db, err := openScienceDBReadOnly(path)
+	if err != nil {
+		return nil, err
+	}
+	defer db.close()
+	ps, err := db.pilotsByID(ids)
+	if err != nil {
+		return nil, err
+	}
+	for id, p := range ps {
+		out[id] = pilotReport(p)
+	}
+	return out, nil
+}
