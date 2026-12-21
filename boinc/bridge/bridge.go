@@ -13,7 +13,7 @@
 //     and team run it; once BOINC has the result (or gave up on it), it reports the outcome, which
 //     ends the pilot; a sent pilot that never connects (its host vanished, say) is cancelled and
 //     reported after UnconnectedMinutes, rather than held until BOINC's deadline two days later;
-//   - credit: once the gateway's credit for a finished pilot is final (it holds it for a day), it
+//   - credit: once the gateway's credit for a finished pilot is final (it holds it for hours), it
 //     writes it into a file and runs the project's validator on that work unit, which reads it
 //     (BOINC grants it as the result's credit); a result its host never reported (it timed out, or
 //     the client detached) gets the pilot's final credit through the pilot app's grant program

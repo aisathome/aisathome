@@ -686,6 +686,28 @@ func TestConnectorCardSaysWhatItsPilotsServe(t *testing.T) {
 	}
 }
 
+// The hint under a card's pilots states its connector's own credit hold, not a fixed day.
+func TestPilotCreditHintStatesTheConnectorsHold(t *testing.T) {
+	t.Parallel()
+	for minutes, want := range map[int]string{0: "24 hours", 360: "6 hours", 30: "30 minutes"} {
+		r := newLinkRig(t, func(c *Config) { c.Connectors[0].CreditHoldMinutes = minutes })
+		r.addAccount("gh:1", StatusActive)
+		if err := r.g.accounts.Link("gh:1", "boinc", "5", r.clock()); err != nil {
+			t.Fatal(err)
+		}
+		pid, _ := r.create()
+		r.bind(pid, "5")
+		if page := r.page("gh:1"); !strings.Contains(page, "data-pilot-credit-hint>A pilot's credit is final "+want+" after it ends.") {
+			t.Errorf("credit_hold_minutes %d: the hint does not say %q", minutes, want)
+		}
+	}
+	for d, want := range map[time.Duration]string{time.Hour: "1 hour", 90 * time.Minute: "90 minutes", 48 * time.Hour: "48 hours"} {
+		if got := holdWords(d); got != want {
+			t.Errorf("holdWords(%s) = %q, want %q", d, got, want)
+		}
+	}
+}
+
 // Pilots of a connector without self-service (an operator linked the user; no card) still show on the
 // account page, with their credit (review of #217).
 func TestPilotsWithoutACardShow(t *testing.T) {

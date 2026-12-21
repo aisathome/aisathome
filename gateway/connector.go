@@ -106,9 +106,11 @@ type Connector struct {
 	MaxCreditPerPilot      float64 `json:"max_credit_per_pilot,omitempty"`
 	MaxCreditPerAccountDay float64 `json:"max_credit_per_account_day,omitempty"`
 	// CreditHoldMinutes: a pilot's credit becomes final this long after its last disconnect, once it
-	// has ended (pilots.go). Default 1440 (a day), at least minCreditHoldMinutes. Shorter only where
-	// nothing rides on the credit, such as a staging gateway whose connector grants none, so that a
-	// test sees a pilot's credit reach BOINC the same day.
+	// has ended (pilots.go). Default 1440 (a day), at least minCreditHoldMinutes. A connector may
+	// set a shorter hold (the project's own BOINC connector uses 360, 6 hours), as long as it leaves
+	// the time for a guard hold or a model check that lands after a pilot ends; a staging gateway
+	// whose connector grants no credit can go lower, so that a test sees a pilot's credit reach BOINC
+	// the same day.
 	CreditHoldMinutes int `json:"credit_hold_minutes,omitempty"`
 	// HoldHours: when one of its pilots is held (a guard stopped its answer, or the model check failed
 	// it while withholding), the host it ran on is held this many hours: a pilot bound to it then is

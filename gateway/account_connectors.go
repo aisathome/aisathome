@@ -31,6 +31,7 @@ const accountPilotsShown = 20
 type connectorCard struct {
 	ID, Name, AttachURL, KeyURL string
 	TermsURL                    string // the connector's terms of use: "Run on" asks to accept them
+	CreditHold                  string // its credit hold in words ("6 hours"): the hint under its pilots
 	Links                       []linkRow
 	Pending                     *requestRow // a request waiting for the connector
 	Failed                      *requestRow // the newest request, if it failed in the last day
@@ -156,7 +157,7 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 		c := t.byID[id]
 		card := connectorCard{ID: id, Name: c.Accounts.Name, AttachURL: c.Accounts.AttachURL, KeyURL: c.Accounts.KeyURL,
 			TermsURL: c.Accounts.TermsURL, Email: knownAddress(a), CanMail: g.email != nil, SignInWay: signInWay(a.ID),
-			PilotsChat: c.PilotsChatEnabled}
+			PilotsChat: c.PilotsChatEnabled, CreditHold: holdWords(c.creditHold())}
 		if g.email != nil {
 			card.Checking, card.CheckFailed = g.email.checks.waiting(a.ID, id, g.email.cfg.Now())
 		}
@@ -226,6 +227,19 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 			d.OtherPilots = append(d.OtherPilots, row)
 		}
 	}
+}
+
+// holdWords is a credit hold as the account page says it: whole hours when it is some ("6 hours",
+// "24 hours" for the default day), minutes otherwise ("30 minutes").
+func holdWords(d time.Duration) string {
+	n, unit := int(d/time.Minute), "minute"
+	if n >= 60 && n%60 == 0 {
+		n, unit = n/60, "hour"
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s", n, unit)
 }
 
 // connectorForm is the start of every connector form: the signed-in account (active or waitlisted) and the

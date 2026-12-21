@@ -121,11 +121,12 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   turns one off. The defaults are about 1.3 times what a pilot busy for its whole 4 hours, and two
   such GPUs all day, earn at the rate measured on a 3090 on our science traffic (about 28,750 an
   hour, 2026-11-18, one measurement); they are to be tuned once the first pilots are measured.
-- **Final after a hold.** A pilot's credit becomes final 24 hours after its last disconnect, once
+- **Final after a hold.** A pilot's credit becomes final a day after its last disconnect, once
   it has ended (`GET /v1/connectors/{id}/pilots/{pid}/credit` says `final` and `final_at`; the
   connector passes the final number on). Until then it can still be withheld. A connector's
-  `credit_hold_minutes` changes the 24 hours ([gateway.md](gateway.md)); only a test gateway whose
-  connector grants no credit shortens it.
+  `credit_hold_minutes` changes the day ([gateway.md](gateway.md)); the project's own BOINC
+  connector uses 6 hours. A shorter hold must stay long enough for a guard hold or a model check
+  that lands after a pilot ends.
 - **Withheld.** If a guard holds the pilot, its credit is withheld (`withheld: "guard: <rule>"`)
   and its final credit is 0. The gateway's model check withholds it the same way (`withheld: "model
   check"`) once its `withhold` switch is on (off: observe-only; [modelcheck.md](modelcheck.md)). Its

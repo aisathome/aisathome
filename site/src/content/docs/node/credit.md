@@ -113,7 +113,7 @@ A pilot earns credit only for answers it served that were delivered. When there 
 for it, it waits and earns nothing. After **30 minutes with no request** it ends by itself, so
 BOINC can run your other projects. Such a task is valid, with 0 credit.
 
-A task also shows no credit while it waits for validation: credit becomes final **24 hours
+A task also shows no credit while it waits for validation: credit becomes final **6 hours
 after the pilot ends**, and BOINC grants it then.
 
 ### What if my computer never reports a task?
