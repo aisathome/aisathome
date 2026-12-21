@@ -196,6 +196,9 @@ type Deps struct {
 	// command, when set, changes the engine's command before its first use (the same test: the Vulkan
 	// sandbox hides an NVIDIA card).
 	command func(*engine.Command)
+	// endWrapper ends the wrapper, the process pid, with exit code 0, so that the client postpones a slow
+	// card's task (postpone.go); default: endWrapper (Windows; an error elsewhere).
+	endWrapper func(pid int) error
 	// WorkDir is the pilot's own folder, where the engine's API key file lives while the pilot runs
 	// (engineKeyFile); default: the working folder, the task's slot.
 	WorkDir string
@@ -280,7 +283,10 @@ type pilotRun struct {
 	dev       Device
 	tier      setup.Tier
 	eid, slow string
-	slowAt    time.Time // when ready's speed test refused the card
+	slowPass  speedPass // ready's refusal of the card: its speed, when, and the other programs' memory
+	// othersDuring is the memory other programs held on the card during the speed test, in MiB, where
+	// the system counts it per process (testedWithUse); -1 when it was not counted.
+	othersDuring int
 	// From engineSettings, engineScratch and engineCommand.
 	s       setup.EngineSettings
 	scratch string
@@ -320,7 +326,7 @@ func newPilotRun(o Options, d Deps) *pilotRun {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	r := &pilotRun{key: newEngineKey()}
+	r := &pilotRun{key: newEngineKey(), othersDuring: -1}
 	if d.Devices == nil {
 		out := io.Writer(&r.facts)
 		if d.EngineOutput != nil {
@@ -345,6 +351,9 @@ func newPilotRun(o Options, d Deps) *pilotRun {
 	}
 	if d.ModelPin == nil {
 		d.ModelPin = func(t setup.Tier) setup.Model { return t.Model }
+	}
+	if d.endWrapper == nil {
+		d.endWrapper = endWrapper
 	}
 	r.o, r.d, r.log = o, d, d.Log
 	r.start = d.Now()
@@ -530,10 +539,9 @@ func (r *pilotRun) chooseTier(ctx context.Context) (Result, bool) {
 		// --tier auto on a card whose tier is not the file's (only with pins of the same size).
 		return r.fail(fmt.Errorf("the model file is not the %s tier's pinned file (%s)", tier.Name, p.SHA256)), true
 	}
-	if err := checkCard(tier, dev); err != nil {
-		return r.fail(err), true
-	}
-	// A refusal below the speed floor on this card, recently: refuse again before loading the model.
+	// A refusal below the speed floor on this card, recently: refuse again before loading the model, and
+	// before the free memory is checked, so that a task the client starts again during the postponement
+	// postpones again even when other programs took the card's memory meanwhile.
 	r.eid = engineID(o, r.exe)
 	gpu := os.Getenv("CUDA_VISIBLE_DEVICES")
 	if r.backend == setup.Vulkan {
@@ -548,6 +556,9 @@ func (r *pilotRun) chooseTier(ctx context.Context) (Result, bool) {
 		code := r.refuseSlow(p)
 		log.Info("pilot ended", "reason", ReasonSlow, "requests", 0, "code", code)
 		return Result{Reason: ReasonSlow, Code: code}, true
+	}
+	if err := checkCard(tier, dev); err != nil {
+		return r.fail(err), true
 	}
 	return Result{}, false
 }
@@ -800,20 +811,26 @@ func (r *pilotRun) awaitReady(ctx context.Context) (Result, bool) {
 	}
 	sum := Summary{Agent: node.AgentVersion(), Reason: why, ServedSeconds: int64(d.Now().Sub(r.start) / time.Second),
 		Tier: r.tier.Name, SpeedTPS: speed}
-	code := 0
 	if why != ReasonSigterm {
 		if why == ReasonEngine {
 			err = r.withLastExit(err)
 		}
 		sum.Error = err.Error()
 		log.Error("pilot cannot serve", "reason", why, "err", err)
-		if why == ReasonSlow {
-			code = r.refuseSlow(speedPass{TPS: speed, At: r.slowAt})
-		} else {
-			code = engineExitCode(servedBefore(o))
-		}
 	}
 	writeSummary(o.Summary, sum, log)
+	code := 0
+	switch why {
+	case ReasonSigterm:
+	case ReasonSlow:
+		// Run's own cleanup, now: on Windows refuseSlow ends the wrapper, after which the client may end
+		// the pilot at any time.
+		os.Remove(r.s.APIKeyFile)
+		os.RemoveAll(r.scratch)
+		code = r.refuseSlow(r.slowPass)
+	default:
+		code = engineExitCode(servedBefore(o))
+	}
 	log.Info("pilot ended", "reason", why, "requests", 0, "code", code)
 	return Result{Reason: why, Code: code}, true
 }
@@ -1028,14 +1045,15 @@ func (r *pilotRun) ready(ctx context.Context) (float64, string, error) {
 	}
 	log.Info("speed test done", "tps", sp.TPS, "prompt_tokens", sp.PromptTokens, "prompt_s", sp.PromptSeconds)
 	if o.MinTPS > 0 && sp.TPS < o.MinTPS {
-		r.slowAt = d.Now()
+		r.slowPass = speedPass{TPS: sp.TPS, At: d.Now()}
+		r.slowPass.OthersMiB, r.slowPass.OthersWhen = othersOn(r.othersDuring, r.dev)
 		if sp.TPS > 0 {
-			if err := rememberSlow(o.EngineDir, r.slow, speedPass{TPS: sp.TPS, At: r.slowAt}); err != nil {
+			if err := rememberSlow(o.EngineDir, r.slow, r.slowPass); err != nil {
 				log.Warn("cannot remember the speed test", "err", err)
 			}
 		}
 		r.speedExtras(pctx)
-		return sp.TPS, ReasonSlow, slowError(r.dev, sp, o.MinTPS)
+		return sp.TPS, ReasonSlow, slowError(r.dev, sp, r.slowPass, o.MinTPS)
 	}
 	if o.MinTPS > 0 {
 		if err := rememberPass(o.EngineDir, key, r.slow, speedPass{TPS: sp.TPS, At: d.Now()}); err != nil {

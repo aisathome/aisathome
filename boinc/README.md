@@ -787,13 +787,23 @@ late report after the grant is granted nothing more, by it or by the validator.
     host's quota, up to `daily_result_quota`. And a postponed task holds back new work for the machine's
     other cards of the same maker, also for one that is fast enough. So such a card holds one pilot at a
     time, about one every 2 hours, and the gateway counts each as supply for its first 30 minutes.
-  - **On Windows** each such task is still an error: the client there looks at the stock wrapper's finish
-    file before the postponement, and an exit 0 would count as a success, for which BOINC raises the quota.
-    It needs a wrapper that ends without a finish file when its app asked to be postponed. Until then BOINC's
-    quota for failing hosts cuts the tasks the host gets: each error lowers its jobs a day for that app
-    version by one, down to one, and each success doubles them again, up to the project's
-    `daily_result_quota` (`config.xml`). It only bites with a small quota: `make_project`'s default,
-    500, lets a failing host take hundreds of tasks a day, so the project sets a small one.
+  - **On Windows** the client looks at the stock wrapper's finish file before the postponement, and the
+    wrapper writes it once the pilot has exited. So the pilot ends the wrapper itself with exit code 0
+    (TerminateProcess) after it has written the postponement and before it exits: no finish file, and the
+    client postpones the task as on Linux. The wrapper's checkpoint then says its task is not done, so when
+    the delay is over (or another GPU task on the machine ends it) the client starts the wrapper again,
+    which runs the pilot again: it refuses at once for the time that is left, or tests the card once the
+    refusal is forgotten. The pilot ends the wrapper only while it is still its parent and its program is a
+    BOINC wrapper (`wrapper*.exe`) in the pilot's own folder, the project folder; otherwise, or when ending it fails, the task ends as an error as before,
+    and BOINC's quota for failing hosts cuts the tasks the host gets: each error lowers its jobs a day for
+    that app version by one, down to one, and each success doubles them again, up to the project's
+    `daily_result_quota` (`config.xml`); that only bites with a small quota (`make_project`'s default,
+    500, lets a failing host take hundreds of tasks a day), so the project sets a small one. The client gives up on a task after 100 postponements ("too many
+    boinc_temporary_exit()s"), which before the bridge's cancel only a machine whose other GPU tasks end
+    every minute or so reaches. Checked against the client's source and under the real wrapper in CI
+    (`wrapper_windows_test.go`), not yet on a volunteer's machine.
+  - When the speed test could count the memory other programs held on the card (an AMD card on Windows:
+    during the test; otherwise what the card did not offer before the engine loaded), the refusal says how much, from 1 GiB.
 - **A card that reads slowly** passes the floor, which measures writing. The node agent gives up on a request
   whose first token takes over 300 seconds (the gateway after 330) and the gateway redoes it on another node.
   A Radeon Pro VII with Vulkan reads about 150 tokens/s, so there a new prompt of more than about 45,000

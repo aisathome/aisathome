@@ -3,6 +3,7 @@ package pilot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -45,7 +46,7 @@ func postponement(t *testing.T, r *rig) (time.Duration, string) {
 // time that is left, when the refusal is remembered.
 func TestSlowPostpones(t *testing.T) {
 	if !canPostpone {
-		t.Skip("the client here takes the wrapper's finish file first")
+		t.Skip("no postponement on this system")
 	}
 	r := slowRig(t, 11.8)
 	refused(t, r, ReasonSlow, "writes 11.8 tokens/s")
@@ -68,7 +69,7 @@ func TestSlowPostpones(t *testing.T) {
 }
 
 // Not postponed: a card at the floor, a task that served before (it ends for its credit), other refusals,
-// a pilot without a slot, and where the client would not look.
+// a pilot without a slot, and where the client would not look (no system the node is built for).
 func TestNotPostponed(t *testing.T) {
 	t.Run("at the floor", func(t *testing.T) {
 		r := slowRig(t, setup.MinDecodeTPS)
@@ -86,7 +87,7 @@ func TestNotPostponed(t *testing.T) {
 	}{
 		"served before": {func(r *rig) { os.WriteFile(r.o.Checkpoint+".served", nil, 0o644) }, 0},
 		"by hand":       {func(r *rig) { r.o.Checkpoint = "" }, 1},
-		"windows":       {func(*rig) { canPostpone = false }, 1},
+		"elsewhere":     {func(*rig) { canPostpone = false }, 1},
 		"cannot write":  {func(r *rig) { os.Mkdir(filepath.Join(r.slot, temporaryExitFile), 0o755) }, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -119,5 +120,102 @@ func TestPostponeReason(t *testing.T) {
 	}
 	if n := len(postponeReason(strings.Repeat("x", 999))); n != postponeReasonMax {
 		t.Errorf("%d bytes", n)
+	}
+}
+
+// On Windows the pilot ends the wrapper, its parent, before it exits, so that the wrapper writes no finish
+// file: only after the postponement is written, and only while the wrapper is the parent it started under.
+// When the wrapper cannot be ended, the refusal stays an error.
+func TestPostponeEndsTheWrapper(t *testing.T) {
+	was, could := endsWrapper, canPostpone
+	defer func() { endsWrapper, canPostpone = was, could }()
+	canPostpone = true
+	const wrapper = 4242
+	for _, c := range []struct {
+		name       string
+		windows    bool
+		parent     int // the parent when the card is refused
+		served     bool
+		endErr     error
+		code       int
+		postponed  bool
+		endedCalls int
+	}{
+		{"ends the wrapper", true, wrapper, false, nil, 0, true, 1},
+		{"cannot end it", true, wrapper, false, errors.New("access denied"), 1, false, 1},
+		{"the wrapper is gone", true, 0, false, nil, 1, false, 0},
+		{"another parent", true, 4343, false, nil, 1, false, 0},
+		{"served before", true, wrapper, true, nil, 0, false, 0},
+		{"linux", false, wrapper, false, nil, 0, true, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			endsWrapper = c.windows
+			slot := t.TempDir()
+			o := Options{Checkpoint: filepath.Join(slot, "pilot_checkpoint"), MinTPS: 12}
+			if c.served {
+				os.WriteFile(o.Checkpoint+".served", nil, 0o644)
+			}
+			parent, ended := wrapper, 0
+			r := newPilotRun(o, Deps{
+				Parent: func() int { return parent },
+				endWrapper: func(pid int) error {
+					ended++
+					if pid != wrapper {
+						t.Errorf("ended %d, want the wrapper %d", pid, wrapper)
+					}
+					if _, err := os.Stat(filepath.Join(slot, temporaryExitFile)); err != nil {
+						t.Errorf("the wrapper ended before the postponement was written: %v", err)
+					}
+					return c.endErr
+				},
+			})
+			r.dev = Device{TotalMiB: 16304}
+			parent = c.parent
+			code := r.refuseSlow(speedPass{TPS: 5.2, At: time.Now(), OthersMiB: 9830, OthersWhen: othersDuring})
+			_, err := os.Stat(filepath.Join(slot, temporaryExitFile))
+			if code != c.code || (err == nil) != c.postponed || ended != c.endedCalls {
+				t.Errorf("code %d, postponed %v, wrapper ended %d times; want %d, %v, %d", code, err == nil, ended, c.code, c.postponed, c.endedCalls)
+			}
+		})
+	}
+}
+
+func TestWrapperProgram(t *testing.T) {
+	for name, want := range map[string]bool{
+		"wrapper_0123456789ab.exe": true, "wrapper_26019_windows_x86_x64.exe": true, "WRAPPER_X.EXE": true,
+		"cmd.exe": false, "powershell.exe": false, "go.exe": false, "wrapper": false, "aisathome-node.exe": false,
+	} {
+		if got := wrapperProgram(name); got != want {
+			t.Errorf("%s: %v, want %v", name, got, want)
+		}
+	}
+}
+
+// The postponement names the other programs' memory on the card, when it was counted.
+func TestPostponeNamesOthers(t *testing.T) {
+	could := canPostpone
+	defer func() { canPostpone = could }()
+	canPostpone = true
+	slot := t.TempDir()
+	at := time.Date(2026, 1, 2, 12, 4, 0, 0, time.UTC)
+	r := newPilotRun(Options{Checkpoint: filepath.Join(slot, "pilot_checkpoint"), MinTPS: 12},
+		Deps{endWrapper: func(int) error { return nil }, Now: func() time.Time { return at }})
+	r.dev = Device{TotalMiB: 16304}
+	for _, c := range []struct {
+		p    speedPass
+		want string
+	}{
+		{speedPass{TPS: 5.2, At: at, OthersMiB: 9830, OthersWhen: othersDuring},
+			"this GPU writes 5.2 tokens/s after a long prompt, AIs@home needs 12; other programs used 9.6 of its 15.9 GB; tested again after 2 Jan 18:04 UTC"},
+		{speedPass{TPS: 11.8, At: at},
+			"this GPU writes 11.8 tokens/s after a long prompt, AIs@home needs 12; tested again after 2 Jan 18:04 UTC"},
+	} {
+		if code := r.refuseSlow(c.p); code != 0 {
+			t.Fatalf("code %d", code)
+		}
+		b, _ := os.ReadFile(filepath.Join(slot, temporaryExitFile))
+		if _, why, _ := strings.Cut(strings.TrimSuffix(string(b), "\n"), "\n"); why != c.want {
+			t.Errorf("reason %q, want %q", why, c.want)
+		}
 	}
 }

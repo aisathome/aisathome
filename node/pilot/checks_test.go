@@ -847,3 +847,107 @@ func TestRemoveStaleUnpacks(t *testing.T) {
 		}
 	}
 }
+
+// A refusal names the other programs' memory on the card when it was counted and is material: during the
+// test where the system counts it per process, else what the card did not offer before the engine loaded.
+func TestOthersOn(t *testing.T) {
+	xt := Device{TotalMiB: 16304, FreeMiB: 15600} // 704 MiB not offered: a desktop's
+	busy := Device{TotalMiB: 16304, FreeMiB: 13000}
+	for _, c := range []struct {
+		name   string
+		during int
+		dev    Device
+		mib    int
+		when   string
+	}{
+		{"counted during the test", 9830, xt, 9830, othersDuring},
+		{"little during the test", 900, busy, 0, ""},
+		{"none during the test, whatever the listing", 0, busy, 0, ""},
+		{"not counted: the listing", -1, busy, 3304, othersBefore},
+		{"not counted, a desktop", -1, xt, 0, ""},
+		{"no card", -1, Device{}, 0, ""},
+	} {
+		if mib, when := othersOn(c.during, c.dev); mib != c.mib || when != c.when {
+			t.Errorf("%s: %d %q, want %d %q", c.name, mib, when, c.mib, c.when)
+		}
+	}
+}
+
+// The texts a volunteer reads: with the other programs' memory when it was counted, else as before.
+func TestSlowErrorsNameOthers(t *testing.T) {
+	d := Device{Desc: "AMD Radeon RX 9070 XT", TotalMiB: 16304}
+	at := time.Date(2026, 1, 2, 12, 4, 0, 0, time.UTC)
+	s := setup.Speed{TPS: 5.2, PromptTokens: 32000}
+	during := speedPass{TPS: 5.2, At: at, OthersMiB: 9830, OthersWhen: othersDuring}
+	before := speedPass{TPS: 5.2, At: at, OthersMiB: 3304, OthersWhen: othersBefore}
+	none := speedPass{TPS: 5.2, At: at}
+	for _, c := range []struct {
+		got  error
+		want string
+	}{
+		{slowError(d, s, during, 12), "the GPU (AMD Radeon RX 9070 XT) writes 5.2 tokens/s after a 32000-token prompt; the network needs at least 12. " +
+			"Other programs used 9.6 GB of the card's 15.9 GB of memory during the test: close them (a game, a browser, another GPU task), or undo lowered clocks or power limits"},
+		{slowError(d, s, before, 12), "the GPU (AMD Radeon RX 9070 XT) writes 5.2 tokens/s after a 32000-token prompt; the network needs at least 12. " +
+			"Other programs used 3.2 GB of the card's 15.9 GB of memory before the test: close them (a game, a browser, another GPU task), or undo lowered clocks or power limits"},
+		{slowError(d, s, none, 12), "the GPU (AMD Radeon RX 9070 XT) writes 5.2 tokens/s after a 32000-token prompt; the network needs at least 12. " +
+			"If other programs used the GPU during the test, or its clocks or power limit are lowered, undo that"},
+		{slowAgainError(d, during, 12), "the GPU (AMD Radeon RX 9070 XT) wrote 5.2 tokens/s at its speed test at 2026-01-02T12:04:00Z; the network needs at least 12. " +
+			"It is tested again from 2026-01-02T18:04:00Z. Other programs used 9.6 GB of the card's 15.9 GB of memory during the test: close them " +
+			"(a game, a browser, another GPU task), or undo lowered clocks or power limits"},
+		{slowAgainError(d, none, 12), "the GPU (AMD Radeon RX 9070 XT) wrote 5.2 tokens/s at its speed test at 2026-01-02T12:04:00Z; the network needs at least 12. " +
+			"It is tested again from 2026-01-02T18:04:00Z. If other programs used the GPU during the test, or its clocks or power limit are lowered, undo that"},
+	} {
+		if c.got.Error() != c.want {
+			t.Errorf("got  %s\nwant %s", c.got, c.want)
+		}
+	}
+}
+
+// A Vulkan card refused with other programs' memory on it during the test says so, and so does the next
+// pilot, from the remembered refusal; the postponement too.
+func TestSlowRefusalNamesOthers(t *testing.T) {
+	r := slowRig(t, 5.2)
+	r.o.Tier = "standard"
+	r.dev = Device{Name: "Vulkan0", Desc: "AMD Radeon RX 9070 XT", TotalMiB: 16304, FreeMiB: 15419}
+	os.WriteFile(filepath.Join(filepath.Dir(r.o.LlamaServer), "BUILD-INFO"), []byte("backend=vulkan\n"), 0o644)
+	r.d.WatchGPU = func(func() int) (gpuStop, error) {
+		return func() ([]any, error) {
+			return []any{"engine_vram_mib", 8192.0, "engine_ram_mib", 5632.0, "others_vram_mib", 9830.0}, nil
+		}, nil
+	}
+	const says = "Other programs used 9.6 GB of the card's 15.9 GB of memory during the test"
+	refused(t, r, ReasonSlow, says)
+	if _, why := postponement(t, r); canPostpone && !strings.Contains(why, "other programs used 9.6 of its 15.9 GB") {
+		t.Errorf("postponed: %q", why)
+	}
+	os.Remove(filepath.Join(r.slot, temporaryExitFile))
+	r.gw = newGateway(t)
+	r.o.Gateway = r.gw.url()
+	refused(t, r, ReasonSlow, "wrote 5.2 tokens/s at its speed test")
+	if s := r.summary(); !strings.Contains(s.Error, says) {
+		t.Errorf("the remembered refusal: %s", s.Error)
+	}
+	// Started again during the postponement with a game on the card: still the remembered refusal, not
+	// too little free memory (an error).
+	os.Remove(filepath.Join(r.slot, temporaryExitFile))
+	r.dev.FreeMiB = 2000
+	r.gw = newGateway(t)
+	r.o.Gateway = r.gw.url()
+	refused(t, r, ReasonSlow, "wrote 5.2 tokens/s at its speed test")
+	if n := r.speedRuns.Load(); n != 1 {
+		t.Errorf("%d speed tests, want 1", n)
+	}
+}
+
+func TestAttrMiB(t *testing.T) {
+	a := []any{"engine_vram_mib", 8192.0, "others_vram_mib", 9830.0, "n", 7, "bad", -1.0, "s", "x"}
+	for _, c := range []struct {
+		name string
+		mib  int
+		ok   bool
+	}{{"others_vram_mib", 9830, true}, {"n", 7, true}, {"bad", 0, false}, {"s", 0, false}, {"none", 0, false}} {
+		if mib, ok := attrMiB(a, c.name); mib != c.mib || ok != c.ok {
+			t.Errorf("%s: %d %v", c.name, mib, ok)
+		}
+	}
+}

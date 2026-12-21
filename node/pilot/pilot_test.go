@@ -408,6 +408,8 @@ func newRig(t *testing.T) *rig {
 			return setup.Speed{TPS: 44, PromptTokens: shortPromptTokens, PromptSeconds: 0.5}, nil
 		},
 		WatchGPU: func(func() int) (gpuStop, error) { return nil, errors.New("no counters in the tests") },
+		// Never the test's real parent (endsWrapper, on Windows).
+		endWrapper: func(int) error { return nil },
 		// Every tier's file is the rig's small model.gguf.
 		ModelPin: func(t setup.Tier) setup.Model {
 			t.Model.Size, t.Model.SHA256 = int64(len("GGUF")), sha256Hex("GGUF")
