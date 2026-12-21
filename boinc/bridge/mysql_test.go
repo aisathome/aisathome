@@ -23,8 +23,8 @@ CREATE TABLE workunit (id integer NOT NULL AUTO_INCREMENT, appid integer NOT NUL
 CREATE TABLE result (id integer NOT NULL AUTO_INCREMENT, workunitid integer NOT NULL, server_state integer NOT NULL,
   outcome integer NOT NULL, validate_state integer NOT NULL, hostid integer NOT NULL, userid integer NOT NULL,
   teamid integer NOT NULL, appid integer NOT NULL, name varchar(254) NOT NULL, opaque double NOT NULL DEFAULT 0,
-  sent_time integer NOT NULL DEFAULT 0, report_deadline integer NOT NULL DEFAULT 0, PRIMARY KEY (id),
-  KEY res_app_state (appid, server_state), KEY res_wuid (workunitid));
+  sent_time integer NOT NULL DEFAULT 0, report_deadline integer NOT NULL DEFAULT 0, elapsed_time double NOT NULL DEFAULT 0,
+  PRIMARY KEY (id), KEY res_app_state (appid, server_state), KEY res_wuid (workunitid), KEY res_hostid_id (hostid, id DESC));
 CREATE TABLE user (id integer NOT NULL AUTO_INCREMENT, email_addr varchar(254) NOT NULL, PRIMARY KEY (id), UNIQUE KEY (email_addr));
 CREATE TABLE host (id integer NOT NULL AUTO_INCREMENT, rpc_time integer NOT NULL DEFAULT 0, serialnum varchar(254) NOT NULL DEFAULT '',
   os_name varchar(254) NOT NULL DEFAULT '', misc text NOT NULL, PRIMARY KEY (id));
@@ -99,9 +99,19 @@ func TestMySQLStore(t *testing.T) {
 	res(9, ServerStateOver, OutcomeSuccess, ValidateStateInconclusive, 9, 7, 0)
 	exec("UPDATE result SET opaque = 1 WHERE workunitid = 4")             // claimed by the pilot validator
 	exec("UPDATE result SET sent_time = 1795874400 WHERE workunitid = 3") // sent 2026-11-28 14:00 UTC
-	app = 3                                                               // the 16 GB tier's app
+	exec("UPDATE result SET elapsed_time = 14400 WHERE workunitid = 4")   // host 9 ran a pilot of this app
+	exec("UPDATE result SET elapsed_time = 0 WHERE workunitid = 8")       // (and one that never started)
+	wu(12, "p-000000000012", 1, 0)                                        // so its next one is not its first
+	res(12, ServerStateInProgress, 0, 0, 9, 7, 0)
+	wu(13, "p-000000000013", 1, 0) // a host whose earlier task never ran: still its first
+	res(13, ServerStateOver, OutcomeClientError, 0, 12, 7, 0)
+	wu(14, "p-000000000014", 1, 0)
+	res(14, ServerStateInProgress, 0, 0, 12, 7, 0)
+	app = 3 // the 16 GB tier's app
 	wu(10, "p-000000000010", 1, 0)
 	res(10, ServerStateOver, OutcomeSuccess, ValidateStateInit, 9, 7, 0)
+	wu(15, "p-000000000015", 1, 0)
+	res(15, ServerStateInProgress, 0, 0, 9, 7, 0)
 	app = 1 // another app's work unit in the bridge's batch: not the bridge's
 	wu(11, "p-000000000011", 1, 0)
 	res(11, ServerStateOver, OutcomeSuccess, ValidateStateInit, 9, 7, 0)
@@ -111,7 +121,8 @@ func TestMySQLStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := []string{"p-000000000001", "p-000000000002", "p-000000000003", "p-000000000004", "p-000000000005",
-		"p-000000000006", "p-test-20261118", "p-000000000099", "p-000000000010", "p-000000000011"}
+		"p-000000000006", "p-test-20261118", "p-000000000099", "p-000000000010", "p-000000000011",
+		"p-000000000012", "p-000000000013", "p-000000000014", "p-000000000015"}
 	// Many names at once (more than one chunk of 200).
 	for i := 100; i < 450; i++ {
 		names = append(names, fmt.Sprintf("p-%012d", i))
@@ -128,6 +139,11 @@ func TestMySQLStore(t *testing.T) {
 		"p-000000000004": {App: "pilot", HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeSuccess, Host: 9, User: 7, Claimed: true},
 		"p-000000000005": {App: "pilot", ErrorMask: WUErrorCancelled, HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeDidntNeed},
 		"p-000000000010": {App: "pilot_std", HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeSuccess, Host: 9, User: 7},
+		"p-000000000012": {App: "pilot", HasResult: true, ServerState: ServerStateInProgress, Host: 9, User: 7, RanBefore: true},
+		"p-000000000013": {App: "pilot", HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeClientError, Host: 12, User: 7},
+		"p-000000000014": {App: "pilot", HasResult: true, ServerState: ServerStateInProgress, Host: 12, User: 7},
+		// Host 9 ran the pilot app, not this one: its first task of the 16 GB tier's app.
+		"p-000000000015": {App: "pilot_std", HasResult: true, ServerState: ServerStateInProgress, Host: 9, User: 7},
 	}
 	if len(jobs) != len(want) {
 		t.Errorf("jobs: %v", jobs)

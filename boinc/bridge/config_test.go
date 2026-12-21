@@ -26,12 +26,22 @@ func TestLoadConfig(t *testing.T) {
 	}
 	if c.Gateway != "https://api.example.org" || c.App != "pilot" || c.WUTemplate != "templates/pilot_in" ||
 		c.CreditDir != "/home/boincadm/project/credit" || c.WebURL != "http://apache/project/" || c.DeadlineHours != 60 ||
-		c.MinRunwayHours != 54 || c.PollSeconds != 10 || c.DemandSeconds != 60 || c.UnconnectedMinutes != 120 {
+		c.MinRunwayHours != 54 || c.PollSeconds != 10 || c.DemandSeconds != 60 || c.UnconnectedMinutes != 120 ||
+		c.FirstUnconnectedMinutes != 360 {
 		t.Errorf("defaults: %+v", c)
 	}
 	grant := strings.Replace(good, `"batch": 1`, `"batch": 1, "grant_unreported": "bin/pilot_grant_unreported", "max_granted_credit": 5`, 1)
 	if c, err := LoadConfig(write(grant)); err != nil || c.GrantUnreported != "bin/pilot_grant_unreported" {
 		t.Errorf("grant_unreported: %+v %v", c, err)
+	}
+	// A configuration that loaded before first_unconnected_minutes existed still loads.
+	long := strings.Replace(good, `"batch": 1`, `"batch": 1, "unconnected_minutes": 3601`, 1)
+	if c, err := LoadConfig(write(long)); err != nil || c.FirstUnconnectedMinutes != 3601 {
+		t.Errorf("unconnected_minutes past the deadline: %+v %v", c, err)
+	}
+	short := strings.Replace(good, `"batch": 1`, `"batch": 1, "deadline_hours": 5, "min_runway_hours": 4`, 1)
+	if c, err := LoadConfig(write(short)); err != nil || c.FirstUnconnectedMinutes != 300 {
+		t.Errorf("first window past a short deadline: %+v %v", c, err)
 	}
 	// The legacy pilot_gateway (app versions before 1.04) still loads, and is still checked.
 	legacy := strings.Replace(good, `"batch": 1`, `"batch": 1, "pilot_gateway": "wss://api.example.org/v1/node/connect"`, 1)
@@ -51,6 +61,8 @@ func TestLoadConfig(t *testing.T) {
 		{`"batch": 1`, `"batch": 1, "wu_template": "../x"`},
 		{`"batch": 1`, `"batch": 1, "deadline_hours": 50`},
 		{`"batch": 1`, `"batch": 1, "unconnected_minutes": 5`},
+		{`"batch": 1`, `"batch": 1, "unconnected_minutes": 120, "first_unconnected_minutes": 60`},
+		{`"batch": 1`, `"batch": 1, "first_unconnected_minutes": 153722868`},
 		{`"batch": 1`, `"batch": 1, "validator": "bin/pilot_validator"`},
 		{`"batch": 1`, `"batch": 1, "validator": "/usr/bin/x", "max_granted_credit": 5`},
 		{`"batch": 1`, `"batch": 1, "grant_unreported": "bin/pilot_grant_unreported"`},

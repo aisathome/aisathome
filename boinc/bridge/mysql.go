@@ -113,9 +113,12 @@ func (m *MySQL) Jobs(ctx context.Context, names []string) (map[string]Job, error
 			args = append(args, s)
 		}
 		// The work unit's one result, if the transitioner made it; ordered so that a later result
-		// (there should be none) wins.
+		// (there should be none) wins. ran: an earlier result of the same app on the same host has
+		// elapsed time (BOINC's res_hostid_id index, hostid and id, finds those).
 		rows, err := m.db.QueryContext(ctx, `SELECT w.name, w.appid, w.error_mask, r.id, r.server_state, r.outcome,
-				r.validate_state, r.userid, r.hostid, r.teamid, r.opaque, r.sent_time
+				r.validate_state, r.userid, r.hostid, r.teamid, r.opaque, r.sent_time,
+				r.hostid > 0 AND EXISTS (SELECT 1 FROM result p WHERE p.hostid = r.hostid AND p.id < r.id
+					AND p.appid = r.appid AND p.elapsed_time > 0) AS ran
 			FROM workunit w LEFT JOIN result r ON r.workunitid = w.id
 			WHERE w.batch = ? AND w.name IN (?`+strings.Repeat(",?", n-1)+`)
 			ORDER BY w.id, r.id`, args...)
@@ -126,9 +129,9 @@ func (m *MySQL) Jobs(ctx context.Context, names []string) (map[string]Job, error
 			var name string
 			var appID int64
 			var j Job
-			var rid, state, outcome, vstate, user, host, team, sent sql.NullInt64
+			var rid, state, outcome, vstate, user, host, team, sent, ran sql.NullInt64
 			var opaque sql.NullFloat64
-			if err := rows.Scan(&name, &appID, &j.ErrorMask, &rid, &state, &outcome, &vstate, &user, &host, &team, &opaque, &sent); err != nil {
+			if err := rows.Scan(&name, &appID, &j.ErrorMask, &rid, &state, &outcome, &vstate, &user, &host, &team, &opaque, &sent, &ran); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -140,6 +143,7 @@ func (m *MySQL) Jobs(ctx context.Context, names []string) (map[string]Job, error
 				if sent.Int64 > 0 {
 					j.Sent = time.Unix(sent.Int64, 0)
 				}
+				j.RanBefore = ran.Int64 != 0
 			}
 			app, ok := apps[appID]
 			if !ok {

@@ -56,6 +56,10 @@ type Job struct {
 	User, Host, Team int64
 	// Sent is when BOINC sent the result to its host (result.sent_time; zero before).
 	Sent time.Time
+	// RanBefore: the host ran an earlier task of this app (an earlier result of the app on the host
+	// with elapsed time), so the app's model file is most likely on it already. Without it the
+	// host's client still has to download the model, which a slow line takes hours for.
+	RanBefore bool
 	// Claimed: the pilot validator claimed the result (result.opaque 1) before granting its credit.
 	// Claimed and still waiting means a run was interrupted between the framework's writes.
 	Claimed bool
