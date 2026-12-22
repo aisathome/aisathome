@@ -328,16 +328,6 @@ func othersOn(during int, dev Device) (int, string) {
 // gb is MiB in GB with one decimal, as a card's memory is written (16 GB).
 func gb(mib int) string { return strconv.FormatFloat(float64(mib)/1024, 'f', 1, 64) }
 
-// othersAdvice is a refusal's advice to the volunteer: with the other programs' memory on the card of
-// totalMiB when it was counted, else as it always was.
-func (p speedPass) othersAdvice(totalMiB int) string {
-	if p.OthersMiB <= 0 || totalMiB <= 0 || (p.OthersWhen != othersDuring && p.OthersWhen != othersBefore) {
-		return "If other programs used the GPU during the test, or its clocks or power limit are lowered, undo that"
-	}
-	return fmt.Sprintf("Other programs used %s GB of the card's %s GB of memory %s the test: close them (a game, a browser, "+
-		"another GPU task), or undo lowered clocks or power limits", gb(p.OthersMiB), gb(totalMiB), p.OthersWhen)
-}
-
 // speedKey names one card, tier and engine for the cache. Of several identical AMD cards each has its
 // own: one may be slower, behind a narrower slot for example. It is the card's place among them, as Vulkan's
 // name for it (Vulkan1) changes when another GPU comes or goes.
@@ -529,20 +519,6 @@ func rememberSpeed(dir, key string, p speedPass, forget string) error {
 		return err
 	}
 	return writeCache(dir, speedCacheFile, b)
-}
-
-// slowError is the refusal of a card below the speed floor; p is the refusal as it is remembered.
-func slowError(d Device, s setup.Speed, p speedPass, minTPS float64) error {
-	return fmt.Errorf("the GPU (%s) writes %.1f tokens/s after a %d-token prompt; the network needs at least %g. %s",
-		d.Desc, s.TPS, s.PromptTokens, minTPS, p.othersAdvice(d.TotalMiB))
-}
-
-// slowAgainError is the refusal of a card that was below the speed floor at its test at p.At: no new
-// test before slowCacheFor has passed.
-func slowAgainError(d Device, p speedPass, minTPS float64) error {
-	return fmt.Errorf("the GPU (%s) wrote %.1f tokens/s at its speed test at %s; the network needs at least %g. "+
-		"It is tested again from %s. %s", d.Desc, p.TPS, p.At.UTC().Format(time.RFC3339), minTPS,
-		p.At.Add(slowCacheFor).UTC().Format(time.RFC3339), p.othersAdvice(d.TotalMiB))
 }
 
 // syncBuffer is a bytes.Buffer that one goroutine may write while another reads a copy.

@@ -14,6 +14,9 @@
 //     hold its tier or is below the speed floor (checked before it connects, since no installer
 //     ran): exits 1 without connecting, with the reason "engine" or "slow". On Linux a "slow" task
 //     is postponed instead, until the card is tested again, and exits 0 (postpone.go);
+//   - when the engine runs out of the card's memory before it served: at once, without connecting or
+//     starting the engine again, with the reason "gpu_memory"; the task is postponed for an hour, and
+//     exits 0, or exits 1 where it cannot be (gpumem.go);
 //   - when the engine lists no GPU in its sandbox (Linux, Windows), though it does outside it: exits
 //     ExitNoGPU (3) without connecting, with the reason "no_gpu", before the model loads; when it
 //     cannot list the GPUs there at all: exits 1 with the reason "sandbox";
@@ -72,6 +75,9 @@ const (
 	ReasonTime    = "time"
 	ReasonEngine  = "engine"
 	ReasonSlow    = "slow" // below the speed floor: it never connected
+	// ReasonGPUMemory: the engine ran out of the card's memory before the pilot served (gpumem.go): it
+	// never connected.
+	ReasonGPUMemory = "gpu_memory"
 	// ReasonNoGPU: the engine, run in its sandbox, lists no GPU, though it does outside it (CUDA
 	// cannot start there): it never connected, and exits with ExitNoGPU.
 	ReasonNoGPU = "no_gpu"
@@ -283,7 +289,8 @@ type pilotRun struct {
 	dev       Device
 	tier      setup.Tier
 	eid, slow string
-	slowPass  speedPass // ready's refusal of the card: its speed, when, and the other programs' memory
+	slowPass  speedPass   // ready's refusal of the card: its speed, when, and the other programs' memory
+	slowTest  setup.Speed // the speed test behind slowPass
 	// othersDuring is the memory other programs held on the card during the speed test, in MiB, where
 	// the system counts it per process (testedWithUse); -1 when it was not counted.
 	othersDuring int
@@ -292,13 +299,17 @@ type pilotRun struct {
 	scratch string
 	cmd     engine.Command
 
-	// From makeEngine, makeAgent and startEngine. mu guards exits and lastExit.
+	// From makeEngine, makeAgent and startEngine. mu guards exits, lastExit, down and outOfMemory.
 	mu    sync.Mutex
 	exits int
+	// down: engineDown is closed. outOfMemory: the engine ran out of the card's memory before the pilot
+	// served (alloc, gpumem.go), which ended it at once.
+	down, outOfMemory bool
 	// tail is the end of the engine's output since its last exit; serving is set once the pilot
 	// connects (serve): from then on the output may tell of requests, and stays out of the log.
 	tail       engineTail
 	facts      engineFacts // what a Vulkan engine's output says of the card (gpudiag.go)
+	alloc      allocWatch  // the engine's first line of an allocation on the card that failed (gpumem.go)
 	serving    atomic.Bool
 	lastExit   error // why the engine last ended or could not start (its sandbox, say)
 	engineDown chan struct{}
@@ -549,11 +560,8 @@ func (r *pilotRun) chooseTier(ctx context.Context) (Result, bool) {
 	}
 	r.slow = slowKey(dev, tier.Name, r.eid, gpu)
 	if p, ok := cachedSlow(o.EngineDir, r.slow, d.Now()); ok && o.MinTPS > 0 && p.TPS < o.MinTPS {
-		err := slowAgainError(dev, p, o.MinTPS)
-		log.Error("pilot cannot serve", "reason", ReasonSlow, "err", err)
-		writeSummary(o.Summary, Summary{Agent: node.AgentVersion(), Reason: ReasonSlow,
-			ServedSeconds: int64(d.Now().Sub(r.start) / time.Second), Tier: tier.Name, Error: err.Error()}, log)
-		code := r.refuseSlow(p)
+		code := r.refuse(slowRefusal(dev, p, nil, o.MinTPS), Summary{Agent: node.AgentVersion(), Reason: ReasonSlow,
+			ServedSeconds: int64(d.Now().Sub(r.start) / time.Second), Tier: tier.Name})
 		log.Info("pilot ended", "reason", ReasonSlow, "requests", 0, "code", code)
 		return Result{Reason: ReasonSlow, Code: code}, true
 	}
@@ -704,7 +712,7 @@ func (r *pilotRun) checkSandbox(ctx context.Context) (Result, bool) {
 }
 
 // engineExited counts the engine ending on its own (the engine's OnExit): at engineFailures the
-// pilot gives up.
+// pilot gives up, and at once when the engine ran out of the card's memory before the pilot served.
 func (r *pilotRun) engineExited(err error, in time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -722,9 +730,28 @@ func (r *pilotRun) engineExited(err error, in time.Duration) {
 			r.log.Warn("engine output", "line", l)
 		}
 	}
-	if r.exits == engineFailures {
+	if line, ok := r.alloc.failed(); ok && !r.serving.Load() && !r.down {
+		r.outOfMemory = true
+		r.log.Warn("the engine ran out of the GPU's memory; not starting it again", "line", line)
+		// Now, inside OnExit: the supervisor reads the request before its restart timer, which would
+		// otherwise start the engine again if awaitReady comes later than the back-off (ready may still
+		// wait for a device listing to end). Stop only queues the request.
+		r.eng.Stop()
+	}
+	if !r.down && (r.exits >= engineFailures || r.outOfMemory) {
+		r.down = true
 		close(r.engineDown)
 	}
+}
+
+// downReason is why engineDown is closed: ReasonGPUMemory or ReasonEngine.
+func (r *pilotRun) downReason() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.outOfMemory {
+		return ReasonGPUMemory
+	}
+	return ReasonEngine
 }
 
 // withLastExit adds to err why the engine last ended on its own, if it did.
@@ -747,7 +774,7 @@ func (r *pilotRun) makeEngine() {
 				OnExit: onExit, PreStart: s.CheckPort, StopWait: 2 * time.Second})
 		}
 	}
-	outs := []io.Writer{&r.tail}
+	outs := []io.Writer{&r.tail, &r.alloc}
 	if r.d.EngineOutput != nil {
 		outs = append(outs, r.d.EngineOutput)
 	}
@@ -811,25 +838,28 @@ func (r *pilotRun) awaitReady(ctx context.Context) (Result, bool) {
 	}
 	sum := Summary{Agent: node.AgentVersion(), Reason: why, ServedSeconds: int64(d.Now().Sub(r.start) / time.Second),
 		Tier: r.tier.Name, SpeedTPS: speed}
-	if why != ReasonSigterm {
-		if why == ReasonEngine {
-			err = r.withLastExit(err)
-		}
-		sum.Error = err.Error()
-		log.Error("pilot cannot serve", "reason", why, "err", err)
-	}
-	writeSummary(o.Summary, sum, log)
 	code := 0
 	switch why {
-	case ReasonSigterm:
-	case ReasonSlow:
-		// Run's own cleanup, now: on Windows refuseSlow ends the wrapper, after which the client may end
-		// the pilot at any time.
+	case ReasonSlow, ReasonGPUMemory:
+		f := slowRefusal(r.dev, r.slowPass, &r.slowTest, o.MinTPS)
+		if why == ReasonGPUMemory {
+			f = memoryRefusal(r.dev, r.tier, r.memoryOthers(ctx))
+		}
+		// Run's own cleanup, now: on Windows a postponement ends the wrapper, after which the client may
+		// end the pilot at any time.
 		os.Remove(r.s.APIKeyFile)
 		os.RemoveAll(r.scratch)
-		code = r.refuseSlow(r.slowPass)
+		code = r.refuse(f, sum)
 	default:
-		code = engineExitCode(servedBefore(o))
+		if why != ReasonSigterm {
+			if why == ReasonEngine {
+				err = r.withLastExit(err)
+			}
+			sum.Error = err.Error()
+			log.Error("pilot cannot serve", "reason", why, "err", err)
+			code = engineExitCode(servedBefore(o))
+		}
+		writeSummary(o.Summary, sum, log)
 	}
 	log.Info("pilot ended", "reason", why, "requests", 0, "code", code)
 	return Result{Reason: why, Code: code}, true
@@ -981,9 +1011,19 @@ func (r *pilotRun) finish(reason string, connected, marked bool) Result {
 	return Result{Reason: reason, Code: code}
 }
 
+// engineDownErr is ready's result when the engine failed for good before the pilot could serve, for
+// downReason's reason: ReasonGPUMemory's refusal comes later, once the card is listed again (awaitReady).
+func engineDownErr(reason string) (float64, string, error) {
+	if reason == ReasonGPUMemory {
+		return 0, ReasonGPUMemory, nil
+	}
+	return 0, ReasonEngine, errors.New("the engine kept failing before the pilot could serve")
+}
+
 // ready waits for the engine to load the model and applies the speed floor, unless this card, tier
 // and engine passed it within speedCacheFor. It returns the speed measured (0 when none ran) and,
-// when the pilot must not serve, the reason (ReasonSigterm, ReasonEngine or ReasonSlow) and why. A
+// when the pilot must not serve, the reason (ReasonSigterm, ReasonEngine, ReasonGPUMemory or ReasonSlow)
+// and why (none with ReasonSlow and ReasonGPUMemory: awaitReady's refusal tells). A
 // refusal below the floor is remembered under the run's slowKey, a pass forgets it. SIGTERM, the
 // engine failing for good and the wrapper going away end it at once.
 func (r *pilotRun) ready(ctx context.Context) (float64, string, error) {
@@ -1019,7 +1059,7 @@ func (r *pilotRun) ready(ctx context.Context) (float64, string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if why == ReasonEngine {
-			return 0, ReasonEngine, errors.New("the engine kept failing before the pilot could serve")
+			return engineDownErr(r.downReason())
 		}
 		return 0, ReasonSigterm, nil
 	}
@@ -1028,6 +1068,11 @@ func (r *pilotRun) ready(ctx context.Context) (float64, string, error) {
 			return 0, ReasonEngine, fmt.Errorf("the engine did not load the model within %s", o.EngineWait)
 		}
 		return ended()
+	}
+	select {
+	case <-r.engineDown: // the engine gave up, and a restart answered before the watch above saw it
+		return engineDownErr(r.downReason())
+	default:
 	}
 	key := speedKey(r.dev, r.tier.Name, r.eid)
 	// A pass counts only under the floor in force now; with no floor the test always runs.
@@ -1052,8 +1097,9 @@ func (r *pilotRun) ready(ctx context.Context) (float64, string, error) {
 				log.Warn("cannot remember the speed test", "err", err)
 			}
 		}
+		r.slowTest = sp
 		r.speedExtras(pctx)
-		return sp.TPS, ReasonSlow, slowError(r.dev, sp, r.slowPass, o.MinTPS)
+		return sp.TPS, ReasonSlow, nil
 	}
 	if o.MinTPS > 0 {
 		if err := rememberPass(o.EngineDir, key, r.slow, speedPass{TPS: sp.TPS, At: d.Now()}); err != nil {

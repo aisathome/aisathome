@@ -208,8 +208,8 @@ func refused(t *testing.T, r *rig, reason, says string) {
 	t.Helper()
 	res := wait(t, r.run(context.Background()), 15*time.Second)
 	code := 1
-	if reason == ReasonSlow && canPostpone {
-		code = 0 // the task is postponed (TestSlowPostpones)
+	if (reason == ReasonSlow || reason == ReasonGPUMemory) && canPostpone {
+		code = 0 // the task is postponed (TestSlowPostpones, TestOutOfMemoryPostpones)
 	}
 	if res.Reason != reason || res.Code != code {
 		t.Fatalf("result %+v, want %s, %d; log:\n%s", res, reason, code, r.logs())
@@ -445,7 +445,7 @@ func TestSlowRefusalRemembered(t *testing.T) {
 	}
 	again("first", 1, 1, "writes 3.1 tokens/s")
 	again("next pilot", 1, 1, "wrote 3.1 tokens/s at its speed test")
-	if s := r.summary(); !strings.Contains(s.Error, "tested again from") || s.Tier != "big" {
+	if s := r.summary(); !strings.Contains(s.Error, "AIs@home could not use this GPU") || s.Tier != "big" {
 		t.Errorf("summary %+v", s)
 	}
 	t.Setenv("CUDA_VISIBLE_DEVICES", "1")
@@ -873,32 +873,48 @@ func TestOthersOn(t *testing.T) {
 	}
 }
 
-// The texts a volunteer reads: with the other programs' memory when it was counted, else as before.
-func TestSlowErrorsNameOthers(t *testing.T) {
-	d := Device{Desc: "AMD Radeon RX 9070 XT", TotalMiB: 16304}
+// The texts a volunteer reads, in one frame for every refusal: what happened, the other programs' memory when
+// it was counted, what became of the task; and the client's "Postponed:" line.
+func TestRefusalTexts(t *testing.T) {
+	amd := Device{Desc: "AMD Radeon RX 9070 XT", TotalMiB: 16304}
+	nv := Device{Desc: "NVIDIA GeForce RTX 4080", TotalMiB: 16375}
 	at := time.Date(2026, 1, 2, 12, 4, 0, 0, time.UTC)
 	s := setup.Speed{TPS: 5.2, PromptTokens: 32000}
 	during := speedPass{TPS: 5.2, At: at, OthersMiB: 9830, OthersWhen: othersDuring}
-	before := speedPass{TPS: 5.2, At: at, OthersMiB: 3304, OthersWhen: othersBefore}
 	none := speedPass{TPS: 5.2, At: at}
+	mem := speedPass{At: at, OthersMiB: 4095, OthersWhen: othersAfter}
+	const (
+		slow   = "AIs@home could not use this GPU (AMD Radeon RX 9070 XT): it writes 5.2 tokens/s after a 32000-token prompt, the network needs at least 12."
+		again  = "AIs@home could not use this GPU (AMD Radeon RX 9070 XT): it wrote 5.2 tokens/s at its speed test at 2 Jan 12:04 UTC, the network needs at least 12."
+		oom    = "AIs@home could not use this GPU (NVIDIA GeForce RTX 4080): it ran out of memory while loading the model."
+		others = " Other programs use 9.6 GB of its 15.9 GB of memory: close them (a game, a browser, another GPU task)."
+		clocks = " If its clocks or power limit are lowered, undo that."
+		then   = " Other programs used 9.6 GB of its 15.9 GB of memory during that test: close them (a game, a browser, another GPU task)."
+		later  = " The task is postponed; AIs@home tries this GPU again after 2 Jan 18:04 UTC."
+	)
 	for _, c := range []struct {
-		got  error
-		want string
+		f        refusal
+		how      outcome
+		want, pp string
 	}{
-		{slowError(d, s, during, 12), "the GPU (AMD Radeon RX 9070 XT) writes 5.2 tokens/s after a 32000-token prompt; the network needs at least 12. " +
-			"Other programs used 9.6 GB of the card's 15.9 GB of memory during the test: close them (a game, a browser, another GPU task), or undo lowered clocks or power limits"},
-		{slowError(d, s, before, 12), "the GPU (AMD Radeon RX 9070 XT) writes 5.2 tokens/s after a 32000-token prompt; the network needs at least 12. " +
-			"Other programs used 3.2 GB of the card's 15.9 GB of memory before the test: close them (a game, a browser, another GPU task), or undo lowered clocks or power limits"},
-		{slowError(d, s, none, 12), "the GPU (AMD Radeon RX 9070 XT) writes 5.2 tokens/s after a 32000-token prompt; the network needs at least 12. " +
-			"If other programs used the GPU during the test, or its clocks or power limit are lowered, undo that"},
-		{slowAgainError(d, during, 12), "the GPU (AMD Radeon RX 9070 XT) wrote 5.2 tokens/s at its speed test at 2026-01-02T12:04:00Z; the network needs at least 12. " +
-			"It is tested again from 2026-01-02T18:04:00Z. Other programs used 9.6 GB of the card's 15.9 GB of memory during the test: close them " +
-			"(a game, a browser, another GPU task), or undo lowered clocks or power limits"},
-		{slowAgainError(d, none, 12), "the GPU (AMD Radeon RX 9070 XT) wrote 5.2 tokens/s at its speed test at 2026-01-02T12:04:00Z; the network needs at least 12. " +
-			"It is tested again from 2026-01-02T18:04:00Z. If other programs used the GPU during the test, or its clocks or power limit are lowered, undo that"},
+		{slowRefusal(amd, during, &s, 12), postponed, slow + others + later,
+			"this GPU writes 5.2 tokens/s after a long prompt, AIs@home needs 12; other programs use 9.6 of its 15.9 GB; tried again after 2 Jan 18:04 UTC"},
+		{slowRefusal(amd, none, &s, 12), endedError, slow + clocks + " The task ends with an error.",
+			"this GPU writes 5.2 tokens/s after a long prompt, AIs@home needs 12; tried again after 2 Jan 18:04 UTC"},
+		{slowRefusal(amd, during, nil, 12), postponed, again + then + later, ""},
+		{slowRefusal(amd, none, nil, 12), endedServed, again + clocks + " The task ends; what it served before still counts.", ""},
+		{slowRefusal(amd, none, nil, 12), postponed, again + clocks + later, ""},
+		{memoryRefusal(nv, setup.Tiers[0], mem), postponed, oom + " Other programs use 4.0 GB of its 16.0 GB of memory: close them " +
+			"(a game, a browser, another GPU task). The task is postponed; AIs@home tries this GPU again after 2 Jan 13:04 UTC.",
+			"this GPU ran out of memory loading the model; other programs use 4.0 of its 16.0 GB; tried again after 2 Jan 13:04 UTC"},
+		{memoryRefusal(nv, setup.Tiers[0], speedPass{At: at}), endedError, oom + " The task ends with an error.",
+			"this GPU ran out of memory loading the model; tried again after 2 Jan 13:04 UTC"},
 	} {
-		if c.got.Error() != c.want {
-			t.Errorf("got  %s\nwant %s", c.got, c.want)
+		if got := c.f.message(c.how); got != c.want {
+			t.Errorf("got  %s\nwant %s", got, c.want)
+		}
+		if got := c.f.postponeReason(); c.pp != "" && got != c.pp {
+			t.Errorf("postponed: got  %s\nwant %s", got, c.pp)
 		}
 	}
 }
@@ -915,16 +931,16 @@ func TestSlowRefusalNamesOthers(t *testing.T) {
 			return []any{"engine_vram_mib", 8192.0, "engine_ram_mib", 5632.0, "others_vram_mib", 9830.0}, nil
 		}, nil
 	}
-	const says = "Other programs used 9.6 GB of the card's 15.9 GB of memory during the test"
+	const says = "Other programs use 9.6 GB of its 15.9 GB of memory: close them"
 	refused(t, r, ReasonSlow, says)
-	if _, why := postponement(t, r); canPostpone && !strings.Contains(why, "other programs used 9.6 of its 15.9 GB") {
+	if _, why := postponement(t, r); canPostpone && !strings.Contains(why, "other programs use 9.6 of its 15.9 GB") {
 		t.Errorf("postponed: %q", why)
 	}
 	os.Remove(filepath.Join(r.slot, temporaryExitFile))
 	r.gw = newGateway(t)
 	r.o.Gateway = r.gw.url()
 	refused(t, r, ReasonSlow, "wrote 5.2 tokens/s at its speed test")
-	if s := r.summary(); !strings.Contains(s.Error, says) {
+	if s := r.summary(); !strings.Contains(s.Error, "Other programs used 9.6 GB of its 15.9 GB of memory during that test: close them") {
 		t.Errorf("the remembered refusal: %s", s.Error)
 	}
 	// Started again during the postponement with a game on the card: still the remembered refusal, not

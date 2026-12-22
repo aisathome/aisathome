@@ -173,6 +173,10 @@ pilot's answers never also count as a node's. Credit that was withheld adds noth
   6 hours. On Linux, BOINC shows its task as postponed meanwhile, with the reason. We cancel a
   postponed task after about 2 hours, and BOINC may then fetch another, which is postponed too.
   A cancelled task does not lower the number of tasks your computer may get.
+- **Enough free GPU memory when the model loads.** If the engine runs out of the card's memory
+  while it loads the model, the task is postponed for an hour, so that you can close the programs
+  that use it (a game, a browser, another GPU task). On an NVIDIA card it says how much memory they
+  hold.
 - **A confined engine.** On Linux, where the kernel has Landlock (Linux 5.13 and later), the
   engine can read only its own program, the system's libraries, the model and the GPU's device
   files, and write only a scratch folder: not your files, nor the BOINC client's folder with your
