@@ -130,6 +130,7 @@
 .tt-table .tt-r-proved, .tt-table .tt-r-running { font-weight: 600; color: var(--sl-color-accent-high); }
 .tt-table tr[data-state='cancelled'] .tt-r { font-style: italic; color: var(--sl-color-gray-3); }
 .tt-table .tt-work { min-width: 6.5rem; font-variant-numeric: tabular-nums; color: var(--sl-color-gray-2); }
+.tt-table .tt-budget { display: block; font-size: 0.75rem; color: var(--sl-color-gray-3); }
 .tt-table .tt-time { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--sl-color-gray-2); }
 .tt-table tr[hidden] { display: none; }
 .tt-table tr:target { outline: 2px solid var(--sl-color-accent); outline-offset: -2px; }
