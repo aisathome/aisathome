@@ -10,9 +10,10 @@ import (
 	"time"
 )
 
-// A card below the speed floor is not a computation error. The pilot asks the BOINC client to postpone the
-// task instead, as boinc_temporary_exit (api/boinc_api.cpp) does: a file in the task's slot folder with the
-// delay in seconds and the reason, then an exit with code 0. The client then shows "Postponed: <reason>",
+// A card below the speed floor, or whose memory other programs hold (gpumem.go), is not a computation
+// error. The pilot asks the BOINC client to postpone the task instead, as boinc_temporary_exit
+// (api/boinc_api.cpp) does: a file in the task's slot folder with the delay in seconds and the reason,
+// then an exit with code 0. The client then shows "Postponed: <reason>",
 // gives the GPU to other projects and fetches no GPU work from this one until the delay is over
 // (client/app_control.cpp, handle_temporary_exit; client/work_fetch.cpp, has_deferred_job). It removes the
 // file when it starts the task again (client/app_start.cpp).
@@ -52,43 +53,54 @@ var (
 	endsWrapper = runtime.GOOS == "windows"
 )
 
-// refuseSlow is the exit code of a pilot whose card is below the speed floor (tps after the long prompt at
-// its test at p.At): 0 with the task postponed until the card is tested again, else engineExitCode's. A task
-// that served before is not postponed: it ends now, for its credit.
-func (r *pilotRun) refuseSlow(p speedPass) int {
+// refuse ends a pilot that cannot use its card now, for f (refusal.go): it postpones the task until f.until
+// and a minute where it can, writes the summary and logs the volunteer's message for what it did, and returns
+// the exit code: 0 when postponed, else engineExitCode's. A task that served before is not postponed: it ends
+// now, for its credit. The summary is written before the wrapper is ended (Windows), after which the client
+// may end the pilot at any time; when that fails it is written again.
+func (r *pilotRun) refuse(f refusal, sum Summary) int {
 	served := servedBefore(r.o)
-	if served || !canPostpone || r.o.Checkpoint == "" { // no checkpoint file: run by hand, not in a slot
+	tell := func(how outcome) {
+		msg := f.message(how)
+		sum.Error = msg
+		r.log.Error("pilot cannot serve", append([]any{"reason", sum.Reason, "err", msg}, f.detail...)...)
+		writeSummary(r.o.Summary, sum, r.log)
+	}
+	ended := func() int {
+		if served {
+			tell(endedServed)
+		} else {
+			tell(endedError)
+		}
 		return engineExitCode(served)
+	}
+	if served || !canPostpone || r.o.Checkpoint == "" { // no checkpoint file: run by hand, not in a slot
+		return ended()
 	}
 	wrapper := 0
 	if endsWrapper {
 		if wrapper = r.d.Parent(); wrapper == 0 || wrapper != r.parent {
 			r.log.Warn("cannot postpone the task: the wrapper is gone")
-			return engineExitCode(served)
+			return ended()
 		}
 	}
 	path := filepath.Join(filepath.Dir(r.o.Checkpoint), temporaryExitFile)
-	until := p.At.Add(slowCacheFor)
-	// A minute more, so that the refusal is forgotten when the next task runs.
-	delay := min(max(until.Sub(r.d.Now()), 0)+time.Minute, postponeMax)
-	others := ""
-	if p.OthersMiB > 0 && r.dev.TotalMiB > 0 {
-		others = fmt.Sprintf("; other programs used %s of its %s GB", gb(p.OthersMiB), gb(r.dev.TotalMiB))
-	}
-	reason := postponeReason(fmt.Sprintf("this GPU writes %.1f tokens/s after a long prompt, AIs@home needs %g%s; tested again after %s UTC",
-		p.TPS, r.o.MinTPS, others, until.UTC().Format("2 Jan 15:04")))
+	// A minute more, so that a remembered refusal is forgotten when the next task runs.
+	delay := min(max(f.until.Sub(r.d.Now()), 0)+time.Minute, postponeMax)
+	reason := postponeReason(f.postponeReason())
 	if err := os.WriteFile(path, fmt.Appendf(nil, "%d\n%s\n", int(delay/time.Second), reason), 0o644); err != nil {
 		r.log.Warn("cannot ask the BOINC client to postpone the task", "err", pathless(err))
 		os.Remove(path) // half a file is no reason
-		return engineExitCode(served)
+		return ended()
 	}
+	tell(postponed)
 	if endsWrapper {
 		if err := r.d.endWrapper(wrapper); err != nil {
 			// The wrapper runs on, and writes its finish file after the pilot: the client would take the
 			// task as done, and never read the postponement.
 			r.log.Warn("cannot end the wrapper to postpone the task", "err", pathless(err))
 			os.Remove(path)
-			return engineExitCode(served)
+			return ended()
 		}
 		r.log.Info("ended the wrapper, so that the BOINC client postpones the task")
 	}

@@ -241,9 +241,14 @@ type fakeEngine struct {
 	keyMode os.FileMode
 	key     string
 	refused atomic.Int64
+	// stops counts Stop; stoppedAtExit: Stop was asked for inside an onExit of a failed run, so that a
+	// supervisor would not start the engine again.
+	stops         atomic.Int32
+	stoppedAtExit atomic.Bool
 }
 
-func (f *fakeEngine) Stop()    {}
+// Stop is counted; one asked for inside onExit is the supervisor's, read before its restart timer.
+func (f *fakeEngine) Stop()    { f.stops.Add(1) }
 func (f *fakeEngine) Start()   {}
 func (f *fakeEngine) Restart() {}
 func (f *fakeEngine) Status() engine.Status {
@@ -253,7 +258,11 @@ func (f *fakeEngine) Status() engine.Status {
 func (f *fakeEngine) Run(ctx context.Context) error {
 	for i := 0; i < f.failRuns; i++ {
 		io.WriteString(f.out, f.failOutput)
+		before := f.stops.Load()
 		f.onExit(errors.New("exit status 1"), time.Millisecond)
+		if f.stops.Load() > before {
+			f.stoppedAtExit.Store(true)
+		}
 	}
 	if f.keyFile != "" {
 		fi, err := os.Stat(f.keyFile)
@@ -728,13 +737,13 @@ func TestEngineFailureLogsItsOutput(t *testing.T) {
 	r := newRig(t)
 	r.eng.failRuns = engineFailures
 	r.eng.failOutput = "load_backend: loaded CUDA backend from C:\\Users\\someone\\BOINC\\ggml-cuda.dll\r\n" +
-		"llama_model_load: error loading model: unable to allocate CUDA0 buffer\r\n" +
+		"llama_model_load: error loading model: tensor 'blk.0.attn_q.weight' data is not within the file bounds\r\n" +
 		"main: exiting due to model loading error\r\n"
 	if res := wait(t, r.run(context.Background()), 10*time.Second); res.Reason != ReasonEngine {
 		t.Fatalf("result %+v, want engine", res)
 	}
 	logs := r.logs()
-	if n := strings.Count(logs, `msg="engine output" line="llama_model_load: error loading model: unable to allocate CUDA0 buffer"`); n != engineFailures {
+	if n := strings.Count(logs, `msg="engine output" line="llama_model_load: error loading model: tensor 'blk.0.attn_q.weight' data is not within the file bounds"`); n != engineFailures {
 		t.Errorf("the engine's error is in the log %d times, want once per run (%d):\n%s", n, engineFailures, logs)
 	}
 	if strings.Contains(logs, "someone") || !strings.Contains(logs, `...\\ggml-cuda.dll`) {

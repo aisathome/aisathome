@@ -804,6 +804,18 @@ late report after the grant is granted nothing more, by it or by the validator.
     (`wrapper_windows_test.go`), not yet on a volunteer's machine.
   - When the speed test could count the memory other programs held on the card (an AMD card on Windows:
     during the test; otherwise what the card did not offer before the engine loaded), the refusal says how much, from 1 GiB.
+- **A card whose memory other programs hold** can pass the free-memory check and still fail when the engine
+  allocates the model or its context (`cudaMalloc failed: out of memory`, `ErrorOutOfDeviceMemory`, "unable to
+  allocate CUDA0 buffer"). The pilot does not start the engine again after such a failure before it served: it
+  ends with `gpu_memory`, says how much memory other programs hold on the card once the engine stopped (or, when
+  the card cannot be listed then, what it did not offer before the engine started; with CUDA only: Vulkan's
+  listing gives a budget for one process, not other programs' use), stops the engine before its supervisor
+  starts it again, and postpones the task for
+  an hour as above ("Postponed: this GPU ran out of memory loading the model; ..."; `node/pilot/gpumem.go`).
+  Both refusals tell the volunteer in one frame (`node/pilot/refusal.go`): what happened, the memory other
+  programs hold when it was measured, and whether the task was postponed or ended.
+  The next start tries the load again; nothing is remembered between tasks. After the pilot served, such a
+  failure counts as any other engine failure.
 - **A card that reads slowly** passes the floor, which measures writing. The node agent gives up on a request
   whose first token takes over 300 seconds (the gateway after 330) and the gateway redoes it on another node.
   A Radeon Pro VII with Vulkan reads about 150 tokens/s, so there a new prompt of more than about 45,000

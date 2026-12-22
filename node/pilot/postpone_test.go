@@ -3,6 +3,7 @@ package pilot
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -140,18 +141,19 @@ func TestPostponeEndsTheWrapper(t *testing.T) {
 		code       int
 		postponed  bool
 		endedCalls int
+		says       string // the summary's last sentence
 	}{
-		{"ends the wrapper", true, wrapper, false, nil, 0, true, 1},
-		{"cannot end it", true, wrapper, false, errors.New("access denied"), 1, false, 1},
-		{"the wrapper is gone", true, 0, false, nil, 1, false, 0},
-		{"another parent", true, 4343, false, nil, 1, false, 0},
-		{"served before", true, wrapper, true, nil, 0, false, 0},
-		{"linux", false, wrapper, false, nil, 0, true, 0},
+		{"ends the wrapper", true, wrapper, false, nil, 0, true, 1, "The task is postponed; AIs@home tries this GPU again after "},
+		{"cannot end it", true, wrapper, false, errors.New("access denied"), 1, false, 1, "The task ends with an error."},
+		{"the wrapper is gone", true, 0, false, nil, 1, false, 0, "The task ends with an error."},
+		{"another parent", true, 4343, false, nil, 1, false, 0, "The task ends with an error."},
+		{"served before", true, wrapper, true, nil, 0, false, 0, "The task ends; what it served before still counts."},
+		{"linux", false, wrapper, false, nil, 0, true, 0, "The task is postponed; AIs@home tries this GPU again after "},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			endsWrapper = c.windows
 			slot := t.TempDir()
-			o := Options{Checkpoint: filepath.Join(slot, "pilot_checkpoint"), MinTPS: 12}
+			o := Options{Checkpoint: filepath.Join(slot, "pilot_checkpoint"), MinTPS: 12, Summary: filepath.Join(slot, "summary.json")}
 			if c.served {
 				os.WriteFile(o.Checkpoint+".served", nil, 0o644)
 			}
@@ -166,15 +168,24 @@ func TestPostponeEndsTheWrapper(t *testing.T) {
 					if _, err := os.Stat(filepath.Join(slot, temporaryExitFile)); err != nil {
 						t.Errorf("the wrapper ended before the postponement was written: %v", err)
 					}
+					if _, err := os.Stat(o.Summary); err != nil {
+						t.Errorf("the wrapper ended before the summary was written: %v", err)
+					}
 					return c.endErr
 				},
 			})
 			r.dev = Device{TotalMiB: 16304}
 			parent = c.parent
-			code := r.refuseSlow(speedPass{TPS: 5.2, At: time.Now(), OthersMiB: 9830, OthersWhen: othersDuring})
+			code := r.refuse(slowRefusal(r.dev, speedPass{TPS: 5.2, At: time.Now(), OthersMiB: 9830, OthersWhen: othersDuring}, nil, 12),
+				Summary{Reason: ReasonSlow})
 			_, err := os.Stat(filepath.Join(slot, temporaryExitFile))
 			if code != c.code || (err == nil) != c.postponed || ended != c.endedCalls {
 				t.Errorf("code %d, postponed %v, wrapper ended %d times; want %d, %v, %d", code, err == nil, ended, c.code, c.postponed, c.endedCalls)
+			}
+			var s Summary
+			b, _ := os.ReadFile(o.Summary)
+			if json.Unmarshal(b, &s); !strings.Contains(s.Error, c.says) || s.Reason != ReasonSlow {
+				t.Errorf("summary %+v, want %q", s, c.says)
 			}
 		})
 	}
@@ -206,11 +217,11 @@ func TestPostponeNamesOthers(t *testing.T) {
 		want string
 	}{
 		{speedPass{TPS: 5.2, At: at, OthersMiB: 9830, OthersWhen: othersDuring},
-			"this GPU writes 5.2 tokens/s after a long prompt, AIs@home needs 12; other programs used 9.6 of its 15.9 GB; tested again after 2 Jan 18:04 UTC"},
+			"this GPU writes 5.2 tokens/s after a long prompt, AIs@home needs 12; other programs use 9.6 of its 15.9 GB; tried again after 2 Jan 18:04 UTC"},
 		{speedPass{TPS: 11.8, At: at},
-			"this GPU writes 11.8 tokens/s after a long prompt, AIs@home needs 12; tested again after 2 Jan 18:04 UTC"},
+			"this GPU writes 11.8 tokens/s after a long prompt, AIs@home needs 12; tried again after 2 Jan 18:04 UTC"},
 	} {
-		if code := r.refuseSlow(c.p); code != 0 {
+		if code := r.refuse(slowRefusal(r.dev, c.p, nil, 12), Summary{}); code != 0 {
 			t.Fatalf("code %d", code)
 		}
 		b, _ := os.ReadFile(filepath.Join(slot, temporaryExitFile))
