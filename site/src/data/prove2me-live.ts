@@ -16,6 +16,7 @@ import { esc } from './html';
 import type { CurrentLeaf } from './prove2me';
 import type { ServedRow } from './prove2me-current';
 import { attemptOf, inplaceStanding, provesLeaf, resultLabel as outcomeWords } from './prove2me-outcomes';
+import { budgetHTML } from './task-table';
 
 /** One task as the leaf view reads it (prove2me-current.ts asQueueTask makes it from GET /v1/tasks). */
 export interface QueueTask {
@@ -46,6 +47,8 @@ export interface QueueTask {
 	hole_states?: string;
 	/** Who served its model calls (GET /v1/tasks `served_by`); absent: not recorded. */
 	served_by?: ServedRow[];
+	/** A running task's cap in completion tokens (its label `budget_tokens`); absent: none. */
+	budget_tokens?: number;
 }
 
 export interface QueueView {
@@ -104,6 +107,8 @@ export interface TaskRow {
 	hole_states?: string;
 	/** Who served its model calls, when the gateway recorded it (absent: not recorded, or the build's data). */
 	served?: ServedRow[];
+	/** A running task's cap in completion tokens, set against `output` (absent: none, or the build's data). */
+	budget?: number;
 }
 
 /** A leaf's tasks summed and per outline. */
@@ -161,6 +166,7 @@ export function fromQueue(t: QueueTask, known?: StaticTask): TaskRow {
 		closed_by: t.closed_by ?? null, started: !!t.since || t.state === 'leased',
 		...(t.hole_states ? { hole_states: t.hole_states } : {}),
 		...(t.served_by?.length ? { served: t.served_by } : {}),
+		...(t.state === 'leased' && t.budget_tokens ? { budget: t.budget_tokens } : {}),
 	};
 	const p = t.prompt_tokens ?? 0, o = t.completion_tokens ?? 0;
 	if (t.cached_tokens !== undefined) Object.assign(row, { total: p + t.cached_tokens + o, computed: p + o, cached: t.cached_tokens, output: o });
@@ -378,7 +384,7 @@ export function taskTableHTML(leaf: string, d: LeafDetail, label = 'Tasks', opts
 				`<th scope="row">${esc(roleLabel(r))}${pp ? `<span class="sub" data-prepass>${esc(pp)}</span>` : ''}${stmt}</th>` +
 				`<td data-label="Outline" class="num">${r.gen}</td>` +
 				`<td data-label="Try" class="num">${r.attempt}</td>` +
-				`<td data-label="Result" class="result ${cls}">${esc(resultLabel(r))}</td>` +
+				`<td data-label="Result" class="result ${cls}">${esc(resultLabel(r))}${budgetHTML({ state: r.state, budget_tokens: r.budget, used_tokens: r.output ?? 0 }, 'sub')}</td>` +
 				`<td data-label="Steps" class="num">${r.steps ?? '–'}</td>` +
 				`<td data-label="Model min" class="num">${r.minutes === null ? '–' : r.minutes.toFixed(1)}</td>` +
 				tokCell('Tokens computed', 'tok', r.computed, tokensTitle(r.total, r.computed, r.cached, r.output), 'data-computed') +
