@@ -76,7 +76,8 @@ var routingPredicates = map[string]bool{"allows": true, "own": true, "gatedBy": 
 //
 // Two more keep the gateway's tests and its stores from spreading: the uses of the stores Gateway holds
 // for the science endpoints (accounts, tasks, sci), counted by the field they resolve to as the uses of
-// mu are, and the test files of package gateway itself.
+// mu are (a key of a Gateway literal that sets one counts too), and the test files of package gateway
+// itself.
 //
 // It parses the package's non-test files as the Linux build sees them and type-checks them with go/types,
 // so a use counts by the field it resolves to, whatever the variable is called (g.mu, gw.mu, rl.g.mu) and
@@ -157,6 +158,16 @@ func TestGatewayRatchets(t *testing.T) {
 				}
 			}
 			ast.Inspect(decl, func(n ast.Node) bool {
+				// A key of a Gateway literal sets a store as a use reads one. A Gateway literal is always
+				// of this package's type, so its keys always resolve.
+				if kv, ok := n.(*ast.KeyValueExpr); ok {
+					if id, ok := kv.Key.(*ast.Ident); ok {
+						if v, ok := info.Uses[id].(*types.Var); ok && stores[v] {
+							count["stores"]++
+						}
+					}
+					return true
+				}
 				sel, ok := n.(*ast.SelectorExpr)
 				if !ok {
 					return true
