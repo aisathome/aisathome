@@ -405,14 +405,14 @@ func TestAnonAdmission(t *testing.T) {
 func TestAnonReserve(t *testing.T) {
 	t.Parallel()
 	g := withRoutingForTest(&Gateway{})
-	g.editRoutingForTest(func(rs *routingView) { rs.waiting[&route{class: ClassScience}] = struct{}{} })
+	g.editRoutingForTest(func(rs *routingView) { rs.waiting[&route{class: ClassScience, want: "qwen3.8-27b"}] = struct{}{} })
 	n := &nodeConn{id: "a-1", anon: true, models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1}}}
 	g.addNodeForTest(n)
-	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil) == nil {
+	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil, true, false) == nil {
 		t.Fatal("a node in admission gave no slot for a probe while a request waits elsewhere")
 	}
 	n.inflight, n.routing.admitted = 0, true
-	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil) != nil {
+	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil, true, false) != nil {
 		t.Fatal("an admitted node took a probe while a request waits")
 	}
 }
@@ -438,7 +438,7 @@ func TestAnonNeverGetsSecretPrompts(t *testing.T) {
 		defer mc.mu.Unlock()
 		s := mc.nodeLocked(n, mc.checkedModel(n), now)
 		r, _ := mc.probeRefLocked(n, s, "qwen3.8-27b")
-		return mc.pickPromptLocked(s, r), r.admit
+		return mc.pickPromptLocked(mcKey(n), s, r), r.admit
 	}
 	s := mc.st.Nodes
 	for i := 0; i < 200; i++ { // more than the admission pool: its list starts again, still the admission set

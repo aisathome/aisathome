@@ -306,7 +306,8 @@ func ReadHostAnswers(r io.Reader, since time.Time) ([]hostclass.Answers, error) 
 
 // HostModelChecks is the model check's result per node (modelcheck.go) for the host classes: its verdict
 // over its window, the KL of each check that measured one and the confident flips. A check whose answers
-// were unusable (no logprobs, an error) failed without a KL: it counts, but its zero is no measurement.
+// were unusable (no logprobs, an error) failed without a KL: it counts, but its zero is no measurement. A
+// host's record is its latest pilot's; its other pilots have its verdict, with its checks counted once.
 func HostModelChecks(st *ModelCheckState) []hostclass.ModelCheck {
 	if st == nil {
 		return nil
@@ -314,6 +315,11 @@ func HostModelChecks(st *ModelCheckState) []hostclass.ModelCheck {
 	out := make([]hostclass.ModelCheck, 0, len(st.Nodes))
 	for _, s := range st.Nodes {
 		v, _, flips := s.Status(st.Thresholds)
+		for p := range s.Pilots {
+			if p != s.Node {
+				out = append(out, hostclass.ModelCheck{Node: p, Operator: s.Operator, Model: s.Model, Verdict: v})
+			}
+		}
 		m := hostclass.ModelCheck{Node: s.Node, Operator: s.Operator, Model: s.Model, Verdict: v, Flips: flips}
 		for _, c := range s.Checks {
 			if c.Positions > 0 { // modelcheck.Compare measured it (no positions: no KL)

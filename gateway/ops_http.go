@@ -563,6 +563,9 @@ func (g *Gateway) opsModelCheck(connected map[string]bool, now time.Time) *opsMo
 		row := opsMCRow{Node: s.Node, Operator: s.Operator, Model: s.Model, Result: res, Dropped: s.Dropped,
 			Checks: fmt.Sprintf("%d pass · %d fail", s.Pass, s.Fail), Connected: connected[s.Node],
 			Held: !s.HeldAt.IsZero(), Last: "–"}
+		for p := range s.Pilots { // a host's record: connected while any of its pilots is
+			row.Connected = row.Connected || connected[p]
+		}
 		if len(s.Checks) > 0 {
 			last := s.Checks[len(s.Checks)-1]
 			row.WorstKL = fmt.Sprintf("%.4f", worst)

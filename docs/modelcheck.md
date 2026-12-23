@@ -75,10 +75,27 @@ above (KL per group of 4 prompts, confident flips, the same limits).
   is that card's stream of the first prompt, which the parser's test reads.
 - **When.** Per node, one prompt at a time, exponential waits: a mean of `recheck_seconds` (300)
   until its first check of 4 prompts is complete and after a failed check, `interval_seconds`
-  (1800, a check about every 2 hours) otherwise. A probe takes only a free slot that no waiting
-  request could use, and any request that then waits for the node (a person's or science) stops it.
+  (1800, a check about every 2 hours) otherwise. A probe takes only a free slot that no request
+  waiting for this node could use (a request for another model, or one the node may not serve, does
+  not hold it back), and any request that then waits for the node (a person's or science) stops it.
   A node gets no prompt twice until it has had the whole pool; among those it has not had, the
   ones sent least often over all nodes come first.
+- **Pilots.** A pilot lives one work unit, often shorter than a check's 4 prompts at those waits, and
+  on a busy gateway its slot is never free. So a pilot is checked per BOINC host: a pilot bound to a
+  host (its connector's host id, from its bind) shares one record with the host's other pilots
+  (`host:<connector>/<host>` in the results), which continue the host's unfinished check, keep its
+  schedule and inherit its window and result; what a host's pilot left waits a day for the next.
+  When a prompt is due for the host as a pilot connects (the host's first, one that fell due while
+  the host had no pilot, or the first after a restart), it is the pilot's first request: it takes
+  the first slot once the pilot is routable, and a request that waits meanwhile waits for it, as for
+  the capacity probe (a person's request still stops it), for at most 240 seconds: stopped then, it
+  is judged on what came if that covers the reference, else it has no answer. A prompt the scheduler
+  found no slot for stays due for the host's next pilot; an idle pilot gets none. A pilot whose prompt
+  is not due then gets its first at the first free slot while its record has no check, and the others
+  at their times. A host's pilot serving another model (another tier) starts the window afresh.
+  Nodes that are no pilot, and pilots without a host, keep a record of their own. The pilots' holds
+  are their host's: a host's record held for one of its pilots stays held while the host is held,
+  and starts afresh when that hold is over.
 - **Pilots without work.** A pilot (a BOINC task, say) leaves after 30 minutes without a request
   and cannot tell a probe from one, so probes alone would keep it on a volunteer's GPU with no
   work and no credit. The gateway therefore sends a pilot no probe once it has had no request but
@@ -217,8 +234,10 @@ context and reads across it.
   none) and model, so a host's later pilots are not probed again until its agent or model changes. A key
   is probed at each connection until a probe passes or two were judged; a probe without an answer (the
   node left or paused, a person's request took the slot) is tried at the next connection, at most 10
-  times. One probe per key at a time. The ordinary probes above wait for a free slot that no waiting
-  request could use, which a pilot in its short life rarely has; this one does not.
+  times. One probe per key at a time. The ordinary probes above wait for a free slot that no request
+  waiting for the node could use, which a pilot in its short life rarely has; this one does not, nor a
+  pilot's ordinary probe at its connection ("Pilots" above). With one slot, the capacity probe takes it
+  and the ordinary probe waits for a free one.
 - **Waiting requests.** A request that waits for the node does not stop the probe: it waits for it, at
   most `deadline_seconds` (240), so a science project's `queue_timeout_seconds` must be longer (a node
   that does not end the stopped probe keeps its slot up to `cancel_ack_timeout_seconds` more). A person's
@@ -335,7 +354,8 @@ prompt text.
   - the request for probabilities, unless `cover_share` is 1 (each covered request costs the node
     some throughput and the gateway some bandwidth);
   - timing: the probes' arrival is random and they take only a free slot, but a node that sees a
-    request when no runner of a project it serves is active can guess;
+    request when no runner of a project it serves is active can guess; and a pilot's first request is
+    a probe whenever one is due for its host (always before the host's first check is complete);
   - public statistics: task pages count a project's requests in flight; probes are in no statistic,
     so a node that watches them while it serves can correlate.
 

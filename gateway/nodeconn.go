@@ -392,7 +392,9 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	h.capacityProbe(n)
 	if h.pl != nil {
+		claim := g.mc.firstClaim(n, h.recordHeld(n)) // its first slot (after the capacity probe's), before it is routable
 		h.pilotReadAgain(n)
+		h.probeFirst(n, claim)
 	} else if h.account != "" {
 		h.accountNodeReadAgain(n)
 	}
@@ -561,10 +563,11 @@ func (h *nodeHandshake) capacityProbe(n *nodeConn) {
 	if g.mc == nil || heldNow(g, n) {
 		return
 	}
+	g.mc.clearHeld(n, h.recordHeld(n)) // a host's record held for an earlier pilot, whose hold is over, must not spare this one
 	model, key, hold := g.mc.capClaim(n, g.nodeHeld)
 	if hold != "" { // its key failed while the probe observed, and withholding counts it now
 		g.holdNode(n, guard.Hit{Rule: ruleModelCheck, Why: hold}, "")
-		g.mc.capHeld(n.id)
+		g.mc.capHeld(n)
 		return
 	}
 	if key == "" {
@@ -586,7 +589,7 @@ func (h *nodeHandshake) capacityProbe(n *nodeConn) {
 			func() { releaseCheckSlot(g, n) })
 		if hold != "" {
 			g.holdNode(n, guard.Hit{Rule: ruleModelCheck, Why: hold}, "")
-			g.mc.capHeld(n.id)
+			g.mc.capHeld(n)
 		}
 	}()
 }

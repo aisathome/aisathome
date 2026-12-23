@@ -25,11 +25,11 @@ const (
 	maxGatewayMethods = 214 // methods declared on Gateway or *Gateway
 	maxFilesGatewayMu = 12  // non-test files that use the field Gateway.mu (lock, unlock or any other use)
 	maxFilesNodeMap   = 11  // non-test files that use the field Gateway.node (index, range, len, delete, ...)
-	maxUsesGatewayMu  = 52  // uses of the field Gateway.mu in non-test files (Lock, Unlock, TryLock, any other use)
+	maxUsesGatewayMu  = 50  // uses of the field Gateway.mu in non-test files (Lock, Unlock, TryLock, any other use)
 	// uses of nodeConn.routing in non-test files, outside the methods of routingState and the route
 	// predicates in routingPredicates: a node's routing flags are guarded by the routing lock, and pick
 	// hands out the node; later steps take this to zero.
-	maxUsesNodeRouting = 26
+	maxUsesNodeRouting = 24
 	// functions without a receiver, in non-test files, with a parameter of type Gateway or *Gateway: a
 	// method of Gateway in all but name, which maxGatewayMethods does not count
 	maxGatewayFuncs = 25

@@ -693,16 +693,28 @@ func lastCheck(checks []gateway.ModelCheckResult) string {
 	return c.Verdict + " " + c.At.UTC().Format("01-02 15:04")
 }
 
-// printModelCheck prints the model check's result per node, failing nodes first; with node set,
-// that node's checks one per line.
+// printModelCheck prints the model check's result per node (a BOINC host's pilots share their host's,
+// "host:<connector>/<host>"), failing nodes first; with node set, that node's (or its host's) checks one
+// per line.
 func printModelCheck(out io.Writer, st *gateway.ModelCheckState, node string, now time.Time) error {
 	th := st.Thresholds
 	fmt.Fprintf(out, "model check: %s, observing since %s UTC; limits KL %.4f per check of %d prompts, %d confident flips over the window\n\n",
 		checkMode(st.ObservingSince, st.Withhold, now), st.ObservingSince.UTC().Format("2006-01-02 15:04"), th.MaxCheckKL, th.GroupSize, th.MaxFlips)
 	ids := make([]string, 0, len(st.Nodes))
 	for id := range st.Nodes {
-		if node == "" || id == node {
+		if node == "" {
 			ids = append(ids, id)
+		}
+	}
+	key := ""
+	if node != "" {
+		if st.Nodes[node] != nil { // a record's key as the list prints it
+			key = node
+		} else {
+			key, _ = st.Record(node)
+		}
+		if key != "" {
+			ids = append(ids, key)
 		}
 	}
 	if node != "" && len(ids) == 0 {
@@ -731,8 +743,8 @@ func printModelCheck(out io.Writer, st *gateway.ModelCheckState, node string, no
 	}
 	tw.Flush()
 	if node != "" {
-		fmt.Fprintf(out, "\nlatest checks of %s, oldest first:\n", node)
-		for _, c := range st.Nodes[node].Checks {
+		fmt.Fprintf(out, "\nlatest checks of %s, oldest first:\n", key)
+		for _, c := range st.Nodes[key].Checks {
 			fmt.Fprintf(out, "%s  %s  KL %.4f  flips %d  positions %d  diverged %d  prompts %s", c.At.UTC().Format("2006-01-02 15:04:05"),
 				c.Verdict, c.KL, c.Flips, c.Positions, c.Diverged, strings.Join(c.Prompts, ","))
 			if len(c.Reasons) > 0 {
@@ -749,8 +761,9 @@ func printModelCheck(out io.Writer, st *gateway.ModelCheckState, node string, no
 // while there are none.
 func printCapacity(out io.Writer, st *gateway.ModelCheckState, node string) {
 	keys := make([]string, 0, len(st.Capacity))
+	_, s := st.Record(node)
 	for k, r := range st.Capacity {
-		if node == "" || (st.Nodes[node] != nil && st.Nodes[node].CapacityKey == k) || r.Node == node {
+		if node == "" || (s != nil && s.CapacityKey == k) || r.Node == node {
 			keys = append(keys, k)
 		}
 	}

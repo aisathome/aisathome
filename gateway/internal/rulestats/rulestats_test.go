@@ -174,6 +174,22 @@ func TestModelCoverage(t *testing.T) {
 	if c := ModelCoverage(&Report{}, nil, nil, since); c.Nodes != 0 || c.NotChecked != nil {
 		t.Errorf("empty %+v", c)
 	}
+
+	// A host's record: its latest pilot has the checks, an earlier one shares them. Both count as
+	// checked nodes, the checks once; a pilot's own record wins over a shared one, in either order.
+	checks := []ModelCheck{{At: now, Verdict: "pass"}}
+	for _, mc := range [][]ModelNode{
+		{{Node: "p-own", LastSeen: now}, {Node: "p-latest", LastSeen: now, Checks: checks, Dropped: 1},
+			{Node: "p-earlier", LastSeen: now.Add(-time.Hour), Checks: checks, Shared: true},
+			{Node: "p-own", LastSeen: now, Checks: checks, Shared: true}},
+		{{Node: "p-own", LastSeen: now, Checks: checks, Shared: true}, {Node: "p-latest", LastSeen: now, Checks: checks, Dropped: 1},
+			{Node: "p-earlier", LastSeen: now.Add(-time.Hour), Checks: checks, Shared: true}, {Node: "p-own", LastSeen: now}},
+	} {
+		c := ModelCoverage(&Report{}, mc, nil, since)
+		if c.Nodes != 3 || c.Checked != 2 || c.Passed != 1 || c.Unanswered != 1 || !slices.Equal(c.NotChecked, []string{"p-own"}) {
+			t.Errorf("shared records: %+v", c)
+		}
+	}
 }
 
 // At the exact limit the what-if decides by multiplication, as the check: 185 tokens in 285 ms after
