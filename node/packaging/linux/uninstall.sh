@@ -22,7 +22,7 @@ rm -f "$sd/aisathome-node.service" "$sd/aisathome-llama.service" "$sd/aisathome-
 # Drop-ins: the installer's (local UI) and any made with "systemctl edit" for these units.
 rm -rf "$sd"/aisathome-*.service.d
 systemctl daemon-reload
-rm -rf "$r/opt/aisathome-node" "$r/etc/aisathome-node"
+rm -rf "$r/opt/aisathome-node" "$r/etc/aisathome-node" "$r/usr/local/sbin/aisathome-node-rollback"
 if [[ "${1:-}" == "--purge" ]]; then
   rm -rf "$r/var/lib/aisathome-node"
   userdel aisathome 2>/dev/null || true

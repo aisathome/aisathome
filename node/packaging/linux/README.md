@@ -285,6 +285,7 @@ prompts from RAM or VRAM while they are being served.
 | Resume | `sudo systemctl start aisathome-llama aisathome-node` |
 | Logs | `journalctl -u aisathome-node -u aisathome-llama -f` |
 | Update | `sudo ./install.sh --keep-token` from the new bundle (below) |
+| Roll back the last update | `sudo aisathome-node-rollback` (below) |
 | Remove | `sudo aisathome-node-uninstall` (keeps the model; `--purge` removes it too), or the local UI's **Uninstall** |
 
 **Update:** unpack the new release's bundle and run its `install.sh` (`--keep-token` in a
@@ -292,6 +293,18 @@ script). It keeps the token, the node id, the gateway and the
 model (checked again, about a minute), replaces the binaries and units and restarts the
 node. Without systemd (a container), stop the two processes, swap the bundle directory for
 the new one and start them again: `node.json` and the token live outside the bundle.
+
+**Rollback:** each install puts its programs in a folder of their own,
+`/opt/aisathome-node/releases/<version>-<time>/`, with its own copy of the bundle's
+`install.sh`. `/opt/aisathome-node/current` points at the release that runs, `previous` at
+the last one before it that passed its speed test, and only those two are kept (an update that
+failed, even retried, never pushes out the last good release). `sudo aisathome-node-rollback`
+installs the previous release again with its own installer, keeping the token, node id,
+gateway, model and settings as any update does; give it the options you update with
+(`--keep-token` in a script, `--node-config <file>` for a node.json of your own). A second
+rollback goes forward again. An install from before releases had their own folders moves into `releases/` at its
+next update and cannot be rolled back to; neither can one installed from your own llama.cpp
+build. Reinstall those from their bundle.
 
 **Suspend and resume:** the node stops before the computer sleeps and starts again after
 resume, if it was running or starting (not if you stopped it). The sleep hook waits until

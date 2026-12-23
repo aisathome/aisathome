@@ -125,7 +125,8 @@ case "$1" in
         echo inactive > "$st/$u.state"
       done
     fi ;;
-  is-enabled|is-active) exit 1 ;;
+  is-active) [[ "$(cat "$st/${2%.service}.state" 2>/dev/null)" = active ]] ;;
+  is-enabled) exit 1 ;;
   status) echo "status $2: $(cat "$st/$2.state" 2>/dev/null)" ;;
   *) ;;
 esac
@@ -576,7 +577,7 @@ chmod +x "$tmp/locked-node"
 seed "$gwa" "$toka"; rm -f "$st/lock.log"
 NODE_BIN="$tmp/locked-node" inst -- --link --gateway-url "$gwb"
 want_code "the writers' lock" 0
-[[ "$(grep -v '^-features' "$st/lock.log" | paste -sd, -)" = "config held,llama-restart held,link free" ]] || fail "the writers' lock: $(paste -sd, - < "$st/lock.log")"
+[[ "$(grep -v -e '^-features' -e '^-version' "$st/lock.log" | paste -sd, -)" = "config held,llama-restart held,link free" ]] || fail "the writers' lock: $(paste -sd, - < "$st/lock.log")"
 
 # A retry after a link that did not finish (node.json, no token.env): it links now.
 seed "$gwa"
@@ -781,6 +782,110 @@ want_code "update, CPU fallback then out of memory: stopped and disabled" 1
 has "update, CPU fallback then out of memory: stopped and disabled" "ran on the CPU, so the installer stopped it"
 unbooted "update, CPU fallback then out of memory: stopped and disabled"
 rm -f "$st/journal" "$st/health"; echo 30 > "$st/tps"
+
+# ---- Releases and rollback (install.sh "Releases and rollback") ------------------------------------
+# A bundle as build-release.sh packs it, in a folder of its own: each install from one makes a release folder,
+# moves current to it and keeps the one before as previous; the rollback runs previous's own install.sh.
+opt=/opt/aisathome-node
+bundle_at() {
+  rm -rf "$1"; mkdir -p "$1/bin" "$1/lib"
+  cp "$here/install.sh" "$here/uninstall.sh" "$here/rollback.sh" "$1/"
+  cp "$tmp/llama/bin/llama-server" "$1/bin/"; cp "$node_bin" "$1/bin/aisathome-node"
+  printf '%s\n' llama_cpp_tag=b1 "compute_caps=8.6 8.9 12.0" min_driver=535.0 min_driver_cc12=570.0 cuda_version=12.8 > "$1/BUILD-INFO"
+  echo "${1##*/}" > "$1/lib/libggml-test.so"   # which bundle a release's files came from
+}
+# binst <bundle> [VAR=value...] -- <args>: the bundle's install.sh, as a volunteer runs it.
+binst() {
+  local b="$1" env=(); shift
+  while [[ $# -gt 0 && "$1" != "--" ]]; do env+=("$1"); shift; done
+  shift
+  out="$(env UI_PORT=off "${env[@]}" "${model_env[@]}" bash "$b/install.sh" "$@" 2>&1)"; code=$?
+}
+rollback() { out="$(env UI_PORT=off "${model_env[@]}" bash /usr/local/sbin/aisathome-node-rollback "$@" 2>&1)"; code=$?; }
+cur() { readlink "$opt/current"; }
+prev() { readlink "$opt/previous" 2>/dev/null || true; }
+nrel() { find "$opt/releases" -mindepth 1 -maxdepth 1 -type d | wc -l; }
+# src: which bundle the files of the release that runs came from.
+src() { cat "$opt/lib/libggml-test.so" 2>/dev/null; }
+# layout_ok <name>: bin and lib go through current to a release folder with the programs and its installer.
+layout_ok() {
+  [[ "$(readlink "$opt/bin")" = current/bin && "$(readlink "$opt/lib")" = current/lib && -x "$opt/bin/aisathome-node" &&
+     -x "$opt/bin/llama-server" && -f "$opt/current/install.sh" && -f "$opt/lib/libggml-test.so" ]] ||
+    fail "$1: layout: $(find "$opt" -maxdepth 3 -printf '%p%l ' 2>&1)"
+}
+bundle_at "$tmp/b1"; bundle_at "$tmp/b2"; bundle_at "$tmp/b3"; bundle_at "$tmp/b4"
+
+fresh
+binst "$tmp/b1" -- --link --gateway-url "$gwa"
+want_code "releases: first install" 0; layout_ok "releases: first install"
+r1="$(cur)"; [[ "$r1" == releases/* && -z "$(prev)" && "$(nrel)" = 1 && -e "$opt/$r1/.passed" && "$(src)" = b1 ]] || fail "releases: first install: current $r1, previous $(prev), $(nrel) folders"
+[[ -x /usr/local/sbin/aisathome-node-rollback ]] || fail "releases: first install: no aisathome-node-rollback"
+rollback --keep-token
+want_code "rollback with no previous" 1; has "rollback with no previous" "no previous release"
+binst "$tmp/b2" -- --keep-token
+want_code "releases: update" 0; layout_ok "releases: update"; r2="$(cur)"
+[[ "$r2" != "$r1" && "$(prev)" = "$r1" && "$(nrel)" = 2 && "$(src)" = b2 ]] || fail "releases: update: current $r2, previous $(prev), $(nrel) folders"
+token_is "releases: update" "$toka" "$gwa"
+binst "$tmp/b3" -- --keep-token
+want_code "releases: second update" 0; r3="$(cur)"
+[[ "$(prev)" = "$r2" && "$(nrel)" = 2 && ! -e "$opt/$r1" ]] || fail "releases: second update: previous $(prev), $(nrel) folders, $r1 still there: $([[ -e "$opt/$r1" ]] && echo yes)"
+
+# Rollback: the previous release installs again as it was, the node keeps its token; a second one goes forward.
+: > "$st/systemctl.log"
+rollback --keep-token
+want_code "rollback" 0; has "rollback" "Rolling back to ${r2#releases/}"; layout_ok "rollback"
+[[ "$(cur)" = "$r2" && "$(prev)" = "$r3" && "$(nrel)" = 2 && "$(src)" = b2 ]] || fail "rollback: current $(cur), previous $(prev), $(nrel) folders"
+token_is "rollback" "$toka" "$gwa"
+grep -q "^restart aisathome-node token.env:here gw:$gwa" "$st/systemctl.log" || fail "rollback: the node was not restarted: $(cat "$st/systemctl.log")"
+rollback --keep-token
+want_code "rollback again" 0; [[ "$(cur)" = "$r3" && "$(prev)" = "$r2" && "$(src)" = b3 ]] || fail "rollback again: current $(cur), previous $(prev)"
+
+# A failed update (speed test failed) keeps the last good release as previous, also when it is retried with
+# another release; the release that failed is not kept.
+echo -1 > "$st/tps"
+binst "$tmp/b4" -- --keep-token
+want_code "releases: failed update" 1; rf="$(cur)"
+[[ "$(prev)" = "$r3" && ! -e "$opt/$rf/.passed" && "$(src)" = b4 ]] || fail "releases: failed update: current $rf, previous $(prev)"
+binst "$tmp/b1" -- --keep-token
+want_code "releases: failed update retried, fails again" 1
+[[ "$(prev)" = "$r3" && ! -e "$opt/$rf" ]] || fail "releases: failed update retried: previous $(prev), $rf still there"
+echo 30 > "$st/tps"
+rollback --keep-token
+want_code "rollback after failed updates" 0; [[ "$(cur)" = "$r3" && "$(src)" = b3 ]] || fail "rollback after failed updates: current $(cur)"
+# What it rolled back to was previous; the release that failed is gone, so there is nothing left to roll back to.
+[[ -z "$(prev)" ]] || fail "rollback after failed updates: previous $(prev), want none"
+rollback --keep-token
+want_code "rollback with nothing left" 1; has "rollback with nothing left" "no previous release"
+
+# The kept release's installer with other programs named (--node-bin) stages a new folder, not that one.
+before="$(cur)"
+out="$(env UI_PORT=off "${model_env[@]}" bash "$opt/current/install.sh" --keep-token --node-bin "$node_bin" 2>&1)"; code=$?
+want_code "releases: kept installer, --node-bin" 0
+[[ "$(cur)" != "$before" && "$(prev)" = "$before" ]] || fail "releases: kept installer, --node-bin: current $(cur), previous $(prev)"
+
+# An install from before the layout (bin/ and lib/ as plain folders) moves into releases/ as previous, which
+# cannot be rolled back to.
+seed "$gwa" "$toka"
+mkdir -p "$opt/bin" "$opt/lib"; cp "$node_bin" "$opt/bin/aisathome-node"; cp "$tmp/llama/bin/llama-server" "$opt/bin/"
+echo old > "$opt/lib/libold.so"; echo "llama_cpp_tag=b1" > "$opt/BUILD-INFO"
+binst "$tmp/b1" -- --keep-token
+want_code "releases: migrate" 0; layout_ok "releases: migrate"; has "releases: migrate" "cannot be rolled back to"
+[[ "$(prev)" == releases/legacy-* && -f "$opt/$(prev)/lib/libold.so" && -f "$opt/$(prev)/BUILD-INFO" && ! -e "$opt/lib/libold.so" ]] ||
+  fail "releases: migrate: previous $(prev): $(find "$opt/releases" -printf '%p ' 2>&1)"
+before="$(cur)"
+rollback --keep-token
+want_code "rollback to a legacy release" 1; has "rollback to a legacy release" "has no installer of its own"
+[[ "$(cur)" = "$before" ]] || fail "rollback to a legacy release: current moved to $(cur)"
+
+# A migration cut after current pointed at the legacy folder and bin/ moved in (lib/ still a plain folder):
+# the next install finishes it, keeping that folder as previous.
+rm -rf "$opt"; mkdir -p "$opt/releases/legacy-cut/bin" "$opt/lib"
+cp "$node_bin" "$opt/releases/legacy-cut/bin/aisathome-node"; cp "$tmp/llama/bin/llama-server" "$opt/releases/legacy-cut/bin/"
+: > "$opt/releases/legacy-cut/.passed"; ln -s releases/legacy-cut "$opt/current"; echo old > "$opt/lib/libold.so"
+binst "$tmp/b2" -- --keep-token
+want_code "releases: cut migration" 0; layout_ok "releases: cut migration"
+[[ "$(prev)" = releases/legacy-cut && -f "$opt/releases/legacy-cut/lib/libold.so" && -x "$opt/releases/legacy-cut/bin/aisathome-node" && "$(src)" = b2 ]] ||
+  fail "releases: cut migration: previous $(prev): $(find "$opt/releases" -printf '%p ' 2>&1)"
 
 if [[ $fails -gt 0 ]]; then echo "handoff: $fails failure(s)"; exit 1; fi
 echo "handoff: all tests passed"

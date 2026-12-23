@@ -54,7 +54,7 @@ listing="$(tar -tvJf "$tmp/dist/$b.tar.xz")"
 grep -qv ' 0/0 ' <<<"$listing" && fail "files not owned by 0/0 in the archive"
 mkdir "$tmp/x" && tar -xJf "$tmp/dist/$b.tar.xz" -C "$tmp/x"
 d="$tmp/x/$b"
-for f in install.sh uninstall.sh bin/aisathome-node bin/llama-server; do [[ -x "$d/$f" ]] || fail "$f missing or not executable"; done
+for f in install.sh uninstall.sh rollback.sh bin/aisathome-node bin/llama-server; do [[ -x "$d/$f" ]] || fail "$f missing or not executable"; done
 for f in LICENSE README.md THIRD_PARTY_NOTICES.md BUILD-INFO licenses/llama.cpp/LICENSE lib/libggml-cuda.so; do [[ -f "$d/$f" ]] || fail "$f missing"; done
 [[ -L "$d/lib/libggml-cuda.so.0" ]] || fail "library symlink not kept"
 [[ "$(grep '^aisathome_version=' "$d/BUILD-INFO")" = aisathome_version=v0.0.0-test ]] ||
