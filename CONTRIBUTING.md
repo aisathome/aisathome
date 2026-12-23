@@ -52,9 +52,13 @@ go vet ./...
 printf 'linux: GOOS=linux\nwindows: GOOS=windows\n' | go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 -matrix ./...
 go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 # golangci-lint (.golangci.yml) as CI runs it: only issues on the lines your branch changes, for the
-# Linux and the Windows build (some tests are Windows-only)
-go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run --new-from-merge-base=origin/main ./...
-GOOS=windows go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run --new-from-merge-base=origin/main ./...
+# Linux and the Windows build (some tests are Windows-only). It must be built with the module's Go
+# (go.mod), which `go install pkg@version` does not pick by itself: GOTOOLCHAIN says so. Built for
+# this machine, then run with GOOS=windows for the Windows build (`GOOS=windows go run` would build a
+# Windows binary).
+GOTOOLCHAIN=$(go env GOVERSION) GOBIN="$(go env GOPATH)/bin" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+"$(go env GOPATH)/bin/golangci-lint" run --new-from-merge-base=origin/main ./...
+GOOS=windows "$(go env GOPATH)/bin/golangci-lint" run --new-from-merge-base=origin/main ./...
 go test -race ./...                           # e2e included (it needs the release tags: git fetch --tags)
 ./node/packaging/linux/install_test.sh        # the Linux installer
 ./scripts/node_sh_test.sh                     # the one-line install without an account (site/public/node.sh)
@@ -90,8 +94,9 @@ What we expect of tests:
   goes through `testkit.D`, which `AISATHOME_TEST_TIMEOUT_SCALE` multiplies (a stress run on a busy
   machine sets it to 4, say). A `time.Sleep` paces what the test itself does, never waits for the
   code under test; `TestSleepRatchet` fails when the module's tests have more of them than before.
-  golangci-lint reports each new `time.Sleep` or `time.After` in a test; one kept on purpose says
-  why on its line (`//nolint:forbidigo // paces the client`).
+  golangci-lint reports each new `time.Sleep` or `time.After` in a test: a select's deadline is
+  `testkit.After(d)` (scaled like every budget); one kept on purpose says why on its line
+  (`//nolint:forbidigo // paces the client`).
 - Logic in the gateway or node gets Go tests; a flow across gateway and node gets an e2e test
   in `e2e/`.
 - No test needs a GPU, a network or a real model: the e2e tests use a mock engine, and the
