@@ -362,13 +362,14 @@ class Forwarder(unittest.TestCase):
     @unittest.skipUnless((Path(__file__).resolve().parents[2] / "gateway" / "api.go").is_file(),
                          "needs the gateway's source beside the harness (this repository)")
     def test_no_other_gateway_route_is_allowed(self):
-        """Every route the gateway registers (gateway/*.go), with its path parameters filled in, is refused,
-        except the two model calls: a route added later is covered without editing this test."""
+        """Every route the gateway registers (gateway/*.go, through its route table's Handle), with its path
+        parameters filled in, is refused, except the two model calls: a route added later is covered
+        without editing this test."""
         gw = Path(__file__).resolve().parents[2] / "gateway"
         routes = set()
         for f in gw.glob("*.go"):
             if not f.name.endswith("_test.go"):
-                routes |= set(re.findall(r'HandleFunc\("([A-Z]+) (/[^"]*)"', f.read_text()))
+                routes |= set(re.findall(r'\bHandle(?:Func)?\("([A-Z]+) (/[^"]*)"', f.read_text()))
         self.assertGreater(len(routes), 20)
         allowed = []
         for method, pattern in sorted(routes):
