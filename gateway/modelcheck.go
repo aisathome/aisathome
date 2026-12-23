@@ -1594,7 +1594,7 @@ func (g *Gateway) mcAnswerLocked(n *nodeConn, s *ModelCheckNode, r *mcRef, a mcA
 		a.toks, a.bad = nil, "answered with an error"
 	case !ok: // no answer to judge: it left, stalled, or a person took the slot
 		s.Dropped++
-		mc.log.Debug("model check: probe prompt got no answer", "node", n.id, "why", why)
+		mc.log.Info("model check: probe prompt got no answer", "node", n.id, "record", key, "why", why)
 		return ""
 	case len(a.toks) == 0: // an honest llama-server answers a probe with text and its logprobs
 		a.bad = "an answer without logprobs"
@@ -1950,7 +1950,8 @@ func (mc *modelChecker) evaluate(r *mcRef, group []mcAnswer, now time.Time) Mode
 
 // mcSend runs one probe prompt on n (the slot is reserved) and returns the answer's positions up
 // to the reference's length plus one. ok is false when there is no answer to judge: the node
-// failed it, left, stalled, or a person's request took the slot. An answer that goes on past bound
+// failed it, or it was stopped (it left or stalled, a request took the slot, its deadline) before
+// those positions came. An answer that goes on past bound
 // chunks is stopped and judged on what it gave (also one without logprobs).
 func (g *Gateway) mcSend(n *nodeConn, model string, rq modelcheck.Request, res *modelcheck.Result, bound int, stay bool) (toks []modelcheck.Token, ok bool, why string) {
 	body, err := rq.Body(res.Text, modelcheck.ForProbe)
@@ -1968,14 +1969,23 @@ func (g *Gateway) mcSend(n *nodeConn, model string, rq modelcheck.Request, res *
 		}
 	}
 	raw, _ := json.Marshal(body)
-	sink := &tokenSink{limit: len(res.Tokens) + 1}
+	// The positions a check compares (evaluate): the reference's, and one past it when the reference
+	// ended by itself before max_tokens.
+	need := len(res.Tokens)
+	if need < rq.MaxTokens {
+		need++
+	}
+	sink := &tokenSink{limit: len(res.Tokens) + 1, need: need}
 	o := checkOpts{tools: hasTools(body), bound: bound, stay: stay, chunk: sink.chunk}
 	if stay {
 		o.deadline = mcStayDeadline
 	}
 	run := sendCheck(g, n, raw, o)
-	if run.why == whyLate && !sink.broken && len(sink.toks) >= sink.limit {
-		run = checkRun{ok: true} // what is compared came before the deadline
+	if !run.ok && sink.full() && !strings.HasPrefix(run.why, mcNodeError) {
+		// What is compared came before the probe was stopped (its deadline, a request waiting for the
+		// slot, a person's, a stall, the node leaving): it is judged on that. On a busy node a probe on a
+		// free slot is stopped by the next request that waits for it, mostly after its first positions.
+		run = checkRun{ok: true}
 	}
 	return sink.answer(run)
 }
@@ -1983,6 +1993,7 @@ func (g *Gateway) mcSend(n *nodeConn, model string, rq modelcheck.Request, res *
 // tokenSink collects an answer's first positions from its chunks (a probe's, or a replay's).
 type tokenSink struct {
 	limit  int
+	need   int // the positions a check compares (full); 0: limit
 	toks   []modelcheck.Token
 	broken bool // a logprob entry that is not one (no logprob, no alternatives)
 }
@@ -1999,6 +2010,15 @@ func (s *tokenSink) chunk(data []byte) {
 		return
 	}
 	s.toks = append(s.toks, t...)
+}
+
+// full reports whether the sink holds all the positions a check compares, none of them broken.
+func (s *tokenSink) full() bool {
+	need := s.need
+	if need == 0 {
+		need = s.limit
+	}
+	return !s.broken && len(s.toks) >= need
 }
 
 // answer is the run's answer as positions: ok false when there is none to judge; an answer whose
@@ -2081,7 +2101,33 @@ func sendCheck(g *Gateway, n *nodeConn, raw []byte, o checkOpts) (run checkRun) 
 		n.mu.Unlock()
 		free()
 	}()
+	// queued takes what the node sent before a stop and is still queued: it came first, so a chunk is
+	// the answer's, and an error or the end is how the run ended (done).
+	queued := func() (run checkRun, done bool) {
+		for {
+			select {
+			case m := <-p.ch:
+				p.took(m)
+				switch m.Type {
+				case protocol.TypeError:
+					free()
+					return checkRun{why: mcNodeError + nodeErrCategory(m)}, true
+				case protocol.TypeDone:
+					return checkRun{ok: true, usage: m.Usage}, true
+				case protocol.TypeChunk:
+					if o.chunk != nil {
+						o.chunk(m.Data)
+					}
+				}
+			default:
+				return checkRun{}, false
+			}
+		}
+	}
 	stop := func(reason string) checkRun {
+		if run, done := queued(); done {
+			return run
+		}
 		cancelOnNode(n, reqID)
 		stopping = true
 		return checkRun{why: reason}
@@ -2120,6 +2166,9 @@ func sendCheck(g *Gateway, n *nodeConn, raw []byte, o checkOpts) (run checkRun) 
 		case <-g.stop:
 			return stop("gateway stopping")
 		case <-n.closed:
+			if run, done := queued(); done {
+				return run
+			}
 			return checkRun{why: "node left"}
 		case m := <-p.ch:
 			p.took(m)
