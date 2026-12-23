@@ -21,7 +21,8 @@
 # machine without the card. Without --node-config, node.json is written from --node-id
 # (default: the host name), --gateway-url and the tier. The bundle checks the NVIDIA driver and
 # GPU first. --node-release downloads aisathome-node for this machine's architecture from a
-# GitHub release of aisathome/aisathome and checks it against that release's SHA256SUMS.
+# GitHub release of aisathome/aisathome and checks it against that release's SHA256SUMS, whose
+# SHA-256 the release's MANIFEST names, signed by a release key (checked with ssh-keygen).
 # Tier, from the card's size: standard (16 GB cards: UD-Q3_K_XL, 80k context, room for a light
 # desktop) or big (24 GB+: UD-IQ4_XS, 192k); see README.md. A short speed test runs after the
 # install.
@@ -178,6 +179,10 @@ case "$kv_type" in ""|q8_0|q4_0|f16) ;; *) die "KV_TYPE must be q8_0, q4_0 or f1
 # Releases come from GitHub; AISATHOME_RELEASE_URL points elsewhere (a mirror, or file:// in tests).
 release_base="${AISATHOME_RELEASE_URL:-https://github.com/aisathome/aisathome/releases}"
 [[ "$release_base" =~ ^(https|file):// ]] || die "AISATHOME_RELEASE_URL must start with https:// or file://" 2
+[[ -z "${AISATHOME_TEST_ALLOWED_SIGNERS:-}" || $dry_run = 1 ]] ||
+  die "AISATHOME_TEST_ALLOWED_SIGNERS is for tests with --dry-run only: unset it to install" 2
+[[ -z "${AISATHOME_TEST_INSTALLED_NODE:-}" || $dry_run = 1 ]] ||
+  die "AISATHOME_TEST_INSTALLED_NODE is for tests with --dry-run only: unset it to install" 2
 [[ -z "$alias" || "$alias" =~ ^[A-Za-z0-9._-]+$ ]] || die "MODEL_ALIAS may only contain letters, digits, '.', '_' and '-'" 2
 
 # The network's models, one per tier: Qwen3.8 27B from
@@ -628,9 +633,86 @@ on_exit() { [[ -z "$dl_pid" ]] || kill "$dl_pid" 2>/dev/null; [[ -z "$work" ]] |
 trap on_exit EXIT
 workdir() { [[ -n "$work" ]] || work="$(mktemp -d)"; }
 
-# Download the node binary for this architecture from a release and verify it against the
-# release's SHA256SUMS. This catches corrupt downloads; it does not protect against a
-# compromised release, since the checksums come from the same place.
+# release_keys: the node release keys, an OpenSSH allowed_signers file (the same list as
+# node/manifest/allowed_signers; a test keeps the copies equal). AISATHOME_TEST_ALLOWED_SIGNERS: a file
+# to use instead, honoured only by --dry-run (tests, with a test key): a run that installs refuses it.
+release_keys() {
+  if [[ -n "${AISATHOME_TEST_ALLOWED_SIGNERS:-}" ]]; then
+    [[ $dry_run = 1 ]] || die "AISATHOME_TEST_ALLOWED_SIGNERS is for tests with --dry-run only: unset it to install"
+    cat -- "$AISATHOME_TEST_ALLOWED_SIGNERS"; return
+  fi
+  cat <<'KEYS'
+# ---- release keys (node/manifest/allowed_signers) ----
+aisathome-release namespaces="aisathome-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP9V4d9PCdr9DYIK8Wl5Ez5lLhi/6eoZgqLzKMIVywfb aisathome-release-a
+aisathome-release namespaces="aisathome-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMUggw35g5oYqlvlob3Q1/hEEifrgkBMqYEOIXvsCvGV aisathome-release-b
+# ---- end of release keys ----
+KEYS
+}
+
+# installed_node: the node program installed on this machine (AISATHOME_TEST_INSTALLED_NODE: tests, with
+# --dry-run only).
+installed_node="${AISATHOME_TEST_INSTALLED_NODE:-/opt/aisathome-node/bin/aisathome-node}"
+
+# version_older <a> <b>: release <a> (vX.Y.Z[-pre]) is older than <b>: by X.Y.Z, then a pre-release before its
+# release (v1.2.3-rc1 < v1.2.3), then pre-releases in sort -V order.
+version_older() {
+  local a="${1#v}" b="${2#v}" an bn ap bp
+  an="${a%%-*}" bn="${b%%-*}"
+  [[ "$a" == *-* ]] && ap="${a#*-}" || ap=""
+  [[ "$b" == *-* ]] && bp="${b#*-}" || bp=""
+  if [[ "$an" != "$bn" ]]; then [[ "$(printf '%s\n%s\n' "$an" "$bn" | sort -V | head -n 1)" = "$an" ]]; return; fi
+  [[ "$ap" != "$bp" ]] || return 1
+  [[ -n "$ap" ]] || return 1          # a release is not older than its pre-release
+  [[ -n "$bp" ]] && [[ "$(printf '%s\n%s\n' "$ap" "$bp" | sort -V | head -n 1)" = "$ap" ]] || [[ -z "$bp" ]]
+}
+
+# verify_release <dir> <tag|latest>: <dir> has a release's MANIFEST, MANIFEST.sig and SHA256SUMS. The
+# manifest must be signed by a release key (ssh-keygen -Y verify), be for <tag>, not have expired, and
+# name this SHA256SUMS (SHA-256 and size), so every file SHA256SUMS lists is the release's own. With
+# latest it must also not be older than the installed node: a mirror cannot hand back an old release
+# (a tag given by name may be older: that is a person's choice).
+verify_release() {
+  local d="$1" tag="$2" line version expires now sum size got old n
+  command -v ssh-keygen >/dev/null ||
+    die "ssh-keygen not found: it checks the release's signature (install openssh-client, e.g. sudo apt install openssh-client)"
+  release_keys > "$d/allowed_signers"
+  ssh-keygen -Y verify -f "$d/allowed_signers" -I aisathome-release -n aisathome-release -s "$d/MANIFEST.sig" \
+    < "$d/MANIFEST" >/dev/null 2>&1 ||
+    die "the release's MANIFEST is not signed by a release key: nothing was installed"
+  read -r line < "$d/MANIFEST"
+  [[ "$line" = "aisathome-release-manifest 1" ]] || die "the release's MANIFEST is of a form this installer does not know"
+  for f in version released expires sha256sums; do
+    n="$(awk -v f="$f" '$1 == f { n++ } END { print n + 0 }' "$d/MANIFEST")"
+    [[ "$n" = 1 ]] || die "the release's MANIFEST has $n $f lines, not one"
+  done
+  version="$(awk '$1 == "version" { print $2 }' "$d/MANIFEST")"
+  expires="$(awk '$1 == "expires" { print $2 }' "$d/MANIFEST")"
+  read -r sum size <<<"$(awk '$1 == "sha256sums" { print $2, $3 }' "$d/MANIFEST")"
+  [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ && "$expires" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ &&
+     "$sum" =~ ^[0-9a-f]{64}$ && "$size" =~ ^[0-9]+$ ]] || die "the release's MANIFEST is not complete"
+  [[ "$tag" = latest || "$version" = "$tag" ]] || die "the release's MANIFEST is for $version, not $tag"
+  if [[ "$tag" = latest && -x "$installed_node" ]]; then
+    old="$("$installed_node" -version 2>/dev/null | sed -n 's/^aisathome-node \(v[0-9][0-9A-Za-z.+-]*\)$/\1/p' | head -n 1)" || old=""
+    # A node whose version cannot be read (a build of its own, a broken binary) cannot be checked: a tag
+    # given by name is a person's choice.
+    [[ "$old" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
+      die "cannot tell the installed node's version ($installed_node -version): name the release, --node-release <tag>"
+    if [[ "$old" != "$version" ]] && version_older "$version" "$old"; then
+      die "the latest release offered is $version, older than the installed $old: nothing was installed"
+    fi
+  fi
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  [[ "$now" < "$expires" ]] ||
+    die "the release's MANIFEST for $version expired at $expires: the maintainer signs it again; nothing was installed"
+  got="$(sha256sum "$d/SHA256SUMS" | cut -d' ' -f1)"
+  [[ "$got" = "$sum" && "$(stat -c %s "$d/SHA256SUMS")" = "$size" ]] ||
+    die "the release's SHA256SUMS is not the one its signed MANIFEST names: nothing was installed"
+  echo "release $version: MANIFEST signed by a release key, valid until $expires (verified)" >&2
+}
+
+# Download the node binary for this architecture from a release and verify it: the release's signed
+# MANIFEST names its SHA256SUMS (verify_release), which names the binary. A release without a signed
+# MANIFEST (releases before signing began, or a dry run's files) is refused.
 fetch_node_release() {
   local arch url want got
   case "$(uname -m)" in
@@ -641,10 +723,11 @@ fetch_node_release() {
   local asset="aisathome-node-linux-$arch"
   if [[ "$node_release" = latest ]]; then url="$release_base/latest/download"; else url="$release_base/download/$node_release"; fi
   workdir
-  for f in "$asset" SHA256SUMS; do
+  for f in "$asset" SHA256SUMS MANIFEST MANIFEST.sig; do
     curl -fsSL --proto '=https,file' --proto-redir '=https' --retry 3 -o "$work/$f" "$url/$f" ||
       die "download failed: $url/$f"
   done
+  verify_release "$work" "$node_release"
   want="$(awk -v a="$asset" '$2 == a || $2 == "*" a { print $1 }' "$work/SHA256SUMS")"
   [[ "$want" =~ ^[0-9a-f]{64}$ ]] || die "no checksum for $asset in $url/SHA256SUMS"
   got="$(sha256sum "$work/$asset" | cut -d' ' -f1)"

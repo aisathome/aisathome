@@ -61,6 +61,34 @@ signed yet: Windows shows a SmartScreen warning. Review the
 draft (files, sizes, `BUILD-INFO`, generated notes). Tags with a `-` (for example
 `v0.2.0-rc1`) become pre-releases.
 
+**Sign the manifest, then publish.** The draft also carries `MANIFEST`, unsigned: the release's
+version, the SHA-256 and size of its `SHA256SUMS` and of each platform's installer, the model pins and
+an expiry 180 days on (`node/manifest`). The installer's `--node-release` installs only a release whose
+`MANIFEST` is signed by a release key, and later the one-line install and the node's updater do too: a
+published release without `MANIFEST.sig` cannot be installed that way. The maintainer signs it on the
+machine that holds the offline key (one manual run a release; no key is in CI or on a server). The
+maintainer's signing command does these steps; by hand they are:
+
+```bash
+gh release download <tag> -p MANIFEST -p SHA256SUMS -D /tmp/sign && cd /tmp/sign
+cat MANIFEST                       # the version and files are this release's
+awk '$1 == "sha256sums" { print $2 "  SHA256SUMS" }' MANIFEST | sha256sum -c -
+ssh-keygen -Y sign -f <release key> -n aisathome-release MANIFEST     # writes MANIFEST.sig
+ssh-keygen -Y verify -f <repo>/node/manifest/allowed_signers -I aisathome-release -n aisathome-release -s MANIFEST.sig < MANIFEST
+gh release upload <tag> MANIFEST.sig
+```
+
+The `verify` line is also how anyone checks a release, with the release's three files downloaded.
+
+**When no release follows within about 150 days**, the latest manifest needs a new expiry before it
+runs out (after it, installs and updates from it stop; running nodes are not affected): the signing
+command's renew mode does this. By hand: download the published `MANIFEST` and `MANIFEST.sig` and run the
+`verify` line below on them first (renew only a manifest a release key signed: a matching `SHA256SUMS`
+proves nothing, it may have been replaced with the manifest), then
+`go run ./node/manifest/write-manifest -renew MANIFEST` (a new
+`expires`), sign it as above (remove the old `MANIFEST.sig` first: `ssh-keygen` does not overwrite it),
+and `gh release upload --clobber <tag> MANIFEST MANIFEST.sig`.
+
 **Release notes:** on the release branch, `python3 scripts/changelog.py fold v0.7.0` (add
 `--dry-run` to see the result first) moves whatever is under Unreleased in `CHANGELOG.md` and
 every fragment in `changelog.d/` into a new section `## [v0.7.0] — <today>`, one `### Added`,
@@ -112,7 +140,16 @@ hand-kept: change them with the change that moves them (a new CUDA build, a new 
   re-measured on a 16 GB and a 24 GB card (memory after load and at the peak of a prompt near
   the full context).
 
+## Release keys
+
+Two Ed25519 keys sign releases: the current one and a spare, each made with `ssh-keygen -t ed25519`,
+protected by a passphrase and kept offline, apart from each other. Their public halves are in
+`node/manifest/allowed_signers`, built into the node, with copies in `install.sh` (and later the one-line
+install and the site) that a test keeps equal. A release signed by either is good. To replace a key
+(lost, or suspected), sign a release with the other one that ships the new pair; nodes trust the new pair
+from that release on. Making a key and every signing run are the maintainer's own steps.
+
 ## Not done yet
 
-Signed releases and build provenance (for example GitHub artifact attestations), and
-reproducible builds that others can verify.
+Build provenance (for example GitHub artifact attestations), reproducible builds that others can
+verify, and a code-signing certificate for the Windows installer.

@@ -334,34 +334,91 @@ for bad in UI_PORT=80 UI_PORT=8000 UI_PORT=70000 UI_PORT=abc "UI_PORT=7381;x" UI
   usage_err "$bad"
 done
 
-# --node-release: download and checksum check against a fake release served over file://.
+# --node-release: download, signature and checksum checks against a fake release served over file://,
+# signed by test keys made here (the installer trusts the test key through AISATHOME_TEST_ALLOWED_SIGNERS).
 case "$(uname -m)" in x86_64|amd64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) arch="" ;; esac
+if [[ -n "$arch" ]] && ! command -v ssh-keygen >/dev/null; then
+  [[ -z "${CI:-}" ]] || fail "CI needs ssh-keygen for the --node-release tests"
+  echo "skipping --node-release tests: no ssh-keygen"; arch=""
+fi
 if [[ -n "$arch" ]]; then
-  rel="$tmp/rel"; mkdir "$rel"
+  rel="$tmp/rel"; mkdir "$rel" "$rel/keys"
   asset="aisathome-node-linux-$arch"
+  for k in release other; do ssh-keygen -q -t ed25519 -N '' -C "test $k" -f "$rel/keys/$k"; done
+  printf 'aisathome-release namespaces="aisathome-release" %s\n' "$(cut -d' ' -f1,2 "$rel/keys/release.pub")" > "$rel/keys/allowed_signers"
   # make_release <dir>: a fake binary with a matching SHA256SUMS (plus another asset's line).
   make_release() {
     mkdir -p "$1"
     cp "$tmp/aisathome-node" "$1/$asset"
     (cd "$1" && sha256sum "$asset" > SHA256SUMS && echo "$(printf '0%.0s' {1..64})  aisathome-gateway-linux-$arch" >> SHA256SUMS)
   }
-  make_release "$rel/latest/download"
-  make_release "$rel/download/v1.2.3"
-  make_release "$rel/download/v1.2.4"; echo tampered >> "$rel/download/v1.2.4/$asset"
-  make_release "$rel/download/v1.2.5"; sed -i "/ $asset\$/d" "$rel/download/v1.2.5/SHA256SUMS"
+  # sign_release <dir> <version> [expires] [key]: its MANIFEST (naming its SHA256SUMS) and MANIFEST.sig.
+  sign_release() {
+    local exp="${3:-2999-01-01T00:00:00Z}" z
+    z="$(printf '0%.0s' {1..64})"
+    { echo "aisathome-release-manifest 1"; echo "version $2"; echo "released 2026-01-01T00:00:00Z"; echo "expires $exp"
+      echo "sha256sums $(sha256sum "$1/SHA256SUMS" | cut -d' ' -f1) $(stat -c %s "$1/SHA256SUMS")"
+      echo "file linux-amd64 aisathome-node-bundle-linux-amd64.tar.xz $z 1"; echo "file windows-amd64 AIsAtHome-node-setup-$2.exe $z 1"
+    } > "$1/MANIFEST"
+    rm -f "$1/MANIFEST.sig"
+    ssh-keygen -Y sign -q -f "$rel/keys/${4:-release}" -n aisathome-release "$1/MANIFEST"
+  }
+  make_release "$rel/latest/download"; sign_release "$rel/latest/download" v1.2.3
+  make_release "$rel/download/v1.2.3"; sign_release "$rel/download/v1.2.3" v1.2.3
+  make_release "$rel/download/v1.2.4"; sign_release "$rel/download/v1.2.4" v1.2.4; echo tampered >> "$rel/download/v1.2.4/$asset"
+  make_release "$rel/download/v1.2.5"; sed -i "/ $asset\$/d" "$rel/download/v1.2.5/SHA256SUMS"; sign_release "$rel/download/v1.2.5" v1.2.5
+  make_release "$rel/download/v1.2.6"; sign_release "$rel/download/v1.2.6" v1.2.6 "" other
+  make_release "$rel/download/v1.2.7"; sign_release "$rel/download/v1.2.7" v1.2.7 2026-01-02T00:00:00Z
+  make_release "$rel/download/v1.2.8"; sign_release "$rel/download/v1.2.8" v1.2.8; echo "$(printf '1%.0s' {1..64})  extra" >> "$rel/download/v1.2.8/SHA256SUMS"
+  make_release "$rel/download/v1.2.9"; sign_release "$rel/download/v1.2.9" v1.2.3
+  make_release "$rel/download/v1.3.0"
   mkdir "$rel/tmp"
   base="AISATHOME_RELEASE_URL=file://$rel"
+  keys="AISATHOME_TEST_ALLOWED_SIGNERS=$rel/keys/allowed_signers"
 
-  run "$base" TMPDIR="$rel/tmp" -- --dry-run --node-release latest
+  run "$base" "$keys" TMPDIR="$rel/tmp" -- --dry-run --node-release latest
   ok "release latest"; has "release latest" "$asset from file://$rel/latest/download"
+  has "release latest" "MANIFEST signed by a release key, valid until 2999-01-01T00:00:00Z (verified)"
   has "release latest" "(verified)"; has "release latest" "-np 1 --kv-unified-per-slot 196608 "
-  run "$base" TMPDIR="$rel/tmp" -- --dry-run --node-release v1.2.3
+  run "$base" "$keys" TMPDIR="$rel/tmp" -- --dry-run --node-release v1.2.3
   ok "release tag"; has "release tag" "file://$rel/download/v1.2.3"; has "release tag" "-np 1 "
-  run "$base" TMPDIR="$rel/tmp" -- --dry-run --node-release v1.2.4
+  run "$base" TMPDIR="$rel/tmp" -- --dry-run --node-release v1.2.3
+  [[ $code -eq 1 ]] || fail "built-in keys: exit $code, want 1"; has "built-in keys" "not signed by a release key"
+  run "$base" "$keys" TMPDIR="$rel/tmp" -- --dry-run --node-release v1.2.4
   [[ $code -eq 1 ]] || fail "tampered binary: exit $code, want 1"; has "tampered binary" "checksum mismatch"
-  run "$base" TMPDIR="$rel/tmp" -- --dry-run --node-release v1.2.5
+  run "$base" "$keys" TMPDIR="$rel/tmp" -- --dry-run --node-release v1.2.5
   [[ $code -eq 1 ]] || fail "missing checksum: exit $code, want 1"; has "missing checksum" "no checksum for $asset"
-  run "$base" TMPDIR="$rel/tmp" -- --dry-run --node-release v9.9.9
+  run "$base" "$keys" TMPDIR="$rel/tmp" -- --dry-run --node-release v1.2.6
+  [[ $code -eq 1 ]] || fail "other key: exit $code, want 1"; has "other key" "not signed by a release key"
+  run "$base" "$keys" TMPDIR="$rel/tmp" -- --dry-run --node-release v1.2.7
+  [[ $code -eq 1 ]] || fail "expired: exit $code, want 1"; has "expired" "expired at 2026-01-02T00:00:00Z"
+  run "$base" "$keys" TMPDIR="$rel/tmp" -- --dry-run --node-release v1.2.8
+  [[ $code -eq 1 ]] || fail "changed SHA256SUMS: exit $code, want 1"; has "changed SHA256SUMS" "is not the one its signed MANIFEST names"
+  run "$base" "$keys" TMPDIR="$rel/tmp" -- --dry-run --node-release v1.2.9
+  [[ $code -eq 1 ]] || fail "other version: exit $code, want 1"; has "other version" "is for v1.2.3, not v1.2.9"
+  run "$base" "$keys" TMPDIR="$rel/tmp" -- --dry-run --node-release v1.3.0
+  [[ $code -eq 1 ]] || fail "unsigned release: exit $code, want 1"; has "unsigned release" "download failed: file://$rel/download/v1.3.0/MANIFEST"
+  run "$base" "$keys" TMPDIR="$rel/tmp" -- --node-release v1.2.3
+  usage_err "test keys on an install"; has "test keys on an install" "for tests with --dry-run only"
+  printf '#!/bin/sh\necho "aisathome-node v1.3.0"\n' > "$rel/newer-node"; chmod +x "$rel/newer-node"
+  run "$base" "$keys" AISATHOME_TEST_INSTALLED_NODE="$rel/newer-node" TMPDIR="$rel/tmp" -- --dry-run --node-release latest
+  [[ $code -eq 1 ]] || fail "older latest: exit $code, want 1"; has "older latest" "older than the installed v1.3.0"
+  run "$base" "$keys" AISATHOME_TEST_INSTALLED_NODE="$rel/newer-node" TMPDIR="$rel/tmp" -- --dry-run --node-release v1.2.3
+  ok "older tag by name"
+  printf '#!/bin/sh\necho "aisathome-node v1.2.3-rc1"\n' > "$rel/rc-node"; chmod +x "$rel/rc-node"
+  run "$base" "$keys" AISATHOME_TEST_INSTALLED_NODE="$rel/rc-node" TMPDIR="$rel/tmp" -- --dry-run --node-release latest
+  ok "latest over its release candidate"
+  printf '#!/bin/sh\necho "aisathome-node dev"\n' > "$rel/dev-node"; chmod +x "$rel/dev-node"
+  run "$base" "$keys" AISATHOME_TEST_INSTALLED_NODE="$rel/dev-node" TMPDIR="$rel/tmp" -- --dry-run --node-release latest
+  [[ $code -eq 1 ]] || fail "unknown installed version: exit $code, want 1"; has "unknown installed version" "cannot tell the installed node's version"
+  run "$base" AISATHOME_TEST_INSTALLED_NODE="$rel/newer-node" TMPDIR="$rel/tmp" -- --node-release v1.2.3
+  usage_err "test node on an install"; has "test node on an install" "AISATHOME_TEST_INSTALLED_NODE is for tests with --dry-run only"
+  make_release "$rel/download/v1.3.1"; sign_release "$rel/download/v1.3.1" v1.3.1
+  sed -i '2a sha256sums '"$(printf '0%.0s' {1..64})"' 1' "$rel/download/v1.3.1/MANIFEST"; rm "$rel/download/v1.3.1/MANIFEST.sig"
+  ssh-keygen -Y sign -q -f "$rel/keys/release" -n aisathome-release "$rel/download/v1.3.1/MANIFEST"
+  run "$base" "$keys" TMPDIR="$rel/tmp" -- --dry-run --node-release v1.3.1
+  [[ $code -eq 1 ]] || fail "two sha256sums: exit $code, want 1"; has "two sha256sums" "has 2 sha256sums lines"
+  run "$base" "$keys" TMPDIR="$rel/tmp" -- --dry-run --node-release v9.9.9
   [[ $code -eq 1 ]] || fail "missing release: exit $code, want 1"; has "missing release" "download failed"
   [[ -z "$(ls -A "$rel/tmp")" ]] || fail "download directory left behind: $(ls "$rel/tmp")"
 else

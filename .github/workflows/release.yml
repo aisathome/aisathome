@@ -1,8 +1,9 @@
 # On a v* tag: run the CI checks, build static binaries, llama-server with CUDA (twice: for the
 # RTX 30, 40 and 50 series, and for the older generations), the prebuilt node bundle and the one
 # for the older generations, the Windows engine bundle (the BOINC pilot's) and the Windows installer
-# (also under a name without the version, for a stable download link), plus SHA256SUMS, and
-# attach them to a draft GitHub Release (a maintainer publishes it after review). A manual run
+# (also under a name without the version, for a stable download link), plus SHA256SUMS and the
+# unsigned MANIFEST, and attach them to a draft GitHub Release (a maintainer signs the MANIFEST and
+# publishes the release after review). A manual run
 # (workflow_dispatch) on a branch is the dry run: it builds everything without publishing and
 # keeps the files as a workflow artifact for 7 days (for a test install on a rented GPU).
 # SPDX-License-Identifier: Apache-2.0
@@ -240,6 +241,12 @@ jobs:
           # AIsAtHome-node-setup.exe (the site's download button) then always gets the newest.
           cp "dist/AIsAtHome-node-setup-$version.exe" dist/AIsAtHome-node-setup.exe
           (cd dist && sha256sum aisathome-* AIsAtHome-* > SHA256SUMS)
+          # The release's MANIFEST (node/manifest), unsigned: the maintainer signs it with the offline
+          # key before publishing (docs/RELEASING.md). A dry run writes one too, under a version that
+          # only stands in, so the step is tested before a tag needs it.
+          if [ "$IS_TAG" = true ]; then mversion="$version"; else mversion=v0.0.0-dryrun; fi
+          go run ./node/manifest/write-manifest -version "$mversion" -files-version "$version" -dir dist
+          cat dist/MANIFEST
           ls -l dist
       - name: Publish
         if: env.IS_TAG == 'true'
