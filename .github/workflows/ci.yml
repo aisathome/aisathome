@@ -642,7 +642,8 @@ jobs:
     # checks the service (virtual account, delayed start, restart on failure, running, page
     # answering), the data folder's permissions and the tray (file, autostart, Start menu, its
     # sign-in over the agent's pipe, closed by an update and an uninstall), updates it in place,
-    # and uninstalls it silently, once keeping the data folder and once with /PURGEDATA.
+    # updates it to a later version and rolls back and forward (`aisathome-node rollback`), and
+    # uninstalls it silently, once keeping the data folder and once with /PURGEDATA.
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -656,12 +657,14 @@ jobs:
         uses: ./.github/actions/go
         with:
           cache: node-setup
-      - name: build the installer
+      - name: build the installer, and one of a later version (for the rollback)
         shell: pwsh
-        run: ./node/packaging/windows/build-installer.ps1 -Version v0.0.0-ci -OutDir "$env:RUNNER_TEMP\installer"
-      - name: silent install, update, uninstall and a fresh install
+        run: |
+          ./node/packaging/windows/build-installer.ps1 -Version v0.0.0-ci -OutDir "$env:RUNNER_TEMP\installer"
+          ./node/packaging/windows/build-installer.ps1 -Version v0.0.1-ci -OutDir "$env:RUNNER_TEMP\installer-next"
+      - name: silent install, update, rollback, uninstall and a fresh install
         shell: pwsh
-        run: ./node/packaging/windows/installer_test.ps1 -Setup "$env:RUNNER_TEMP\installer\AIsAtHome-node-setup-v0.0.0-ci.exe"
+        run: ./node/packaging/windows/installer_test.ps1 -Setup "$env:RUNNER_TEMP\installer\AIsAtHome-node-setup-v0.0.0-ci.exe" -SetupNext "$env:RUNNER_TEMP\installer-next\AIsAtHome-node-setup-v0.0.1-ci.exe"
       - name: save the Go caches (main only)
         if: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
