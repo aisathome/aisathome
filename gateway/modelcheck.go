@@ -2127,7 +2127,7 @@ func sendCheck(g *Gateway, n *nodeConn, raw []byte, o checkOpts) (run checkRun) 
 			switch m.Type {
 			case protocol.TypeError:
 				free()
-				return checkRun{why: mcNodeError + errCategory(m.Error)}
+				return checkRun{why: mcNodeError + nodeErrCategory(m)}
 			case protocol.TypeDone:
 				return checkRun{ok: true, usage: m.Usage}
 			case protocol.TypeChunk:

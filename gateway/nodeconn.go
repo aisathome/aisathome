@@ -52,6 +52,7 @@ type nodeConn struct {
 	routing  nodeRouting
 	agent    string    // the node software's version from its hello ("aisathome-node/0.2.0"), "" if none or invalid
 	proto    int       // the protocol version it speaks (hello's protocol_version; 1 if none)
+	features []string  // of the features its hello lists, those this gateway knows (protocol.Features)
 	since    time.Time // when it connected
 	models   []protocol.ModelInfo
 	conn     *websocket.Conn
@@ -155,7 +156,9 @@ const (
 )
 
 // queuedSize is what a queued message counts: its variable parts and the envelope.
-func queuedSize(m protocol.Msg) int64 { return int64(len(m.Data) + len(m.Error) + len(m.Body) + 256) }
+func queuedSize(m protocol.Msg) int64 {
+	return int64(len(m.Data) + len(m.Error) + len(m.Code) + len(m.Body) + 256)
+}
 
 // reserve adds n to a if the sum stays within max, atomically: readers of different nodes reserve
 // from the gateway's budget at once.
@@ -481,7 +484,7 @@ func (h *nodeHandshake) helloAllowed(hello protocol.Msg) bool {
 func (h *nodeHandshake) newNode(hello protocol.Msg) *nodeConn {
 	pl := h.pl
 	n := &nodeConn{id: hello.NodeID, operator: h.tok.Operator, token: h.token, account: h.account, ip: h.ip, anon: isAnon(h.account),
-		agent: cleanAgent(hello.Agent), proto: hello.HelloVersion(), since: time.Now(), models: hello.Models, conn: h.c, pending: map[string]*pendingReq{}, lastSeen: time.Now(), closed: make(chan struct{})}
+		agent: cleanAgent(hello.Agent), proto: hello.HelloVersion(), features: knownFeatures(hello.Features), since: time.Now(), models: hello.Models, conn: h.c, pending: map[string]*pendingReq{}, lastSeen: time.Now(), closed: make(chan struct{})}
 	if pl != nil {
 		n.pilot, n.connector, n.extUser, n.deadline = pl.pilot.ID, pl.conn.ID, pl.pilot.User, pl.pilot.Deadline
 		n.routing = nodeRouting{scienceOnly: pl.scienceOnly, byChoice: pl.byChoice} // n is new: nothing else set yet
@@ -495,7 +498,7 @@ func (h *nodeHandshake) newNode(hello protocol.Msg) *nodeConn {
 func (h *nodeHandshake) welcome(ctx context.Context, n *nodeConn) error {
 	g := h.g
 	return n.send(ctx, protocol.Msg{Type: protocol.TypeWelcome, GatewayID: g.cfg.GatewayID, Protocol: protocol.LegacyVersion,
-		ProtocolVersion: n.proto, ProtocolMin: g.cfg.NodeProtocolMin, ProtocolMax: g.cfg.NodeProtocolMax})
+		ProtocolVersion: n.proto, ProtocolMin: g.cfg.NodeProtocolMin, ProtocolMax: g.cfg.NodeProtocolMax, Features: protocol.Features()})
 }
 
 // earlierState reads what the gateway knows of the node from before this connection: first, the
@@ -665,7 +668,7 @@ func (h *nodeHandshake) connected(n, old *nodeConn, flaps int) {
 	}
 	g.signal() // waiting requests may now find a slot
 	g.log.Info("node connected", "node", n.id, "operator", n.operator, "models", len(n.models), "version", cmp.Or(n.agent, "unknown"),
-		"protocol", n.proto, "anonymous", n.anon)
+		"protocol", n.proto, "features", n.features, "anonymous", n.anon)
 	g.noteAnonSeen(n)
 	if h.account != "" && h.pl == nil { // an account's node or one without an account (pilots and config tokens are not counted)
 		g.noteFirstConnect(n)
@@ -963,6 +966,7 @@ const (
 	maxErrorFrame   = 16 << 10
 	maxControlFrame = 4 << 10 // heartbeat, done (about 100 bytes) and any other type
 	maxErrorText    = 2 << 10
+	maxErrorCode    = 64 // bytes of an error's code kept (protocol.Code...)
 )
 
 // frameLimit is the largest frame of type typ a node may send.
@@ -988,7 +992,11 @@ func queuedMsg(m protocol.Msg) protocol.Msg {
 	case protocol.TypeError:
 		q.Error = m.Error
 		if len(q.Error) > maxErrorText {
-			q.Error = q.Error[:maxErrorText]
+			q.Error = strings.Clone(q.Error[:maxErrorText]) // a copy: the slice would keep the whole text
+		}
+		q.Code, q.Status = m.Code, m.Status
+		if len(q.Code) > maxErrorCode { // no known code is that long: still unknown, and small
+			q.Code = strings.Clone(q.Code[:maxErrorCode])
 		}
 	}
 	return q

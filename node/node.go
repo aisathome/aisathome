@@ -434,7 +434,7 @@ func (a *Agent) session(ctx context.Context) error {
 	}
 
 	if err := send(protocol.Msg{Type: protocol.TypeHello, NodeID: a.cfg.NodeID, Protocol: protocol.LegacyVersion,
-		ProtocolVersion: protocol.Version, Agent: AgentVersion(), Models: a.cfg.Models}); err != nil {
+		ProtocolVersion: protocol.Version, Agent: AgentVersion(), Models: a.cfg.Models, Features: protocol.Features()}); err != nil {
 		return err
 	}
 	var welcome protocol.Msg
@@ -544,7 +544,7 @@ func (a *Agent) session(ctx context.Context) error {
 			a.mu.Lock()
 			if a.ps.Paused { // the gateway did not know yet (or predates "paused"): it retries elsewhere
 				a.mu.Unlock()
-				go send(protocol.Msg{Type: protocol.TypeError, ReqID: m.ReqID, Error: ErrPausedMsg})
+				go send(protocol.Msg{Type: protocol.TypeError, ReqID: m.ReqID, Error: ErrPausedMsg, Code: protocol.CodePaused})
 				continue
 			}
 			rctx, cancel := context.WithCancelCause(sctx)
@@ -648,6 +648,34 @@ func (e *RefusedError) Error() string { return "refused by the gateway: " + e.Re
 // errCancelled is the cause of a request the gateway cancelled.
 var errCancelled = errors.New("cancelled")
 
+// codedError is an error the node reports with a protocol error code (Msg.Code) and, with
+// protocol.CodeEngineStatus, the engine's HTTP status. Its text goes to the gateway unchanged,
+// for gateways that read the text.
+type codedError struct {
+	code   string
+	status int
+	err    error
+}
+
+func (e *codedError) Error() string { return e.err.Error() }
+func (e *codedError) Unwrap() error { return e.err }
+
+func withCode(code string, err error) error { return &codedError{code: code, err: err} }
+
+// errorMsg is the error frame that ends request id with err: its code is err's
+// (protocol.CodeInternal if it has none).
+func errorMsg(id string, err error) protocol.Msg {
+	m := protocol.Msg{Type: protocol.TypeError, ReqID: id, Error: err.Error(), Code: protocol.CodeInternal}
+	var ce *codedError
+	switch {
+	case errors.Is(err, errCancelled):
+		m.Code = protocol.CodeCancelled
+	case errors.As(err, &ce):
+		m.Code, m.Status = ce.code, ce.status
+	}
+	return m
+}
+
 // handle runs one request against the local engine and streams chunks back (session ends with
 // the connection). It always ends
 // the request with done or error (unless the connection is gone): after a cancel, only once
@@ -665,7 +693,7 @@ func (a *Agent) handle(session, ctx context.Context, m protocol.Msg, send func(p
 			a.engineStopped(session)
 			err = errCancelled
 		}
-		_ = send(protocol.Msg{Type: protocol.TypeError, ReqID: m.ReqID, Error: err.Error()})
+		_ = send(errorMsg(m.ReqID, err))
 		if parent.Err() == nil { // not a cancel by the gateway or the end of the session
 			a.failed(err.Error())
 		}
@@ -709,9 +737,9 @@ func (a *Agent) handle(session, ctx context.Context, m protocol.Msg, send func(p
 	resp, err := a.client.Do(req)
 	if err != nil {
 		if isStalled() {
-			fail(errors.New("engine stalled: no response within the timeout"))
+			fail(withCode(protocol.CodeEngineStalled, errors.New("engine stalled: no response within the timeout")))
 		} else {
-			fail(fmt.Errorf("engine unreachable: %w", err))
+			fail(withCode(protocol.CodeEngineUnreachable, fmt.Errorf("engine unreachable: %w", err)))
 		}
 		return
 	}
@@ -722,9 +750,9 @@ func (a *Agent) handle(session, ctx context.Context, m protocol.Msg, send func(p
 		// Only a category goes back: the engine's response body can quote the prompt, and the
 		// gateway must never receive (or log) prompt text in errors.
 		if strings.Contains(b.String(), "exceed_context_size_error") || strings.Contains(b.String(), "exceeds the available context") {
-			fail(errors.New("context_length_exceeded: the request exceeds this node's context"))
+			fail(withCode(protocol.CodeContextLengthExceeded, errors.New("context_length_exceeded: the request exceeds this node's context")))
 		} else {
-			fail(fmt.Errorf("engine returned %d", resp.StatusCode))
+			fail(&codedError{code: protocol.CodeEngineStatus, status: resp.StatusCode, err: fmt.Errorf("engine returned %d", resp.StatusCode)})
 		}
 		return
 	}
@@ -759,7 +787,7 @@ func (a *Agent) handle(session, ctx context.Context, m protocol.Msg, send func(p
 		}
 	}
 	if isStalled() {
-		fail(errors.New("engine stalled: no output within the timeout"))
+		fail(withCode(protocol.CodeEngineStalled, errors.New("engine stalled: no output within the timeout")))
 		return
 	}
 	if err := sc.Err(); err != nil {
@@ -768,7 +796,7 @@ func (a *Agent) handle(session, ctx context.Context, m protocol.Msg, send func(p
 	}
 	u.DurationMs = time.Since(t0).Milliseconds()
 	if !finished { // a clean EOF without [DONE] or finish_reason is a truncated answer, not a success
-		fail(errors.New("engine stream ended before the answer was complete"))
+		fail(withCode(protocol.CodeEngineStreamEnded, errors.New("engine stream ended before the answer was complete")))
 		return
 	}
 	if send(protocol.Msg{Type: protocol.TypeDone, ReqID: m.ReqID, Usage: &u}) == nil {

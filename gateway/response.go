@@ -6,7 +6,9 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -225,6 +227,42 @@ func withModel(raw []byte, model string) []byte {
 }
 
 var engineStatusRe = regexp.MustCompile(`engine returned \d{3}`)
+
+// nodeErrCategory is the category of a node's error frame: from its code (protocol.Code...) when
+// it has one, else from its text (errCategory, for nodes before protocol.FeatureErrorCodes). Both
+// give the same category for the same failure; a code this gateway does not know is a node error.
+func nodeErrCategory(m protocol.Msg) string {
+	switch m.Code {
+	case "":
+		return errCategory(m.Error)
+	case protocol.CodeContextLengthExceeded:
+		return "context_length_exceeded"
+	case protocol.CodeEngineStatus:
+		if m.Status >= 100 && m.Status <= 999 { // what engineStatusRe takes from the text
+			return fmt.Sprintf("engine returned %d", m.Status)
+		}
+	case protocol.CodeEngineUnreachable:
+		return "engine unreachable"
+	case protocol.CodeEngineStalled:
+		return "engine stalled"
+	case protocol.CodeEngineStreamEnded:
+		return "engine stream ended early"
+	case protocol.CodePaused:
+		return "node paused"
+	}
+	return "node error" // protocol.CodeCancelled and protocol.CodeInternal too, as their texts
+}
+
+// knownFeatures returns those of a node's features (hello) that this gateway knows, each once.
+func knownFeatures(fs []string) []string {
+	var out []string
+	for _, f := range protocol.Features() {
+		if slices.Contains(fs, f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
 
 // errCategory reduces an error from a node to a fixed category. Node text is untrusted and
 // may quote the prompt (older nodes forward engine response bodies), so it is never logged
