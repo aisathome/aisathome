@@ -144,37 +144,21 @@ func TestTaskRepostOnlyUnrun(t *testing.T) {
 	}
 }
 
-// The replacement is on disk: after a restart the task has its new content, queued, and is
-// claimed. A failed write leaves the cancelled task as it was (503).
+// A repost that cannot be written answers 503; repeated once the disk is back, it answers 201. That
+// the failed one leaves the cancelled task as it was, and that the replacement is on disk and
+// survives a restart, is internal/taskq's TestRepostFailedWrite.
 func TestTaskRepostPersists(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	r := newTaskRig(t, dir)
+	r := newTaskRig(t, t.TempDir())
 	r.create("T-A", "p2m-v7")
-	r.create("T-B", "p2m-v7")
 	r.cancelTask("T-A")
 	r.diskFull(anyFile)
 	if w, _ := r.call("POST", tasksPath, testProjectKey, repost("T-A")); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("repost on a full disk: HTTP %d", w.Code)
 	}
 	r.diskBack()
-	if a := r.g.tasks.Get("lab", "T-A"); a.State != taskq.TaskCancelled || a.Title != "Task T-A" {
-		t.Fatalf("after a failed repost: %s %q", a.State, a.Title)
-	}
 	if w, _ := r.call("POST", tasksPath, testProjectKey, repost("T-A")); w.Code != http.StatusCreated {
 		t.Fatalf("repost: HTTP %d %s", w.Code, w.Body)
-	}
-	r.memoryIsDisk(dir)
-	r.g.Close()
-
-	r2 := newTaskRig(t, dir)
-	r2.setNow(r.now.Add(time.Minute))
-	a := r2.g.tasks.Get("lab", "T-A")
-	if a == nil || a.State != taskq.TaskQueued || string(a.Spec) != `{"scaffold":"v2","task":"T-A"}` || a.Error != "" {
-		t.Fatalf("after restart: %+v", a)
-	}
-	if id, _ := r2.claim("w1", 60); id != "T-A" {
-		t.Fatalf("claimed %q, want T-A", id)
 	}
 }
 

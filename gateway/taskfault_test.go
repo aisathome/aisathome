@@ -1,11 +1,11 @@
 // A write that fails is a crash of that project's queue (internal/taskq): these tests inject a full disk
-// and a read-only directory and hold the store to it.
+// and hold the gateway's answers to it. What the store holds after a failed write, in memory and on
+// disk, is tested in internal/taskq.
 //
 // SPDX-License-Identifier: Apache-2.0
 package gateway
 
 import (
-	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -33,59 +33,6 @@ func (r *taskRig) diskFull(match func(path string) bool) {
 
 func (r *taskRig) diskBack() { r.g.tasks.SetWrite(nil) }
 
-// readOnly makes a queue's directories read-only until the returned call; root ignores that.
-func readOnly(t *testing.T, dirs ...string) func() {
-	t.Helper()
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores directory modes")
-	}
-	back := func() {
-		for _, d := range dirs {
-			if err := os.Chmod(d, 0o700); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	for _, d := range dirs {
-		if err := os.Chmod(d, 0o500); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Cleanup(back)
-	return back
-}
-
-// memoryIsDisk: after the next open, memory holds exactly what the files hold, every field.
-func (r *taskRig) memoryIsDisk(dir string) {
-	r.t.Helper()
-	tasks, err := r.g.tasks.Opened("lab")
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	compare := func(what, sub string, have map[string]json.RawMessage) {
-		r.t.Helper()
-		files, _ := filepath.Glob(filepath.Join(dir, sub, "*.json"))
-		if len(files) != len(have) {
-			r.t.Fatalf("%d %ss in memory, %d on disk", len(have), what, len(files))
-		}
-		for _, f := range files {
-			name := strings.TrimSuffix(filepath.Base(f), ".json")
-			mem, ok := have[name]
-			if !ok {
-				r.t.Fatalf("%s %s on disk, not in memory", what, name)
-			}
-			raw, err := os.ReadFile(f)
-			if err != nil {
-				r.t.Fatal(err)
-			}
-			if string(mem) != string(raw) {
-				r.t.Fatalf("%s %s\nin memory %s\non disk   %s", what, name, mem, raw)
-			}
-		}
-	}
-	compare("task", "tasks-lab", tasks)
-}
-
 func unavailable(t *testing.T, code int, what string) {
 	t.Helper()
 	if code != http.StatusServiceUnavailable {
@@ -93,22 +40,9 @@ func unavailable(t *testing.T, code int, what string) {
 	}
 }
 
-// The background sweep replaces stale memory by itself; nothing waits for a call.
-func TestSweepReadsAgainAfterAFailedWrite(t *testing.T) {
-	t.Parallel()
-	r := newTaskRig(t, t.TempDir())
-	r.create("T-A", "p2m-v7")
-	r.diskFull(anyFile)
-	r.call("POST", tasksPath, testProjectKey, newTask("T-B", "p2m-v7"))
-	s := r.g.tasks
-	s.SweepAll()
-	if loaded, stale, tasks := s.Memory("lab"); !loaded || stale || tasks["T-B"] != nil {
-		t.Fatalf("after the sweep: loaded %v, stale %v, %d tasks", loaded, stale, len(tasks))
-	}
-}
-
-// Every call that changes a task: with a full disk or a read-only directory it answers 503, changes
-// nothing, not in memory and not after a restart, and works when repeated afterwards.
+// Every call that changes a task answers 503 when its write fails, and works when repeated once the
+// disk is back. That such a call changes nothing, in memory or on disk, also with a read-only
+// directory, is internal/taskq's TestFailedWriteChangesNothing.
 func TestEveryCallReportsAFailedWrite(t *testing.T) {
 	t.Parallel()
 	calls := []struct {
@@ -154,39 +88,21 @@ func TestEveryCallReportsAFailedWrite(t *testing.T) {
 			return w.Code
 		}},
 	}
-	for _, fault := range []string{"full disk", "read-only dir"} {
-		for _, c := range calls {
-			t.Run(fault+"/"+c.name, func(t *testing.T) {
-				dir := t.TempDir()
-				r := newTaskRig(t, dir)
-				r.create("D", "p2m-v7")
-				r.lease("D", "complete", "w1", r.claimID("w1", "D"), map[string]any{"result": okResult})
-				r.create("L", "p2m-v7")
-				lease := r.claimID("w1", "L")
-				r.create("Q", "p2m-v7")
-				_, _, mem := r.g.tasks.Memory("lab")
-				before, _ := json.Marshal(mem)
-
-				heal := r.diskBack
-				if fault == "full disk" {
-					r.diskFull(anyFile)
-				} else {
-					heal = readOnly(t, filepath.Join(dir, "tasks-lab"))
-				}
-				unavailable(t, c.do(r, lease), c.name)
-				r.memoryIsDisk(dir)
-				_, _, mem = r.g.tasks.Memory("lab")
-				after, _ := json.Marshal(mem)
-				if string(after) != string(before) {
-					t.Fatalf("a refused call changed the queue\n%s\nwant\n%s", after, before)
-				}
-				heal()
-				if code := c.do(r, lease); code >= 300 {
-					t.Fatalf("repeated: HTTP %d", code)
-				}
-				r.memoryIsDisk(dir)
-			})
-		}
+	for _, c := range calls {
+		t.Run(c.name, func(t *testing.T) {
+			r := newTaskRig(t, t.TempDir())
+			r.create("D", "p2m-v7")
+			r.lease("D", "complete", "w1", r.claimID("w1", "D"), map[string]any{"result": okResult})
+			r.create("L", "p2m-v7")
+			lease := r.claimID("w1", "L")
+			r.create("Q", "p2m-v7")
+			r.diskFull(anyFile)
+			unavailable(t, c.do(r, lease), c.name)
+			r.diskBack()
+			if code := c.do(r, lease); code >= 300 {
+				t.Fatalf("repeated: HTTP %d", code)
+			}
+		})
 	}
 }
 
@@ -239,33 +155,6 @@ func TestUnreadableQueueIsNotEmpty(t *testing.T) {
 	}
 	if got := r.state("T-A"); got != taskq.TaskQueued {
 		t.Fatalf("state %q", got)
-	}
-}
-
-// A lease that expires while nothing can be written stays as the disk has it; when the disk is back
-// the sweep gives it back, and its worker takes it back without losing the try.
-func TestLeaseExpiresDuringFailedWrites(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	r := newTaskRig(t, dir)
-	r.create("T-A", "p2m-v7")
-	id, lease := r.claim("w1", 60)
-	r.diskFull(anyFile)
-	r.advance(2 * time.Minute)
-	unavailable(t, r.lease(id, "heartbeat", "w1", lease, nil).Code, "heartbeat")
-	if got := r.g.tasks.Get("lab", id); got.State != taskq.TaskLeased || !got.Lease.ExpiresAt.Before(r.now) {
-		t.Fatalf("task %+v", got)
-	}
-	r.memoryIsDisk(dir)
-	r.diskBack()
-	if w := r.lease(id, "heartbeat", "w1", lease, nil); w.Code != http.StatusConflict {
-		t.Fatalf("heartbeat after the disk came back: HTTP %d", w.Code)
-	}
-	if code, _ := r.takeBack("w1", id); code != 200 {
-		t.Fatalf("take back: HTTP %d", code)
-	}
-	if got := r.g.tasks.Get("lab", id); got.Tries != 1 || got.Interruptions != 1 {
-		t.Fatalf("task %+v", got)
 	}
 }
 

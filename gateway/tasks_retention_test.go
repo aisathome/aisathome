@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -79,10 +77,10 @@ func (r *taskRig) retentionTasks() {
 	r.p2m("/t9-C/cancel", map[string]any{"reason": "secret cancel"})
 }
 
-// A finished task is compacted once it ended task_compact_days ago (default 30): its spec, events,
-// lease and error go; its public fields, result, updated_at and export mark stay, so both public
-// views are the same as before; a repeated create is still recognised by the spec's hash; and the
-// compacted task reads back the same after a restart.
+// A finished task is compacted once it ended task_compact_days ago (the default, 30, for a project
+// that sets none). Both public views are the same as before, also after a restart, an export mark is
+// taken (200), and a repeated create is still the same task (200) while other content is a conflict
+// (409). What a compacted task keeps, in memory and on disk, is internal/taskq's TestCompaction.
 func TestTaskCompaction(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -94,16 +92,13 @@ func TestTaskCompaction(t *testing.T) {
 	if !strings.Contains(v1Before, `"hole":"2"`) || !strings.Contains(v1Before, "CodedSorting.proposition_7_1_transpose") || !strings.Contains(queueBefore, `"gen":1`) {
 		t.Fatalf("the public views before: %s %s", v1Before, queueBefore)
 	}
-	file := filepath.Join(dir, "tasks-prove2me", "t9-p2m-aaaaaa-s1-h02.json")
-	fileBefore, _ := os.ReadFile(file)
-	// an export mark stays, and gates nothing
 	if w, _ := r.call("POST", p2mTasks+"/t9-C/exported", testProjectKey, map[string]any{"seen": r.g.tasks.Get("prove2me", "t9-C").UpdatedAt}); w.Code != 200 {
 		t.Fatalf("exported: HTTP %d %s", w.Code, w.Body)
 	}
 
 	r.setNow(before.UpdatedAt.Add(30*24*time.Hour - time.Minute))
 	r.call("GET", p2mTasks, testProjectKey, nil)
-	if got := r.g.tasks.Get("prove2me", "t9-p2m-aaaaaa-s1-h02"); got.CompactedAt != nil || got.Spec == nil || len(got.Events) == 0 {
+	if got := r.g.tasks.Get("prove2me", "t9-p2m-aaaaaa-s1-h02"); got.CompactedAt != nil {
 		t.Fatalf("compacted before 30 days: %+v", got)
 	}
 	r.setNow(ended.Add(30*24*time.Hour + time.Minute))
@@ -111,45 +106,14 @@ func TestTaskCompaction(t *testing.T) {
 
 	check := func(r *taskRig, when string) {
 		t.Helper()
-		got := r.g.tasks.Get("prove2me", "t9-p2m-aaaaaa-s1-h02")
-		if got.CompactedAt == nil || got.Spec != nil || got.Events != nil || got.Lease != nil || got.Live != nil || got.SpecSHA256 == "" {
-			t.Fatalf("%s: not compacted: %+v", when, got)
-		}
-		gr, _ := json.Marshal(got.Result)
-		br, _ := json.Marshal(before.Result)
-		if string(gr) != string(br) || !strings.Contains(string(gr), "provenance") || !got.UpdatedAt.Equal(before.UpdatedAt) ||
-			got.Title != before.Title || got.CreatedBy != before.CreatedBy || got.StartedAt == nil {
-			t.Fatalf("%s: lost the result or a kept field: %s / %+v", when, gr, got)
-		}
-		for id, want := range map[string]string{"t5-F01-h02": taskq.TaskFailed, "t9-C": taskq.TaskCancelled} {
-			got := r.g.tasks.Get("prove2me", id)
-			if got.State != want || got.CompactedAt == nil || got.Error != "" || got.Events != nil {
+		for _, id := range []string{"t9-p2m-aaaaaa-s1-h02", "t5-F01-h02", "t9-C"} {
+			if got := r.g.tasks.Get("prove2me", id); got.CompactedAt == nil {
 				t.Fatalf("%s: %s not compacted: %+v", when, id, got)
 			}
-		}
-		if c := r.g.tasks.Get("prove2me", "t9-C"); c.ExportedAt == nil {
-			t.Fatalf("%s: the export mark went", when)
-		}
-		// the older task keeps the public part of its spec only
-		if l := r.g.tasks.Get("prove2me", "t5-F01-h02"); strings.Contains(string(l.Spec), "private_note") || strings.Contains(string(l.Spec), "selection") ||
-			!strings.Contains(string(l.Spec), "CodedSorting") {
-			t.Fatalf("%s: the older task's spec: %s", when, l.Spec)
 		}
 		v1, queue := r.publicViews()
 		if v1 != v1Before || queue != queueBefore {
 			t.Fatalf("%s: the public views changed:\n%s\n%s\nwant\n%s\n%s", when, v1, queue, v1Before, queueBefore)
-		}
-		raw, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, gone := range []string{"secret prompt", "/srv/runner", `"events"`, `"lease"`, "runner-host-7"} {
-			if strings.Contains(string(raw), gone) {
-				t.Fatalf("%s: the file still has %q: %s", when, gone, raw)
-			}
-		}
-		if len(raw) >= len(fileBefore)/2 {
-			t.Fatalf("%s: the file is %d bytes, was %d", when, len(raw), len(fileBefore))
 		}
 		// a repeated create is still the same task; other content is still a conflict
 		for _, n := range []map[string]any{typedNew, legacyNew} {
@@ -167,16 +131,12 @@ func TestTaskCompaction(t *testing.T) {
 		}
 	}
 	check(r, "compacted")
-	at := *r.g.tasks.Get("prove2me", "t9-p2m-aaaaaa-s1-h02").CompactedAt
 
-	// a restart reads the compacted tasks back as they were, and does not compact them again
+	// a restart reads the compacted tasks back: the public views stay the same
 	r.g.Close()
 	r2 := retentionRig(t, dir, 0)
 	r2.setNow(r.now.Add(time.Hour))
 	check(r2, "after a restart")
-	if got := r2.g.tasks.Get("prove2me", "t9-p2m-aaaaaa-s1-h02"); !got.CompactedAt.Equal(at) {
-		t.Fatalf("compacted again at %s (first at %s)", got.CompactedAt, at)
-	}
 }
 
 // task_compact_days sets the age per project, from 1 to maxCompactDays.
@@ -198,62 +158,6 @@ func TestTaskCompactDays(t *testing.T) {
 		if _, err := newProjectTable([]Project{{ID: "x", KeySHA256: []string{keyHash(testProjectKey)}, TaskCompactDays: days}}); err == nil {
 			t.Errorf("task_compact_days %d taken", days)
 		}
-	}
-}
-
-// Finished tasks not yet compacted are bounded in bytes: beyond maxFull the oldest are compacted
-// early. One pass compacts at most maxCompactPerPass tasks; the next goes on. An open task is never
-// compacted.
-func TestTaskCompactionBounds(t *testing.T) {
-	t.Parallel()
-	r := retentionRig(t, "", 0)
-	n := taskq.MaxCompactPerPass + 50
-	for i := range n {
-		r.p2m("", map[string]any{"id": fmt.Sprintf("t9-%04d", i), "kind": "p2m-v7", "created_by": "owner", "spec": map[string]any{"pad": strings.Repeat("x", 1000)}})
-		r.advance(time.Second)
-		r.p2m(fmt.Sprintf("/t9-%04d/cancel", i), map[string]any{})
-	}
-	r.p2m("", map[string]any{"id": "t9-open", "kind": "p2m-v7", "created_by": "owner", "spec": map[string]any{"pad": strings.Repeat("x", 1000)}})
-	compacted := func() (n int) {
-		_, _, tasks := r.g.tasks.Memory("prove2me")
-		for _, raw := range tasks {
-			var t taskq.Task
-			if err := json.Unmarshal(raw, &t); err != nil {
-				panic(err)
-			}
-			if t.CompactedAt != nil {
-				n++
-			}
-		}
-		return n
-	}
-	if c := compacted(); c != 0 {
-		t.Fatalf("%d compacted while young and small", c)
-	}
-	pass := func() { // one open: one compaction pass (a call may open the queue more than once)
-		r.g.tasks.Opened("prove2me")
-	}
-	// bytes: allow about 10 full tasks; the oldest go first, in passes of maxCompactPerPass
-	r.g.tasks.SetMaxFull(10 * r.g.tasks.Get("prove2me", "t9-0000").Size())
-	pass()
-	if c := compacted(); c != taskq.MaxCompactPerPass {
-		t.Fatalf("first pass compacted %d, want %d", c, taskq.MaxCompactPerPass)
-	}
-	pass()
-	if c := compacted(); c < n-10 || c >= n {
-		t.Fatalf("after the second pass %d compacted, want the oldest %d to %d", c, n-10, n-1)
-	}
-	if r.g.tasks.Get("prove2me", "t9-0000").CompactedAt == nil || r.g.tasks.Get("prove2me", fmt.Sprintf("t9-%04d", n-1)).CompactedAt != nil {
-		t.Fatal("not the oldest first")
-	}
-	// age: everything finished; the open task stays whole
-	r.advance(31 * 24 * time.Hour)
-	r.call("GET", p2mTasks, testProjectKey, nil)
-	if c := compacted(); c != n {
-		t.Fatalf("after 31 days %d compacted, want %d", c, n)
-	}
-	if got := r.g.tasks.Get("prove2me", "t9-open"); got.CompactedAt != nil || got.Spec == nil || got.State != taskq.TaskQueued {
-		t.Fatalf("an open task was compacted: %+v", got)
 	}
 }
 

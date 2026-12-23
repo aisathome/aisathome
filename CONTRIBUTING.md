@@ -134,6 +134,12 @@ What we expect of tests:
 
 ## Gateway code
 
+New code that needs the accounts, the task queues or the science database takes them as fields of
+its own type, as `scienceAPI` does, rather than through the gateway's `g.accounts`, `g.tasks` and
+`g.sci`. A new test of the gateway goes in package `gateway_test`, and a test of a package under
+`gateway/internal` goes in that package. `TestGatewayRatchets` counts both: the uses of those three
+fields and the test files of package `gateway`.
+
 A new gateway feature keeps its state in its own type, with its own lock: in
 `gateway/internal/<name>` when it needs none of the gateway's core types (`nodeConn`, `relay`,
 `route`, ...), else in its own file in `gateway`. `Gateway` gets at most the one field that holds
