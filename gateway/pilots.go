@@ -78,8 +78,12 @@ const (
 // pilotUnconnected is the pseudo-state pilotCounts gives a bound pilot past pilotConnectWindow.
 const pilotUnconnected = protocol.DemandUnconnected
 
-// Close reasons a pilot sends ("pilot: <reason>", node/pilot) that end it for good.
-var pilotFinalReasons = map[string]bool{"pilot: time": true, "pilot: idle": true, "pilot: engine": true}
+// Close reasons a pilot sends (protocol.PilotClosePrefix and the reason) that end it for good.
+var pilotFinalReasons = map[string]bool{
+	protocol.PilotClosePrefix + protocol.PilotReasonTime:   true,
+	protocol.PilotClosePrefix + protocol.PilotReasonIdle:   true,
+	protocol.PilotClosePrefix + protocol.PilotReasonEngine: true,
+}
 
 // What a connector may report about a pilot's work unit (POST .../reported).
 var pilotOutcomes = protocol.PilotOutcomes()

@@ -54,6 +54,16 @@ func cases() []golden {
 		{"v2/hello.json", &Msg{Type: TypeHello, NodeID: "n-1a2b3c4d", Protocol: LegacyVersion, ProtocolVersion: 2, Agent: "aisathome-node/0.9.0", Models: models}},
 		{"v2/welcome.json", &Msg{Type: TypeWelcome, GatewayID: "gw-eu-1", Protocol: LegacyVersion, ProtocolVersion: 2, ProtocolMin: 1, ProtocolMax: 2}},
 		{"v2/heartbeat.json", &Msg{Type: TypeHeartbeat, Active: 1, Paused: true}},
+		// the optional features (no version bump: a side that does not know them ignores them) and the
+		// error codes that FeatureErrorCodes announces; hello.json, welcome.json and error.json are the
+		// same messages without them, as from a node or gateway before them
+		{"v2/hello-features.json", &Msg{Type: TypeHello, NodeID: "n-1a2b3c4d", Protocol: LegacyVersion, ProtocolVersion: 2, Agent: "aisathome-node/0.12.0",
+			Models: models, Features: []string{FeatureErrorCodes}}},
+		{"v2/welcome-features.json", &Msg{Type: TypeWelcome, GatewayID: "gw-eu-1", Protocol: LegacyVersion, ProtocolVersion: 2, ProtocolMin: 1, ProtocolMax: 2,
+			Features: []string{FeatureErrorCodes}}},
+		{"v2/error-code.json", &Msg{Type: TypeError, ReqID: "r-0001", Error: "context_length_exceeded: the request exceeds this node's context",
+			Code: CodeContextLengthExceeded}},
+		{"v2/error-status.json", &Msg{Type: TypeError, ReqID: "r-0001", Error: "engine returned 503", Code: CodeEngineStatus, Status: 503}},
 		// version 1 (v0.1.0 to v0.3.0): hello without protocol_version; a heartbeat without paused (added
 		// later, optional); the welcome a current gateway sends such a node, which reads gateway_id and
 		// protocol only
@@ -144,8 +154,8 @@ func TestGoldenWireCoversEveryType(t *testing.T) {
 	}
 }
 
-// The values that go over the wire as they are: message types, versions, the close code, the link and
-// self states, and the paths.
+// The values that go over the wire as they are: message types, versions, the close code, the features,
+// error codes and pilot close reasons, the link and self states, and the paths.
 func TestWireConstants(t *testing.T) {
 	for _, c := range []struct{ got, want any }{
 		{TypeHello, "hello"}, {TypeWelcome, "welcome"}, {TypeHeartbeat, "heartbeat"}, {TypeRequest, "request"},
@@ -154,6 +164,12 @@ func TestWireConstants(t *testing.T) {
 		{LinkPending, "pending"}, {LinkSlowDown, "slow_down"}, {LinkApproved, "approved"}, {LinkDenied, "denied"}, {LinkExpired, "expired"},
 		{SelfChecking, "checking"}, {SelfAdmitted, "admitted"}, {SelfHeld, "held"}, {SelfOffline, "offline"}, {SelfNoCheck, "no_check"},
 		{SelfServing, "serving"},
+		{FeatureErrorCodes, "error_codes"},
+		{CodeContextLengthExceeded, "context_length_exceeded"}, {CodeEngineUnreachable, "engine_unreachable"},
+		{CodeEngineStalled, "engine_stalled"}, {CodeEngineStreamEnded, "engine_stream_ended"}, {CodeEngineStatus, "engine_status"},
+		{CodePaused, "paused"}, {CodeCancelled, "cancelled"}, {CodeInternal, "internal"},
+		{PilotClosePrefix, "pilot: "}, {PilotReasonSigterm, "sigterm"}, {PilotReasonIdle, "idle"}, {PilotReasonTime, "time"},
+		{PilotReasonEngine, "engine"},
 		{LinkPath, "/v1/node/link"}, {LinkPollPath, "/v1/node/link/poll"}, {RegisterPath, "/v1/node/register"}, {SelfPath, "/v1/node/self"},
 	} {
 		if c.got != c.want {

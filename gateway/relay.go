@@ -659,7 +659,7 @@ func (rl *relay) clean(data []byte) []byte {
 // onError passes on a node's error. The node ended the request itself: nothing to cancel.
 func (rl *relay) onError(m protocol.Msg) error {
 	rl.free()
-	msg := errCategory(m.Error) // never pass on (or log) free text from a node
+	msg := nodeErrCategory(m) // never pass on (or log) free text from a node
 	// The engine failed (it crashed, or its node is stopping): another node may answer.
 	e := nodeGone(msg)
 	if isContextOverflow(msg) {

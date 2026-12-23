@@ -43,7 +43,9 @@ gateway closes the connection with code **4001** and a reason for the volunteer 
 bytes), e.g. `node protocol version 1 not supported (gateway supports 2-3): update the node
 agent`. The reference node logs the reason, shows it in its local UI and `aisathome-node
 status`, and tries again only after 10 minutes. Old versions are retired on a published
-schedule, by raising `node_protocol_min`.
+schedule, by raising `node_protocol_min`. An optional addition that the other side may ignore is a
+feature instead, with no new version ("Features and error codes", below): a feature may be ignored, a
+version bump must be understood.
 
 The `protocol` field (`"0.1"`) is frozen: gateways before versions refuse a node whose
 `protocol` does not start with `0.`, so nodes keep sending it; gateways keep sending it in
@@ -58,14 +60,43 @@ The `protocol` field (`"0.1"`) is frozen: gateways before versions refuse a node
 
 | type | direction | fields | meaning |
 |---|---|---|---|
-| `hello` | node → gw | `node_id`, `protocol`, `protocol_version`, `agent`, `models[]` | first frame. `models[]` = `{name, roles[], slots, ctx}`; `protocol_version` absent = 1 |
-| `welcome` | gw → node | `gateway_id`, `protocol`, `protocol_version`, `protocol_min`, `protocol_max` | accepted, speaking `protocol_version` (the node's). An unsupported version is closed with code 4001 instead (see above) |
+| `hello` | node → gw | `node_id`, `protocol`, `protocol_version`, `agent`, `models[]`, `features[]` | first frame. `models[]` = `{name, roles[], slots, ctx}`; `protocol_version` absent = 1; `features[]` (optional) below |
+| `welcome` | gw → node | `gateway_id`, `protocol`, `protocol_version`, `protocol_min`, `protocol_max`, `features[]` | accepted, speaking `protocol_version` (the node's). An unsupported version is closed with code 4001 instead (see above) |
 | `heartbeat` | node → gw | `active`, `paused` | every ~10 s, and at once when `paused` changes. Gateways drop nodes silent for more than 45 s. `paused` (optional, default `false`): send no new requests; requests in flight finish |
 | `request` | gw → node | `req_id`, `body` | an OpenAI `/v1/chat/completions` body; `model` is a model name from `hello`, and `stream` is always `true` |
 | `cancel` | gw → node | `req_id` | the gateway gave up on the request (client gone, stall, too much output, guard); stop work, then end the request with `error` (or `done` if it had finished) once the engine has let go of it |
 | `chunk` | node → gw | `req_id`, `data` | one OpenAI `chat.completion.chunk`, passed through unchanged |
 | `done` | node → gw | `req_id`, `usage` | finished. `usage` = `{prompt_tokens, completion_tokens, cached_tokens, duration_ms}` |
-| `error` | node → gw | `req_id`, `error` | failed. Before any `chunk`, the gateway may retry on another node |
+| `error` | node → gw | `req_id`, `error`, `code`, `status` | failed. Before any `chunk`, the gateway may retry on another node. `code` and `status` (optional) below |
+
+### Features and error codes
+
+A **feature** is an optional addition that the other side may ignore; a change the other side must
+understand raises the protocol version instead. Each side lists the features it supports in `features[]`
+(`hello` for the node, `welcome` for the gateway); a feature it does not know, it ignores, and no list
+means none. A side never has to wait for the other's list: a field a feature adds is ignored by a side
+that does not know it (unknown fields must be ignored).
+
+| feature | what it adds |
+|---|---|
+| `error_codes` | `error.code`: why the request failed, as one of the codes below; `error.status`: with `engine_status`, the engine's HTTP status |
+
+With a `code`, the gateway goes by the code and does not read `error`; without one (a node before
+`error_codes`) it reads `error` as before. A code the gateway does not know counts as a node error. Either
+way the text of `error` is the node's own and untrusted: the gateway never logs it or passes it on, only the
+category. The reference node keeps its texts as they were, for gateways before codes.
+
+| code | meaning | gateway category |
+|---|---|---|
+| `context_length_exceeded` | the request does not fit the engine's context | `context_length_exceeded`: the client gets OpenAI's context error, no retry |
+| `engine_unreachable` | the node could not reach its engine | `engine unreachable` |
+| `engine_stalled` | the engine sent nothing within the node's timeout | `engine stalled` |
+| `engine_stream_ended` | the engine's stream ended before the answer was complete | `engine stream ended early` |
+| `engine_status` | the engine answered with an HTTP error, `status` (100 to 999) | `engine returned <status>` |
+| `paused` | the volunteer paused the node | `node paused` |
+| `cancelled` | the gateway cancelled the request | node error |
+| `internal` | anything else | node error |
+
 
 ## Linking a node to an account
 
@@ -126,7 +157,9 @@ pilots".
 | `POST /ban-notices/<user>` | `banned_at`, `email` | `BanNoticeResult`: `sent`, or `reason` |
 | `POST /hosts` | `window_minutes`, `asked`, `busy`, `eligible_idle`, `ineligible` (`HostReport`) | 204 (a gateway before it: 404) |
 
-A pilot's states are `created`, `bound`, `connected`, `disconnected` and `ended`. A pilot id is `p-<12 hex>`, a
+A pilot's states are `created`, `bound`, `connected`, `disconnected` and `ended`. A pilot that ends closes its
+connection with the reason `pilot: ` and why: `time`, `idle`, `engine` (these end the pilot for good) or
+`sigterm`; the gateway keeps no other close text. A pilot id is `p-<12 hex>`, a
 request id `r-<16 hex>`. `testdata/connector/` holds one of each body and answer as it goes over the wire:
 the gateway's tests write the answers from its handlers, and the bridge's tests check that it sends exactly
 the bodies and decodes the answers.
@@ -160,7 +193,7 @@ the bodies and decodes the answers.
 - **Pause:** a node whose last heartbeat said `paused: true` gets no new requests until a
   heartbeat says otherwise. A paused node answers any request that still reaches it (sent
   before the heartbeat arrived, or by a gateway that predates `paused`) with an `error`
-  `node paused` before any `chunk`, so the gateway retries it on another node.
+  `node paused` (code `paused`) before any `chunk`, so the gateway retries it on another node.
 - **Metering:** one usage record per completed request (user, node, operator, model,
   tokens, duration), with tokens as reported by the node. Verification of reported usage
   comes later.

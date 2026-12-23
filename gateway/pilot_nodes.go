@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // pilotLogin is a pilot's credential resolved for a connection.
@@ -74,9 +76,14 @@ func (g *Gateway) authPilot(cred string) (*pilotLogin, int, string) {
 		scienceOnly: pilotScienceOnly(c, p.User, chatOn), byChoice: pilotByChoice(c, p.User, chatOn)}, 0, ""
 }
 
-// pilotReasons are the close reasons a pilot sends (node/pilot) that its record keeps; any other
-// text from the node is never stored or logged.
-var pilotReasons = map[string]bool{"pilot: time": true, "pilot: idle": true, "pilot: engine": true, "pilot: sigterm": true}
+// pilotReasons are the close reasons a pilot sends (protocol.PilotClosePrefix and the reason) that
+// its record keeps; any other text from the node is never stored or logged.
+var pilotReasons = map[string]bool{
+	protocol.PilotClosePrefix + protocol.PilotReasonTime:    true,
+	protocol.PilotClosePrefix + protocol.PilotReasonIdle:    true,
+	protocol.PilotClosePrefix + protocol.PilotReasonEngine:  true,
+	protocol.PilotClosePrefix + protocol.PilotReasonSigterm: true,
+}
 
 // pilotClose is the reason in a pilot's close frame (err from its read loop): one of pilotReasons,
 // "closed" for another close frame, "connection lost" without one.

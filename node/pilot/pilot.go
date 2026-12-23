@@ -68,12 +68,13 @@ import (
 	"github.com/aisathome/aisathome/protocol"
 )
 
-// Why a pilot ended: the close reason it sends the gateway is "pilot: " + the reason.
+// Why a pilot ended: the close reason it sends the gateway is protocol.PilotClosePrefix + the
+// reason (only the first four reach the gateway: the others never connected).
 const (
-	ReasonSigterm = "sigterm"
-	ReasonIdle    = "idle"
-	ReasonTime    = "time"
-	ReasonEngine  = "engine"
+	ReasonSigterm = protocol.PilotReasonSigterm
+	ReasonIdle    = protocol.PilotReasonIdle
+	ReasonTime    = protocol.PilotReasonTime
+	ReasonEngine  = protocol.PilotReasonEngine
 	ReasonSlow    = "slow" // below the speed floor: it never connected
 	// ReasonGPUMemory: the engine ran out of the card's memory before the pilot served (gpumem.go): it
 	// never connected.
@@ -965,7 +966,7 @@ func (r *pilotRun) stop(ctx context.Context, reason string, gone bool, stopAgent
 	if n := agent.Status().SlotsInUse; n > 0 {
 		log.Warn("requests still in flight; leaving anyway", "requests", n)
 	}
-	agent.Leave("pilot: "+reason, min(2*time.Second, time.Until(deadline)))
+	agent.Leave(protocol.PilotClosePrefix+reason, min(2*time.Second, time.Until(deadline)))
 	stopAgent()
 	select {
 	case <-agentDone:

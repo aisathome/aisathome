@@ -63,6 +63,9 @@ type Msg struct {
 	ProtocolVersion int         `json:"protocol_version,omitempty"`
 	Agent           string      `json:"agent,omitempty"`  // node software version
 	Models          []ModelInfo `json:"models,omitempty"` // what this node can serve
+	// Features (hello and welcome): the optional features this side supports (Feature...).
+	// A side that does not know one ignores it; absent means none.
+	Features []string `json:"features,omitempty"`
 
 	// welcome
 	GatewayID string `json:"gateway_id,omitempty"`
@@ -89,7 +92,52 @@ type Msg struct {
 
 	// error
 	Error string `json:"error,omitempty"`
+	// Code: the error's category (Code...), which the gateway goes by instead of the text. Absent
+	// from nodes before FeatureErrorCodes: the gateway then reads the text.
+	Code string `json:"code,omitempty"`
+	// Status: with CodeEngineStatus, the HTTP status the engine answered with.
+	Status int `json:"status,omitempty"`
 }
+
+// Optional features a side lists in hello or welcome (Msg.Features). A feature may be ignored by
+// the other side; a change the other side must understand raises Version instead.
+const (
+	// FeatureErrorCodes: this side sends (node) or reads (gateway) Msg.Code and Msg.Status.
+	FeatureErrorCodes = "error_codes"
+)
+
+// Features returns the features this build supports, for hello and welcome.
+func Features() []string { return []string{FeatureErrorCodes} }
+
+// Error codes (Msg.Code): why a request failed, as a fixed category. A receiver maps a code it
+// does not know to a generic node error.
+const (
+	CodeContextLengthExceeded = "context_length_exceeded" // the request does not fit the engine's context
+	CodeEngineUnreachable     = "engine_unreachable"      // the engine could not be reached
+	CodeEngineStalled         = "engine_stalled"          // the engine sent nothing within the node's timeout
+	CodeEngineStreamEnded     = "engine_stream_ended"     // the engine's stream ended before the answer was complete
+	CodeEngineStatus          = "engine_status"           // the engine answered with an HTTP error; Msg.Status says which
+	CodePaused                = "paused"                  // the volunteer paused the node; another node may take it
+	CodeCancelled             = "cancelled"               // the gateway cancelled the request
+	CodeInternal              = "internal"                // anything else
+)
+
+// ErrorCodes returns every error code.
+func ErrorCodes() []string {
+	return []string{CodeContextLengthExceeded, CodeEngineUnreachable, CodeEngineStalled, CodeEngineStreamEnded,
+		CodeEngineStatus, CodePaused, CodeCancelled, CodeInternal}
+}
+
+// A pilot (a connector's bounded serving session) that ends closes its connection with
+// PilotClosePrefix and why: one of the PilotReason... values. The gateway keeps only these
+// close reasons and never stores or logs any other text from the node.
+const (
+	PilotClosePrefix   = "pilot: "
+	PilotReasonSigterm = "sigterm" // its host asked it to stop
+	PilotReasonIdle    = "idle"    // no work for too long
+	PilotReasonTime    = "time"    // its time limit
+	PilotReasonEngine  = "engine"  // its engine failed
+)
 
 // ModelInfo describes one model a node serves.
 type ModelInfo struct {
