@@ -38,7 +38,18 @@ const (
 	// struct types other than Gateway, in non-test files, with a field of type Gateway or *Gateway (named
 	// or embedded): their methods reach every field of Gateway through it
 	maxGatewayHolders = 4
+	// uses of the fields Gateway.accounts, Gateway.tasks and Gateway.sci in non-test files: the stores the
+	// science endpoints reach through scienceAPI's own fields (tasks_http.go); a use through the gateway
+	// ties one more piece of the gateway to them
+	maxUsesGatewayStores = 235
+	// _test.go files of package gateway (package clause gateway, not gateway_test): an internal test can
+	// reach every field of Gateway, so a new test of the gateway goes in package gateway_test and drives
+	// it through its exported API, and a test of a package under gateway/internal goes in that package
+	maxGatewayTestFiles = 99
 )
+
+// storeFields are the fields of Gateway whose uses maxUsesGatewayStores counts.
+var storeFields = []string{"accounts", "tasks", "sci"}
 
 // routingPredicates are the methods of route that read a node's routing flags (nodeConn.routing). They
 // are called with the routing lock held and take no lock themselves, so their uses of the flags are not
@@ -62,6 +73,10 @@ var routingPredicates = map[string]bool{"allows": true, "own": true, "gatedBy": 
 // counts once however many such parameters it has, and a type declared inside a function counts too. A
 // function literal, and a parameter or field whose type only contains Gateway (a slice, a func, a defined
 // pointer type), do not count.
+//
+// Two more keep the gateway's tests and its stores from spreading: the uses of the stores Gateway holds
+// for the science endpoints (accounts, tasks, sci), counted by the field they resolve to as the uses of
+// mu are, and the test files of package gateway itself.
 //
 // It parses the package's non-test files as the Linux build sees them and type-checks them with go/types,
 // so a use counts by the field it resolves to, whatever the variable is called (g.mu, gw.mu, rl.g.mu) and
@@ -90,6 +105,17 @@ func TestGatewayRatchets(t *testing.T) {
 	}
 	if len(fields) != 2 {
 		t.Fatal("Gateway's fields mu and node not found")
+	}
+	stores, storeNames := map[*types.Var]bool{}, map[string]bool{}
+	for _, name := range storeFields {
+		if f, _, _ := types.LookupFieldOrMethod(named, true, pkg, name); f != nil {
+			if v, ok := f.(*types.Var); ok && v.IsField() {
+				stores[v], storeNames[name] = true, true
+			}
+		}
+	}
+	if len(stores) != len(storeFields) {
+		t.Fatalf("Gateway's fields %v not all found", storeFields)
 	}
 	rsObj, _ := pkg.Scope().Lookup("routingState").(*types.TypeName)
 	if rsObj == nil {
@@ -145,8 +171,10 @@ func TestGatewayRatchets(t *testing.T) {
 					} else if field, ok := fields[s.Obj().(*types.Var)]; ok && !own {
 						uses[field][name] = true
 						count[field]++
+					} else if stores[s.Obj().(*types.Var)] {
+						count["stores"]++
 					}
-				case s == nil && (uses[sel.Sel.Name] != nil || sel.Sel.Name == "routing"):
+				case s == nil && (uses[sel.Sel.Name] != nil || sel.Sel.Name == "routing" || storeNames[sel.Sel.Name]):
 					// Not resolved: a qualified name (pkg.mu), or an operand whose type comes from an import.
 					if id, ok := sel.X.(*ast.Ident); ok {
 						if _, isPkg := info.Uses[id].(*types.PkgName); isPkg {
@@ -158,6 +186,8 @@ func TestGatewayRatchets(t *testing.T) {
 						if !own && !predicate {
 							count["routing"]++
 						}
+					case storeNames[sel.Sel.Name]:
+						count["stores"]++
 					case !own:
 						uses[sel.Sel.Name][name] = true
 						count[sel.Sel.Name]++
@@ -244,6 +274,11 @@ func TestGatewayRatchets(t *testing.T) {
 			"does. New code keeps its state in its own type and asks the rest of the gateway for the few things\n" +
 			"it needs through a small interface that Gateway implements, as scienceAPI does with scienceHost\n" +
 			"(tasks_http.go). This number only goes down (CONTRIBUTING.md, \"Gateway code\")."
+		storeHint = "New code that needs the accounts, the task queues or the science database takes them as fields\n" +
+			"of its own type, as scienceAPI does, instead of reaching them through the gateway. This number only\n" +
+			"goes down (CONTRIBUTING.md, \"Gateway code\")."
+		testHint = "A new test of the gateway goes in package gateway_test and drives it through its exported API; a\n" +
+			"test of a package under gateway/internal goes in that package (CONTRIBUTING.md, \"Gateway code\")."
 	)
 	check := func(what string, got, limit int, files map[string]bool, hint string) {
 		t.Helper()
@@ -272,6 +307,9 @@ func TestGatewayRatchets(t *testing.T) {
 	check("functions without a receiver that take the gateway", nFuncs, maxGatewayFuncs, funcs, reachHint)
 	check("methods of other types that take the gateway", nMethods, maxGatewayParamMethods, methods, reachHint)
 	check("struct types that hold the gateway", nHolders, maxGatewayHolders, holders, reachHint)
+	check("uses of Gateway.accounts, Gateway.tasks and Gateway.sci in non-test files", count["stores"],
+		maxUsesGatewayStores, nil, storeHint)
+	check("test files of package gateway", countGatewayTestFiles(t), maxGatewayTestFiles, nil, testHint)
 }
 
 // countGatewayFiles is the number of non-test .go files in this directory, whatever platform they build
@@ -285,6 +323,32 @@ func countGatewayFiles(t *testing.T) int {
 	n := 0
 	for _, e := range entries {
 		if name := e.Name(); !e.IsDir() && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+			n++
+		}
+	}
+	return n
+}
+
+// countGatewayTestFiles is the number of _test.go files in this directory whose package clause is
+// gateway (not gateway_test), whatever platform they build for.
+func countGatewayTestFiles(t *testing.T) int {
+	t.Helper()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	n := 0
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, parser.PackageClauseOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.Name.Name == "gateway" {
 			n++
 		}
 	}
