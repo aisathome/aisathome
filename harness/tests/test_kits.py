@@ -364,13 +364,29 @@ class Forwarder(unittest.TestCase):
     def test_no_other_gateway_route_is_allowed(self):
         """Every route the gateway registers (gateway/*.go, through its route table's Handle), with its path
         parameters filled in, is refused, except the two model calls: a route added later is covered
-        without editing this test."""
-        gw = Path(__file__).resolve().parents[2] / "gateway"
-        routes = set()
-        for f in gw.glob("*.go"):
+        without editing this test. A path built from the protocol package's constants ("POST " +
+        protocol.LinkPath, or a connector's route(method, path) under ConnectorPrefix) is resolved too,
+        and every Handle call must resolve to a route."""
+        root = Path(__file__).resolve().parents[2]
+        consts = {}
+        for f in (root / "protocol").glob("*.go"):
             if not f.name.endswith("_test.go"):
-                routes |= set(re.findall(r'\bHandle(?:Func)?\("([A-Z]+) (/[^"]*)"', f.read_text()))
-        self.assertGreater(len(routes), 20)
+                consts.update(re.findall(r'^\s*(\w+)\s*=\s*"([^"]*)"', f.read_text(), re.M))
+        def path(const, literal):
+            return consts[const] if const else literal
+        routes, calls = set(), 0
+        for f in (root / "gateway").glob("*.go"):
+            if f.name.endswith("_test.go"):
+                continue
+            src = f.read_text()
+            calls += len(re.findall(r'\brt\.Handle\(', src))
+            routes |= set(re.findall(r'\bHandle(?:Func)?\("([A-Z]+) (/[^"]*)"', src))
+            for m, c in re.findall(r'\bHandle\("([A-Z]+) "\s*\+\s*protocol\.(\w+)', src):
+                routes.add((m, consts[c]))
+            for m, c, lit in re.findall(r'\bHandle\(route\("([A-Z]+)", (?:protocol\.(\w+)|"([^"]*)")\)', src):
+                routes.add((m, consts["ConnectorPrefix"] + "{id}" + path(c, lit)))
+        self.assertGreater(len(routes), 80)
+        self.assertEqual(len(routes), calls, "a Handle call this test cannot read: resolve its path here")
         allowed = []
         for method, pattern in sorted(routes):
             path = re.sub(r"\{\$\}", "", re.sub(r"\{[a-z_]+\.{0,3}\}", "x", pattern))
