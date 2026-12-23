@@ -170,7 +170,7 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 	rl.free = sync.OnceFunc(func() {
 		n.mu.Lock()
 		delete(n.work, reqID)
-		n.inflight--
+		n.endRequestLocked(sr != nil && sr.preempted()) // the slot, or to a probe that waits to stay
 		n.realWork--
 		n.realEnd = time.Now()
 		if req.project != "" {
