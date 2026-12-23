@@ -14,6 +14,7 @@ import (
 
 	"github.com/aisathome/aisathome/gateway/internal/capprobe"
 	"github.com/aisathome/aisathome/internal/testkit"
+	"github.com/aisathome/aisathome/node/modelcheck"
 	"github.com/aisathome/aisathome/protocol"
 	"github.com/coder/websocket"
 )
@@ -493,4 +494,89 @@ func TestCapacityProbeStallAfterText(t *testing.T) {
 	if r := capRecord(mc, n); r.Result() != capprobe.Pass || r.Attempts[0].PrefillMs >= 240000 {
 		t.Errorf("%+v", r)
 	}
+}
+
+// A probe on a free slot that a waiting request stops is judged on what came when that covers the
+// positions a check compares (the reference's 32, at its max_tokens), and has no answer otherwise:
+// on a busy node the next request mostly waits for the slot after the probe's first positions came,
+// and the probe must not go unanswered then. What the node sent before it left still counts, an
+// error included.
+func TestModelCheckYieldAfterTheAnswer(t *testing.T) {
+	t.Parallel()
+	_, ref := testMCRef(t, 1)
+	res := &ref.Results[0]
+	pos := `{"token":"a","logprob":-0.3,"top_logprobs":[{"token":"a","logprob":-0.3},{"token":"b","logprob":-1.4}]}`
+	chunk := func(n int) []byte {
+		return []byte(`{"choices":[{"delta":{"content":"a"},"logprobs":{"content":[` + strings.Repeat(pos+",", n-1) + pos + `]}}]}`)
+	}
+	for _, c := range []struct {
+		name string
+		n    int // positions the node sends before a request waits
+		ok   bool
+	}{{"answered", len(res.Tokens), true}, {"cut short", len(res.Tokens) - 1, false}} {
+		g, _, p, got := yieldRig(t, ref.Request, res)
+		p.deliver(protocol.Msg{Type: protocol.TypeChunk, ReqID: p.id, Data: chunk(c.n)})
+		g.editRoutingForTest(func(rs *routingView) { rs.waiting[&route{want: "deep", class: ClassScience}] = struct{}{} })
+		var r yieldOut
+		select {
+		case r = <-got:
+		case <-testkit.After(5 * time.Second): // the yield check runs every second
+			t.Fatalf("%s: the probe did not yield to a waiting request", c.name)
+		}
+		if c.ok && (!r.ok || r.toks != c.n) {
+			t.Errorf("%s: %+v, want judged on its %d positions", c.name, r, c.n)
+		}
+		if !c.ok && (r.ok || r.why != "a waiting request wants the slot") {
+			t.Errorf("%s: %+v, want no answer", c.name, r)
+		}
+	}
+	// The node answers, then fails, then leaves, all queued before the probe reads them: the error is
+	// its answer, however the probe's wait picks among what is ready (repeated for that).
+	for i := 0; i < 10; i++ {
+		_, n, p, got := yieldRig(t, ref.Request, res)
+		p.deliver(protocol.Msg{Type: protocol.TypeChunk, ReqID: p.id, Data: chunk(len(res.Tokens))})
+		p.deliver(protocol.Msg{Type: protocol.TypeError, ReqID: p.id, Error: "engine returned 500"})
+		close(n.closed)
+		if r := <-got; r.ok || !strings.HasPrefix(r.why, mcNodeError) {
+			t.Fatalf("an error queued before the node left: %+v, want the node's error", r)
+		}
+	}
+}
+
+type yieldOut struct {
+	toks int
+	ok   bool
+	why  string
+}
+
+// yieldRig starts a probe of res on a free slot of a one-slot node and returns the probe's pending
+// request (its id set) once the node has read it, and the probe's result to come.
+func yieldRig(t *testing.T, rq modelcheck.Request, res *modelcheck.Result) (*Gateway, *nodeConn, *yieldPending, <-chan yieldOut) {
+	t.Helper()
+	srv, cli := wsBoth(t)
+	n := &nodeConn{id: "n-1", conn: srv, pending: map[string]*pendingReq{}, closed: make(chan struct{}),
+		models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Roles: []string{"deep"}, Slots: 1, Ctx: 8192}}, inflight: 1}
+	g := withRoutingForTest(&Gateway{cfg: Config{FirstChunkTimeoutSec: 30, IdleTimeoutSec: 30}, log: quietLog()})
+	g.addNodeForTest(n)
+	got := make(chan yieldOut, 1)
+	go func() {
+		toks, ok, why := g.mcSend(n, "qwen3.8-27b", rq, res, 4096, false)
+		got <- yieldOut{len(toks), ok, why}
+	}()
+	_, b, err := cli.Read(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req protocol.Msg
+	json.Unmarshal(b, &req)
+	n.mu.Lock()
+	p := n.pending[req.ReqID]
+	n.mu.Unlock()
+	return g, n, &yieldPending{pendingReq: p, id: req.ReqID}, got
+}
+
+// yieldPending is a probe's pending request with its id.
+type yieldPending struct {
+	*pendingReq
+	id string
 }

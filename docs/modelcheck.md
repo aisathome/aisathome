@@ -118,8 +118,10 @@ above (KL per group of 4 prompts, confident flips, the same limits).
   The cost: the first request after such a spell is never a probe, so a modified pilot could answer
   that one from another model, which the replay checks are there to catch ("Replay checks" below).
 - **Result.** Each check is pass or fail; an answer without logprobs (a proxy, or an engine that
-  is not llama-server) or an error in answer to a probe fails it. A probe the node never answered
-  (it left, stalled, or a request took the slot) counts as "no answer", not against it. A node's result is judged on its last 25 checks: **fail** with
+  is not llama-server) or an error in answer to a probe fails it. A probe that is stopped (it left, stalled,
+  a request took the slot, or its deadline passed) is judged on what came when that covers the
+  reference, and otherwise counts as "no answer", not against it; the gateway logs each no-answer
+  with its reason. A node's result is judged on its last 25 checks: **fail** with
   two failed checks, or more than 2 confident flips over them (the published 100-prompt limit);
   **suspect** with one (its re-check comes within minutes); **pass** otherwise; **unknown**
   before its first check. Results are on `/account/ops` (admins) and `aisathome-gateway accounts
