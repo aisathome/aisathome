@@ -3,7 +3,10 @@ package testkit
 
 import (
 	"net"
+	"os"
+	"os/exec"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -45,10 +48,28 @@ func TestScale(t *testing.T) {
 }
 
 func TestAfter(t *testing.T) {
+	t.Logf("scale %v", Scale())
+	// The wait it must last comes from Scale, not from D, so that a D that stopped scaling fails too.
+	want := time.Duration(float64(10*time.Millisecond) * Scale())
 	start := time.Now()
-	<-After(20 * time.Millisecond)
-	if took := time.Since(start); took < D(20*time.Millisecond) {
-		t.Fatalf("After fired after %s, before its scaled %s", took, D(20*time.Millisecond))
+	<-After(10 * time.Millisecond)
+	if took := time.Since(start); took < want {
+		t.Fatalf("After fired after %s, before its scaled %s", took, want)
+	}
+}
+
+// TestAfterScaled runs TestAfter in a child process with the scale at 20, so that an After that does
+// not scale fails even where the tests run at scale 1: it would fire after 10 ms, not 200 ms, and
+// only a goroutine stalled for 190 ms after its timer would hide that.
+func TestAfterScaled(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestAfter$", "-test.count=1", "-test.v")
+	cmd.Env = append(os.Environ(), ScaleEnv+"=20")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("TestAfter at scale 20: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "scale 20") || !strings.Contains(string(out), "--- PASS: TestAfter") {
+		t.Fatalf("TestAfter did not run at scale 20:\n%s", out)
 	}
 }
 
