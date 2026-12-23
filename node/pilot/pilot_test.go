@@ -236,7 +236,8 @@ type fakeEngine struct {
 	stuck      chan struct{} // when set, Run returns only once it is closed: an engine slow to stop
 	loading    atomic.Bool   // /health answers 503, as llama-server does while it loads the model
 	// keyFile is the engine's --api-key-file: as llama-server, every request but /health must
-	// carry its key, or gets 401 (counted in refused). keyMode is the file's mode when Run read it.
+	// carry its key, or gets 401 (counted in refused). keyMode and key are the file's mode and
+	// content when Run last read it, for the test to read once the pilot has returned.
 	keyFile string
 	keyMode os.FileMode
 	key     string
@@ -264,6 +265,9 @@ func (f *fakeEngine) Run(ctx context.Context) error {
 			f.stoppedAtExit.Store(true)
 		}
 	}
+	// This run's key, as a process would hold it: a handler of an earlier run can still be
+	// running when the pilot starts the engine again, so the handlers do not read f.key.
+	key := ""
 	if f.keyFile != "" {
 		fi, err := os.Stat(f.keyFile)
 		if err != nil {
@@ -273,7 +277,8 @@ func (f *fakeEngine) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		f.keyMode, f.key = fi.Mode().Perm(), strings.TrimSpace(string(b))
+		key = strings.TrimSpace(string(b))
+		f.keyMode, f.key = fi.Mode().Perm(), key
 	}
 	var l net.Listener
 	var err error
@@ -286,7 +291,7 @@ func (f *fakeEngine) Run(ctx context.Context) error {
 		return err
 	}
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if f.key != "" && r.URL.Path != "/health" && r.Header.Get("Authorization") != "Bearer "+f.key {
+		if key != "" && r.URL.Path != "/health" && r.Header.Get("Authorization") != "Bearer "+key {
 			f.refused.Add(1)
 			http.Error(w, `{"error":{"code":401,"message":"Invalid API Key","type":"authentication_error"}}`, http.StatusUnauthorized)
 			return
@@ -544,14 +549,14 @@ func TestTimeLimitDrains(t *testing.T) {
 	if res.Reason != ReasonTime || res.Code != 0 {
 		t.Fatalf("result %+v, want time, 0", res)
 	}
+	if got := r.gw.closeReason(t); got != "pilot: time" { // first: see TestSigtermLetsAnswersFinish
+		t.Errorf("close reason %q", got)
+	}
 	if !r.gw.sawPause() {
 		t.Error("the gateway never saw a paused heartbeat")
 	}
 	if got := r.gw.ended("long"); got != protocol.TypeDone {
 		t.Errorf("the request in flight ended with %q before the pilot left, want %q", got, protocol.TypeDone)
-	}
-	if got := r.gw.closeReason(t); got != "pilot: time" {
-		t.Errorf("close reason %q", got)
 	}
 }
 
@@ -606,11 +611,13 @@ func TestSigtermLetsAnswersFinish(t *testing.T) {
 	if res.Reason != ReasonSigterm || res.Code != 0 {
 		t.Fatalf("result %+v, want sigterm, 0", res)
 	}
-	if got := r.gw.ended("long"); got != protocol.TypeDone {
-		t.Errorf("the answer in flight ended with %q, want %q: SIGTERM cut it off", got, protocol.TypeDone)
-	}
+	// The close reason first: it waits until the gateway has read all the pilot sent. The pilot
+	// can return before that, when a heartbeat falls between its close frame and the reply.
 	if got := r.gw.closeReason(t); got != "pilot: sigterm" {
 		t.Errorf("close reason %q", got)
+	}
+	if got := r.gw.ended("long"); got != protocol.TypeDone {
+		t.Errorf("the answer in flight ended with %q, want %q: SIGTERM cut it off", got, protocol.TypeDone)
 	}
 	if s := r.summary(); s.Requests != 1 {
 		t.Errorf("summary %+v, want the one answer counted", s)
@@ -680,6 +687,9 @@ func TestSigtermDuringDrainLetsAnswersFinish(t *testing.T) {
 	res := wait(t, ch, 15*time.Second)
 	if res.Reason != ReasonSigterm {
 		t.Fatalf("result %+v, want sigterm", res)
+	}
+	if got := r.gw.closeReason(t); got != "pilot: sigterm" { // first: see TestSigtermLetsAnswersFinish
+		t.Errorf("close reason %q", got)
 	}
 	if got := r.gw.ended("long"); got != protocol.TypeDone {
 		t.Errorf("the answer in flight ended with %q, want %q", got, protocol.TypeDone)
