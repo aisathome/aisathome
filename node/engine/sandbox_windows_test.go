@@ -128,7 +128,7 @@ func TestSandboxWindows(t *testing.T) {
 		select {
 		case err := <-done:
 			t.Fatalf("the sandboxed helper ended without a report: %v\n%s", err, stderr.String())
-		case <-time.After(20 * time.Millisecond):
+		case <-time.After(20 * time.Millisecond): //nolint:forbidigo // polls the helper; the deadline below is the budget
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("no report\n%s", stderr.String())

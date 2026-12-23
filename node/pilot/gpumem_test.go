@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node/engine"
 	"github.com/aisathome/aisathome/node/setup"
 )
@@ -182,7 +183,7 @@ func TestOutOfMemoryAfterServing(t *testing.T) {
 	select {
 	case res := <-ch:
 		t.Fatalf("the pilot ended at one failure after it connected: %+v", res)
-	case <-time.After(300 * time.Millisecond):
+	case <-testkit.After(300 * time.Millisecond):
 	}
 	for i := 1; i < engineFailures; i++ {
 		r.eng.onExit(errors.New("exit status 1"), time.Millisecond)

@@ -194,7 +194,7 @@ func newBusyEngine(t *testing.T, linger time.Duration) *busyEngine {
 			case <-r.Context().Done():
 				time.Sleep(linger) // the engine notices the closed connection only later
 				return
-			case <-time.After(20 * time.Millisecond):
+			case <-time.After(20 * time.Millisecond): //nolint:forbidigo // paces the fake engine's stream
 			}
 			fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"t%d \"},\"finish_reason\":null}]}\n\n", i)
 			w.(http.Flusher).Flush()

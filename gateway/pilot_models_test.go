@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway/internal/privacy"
+	"github.com/aisathome/aisathome/internal/testkit"
 )
 
 // pilotModelsRig is a stickyRig past its start-up grace, with one connector whose pilots serve the
@@ -139,7 +140,7 @@ func TestPilotModelsWaitForPilot(t *testing.T) {
 				if n != want {
 					t.Fatalf("got %v, want %v", n, want)
 				}
-			case <-time.After(5 * time.Second):
+			case <-testkit.After(5 * time.Second):
 				t.Fatal("still waiting after the node connected")
 			}
 		})
@@ -246,7 +247,7 @@ func TestPilotModelsOnlyWhenAPilotCouldServe(t *testing.T) {
 			if why != unknownModel {
 				t.Fatalf("why %q, want unknown", why)
 			}
-		case <-time.After(5 * time.Second):
+		case <-testkit.After(5 * time.Second):
 			t.Fatal("the reload left the request waiting")
 		}
 	})

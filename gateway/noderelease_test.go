@@ -369,7 +369,7 @@ func TestNodeReleaseWatchStopsOnClose(t *testing.T) {
 	go func() { g.Close(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("Close did not stop the release watch")
 	}
 }
@@ -389,7 +389,7 @@ func TestNodeReleaseCloseCancelsARead(t *testing.T) {
 	go func() { g.Close(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second): // the client's own timeout is 30 s
+	case <-time.After(5 * time.Second): //nolint:forbidigo // must stay below the client's own 30 s timeout
 		t.Fatal("Close waited for the read in flight")
 	}
 }

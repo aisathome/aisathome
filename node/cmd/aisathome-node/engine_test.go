@@ -126,7 +126,7 @@ func fakeLlamaServer(dir string, args []string) {
 			select {
 			case <-r.Context().Done():
 				return
-			case <-time.After(50 * time.Millisecond):
+			case <-time.After(50 * time.Millisecond): //nolint:forbidigo // paces the fake engine's stream
 			}
 		}
 	})
@@ -473,7 +473,7 @@ func TestRunStartsAndStopsEngine(t *testing.T) {
 		if c != 0 {
 			t.Errorf("exit code %d; log:\n%s", c, logw.String())
 		}
-	case <-time.After(30 * time.Second):
+	case <-testkit.After(30 * time.Second):
 		t.Fatal("the agent did not stop")
 	}
 	// run returns only after the engine is gone.

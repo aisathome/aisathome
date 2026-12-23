@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 )
 
 // cacheEngine imitates llama-server's prompt cache: it remembers the last few conversations
@@ -189,7 +190,7 @@ func TestStickyBusyAndSeparate(t *testing.T) {
 	}()
 	select {
 	case <-eng.held:
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("the parallel request did not reach the conversation's node")
 	}
 	t0 := time.Now()

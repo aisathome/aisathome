@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node/engine"
 	"github.com/aisathome/aisathome/node/setup"
 )
@@ -251,7 +252,7 @@ func TestVulkanDiagnosticsGPU(t *testing.T) {
 		cancel()
 	case res := <-done:
 		t.Fatalf("the pilot ended: %+v\n%s", res, r.logs())
-	case <-time.After(10 * time.Minute):
+	case <-testkit.After(10 * time.Minute):
 		t.Fatalf("the pilot did not connect\n%s", r.logs())
 	}
 	wait(t, done, time.Minute)

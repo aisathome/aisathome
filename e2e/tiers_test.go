@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -81,7 +82,7 @@ func TestTiersSessionStaysOnItsModel(t *testing.T) {
 	}()
 	select {
 	case <-eng.held:
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("the parallel request did not reach the session's node")
 	}
 	go func() { time.Sleep(500 * time.Millisecond); close(eng.hold) }()

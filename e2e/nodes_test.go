@@ -25,6 +25,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -184,7 +185,7 @@ func TestBanDropsNodesAndFailsOver(t *testing.T) {
 	}()
 	select {
 	case <-got:
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("the request never reached the account's node")
 	}
 	ctx, cancel := context.WithCancel(context.Background())

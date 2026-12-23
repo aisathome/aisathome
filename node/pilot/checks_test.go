@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node/engine"
 	"github.com/aisathome/aisathome/node/setup"
 )
@@ -519,7 +520,7 @@ func TestSigtermDuringSpeedTest(t *testing.T) {
 	ch := r.run(ctx)
 	select {
 	case <-started:
-	case <-time.After(10 * time.Second):
+	case <-testkit.After(10 * time.Second):
 		t.Fatal("no speed test")
 	}
 	t0 := time.Now()
@@ -765,7 +766,7 @@ func TestStaleLockNotRemovable(t *testing.T) {
 		if took := time.Since(start); took < 200*time.Millisecond {
 			t.Errorf("gave up after %s, before the deadline", took)
 		}
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("the lock wait did not end at its deadline")
 	}
 }

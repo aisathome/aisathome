@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node/engine"
 	"github.com/aisathome/aisathome/node/setup"
 )
@@ -115,7 +116,7 @@ func TestPilotBackend(t *testing.T) {
 			done := r.run(ctx)
 			select {
 			case <-r.gw.ready:
-			case <-time.After(15 * time.Second):
+			case <-testkit.After(15 * time.Second):
 				t.Errorf("the pilot never connected:\n%s", r.logs())
 			}
 			cancel()

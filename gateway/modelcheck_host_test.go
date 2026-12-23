@@ -281,7 +281,7 @@ func TestModelCheckPilotProbeStays(t *testing.T) {
 		t.Fatalf("the pilot's first request is no probe: %s", probe.Body)
 	}
 	// Longer than a probe the scheduler started would last with a request waiting (it yields each second).
-	for wait := time.After(2500 * time.Millisecond); ; {
+	for wait := time.After(2500 * time.Millisecond); ; { //nolint:forbidigo // must stay below the connection's fixed 20 s context
 		select {
 		case m := <-msgs:
 			if m.Type == protocol.TypeCancel && m.ReqID == probe.ReqID {

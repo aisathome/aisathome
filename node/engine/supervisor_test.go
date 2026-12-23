@@ -4,6 +4,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -120,7 +121,7 @@ func run(t *testing.T, s *Supervisor) func() error {
 			cancel()
 			select {
 			case err = <-done:
-			case <-time.After(30 * time.Second):
+			case <-testkit.After(30 * time.Second):
 				t.Error("Run did not return")
 			}
 		})
@@ -192,7 +193,7 @@ func TestRestartBackoff(t *testing.T) {
 	for range 5 {
 		select {
 		case <-exited:
-		case <-time.After(20 * time.Second):
+		case <-testkit.After(20 * time.Second):
 			t.Fatal("the engine was not started again")
 		}
 	}

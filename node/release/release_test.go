@@ -4,6 +4,7 @@ package release
 import (
 	"context"
 	"errors"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -227,7 +228,7 @@ func TestCache(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("Known waited for the source")
 	}
 	close(f.block)

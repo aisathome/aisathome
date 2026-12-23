@@ -202,7 +202,7 @@ func stopEngine(t *testing.T, r *running) {
 	r.cancel = nil
 	select {
 	case <-r.done:
-	case <-time.After(time.Minute):
+	case <-testkit.After(time.Minute):
 		t.Fatal("the supervisor did not stop")
 	}
 	if pid != 0 && !processGone(pid, 30*time.Second) {

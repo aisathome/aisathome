@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway/internal/taskq"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/protocol"
 	"github.com/coder/websocket"
 )
@@ -488,7 +489,7 @@ func TestTaskLiveInFlightRelayed(t *testing.T) {
 		select {
 		case id := <-reqs:
 			return id
-		case <-time.After(5 * time.Second):
+		case <-testkit.After(5 * time.Second):
 			t.Fatalf("%s: the node got no request", what)
 			return ""
 		}

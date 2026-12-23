@@ -227,7 +227,7 @@ func TestCapacityProbeStays(t *testing.T) {
 				t.Errorf("ordinary probe: %+v", r)
 			}
 			continue
-		case <-time.After(1500 * time.Millisecond): // the yield check runs every second
+		case <-testkit.After(1500 * time.Millisecond): // the yield check runs every second
 			if !stay {
 				t.Fatal("an ordinary probe did not yield to a waiting request")
 			}
