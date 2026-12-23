@@ -28,10 +28,31 @@ linters:
             (internal/testkit); polling goes through testkit.Eventually or testkit.Never. A time.After
             that only paces the test itself (a fake engine's stream) says why:
             //nolint:forbidigo // <reason>
+        # Registering, and any other use of a mux (a wrapper that embeds one registers through it).
+        - pattern: ^http\.((ServeMux\.)?Handle(Func)?|ServeMux|NewServeMux|DefaultServeMux)$
+          pkg: ^net/http$
+          msg: >-
+            the gateway registers every route through its route table, with the route's policy:
+            rt.Handle(pattern, routes.<Policy>, handler) (gateway/internal/routes)
   exclusions:
     rules:
       # The time rules are for tests; production code may sleep and time out.
       - path-except: _test\.go$
+        text: internal/testkit
+        linters:
+          - forbidigo
+      # The route rule is for the gateway's own code; the route table itself registers on its mux,
+      # and tests may build a mux of their own.
+      - path-except: ^gateway/
+        text: route table
+        linters:
+          - forbidigo
+      - path: ^gateway/internal/routes/
+        text: route table
+        linters:
+          - forbidigo
+      - path: _test\.go$
+        text: route table
         linters:
           - forbidigo
 
