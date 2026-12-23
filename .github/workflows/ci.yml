@@ -77,12 +77,24 @@ jobs:
       - name: golangci-lint, on the changed lines only
         # github.com/golangci/golangci-lint v2.16.0, by exact version, built with the module's Go.
         # Its rules (.golangci.yml) are for new code: only issues on lines this change adds or
-        # edits are reported (--new-from-rev against the parent, which for a pull request is
-        # its base). Linux and Windows builds, after staticcheck has built both.
+        # edits are reported (--new-from-rev). A pull request's merge commit is compared with its
+        # parent, the base; a push to main with the commit main was at before it, so every commit
+        # of a push is linted, not only its last. Linux and Windows builds, after staticcheck has
+        # built both.
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: |
+          base=HEAD~1
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            # main is never force-pushed, so the commit before a push exists; without it the
+            # earlier commits of the push would go unlinted, so the job fails instead.
+            git fetch -q --depth=1 origin "$BEFORE" || {
+              echo "::error::cannot fetch $BEFORE, the commit before this push"; exit 1; }
+            base="$BEFORE"
+          fi
           GOBIN="$RUNNER_TEMP/bin" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
-          "$RUNNER_TEMP/bin/golangci-lint" run --new-from-rev=HEAD~1 ./...
-          GOOS=windows "$RUNNER_TEMP/bin/golangci-lint" run --new-from-rev=HEAD~1 ./...
+          "$RUNNER_TEMP/bin/golangci-lint" run --new-from-rev="$base" ./...
+          GOOS=windows "$RUNNER_TEMP/bin/golangci-lint" run --new-from-rev="$base" ./...
       - name: govulncheck
         # golang.org/x/vuln, by exact version, against the Go vulnerability database on the day it runs:
         # a new advisory for a function the code calls fails the check, for the Linux and the

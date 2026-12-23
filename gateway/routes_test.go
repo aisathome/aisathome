@@ -5,11 +5,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aisathome/aisathome/gateway/internal/routes"
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // allRoutes is the route table of a gateway with every optional part on: accounts, GitHub and Google
@@ -150,6 +152,62 @@ func TestFormRefusalsCoverTheTable(t *testing.T) {
 		}
 		if listed[e.Pattern] && !e.Policy.SameOrigin() {
 			t.Errorf("%s is in formRefusals but its policy is %s", e.Pattern, e.Policy)
+		}
+	}
+}
+
+// keyFree are the routes with a key policy whose handler takes a request with no credential, and why.
+var keyFree = map[string]string{
+	"POST " + protocol.LinkPath:     "a node starts a link with nothing; the person approves it on the account page",
+	"POST " + protocol.LinkPollPath: "the device code the link gave is the credential; an unknown one reads as expired",
+	"POST " + protocol.RegisterPath: "registering needs no credential; the request itself is checked",
+}
+
+// TestKeyRoutesRefuseWithoutKey: the table declares the key a route needs but leaves the check to its
+// handler, so a request with no key, and one with a wrong key, must be refused by every such route
+// except those in keyFree. The project has no public queue here, so its reads are refused too.
+func TestKeyRoutesRefuseWithoutKey(t *testing.T) {
+	h := newPilotRig(t, nil).g.Handler()
+	n := 0
+	for _, e := range allRoutes(t) {
+		if e.Policy != routes.APIKey && e.Policy != routes.ProjectKey && e.Policy != routes.ConnectorKey && e.Policy != routes.Node {
+			if keyFree[e.Pattern] != "" {
+				t.Errorf("%s is in keyFree but its policy is %s", e.Pattern, e.Policy)
+			}
+			continue
+		}
+		if keyFree[e.Pattern] != "" {
+			continue
+		}
+		n++
+		method, path, _ := strings.Cut(e.Pattern, " ")
+		path = strings.Replace(path, "/v1/connectors/{id}", "/v1/connectors/boinc", 1)
+		path = strings.Replace(path, "/v1/projects/{id}", "/v1/projects/lab", 1)
+		for strings.Contains(path, "{") { // any other wildcard: a name that exists nowhere
+			open, end := strings.Index(path, "{"), strings.Index(path, "}")
+			path = path[:open] + "x1" + path[end+1:]
+		}
+		for _, key := range []string{"", "Bearer sk-wrong0000000000000000"} {
+			req := httptest.NewRequest(method, path, strings.NewReader("{}"))
+			req.Header.Set("Content-Type", "application/json")
+			req.RemoteAddr = "203.0.113.9:4000" // a public address: no connector's allowed one
+			if key != "" {
+				req.Header.Set("Authorization", key)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != http.StatusUnauthorized && w.Code != http.StatusForbidden {
+				t.Errorf("%s (%s) with key %q: status %d, want 401 or 403 (%s)", e.Pattern, e.Policy, key, w.Code,
+					strings.TrimSpace(w.Body.String()))
+			}
+		}
+	}
+	if n < 45 {
+		t.Fatalf("only %d key routes checked: is something off in the test gateway?", n)
+	}
+	for pattern := range keyFree {
+		if !slices.ContainsFunc(allRoutes(t), func(e routes.Entry) bool { return e.Pattern == pattern }) {
+			t.Errorf("keyFree names %s, which is not a route", pattern)
 		}
 	}
 }
