@@ -64,7 +64,7 @@ node_bundle() {
   mkdir -p "$stage/$bundle"
   cp -a "$dir/." "$stage/$bundle/"
   install -m 0755 "$out/aisathome-node-linux-amd64" "$stage/$bundle/bin/aisathome-node"
-  install -m 0755 node/packaging/linux/install.sh node/packaging/linux/uninstall.sh "$stage/$bundle/"
+  install -m 0755 node/packaging/linux/install.sh node/packaging/linux/uninstall.sh node/packaging/linux/rollback.sh "$stage/$bundle/"
   install -m 0644 LICENSE node/packaging/linux/README.md node/packaging/linux/THIRD_PARTY_NOTICES.md "$stage/$bundle/"
   # One aisathome_version line, also when the folder is an unpacked older bundle (which has one).
   sed -i '/^aisathome_version=/d' "$stage/$bundle/BUILD-INFO"

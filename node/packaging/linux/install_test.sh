@@ -759,6 +759,7 @@ done
 # engine_on_gpu on its own (fake journalctl and systemctl): llama-server on the CPU stops
 # the install, and the engine is stopped and left disabled rather than running on the CPU.
 eval "$(sed -n '/^engine_on_gpu() {/,/^}/p;/^after_failed_check() {/,/^}/p' "$installer")"
+opt="$tmp/opt"; mkdir -p "$opt"   # after_failed_check's start-at-boot note goes here, not in /opt
 die() { echo "$1"; return 1; }
 e="$tmp/engine"; mkdir -p "$e"
 printf '#!/bin/sh\nprintf "%%s\\n" "$FAKE_JOURNAL"\nseq "${FAKE_JOURNAL_REPEAT:-0}" | sed "s/^/restarting, line /"\n' > "$e/journalctl"
@@ -995,7 +996,7 @@ usage_err "DRAFT_URL alone"
 # too little disk space stops it after the choice.)
 run FAKE_DF_KB=1000 -- --download-only "$tmp/dl3" --tier standard
 [[ $code -eq 1 ]] || fail "download --tier standard: exit $code, want 1"
-has "download --tier standard" "model: the standard tier's Qwen3.8-27B-UD-Q3_K_XL.gguf"; has "download --tier standard" "need 15.3 GB"
+has "download --tier standard" "model: the standard tier's Qwen3.8-27B-UD-Q3_K_XL.gguf"; has "download --tier standard" "need 17.4 GB"
 lacks "download --tier standard" "GPU 0:"
 run FAKE_DF_KB=1000 -- --download-only "$tmp/dl3" --tier big
 has "download --tier big" "model: the big tier's Qwen3.8-27B-UD-IQ4_XS.gguf"

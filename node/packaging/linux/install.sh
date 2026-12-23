@@ -39,7 +39,9 @@
 # installed node id and gateway URL unless --node-id or --gateway-url is given.
 #
 # What it touches:
-#   /opt/aisathome-node/            binaries and llama.cpp shared libraries (root-owned)
+#   /opt/aisathome-node/            binaries and llama.cpp shared libraries (root-owned): one folder per
+#                                   release in releases/, current and previous links to two of them, bin/
+#                                   and lib/ through current (see "Releases and rollback" below)
 #   /var/lib/aisathome-node/models  the model (moved or downloaded; owned by aisathome)
 #   /etc/aisathome-node/            node.json (root:aisathome 0640), token.env (root 0600)
 #   /etc/systemd/system/aisathome-{llama,node}.service
@@ -248,8 +250,8 @@ set_model() {
   [[ "$model_name" =~ ^[A-Za-z0-9._-]+\.gguf$ ]] || model_name=model.gguf
   alias="${alias:-$(tier_alias "$1")}"
 }
-# Disk space kept free beyond the model: the binaries (about 1.5 GB) and some slack.
-reserve=$((2 * 1024 * 1024 * 1024))
+# Disk space kept free beyond the model: two releases' binaries (about 1.5 GB each) and some slack.
+reserve=$((4 * 1024 * 1024 * 1024))
 
 # The prebuilt bundle: this script next to bin/llama-server, lib/ and BUILD-INFO. An explicit
 # --llama-build, --node-bin or --node-release wins over the bundle's copy.
@@ -368,6 +370,10 @@ UNIT
 after_failed_check() {
   if [[ ${updating:-0} = 0 || $1 = gpu || $1 = probe ]]; then
     keep_stopped=1 after_text="the installer stopped the node"
+    # An update that turns start at boot off notes it, so the next install that passes turns it on again.
+    if [[ ${updating:-0} = 1 ]] && systemctl is-enabled --quiet aisathome-node 2>/dev/null; then
+      : > "$opt/.boot-off-by-installer"
+    fi
     systemctl disable --now aisathome-node aisathome-llama >/dev/null 2>&1 || true
   elif [[ $1 = memory ]]; then
     keep_stopped=1 after_text="the installer stopped the node (start at boot is unchanged)"
@@ -1049,6 +1055,142 @@ install_libs() {
   find "$2" -type f -exec chmod u=rwX,go=rX {} +
 }
 
+# ---- Releases and rollback -------------------------------------------------------------------
+# /opt/aisathome-node/releases/<id>/ holds one release as installed: bin/ (llama-server, aisathome-node), lib/,
+# and from a bundle its BUILD-INFO, licences and scripts (install.sh, uninstall.sh, rollback.sh), so the folder is
+# itself a bundle that can install again. current links to the release that runs, previous to the last one before
+# it that passed its speed test (a release that did gets a .passed file); /opt/aisathome-node/bin, lib, BUILD-INFO,
+# THIRD_PARTY_NOTICES.md and licenses are links through current, so every path the units and scripts use stays as
+# it was. An install stages a new folder (stage_release; or, run from one of these folders with nothing else
+# asked for, as sudo aisathome-node-rollback does, uses that one) and, once the model is in place, moves current to
+# it in one rename (switch_release), just before it writes the units. The releases it keeps are never changed: a
+# failed update, retried, still has the last good release as previous.
+# A rollback (rollback.sh, installed as aisathome-node-rollback) runs the previous release's own install.sh,
+# which installs its units, binaries and checks as that release did, keeping the node's settings.
+# An install from before this layout (bin/ and lib/ as plain folders) becomes a release folder at its next update,
+# as previous; it has no install.sh, so it cannot be rolled back to.
+opt=/opt/aisathome-node
+rollbacker=/usr/local/sbin/aisathome-node-rollback
+staged=""   # the release folder this install switches to (stage_release)
+# release_from_here: the release folder this installer runs from, when it installs that folder's own programs
+# ("" otherwise: a bundle elsewhere, or --node-bin, --node-release or --llama-build naming others).
+release_from_here() {
+  local h; h="$(cd "$here" && pwd -P)"
+  [[ "${h%/*}" == "$(readlink -f "$opt" 2>/dev/null)/releases" && $bundle = 1 && -z "$node_release" &&
+     "$llama_build" = "$here" && "$node_bin" = "$here/bin/aisathome-node" ]] && echo "$h" || true
+}
+# release_id: a new folder name: the node's version and the time, made unique.
+release_id() {
+  local v base id n=1
+  v="$("$node_bin" -version 2>/dev/null | sed -n 's/^aisathome-node \([0-9A-Za-z.+-]*\)$/\1/p' | head -n 1)" || v=""
+  base="${v:-unknown}-$(date -u +%Y%m%dT%H%M%SZ)" id="$base"
+  while [[ -e "$opt/releases/$id" ]]; do n=$((n + 1)); id="$base-$n"; done
+  echo "$id"
+}
+# opt_link <name> <target>: $opt/<name> becomes a link to <target>, replacing what is there in one rename.
+opt_link() { ln -sfn "$2" "$opt/.$1.new" && mv -Tf "$opt/.$1.new" "$opt/$1"; }
+# link_through_current: bin, lib and the bundle's files as links through current (none for a file it lacks).
+link_through_current() {
+  local f
+  for f in bin lib BUILD-INFO THIRD_PARTY_NOTICES.md licenses; do
+    [[ -L "$opt/$f" || ! -e "$opt/$f" ]] || die "$opt/$f is not a link: move it away and run the installer again"
+    if [[ -e "$opt/current/$f" ]]; then opt_link "$f" "current/$f"; else rm -f "$opt/$f"; fi
+  done
+}
+# migrate_layout: an install from before releases/ becomes a release folder (legacy-<time>): current points at it
+# first, then its files move in and its paths become links to it, so its units keep working, and a cut
+# migration resumes (current names the legacy folder; whatever is still a plain file or folder moves in). It
+# ran, so it counts as passed.
+migrate_layout() {
+  local f id cur plain=0
+  for f in bin lib BUILD-INFO THIRD_PARTY_NOTICES.md licenses; do
+    if [[ -e "$opt/$f" && ! -L "$opt/$f" ]]; then plain=1; fi
+  done
+  [[ $plain = 1 ]] || return 0
+  cur="$(readlink "$opt/current" 2>/dev/null || true)"
+  if [[ "$cur" == releases/legacy-* && -d "$opt/$cur" ]]; then
+    id="${cur#releases/}"
+  else
+    id="legacy-$(date -u +%Y%m%dT%H%M%SZ)"
+    install -d -m 0755 "$opt/releases" "$opt/releases/$id"
+    : > "$opt/releases/$id/.passed"
+    opt_link current "releases/$id"
+  fi
+  for f in bin lib BUILD-INFO THIRD_PARTY_NOTICES.md licenses; do
+    if [[ -e "$opt/$f" && ! -L "$opt/$f" ]]; then mv -T "$opt/$f" "$opt/releases/$id/$f"; fi
+  done
+  link_through_current
+  echo "releases: moved the installed release to $opt/releases/$id (it cannot be rolled back to)" >&2
+}
+# kept: the release folders to keep (current, previous) as releases/<id> lines.
+kept() { readlink "$opt/current" 2>/dev/null || true; readlink "$opt/previous" 2>/dev/null || true; }
+# reclaimable: the bytes prune would free (release folders that are neither current nor previous, such as
+# one a cut install left), for the disk check before the install may prune.
+reclaimable() {
+  local f k n=0
+  k="$(kept)"
+  for f in "$opt"/releases/*; do
+    [[ -d "$f" ]] || continue
+    if ! grep -qxF "releases/${f##*/}" <<<"$k"; then n=$((n + $(du -sb -- "$f" 2>/dev/null | cut -f1 || echo 0))); fi
+  done
+  echo "$n"
+}
+# prune [<also keep>]: removes every release folder but current, previous and <also keep>.
+prune() {
+  local f k
+  k="$(kept)"
+  for f in "$opt"/releases/*; do
+    [[ -d "$f" ]] || continue
+    if ! grep -qxF "releases/${f##*/}" <<<"$k" && [[ "releases/${f##*/}" != "${1:-}" ]]; then rm -rf -- "$f"; fi
+  done
+}
+# stage_release: the folder this install switches to, filled with its programs; nothing that runs changes yet.
+stage_release() {
+  local rel f
+  install -d -m 0755 "$opt" "$opt/releases"
+  migrate_layout   # before the prune below, which keeps only what current and previous name
+  rel="$(release_from_here)"
+  if [[ -n "$rel" ]]; then
+    echo "releases: installing again from $rel" >&2
+  else
+    prune   # a folder left by a cut install, a release that never passed (disk space)
+    rel="$opt/releases/$(release_id)"
+    install -d -m 0755 "$rel/bin" "$rel/lib"
+    install -m 0755 "$llama_build/bin/llama-server" "$rel/bin/"
+    install -m 0755 "$node_bin" "$rel/bin/aisathome-node"
+    install_libs "$llama_build" "$rel/lib"
+    if [[ $bundle = 1 ]]; then
+      # The bundle's BUILD-INFO and licences (llama.cpp, NVIDIA CUDA runtime and cuBLAS), and what makes the
+      # folder a bundle that installs again (a rollback). Never a node binary other than the one installed.
+      for f in BUILD-INFO THIRD_PARTY_NOTICES.md licenses LICENSE README.md install.sh uninstall.sh rollback.sh; do
+        if [[ -e "$llama_build/$f" ]]; then cp -r "$llama_build/$f" "$rel/"; fi
+      done
+    fi
+    chown -R root:root "$rel"
+    chmod -R u=rwX,go=rX "$rel"
+  fi
+  staged="releases/${rel##*/}"
+}
+# switch_release: current moves to the staged release. previous becomes the release that ran, if it passed its
+# speed test; if not (a failed update being retried), previous stays the last one that did.
+switch_release() {
+  local old
+  migrate_layout
+  old="$(readlink "$opt/current" 2>/dev/null || true)"
+  rm -f "$opt/$staged/.passed"   # passed again only after this install's speed test
+  if [[ -n "$old" && "$old" != "$staged" && -e "$opt/$old/.passed" ]]; then opt_link previous "$old"; fi
+  opt_link current "$staged"
+  # A rollback from a release that never passed: what it rolled back to was previous and is now current, and
+  # there is nothing left to roll back to (a cut switch can leave the same; rollback.sh refuses that too).
+  if [[ "$(readlink "$opt/previous" 2>/dev/null)" = "$staged" ]]; then rm -f "$opt/previous"; fi
+  link_through_current
+  prune
+  echo "releases: $opt/current -> $staged$(p="$(readlink "$opt/previous" 2>/dev/null)" && echo " (previous: $p)")" >&2
+}
+# release_passed: the release that runs passed its speed test and its agent started (a later install keeps it
+# as previous).
+release_passed() { : > "$opt/current/.passed"; }
+
 # ---- node.json and the token: aisathome-node config preflight ---------------------------------
 # What becomes of the installed node.json and token.env is decided by the node agent's own code, not here:
 # `aisathome-node config preflight` (node/cmd/aisathome-node/preflight.go) reads both once, under the
@@ -1229,7 +1371,15 @@ else
   if [[ $dry_run = 1 && $EUID -ne 0 && -d "$models_seen" && ! ( -r "$models_seen" && -x "$models_seen" ) ]]; then
     echo "disk: $models_seen is the installed node's and not readable without sudo, so its model cannot be counted; the install checks the free disk space" >&2
   else
-    check_disk "$(dirname "$target")" $(( $(model_missing "$target") + reserve ))
+    # Installing again from a kept release folder (a rollback) copies no programs: only some slack.
+    [[ -z "$(release_from_here)" ]] || reserve=$((1024 * 1024 * 1024))
+    # Less what the install's prune frees (a folder left by a cut install), when the models are on /opt's disk.
+    free_later=0
+    if [[ $dry_run = 0 && "$(df -P "$(dirname "$target")" | awk 'NR==2{print $1}')" = "$(df -P "$opt" 2>/dev/null | awk 'NR==2{print $1}')" ]]; then
+      free_later="$(reclaimable)"
+    fi
+    need=$(( $(model_missing "$target") + reserve - free_later ))
+    check_disk "$(dirname "$target")" $(( need > 0 ? need : 0 ))
   fi
 fi
 [[ $spec = off ]] || echo "draft model: $draft_url (sha256 $draft_sha, $(gb "$draft_size") GB) to $draft_target" >&2
@@ -1277,27 +1427,19 @@ id aisathome >/dev/null 2>&1 || useradd --system --home-dir /var/lib/aisathome-n
 # access to the agent's state (where the agent's requests to root go).
 id aisathome-llama >/dev/null 2>&1 || useradd --system --no-create-home --home-dir "$models_dir" --shell /usr/sbin/nologin aisathome-llama
 
-# 2. Binaries and llama.cpp shared libraries. The old lib/ is removed first: no stale
-# libraries from an earlier build, and a running llama-server keeps its unlinked copies
-# instead of crashing on files overwritten in place. The bundle's BUILD-INFO and licences
-# (llama.cpp, NVIDIA CUDA runtime and cuBLAS) go along with the libraries.
-rm -rf /opt/aisathome-node/lib
-install -d -m 0755 /opt/aisathome-node/bin /opt/aisathome-node/lib
-install -m 0755 "$llama_build/bin/llama-server" /opt/aisathome-node/bin/
-install -m 0755 "$node_bin" /opt/aisathome-node/bin/aisathome-node
-install_libs "$llama_build" /opt/aisathome-node/lib
-for f in BUILD-INFO THIRD_PARTY_NOTICES.md licenses; do
-  if [[ $bundle = 1 && -e "$llama_build/$f" ]]; then rm -rf "/opt/aisathome-node/$f"; cp -r "$llama_build/$f" /opt/aisathome-node/; fi
+# 2. Binaries and llama.cpp shared libraries, in a folder of their own for this release (stage_release):
+# nothing that runs changes until switch_release, before the units.
+stage_release
+# The uninstaller and the rollback, at paths that outlive this bundle's folder.
+for f in uninstall rollback; do
+  dest="$uninstaller"; [[ $f = uninstall ]] || dest="$rollbacker"
+  if [[ -f "$here/$f.sh" ]]; then
+    install -d -m 0755 "${dest%/*}"
+    install -o root -g root -m 0755 "$here/$f.sh" "$dest"
+  else
+    echo "no $f.sh beside install.sh: $dest is not installed" >&2
+  fi
 done
-chown -R root:root /opt/aisathome-node
-chmod -R u=rwX,go=rX /opt/aisathome-node
-# The uninstaller, at a path that outlives this bundle's folder.
-if [[ -f "$here/uninstall.sh" ]]; then
-  install -d -m 0755 "${uninstaller%/*}"
-  install -o root -g root -m 0755 "$here/uninstall.sh" "$uninstaller"
-else
-  echo "no uninstall.sh beside install.sh: $uninstaller is not installed" >&2
-fi
 
 # 3. Model (moved to save disk space, or downloaded and verified) and state directory. The state directory
 # is the agent's (0751: the engine may pass through to models/, nothing more); models/ is the engine's, and
@@ -1340,7 +1482,9 @@ fi
 printf '%s\n' "$(spec_choice)" > /etc/aisathome-node/speculation; chmod 0644 /etc/aisathome-node/speculation
 [[ ! -e /etc/aisathome-node/token.env ]] || { chown root:root /etc/aisathome-node/token.env; chmod 0600 /etc/aisathome-node/token.env; }
 
-# 5. systemd units (the sandbox and llama-server's unit are defined above).
+# 5. The staged release becomes current (switch_release), then the systemd units (the sandbox and
+# llama-server's unit are defined above).
+switch_release
 
 # Creates /dev/nvidia-uvm (normally done by a setuid helper on first CUDA use, which the
 # sandbox blocks). Runs once, as root, outside the sandbox.
@@ -1556,10 +1700,15 @@ fi
 if [[ -s /etc/aisathome-node/token.env ]]; then
   # Start at boot only now that the node has a token (linked, registered or kept): a node whose link or
   # registration did not finish would load the model at every boot with no agent to use it.
-  if [[ $at_boot = 1 ]]; then systemctl enable aisathome-gpu-init aisathome-llama aisathome-node; fi
+  # Also when a failed install turned start at boot off (after_failed_check): this one passed.
+  if [[ $at_boot = 1 || -e "$opt/.boot-off-by-installer" ]]; then
+    systemctl enable aisathome-gpu-init aisathome-llama aisathome-node
+  fi
+  rm -f "$opt/.boot-off-by-installer"
   systemctl restart aisathome-node
   sleep 3
   systemctl --no-pager --lines=3 status aisathome-node | tail -3
+  if systemctl is-active --quiet aisathome-node; then release_passed; fi
 else
   systemctl stop aisathome-llama  # no token: free the GPU until the node is linked
   [[ $at_boot = 0 ]] || echo "Start at boot: not turned on, as the node has no token yet. Once it is linked or registered: sudo systemctl enable aisathome-llama aisathome-node" >&2
