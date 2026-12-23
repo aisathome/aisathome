@@ -1,5 +1,6 @@
-# On a v* tag: run the CI checks, build static binaries, llama-server with CUDA, the
-# prebuilt node bundle, the Windows engine bundle (the BOINC pilot's) and the Windows installer
+# On a v* tag: run the CI checks, build static binaries, llama-server with CUDA (twice: for the
+# RTX 30, 40 and 50 series, and for the older generations), the prebuilt node bundle and the one
+# for the older generations, the Windows engine bundle (the BOINC pilot's) and the Windows installer
 # (also under a name without the version, for a stable download link), plus SHA256SUMS, and
 # attach them to a draft GitHub Release (a maintainer publishes it after review). A manual run
 # (workflow_dispatch) on a branch is the dry run: it builds everything without publishing and
@@ -16,6 +17,10 @@ on:
         description: "CUDA architectures for llama-server (one, e.g. 86-real, makes a faster dry run)"
         type: string
         default: "86-real;89-real;120a-real"
+      cuda_archs_old:
+        description: "CUDA architectures for the older generations' llama-server (one, e.g. 75-real, makes a faster dry run)"
+        type: string
+        default: "70-real;75-real;80-real"
 
 permissions: {}
 
@@ -40,14 +45,28 @@ jobs:
   # repository and the tar's BUILD-INFO check below cannot tell a forged entry, so a cache is
   # not a trusted source: a tag run (a real release) never restores or saves one and always
   # builds from scratch, like the rest of the release (no shared build cache in release builds).
+  # It runs twice, with nothing shared but the recipe: "llama" for the RTX 30, 40 and 50 series (the
+  # node bundle; its key and its output do not depend on the other) and "llama-old" for compute
+  # capability 7.0, 7.5 and 8.0 (V100, Turing, A100), which goes into a bundle of its own, so the
+  # first stays the size it was.
   llama:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: llama
+            archs: ${{ inputs.cuda_archs || '86-real;89-real;120a-real' }}
+          - name: llama-old
+            archs: ${{ inputs.cuda_archs_old || '70-real;75-real;80-real' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     permissions:
       contents: read
     env:
       CUDA_IMAGE: nvidia/cuda:12.8.1-devel-ubuntu22.04@sha256:a99a1860ba8e2916e5c3e73b72ec4c4301653a84586e05bfc9a2aa2d58027e97
-      CUDA_ARCHS: ${{ inputs.cuda_archs || '86-real;89-real;120a-real' }}
+      CUDA_ARCHS: ${{ matrix.archs }}
+      BUNDLE: ${{ matrix.name }}
       IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
       # Runs as root inside the container; hands the output back to the runner's user.
       BUILD_IN_CONTAINER: |
@@ -107,7 +126,7 @@ jobs:
           missing="$(grep -vxF -f <(echo "$info") <<<"$want" || true)"
           if [ -n "$missing" ]; then echo "BUILD-INFO does not match the pins:"; echo "$missing"; echo "$info"; exit 1; fi
           {
-            echo '### llama-server'
+            echo "### llama-server ($BUNDLE: $CUDA_ARCHS)"
             if [ "$FROM_CACHE" = true ]; then echo "From the cache (dry run): \`$KEY\`"; elif [ "$IS_TAG" = true ]; then echo "Built from scratch (tag run, no cache)"; else echo "Built, and saved to the cache as \`$KEY\`"; fi
             echo '```'; echo "$info"; tar -tvf llama.tar | grep -E ' \./(bin|lib)/.'; du -h llama.tar; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
@@ -119,7 +138,7 @@ jobs:
           key: ${{ steps.key.outputs.key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: llama
+          name: ${{ matrix.name }}
           path: llama.tar
           retention-days: 7
           compression-level: 1
@@ -170,7 +189,7 @@ jobs:
   release:
     needs: [check, llama, node-setup]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60 # xz -9 over the Windows engine (about 1.4 GB) too
+    timeout-minutes: 90 # xz -9 over two Linux engines and the Windows one (about 1.4 GB each)
     permissions:
       contents: write
     env:
@@ -189,6 +208,10 @@ jobs:
           path: ${{ runner.temp }}/llama-artifact
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: llama-old
+          path: ${{ runner.temp }}/llama-old-artifact
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           name: AIsAtHome-node-setup
           path: ${{ runner.temp }}/windows
       # The Windows engine bundle (the BOINC pilot's windows_x86_64 app versions): the same pinned
@@ -203,9 +226,11 @@ jobs:
       - name: Build
         run: |
           if [ "$IS_TAG" = true ]; then version="$GITHUB_REF_NAME"; else version="dev-${GITHUB_SHA::12}"; fi
-          mkdir "$RUNNER_TEMP/llama"
+          mkdir "$RUNNER_TEMP/llama" "$RUNNER_TEMP/llama-old"
           tar -C "$RUNNER_TEMP/llama" -xf "$RUNNER_TEMP/llama-artifact/llama.tar"
-          LLAMA_DIR="$RUNNER_TEMP/llama" WIN_LLAMA_DIR="$RUNNER_TEMP/winllama/llama" \
+          tar -C "$RUNNER_TEMP/llama-old" -xf "$RUNNER_TEMP/llama-old-artifact/llama.tar"
+          rm -rf "$RUNNER_TEMP/llama-artifact" "$RUNNER_TEMP/llama-old-artifact"
+          LLAMA_DIR="$RUNNER_TEMP/llama" LLAMA_OLD_DIR="$RUNNER_TEMP/llama-old" WIN_LLAMA_DIR="$RUNNER_TEMP/winllama/llama" \
             VULKAN_DIR="$RUNNER_TEMP/vulkan/llama" WIN_VULKAN_DIR="$RUNNER_TEMP/winvulkan/llama" ./scripts/build-release.sh "$version" dist
           rm -rf "$RUNNER_TEMP/winllama"
           # The installer's agent must be the release's Windows agent, byte for byte.
