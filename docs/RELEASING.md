@@ -18,6 +18,9 @@ into `CHANGELOG.md`.
    `gh workflow run release.yml --ref <branch>`). It builds everything, publishes nothing and
    keeps `dist/` as a 7-day artifact. A single architecture (`cuda_archs: 89-real`) is a
    faster first check; the full build takes an estimated 1 to 2 hours.
+   `llama-server` is built twice, in two jobs side by side: `llama` for the node bundle (RTX 30, 40
+   and 50) and `llama-old` for `aisathome-node-bundle-linux-amd64-cuda-old.tar.xz` (compute
+   capability 7.0, 7.5 and 8.0; `cuda_archs_old`). Neither takes anything from the other.
    In a dry run, `llama-server` (most of that time) comes from the Actions cache when nothing
    that goes into it changed: the llama.cpp pin, `scripts/build-llama.sh`, the CUDA image, the
    CUDA architectures and the build command in `release.yml` make up the cache key, so a change
@@ -27,7 +30,9 @@ into `CHANGELOG.md`.
 3. **Test the artifact on a GPU** before tagging: unpack, `./install.sh --dry-run`, a real
    install with a throwaway node token from staging, one chat request through the node, then
    `uninstall.sh --purge`. Do it on at least one RTX 30 with an older driver (535) and one RTX
-   40; add an RTX 50 when its build changed. On each, `aisathome-node modelcheck` must pass;
+   40; add an RTX 50 when its build changed. The bundle for the older generations has not run on
+   a card yet: before its first BOINC app versions, one task on a V100, a Turing card with 16 GB or
+   more, or an A100 must pass the speed test. On each, `aisathome-node modelcheck` must pass;
    when llama.cpp or a model file changed, record the new reference on the RTX 40 first
    ([modelcheck.md](modelcheck.md)).
 
@@ -46,8 +51,8 @@ the node bundle too. `aisathome-node -version` prints the version. The Windows i
 git tag -a v0.1.0 -m "v0.1.0" && git push origin v0.1.0
 ```
 
-The workflow runs the CI checks, builds the Go binaries, `llama-server` with CUDA, the
-bundle and the Windows installer (on a Windows runner; its agent must be byte-identical to
+The workflow runs the CI checks, builds the Go binaries, `llama-server` with CUDA (for both
+Linux bundles), the bundles and the Windows installer (on a Windows runner; its agent must be byte-identical to
 `aisathome-node-windows-amd64.exe`), writes `SHA256SUMS`, and attaches everything to a
 **draft** release. The installer is attached twice, as `AIsAtHome-node-setup-<version>.exe` and
 as `AIsAtHome-node-setup.exe` (the same bytes), so that the site's download button

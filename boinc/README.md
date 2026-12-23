@@ -307,6 +307,45 @@ land on the same one. AMD cards that differ are refused.
   - `short prompt`: the speed after 256 tokens. A card that is slow there too is slow at everything, not at
     long prompts.
 
+## NVIDIA cards older than the RTX 30 series
+
+The first CUDA bundle has code for compute capability 8.6, 8.9 and 12.0 only, and a card of another
+generation cannot run it: the engine fails at its first kernel. Cards of compute capability 7.0
+(Tesla V100, TITAN V), 7.5 (TITAN RTX, Quadro RTX, RTX 20, T4) and 8.0 (A100, A30) get their own
+plan classes, `cuda_big_old` (24 GB) and `cuda_std_old` (16 GB), in the same two apps. On Linux
+their app versions take a second bundle, `aisathome-node-bundle-linux-amd64-cuda-old.tar.xz`: the
+same llama.cpp commit, built by the same script in the same CUDA 12.8 image with
+`CUDA_ARCHS="70-real;75-real;80-real"`, in the same layout. `app-version.sh` refuses any other
+pairing, by the bundle's name and by the compute capabilities in its `BUILD-INFO`. Nothing changes
+for the other plan classes: their bundle is built from the same inputs as before and has the same
+files, and no host of theirs downloads the second one.
+
+```sh
+boinc/app-version.sh --version 1.14 --app pilot_std --plan-class cuda_std_old \
+  --wrapper ~/.cache/aisathome-boinc/wrapper/26019-static/wrapper_26019_x86_64-pc-linux-gnu \
+  --node aisathome-node-linux-amd64 --bundle aisathome-node-bundle-linux-amd64-cuda-old.tar.xz --out <dir>
+```
+
+- **The project's plan classes** must keep the two kinds of card apart, because BOINC gives a host the
+  app version of any plan class it passes: `min_nvidia_compcap` 700 and `max_nvidia_compcap` 800 for
+  the two new ones (the existing ones start at 806), the same memory minimums as the other tiers, and
+  the first bundle's driver minimum (52560: no PTX, so CUDA 12's minor version compatibility holds).
+  The bridge's host report reads the same file: with these plan classes and a released app version, a
+  V100, a TITAN RTX or an A100 counts as a host that could run a pilot; without them, and for a
+  Tesla T4 (15 GiB) or an RTX 2080 Ti (11 GB), nothing changes.
+- **Speed is unknown.** The floor is the same 12 tokens/s after a 32,000-token prompt, measured in the
+  task; a card below it ends as any slow card does (the task is postponed with its reason). No such
+  card has run a task yet.
+- **On Windows** the two plan classes take the one Windows CUDA bundle unchanged: upstream's build has
+  PTX from compute capability 5.0 up, which the driver compiles at the engine's first start, and that
+  needs a driver of the build's own CUDA version (551.61 or newer, `node/setup` `WindowsCUDA124`).
+  A plan class has one driver minimum for every platform, so a Windows app version of these two
+  either raises it for Linux as well or gets plan classes of its own name; neither has been tried,
+  and no card has run that path. The Linux versions do not depend on it.
+- **The model check's references** were recorded on RTX 40 cards. Another generation runs other
+  kernel code and may round differently; whether its answers stay within the check's limits is not
+  measured.
+
 ## Windows
 
 The Windows app versions (platform `windows_x86_64`, the same apps and plan classes) take four
@@ -411,7 +450,8 @@ CUDA at low integrity on an NVIDIA driver, and a real client (attach, download, 
 The project has one app per tier, because a work unit brings its model as an input file and its app
 decides which hosts may get it: `pilot` for the big tier (cards with 24 GB, plan classes `cuda_big`
 and `cuda_big_bw`) and `pilot_std` for the standard tier (16 GB cards, `cuda_std` and
-`cuda_std_bw`), and for AMD cards `amd_big` and `amd_std`. One bridge serves both apps, on one connector and one batch: it creates each tier's
+`cuda_std_bw`), and for AMD cards `amd_big` and `amd_std`; for NVIDIA cards older than the RTX 30
+series, `cuda_big_old` and `cuda_std_old` ("NVIDIA cards older than the RTX 30 series", above). One bridge serves both apps, on one connector and one batch: it creates each tier's
 work units in that tier's app, with that tier's model file. Never run one bridge per app on the same
 connector: a bridge reconciles every pilot of its connector and would end the other's. BOINC's
 plan classes have a minimum GPU memory but no maximum, so a 24 GB host may also get a `pilot_std`
@@ -447,7 +487,8 @@ The bundle runs on x86_64 Linux with an NVIDIA GPU of compute capability 8.6, 8.
 40 and 50 series) and a driver new enough for its CUDA 12 build; the project's plan class must
 match (`scripts/build-llama.sh`). The big tier needs a card with about 23 GB of memory (a 24 GB
 card), the standard tier one with 15.5 GB (a 16 GB card); compute capability 12.0 cards (RTX 50)
-need a driver for CUDA 12.8, hence their own plan classes.
+need a driver for CUDA 12.8, hence their own plan classes. Compute capability 7.0, 7.5 and 8.0 have
+a bundle and plan classes of their own ("NVIDIA cards older than the RTX 30 series", above).
 
 ## The wrapper (`wrapper/`)
 
@@ -628,8 +669,9 @@ them to the gateway (`POST /v1/connectors/{id}/hosts`, a gateway before it answe
 them in `/v1/stats/pressure` and names `no_eligible_hosts` from them. Counts only: no host, user or
 address leaves the bridge. The card's memory and driver come from `host.misc` (BOINC 8.2 clients;
 `serialnum` before) and the thresholds from `plan_class_spec.xml`. The database has no compute
-capability, so it is judged from the card's name (data-centre, Turing and older cards are outside;
-a name it does not know passes). A host that contacted the scheduler and runs no pilot asked for
+capability, so it is judged from the card's name: an A100 (8.0), a Turing card (7.5) or a V100 (7.0)
+fits only a plan class that sets both `min_nvidia_compcap` and `max_nvidia_compcap` and includes it, other
+data-centre and older cards fit none, and a name it does not know passes as an RTX 30 or 40. A host that contacted the scheduler and runs no pilot asked for
 work and got none, or did not want GPU work: the database cannot tell those apart.
 Without `validator` the bridge only writes the credit files; with it or `grant_unreported`,
 `max_granted_credit` is needed (the cap on one result; the gateway caps a pilot's credit too).

@@ -56,6 +56,13 @@ minor version compatibility, table 1; CUDA toolkit release notes, table 3. The i
 checks the driver and every GPU with `nvidia-smi`, the CPU and the C library before anything
 else, and stops with a message naming the fix.
 
+A release also has `aisathome-node-bundle-linux-amd64-cuda-old.tar.xz`: the same files with a
+`llama-server` built for compute capability 7.0, 7.5 and 8.0 (`70-real;75-real;80-real`: Tesla
+V100, TITAN RTX and Quadro RTX, A100) instead. It is made for the BOINC app versions of those cards
+(`boinc/README.md`). Its `install.sh` reads the capabilities from its own `BUILD-INFO`, so it takes
+those cards and refuses the others, but no installed node has run on one: the speed floor, the
+memory figures and the model check above were all measured on RTX 30, 40 and 50 cards.
+
 CI builds the bundle (`.github/workflows/release.yml`, `scripts/build-llama.sh`, then
 `scripts/build-release.sh` with `LLAMA_DIR`). A manual run of the release workflow is a dry
 run that builds everything without publishing; its `dist` artifact (kept 7 days) holds the

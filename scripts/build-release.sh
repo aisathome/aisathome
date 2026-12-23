@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # Build static release binaries and their SHA256SUMS into an empty directory.
 #
-#   [LLAMA_DIR=<dir>] [WIN_LLAMA_DIR=<dir>] [VULKAN_DIR=<dir> WIN_VULKAN_DIR=<dir>] ./scripts/build-release.sh <version> <outdir>
+#   [LLAMA_DIR=<dir>] [LLAMA_OLD_DIR=<dir>] [WIN_LLAMA_DIR=<dir>] [VULKAN_DIR=<dir> WIN_VULKAN_DIR=<dir>] \
+#     ./scripts/build-release.sh <version> <outdir>
 #
 # Assets are named aisathome-<command>-<os>-<arch>[.exe]; install.sh relies on that.
 # With LLAMA_DIR (the output of scripts/build-llama.sh) it also packs the prebuilt node
 # bundle aisathome-node-bundle-linux-amd64.tar.xz: install.sh, aisathome-node, llama-server
-# and its libraries, ready for `sudo ./install.sh`. With WIN_LLAMA_DIR (fetch-llama's llama/
+# and its libraries, ready for `sudo ./install.sh`. With LLAMA_OLD_DIR (the output of
+# scripts/build-llama.sh with CUDA_ARCHS="70-real;75-real;80-real") it packs the same layout as
+# aisathome-node-bundle-linux-amd64-cuda-old.tar.xz, for NVIDIA cards older than the RTX 30 series
+# (the BOINC pilot's cuda_*_old app versions); the first bundle is the same with or without it.
+# With WIN_LLAMA_DIR (fetch-llama's llama/
 # folder: the pinned upstream Windows build, llama-server.exe beside its DLLs) it packs the
 # Windows engine bundle aisathome-node-bundle-windows-amd64.tar.xz for the BOINC pilot's Windows
 # app versions: bin/ with that folder, BUILD-INFO (fetch-llama -info), the licences. VULKAN_DIR and
@@ -17,13 +22,14 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
-[[ $# -eq 2 ]] || { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ $# -eq 2 ]] || { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 version="$1" out="$2"
 [[ "$version" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad version: $version" >&2; exit 2; }
 mkdir -p "$out"
 [[ -z "$(ls -A "$out")" ]] || { echo "$out is not empty" >&2; exit 1; }
 out="$(cd "$out" && pwd)"
 if [[ -n "${LLAMA_DIR:-}" ]]; then LLAMA_DIR="$(cd "$LLAMA_DIR" && pwd)"; fi
+if [[ -n "${LLAMA_OLD_DIR:-}" ]]; then LLAMA_OLD_DIR="$(cd "$LLAMA_OLD_DIR" && pwd)"; fi
 if [[ -n "${WIN_LLAMA_DIR:-}" ]]; then WIN_LLAMA_DIR="$(cd "$WIN_LLAMA_DIR" && pwd)"; fi
 if [[ -n "${VULKAN_DIR:-}" ]]; then VULKAN_DIR="$(cd "$VULKAN_DIR" && pwd)"; fi
 if [[ -n "${WIN_VULKAN_DIR:-}" ]]; then WIN_VULKAN_DIR="$(cd "$WIN_VULKAN_DIR" && pwd)"; fi
@@ -50,19 +56,30 @@ for t in "${targets[@]}"; do
     -ldflags "-s -w -X main.version=$version -X github.com/aisathome/aisathome/node.Version=$version" \
     -o "$out/$name" "./$cmd/cmd/aisathome-$cmd"
 done
-if [[ -n "${LLAMA_DIR:-}" ]]; then
-  [[ -x "$LLAMA_DIR/bin/llama-server" && -f "$LLAMA_DIR/BUILD-INFO" ]] ||
-    { echo "LLAMA_DIR=$LLAMA_DIR: no bin/llama-server and BUILD-INFO (see scripts/build-llama.sh)" >&2; exit 1; }
-  bundle=aisathome-node-bundle-linux-amd64
+# node_bundle <bundle> <the output of scripts/build-llama.sh> <its variable's name>: the node bundle.
+node_bundle() {
+  local bundle="$1" dir="$2"
+  [[ -x "$dir/bin/llama-server" && -f "$dir/BUILD-INFO" ]] ||
+    { echo "$3=$dir: no bin/llama-server and BUILD-INFO (see scripts/build-llama.sh)" >&2; exit 1; }
   mkdir -p "$stage/$bundle"
-  cp -a "$LLAMA_DIR/." "$stage/$bundle/"
+  cp -a "$dir/." "$stage/$bundle/"
   install -m 0755 "$out/aisathome-node-linux-amd64" "$stage/$bundle/bin/aisathome-node"
   install -m 0755 node/packaging/linux/install.sh node/packaging/linux/uninstall.sh "$stage/$bundle/"
   install -m 0644 LICENSE node/packaging/linux/README.md node/packaging/linux/THIRD_PARTY_NOTICES.md "$stage/$bundle/"
-  # One aisathome_version line, also when LLAMA_DIR is an unpacked older bundle (which has one).
+  # One aisathome_version line, also when the folder is an unpacked older bundle (which has one).
   sed -i '/^aisathome_version=/d' "$stage/$bundle/BUILD-INFO"
   echo "aisathome_version=$version" >> "$stage/$bundle/BUILD-INFO"
   pack "$bundle"
+}
+if [[ -n "${LLAMA_DIR:-}" ]]; then
+  node_bundle aisathome-node-bundle-linux-amd64 "$LLAMA_DIR" LLAMA_DIR
+fi
+# The same for the older NVIDIA generations. Its engine must not be the first bundle's under another
+# name: its BUILD-INFO has to name a compute capability from 7.0 to 8.0.
+if [[ -n "${LLAMA_OLD_DIR:-}" ]]; then
+  grep -qE '^compute_caps=(.* )?(7\.[0-9]|8\.0)( |$)' "$LLAMA_OLD_DIR/BUILD-INFO" 2>/dev/null ||
+    { echo "LLAMA_OLD_DIR=$LLAMA_OLD_DIR: its BUILD-INFO names no compute capability from 7.0 to 8.0 (CUDA_ARCHS=\"70-real;75-real;80-real\")" >&2; exit 1; }
+  node_bundle aisathome-node-bundle-linux-amd64-cuda-old "$LLAMA_OLD_DIR" LLAMA_OLD_DIR
 fi
 # engine_bundle <bundle> <fetch-llama's folder> <its -build> <program> <notices>: an engine-only bundle.
 engine_bundle() {

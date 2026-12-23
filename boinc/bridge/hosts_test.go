@@ -27,6 +27,18 @@ const testPlanClasses = `<plan_classes>
     <max_nvidia_compcap>1209</max_nvidia_compcap><min_driver_version>57026</min_driver_version><min_gpu_ram_mb>15500</min_gpu_ram_mb></plan_class>
 </plan_classes>`
 
+// testOldPlanClasses are the plan classes for the NVIDIA generations before the RTX 30 series (compute
+// capability 7.0 to 8.0), which a project adds when it has app versions with an engine built for them.
+const testOldPlanClasses = `
+  <plan_class><name>cuda_big_old</name><gpu_type>nvidia</gpu_type><cuda/><min_nvidia_compcap>700</min_nvidia_compcap>
+    <max_nvidia_compcap>800</max_nvidia_compcap><min_driver_version>52560</min_driver_version><min_gpu_ram_mb>23000</min_gpu_ram_mb></plan_class>
+  <plan_class><name>cuda_std_old</name><gpu_type>nvidia</gpu_type><cuda/><min_nvidia_compcap>700</min_nvidia_compcap>
+    <max_nvidia_compcap>800</max_nvidia_compcap><min_driver_version>52560</min_driver_version><min_gpu_ram_mb>15500</min_gpu_ram_mb></plan_class>
+</plan_classes>`
+
+// testOldVersions: the older generations' classes on Linux only.
+var testOldVersions = []AppVersion{{"cuda_big_old", "x86_64-pc-linux-gnu", false}, {"cuda_std_old", "x86_64-pc-linux-gnu", false}}
+
 // testVersions: Linux for every class, Windows only as beta.
 var testVersions = []AppVersion{
 	{"cuda_big", "x86_64-pc-linux-gnu", false}, {"cuda_big_bw", "x86_64-pc-linux-gnu", false},
@@ -84,6 +96,85 @@ func TestClassify(t *testing.T) {
 		if got := classify(c.h, testVersions, classes); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// Cards older than the RTX 30 series count once the project has plan classes for their compute capability and
+// app versions for them; until then, and for cards below the memory floor or older still, nothing changes.
+func TestClassifyOlderNvidia(t *testing.T) {
+	t.Parallel()
+	before := testClasses(t)
+	p := filepath.Join(t.TempDir(), "plan_class_spec.xml")
+	if err := os.WriteFile(p, []byte(strings.Replace(testPlanClasses, "</plan_classes>", testOldPlanClasses, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	with, err := ReadPlanClasses(p)
+	if err != nil || len(with) != 6 || with["cuda_std_old"].MinCC != 700 || with["cuda_big_old"].MaxCC != 800 {
+		t.Fatalf("plan classes %+v %v", with, err)
+	}
+	versions := append(append([]AppVersion{}, testVersions...), testOldVersions...)
+	const cc = hostComputeCapability
+	for _, c := range []struct {
+		name, os, model string
+		ramMB           int
+		driver          string
+		want, wantOld   string // without the older generations' plan classes, and with them
+	}{
+		{"V100 32 GB", "Linux", "Tesla V100-SXM2-32GB", 32768, "53518", cc, ""},
+		{"V100S 32 GB", "Linux", "Tesla V100S-PCIE-32GB", 32768, "53518", cc, ""},
+		{"V100 16 GB", "Linux", "Tesla V100-PCIE-16GB", 16384, "53518", cc, ""},
+		{"V100 32 GB, PCIe", "Linux", "Tesla V100-PCIE-32GB", 32510, "53518", cc, ""},
+		{"Quadro GV100", "Linux", "Quadro GV100", 32508, "53518", cc, ""},
+		{"Quadro GP100 (6.0)", "Linux", "Quadro GP100", 16278, "53518", cc, cc},
+		{"B300 (10.0)", "Linux", "NVIDIA B300", 270000, "58000", cc, cc},
+		{"Tesla M40 24 GB (5.2)", "Linux", "Tesla M40 24GB", 24478, "53518", cc, cc},
+		{"TITAN RTX 24 GB", "Linux", "NVIDIA TITAN RTX", 24220, "57260", cc, ""},
+		{"A100 40 GB", "Linux", "NVIDIA A100-SXM4-40GB", 40536, "57260", cc, ""},
+		{"Quadro RTX 8000", "Linux", "Quadro RTX 8000", 48601, "57260", cc, ""},
+		{"Quadro RTX 5000, 16 GB", "Linux", "Quadro RTX 5000", 16384, "57260", cc, ""},
+		{"RTX 2080 Ti, 11 GB", "Linux", "NVIDIA GeForce RTX 2080 Ti", 11264, "57260", protocol.HostGPUMemory, protocol.HostGPUMemory},
+		{"Tesla T4, 15 GiB", "Linux", "Tesla T4", 15360, "57260", protocol.HostGPUMemory, protocol.HostGPUMemory},
+		{"Tesla P40 (6.1)", "Linux", "Tesla P40", 24576, "57260", cc, cc},
+		{"H100 (9.0)", "Linux", "NVIDIA H100 80GB HBM3", 81559, "57260", cc, cc},
+		{"V100, old driver", "Linux", "Tesla V100-SXM2-32GB", 32768, "47000", cc, protocol.HostDriver},
+		{"V100 on Windows: no app version there", "Microsoft Windows 11", "Tesla V100-SXM2-32GB", 32768, "57260", cc, protocol.HostPlatform},
+		{"RTX 4090: as before", "Linux", "NVIDIA GeForce RTX 4090", 24080, "57260", "", ""},
+		{"RTX 5090: as before", "Linux", "NVIDIA GeForce RTX 5090", 32607, "57086", "", ""},
+		{"RTX 2000 Ada (8.9, not an RTX 20)", "Linux", "NVIDIA RTX 2000 Ada Generation", 16380, "57260", "", ""},
+		{"RTX 3060, 12 GB: as before", "Linux", "NVIDIA GeForce RTX 3060", 12288, "57260", protocol.HostGPUMemory, protocol.HostGPUMemory},
+	} {
+		h := HostInfo{OS: c.os, Misc: misc(c.model, c.ramMB, c.driver)}
+		if got := classify(h, testVersions, before); got != c.want {
+			t.Errorf("%s, without the plan classes: %q, want %q", c.name, got, c.want)
+		}
+		// The plan classes alone are not enough: no app version for them yet.
+		if got := classify(h, testVersions, with); c.wantOld == "" && c.want != "" && got != protocol.HostPlatform {
+			t.Errorf("%s, plan classes without app versions: %q, want %q", c.name, got, protocol.HostPlatform)
+		}
+		if got := classify(h, versions, with); got != c.wantOld {
+			t.Errorf("%s, with the plan classes: %q, want %q", c.name, got, c.wantOld)
+		}
+	}
+	// A modern card does not fit the older generations' class, nor an older card a Blackwell one.
+	old, bw := with["cuda_std_old"], with["cuda_std_bw"]
+	for model, want := range map[string][2]bool{
+		"NVIDIA GeForce RTX 4080":        {true, true},
+		"NVIDIA GeForce RTX 5080":        {true, false},
+		"Tesla V100-PCIE-16GB":           {false, true},
+		"NVIDIA A100-SXM4-40GB":          {false, true},
+		"NVIDIA RTX 5000 Ada Generation": {true, true},
+	} {
+		if got := [2]bool{ccOutside(gpu{Model: model}, old), ccOutside(gpu{Model: model}, bw)}; got != want {
+			t.Errorf("%s outside cuda_std_old, cuda_std_bw: %v, want %v", model, got, want)
+		}
+	}
+	// So does one with a minimum only: no build has code for an H100.
+	if half := (PlanClass{Name: "half", MinCC: 806}); !ccOutside(gpu{Model: "NVIDIA H100 80GB HBM3"}, half) || ccOutside(gpu{Model: "NVIDIA GeForce RTX 4090"}, half) {
+		t.Error("a plan class with a minimum only: want the H100 outside and the RTX 4090 inside")
+	}
+	// A plan class with no compute capability at all stays closed to the named older cards.
+	if !ccOutside(gpu{Model: "Tesla V100-SXM2-32GB"}, PlanClass{Name: "open"}) || ccOutside(gpu{Model: "NVIDIA GeForce RTX 4090"}, PlanClass{Name: "open"}) {
+		t.Error("a plan class without bounds: want the V100 outside and the RTX 4090 inside")
 	}
 }
 

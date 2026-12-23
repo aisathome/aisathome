@@ -805,18 +805,41 @@ ver_ge() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" = "$2" ]]; }
 # info KEY: a value from the bundle's BUILD-INFO (key=value lines; read, never sourced).
 info() { sed -n "s/^$1=//p" "$here/BUILD-INFO" | head -n1; }
 
+# cap_cards CAPS: the cards of the compute capabilities CAPS, for a message ("RTX 30, RTX 40, RTX 50"). A
+# capability it has no name for is left out: the numbers are in the message too.
+cap_cards() {
+  local c names=""
+  for c in $1; do
+    case "$c" in
+      7.0) c="Tesla V100, TITAN V" ;;
+      7.5) c="RTX 20, TITAN RTX, Quadro RTX, T4" ;;
+      8.0) c="A100" ;;
+      8.6) c="RTX 30" ;;
+      8.9) c="RTX 40" ;;
+      12.0) c="RTX 50" ;;
+      *) continue ;;
+    esac
+    # Several cards under one capability: separate the capabilities with "; " then.
+    names="${names:+$names|}$c"
+  done
+  if [[ "$names" == *,* ]]; then printf '%s' "${names//|/; }"; else printf '%s' "${names//|/, }"; fi
+}
+
 # The prebuilt llama-server needs x86_64 with AVX2, glibc 2.35 or newer, and an NVIDIA
 # driver new enough for its CUDA version, on a GPU it was compiled for.
 check_bundle() {
-  local caps min min12 cuda out idx name drv cap n=0 missing
+  local caps min min12 cuda out idx name drv cap n=0 missing cards drivers
   caps="$(info compute_caps)" min="$(info min_driver)" min12="$(info min_driver_cc12)" cuda="$(info cuda_version)"
   [[ "$caps" =~ ^[0-9]+\.[0-9]+(\ [0-9]+\.[0-9]+)*$ && "$min" =~ ^[0-9]+(\.[0-9]+)+$ && "$min12" =~ ^[0-9]+(\.[0-9]+)+$ ]] ||
     die "$here/BUILD-INFO is incomplete; download the bundle again"
   echo "llama-server: prebuilt, llama.cpp $(info llama_cpp_tag) ($(info llama_cpp_commit | cut -c1-12)), CUDA $cuda, compute capability $caps" >&2
   [[ "$(uname -m)" = x86_64 ]] || die "the prebuilt bundle is for x86_64; this machine is $(uname -m). Build llama.cpp and use --llama-build."
   grep -qw avx2 /proc/cpuinfo || die "this CPU has no AVX2, which the prebuilt llama-server needs. Build llama.cpp and use --llama-build."
+  cards="$(cap_cards "$caps")" drivers="$min or newer"
+  # The RTX 50's driver minimum only in a bundle that has code for one.
+  [[ " $caps " != *" 12."* ]] || drivers="$min or newer; $min12 or newer for an RTX 50"
   command -v nvidia-smi >/dev/null ||
-    die "nvidia-smi not found: install the NVIDIA driver ($min or newer; $min12 or newer for an RTX 50) and reboot"
+    die "nvidia-smi not found: install the NVIDIA driver ($drivers) and reboot"
   out="$(nvidia-smi --query-gpu=index,name,driver_version,compute_cap --format=csv,noheader 2>&1)" ||
     die "nvidia-smi failed, so the NVIDIA driver is not working: $out"
   while IFS=, read -r idx name drv cap; do
@@ -826,7 +849,7 @@ check_bundle() {
     ver_ge "$drv" "$min" || die "NVIDIA driver $drv is too old for the prebuilt llama-server (CUDA $cuda): it needs $min or newer. Update the driver (Ubuntu: sudo ubuntu-drivers install, then reboot), or build llama.cpp yourself and use --llama-build."
     case " $caps " in
       *" $cap "*) ;;
-      *) die "GPU $idx ($name) has compute capability $cap; the prebuilt llama-server supports $caps (RTX 30, 40 and 50 series). Build llama.cpp for this GPU and use --llama-build." ;;
+      *) die "GPU $idx ($name) has compute capability $cap; the prebuilt llama-server supports $caps${cards:+ ($cards)}. Build llama.cpp for this GPU and use --llama-build." ;;
     esac
     if [[ "${cap%%.*}" -ge 12 ]] && ! ver_ge "$drv" "$min12"; then
       die "GPU $idx ($name) needs NVIDIA driver $min12 or newer; this machine has $drv. Update the driver, then reboot."

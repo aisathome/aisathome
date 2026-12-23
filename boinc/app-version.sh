@@ -12,7 +12,10 @@
 # job-windows-staging.xml); the two programs' physical names end in .exe, which Windows needs.
 # An AMD plan class (amd_big, amd_std) takes the Vulkan engine bundle of its platform
 # (aisathome-node-bundle-linux-amd64-vulkan.tar.xz, -windows-amd64-vulkan.tar.xz), any other the CUDA
-# one; the other three files are the same.
+# one; the other three files are the same. A plan class for the NVIDIA generations before the RTX 30
+# series (cuda_big_old, cuda_std_old: compute capability 7.0 to 8.0) takes, on Linux, the bundle built
+# for them (aisathome-node-bundle-linux-amd64-cuda-old.tar.xz) and, on Windows, the one Windows CUDA
+# bundle, whose engine those cards run from PTX.
 # Signing is offline, with the project's code-signing
 # key (BOINC's sign_executable on the offline machine; a <file>.sig beside each file): this
 # script never sees a key. Each file's physical name carries the first 12 hex digits of its
@@ -28,7 +31,7 @@
 # (expected-windows.sha256).
 set -euo pipefail
 
-usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 version="" wrapper="" node="" bundle="" out="" app=pilot plan=cuda_big beta=0 staging=0
 platform=x86_64-pc-linux-gnu
 while [[ $# -gt 0 ]]; do
@@ -77,14 +80,34 @@ for f in "$wrapper" "$node"; do
 done
 # The engine must be the plan class's: the wrong one would fail on every host, after the download.
 # Its BUILD-INFO says which it is, as the pilot reads it (bundles from before the field are CUDA's).
-cuda="$stem" backend=cuda
+cuda="$stem" backend=cuda old=0
 [[ "$plan" != amd_* ]] || { stem="$stem-vulkan"; backend=vulkan; }
+if [[ "$plan" =~ ^cuda_.*_old$ ]]; then
+  old=1
+  [[ "$platform" != x86_64-pc-linux-gnu ]] || stem="$stem-cuda-old"
+fi
 base="$(basename "$bundle")"
-[[ "$base" == "$stem"* && ( "$stem" != "$cuda" || "$base" != "$cuda-vulkan"* ) ]] ||
+# The name must be the stem's and no longer one's: the first CUDA bundle's name starts the others'.
+[[ "$base" == "$stem"* && ( "$stem" != "$cuda" || ( "$base" != "$cuda-vulkan"* && "$base" != "$cuda-cuda-old"* ) ) ]] ||
   { echo "--bundle must be $stem.tar.xz for $platform and plan class $plan" >&2; exit 2; }
 info="$(tar -xJOf "$bundle" --occurrence=1 "$stem/BUILD-INFO")" || { echo "$bundle: no $stem/BUILD-INFO in it" >&2; exit 2; }
 is="$(sed -n 's/^backend=//p' <<<"$info")"
 [[ "${is:-cuda}" = "$backend" ]] || { echo "$bundle holds a ${is:-cuda} engine; plan class $plan needs $backend" >&2; exit 2; }
+# The compute capabilities too: the engine has code for those its BUILD-INFO names (compute_caps), and
+# PTX, which the driver compiles, for those from ptx_from up (the Windows build). Every capability the
+# plan class lets in must be there: code for 7.x does not run on an 8.0 card, nor 8.x on a 12.0 one.
+if [[ $backend = cuda ]]; then
+  caps=" $(sed -n 's/^compute_caps=//p' <<<"$info" | head -n1) " ptx="$(sed -n 's/^ptx_from=//p' <<<"$info" | head -n1)"
+  need="8.6"
+  if [[ $old = 1 ]]; then need="7.0 7.5 8.0"; elif [[ "$plan" == *_bw ]]; then need="12.0"; fi
+  # A bundle from before the field says nothing: only the older generations' classes insist on it.
+  if [[ "$caps" != "  " || $old = 1 ]]; then
+    for c in $need; do
+      [[ "$caps" == *" $c "* ]] || { [[ "$ptx" =~ ^[0-9]+\.[0-9]+$ ]] && [[ "$(printf '%s\n%s\n' "$ptx" "$c" | sort -V | head -n1)" = "$ptx" ]]; } ||
+        { echo "$bundle has no code for compute capability $c (compute_caps=${caps# }ptx_from=$ptx); plan class $plan needs it" >&2; exit 2; }
+    done
+  fi
+fi
 
 dir="$out/$app/$version/${platform}__$plan"
 [[ ! -e "$dir" ]] || { echo "$dir exists; a published app version never changes" >&2; exit 1; }

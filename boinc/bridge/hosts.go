@@ -8,7 +8,8 @@
 // runs none of the bridge's pilots asked and got none, or did not want GPU work (its preferences, a
 // suspended client): the database cannot tell. host.misc (BOINC 8.2 and later; serialnum before) has each
 // GPU type's model, count, memory and driver, but no compute capability, so that is judged from the
-// card's name (ccOutside). The plan classes' thresholds come from the project's plan_class_spec.xml; a
+// card's name (ccOutside): an A100, a V100 or a TITAN RTX counts once the project has a plan class whose
+// compute capabilities include it. The plan classes' thresholds come from the project's plan_class_spec.xml; a
 // host passes a plan class if one card fits its memory, driver and compute capability and a released app
 // version of the bridge's apps for that class exists for the host's OS family. AMD cards count once the
 // file has AMD plan classes; integrated graphics, which those keep out by their speed (not in the
@@ -134,34 +135,60 @@ func gpuOf(h HostInfo, typ string) (gpu, bool) {
 	return gpu{}, false
 }
 
-// ccOld matches NVIDIA cards whose compute capability no CUDA build of the node's has kernels for, by name:
-// what the database cannot show (it has no compute capability). Data-centre and older cards with enough
-// memory: A100/A30/A800 (8.0), H100/H200/H800/GH200 (9.0), B100/B200/GB200 (10.0), V100/TITAN V (7.0),
-// Turing (7.5: T4, TITAN RTX, Quadro RTX, RTX 20), Pascal and older (P100, P40, Quadro P, GTX, Tesla K/M).
-// A name it does not know passes, so the report errs towards eligible.
-var ccOld = regexp.MustCompile(`(?i)\b(A100|A30|A800|H100|H200|H800|GH200|B100|B200|GB200|V100|TITAN V|TITAN RTX|T4|` +
-	`Quadro RTX|RTX 20[0-9]0|P100|P40|Quadro P[0-9]+|GTX|Tesla [KMP][0-9]+)\b`)
+// namedCC is the compute capability (BOINC's units: major*100+minor) of the NVIDIA cards that are not an RTX
+// 30, 40 or 50, by name: what the database cannot show (it has no compute capability). Data-centre and older
+// cards; the first match counts. No build of the node's has code for 9.0, 10.0 or anything below 7.0, and the
+// GTX cards (7.5 at most) all have too little memory.
+var namedCC = []struct {
+	re *regexp.Regexp
+	cc int
+}{
+	{regexp.MustCompile(`(?i)\b(B100|B200|B300|GB200|GB300)\b`), 1000},          // Blackwell data-centre
+	{regexp.MustCompile(`(?i)\b(H100|H200|H800|GH200)\b`), 900},                 // Hopper
+	{regexp.MustCompile(`(?i)\b(A100|A30|A800)\b`), 800},                        // Ampere data-centre (A10 and A40 are 8.6)
+	{regexp.MustCompile(`(?i)\b(TITAN RTX|Quadro RTX|RTX 20[6-8]0|T4)\b`), 705}, // Turing
+	{regexp.MustCompile(`(?i)\b(G?V100S?|TITAN V)\b`), 700},                     // Volta
+	{regexp.MustCompile(`(?i)\bG?P100\b`), 600},                                 // Pascal: Tesla P100, Quadro GP100
+	{regexp.MustCompile(`(?i)\b(P40|Quadro P[0-9]+|Tesla P[0-9]+)\b`), 601},     // Pascal
+	{regexp.MustCompile(`(?i)\bGTX\b`), 705},                                    // GTX 16 is 7.5, the others lower
+	{regexp.MustCompile(`(?i)\b(Quadro [KM][0-9]+|Tesla [KM][0-9]+)\b`), 502},   // Maxwell and Kepler
+}
 
-// blackwell: an RTX 50 or RTX PRO Blackwell card (compute capability 12.x); ada: the RTX 5000 Ada (8.9), whose
-// name looks like an RTX 50.
+// blackwell: an RTX 50 or RTX PRO Blackwell card (compute capability 12.x); ada: an RTX Ada card (8.9), whose
+// name may look like an RTX 20's or an RTX 50's (RTX 2000 Ada, RTX 5000 Ada).
 var (
 	blackwell = regexp.MustCompile(`(?i)\b(RTX 50[0-9]0|Blackwell)\b`)
 	ada       = regexp.MustCompile(`(?i)\bAda\b`)
 )
 
+// ccRange is the compute capability of card g, judged from its name, as a range, and whether the name is one of
+// namedCC's. A name it does not know is taken for an RTX 30 or 40 (8.6 to 8.9), so the report errs towards
+// eligible.
+func ccRange(g gpu) (lo, hi int, named bool) {
+	if ada.MatchString(g.Model) {
+		return 809, 809, false // the RTX 2000 to 6000 Ada, whose numbers look like older or newer cards'
+	}
+	for _, n := range namedCC {
+		if n.re.MatchString(g.Model) {
+			return n.cc, n.cc, true
+		}
+	}
+	if blackwell.MatchString(g.Model) {
+		return 1200, 1209, false
+	}
+	return 806, 809, false
+}
+
 // ccOutside says whether card g's compute capability, judged from its name, is outside [min, max] (0: no bound).
+// A card of namedCC fits only a plan class that sets both bounds: one that leaves either open is taken to be
+// for the cards the project's first CUDA build has code for, whatever it leaves unsaid (no build has code for
+// an H100, which a minimum of 8.6 alone would let in).
 func ccOutside(g gpu, c PlanClass) bool {
-	if ccOld.MatchString(g.Model) {
+	lo, hi, named := ccRange(g)
+	if named && (c.MinCC == 0 || c.MaxCC == 0) {
 		return true
 	}
-	bw := blackwell.MatchString(g.Model) && !ada.MatchString(g.Model)
-	switch {
-	case c.MinCC >= 1200 && !bw:
-		return true // a Blackwell class, and the card is not
-	case c.MaxCC > 0 && c.MaxCC < 1200 && bw:
-		return true
-	}
-	return false
+	return c.MinCC > hi || (c.MaxCC > 0 && c.MaxCC < lo)
 }
 
 // osFamily of a host's os_name or an app version's platform: "linux", "windows", "darwin", or "".

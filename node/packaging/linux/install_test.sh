@@ -1048,7 +1048,7 @@ if [[ "$(uname -m)" = x86_64 ]] && grep -qw avx2 /proc/cpuinfo; then
   check_gpus "0, NVIDIA GeForce RTX 4090, 580.95.05, 8.9" ok
   check_gpus "0, NVIDIA GeForce RTX 5090, 570.26, 12.0" ok
   check_gpus "0, NVIDIA GeForce RTX 5090, 565.57.01, 12.0" "needs NVIDIA driver 570.26 or newer; this machine has 565.57.01"
-  check_gpus "0, NVIDIA GeForce RTX 2080 Ti, 550.54.15, 7.5" "has compute capability 7.5; the prebuilt llama-server supports 8.6 8.9 12.0"
+  check_gpus "0, NVIDIA GeForce RTX 2080 Ti, 550.54.15, 7.5" "has compute capability 7.5; the prebuilt llama-server supports 8.6 8.9 12.0 (RTX 30, RTX 40, RTX 50). Build"
   check_gpus "0, NVIDIA H100 80GB HBM3, 550.54.15, 9.0" "compute capability 9.0"
   check_gpus "0, NVIDIA GeForce RTX 3090, 550.54.15, 8.6\n1, NVIDIA GeForce GTX 1080, 550.54.15, 6.1" "GPU 1 (NVIDIA GeForce GTX 1080) has compute capability 6.1"
   check_gpus "" "nvidia-smi lists no GPU"
@@ -1061,6 +1061,17 @@ if [[ "$(uname -m)" = x86_64 ]] && grep -qw avx2 /proc/cpuinfo; then
   # (A GPU the bundle was not built for; the tier still needs nvidia-smi.)
   run FAKE_GPUS="0, NVIDIA GeForce RTX 2080 Ti, 550.54.15, 7.5" -- --dry-run --node-id t --llama-build "$b"
   ok "bundle dir as --llama-build"; lacks "bundle dir as --llama-build" "prebuilt"
+  # The message names the cards of the bundle's own compute capabilities: a bundle built for the older
+  # generations takes those and says so to the others.
+  sed -i 's/^cuda_archs=.*/cuda_archs=70-real;75-real;80-real/; s/^compute_caps=.*/compute_caps=7.0 7.5 8.0/' "$b/BUILD-INFO"
+  check_gpus "0, Tesla V100-SXM2-32GB, 535.183.01, 7.0" ok
+  check_gpus "0, NVIDIA TITAN RTX, 550.54.15, 7.5" ok
+  check_gpus "0, NVIDIA A100-SXM4-40GB, 550.54.15, 8.0" ok
+  check_gpus "0, NVIDIA GeForce RTX 3090, 550.54.15, 8.6" "has compute capability 8.6; the prebuilt llama-server supports 7.0 7.5 8.0 (Tesla V100, TITAN V; RTX 20, TITAN RTX, Quadro RTX, T4; A100). Build"
+  check_gpus "0, NVIDIA GeForce GTX 1080, 550.54.15, 6.1" "has compute capability 6.1; the prebuilt llama-server supports 7.0 7.5 8.0"
+  sed -i 's/^compute_caps=.*/compute_caps=9.0/' "$b/BUILD-INFO"
+  check_gpus "0, NVIDIA GeForce RTX 3090, 550.54.15, 8.6" "the prebuilt llama-server supports 9.0. Build"
+  sed -i 's/^compute_caps=.*/compute_caps=8.6 8.9 12.0/' "$b/BUILD-INFO"
   sed -i '/^min_driver=/d' "$b/BUILD-INFO"
   run -- --dry-run --node-id t
   [[ $code -eq 1 ]] || fail "broken BUILD-INFO: exit $code, want 1"; has "broken BUILD-INFO" "BUILD-INFO is incomplete"

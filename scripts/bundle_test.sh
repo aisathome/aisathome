@@ -30,6 +30,11 @@ INFO
 # As in an unpacked older bundle used as LLAMA_DIR: the release must replace this line.
 echo "aisathome_version=v0.1.0" >> "$llama/BUILD-INFO"
 
+# The same for the older NVIDIA generations (CUDA_ARCHS="70-real;75-real;80-real").
+llamaold="$tmp/llama-old"
+cp -a "$llama" "$llamaold"
+sed -i 's/^cuda_archs=.*/cuda_archs=70-real;75-real;80-real/; s/^compute_caps=.*/compute_caps=7.0 7.5 8.0/' "$llamaold/BUILD-INFO"
+
 # A stand-in for fetch-llama's llama/ folder: llama-server.exe beside its DLLs.
 winllama="$tmp/winllama"
 mkdir -p "$winllama"
@@ -41,7 +46,7 @@ mkdir -p "$vk" "$winvk"
 printf '#!/bin/sh\n' > "$vk/llama-server"; chmod 0755 "$vk/llama-server"; : > "$vk/libllama.so.1.1.0"; ln -s libllama.so.1.1.0 "$vk/libllama.so.1"
 printf 'MZ' > "$winvk/llama-server.exe"; printf 'MZ' > "$winvk/ggml-vulkan.dll"
 
-LLAMA_DIR="$llama" WIN_LLAMA_DIR="$winllama" VULKAN_DIR="$vk" WIN_VULKAN_DIR="$winvk" ./scripts/build-release.sh v0.0.0-test "$tmp/dist" >/dev/null
+LLAMA_DIR="$llama" LLAMA_OLD_DIR="$llamaold" WIN_LLAMA_DIR="$winllama" VULKAN_DIR="$vk" WIN_VULKAN_DIR="$winvk" ./scripts/build-release.sh v0.0.0-test "$tmp/dist" >/dev/null
 b=aisathome-node-bundle-linux-amd64
 (cd "$tmp/dist" && sha256sum -c --quiet SHA256SUMS) || fail "SHA256SUMS does not match"
 grep -q " $b.tar.xz\$" "$tmp/dist/SHA256SUMS" || fail "no $b.tar.xz in SHA256SUMS"
@@ -71,6 +76,33 @@ if [[ "$(uname -m)" = x86_64 ]] && grep -qw avx2 /proc/cpuinfo; then
     [[ "$out" == *"$want"* ]] || fail "dry run lacks '$want': $out"
   done
 fi
+# The bundle for the older NVIDIA generations: the same layout under its own name, its own
+# BUILD-INFO, and an installer that takes the cards it was built for and no others.
+ob=aisathome-node-bundle-linux-amd64-cuda-old
+grep -q " $ob.tar.xz\$" "$tmp/dist/SHA256SUMS" || fail "no $ob.tar.xz in SHA256SUMS"
+mkdir "$tmp/o" && tar -xJf "$tmp/dist/$ob.tar.xz" -C "$tmp/o"
+od="$tmp/o/$ob"
+for f in install.sh bin/aisathome-node bin/llama-server; do [[ -x "$od/$f" ]] || fail "$ob: $f missing or not executable"; done
+grep -qx "compute_caps=7.0 7.5 8.0" "$od/BUILD-INFO" || fail "$ob: BUILD-INFO lacks compute_caps=7.0 7.5 8.0"
+grep -qx "aisathome_version=v0.0.0-test" "$od/BUILD-INFO" || fail "$ob: BUILD-INFO lacks the version"
+if [[ "$(uname -m)" = x86_64 ]] && grep -qw avx2 /proc/cpuinfo; then
+  ! out="$(PATH="$tmp/fake:$PATH" "$od/install.sh" --dry-run --node-id ci 2>&1)" || fail "$ob took an RTX 3090"
+  [[ "$out" == *"has compute capability 8.6; the prebuilt llama-server supports 7.0 7.5 8.0 (Tesla V100, TITAN V; RTX 20, TITAN RTX, Quadro RTX, T4; A100)"* ]] ||
+    fail "$ob on an RTX 3090: $out"
+  printf '#!/bin/sh\ncase "$*" in *memory.total*) echo "0, GPU-fake-0, Tesla V100-SXM2-32GB, 32768, 32500" ;; *query-compute-apps*) ;; *) echo "0, Tesla V100-SXM2-32GB, 535.183.01, 7.0" ;; esac\n' > "$tmp/fake/nvidia-smi"
+  out="$(PATH="$tmp/fake:$PATH" "$od/install.sh" --dry-run --node-id ci 2>&1)" || fail "$ob, dry run on a V100: $out"
+  [[ "$out" == *"GPU 0: Tesla V100-SXM2-32GB, driver 535.183.01, compute capability 7.0: supported"* ]] || fail "$ob on a V100: $out"
+  ! out="$(PATH="$tmp/fake:$PATH" "$d/install.sh" --dry-run --node-id ci 2>&1)" || fail "$b took a V100"
+  [[ "$out" == *"has compute capability 7.0; the prebuilt llama-server supports 8.6 8.9 12.0 (RTX 30, RTX 40, RTX 50)"* ]] || fail "$b on a V100: $out"
+fi
+# The first bundle is the same bytes whether the second one is built or not.
+LLAMA_DIR="$llama" ./scripts/build-release.sh v0.0.0-test "$tmp/dist1" >/dev/null
+cmp "$tmp/dist/$b.tar.xz" "$tmp/dist1/$b.tar.xz" || fail "$b.tar.xz differs when $ob is built too"
+[[ ! -e "$tmp/dist1/$ob.tar.xz" ]] || fail "$ob.tar.xz without LLAMA_OLD_DIR"
+# The second bundle must hold an engine for the older cards, not the first one's again.
+! o="$(LLAMA_DIR="$llama" LLAMA_OLD_DIR="$llama" ./scripts/build-release.sh v0.0.0-test "$tmp/dist2" 2>&1)" || fail "LLAMA_OLD_DIR took the first bundle's engine"
+[[ "$o" == *"names no compute capability from 7.0 to 8.0"* ]] || fail "LLAMA_OLD_DIR with the first engine: $o"
+
 # The Windows engine bundle (the BOINC pilot's engine.tar.xz on windows_x86_64): bin/ with the
 # build as fetch-llama unpacked it, BUILD-INFO from the pins, the licences; root-owned.
 wb=aisathome-node-bundle-windows-amd64
@@ -117,6 +149,43 @@ for n in "${nodes[@]}"; do
     compgen -G "$tmp/apps/pilot/1/${plat}__$pcn/aisathome-node-bundle-$os${sfx}_*.tar.xz" >/dev/null || fail "$pcn on $plat: no engine bundle laid out"
   done
 done
+# The plan classes for the older NVIDIA generations: on Linux their own bundle and no other, and the
+# other CUDA plan classes never take it; on Windows the one CUDA bundle, whose PTX those cards run.
+for pcn in cuda_big_old cuda_std_old; do
+  ! o="$(appv "$pcn" x86_64-pc-linux-gnu aisathome-node-linux-amd64 "$b.tar.xz")" || fail "$pcn took the first CUDA bundle"
+  [[ "$o" == *"--bundle must be $ob.tar.xz"* ]] || fail "$pcn, the first CUDA bundle: $o"
+  o="$(appv "$pcn" x86_64-pc-linux-gnu aisathome-node-linux-amd64 "$ob.tar.xz")" || fail "$pcn on Linux: $o"
+  compgen -G "$tmp/apps/pilot/1/x86_64-pc-linux-gnu__$pcn/${ob}_*.tar.xz" >/dev/null || fail "$pcn on Linux: no engine bundle laid out"
+  o="$(appv "$pcn" windows_x86_64 aisathome-node-windows-amd64.exe "$wb.tar.xz")" || fail "$pcn on Windows: $o"
+  compgen -G "$tmp/apps/pilot/1/windows_x86_64__$pcn/${wb}_*.tar.xz" >/dev/null || fail "$pcn on Windows: no engine bundle laid out"
+done
+! o="$(appv cuda_std x86_64-pc-linux-gnu aisathome-node-linux-amd64 "$ob.tar.xz")" || fail "cuda_std took the older generations' bundle"
+[[ "$o" == *"--bundle must be $b.tar.xz"* ]] || fail "cuda_std, the older generations' bundle: $o"
+# The first engine under the second bundle's name, and the second under the first's.
+for pair in "$b:$ob:cuda_std_old:7.0" "$ob:$b:cuda_std:8.6"; do
+  IFS=: read -r from to pcn cap <<<"$pair"
+  rm -rf "$tmp/re" && mkdir -p "$tmp/re/$to" && tar -xJOf "$tmp/dist/$from.tar.xz" "$from/BUILD-INFO" > "$tmp/re/$to/BUILD-INFO"
+  tar -cJf "$tmp/dist/$to.renamed.tar.xz" -C "$tmp/re" "$to"
+  ! o="$(appv "$pcn" x86_64-pc-linux-gnu aisathome-node-linux-amd64 "$to.renamed.tar.xz")" || fail "$pcn took $from by its name"
+  [[ "$o" == *"has no code for compute capability $cap"* ]] || fail "$pcn, renamed $from: $o"
+done
+# A bundle that lacks one of the capabilities its plan class lets in: 7.x code does not run on an A100,
+# nor 8.x code on an RTX 50. The Windows build's PTX covers them all.
+for tc in "$ob:cuda_big_old:7.0 7.5:8.0" "$b:cuda_big_bw:8.6 8.9:12.0"; do
+  IFS=: read -r to pcn has cap <<<"$tc"
+  rm -rf "$tmp/re" && mkdir -p "$tmp/re/$to" && printf 'backend=cuda\ncompute_caps=%s\n' "$has" > "$tmp/re/$to/BUILD-INFO"
+  tar -cJf "$tmp/dist/$to.part.tar.xz" -C "$tmp/re" "$to"
+  ! o="$(appv "$pcn" x86_64-pc-linux-gnu aisathome-node-linux-amd64 "$to.part.tar.xz")" || fail "$pcn took a bundle with only $has"
+  [[ "$o" == *"has no code for compute capability $cap"* ]] || fail "$pcn, a bundle with only $has: $o"
+done
+for pcn in cuda_big_bw cuda_std_bw; do
+  for n in "${nodes[@]}"; do
+    IFS=: read -r plat node os <<<"$n"
+    o="$(appv "$pcn" "$plat" "$node" "aisathome-node-bundle-$os.tar.xz")" || fail "$pcn on $plat: $o"
+  done
+done
+rm -rf "$tmp/re"
+
 # A bundle whose name says one backend and its BUILD-INFO another.
 t="aisathome-node-bundle-linux-amd64-vulkan"
 mkdir -p "$tmp/re/$t" && echo "backend=cuda" > "$tmp/re/$t/BUILD-INFO" && tar -cJf "$tmp/dist/$t.renamed.tar.xz" -C "$tmp/re" "$t"
