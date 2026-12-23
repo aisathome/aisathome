@@ -3,6 +3,7 @@
 # throwaway one, as administrator):
 #
 #   pwsh node/packaging/windows/installer_test.ps1 -Setup <AIsAtHome-node-setup-<version>.exe>
+#     [-SetupNext <the installer of a later version>]
 #
 # It seeds a config, as the setup page writes it, with an extra permission entry for Everyone;
 # installs; checks the service (virtual account, delayed automatic start, restart on failure,
@@ -14,11 +15,15 @@
 # and program gone, the data folder kept with only its documented files); installs again and
 # uninstalls with /PURGEDATA (data folder gone); then a fresh install without a config (the
 # service runs, "/" leads to the setup page, no engine runs, the tray shows "setup").
+# With -SetupNext, after the update: no rollback without a previous release, an update to that version,
+# `aisathome-node rollback` back to the first (installers kept, config and password unchanged), and a
+# second rollback forward again.
 #
 # SPDX-License-Identifier: Apache-2.0
-param([Parameter(Mandatory)][string]$Setup)
+param([Parameter(Mandatory)][string]$Setup, [string]$SetupNext = '')
 $ErrorActionPreference = 'Stop'
 $Setup = (Resolve-Path $Setup).Path
+if ($SetupNext) { $SetupNext = (Resolve-Path $SetupNext).Path }
 $name = 'aisathome-node'
 $app = Join-Path $env:ProgramFiles 'AIsAtHome'
 $exe = Join-Path $app 'aisathome-node.exe'
@@ -82,7 +87,30 @@ function Invoke-Logged([string]$file, [string[]]$argList) {
   if ($p.ExitCode -ne 0) { Fail "$file $argList`: exit code $($p.ExitCode)" }
 }
 
-function Install { Invoke-Logged $Setup @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') }
+function Install([string]$file = $Setup) { Invoke-Logged $file @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') }
+
+# The installed agent's version (`aisathome-node -version`).
+function Installed-Version { ((& $exe -version) | Out-String).Trim() }
+
+# Rollback runs `aisathome-node rollback`, which starts the previous installer and ends; it waits for
+# that installer (the process the command names) and for the service to answer.
+function Rollback {
+  $out = (& $exe rollback) | Out-String
+  if ($LASTEXITCODE -ne 0) { Fail "rollback: exit $LASTEXITCODE`: $out" }
+  Write-Host $out
+  if ($out -notmatch 'as process (\d+)') { Fail "rollback: no process in its output: $out" }
+  $p = Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue
+  if ($p) {
+    $null = $p.Handle   # keeps the handle, so the exit code stays readable after it ends
+    if (-not $p.WaitForExit(300000)) { Fail "the rollback's installer still runs after 5 minutes" }
+    if ($p.ExitCode -ne 0) { Fail "the rollback's installer: exit code $($p.ExitCode)" }
+  }
+  $rlog = Join-Path $app 'installers\rollback-setup.log'
+  if (-not (Select-String -Quiet -Path $rlog -Pattern 'Installation process succeeded')) {
+    Get-Content -Tail 60 $rlog; Fail "the rollback's installer did not succeed ($rlog)"
+  }
+  Check-Installed | Out-Null
+}
 
 function Uninstall([string[]]$extra) {
   Invoke-Logged (Join-Path $app 'unins000.exe') (@('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') + $extra)
@@ -186,6 +214,35 @@ $pid2 = Check-Installed
 if ($pid2 -eq $pid1) { Fail 'the update did not restart the service' }
 if ((Get-Content -Raw (Join-Path $data 'ui-password')) -ne $password) { Fail 'the update changed the password' }
 if ((Get-Content -Raw $cfg) -ne $config) { Fail 'the update changed the config' }
+
+if ($SetupNext) {
+  $installers = Join-Path $app 'installers'
+  $first = [IO.Path]::GetFileName($Setup); $next = [IO.Path]::GetFileName($SetupNext)
+  $v1 = Installed-Version
+  Write-Host '== rollback with no previous release refused'
+  $out = (& $exe rollback 2>&1) | Out-String
+  if ($LASTEXITCODE -eq 0 -or $out -notmatch 'no previous release') { Fail "rollback without a previous release: exit $LASTEXITCODE`: $out" }
+  if (-not (Test-Path (Join-Path $installers $first))) { Fail "the installer did not keep itself in $installers" }
+
+  Write-Host '== update to the next version, roll back, roll forward'
+  Install $SetupNext
+  Check-Installed | Out-Null
+  $v2 = Installed-Version
+  if ($v2 -eq $v1) { Fail "the next installer left version $v2" }
+  if ((Get-Content -Raw (Join-Path $installers 'previous.txt')).Trim() -ne $first) { Fail "previous.txt does not name $first" }
+  Rollback
+  if ((Installed-Version) -ne $v1) { Fail "after rollback: $(Installed-Version), want $v1" }
+  if ((Get-Content -Raw (Join-Path $installers 'previous.txt')).Trim() -ne $next) { Fail "after rollback: previous.txt does not name $next" }
+  if ((Get-Content -Raw (Join-Path $data 'ui-password')) -ne $password) { Fail 'the rollback changed the password' }
+  if ((Get-Content -Raw $cfg) -ne $config) { Fail 'the rollback changed the config' }
+  Rollback
+  if ((Installed-Version) -ne $v2) { Fail "after the second rollback: $(Installed-Version), want $v2" }
+  $ids = Identities $installers
+  if (-not (Same $ids @('NT AUTHORITY\SYSTEM', 'BUILTIN\Administrators', 'BUILTIN\Users'))) { Fail "$installers allows $($ids -join ', ')" }
+  if ((Get-Acl $installers).Owner -ne 'BUILTIN\Administrators') { Fail "$installers is owned by $((Get-Acl $installers).Owner)" }
+  $kept = @(Get-ChildItem -Name $installers -Filter '*.exe' | Sort-Object)
+  if (-not (Same $kept @($first, $next))) { Fail "kept installers: $($kept -join ', '); want $first, $next" }
+}
 
 Write-Host '== service stop disables (a queued restart must not start it during an update)'
 & $exe service stop

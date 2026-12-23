@@ -9,6 +9,9 @@
 ; unins000.exe /VERYSILENT /SUPPRESSMSGBOXES, which keeps the data folder; add /PURGEDATA to
 ; delete it too. Setup exits with 10 when the files are installed but the service could not be
 ; set up or started (the log says why).
+; Rollback: Setup keeps a copy of itself in {app}\installers (KeepInstaller), and the last one before it
+; whose install set the service up and saw the agent answer; `aisathome-node rollback` (as
+; administrator) runs that one silently (node/rollback). The folder is for administrators only.
 ;
 ; SPDX-License-Identifier: Apache-2.0
 
@@ -56,6 +59,8 @@ SetupIconFile=aisathome.ico
 VersionInfoVersion={#FileVersion}
 VersionInfoProductVersion={#FileVersion}
 SetupLogging=yes
+; One Setup at a time (an update and a rollback must not prune each other's kept installers).
+SetupMutex=AIsAtHomeNodeSetup,Global\AIsAtHomeNodeSetup
 
 [Files]
 Source: "{#NodeExe}"; DestDir: "{app}"; DestName: "aisathome-node.exe"; Flags: ignoreversion
@@ -69,6 +74,10 @@ Source: "THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 #ifdef EngineDir
 Source: "{#EngineDir}\*"; DestDir: "{app}\engine"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
+
+[UninstallDelete]
+; The kept installers (KeepInstaller): copies made by Setup, so not in its uninstall log.
+Type: filesandordirs; Name: "{app}\installers"
 
 [InstallDelete]
 ; Before the tray (v0.4.x): the Start-menu entry was an Internet shortcut.
@@ -144,6 +153,121 @@ begin
       '). Stop it in the Services window, then run Setup again.';
 end;
 
+(* One of the installers folder's name files (current.txt, previous.txt): '' when missing. *)
+function ReadName(const FileName: String): String;
+var
+  S: AnsiString;
+begin
+  Result := '';
+  if LoadStringFromFile(FileName, S) then
+    Result := Trim(String(S));
+end;
+
+(* Runs a program hidden and logs its exit code; True when it ran and exited with 0. *)
+function RunLogged(const Exe, Params: String): Boolean;
+var
+  Code: Integer;
+begin
+  if not Exec(Exe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Code := -1;
+  Log(Exe + ' ' + Params + ': exit code ' + IntToStr(Code));
+  Result := Code = 0;
+end;
+
+(* Gives Dir and everything in it to administrators and SYSTEM alone (users may read): a rollback runs its
+   installers as administrator, and the program folder may be one other accounts can write to. *)
+function SecureDir(const Dir: String): Boolean;
+var
+  Icacls: String;
+begin
+  Icacls := ExpandConstant('{sys}\icacls.exe');
+  (* The folder's own list (inheritance flags apply to folders only: on a file they leave it with an empty
+     list), then its files inherit it (/reset; exits non-zero while the folder is empty), then the owner. *)
+  Result := RunLogged(Icacls, '"' + Dir + '" /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F ' +
+      '*S-1-5-18:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX /Q');
+  RunLogged(Icacls, '"' + Dir + '\*" /reset /T /C /Q');
+  Result := Result and RunLogged(Icacls, '"' + Dir + '" /setowner *S-1-5-32-544 /T /C /Q');
+end;
+
+(* The agent answers on its page's port: `status -json` exits 0 (connected) or 1 (not connected), 3 while
+   nothing answers. Waits up to Seconds. *)
+function AgentAnswers(Seconds: Integer): Boolean;
+var
+  I, Code: Integer;
+begin
+  Result := False;
+  for I := 1 to Seconds do
+  begin
+    Code := RunNode(ExpandConstant('{app}\aisathome-node.exe'), 'status -json');
+    if (Code = 0) or (Code = 1) then
+    begin
+      Result := True;
+      Exit;
+    end;
+    Sleep(1000);
+  end;
+end;
+
+(* Keeps this installer for a rollback (node/rollback): a copy in the installers folder, named in
+   current.txt. previous.txt names the last installer before it whose install set the service up and saw
+   the agent answer (Passed, kept as <name>.ok): the installer that ran before becomes previous only if it
+   had. Only those two are kept. Run from that folder (a rollback), Setup copies nothing, and the installer
+   rolled away from becomes previous. When a copy or a write fails, nothing is deleted. *)
+procedure KeepInstaller(Passed: Boolean);
+var
+  Dir, Me, Src, Cur, Prev, Name: String;
+  Rec: TFindRec;
+  Copied, Written: Boolean;
+begin
+  Dir := ExpandConstant('{app}\installers');
+  Me := 'AIsAtHome-node-setup-{#AppVersion}.exe';
+  Src := ExpandConstant('{srcexe}');
+  if not ForceDirectories(Dir) or not SecureDir(Dir) then
+  begin
+    Log('KeepInstaller: cannot make ' + Dir + ' for administrators only: no rollback to this release');
+    Exit;
+  end;
+  Cur := ReadName(Dir + '\current.txt');
+  Prev := ReadName(Dir + '\previous.txt');
+  Copied := True;
+  if CompareText(RemoveBackslashUnlessRoot(ExtractFileDir(Src)), Dir) <> 0 then
+  begin
+    Copied := FileCopy(Src, Dir + '\' + Me, False);
+    if not Copied then
+      Log('KeepInstaller: cannot copy ' + Src + ' to ' + Dir + ': no rollback to this release');
+  end;
+  if (Cur <> '') and (CompareText(Cur, Me) <> 0) and FileExists(Dir + '\' + Cur + '.ok') and
+      FileExists(Dir + '\' + Cur) then
+    Prev := Cur;
+  if CompareText(Prev, Me) = 0 then
+    Prev := '';
+  DeleteFile(Dir + '\' + Me + '.ok');
+  Written := True;
+  if Passed and Copied then
+    Written := SaveStringToFile(Dir + '\' + Me + '.ok', '', False);
+  Written := Written and SaveStringToFile(Dir + '\current.txt', Me, False);
+  if Prev <> '' then
+    Written := Written and SaveStringToFile(Dir + '\previous.txt', Prev, False)
+  else if FileExists(Dir + '\previous.txt') then
+    Written := Written and DeleteFile(Dir + '\previous.txt');
+  if Written and Copied and FindFirst(Dir + '\*', Rec) then
+  try
+    repeat
+      Name := Rec.Name;
+      if ((Rec.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0) and (CompareText(Name, Me) <> 0) and
+          (CompareText(Name, Me + '.ok') <> 0) and (CompareText(Name, 'current.txt') <> 0) and
+          (CompareText(Name, 'previous.txt') <> 0) and (CompareText(Name, 'rollback-setup.log') <> 0) and
+          ((Prev = '') or ((CompareText(Name, Prev) <> 0) and (CompareText(Name, Prev + '.ok') <> 0))) then
+        DeleteFile(Dir + '\' + Name);
+    until not FindNext(Rec);
+  finally
+    FindClose(Rec);
+  end;
+  (* The files written above, for administrators only as well. *)
+  SecureDir(Dir);
+  Log('KeepInstaller: current ' + Me + ', previous ' + Prev);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Code: Integer;
@@ -157,6 +281,7 @@ begin
       SuppressibleMsgBox('The AIs@home node service could not be set up or started (exit code ' +
         IntToStr(Code) + '). Setup''s log has the details.', mbError, MB_OK, IDOK);
     end;
+    KeepInstaller((not ServiceFailed) and AgentAnswers(60));
   end;
 end;
 
