@@ -7,6 +7,192 @@ and **(site)** are live on aisathome.org once deployed.
 
 ## [Unreleased]
 
+## [v0.12.0] — 2026-12-24
+
+This release adds a second CUDA engine bundle for Linux,
+`aisathome-node-bundle-linux-amd64-cuda-old.tar.xz`, for NVIDIA cards older than the RTX 30 series
+(Tesla V100, TITAN RTX and Quadro RTX, A100); BOINC app versions for those cards are made from it. A
+Windows node can roll back its last update, a node's errors carry a code, and a BOINC task on a card
+that ran out of memory is postponed with the reason instead of ending as an error. The rest is in
+the gateway: more of the node checks on the operations page, a full-context probe in the model
+check, and budgets in tokens for science projects. The engine (llama.cpp) and the model files are
+the same as in v0.11.0, and the bundle for RTX 30, 40 and 50 cards is built from the same inputs, so
+an update downloads nothing large. Nothing changes for a node that is already installed and serving,
+and no setting needs to change.
+
+### Added
+
+- **The usage record says how much of an answer copies its own prompt.** Each answer that can earn
+  credit records `signals.copy`: its words, the words inside an 8-word run that also occurs in the
+  prompt, and the longest such stretch; numbers only, no text. `accounts node-checks` sums it per
+  node and compares each node's output length with other accounts' answers on the same traffic. It
+  changes no credit. (gateway)
+- **An engine bundle for NVIDIA cards older than the RTX 30 series.** A release now also builds
+  `aisathome-node-bundle-linux-amd64-cuda-old.tar.xz`: the same `llama-server`, compiled for compute
+  capability 7.0, 7.5 and 8.0 (Tesla V100, TITAN RTX and Quadro RTX, A100), which the first bundle
+  has no code for. `boinc/app-version.sh` pairs it with the new plan classes `cuda_big_old` and
+  `cuda_std_old`, and the bridge's host report counts such a card once the project has those plan
+  classes and an app version for them. The bundle for RTX 30, 40 and 50 cards is built from the
+  same inputs as before and stays the same size. No such card has run a task yet: the speed floor of
+  12 tokens/s applies to them as to every card. (node)
+- **The installer names the cards its bundle was built for.** A card of another generation was told
+  "RTX 30, 40 and 50 series" whatever the bundle held; the message now follows the bundle's
+  `BUILD-INFO`. (node)
+- **The model check can probe a node's full context once.** With `model_check.capacity`, a node's
+  first request after it connects (on BOINC: once per host, agent version and model) is a prompt that
+  fills its tier's context, with a random code early in it that the answer must give back. It shows
+  that the card serves the tier's context, which a smaller model file on a smaller card cannot. The
+  result, the prompt's size and the prefill time are on the operations page and in `accounts
+  model-check`; it observes only, and `capacity.withhold` (off) would let a fail count towards the
+  model check's withholding. (gateway)
+- **The node checks by host class.** The operations page has a card "By host class", and
+  `aisathome-gateway accounts host-classes` the same over days: answers, failed answer checks by
+  rule, model-check verdicts, KL and flips, and output tok/s per model file, backend, OS, card
+  memory, card and engine. Every class is reported, never checked, and chooses nothing; the
+  command can join an operator's host file for what the gateway is not told (a pilot's OS and card).
+  (gateway)
+- **The gateway keeps the hardware class of each BOINC pilot's machine.** After a bind, the BOINC
+  bridge posts what BOINC knows of the host (plan class, app version, platform, OS and version,
+  each card's model, count, memory and driver, and the client's version) to a new connector call,
+  `POST /v1/connectors/{id}/pilots/{pid}/reported-host`. The gateway stores it cleaned on the
+  pilot's record and shows it as `reported_host`: reported by the connector, not checked, and used
+  for display only. The host classes (the operations page's card "By host class" and `accounts
+  host-classes`) read a pilot's OS, platform, plan class, app version, card and card memory from it;
+  in the host file, a node's line still wins over it, and it over a host's line. Either side works
+  with an older other side, and the offline command reads a science database from before it.
+  (gateway) (docs)
+- **A node's errors carry a code.** An `error` frame now says why the request failed as a fixed
+  code (`context_length_exceeded`, `engine_unreachable`, `engine_stalled`, `engine_stream_ended`,
+  `engine_status` with the engine's HTTP status, `paused`, `cancelled`, `internal`), and `hello`
+  and `welcome` list the optional features each side supports. The gateway goes by the code and
+  reads the text only from nodes without one, so both reach the same category; the text is
+  unchanged for older gateways. No new protocol version: older nodes and gateways ignore the new
+  fields. (node, gateway)
+- **Checks and rules on the operations page.** A card lists every answer check (speed,
+  reasoning budget, max_tokens) and the model check with its mode, its limits as the gateway
+  loaded them, what it would catch, and over the last 7 days the answers checked and flagged with
+  their distinct nodes and accounts. For the speed rule it adds a what-if at other rates, the share
+  of answers inside the burst and the highest rate an answer needed; for the model check, the nodes
+  checked and never checked and the probes never answered. `aisathome-gateway accounts rules
+  [days] [-rates 150,200,250]` prints the same. Nothing changes a mode or limit. (gateway)
+- **The prove2me pages show a running task's tokens against its budget**, for example "120k of
+  360k tokens", in the table of every task and in each leaf's task table: what the task has written
+  so far (the gateway's live count) against its label `budget_tokens`, which a scaffold that caps
+  its tasks in tokens writes on each task. Nothing changes for a task without the label. (site)
+- **A project's status can state a round's budget in generated tokens.** An attempt in the status a
+  science project posts may carry `used_tokens` and `budget_tokens` beside its minutes. The
+  operations page shows them, estimates the end from whichever of steps, time and tokens runs out
+  first, and the budget warning also fires at 80% of the tokens with under half the steps. A status
+  without the two fields reads as before. (gateway)
+- **A Windows node can roll back its last update.** The installer keeps a copy of itself and of
+  the last installer before it that set the service up, in `installers\` in the program folder.
+  `aisathome-node rollback`, run as administrator, runs that previous installer silently; it
+  keeps the settings, token, password and model, and running it again goes forward. Nodes
+  installed before this release have nothing to roll back to until their next update. (node)
+
+### Changed
+
+- **BOINC credit becomes final 6 hours after a pilot ends, not 24.** The project's BOINC connector
+  now sets a 6-hour hold; the gateway's default for a connector stays a day. The node pages and the
+  credit, gateway and model check documents say so. (site) (docs)
+- **The account page states each connector's own credit hold.** The hint under a connector's pilots
+  said 24 hours whatever the connector's `credit_hold_minutes`. (gateway)
+- **A late resubmission no longer reopens a finished campaign.** A project's `campaign_auto_finish`
+  takes `keep_finished_roles`, task roles whose new tasks never reopen a finished campaign
+  (prove2me: `["submit"]`). The campaign keeps its status and end date; when the project posts the
+  submission's verdict as an external result, the campaign's result counts still go up. A late
+  proof task still reopens its campaign. Without the setting nothing changes. (gateway)
+
+### Fixed
+
+- **A host's first BOINC task is no longer cancelled while its model still downloads.** The
+  bridge cancels a pilot that BOINC sent but that never connected, and its clock runs from the
+  send, so the client's download of the 13-14 GB model counts. A host that never ran a task of
+  the pilot's app now gets `first_unconnected_minutes` (6 hours) instead of `unconnected_minutes`
+  (2 hours, unchanged for hosts that ran one); at about 15 Mbit/s the download alone takes 2 hours.
+  Such a pilot stops counting as supply 30 minutes after its bind as before, but holds one of the
+  connector's `max_pilots` for up to 6 hours instead of 2. (bridge)
+- **The model check reaches busy BOINC hosts.** A pilot whose slots are always busy, with requests
+  waiting for it, used to get at most one probe prompt per connection. A due prompt now takes the
+  next slot one of its requests frees after a random count of 0 to 4 finished requests (or after 30
+  minutes), and waiting requests wait for it. A pilot's first request is a probe only one time in 5.
+  (gateway)
+- **The model check reaches BOINC pilots.** A probe no longer waits for requests that the node could
+  not serve. A pilot is checked per BOINC host: the host's next pilot continues an unfinished check
+  and inherits the host's result, and a probe due when a pilot connects is its first request, which
+  waiting requests wait for. A host's pilots share one record (`host:<connector>/<host>` in
+  `accounts model-check`, its latest pilot on the operations page); nodes that are no pilot are
+  checked as before. (gateway)
+- **A card that runs out of memory while the model loads says so.** When other programs held the
+  card's memory, the engine failed to load the model three times and the task ended with "the engine
+  kept failing before the pilot could serve (last: exit status 1)". The pilot now stops at the first
+  such failure (CUDA or Vulkan), says how much of the card's memory other programs hold, and asks
+  BOINC to postpone the task for an hour instead of ending it as an error. A slow card's message
+  now reads the same way: what happened, what other programs hold, and what became of the task.
+  (node)
+- **On Windows, a BOINC task on a card below the speed floor is postponed, not failed.** Such a task
+  used to end as an error, and BOINC then gave the computer fewer tasks a day. The client now shows
+  "Postponed" with the reason and runs the task again when the card is due for its next test, as on
+  Linux since v0.11.0. (node)
+- **A BOINC project folder that is a link no longer stops the pilot.** When the project folder, or
+  a folder above it, was moved to another drive and left as a link or a Windows junction, every
+  task ended within seconds with "project folder: The system cannot find the path specified." The
+  pilot now opens the folder as BOINC names it, still reads nothing outside it, and when the folder
+  cannot be opened says to move it back or reset the project. (node)
+- **The rules card counts what each rule can check.** The max-tokens rule's answers are only those
+  the gateway counted itself; a live answer with thinking on counts for the reasoning budget even
+  when it thought nothing; the speed what-if decides each rate as the check does, so the two agree
+  at the exact limit; `accounts rules` skips an overlong usage log line instead of stopping. (gateway)
+
+### Known issues
+
+- **The bundle for older NVIDIA cards is new and untested on such a card.** It has been built and
+  packed, but it has not yet run on a Tesla V100, a TITAN RTX, a Quadro RTX or an A100, so their
+  speed is unknown; the speed floor of 12 tokens/s applies to them as to every card. It is for BOINC
+  on Linux only: the Linux installer and the Windows app are for RTX 30, 40 and 50 cards as before.
+  (node)
+- **AMD cards are in BOINC only.** The Linux installer and the Windows app support NVIDIA cards
+  only. (node)
+- **The Windows installer is still not code-signed.** SmartScreen, Defender or the browser may warn
+  when you download or start it. Check its SHA-256 against `SHA256SUMS`, then choose **More info →
+  Run anyway**. (node)
+- **A Windows node installed before this release cannot roll back yet.** It keeps a previous
+  installer only from its next update on. (node)
+- **The BOINC pilot's changes need new app versions.** A BOINC project serves them only once it
+  publishes new app versions made with `boinc/app-version.sh` from this release's files. (node)
+
+### Updating a node
+
+A node that serves today has nothing to do: the update is optional, and it changes neither the engine
+nor the model.
+
+**Linux:** run the one-line install again; it finds the installed node and updates it, keeping its
+settings, token, model file and start at boot:
+
+```
+curl -fsSL https://aisathome.org/node.sh | sh
+```
+
+Or by hand:
+
+```
+u=https://github.com/aisathome/aisathome/releases/download/v0.12.0
+curl -fLO $u/aisathome-node-bundle-linux-amd64.tar.xz && curl -fLO $u/SHA256SUMS \
+  && grep ' aisathome-node-bundle-linux-amd64.tar.xz$' SHA256SUMS | sha256sum -c - \
+  && tar -xJf aisathome-node-bundle-linux-amd64.tar.xz \
+  && cd aisathome-node-bundle-linux-amd64 && sudo ./install.sh
+```
+
+The model files are unchanged, so nothing large is downloaded.
+
+**Windows:** download `AIsAtHome-node-setup-v0.12.0.exe` (or `AIsAtHome-node-setup.exe`, the same
+file) and `SHA256SUMS` from the release, check the hash (`Get-FileHash
+AIsAtHome-node-setup-v0.12.0.exe` in PowerShell), and run it over the installed node. From this
+release on, `aisathome-node rollback` goes back to the installer before the last update.
+
+**BOINC volunteers** have nothing to install: the project publishes new app versions and the BOINC
+client fetches them.
+
 ## [v0.11.0] — 2026-12-20
 
 The speed floor is now 12 tokens a second after a long prompt, down from 20, and it is the same for the
@@ -2132,7 +2318,8 @@ https://aisathome.org/node/
 
 **Full changelog:** https://github.com/aisathome/aisathome/commits/v0.1.0
 
-[Unreleased]: https://github.com/aisathome/aisathome/compare/v0.11.0...main
+[Unreleased]: https://github.com/aisathome/aisathome/compare/v0.12.0...main
+[v0.12.0]: https://github.com/aisathome/aisathome/compare/v0.11.0...v0.12.0
 [v0.11.0]: https://github.com/aisathome/aisathome/compare/v0.10.0...v0.11.0
 [v0.10.0]: https://github.com/aisathome/aisathome/compare/v0.9.0...v0.10.0
 [v0.9.0]: https://github.com/aisathome/aisathome/compare/v0.8.0...v0.9.0
