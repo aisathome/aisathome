@@ -830,8 +830,8 @@ func (l *lockedBuffer) String() string {
 	return l.b.String()
 }
 
-// End to end, for each case and an old and a new node: the request fails with the same failure
-// kind, and the node's text reaches neither the client nor the log. The new node's text says
+// End to end, for each case and an old and a new node: the request fails with the same HTTP status
+// and failure kind, and the node's text reaches neither the client nor the log. The new node's text says
 // nothing the gateway can read, so its code must reach the relay.
 func TestNodeErrorCodesEndToEnd(t *testing.T) {
 	const secret = "SECRET-PROMPT-TEXT"
@@ -858,7 +858,19 @@ func TestNodeErrorCodesEndToEnd(t *testing.T) {
 				r := &redoRig{t: t, g: g, srv: srv, then: answer, got: map[string]int{},
 					first: func(n *redoNode, id string) { m.ReqID = id; n.write(m) }}
 				r.node("a", "node-token", false)
-				_, body := r.post(redoBody)
+				code, body := r.post(redoBody)
+				// The same answer for both: a context error is the client's (400, OpenAI's code, no
+				// retry), any other failure the gateway's, once no node is left to redo it on.
+				wantCode := http.StatusBadGateway
+				if c.want == "context_length_exceeded" {
+					wantCode = http.StatusBadRequest
+					if !strings.Contains(body, `"code":"context_length_exceeded"`) {
+						t.Errorf("no context error code in the answer: %s", body)
+					}
+				}
+				if code != wantCode {
+					t.Errorf("HTTP %d, want %d: %s", code, wantCode, body)
+				}
 				if strings.Contains(body, secret) {
 					t.Fatalf("the client got the node's text: %s", body)
 				}
