@@ -169,6 +169,12 @@ const (
 	// probe's default deadline does: stopped then, it is judged on what came if that covers the
 	// reference, else it has no answer.
 	mcStayDeadline = 240 * time.Second
+	// mcStayK and mcStayAfter: a pilot's due probe that finds no slot it may take (its slots busy, or a
+	// request waiting that could use it) stays (stayClaim) once the pilot has finished a number of
+	// requests drawn from 0 to mcStayK since, or once it has waited mcStayAfter. At its connection the
+	// same draw decides, so its first request is a probe one time in mcStayK+1.
+	mcStayK     = 4
+	mcStayAfter = 30 * time.Minute
 	// mcGap: a results file last saved longer ago than this was left by a check that was off.
 	mcGap = 24 * time.Hour
 	// ModelCheckFile is the result file in state_dir.
@@ -385,8 +391,22 @@ type modelChecker struct {
 	capCfg     *capprobe.Config
 	capRunning map[string]string
 	capHolding map[string]bool
-	dirty      bool
-	rng        *rand.Rand
+	// stayWait: record key: a due probe of a pilot that found no slot (mcTick), or that its connection
+	// did not take (firstClaim), waiting to stay (stayDue). drawStay draws its count, from 0 to mcStayK
+	// (mc.rng); tests replace it.
+	stayWait map[string]*mcWait
+	drawStay func() int
+	dirty    bool
+	rng      *rand.Rand
+}
+
+// mcWait is a due probe waiting to stay on pilot node: once node has finished need requests from its
+// count base (nodeConn.realDone), or since plus mcStayAfter has passed.
+type mcWait struct {
+	node  *nodeConn
+	base  uint64
+	need  int
+	since time.Time
 }
 
 func (mc *modelChecker) now() time.Time {
@@ -421,7 +441,8 @@ func newModelChecker(cfg ModelCheckConfig, stateDir string, log *slog.Logger) (*
 		lastSet: map[string]*mcRef{}, capRunning: map[string]string{}, capHolding: map[string]bool{},
 		cover: defaultCoverShare, log: log,
 		next: map[string]time.Time{}, pending: map[string][]mcAnswer{}, running: map[string]bool{}, retry: map[string]bool{}, pilotLast: map[string]time.Time{},
-		rng: rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))}
+		stayWait: map[string]*mcWait{}, rng: rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))}
+	mc.drawStay = func() int { return mc.rng.IntN(mcStayK + 1) }
 	if cfg.CoverShare != nil {
 		if *cfg.CoverShare < 0 || *cfg.CoverShare > 1 {
 			return nil, fmt.Errorf("model_check: cover_share %v: want 0 to 1", *cfg.CoverShare)
@@ -1016,6 +1037,10 @@ func (g *Gateway) mcTick() {
 	}
 	live, liveKey := map[string]bool{}, map[string]bool{} // node ids, record keys
 	missed := map[string]bool{}                           // record keys due that found no slot in this tick
+	conns := make(map[*nodeConn]bool, len(nodes))         // the nodes connected now (stayDue)
+	for _, n := range nodes {
+		conns[n] = true
+	}
 	for _, n := range nodes {
 		live[n.id] = true
 		if !mc.checks(n) {
@@ -1072,6 +1097,28 @@ func (g *Gateway) mcTick() {
 		}
 		// The shaped set where its project's requests may go, else the format-1 one.
 		r := g.mcReserve(n, model, first, fallback, true, false)
+		stay, counting := false, false
+		if done, ok := n.stayable(); ok && r == nil && g.mcReserve(n, model, first, fallback, false, true) != nil {
+			stay, counting = mc.stayDue(n, key, done, conns, now)
+		} else if r == nil {
+			// n may not get the probe now (still registering, paused): a wait of its own (its
+			// connection's draw) holds, and its first free slot must not be put off past its idle rule.
+			counting = mc.waitsOn(key, n)
+		}
+		if counting { // its wait counts n's requests: looked at again at the next tick, not backed off
+			continue
+		}
+		if stay {
+			// A pilot that may get requests, but whose slots are busy or wanted, and whose probe has
+			// waited its count: the probe takes the next slot (stayClaim), as at a connection.
+			c := &mcClaim{model: model, key: key, s: s, first: first, fallback: fallback}
+			g.bg.Add(1)
+			go func() {
+				defer g.bg.Done()
+				(&nodeHandshake{g: g}).probeFirst(n, mc.stayClaim(n, c, g.stop))
+			}()
+			continue
+		}
 		if r == nil { // busy, paused, held or wanted by a request waiting for it: soon again (after the loop:
 			missed[key] = true // another pilot of its host may have a free slot)
 			continue
@@ -1086,6 +1133,7 @@ func (g *Gateway) mcTick() {
 		id := mc.pickPromptLocked(key, s, r)
 		mc.running[key] = true
 		delete(mc.retry, key)
+		delete(mc.stayWait, key)
 		mc.dirty = true
 		mc.mu.Unlock()
 		g.bg.Add(1)
@@ -1096,7 +1144,10 @@ func (g *Gateway) mcTick() {
 	}
 	mc.mu.Lock()
 	for key := range missed {
-		if !mc.running[key] {
+		// A key with a wait to stay (a pilot's connection's draw, or a busy pilot's count) is not put
+		// off: the wait may have begun after this tick's look at it, or belong to another pilot of the
+		// host, and the probe must go at that pilot's first free slot.
+		if !mc.running[key] && mc.stayWait[key] == nil {
 			mc.next[key] = now.Add(30*time.Second + time.Duration(mc.rng.Int64N(int64(60*time.Second))))
 			mc.retry[key] = true // still due at a pilot's connection meanwhile
 		}
@@ -1117,6 +1168,7 @@ func (g *Gateway) mcTick() {
 		delete(mc.next, key)
 		delete(mc.pending, key)
 		delete(mc.retry, key)
+		delete(mc.stayWait, key)
 	}
 	for id := range mc.lastSet {
 		if !live[id] {
@@ -1215,6 +1267,19 @@ func (mc *modelChecker) firstClaim(n *nodeConn, held func() bool) *mcClaim {
 		mc.mu.Unlock()
 		return nil
 	}
+	// Its first slot one time in mcStayK+1, so that its first request is not predictably a probe; else
+	// the probe waits as a busy pilot's does (stayDue), due from now.
+	if need := mc.drawStay(); need > 0 {
+		mc.stayWait[key] = &mcWait{node: n, need: need, since: now} // not routable yet: it has finished none
+		// Due now, also when a tick put it off while the pilot registered: it goes at its first free
+		// slot once routable, the draw counting only while its slots are busy or wanted.
+		if next.After(now) || !ok {
+			mc.next[key] = now
+			mc.dirty = true
+		}
+		mc.mu.Unlock()
+		return nil
+	}
 	mc.running[key] = true // the scheduler starts no other probe of the key meanwhile
 	mc.mu.Unlock()
 	n.mu.Lock() // not under mc.mu
@@ -1230,6 +1295,117 @@ func (mc *modelChecker) firstClaim(n *nodeConn, held func() bool) *mcClaim {
 		return nil
 	}
 	return &mcClaim{model: model, key: key, s: s, first: first, fallback: fallback}
+}
+
+// stayDue reports whether the due probe of record key, which found no slot of pilot n it may take, stays
+// now: n has finished the requests its wait drew (from 0 to mcStayK) since the wait began, with done its
+// count now (nodeConn.realDone), or the wait began mcStayAfter ago. The wait begins here, or at n's
+// connection (firstClaim). One that another pilot of the host began passes to n once that pilot is gone
+// (conns: the nodes connected now), drawn afresh, or once it has waited mcStayAfter (that pilot may be
+// paused), and stays then. stay: running is set for the key, which has one probe at a time (a host never
+// more than one stay), and the caller claims n's next slot (stayClaim). counting: the wait counts n's
+// requests and its count is not reached yet. A node that is no pilot never stays.
+func (mc *modelChecker) stayDue(n *nodeConn, key string, done uint64, conns map[*nodeConn]bool, now time.Time) (stay, counting bool) {
+	if n.pilot == "" {
+		return false, false
+	}
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	if mc.running[key] {
+		return false, false
+	}
+	w := mc.stayWait[key]
+	switch {
+	case w == nil || !conns[w.node]:
+		w = &mcWait{node: n, base: done, need: mc.drawStay(), since: now}
+		mc.stayWait[key] = w
+	case w.node != n && now.Sub(w.since) < mcStayAfter: // another pilot of its host counts
+		return false, false
+	case w.node != n:
+		w.node, w.base = n, done
+	}
+	if done-w.base < uint64(w.need) && now.Sub(w.since) < mcStayAfter {
+		return false, true
+	}
+	mc.running[key] = true
+	return true, false
+}
+
+// waitsOn reports whether the wait to stay of record key is pilot n's own.
+func (mc *modelChecker) waitsOn(key string, n *nodeConn) bool {
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	w := mc.stayWait[key]
+	return w != nil && w.node == n
+}
+
+// stayClaim takes a slot of n for the probe c (stayDue): a free one at once, also when a request waits
+// that could use it, else the next one a request of n frees (endRequestLocked), waiting mcStayDeadline at
+// most, or until n leaves or stop is closed. It returns c, or nil when no slot came: the key's running is
+// cleared, and its probe is tried again soon (as one that found no slot in mcTick).
+func (mc *modelChecker) stayClaim(n *nodeConn, c *mcClaim, stop <-chan struct{}) *mcClaim {
+	n.mu.Lock() // not under mc.mu
+	got := !n.paused && n.inflight < n.slots(c.model)
+	var want chan struct{}
+	if got {
+		n.inflight++ // sendCheck frees it, or probeFirst when it sends nothing
+	} else if n.stayWant == nil {
+		want = make(chan struct{})
+		n.stayWant, n.stayModel = want, c.model
+	}
+	n.mu.Unlock()
+	if want != nil {
+		t := time.NewTimer(mcStayDeadline)
+		select {
+		case <-want:
+			got = true
+		case <-t.C:
+		case <-n.closed:
+		case <-stop:
+		}
+		t.Stop()
+		if !got {
+			n.mu.Lock()
+			if n.stayWant == want {
+				n.stayWant = nil
+			} else { // handed over meanwhile: the slot is the probe's
+				got = true
+			}
+			n.mu.Unlock()
+		}
+	}
+	if got {
+		return c
+	}
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	mc.running[c.key] = false
+	mc.next[c.key] = mc.now().Add(30*time.Second + time.Duration(mc.rng.Int64N(int64(60*time.Second))))
+	mc.retry[c.key] = true
+	return nil
+}
+
+// stayable is how many requests that are no probes n has finished (stayDue), and whether a probe may
+// wait to stay on it: not while it is paused.
+func (n *nodeConn) stayable() (done uint64, ok bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.realDone, !n.paused
+}
+
+// endRequestLocked counts a request of n that is no probe as finished, and frees its slot (relay.go): to
+// a probe that waits to stay (stayClaim) when one does and the slot is one its model may have (as pick
+// would take it: fewer in flight than the model's slots), so that no request waiting for a node takes it
+// first, else for any. taken: a person's request preempted it, and the slot is that request's. Caller
+// holds n.mu.
+func (n *nodeConn) endRequestLocked(taken bool) {
+	n.realDone++
+	if n.stayWant != nil && !taken && !n.paused && n.inflight <= n.slots(n.stayModel) {
+		close(n.stayWant)
+		n.stayWant = nil
+		return
+	}
+	n.inflight--
 }
 
 // mcClaim is a slot firstClaim took for a pilot's probe.
@@ -1261,6 +1437,7 @@ func (h *nodeHandshake) probeFirst(n *nodeConn, c *mcClaim) {
 	mc.lastSet[n.id] = r
 	id := mc.pickPromptLocked(c.key, c.s, r)
 	delete(mc.retry, c.key)
+	delete(mc.stayWait, c.key)
 	mc.dirty = true
 	mc.mu.Unlock()
 	g.bg.Add(1)

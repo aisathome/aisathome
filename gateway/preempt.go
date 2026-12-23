@@ -72,6 +72,16 @@ func (sr *sciRun) freeBy(fallback time.Time) time.Time {
 	return fallback
 }
 
+// preempted reports whether sr was told to stop for a waiting request (its slot is that request's).
+func (sr *sciRun) preempted() bool {
+	select {
+	case <-sr.stop:
+		return true
+	default:
+		return false
+	}
+}
+
 // addScience registers a science request that holds a slot on n.
 func (rs *routingState) addScience(n *nodeConn) *sciRun {
 	sr := &sciRun{n: n, start: time.Now(), stop: make(chan struct{}), freed: make(chan struct{})}

@@ -85,14 +85,21 @@ above (KL per group of 4 prompts, confident flips, the same limits).
   host (its connector's host id, from its bind) shares one record with the host's other pilots
   (`host:<connector>/<host>` in the results), which continue the host's unfinished check, keep its
   schedule and inherit its window and result; what a host's pilot left waits a day for the next.
-  When a prompt is due for the host as a pilot connects (the host's first, one that fell due while
-  the host had no pilot, or the first after a restart), it is the pilot's first request: it takes
-  the first slot once the pilot is routable, and a request that waits meanwhile waits for it, as for
-  the capacity probe (a person's request still stops it), for at most 240 seconds: stopped then, it
-  is judged on what came if that covers the reference, else it has no answer. A prompt the scheduler
-  found no slot for stays due for the host's next pilot; an idle pilot gets none. A pilot whose prompt
-  is not due then gets its first at the first free slot while its record has no check, and the others
-  at their times. A host's pilot serving another model (another tier) starts the window afresh.
+  A pilot's prompt that is due but finds no slot it may take (its slots busy, or a request waiting
+  that could use it) *stays* once the pilot has finished a number of requests drawn at random from 0
+  to 4 since, or once it has waited 30 minutes: it takes the next slot one of the pilot's requests
+  frees, and a request that waits meanwhile waits for it, as for the capacity probe (a person's
+  request still stops it, and a slot freed for a person stays theirs), for at most 240 seconds:
+  stopped then, it is judged on what came if that covers the reference, else it has no answer. Until
+  then it takes only a free slot, as above. A host has one prompt in flight at a time, so a host
+  never has more than one that stays; the count is one pilot's, and passes to another of the host's
+  pilots when that one leaves or after the 30 minutes. A paused pilot gets none. When a prompt is due for the host as a pilot connects (the
+  host's first, one that fell due while the host had no pilot, or the first after a restart), the
+  same draw decides: at 0 it takes the pilot's first slot once the pilot is routable, so a pilot's
+  first request is a probe one time in 5; otherwise it waits its count as above. A prompt the
+  scheduler found no slot for stays due for the host's next pilot; an idle pilot gets none. A pilot
+  whose prompt is not due then gets its first at the first free slot while its record has no check,
+  and the others at their times. A host's pilot serving another model (another tier) starts the window afresh.
   Nodes that are no pilot, and pilots without a host, keep a record of their own. The pilots' holds
   are their host's: a host's record held for one of its pilots stays held while the host is held,
   and starts afresh when that hold is over.
@@ -236,7 +243,7 @@ context and reads across it.
   node left or paused, a person's request took the slot) is tried at the next connection, at most 10
   times. One probe per key at a time. The ordinary probes above wait for a free slot that no request
   waiting for the node could use, which a pilot in its short life rarely has; this one does not, nor a
-  pilot's ordinary probe at its connection ("Pilots" above). With one slot, the capacity probe takes it
+  pilot's ordinary probe that stays ("Pilots" above). With one slot, the capacity probe takes it
   and the ordinary probe waits for a free one.
 - **Waiting requests.** A request that waits for the node does not stop the probe: it waits for it, at
   most `deadline_seconds` (240), so a science project's `queue_timeout_seconds` must be longer (a node

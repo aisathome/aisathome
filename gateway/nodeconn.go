@@ -71,6 +71,11 @@ type nodeConn struct {
 	// (modelcheck.go, pilotIdleLocked). Guarded by mu.
 	realWork int
 	realEnd  time.Time
+	// realDone: how many of those it finished; stayWant: a model-check probe on model stayModel waits for
+	// the next slot one of them frees (modelcheck.go, stayClaim), nil when none does. Guarded by mu.
+	realDone  uint64
+	stayWant  chan struct{}
+	stayModel string
 	// lastScience: the project and task of its last science request (relay.go), which a model-check
 	// probe shaped like science is shown as on its operator's page (modelcheck.go). Guarded by mu.
 	lastScience nodeWork
