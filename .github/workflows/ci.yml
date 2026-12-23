@@ -255,6 +255,15 @@ jobs:
         run: |
           set -o pipefail
           ./scripts/build-release.sh v0.0.0 "$RUNNER_TEMP/rel/download/v0.0.0"
+          # A MANIFEST for it, signed by a throwaway key that only this dry run trusts
+          # (AISATHOME_TEST_ALLOWED_SIGNERS, which install.sh honours with --dry-run only).
+          rel="$RUNNER_TEMP/rel/download/v0.0.0" z="$(printf '0%.0s' $(seq 64))"
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/testkey"
+          printf 'aisathome-release namespaces="aisathome-release" %s\n' "$(cut -d' ' -f1,2 "$RUNNER_TEMP/testkey.pub")" > "$RUNNER_TEMP/allowed_signers"
+          { echo "aisathome-release-manifest 1"; echo "version v0.0.0"; echo "released 2026-01-01T00:00:00Z"; echo "expires 2999-01-01T00:00:00Z"
+            echo "sha256sums $(sha256sum "$rel/SHA256SUMS" | cut -d' ' -f1) $(stat -c %s "$rel/SHA256SUMS")"
+            echo "file linux-amd64 bundle.tar.xz $z 1"; echo "file windows-amd64 setup.exe $z 1"; } > "$rel/MANIFEST"
+          ssh-keygen -Y sign -q -f "$RUNNER_TEMP/testkey" -n aisathome-release "$rel/MANIFEST"
           # The runner has no GPU: a fake nvidia-smi reports one 24 GB card, as in install_test.sh.
           mkdir -p "$RUNNER_TEMP/fake"
           printf '%s\n' '#!/bin/sh' 'case "$*" in *memory.total*) echo "0, GPU-ci-0, NVIDIA GeForce RTX 3090, 24576, 24126" ;; esac' \
@@ -262,7 +271,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/fake/nvidia-smi"
           # --model: a small file pinned as the model (MODEL_URL, MODEL_SHA256 and MODEL_SIZE go
           # together), so the dry run does not depend on the runner's free disk.
-          PATH="$RUNNER_TEMP/fake:$PATH" AISATHOME_RELEASE_URL="file://$RUNNER_TEMP/rel" \
+          PATH="$RUNNER_TEMP/fake:$PATH" AISATHOME_RELEASE_URL="file://$RUNNER_TEMP/rel" AISATHOME_TEST_ALLOWED_SIGNERS="$RUNNER_TEMP/allowed_signers" \
             MODEL_URL="file://$PWD/go.mod" MODEL_SHA256="$(sha256sum go.mod | cut -d' ' -f1)" MODEL_SIZE="$(stat -c %s go.mod)" \
             ./node/packaging/linux/install.sh --dry-run --node-release v0.0.0 --model go.mod | tee "$RUNNER_TEMP/dry-run.txt"
           grep -q '^tier: big: 1 x 196608 tokens' "$RUNNER_TEMP/dry-run.txt"

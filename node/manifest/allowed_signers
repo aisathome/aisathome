@@ -1,0 +1,7 @@
+# The node release keys, in OpenSSH's allowed_signers format: the current key and a spare kept apart.
+# A release's MANIFEST.sig must be made by one of them. To check a release by hand:
+#   ssh-keygen -Y verify -f allowed_signers -I aisathome-release -n aisathome-release -s MANIFEST.sig < MANIFEST
+# A copy is built into the node (node/manifest), the one-line install (site/public/node.sh), the
+# installer (node/packaging/linux/install.sh) and the site (/allowed_signers); a test keeps them equal.
+aisathome-release namespaces="aisathome-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP9V4d9PCdr9DYIK8Wl5Ez5lLhi/6eoZgqLzKMIVywfb aisathome-release-a
+aisathome-release namespaces="aisathome-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMUggw35g5oYqlvlob3Q1/hEEifrgkBMqYEOIXvsCvGV aisathome-release-b
