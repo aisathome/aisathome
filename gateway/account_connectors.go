@@ -21,6 +21,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/aisathome/aisathome/gateway/internal/routes"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -245,11 +246,7 @@ func holdWords(d time.Duration) string {
 // connectorForm is the start of every connector form: the signed-in account (active or waitlisted) and the
 // connector (with accounts on) the form is for. Anything else is answered here.
 func (g *Gateway) connectorForm(w http.ResponseWriter, r *http.Request) (string, *connector, bool) {
-	id, ok := g.session(r)
-	if !ok || !g.sameOrigin(r) {
-		http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
-		return "", nil, false
-	}
+	id := routes.Account(r)
 	c := g.connector(r.PathValue("id"))
 	if c == nil || c.Accounts == nil {
 		http.NotFound(w, r)

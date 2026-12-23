@@ -51,6 +51,7 @@ import (
 	"unicode"
 
 	"github.com/aisathome/aisathome/gateway/internal/capacity"
+	"github.com/aisathome/aisathome/gateway/internal/routes"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -424,24 +425,24 @@ func (g *Gateway) connectorFor(w http.ResponseWriter, r *http.Request) *connecto
 	return c
 }
 
-func (g *Gateway) connectorRoutes(mux *http.ServeMux) {
+func (g *Gateway) connectorRoutes(rt *routes.Table) {
 	// route is the pattern of a connector's call: its method, and its path under /v1/connectors/{id}.
 	route := func(method, path string) string { return method + " " + protocol.ConnectorPrefix + "{id}" + path }
-	mux.HandleFunc(route("GET", protocol.ConnectorDemandPath), g.handleConnectorDemand)
-	mux.HandleFunc(route("POST", protocol.ConnectorPilotsPath), g.handlePilotCreate)
-	mux.HandleFunc(route("GET", protocol.ConnectorPilotsPath), g.handlePilotList)
-	mux.HandleFunc(route("GET", protocol.ConnectorPilotPath), g.handlePilotGet)
-	mux.HandleFunc(route("POST", protocol.ConnectorBindPath), g.handlePilotBind)
-	mux.HandleFunc(route("POST", protocol.ConnectorReportedPath), g.handlePilotReported)
-	mux.HandleFunc(route("GET", protocol.ConnectorCreditPath), g.handlePilotCredit)
-	mux.HandleFunc(route("POST", protocol.ConnectorReportedHostPath), hostsAPI{g}.reportedHost)
-	mux.HandleFunc(route("POST", "/users/{user}/operator-terms"), g.handleConnectorTerms) // chatrules.go; no connector here calls it
-	mux.HandleFunc(route("GET", protocol.ConnectorRequestsPath), g.handleRequestList)
-	mux.HandleFunc(route("POST", protocol.ConnectorRequestPath), g.handleRequestResult)
+	rt.Handle(route("GET", protocol.ConnectorDemandPath), routes.ConnectorKey, g.handleConnectorDemand)
+	rt.Handle(route("POST", protocol.ConnectorPilotsPath), routes.ConnectorKey, g.handlePilotCreate)
+	rt.Handle(route("GET", protocol.ConnectorPilotsPath), routes.ConnectorKey, g.handlePilotList)
+	rt.Handle(route("GET", protocol.ConnectorPilotPath), routes.ConnectorKey, g.handlePilotGet)
+	rt.Handle(route("POST", protocol.ConnectorBindPath), routes.ConnectorKey, g.handlePilotBind)
+	rt.Handle(route("POST", protocol.ConnectorReportedPath), routes.ConnectorKey, g.handlePilotReported)
+	rt.Handle(route("GET", protocol.ConnectorCreditPath), routes.ConnectorKey, g.handlePilotCredit)
+	rt.Handle(route("POST", protocol.ConnectorReportedHostPath), routes.ConnectorKey, hostsAPI{g}.reportedHost)
+	rt.Handle(route("POST", "/users/{user}/operator-terms"), routes.ConnectorKey, g.handleConnectorTerms) // chatrules.go; no connector here calls it
+	rt.Handle(route("GET", protocol.ConnectorRequestsPath), routes.ConnectorKey, g.handleRequestList)
+	rt.Handle(route("POST", protocol.ConnectorRequestPath), routes.ConnectorKey, g.handleRequestResult)
 	bans := &banNoticeAPI{g: g} // bannotice.go
-	mux.HandleFunc(route("GET", protocol.ConnectorBanNoticesPath), bans.list)
-	mux.HandleFunc(route("POST", protocol.ConnectorBanNoticePath), bans.post)
-	mux.HandleFunc(route("POST", protocol.ConnectorHostsPath), hostsAPI{g}.post) // connector_demand.go
+	rt.Handle(route("GET", protocol.ConnectorBanNoticesPath), routes.ConnectorKey, bans.list)
+	rt.Handle(route("POST", protocol.ConnectorBanNoticePath), routes.ConnectorKey, bans.post)
+	rt.Handle(route("POST", protocol.ConnectorHostsPath), routes.ConnectorKey, hostsAPI{g}.post) // connector_demand.go
 }
 
 const maxConnectorBody = protocol.ConnectorBodyMax

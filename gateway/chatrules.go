@@ -32,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/routes"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -357,11 +358,7 @@ func validVersion(v string) bool {
 // serve=science. The forms of pages from before the merged setting post action=accept or action=withdraw,
 // which mean the same.
 func (g *Gateway) handleOperatorTerms(w http.ResponseWriter, r *http.Request) {
-	id, ok := g.session(r)
-	if !ok || !g.sameOrigin(r) {
-		http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
-		return
-	}
+	id := routes.Account(r)
 	serve := r.FormValue("serve")
 	msg := "" // why the form was refused, for the page
 	// The old cards' forms, from a page opened before the one setting:

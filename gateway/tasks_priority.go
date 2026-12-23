@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/aisathome/aisathome/gateway/internal/fieldcheck"
+	"github.com/aisathome/aisathome/gateway/internal/routes"
 	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
@@ -209,10 +210,10 @@ func (a *scienceAPI) handleTaskOrder(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"state": t.State, "order": t.Order})
 }
 
-func (a *scienceAPI) priorityRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/projects/{id}/priorities", a.handlePriorityList)
-	mux.HandleFunc("GET /v1/projects/{id}/campaigns/{campaign}/priority", a.handlePriorityGet)
-	mux.HandleFunc("PUT /v1/projects/{id}/campaigns/{campaign}/priority", a.handlePriorityPut)
-	mux.HandleFunc("DELETE /v1/projects/{id}/campaigns/{campaign}/priority", a.handlePriorityDelete)
-	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/order", a.handleTaskOrder)
+func (a *scienceAPI) priorityRoutes(rt *routes.Table) {
+	rt.Handle("GET /v1/projects/{id}/priorities", routes.ProjectKey, a.handlePriorityList)
+	rt.Handle("GET /v1/projects/{id}/campaigns/{campaign}/priority", routes.ProjectKey, a.handlePriorityGet)
+	rt.Handle("PUT /v1/projects/{id}/campaigns/{campaign}/priority", routes.ProjectKey, a.handlePriorityPut)
+	rt.Handle("DELETE /v1/projects/{id}/campaigns/{campaign}/priority", routes.ProjectKey, a.handlePriorityDelete)
+	rt.Handle("POST /v1/projects/{id}/tasks/{task}/order", routes.ProjectKey, a.handleTaskOrder)
 }

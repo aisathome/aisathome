@@ -26,13 +26,14 @@ func themeOf(r *http.Request) string {
 	return ""
 }
 
+// crossSiteForbidden refuses a theme form from another site.
+func crossSiteForbidden(w http.ResponseWriter, _ *http.Request, _ bool) {
+	http.Error(w, "cross-site request", http.StatusForbidden)
+}
+
 // handleTheme is the account pages' script-free theme control: POST theme=auto|dark|light and
 // back=<the page it came from>; sets the cookie and goes back.
 func (g *Gateway) handleTheme(w http.ResponseWriter, r *http.Request) {
-	if !g.sameOrigin(r) {
-		http.Error(w, "cross-site request", http.StatusForbidden)
-		return
-	}
 	theme := r.PostFormValue("theme")
 	if theme != "auto" && theme != "dark" && theme != "light" {
 		http.Error(w, "theme must be auto, dark or light", http.StatusBadRequest)

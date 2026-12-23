@@ -19,6 +19,7 @@ import (
 
 	"github.com/aisathome/aisathome/gateway/internal/guard"
 	"github.com/aisathome/aisathome/gateway/internal/privacy"
+	"github.com/aisathome/aisathome/gateway/internal/routes"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -54,32 +55,33 @@ func (g *Gateway) reserveBody(user string, size int64) (release func(), status i
 	}, 0
 }
 
-// Handler returns the HTTP routes.
+// Handler returns the HTTP routes: the route table (internal/routes), with every route's policy.
 func (g *Gateway) Handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/chat/completions", g.handleChat)
-	mux.HandleFunc("GET /v1/models", g.handleModels)
-	mux.HandleFunc("GET /v1/node/connect", g.handleNodeConnect)
-	mux.HandleFunc("GET /v1/node/release", g.handleNodeRelease)
-	mux.HandleFunc("GET /v1/stats", g.handleStats)
-	mux.HandleFunc("GET /v1/stats/credit", g.handleCreditStats)
-	mux.HandleFunc("GET /v1/stats/history", g.handleHistory)
-	mux.HandleFunc("GET /v1/stats/pressure", g.handlePressure)
-	mux.HandleFunc("POST /v1/projects/{id}/status", g.handleStatusPost)
-	mux.HandleFunc("GET /v1/projects/{id}/status", g.handleStatusGet)
-	mux.HandleFunc("POST /v1/projects/{id}/runner-metrics", g.handleRunnerMetrics)
-	mux.HandleFunc("GET /v1/projects/{id}/queue", g.handlePublicQueue)
-	g.sciAPI.routes(mux)
-	g.connectorRoutes(mux)
-	mux.HandleFunc("GET /stats/{$}", handleExportIndex)
-	mux.HandleFunc("GET /stats/{file}", g.handleExport)
+	rt := routes.New(routes.Checks{Session: g.session, SameOrigin: g.sameOrigin, Form: smallForm,
+		Refuse: routes.RedirectTo(g.acfg.PublicURL + "/account")})
+	rt.Handle("POST /v1/chat/completions", routes.APIKey, g.handleChat)
+	rt.Handle("GET /v1/models", routes.APIKey, g.handleModels)
+	rt.Handle("GET /v1/node/connect", routes.Node, g.handleNodeConnect)
+	rt.Handle("GET /v1/node/release", routes.Open, g.handleNodeRelease)
+	rt.Handle("GET /v1/stats", routes.Open, g.handleStats)
+	rt.Handle("GET /v1/stats/credit", routes.Open, g.handleCreditStats)
+	rt.Handle("GET /v1/stats/history", routes.Open, g.handleHistory)
+	rt.Handle("GET /v1/stats/pressure", routes.Open, g.handlePressure)
+	rt.Handle("POST /v1/projects/{id}/status", routes.ProjectKey, g.handleStatusPost)
+	rt.Handle("GET /v1/projects/{id}/status", routes.ProjectKey, g.handleStatusGet)
+	rt.Handle("POST /v1/projects/{id}/runner-metrics", routes.ProjectKey, g.handleRunnerMetrics)
+	rt.Handle("GET /v1/projects/{id}/queue", routes.Open, g.handlePublicQueue)
+	g.sciAPI.routes(rt)
+	g.connectorRoutes(rt)
+	rt.Handle("GET /stats/{$}", routes.Open, handleExportIndex)
+	rt.Handle("GET /stats/{file}", routes.Open, g.handleExport)
 	if g.accounts != nil {
-		g.accountRoutes(mux)
-		mux.HandleFunc("GET /v1/account/settings", g.handleAccountSettings)
-		mux.HandleFunc("PATCH /v1/account/settings", g.handleAccountSettings)
+		g.accountRoutes(rt)
+		rt.Handle("GET /v1/account/settings", routes.APIKey, g.handleAccountSettings)
+		rt.Handle("PATCH /v1/account/settings", routes.APIKey, g.handleAccountSettings)
 	}
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
-	return mux
+	rt.Handle("GET /healthz", routes.Open, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
+	return rt
 }
 
 type frontendCtx struct{}

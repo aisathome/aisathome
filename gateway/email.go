@@ -30,6 +30,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/routes"
 )
 
 // EmailConfig turns on email sign-in. Mail goes out over SMTP with STARTTLS (AWS SES:
@@ -447,18 +449,14 @@ func isDisposable(domain string) bool {
 
 // ---------------------------------------------------------------- HTTP
 
-func (g *Gateway) emailRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /account/email", g.handleEmailPage)
-	mux.HandleFunc("POST /account/email", smallForm(g.handleEmailStart))
-	mux.HandleFunc("POST /account/email/verify", smallForm(g.handleEmailVerify))
+func (g *Gateway) emailRoutes(rt *routes.Table) {
+	rt.Handle("GET /account/email", routes.Open, g.handleEmailPage)
+	rt.Handle("POST /account/email", routes.PageForm, g.handleEmailStart)
+	rt.Handle("POST /account/email/verify", routes.PageForm, g.handleEmailVerify)
 }
 
 // handleEmailStart asks for a code. The answer is the same whatever happens next.
 func (g *Gateway) handleEmailStart(w http.ResponseWriter, r *http.Request) {
-	if !g.sameOrigin(r) {
-		http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
-		return
-	}
 	typed := strings.TrimSpace(r.FormValue("email"))
 	norm, ok := normaliseEmail(typed)
 	if !ok { // the form, not the address's fate: says nothing about any account
@@ -494,10 +492,6 @@ func (g *Gateway) handleEmailPage(w http.ResponseWriter, r *http.Request) {
 
 // handleEmailVerify takes a code or link token, only together with the pending cookie.
 func (g *Gateway) handleEmailVerify(w http.ResponseWriter, r *http.Request) {
-	if !g.sameOrigin(r) {
-		http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
-		return
-	}
 	c, err := r.Cookie(g.cookieName(pendingCookie))
 	if err != nil || c.Value == "" {
 		g.emailPage(w, r, http.StatusBadRequest, "Open the link in the browser where you asked for the code, or type the code there. A code works for 10 minutes.")
