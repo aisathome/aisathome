@@ -15,6 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node/modelcheck"
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -549,7 +550,7 @@ func TestAnonExpiryNeverUnholdsALiveNode(t *testing.T) {
 			go func() { g.sweepAnon(); close(expired) }()
 			select {
 			case <-expired:
-			case <-time.After(300 * time.Millisecond):
+			case <-testkit.After(300 * time.Millisecond):
 			}
 		})
 	}

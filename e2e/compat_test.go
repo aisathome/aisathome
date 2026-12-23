@@ -29,6 +29,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -388,7 +389,7 @@ func TestRecordHello(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Logf("recorded: %s", b)
-	case <-time.After(30 * time.Second):
+	case <-testkit.After(30 * time.Second):
 		t.Fatal("no hello from the v0.2.0 agent")
 	}
 }

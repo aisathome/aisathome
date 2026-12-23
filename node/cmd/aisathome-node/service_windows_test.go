@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"golang.org/x/sys/windows/svc"
 )
 
@@ -29,7 +30,7 @@ func wantState(t *testing.T, status chan svc.Status, want svc.State) svc.Status 
 			t.Fatalf("state %d, want %d", s.State, want)
 		}
 		return s
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatalf("no state reported, want %d", want)
 	}
 	return svc.Status{}
@@ -54,7 +55,7 @@ func TestServiceStop(t *testing.T) {
 		if r[0] != false || r[1] != uint32(0) {
 			t.Fatalf("result %v, want a clean stop", r)
 		}
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("the service did not stop")
 	}
 	select {
@@ -74,7 +75,7 @@ func TestServiceAgentFails(t *testing.T) {
 		if r[0] != true || r[1] != uint32(1) || h.code != 1 {
 			t.Fatalf("result %v (code %d), want a service-specific error 1", r, h.code)
 		}
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("the service did not end")
 	}
 }
@@ -95,7 +96,7 @@ func TestServiceStopTimeout(t *testing.T) {
 		if r[0] != true || r[1] != uint32(exitStopTimeout) || h.code != exitStopTimeout {
 			t.Fatalf("result %v (code %d), want a service-specific error %d", r, h.code, exitStopTimeout)
 		}
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("the service did not end after the stop wait")
 	}
 }

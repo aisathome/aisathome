@@ -4,6 +4,7 @@ package guard
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -373,7 +374,7 @@ func TestGuardAddressCheckIsLinear(t *testing.T) {
 		select {
 		case d := <-done:
 			t.Logf("%s: %s (limit %s)", c.name, d, limit)
-		case <-time.After(limit):
+		case <-testkit.After(limit):
 			t.Fatalf("%s: the address check of %d bytes took longer than %s", c.name, len(c.s), limit)
 		}
 	}

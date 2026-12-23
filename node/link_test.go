@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -26,7 +27,7 @@ func runAgent(t *testing.T, a *Agent) <-chan error {
 		cancel()
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-testkit.After(5 * time.Second):
 			t.Error("the agent did not stop")
 		}
 	})
@@ -39,7 +40,7 @@ func stillRunning(t *testing.T, done <-chan error, d time.Duration, what string)
 	select {
 	case err := <-done:
 		t.Fatalf("%s: the agent stopped: %v", what, err)
-	case <-time.After(d):
+	case <-testkit.After(d):
 	}
 }
 
@@ -61,7 +62,7 @@ func TestSilentGatewayIsDropped(t *testing.T) {
 	case <-conns: // reconnected
 	case err := <-done:
 		t.Fatalf("the agent stopped: %v", err)
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("the node stayed on a gateway connection that answers nothing")
 	}
 	if ev := lastEvent(a, "disconnected"); !strings.Contains(ev, errNoPong.Error()) {
@@ -95,7 +96,7 @@ func TestWatchdogEndsAStuckAgent(t *testing.T) {
 		if !errors.As(err, &dead) || dead.For < cfg.Watchdog {
 			t.Fatalf("want a LinkDeadError after %v, got %v", cfg.Watchdog, err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("the watchdog did not end an agent whose gateway link is dead")
 	}
 }
@@ -179,7 +180,7 @@ func TestWatchdogSparesDeliberateBreaks(t *testing.T) {
 		case <-conns:
 		case err := <-done:
 			t.Fatalf("the agent stopped: %v", err)
-		case <-time.After(5 * time.Second):
+		case <-testkit.After(5 * time.Second):
 			t.Fatal("no connection once the engine was healthy")
 		}
 	})
@@ -201,7 +202,7 @@ func TestWatchdogSparesDeliberateBreaks(t *testing.T) {
 			if !errors.As(err, &dead) {
 				t.Fatalf("want a LinkDeadError after the resume, got %v", err)
 			}
-		case <-time.After(5 * time.Second):
+		case <-testkit.After(5 * time.Second):
 			t.Fatal("the watchdog did not count again after the resume")
 		}
 	})

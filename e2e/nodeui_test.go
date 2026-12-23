@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/node/localui"
 	"github.com/aisathome/aisathome/protocol"
@@ -125,7 +126,7 @@ func TestPausedOnlyNodeQueuesUntilResume(t *testing.T) {
 	select {
 	case res := <-done:
 		t.Fatalf("request finished while the only node was paused: %d %s", res.code, res.body)
-	case <-time.After(400 * time.Millisecond):
+	case <-testkit.After(400 * time.Millisecond):
 	}
 	if hits.Load() != 0 {
 		t.Fatal("the paused node's engine got a request")
@@ -136,7 +137,7 @@ func TestPausedOnlyNodeQueuesUntilResume(t *testing.T) {
 		if res.code != 200 || !strings.Contains(res.body, "[DONE]") {
 			t.Fatalf("after resume: %d %s", res.code, res.body)
 		}
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("the waiting request was not served after resume")
 	}
 }

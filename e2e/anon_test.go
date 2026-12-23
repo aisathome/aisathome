@@ -75,7 +75,7 @@ func anonClient(a *acctRig, token string) *accountlink.Client {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(20 * time.Millisecond):
+		case <-time.After(20 * time.Millisecond): //nolint:forbidigo // the client's back-off, shortened for the test
 			return nil
 		}
 	}}

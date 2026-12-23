@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -37,7 +38,7 @@ func pacedEngine(t *testing.T, first, delay time.Duration, n int, hit chan<- str
 			select {
 			case <-r.Context().Done():
 				return
-			case <-time.After(wait):
+			case <-time.After(wait): //nolint:forbidigo // paces the fake engine's stream
 			}
 			wait = delay
 			fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"t%d \"},\"finish_reason\":null}]}\n\n", i)
@@ -88,7 +89,7 @@ func TestRedoWhenANodeStopsMidAnswer(t *testing.T) {
 			}()
 			select {
 			case <-hit:
-			case <-time.After(5 * time.Second):
+			case <-testkit.After(5 * time.Second):
 				t.Fatal("the request did not reach the first node")
 			}
 			time.Sleep(300 * time.Millisecond) // mid-answer, or still before the first token
@@ -102,7 +103,7 @@ func TestRedoWhenANodeStopsMidAnswer(t *testing.T) {
 			var res result
 			select {
 			case res = <-got:
-			case <-time.After(10 * time.Second):
+			case <-testkit.After(10 * time.Second):
 				t.Fatal("the request did not end")
 			}
 			if c.redone {

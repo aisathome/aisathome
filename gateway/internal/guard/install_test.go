@@ -4,6 +4,7 @@ package guard
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -381,7 +382,7 @@ func TestGuardInstallSourceIsLinear(t *testing.T) {
 			if r.hit != c.want { // a hit on the first host would leave the others unread
 				t.Errorf("%s: got %v, want %v", c.name, r.hit, c.want)
 			}
-		case <-time.After(limit):
+		case <-testkit.After(limit):
 			t.Fatalf("%s: the install-source check of %d bytes took longer than %s", c.name, len(c.args), limit)
 		}
 	}

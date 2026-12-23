@@ -90,7 +90,7 @@ func slowEnginePeak(t *testing.T, n int, delay time.Duration, p *peak) *httptest
 			select {
 			case <-r.Context().Done():
 				return
-			case <-time.After(delay):
+			case <-time.After(delay): //nolint:forbidigo // paces the fake engine's stream
 			}
 			fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"t%d \"},\"finish_reason\":null}]}\n\n", i)
 			w.(http.Flusher).Flush()

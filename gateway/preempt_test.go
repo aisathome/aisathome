@@ -194,7 +194,7 @@ func TestPreemptingRequestWaitsForItsClaimPastItsDeadline(t *testing.T) {
 				if !takenByOther && r.n != a {
 					t.Fatalf("got %v %s, want the freed slot", r.n, r.why)
 				}
-			case <-time.After(testkit.D(5 * time.Second)):
+			case <-testkit.After(5 * time.Second):
 				t.Fatal("still waiting after the slot was freed")
 			}
 		})
@@ -229,7 +229,7 @@ func TestPreemptClaimDroppedWhenItsNodeIsNoLongerAllowed(t *testing.T) {
 		if r.n != nil || r.why != timedOut {
 			t.Fatalf("got %v %s, want a timeout", r.n, r.why)
 		}
-	case <-time.After(time.Until(deadline) + testkit.D(time.Second)):
+	case <-time.After(time.Until(deadline) + testkit.D(time.Second)): //nolint:forbidigo // a production deadline plus a scaled grace
 		t.Fatal("still waiting past its deadline for a slot on a node it may no longer use")
 	}
 }
@@ -279,7 +279,7 @@ func TestPreemptClaimFreedRightAfterPickIsTaken(t *testing.T) {
 				if r.n != b {
 					t.Fatalf("got %v %s, want b, the slot it freed", r.n, r.why)
 				}
-			case <-time.After(testkit.D(5 * time.Second)):
+			case <-testkit.After(5 * time.Second):
 				t.Fatal("no node")
 			}
 			if stopped(older) {

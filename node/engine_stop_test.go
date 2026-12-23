@@ -12,6 +12,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node/engine"
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -67,7 +68,7 @@ func TestStopEngineLeavesAtOnce(t *testing.T) {
 	select {
 	case <-conns:
 		t.Fatal("reconnected while the engine is stopped")
-	case <-time.After(1500 * time.Millisecond):
+	case <-testkit.After(1500 * time.Millisecond):
 	}
 	st := a.Status()
 	if st.Engine != EngineStopped {
@@ -83,7 +84,7 @@ func TestStopEngineLeavesAtOnce(t *testing.T) {
 	}
 	select {
 	case <-conns:
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("did not reconnect after Start engine")
 	}
 }
@@ -154,7 +155,7 @@ func TestEngineNotRunningIsNotHealthy(t *testing.T) {
 	select {
 	case <-conns:
 		t.Fatal("connected while the engine process is not running")
-	case <-time.After(500 * time.Millisecond):
+	case <-testkit.After(500 * time.Millisecond):
 	}
 	if st := a.Status(); st.Engine != EngineUnhealthy || st.Connected {
 		t.Fatalf("status %+v", st)
@@ -162,7 +163,7 @@ func TestEngineNotRunningIsNotHealthy(t *testing.T) {
 	ctl.Start()
 	select {
 	case <-conns:
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("did not connect once the engine runs")
 	}
 }
@@ -200,7 +201,7 @@ func TestStopEngineDuringHandshake(t *testing.T) {
 	runAgent(t, a)
 	select {
 	case <-closed:
-	case <-time.After(3 * time.Second):
+	case <-testkit.After(3 * time.Second):
 		t.Fatal("the session went on after Stop engine during the handshake")
 	}
 	if st := a.Status(); st.Connected || st.Engine != EngineStopped {

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/node/localui"
 )
@@ -132,7 +133,7 @@ func TestRunWithSetup(t *testing.T) {
 			if c != 0 {
 				t.Errorf("exit code %d", c)
 			}
-		case <-time.After(30 * time.Second):
+		case <-testkit.After(30 * time.Second):
 			t.Error("the agent did not stop")
 		}
 		if t.Failed() {
@@ -273,7 +274,7 @@ func TestWithSetupExitsWhenTheNodeFails(t *testing.T) {
 		if c != 1 {
 			t.Fatalf("exit code %d, want 1", c)
 		}
-	case <-time.After(10 * time.Second):
+	case <-testkit.After(10 * time.Second):
 		t.Fatal("the agent did not exit after the node failed")
 	}
 }

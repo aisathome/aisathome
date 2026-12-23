@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -110,7 +111,7 @@ func TestConfirmWhileRegistering(t *testing.T) {
 		go func() { r.g.sweepNodes(); close(swept) }()
 		select { // the sweep may finish now only if it does not wait for the registration
 		case <-swept:
-		case <-time.After(300 * time.Millisecond):
+		case <-testkit.After(300 * time.Millisecond):
 		}
 	}
 	r.g.sweepHook.Store(&hook)

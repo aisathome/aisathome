@@ -3,6 +3,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -269,7 +270,7 @@ func TestPublicQueueSlowReaderBlocksNobody(t *testing.T) {
 	go r.g.handlePublicQueue(bw, req)
 	select {
 	case <-bw.entered:
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("the slow reader's request never reached its write")
 	}
 	done := make(chan int, 1)
@@ -282,7 +283,7 @@ func TestPublicQueueSlowReaderBlocksNobody(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("second reader: HTTP %d", code)
 		}
-	case <-time.After(3 * time.Second):
+	case <-testkit.After(3 * time.Second):
 		t.Fatal("a reader that never reads blocked the public queue for everyone")
 	}
 }

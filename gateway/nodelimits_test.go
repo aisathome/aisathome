@@ -251,7 +251,7 @@ func waitGone(t *testing.T, n *nodeConn, what string) {
 	t.Helper()
 	select {
 	case <-n.closed:
-	case <-time.After(5 * time.Second):
+	case <-time.After(5 * time.Second): //nolint:forbidigo // must stay below the gateway's 45 s heartbeat timeout
 		t.Fatalf("%s: the node is still connected", what)
 	}
 }
@@ -343,7 +343,7 @@ func TestNodeOversizedFrames(t *testing.T) {
 		if len(m.Error) != maxErrorText || !strings.HasPrefix(m.Error, "engine returned 500") {
 			t.Fatalf("error text: %d bytes", len(m.Error))
 		}
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("the error was not delivered")
 	}
 
@@ -474,7 +474,7 @@ func TestQueueBudgetEndsStreamWithError(t *testing.T) {
 			case <-gotFirst:
 			case out := <-done:
 				t.Fatalf("the stream ended before the second chunk: %s", out)
-			case <-time.After(testkit.D(10 * time.Second)):
+			case <-testkit.After(10 * time.Second):
 				t.Fatal("the client did not get the first chunk")
 			}
 			c.fill(g, n)
@@ -484,7 +484,7 @@ func TestQueueBudgetEndsStreamWithError(t *testing.T) {
 				if !strings.Contains(out, "first") || strings.Contains(out, "second") || !strings.Contains(out, c.want) {
 					t.Fatalf("stream: %s", out)
 				}
-			case <-time.After(10 * time.Second):
+			case <-testkit.After(10 * time.Second):
 				t.Fatal("the stream did not end")
 			}
 		})

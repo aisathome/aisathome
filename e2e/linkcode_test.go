@@ -135,7 +135,7 @@ func TestLinkNodeToAccount(t *testing.T) {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(50 * time.Millisecond):
+		case <-time.After(50 * time.Millisecond): //nolint:forbidigo // the client's back-off, shortened for the test
 			return nil
 		}
 	}}

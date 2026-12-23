@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway/internal/privacy"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -172,7 +173,7 @@ func TestCountingIsBounded(t *testing.T) {
 	select {
 	case <-done:
 		t.Fatal("a prompt was counted with every slot taken")
-	case <-time.After(100 * time.Millisecond):
+	case <-testkit.After(100 * time.Millisecond):
 	}
 	<-g.counting
 	select {
@@ -180,7 +181,7 @@ func TestCountingIsBounded(t *testing.T) {
 		if !ok {
 			t.Fatal("the prompt was not counted")
 		}
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("a free slot did not let it go on")
 	}
 	if len(g.counting) != countSlots-1 {

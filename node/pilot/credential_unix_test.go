@@ -3,6 +3,7 @@
 package pilot
 
 import (
+	"github.com/aisathome/aisathome/internal/testkit"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -36,7 +37,7 @@ func TestCredentialProjectLinkCases(t *testing.T) {
 		if err == nil {
 			t.Error("a FIFO was read")
 		}
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("a FIFO blocked the credential read")
 	}
 

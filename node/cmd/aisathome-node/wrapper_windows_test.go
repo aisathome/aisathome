@@ -4,6 +4,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -75,7 +76,7 @@ func runWrapper(t *testing.T, wrapper, slot string, timeout time.Duration, args 
 	select {
 	case out := <-done:
 		return time.Since(start), string(out), c.ProcessState.ExitCode()
-	case <-time.After(timeout):
+	case <-testkit.After(timeout):
 		c.Process.Kill()
 		t.Fatalf("the wrapper did not end within %s", timeout)
 	}

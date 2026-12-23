@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -211,7 +212,7 @@ func wantCancel(t *testing.T, cancels <-chan string) {
 	t.Helper()
 	select {
 	case <-cancels:
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("the gateway gave up on the request but did not tell the node to stop")
 	}
 }

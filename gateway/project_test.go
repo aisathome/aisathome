@@ -3,6 +3,7 @@ package gateway
 
 import (
 	"context"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"slices"
 	"strings"
 	"testing"
@@ -65,7 +66,7 @@ func (s *stickyRig) next(got chan placed) placed {
 	select {
 	case p := <-got:
 		return p
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		s.t.Fatal("no request got the node")
 	}
 	return placed{}
@@ -93,7 +94,7 @@ func TestPriorityOrder(t *testing.T) {
 		select {
 		case p2 := <-got:
 			t.Fatalf("%s got a node while %s holds the only one", p2.rt.class, want)
-		case <-time.After(50 * time.Millisecond):
+		case <-testkit.After(50 * time.Millisecond):
 		}
 		s.release(p.n, p.rt)
 	}
@@ -167,7 +168,7 @@ func TestYieldOnlyNodesTheWaiterWouldTake(t *testing.T) {
 	select {
 	case p := <-got:
 		t.Fatalf("the chat got %s, want it to wait for the 192k node", p.n.id)
-	case <-time.After(50 * time.Millisecond):
+	case <-testkit.After(50 * time.Millisecond):
 	}
 	s.release(big, classRoute(ClassChat, "", 0))
 	if p := s.next(got); p.n != big {

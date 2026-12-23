@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/node/accountlink"
 	"github.com/aisathome/aisathome/node/nodeconf"
@@ -543,7 +544,7 @@ func TestLinkSaveWaitsForLock(t *testing.T) {
 	case err := <-done:
 		unlock()
 		t.Fatalf("saved while another held the lock: %v", err)
-	case <-time.After(200 * time.Millisecond):
+	case <-testkit.After(200 * time.Millisecond):
 	}
 	unlock()
 	if err := <-done; err != nil {

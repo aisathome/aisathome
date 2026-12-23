@@ -41,7 +41,7 @@ func sizedEngine(t *testing.T) *httptest.Server {
 			select {
 			case <-r.Context().Done():
 				return
-			case <-time.After(20 * time.Millisecond):
+			case <-time.After(20 * time.Millisecond): //nolint:forbidigo // paces the fake engine's stream
 			}
 			fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"t%d \"},\"finish_reason\":null}]}\n\n", i)
 			w.(http.Flusher).Flush()
@@ -181,7 +181,7 @@ func TestPeoplePreemptStreamingScience(t *testing.T) {
 			var s answer
 			select {
 			case s = <-sci:
-			case <-time.After(5 * time.Second):
+			case <-testkit.After(5 * time.Second):
 				t.Fatal("the science stream did not end when it was preempted")
 			}
 			if s.done || s.chunks == 0 || s.chunks >= 1500 {
@@ -374,7 +374,7 @@ func TestPreemptingRequestWaitsForItsSlotPastItsQueueTime(t *testing.T) {
 			var s answer
 			select {
 			case s = <-sci:
-			case <-time.After(testkit.D(20 * time.Second)):
+			case <-testkit.After(20 * time.Second):
 				t.Fatal("the science request did not end")
 			}
 			if strings.Contains(c.sci, `"stream":true`) {

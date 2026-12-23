@@ -20,6 +20,7 @@ import (
 
 	"github.com/aisathome/aisathome/gateway/internal/guard"
 	"github.com/aisathome/aisathome/gateway/internal/privacy"
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -1231,7 +1232,7 @@ func TestPilotOptOutWhileRegisteringWins(t *testing.T) {
 		go func() { r.g.sweepNodes(); close(swept) }()
 		select { // the sweep may finish now only if it does not wait for the registration
 		case <-swept:
-		case <-time.After(300 * time.Millisecond):
+		case <-testkit.After(300 * time.Millisecond):
 		}
 	}
 	r.g.sweepHook.Store(&hook)
@@ -1290,7 +1291,7 @@ func TestPilotReportedDropsOnDatabaseError(t *testing.T) {
 	select {
 	case err := <-closed:
 		t.Fatalf("another connector's report dropped the pilot: %v", err)
-	case <-time.After(300 * time.Millisecond):
+	case <-time.After(300 * time.Millisecond): //nolint:forbidigo // must stay below the connection's fixed 3 s context
 	}
 	if w, _ := r.call("POST", pilotsPath+"/"+id+"/reported", testConnectorKey, map[string]any{"outcome": "success"}, ""); w.Code != 503 {
 		t.Fatalf("report with the database down: HTTP %d", w.Code)

@@ -23,6 +23,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -147,7 +148,7 @@ func TestPilotProcessSigterm(t *testing.T) {
 	defer cmd.Process.Kill()
 	select {
 	case <-streaming:
-	case <-time.After(30 * time.Second):
+	case <-testkit.After(30 * time.Second):
 		t.Fatalf("no streamed answer reached the gateway; pilot log:\n%s", stderr.String())
 	}
 	enginePID, _ := strconv.Atoi(readFile(t, filepath.Join(scratch, "pid")))
@@ -204,7 +205,7 @@ func TestPilotProcessSigterm(t *testing.T) {
 		if err != nil {
 			t.Errorf("exit: %v (want 0); log:\n%s", err, stderr.String())
 		}
-	case <-time.After(10 * time.Second):
+	case <-testkit.After(10 * time.Second):
 		t.Fatalf("still running 10 s after SIGTERM (the wrapper would kill it); log:\n%s", stderr.String())
 	}
 	t.Logf("stop took %s", time.Since(start))
@@ -217,7 +218,7 @@ func TestPilotProcessSigterm(t *testing.T) {
 	}
 	select {
 	case <-closed:
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("the gateway connection did not end")
 	}
 	mu.Lock()

@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node/engine"
 	"github.com/aisathome/aisathome/node/setup"
 )
@@ -343,7 +344,7 @@ func TestModelCheckCancelled(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("mid-hash: got %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-testkit.After(5 * time.Second):
 		t.Fatal("the hash did not stop when cancelled mid-file")
 	}
 }

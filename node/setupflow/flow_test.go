@@ -466,7 +466,7 @@ func TestSetupLink(t *testing.T) {
 	select {
 	case <-e.reload:
 		t.Fatal("a late approval reloaded the node")
-	case <-time.After(200 * time.Millisecond):
+	case <-testkit.After(200 * time.Millisecond):
 	}
 	if after, _ := os.ReadFile(e.cfg); string(after) != string(before) || e.f.State().Link != nil {
 		t.Fatalf("a late approval changed the node: %s, link %+v", after, e.f.State().Link)
@@ -580,7 +580,7 @@ func TestWriteConfigCanonicalAndLocked(t *testing.T) {
 	case err := <-done:
 		unlock()
 		t.Fatalf("wrote while another writer held the lock: %v", err)
-	case <-time.After(200 * time.Millisecond):
+	case <-testkit.After(200 * time.Millisecond):
 	}
 	unlock()
 	if err := <-done; err != nil {

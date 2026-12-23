@@ -178,7 +178,7 @@ func (e *mcEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			case <-r.Context().Done():
 				e.cut.Add(1)
 				return
-			case <-time.After(50 * time.Microsecond):
+			case <-time.After(50 * time.Microsecond): //nolint:forbidigo // paces the fake engine's stream
 			}
 			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"x\"},\"finish_reason\":null}]}\n\n")
 			flush()

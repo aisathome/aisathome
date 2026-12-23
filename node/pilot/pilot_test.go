@@ -140,7 +140,7 @@ const waitFor = 10 * time.Second
 // until waits until cond, called with g.mu held, holds; at most waitFor.
 func (g *gateway) until(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.After(testkit.D(waitFor))
+	deadline := testkit.After(waitFor)
 	for {
 		g.mu.Lock()
 		ok, wake := cond(), g.wake
@@ -185,7 +185,7 @@ func (g *gateway) closeReason(t *testing.T) string {
 	t.Helper()
 	select {
 	case <-g.closed:
-	case <-time.After(waitFor):
+	case <-testkit.After(waitFor):
 		t.Fatalf("the node's connection did not end within %s", waitFor)
 	}
 	g.mu.Lock()
@@ -308,7 +308,7 @@ func (f *fakeEngine) Run(ctx context.Context) error {
 			select {
 			case <-r.Context().Done():
 				return
-			case <-time.After(f.chunkDelay):
+			case <-time.After(f.chunkDelay): //nolint:forbidigo // paces the fake engine's stream
 			}
 			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\"},\"finish_reason\":null}]}\n\n")
 			w.(http.Flusher).Flush()
@@ -464,7 +464,7 @@ func wait(t *testing.T, ch <-chan Result, d time.Duration) Result {
 	select {
 	case res := <-ch:
 		return res
-	case <-time.After(testkit.D(d)):
+	case <-testkit.After(d):
 		t.Fatalf("the pilot did not end within %s", testkit.D(d))
 	}
 	return Result{}
@@ -474,7 +474,7 @@ func connected(t *testing.T, g *gateway) {
 	t.Helper()
 	select {
 	case <-g.ready:
-	case <-time.After(testkit.D(waitFor)):
+	case <-testkit.After(waitFor):
 		t.Fatal("the pilot did not connect")
 	}
 }
