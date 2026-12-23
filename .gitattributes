@@ -1,2 +1,7 @@
 # The connector API golden files are compared byte for byte (protocol/connector_test.go): LF on every checkout.
 protocol/testdata/connector/*.json text eol=lf
+# The release manifest's test vector is signed byte for byte, and node/manifest reads install.sh's key block and
+# model pins (sshsig_test.go, write-manifest): LF on every checkout, the Windows CI's included.
+node/manifest/testdata/* -text
+node/manifest/allowed_signers text eol=lf
+node/packaging/linux/install.sh text eol=lf
