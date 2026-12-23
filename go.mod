@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	fyne.io/systray v1.12.2
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/ulikunitz/xz v0.5.18
 	golang.org/x/sys v0.51.0
