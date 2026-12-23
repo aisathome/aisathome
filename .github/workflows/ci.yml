@@ -29,6 +29,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # golangci-lint compares with the parent: a pull request's merge commit and its base.
+          fetch-depth: 2
       - id: go
         uses: ./.github/actions/go
         with:
@@ -72,6 +74,15 @@ jobs:
         run: |
           GOBIN="$RUNNER_TEMP/bin" go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
           printf 'linux: GOOS=linux\nwindows: GOOS=windows\n' | "$RUNNER_TEMP/bin/staticcheck" -matrix ./...
+      - name: golangci-lint, on the changed lines only
+        # github.com/golangci/golangci-lint v2.16.0, by exact version, built with the module's Go.
+        # Its rules (.golangci.yml) are for new code: only issues on lines this change adds or
+        # edits are reported (--new-from-rev against the parent, which for a pull request is
+        # its base). Linux and Windows builds, after staticcheck has built both.
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+          "$RUNNER_TEMP/bin/golangci-lint" run --new-from-rev=HEAD~1 ./...
+          GOOS=windows "$RUNNER_TEMP/bin/golangci-lint" run --new-from-rev=HEAD~1 ./...
       - name: govulncheck
         # golang.org/x/vuln, by exact version, against the Go vulnerability database on the day it runs:
         # a new advisory for a function the code calls fails the check, for the Linux and the

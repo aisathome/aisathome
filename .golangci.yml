@@ -1,0 +1,39 @@
+# golangci-lint, for rules that apply to new code only. CI runs it on the lines a pull request
+# changes (--new-from-rev), so existing code is never reported; gofmt, vet, staticcheck and
+# govulncheck keep their own CI steps. CONTRIBUTING.md has the local command.
+# SPDX-License-Identifier: Apache-2.0
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - forbidigo
+  settings:
+    forbidigo:
+      # Match by the package a call resolves to, whatever the import is named.
+      analyze-types: true
+      # Example functions are tests too (they run, and wait like any other).
+      exclude-godoc-examples: false
+      forbid:
+        - pattern: ^time\.Sleep$
+          pkg: ^time$
+          msg: >-
+            a test waits for a condition, not a fixed time: use testkit.Eventually or testkit.Never
+            (internal/testkit). A sleep that only paces the test itself says why:
+            //nolint:forbidigo // <reason>
+        - pattern: ^time\.After$
+          pkg: ^time$
+          msg: >-
+            a test waits for a condition, not a fixed time: use testkit.Eventually, testkit.Never or
+            testkit.D for a scaled budget (internal/testkit). A deadline kept on purpose says why:
+            //nolint:forbidigo // <reason>
+  exclusions:
+    rules:
+      # The time rules are for tests; production code may sleep and time out.
+      - path-except: _test\.go$
+        linters:
+          - forbidigo
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
