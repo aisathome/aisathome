@@ -17,6 +17,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/routes"
 )
 
 // nextLink is the prefix of a sign-in's "next" that returns to /link with a code.
@@ -127,11 +129,7 @@ func (g *Gateway) handleLinkPage(w http.ResponseWriter, r *http.Request) {
 // handleLinkForm serves POST /link: action=approve or deny, with the code, the link's id and the form's
 // token; approve also takes the node's name and the operator terms version the form showed.
 func (g *Gateway) handleLinkForm(w http.ResponseWriter, r *http.Request) {
-	id, ok := g.session(r)
-	if !ok || !g.sameOrigin(r) {
-		http.Redirect(w, r, g.acfg.PublicURL+"/link", http.StatusSeeOther)
-		return
-	}
+	id := routes.Account(r)
 	d, ok := g.linkData(id)
 	if !ok {
 		http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)

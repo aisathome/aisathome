@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway/internal/fieldcheck"
+	"github.com/aisathome/aisathome/gateway/internal/routes"
 	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
@@ -68,10 +69,10 @@ type scienceHost interface {
 }
 
 // routes registers the science endpoints.
-func (a *scienceAPI) routes(mux *http.ServeMux) {
-	a.taskRoutes(mux)
-	a.campaignRoutes(mux)
-	a.priorityRoutes(mux)
+func (a *scienceAPI) routes(rt *routes.Table) {
+	a.taskRoutes(rt)
+	a.campaignRoutes(rt)
+	a.priorityRoutes(rt)
 }
 
 // projectKinds is a project's declared task kinds (none: only "other").
@@ -475,16 +476,16 @@ func (a *scienceAPI) handleTaskExported(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"state": t.State, "exported_at": t.ExportedAt})
 }
 
-func (a *scienceAPI) taskRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("POST /v1/projects/{id}/tasks", a.handleTaskCreate)
-	mux.HandleFunc("GET /v1/projects/{id}/tasks", a.handleTaskList)
-	mux.HandleFunc("POST /v1/projects/{id}/tasks/claim", a.handleTaskClaim)
-	mux.HandleFunc("GET /v1/projects/{id}/tasks/{task}", a.handleTaskGet)
-	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/heartbeat", a.handleTaskHeartbeat)
-	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/complete", a.handleTaskComplete)
-	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/fail", a.handleTaskFail)
-	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/cancel", a.handleTaskCancel)
-	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/max_tries", a.handleTaskMaxTries)
-	mux.HandleFunc("POST /v1/projects/{id}/tasks/{task}/exported", a.handleTaskExported)
-	mux.HandleFunc("GET /v1/tasks", a.handlePublicTasks)
+func (a *scienceAPI) taskRoutes(rt *routes.Table) {
+	rt.Handle("POST /v1/projects/{id}/tasks", routes.ProjectKey, a.handleTaskCreate)
+	rt.Handle("GET /v1/projects/{id}/tasks", routes.ProjectKey, a.handleTaskList)
+	rt.Handle("POST /v1/projects/{id}/tasks/claim", routes.ProjectKey, a.handleTaskClaim)
+	rt.Handle("GET /v1/projects/{id}/tasks/{task}", routes.ProjectKey, a.handleTaskGet)
+	rt.Handle("POST /v1/projects/{id}/tasks/{task}/heartbeat", routes.ProjectKey, a.handleTaskHeartbeat)
+	rt.Handle("POST /v1/projects/{id}/tasks/{task}/complete", routes.ProjectKey, a.handleTaskComplete)
+	rt.Handle("POST /v1/projects/{id}/tasks/{task}/fail", routes.ProjectKey, a.handleTaskFail)
+	rt.Handle("POST /v1/projects/{id}/tasks/{task}/cancel", routes.ProjectKey, a.handleTaskCancel)
+	rt.Handle("POST /v1/projects/{id}/tasks/{task}/max_tries", routes.ProjectKey, a.handleTaskMaxTries)
+	rt.Handle("POST /v1/projects/{id}/tasks/{task}/exported", routes.ProjectKey, a.handleTaskExported)
+	rt.Handle("GET /v1/tasks", routes.Open, a.handlePublicTasks)
 }

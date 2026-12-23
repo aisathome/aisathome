@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/routes"
 	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
@@ -277,14 +278,14 @@ func (a *scienceAPI) handleResultDelete(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": rid})
 }
 
-func (a *scienceAPI) campaignRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/projects/{id}/campaigns", a.handleCampaignList)
-	mux.HandleFunc("GET /v1/projects/{id}/campaigns/{campaign}", a.handleCampaignGet)
-	mux.HandleFunc("PUT /v1/projects/{id}/campaigns/{campaign}", a.handleCampaignPut)
-	mux.HandleFunc("PATCH /v1/projects/{id}/campaigns/{campaign}", a.handleCampaignPatch)
-	mux.HandleFunc("DELETE /v1/projects/{id}/campaigns/{campaign}", a.handleCampaignDelete)
-	mux.HandleFunc("GET /v1/projects/{id}/results", a.handleResultList)
-	mux.HandleFunc("POST /v1/projects/{id}/results", a.handleResultPost)
-	mux.HandleFunc("PATCH /v1/projects/{id}/results/{result}", a.handleResultPatch)
-	mux.HandleFunc("DELETE /v1/projects/{id}/results/{result}", a.handleResultDelete)
+func (a *scienceAPI) campaignRoutes(rt *routes.Table) {
+	rt.Handle("GET /v1/projects/{id}/campaigns", routes.ProjectKey, a.handleCampaignList)
+	rt.Handle("GET /v1/projects/{id}/campaigns/{campaign}", routes.ProjectKey, a.handleCampaignGet)
+	rt.Handle("PUT /v1/projects/{id}/campaigns/{campaign}", routes.ProjectKey, a.handleCampaignPut)
+	rt.Handle("PATCH /v1/projects/{id}/campaigns/{campaign}", routes.ProjectKey, a.handleCampaignPatch)
+	rt.Handle("DELETE /v1/projects/{id}/campaigns/{campaign}", routes.ProjectKey, a.handleCampaignDelete)
+	rt.Handle("GET /v1/projects/{id}/results", routes.ProjectKey, a.handleResultList)
+	rt.Handle("POST /v1/projects/{id}/results", routes.ProjectKey, a.handleResultPost)
+	rt.Handle("PATCH /v1/projects/{id}/results/{result}", routes.ProjectKey, a.handleResultPatch)
+	rt.Handle("DELETE /v1/projects/{id}/results/{result}", routes.ProjectKey, a.handleResultDelete)
 }

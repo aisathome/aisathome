@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/routes"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -38,49 +39,62 @@ const (
 	accountEmailSuffix = "@users.invalid"
 )
 
-func (g *Gateway) accountRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /account", g.handleAccount)
-	mux.HandleFunc("GET /account/login", g.handleLogin)
-	mux.HandleFunc("POST /account/login", smallForm(g.handleLoginForm))
+func (g *Gateway) accountRoutes(rt *routes.Table) {
+	// A dismissal from another site changes nothing and goes back, as one from here does.
+	backFromNotice := func(w http.ResponseWriter, r *http.Request, _ bool) {
+		http.Redirect(w, r, g.acfg.PublicURL+safeBack(r.FormValue("back")), http.StatusSeeOther)
+	}
+	// A refused clear is answered as one by a non-admin; only an admin learns that the form came
+	// from another site.
+	opsRefused := func(w http.ResponseWriter, r *http.Request, crossSite bool) {
+		failed := ""
+		if crossSite && g.opsAdmin(routes.Account(r)) {
+			failed = "That form did not come from this page: nothing was cleared."
+		}
+		g.opsPage(w, r, http.StatusForbidden, failed)
+	}
+	rt.Handle("GET /account", routes.Open, g.handleAccount)
+	rt.Handle("GET /account/login", routes.Open, g.handleLogin)
+	rt.Handle("POST /account/login", routes.PageForm, g.handleLoginForm)
 	if g.acfg.githubOn() {
-		mux.HandleFunc("GET /account/callback", g.handleCallback)
+		rt.Handle("GET /account/callback", routes.Open, g.handleCallback)
 	}
 	if g.acfg.googleOn() {
-		mux.HandleFunc("GET /account/callback/google", g.handleGoogleCallback)
+		rt.Handle("GET /account/callback/google", routes.Open, g.handleGoogleCallback)
 	}
 	if g.email != nil {
-		g.emailRoutes(mux)
+		g.emailRoutes(rt)
 	}
-	mux.HandleFunc("POST /account/keys", smallForm(g.handleKeyCreate))
-	mux.HandleFunc("POST /account/keys/revoke", smallForm(g.handleKeyRevoke))
-	mux.HandleFunc("POST /account/nodes", smallForm(g.handleNodeCreate))
-	mux.HandleFunc("POST /account/nodes/revoke", smallForm(g.handleNodeRevoke))
-	mux.HandleFunc("POST /account/nodes/pref", smallForm(g.handleNodePref))
-	mux.HandleFunc("POST /account/nodes/confirm", smallForm(g.handleNodeConfirm))
-	mux.HandleFunc("POST /account/username", smallForm(g.handleUsername))
-	mux.HandleFunc("POST /account/logout", smallForm(g.handleLogout))
-	mux.HandleFunc("POST /account/theme", smallForm(g.handleTheme))
-	mux.HandleFunc("POST /account/contact/connect", smallForm(g.handleContactConnect))
-	mux.HandleFunc("POST /account/contact/email", smallForm(g.handleContactEmail))
-	mux.HandleFunc("POST /account/contact/off", smallForm(g.handleContactOff))
-	mux.HandleFunc("POST /account/operator", smallForm(g.handleOperatorTerms))
-	mux.HandleFunc("POST /account/connectors/{id}/run", smallForm(g.handleConnectorRun))
-	mux.HandleFunc("POST /account/connectors/{id}/claim", smallForm(g.handleConnectorClaim))
-	mux.HandleFunc("POST /account/connectors/{id}/password", smallForm(g.handleConnectorPassword))
-	mux.HandleFunc("POST /account/notice/dismiss", smallForm(g.handleNoticeDismiss))
-	mux.HandleFunc("GET /account/notice/chat", g.handleNoticeChat)
-	mux.HandleFunc("GET /account/auth", g.handleForwardAuth)
-	mux.HandleFunc("GET /account/ops", g.handleOps)
-	mux.HandleFunc("POST /account/ops/clear", smallForm(g.handleOpsClear))
-	mux.HandleFunc("GET /account/assets/{name}", handleAsset)
+	rt.Handle("POST /account/keys", routes.AccountForm, g.handleKeyCreate)
+	rt.Handle("POST /account/keys/revoke", routes.AccountForm, g.handleKeyRevoke)
+	rt.Handle("POST /account/nodes", routes.AccountForm, g.handleNodeCreate)
+	rt.Handle("POST /account/nodes/revoke", routes.AccountForm, g.handleNodeRevoke)
+	rt.Handle("POST /account/nodes/pref", routes.AccountForm, g.handleNodePref)
+	rt.Handle("POST /account/nodes/confirm", routes.AccountForm, g.handleNodeConfirm, routes.RedirectTo(g.acfg.PublicURL+"/account#nodes"))
+	rt.Handle("POST /account/username", routes.AccountForm, g.handleUsername)
+	rt.Handle("POST /account/logout", routes.PageForm, g.handleLogout, routes.RedirectTo(g.acfg.PublicURL+"/"))
+	rt.Handle("POST /account/theme", routes.PageForm, g.handleTheme, crossSiteForbidden)
+	rt.Handle("POST /account/contact/connect", routes.AccountForm, g.handleContactConnect)
+	rt.Handle("POST /account/contact/email", routes.AccountForm, g.handleContactEmail, routes.RedirectTo(g.acfg.PublicURL+"/account#contact"))
+	rt.Handle("POST /account/contact/off", routes.AccountForm, g.handleContactOff, routes.RedirectTo(g.acfg.PublicURL+"/account#contact"))
+	rt.Handle("POST /account/operator", routes.AccountForm, g.handleOperatorTerms)
+	rt.Handle("POST /account/connectors/{id}/run", routes.AccountForm, g.handleConnectorRun)
+	rt.Handle("POST /account/connectors/{id}/claim", routes.AccountForm, g.handleConnectorClaim)
+	rt.Handle("POST /account/connectors/{id}/password", routes.AccountForm, g.handleConnectorPassword)
+	rt.Handle("POST /account/notice/dismiss", routes.PageForm, g.handleNoticeDismiss, backFromNotice)
+	rt.Handle("GET /account/notice/chat", routes.Open, g.handleNoticeChat)
+	rt.Handle("GET /account/auth", routes.Open, g.handleForwardAuth)
+	rt.Handle("GET /account/ops", routes.Open, g.handleOps)
+	rt.Handle("POST /account/ops/clear", routes.AccountForm, g.handleOpsClear, opsRefused)
+	rt.Handle("GET /account/assets/{name}", routes.Open, handleAsset)
 	// Linking a node without pasting a token (nodelink.go): the node's two calls, and the approval page.
-	mux.HandleFunc("POST "+protocol.LinkPath, g.handleLinkStart)
-	mux.HandleFunc("POST "+protocol.LinkPollPath, g.handleLinkPoll)
+	rt.Handle("POST "+protocol.LinkPath, routes.Node, g.handleLinkStart)
+	rt.Handle("POST "+protocol.LinkPollPath, routes.Node, g.handleLinkPoll)
 	// Nodes without an account (anon.go): registering, and what the gateway knows of a node.
-	mux.HandleFunc("POST "+protocol.RegisterPath, g.handleNodeRegister)
-	mux.HandleFunc("GET "+protocol.SelfPath, g.handleNodeSelf)
-	mux.HandleFunc("GET /link", g.handleLinkPage)
-	mux.HandleFunc("POST /link", smallForm(g.handleLinkForm))
+	rt.Handle("POST "+protocol.RegisterPath, routes.Node, g.handleNodeRegister)
+	rt.Handle("GET "+protocol.SelfPath, routes.Node, g.handleNodeSelf)
+	rt.Handle("GET /link", routes.Open, g.handleLinkPage)
+	rt.Handle("POST /link", routes.AccountForm, g.handleLinkForm, routes.RedirectTo(g.acfg.PublicURL+"/link"))
 }
 
 // smallForm accepts only short URL-encoded forms. The account pages upload nothing, and
@@ -207,10 +221,6 @@ func (g *Gateway) handleLogin(w http.ResponseWriter, r *http.Request) {
 // "Email me about important changes and outages" (contact=1). The form also carries the email
 // field of email sign-in, which is not read here.
 func (g *Gateway) handleLoginForm(w http.ResponseWriter, r *http.Request) {
-	if !g.sameOrigin(r) {
-		http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
-		return
-	}
 	f := oauthFlow{provider: r.PostFormValue("provider"), next: cleanNext(r.PostFormValue("next"))}
 	if r.PostFormValue("contact") == "1" {
 		f.contact = "1"
@@ -508,11 +518,7 @@ func (g *Gateway) accountData(id string) pageData {
 }
 
 func (g *Gateway) handleKeyCreate(w http.ResponseWriter, r *http.Request) {
-	id, ok := g.session(r)
-	if !ok || !g.sameOrigin(r) {
-		http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
-		return
-	}
+	id := routes.Account(r)
 	d := g.accountData(id)
 	once := r.FormValue("once")
 	key, err := g.accounts.AddKey(id, g.acfg.MaxKeys, time.Now(), func(seq int) bool {
@@ -533,24 +539,18 @@ func (g *Gateway) handleKeyCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) handleKeyRevoke(w http.ResponseWriter, r *http.Request) {
-	id, ok := g.session(r)
-	if ok && g.sameOrigin(r) {
-		if err := g.accounts.RevokeKey(id, r.FormValue("prefix")); err != nil {
-			d := g.accountData(id)
-			d.Error = err.Error()
-			g.accountPage(w, r, http.StatusBadRequest, d)
-			return
-		}
+	id := routes.Account(r)
+	if err := g.accounts.RevokeKey(id, r.FormValue("prefix")); err != nil {
+		d := g.accountData(id)
+		d.Error = err.Error()
+		g.accountPage(w, r, http.StatusBadRequest, d)
+		return
 	}
 	http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
 }
 
 func (g *Gateway) handleNodeCreate(w http.ResponseWriter, r *http.Request) {
-	id, ok := g.session(r)
-	if !ok || !g.sameOrigin(r) {
-		http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
-		return
-	}
+	id := routes.Account(r)
 	once := r.FormValue("once")
 	// Creating the node chooses chat and API, and accepts the operator terms (chatrules.go), only from a
 	// form that showed the line saying so, for the current version: a form opened before (another version,
@@ -579,42 +579,37 @@ func (g *Gateway) handleNodeCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) handleNodeRevoke(w http.ResponseWriter, r *http.Request) {
-	id, ok := g.session(r)
-	if ok && g.sameOrigin(r) {
-		if err := g.accounts.RevokeNode(id, r.FormValue("id")); err != nil {
-			d := g.accountData(id)
-			d.Error = err.Error()
-			g.accountPage(w, r, http.StatusBadRequest, d)
-			return
-		}
-		g.sweepNodes() // the node goes now, not at the next sweep
+	id := routes.Account(r)
+	if err := g.accounts.RevokeNode(id, r.FormValue("id")); err != nil {
+		d := g.accountData(id)
+		d.Error = err.Error()
+		g.accountPage(w, r, http.StatusBadRequest, d)
+		return
 	}
+	g.sweepNodes() // the node goes now, not at the next sweep
 	http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
 }
 
 // handleNodeConfirm takes "This is my machine" for a linked node (AccountNode.Confirmed): from then on it
 // is the account's own node, which may get its personal data.
 func (g *Gateway) handleNodeConfirm(w http.ResponseWriter, r *http.Request) {
-	id, ok := g.session(r)
-	if ok && g.sameOrigin(r) {
-		nodeID := r.FormValue("id")
-		if err := g.accounts.ConfirmNode(id, nodeID, time.Now()); err != nil {
-			d := g.accountData(id)
-			d.Error = err.Error()
-			g.accountPage(w, r, http.StatusBadRequest, d)
-			return
-		}
-		g.log.Info("linked node confirmed by its owner", "node", nodeID, "operator", g.pseudonym(id))
-		g.sweepNodes() // it is the account's own node now, not at the next sweep
+	id, nodeID := routes.Account(r), r.FormValue("id")
+	if err := g.accounts.ConfirmNode(id, nodeID, time.Now()); err != nil {
+		d := g.accountData(id)
+		d.Error = err.Error()
+		g.accountPage(w, r, http.StatusBadRequest, d)
+		return
 	}
+	g.log.Info("linked node confirmed by its owner", "node", nodeID, "operator", g.pseudonym(id))
+	g.sweepNodes() // it is the account's own node now, not at the next sweep
 	http.Redirect(w, r, g.acfg.PublicURL+"/account#nodes", http.StatusSeeOther)
 }
 
 func (g *Gateway) handleNodePref(w http.ResponseWriter, r *http.Request) {
-	id, ok := g.session(r)
+	id := routes.Account(r)
 	// A form without the marker is the old one, where "any" left tools on the account's own nodes for
 	// a key without consent: it changes nothing now that keys follow the setting; the page shows it anew.
-	if ok && g.sameOrigin(r) && r.FormValue("form") == "where" {
+	if r.FormValue("form") == "where" {
 		if err := g.accounts.SetNodePref(id, r.FormValue("pref")); err != nil {
 			d := g.accountData(id)
 			d.Error = err.Error()
@@ -627,22 +622,18 @@ func (g *Gateway) handleNodePref(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) handleUsername(w http.ResponseWriter, r *http.Request) {
-	id, ok := g.session(r)
-	if ok && g.sameOrigin(r) {
-		if err := g.accounts.SetUsername(id, r.FormValue("username")); err != nil {
-			d := g.accountData(id)
-			d.Error, d.TriedName = err.Error(), r.FormValue("username")
-			g.accountPage(w, r, http.StatusBadRequest, d)
-			return
-		}
+	id := routes.Account(r)
+	if err := g.accounts.SetUsername(id, r.FormValue("username")); err != nil {
+		d := g.accountData(id)
+		d.Error, d.TriedName = err.Error(), r.FormValue("username")
+		g.accountPage(w, r, http.StatusBadRequest, d)
+		return
 	}
 	http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
 }
 
 func (g *Gateway) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if g.sameOrigin(r) {
-		g.setCookie(w, sessionCookie, "", "/", -time.Second)
-	}
+	g.setCookie(w, sessionCookie, "", "/", -time.Second)
 	http.Redirect(w, r, g.acfg.PublicURL+"/", http.StatusSeeOther)
 }
 

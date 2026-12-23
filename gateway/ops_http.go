@@ -21,6 +21,7 @@ import (
 
 	"github.com/aisathome/aisathome/gateway/internal/capprobe"
 	"github.com/aisathome/aisathome/gateway/internal/hostclass"
+	"github.com/aisathome/aisathome/gateway/internal/routes"
 	"github.com/aisathome/aisathome/gateway/internal/taskq"
 	"github.com/aisathome/aisathome/node/modelcheck"
 )
@@ -653,13 +654,9 @@ func (g *Gateway) opsPage(w http.ResponseWriter, r *http.Request, status int, fa
 // form names the hold the page showed, by node and time; a newer hold of the node stays. The
 // clear is logged without content: which node, which rule, by whom (the admin's pseudonym).
 func (g *Gateway) handleOpsClear(w http.ResponseWriter, r *http.Request) {
-	id, ok := g.session(r)
-	if !ok || !g.opsAdmin(id) {
+	id := routes.Account(r)
+	if !g.opsAdmin(id) {
 		g.opsPage(w, r, http.StatusForbidden, "")
-		return
-	}
-	if !g.sameOrigin(r) {
-		g.opsPage(w, r, http.StatusForbidden, "That form did not come from this page: nothing was cleared.")
 		return
 	}
 	node := r.FormValue("node")

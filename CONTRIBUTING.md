@@ -153,6 +153,14 @@ implements, as `scienceAPI` does with `scienceHost` (`gateway/tasks_http.go`). I
 with the change that lowers them. A change that has to raise one says why in the pull request: for a
 new file, which of the core types it needs.
 
+Every HTTP route is registered through the route table (`gateway/internal/routes`), with its policy:
+what a request needs before the handler runs. A form from the site's own pages is `PageForm`, or
+`AccountForm` when it needs a signed-in account; the table checks the form, the session and that the
+request came from this site, and the handler reads the account with `routes.Account`. A route whose
+caller sends a key declares which (`APIKey`, `ProjectKey`, `ConnectorKey`, `Node`), and its handler
+checks it. `gateway/routes_test.go` fails when a route that changes state is `Open`, or when an
+account-page form does not check its origin.
+
 ## Pull requests
 
 1. Fork the repository or create a branch from an up-to-date `main`. One topic per pull

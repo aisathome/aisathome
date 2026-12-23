@@ -24,6 +24,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aisathome/aisathome/gateway/internal/routes"
 )
 
 // Where a contact address came from (Account.ContactSource).
@@ -95,11 +97,7 @@ func sourceName(source string) string {
 // handleContactConnect turns the address on for a GitHub or Google account: the provider's
 // flow again, with the email scope, bound to the signed-in account.
 func (g *Gateway) handleContactConnect(w http.ResponseWriter, r *http.Request) {
-	id, ok := g.session(r)
-	if !ok || !g.sameOrigin(r) {
-		http.Redirect(w, r, g.acfg.PublicURL+"/account", http.StatusSeeOther)
-		return
-	}
+	id := routes.Account(r)
 	switch way := g.contactWay(id); way {
 	case ContactGitHub, ContactGoogle:
 		g.startLogin(w, r, oauthFlow{provider: way, contact: "1", connect: "1"})
@@ -111,8 +109,8 @@ func (g *Gateway) handleContactConnect(w http.ResponseWriter, r *http.Request) {
 // handleContactEmail turns the address on for an email account: the typed address must be the
 // one it signs in with (its keyed hash matches), so no mail round trip is needed.
 func (g *Gateway) handleContactEmail(w http.ResponseWriter, r *http.Request) {
-	id, ok := g.session(r)
-	if !ok || !g.sameOrigin(r) || g.contactWay(id) != ContactEmail {
+	id := routes.Account(r)
+	if g.contactWay(id) != ContactEmail {
 		http.Redirect(w, r, g.acfg.PublicURL+"/account#contact", http.StatusSeeOther)
 		return
 	}
@@ -133,14 +131,13 @@ func (g *Gateway) handleContactEmail(w http.ResponseWriter, r *http.Request) {
 
 // handleContactOff deletes the address at once.
 func (g *Gateway) handleContactOff(w http.ResponseWriter, r *http.Request) {
-	if id, ok := g.session(r); ok && g.sameOrigin(r) {
-		if err := g.accounts.ClearContact(id); err != nil {
-			d := g.accountData(id)
-			d.Error = "Something went wrong. Please try again."
-			g.log.Error("contact address not deleted", "err", err)
-			g.accountPage(w, r, http.StatusInternalServerError, d)
-			return
-		}
+	id := routes.Account(r)
+	if err := g.accounts.ClearContact(id); err != nil {
+		d := g.accountData(id)
+		d.Error = "Something went wrong. Please try again."
+		g.log.Error("contact address not deleted", "err", err)
+		g.accountPage(w, r, http.StatusInternalServerError, d)
+		return
 	}
 	http.Redirect(w, r, g.acfg.PublicURL+"/account#contact", http.StatusSeeOther)
 }
@@ -248,10 +245,8 @@ func (g *Gateway) noticeFor(r *http.Request) noticeView {
 // handleNoticeDismiss hides the current notice in this browser (a cookie with its id), so the
 // pages need no script; a new notice has a new id and shows again.
 func (g *Gateway) handleNoticeDismiss(w http.ResponseWriter, r *http.Request) {
-	if g.sameOrigin(r) {
-		if n, ok := g.accounts.notice(); ok && r.FormValue("id") == n.id() {
-			g.setCookie(w, noticeCookie, n.id(), "/account", 365*24*time.Hour)
-		}
+	if n, ok := g.accounts.notice(); ok && r.FormValue("id") == n.id() {
+		g.setCookie(w, noticeCookie, n.id(), "/account", 365*24*time.Hour)
 	}
 	http.Redirect(w, r, g.acfg.PublicURL+safeBack(r.FormValue("back")), http.StatusSeeOther)
 }
