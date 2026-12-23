@@ -1,7 +1,8 @@
 // Package routes is the gateway's route table: every HTTP route is registered through Table.Handle
 // with the policy that says what a request needs before its handler runs. The gateway registers
-// nothing on a mux directly, and its tests check this table: every route that changes state and is
-// reached with the browser's cookies requires a form from the site's own pages.
+// nothing on a mux directly (lint refuses it, .golangci.yml), and its tests check this table: every
+// route that changes state and is reached with the browser's cookies requires a form from the
+// site's own pages.
 //
 // SPDX-License-Identifier: Apache-2.0
 package routes

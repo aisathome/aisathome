@@ -164,7 +164,8 @@ what a request needs before the handler runs. A form from the site's own pages i
 request came from this site, and the handler reads the account with `routes.Account`. A route whose
 caller sends a key declares which (`APIKey`, `ProjectKey`, `ConnectorKey`, `Node`), and its handler
 checks it. `gateway/routes_test.go` fails when a route that changes state is `Open`, or when an
-account-page form does not check its origin.
+account-page form does not check its origin, and golangci-lint refuses a route registered on a mux
+anywhere else in the gateway.
 
 ## Pull requests
 
