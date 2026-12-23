@@ -44,6 +44,14 @@ func TestScale(t *testing.T) {
 	}
 }
 
+func TestAfter(t *testing.T) {
+	start := time.Now()
+	<-After(20 * time.Millisecond)
+	if took := time.Since(start); took < D(20*time.Millisecond) {
+		t.Fatalf("After fired after %s, before its scaled %s", took, D(20*time.Millisecond))
+	}
+}
+
 func TestFreePort(t *testing.T) {
 	p := FreePort(t)
 	if p < portLow || p >= portHigh {

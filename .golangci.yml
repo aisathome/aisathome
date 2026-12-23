@@ -18,14 +18,15 @@ linters:
         - pattern: ^time\.Sleep$
           pkg: ^time$
           msg: >-
-            a test waits for a condition, not a fixed time: use testkit.Eventually or testkit.Never
-            (internal/testkit). A sleep that only paces the test itself says why:
-            //nolint:forbidigo // <reason>
+            a test waits for a condition, not a fixed time: use testkit.Eventually or testkit.Never,
+            or a select on the event with testkit.After as its deadline (internal/testkit). A sleep
+            that only paces the test itself says why: //nolint:forbidigo // <reason>
         - pattern: ^time\.After$
           pkg: ^time$
           msg: >-
-            a test waits for a condition, not a fixed time: use testkit.Eventually, testkit.Never or
-            testkit.D for a scaled budget (internal/testkit). A deadline kept on purpose says why:
+            a select's deadline is testkit.After(d), which AISATHOME_TEST_TIMEOUT_SCALE scales
+            (internal/testkit); polling goes through testkit.Eventually or testkit.Never. A time.After
+            that only paces the test itself (a fake engine's stream) says why:
             //nolint:forbidigo // <reason>
   exclusions:
     rules:

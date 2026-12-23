@@ -3,6 +3,8 @@
 //
 //   - Eventually waits until a condition holds, up to a budget; Never checks that one stays false for a
 //     while (the "nothing happens" checks). Both poll.
+//   - After is time.After for a deadline in a select that waits for an event (a message, a channel
+//     closing): it fires after d, scaled.
 //   - Every budget goes through D, which multiplies it by AISATHOME_TEST_TIMEOUT_SCALE (default 1): a
 //     stress run on a busy machine sets it (to 4, say) instead of every test growing its own margins.
 //   - FreePort picks a port that a listener on port 0 elsewhere cannot be given meanwhile.
@@ -67,6 +69,12 @@ func EventuallyEvery(t testing.TB, budget, every time.Duration, what string, con
 		t.Fatalf("waited %s for %s", D(budget), what)
 	}
 }
+
+// After is time.After(D(d)): the deadline of a select that waits for an event, failing the test (or,
+// in a "nothing happens" check, going on) when it fires. Scaling it is safe either way: a deadline
+// only gets looser, a "nothing happens" look only longer. What paces the test itself (a fake engine
+// streaming every 20 ms) keeps time.After, unscaled.
+func After(d time.Duration) <-chan time.Time { return time.After(D(d)) }
 
 // Within reports whether cond holds within budget (scaled), looking every every: for a caller that
 // says more than Eventually's message when it does not.
