@@ -94,7 +94,7 @@ func fakeSend(t *testing.T, how string, sent *atomic.Int32) func(raw []byte, o c
 func capRecord(mc *modelChecker, n *nodeConn) *capprobe.Record {
 	mc.mu.Lock()
 	defer mc.mu.Unlock()
-	s := mc.st.Nodes[n.id]
+	s := mc.st.Nodes[mcKey(n)]
 	if s == nil || mc.st.Capacity[s.CapacityKey] == nil {
 		return nil
 	}
@@ -294,7 +294,7 @@ func TestCapacityProbeOncePerHost(t *testing.T) {
 		t.Errorf("%d records for one host and two agents", len(mc.st.Capacity))
 	}
 	for _, id := range []string{"p-3", "p-6"} { // not probed, still linked to their host's record
-		if s := mc.st.Nodes[id]; s == nil || s.CapacityKey == "" {
+		if _, s := mc.st.Record(id); s == nil || s.CapacityKey == "" {
 			t.Errorf("%s is not linked to its host's record", id)
 		}
 	}
@@ -327,9 +327,9 @@ func TestCapacityProbeObserveOnly(t *testing.T) {
 		p2 := capPilot("p-2", "v1")
 		_, hold := runCap(t, mc, p2, "forgetful", nil)
 		mc.mu.Lock()
-		s := mc.st.Nodes["p-2"]
+		s := mc.st.Nodes[mcKey(p2)]
 		r := mc.st.Capacity[s.CapacityKey]
-		held, holding := !s.HeldAt.IsZero(), mc.capHolding["p-2"]
+		held, holding := !s.HeldAt.IsZero(), mc.capHolding[mcKey(p2)]
 		mc.mu.Unlock()
 		if !r.FinalFail() {
 			t.Fatalf("%s: not a final fail: %+v", c.name, r)
@@ -340,7 +340,7 @@ func TestCapacityProbeObserveOnly(t *testing.T) {
 		if c.hold && !strings.Contains(hold, "capacity probe") {
 			t.Errorf("%s: hold reason %q", c.name, hold)
 		}
-		mc.capHeld("p-2")
+		mc.capHeld(p2)
 	}
 	// A slow host never counts.
 	mc, now := capChecker(t, func(cfg *ModelCheckConfig) { cfg.Withhold, cfg.Capacity.Withhold = true, true })
@@ -457,11 +457,12 @@ func TestCapacityProbeFailLater(t *testing.T) {
 		t.Fatalf("the host's next pilot: key %q, hold %q", key, hold)
 	}
 	held["p-3"] = true
-	mc.capHeld("p-3")
-	if _, key, hold := mc.capClaim(capPilot("p-4", "v1"), func(id string) bool { return held[id] }); key != "" || hold == "" {
+	mc.capHeld(p3)
+	p4 := capPilot("p-4", "v1")
+	if _, key, hold := mc.capClaim(p4, func(id string) bool { return held[id] }); key != "" || hold == "" {
 		t.Errorf("a pilot while the host's hold stands: key %q, hold %q", key, hold)
 	}
-	mc.capHeld("p-4")
+	mc.capHeld(p4)
 	held["p-4"] = true
 	delete(held, "p-4") // the operator cleared the pilot the record names
 	p5 := capPilot("p-5", "v1")

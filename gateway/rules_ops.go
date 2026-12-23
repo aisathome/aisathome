@@ -286,6 +286,11 @@ func rulesCard(in rulesInput, w *rulestats.Window, days int, rates []float64, no
 				m.Checks = append(m.Checks, rulestats.ModelCheck{At: k.At, Verdict: k.Verdict})
 			}
 			nodes = append(nodes, m)
+			for p, at := range s.Pilots { // a host's record: each of its pilots is checked as the host is
+				if p != s.Node {
+					nodes = append(nodes, rulestats.ModelNode{Node: p, LastSeen: at, Checks: m.Checks, Shared: true})
+				}
+			}
 		}
 		cv := rulestats.ModelCoverage(&rep, nodes, in.online, since)
 		c.Model.Coverage = &cv

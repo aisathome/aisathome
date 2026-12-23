@@ -116,12 +116,13 @@ func TestModelCheckHoldsTheBOINCHostEndToEnd(t *testing.T) {
 	defer func() {
 		if t.Failed() {
 			st, _ := a.g.ModelCheckSnapshot()
-			t.Logf("model check: %+v nodes %d", st.Nodes[first], a.g.NodeCount())
+			_, s := st.Record(first)
+			t.Logf("model check: %+v nodes %d", s, a.g.NodeCount())
 		}
 	}()
 	waitUntil(t, "the model check to hold the pilot", func() bool {
 		st, _ := a.g.ModelCheckSnapshot()
-		s := st.Nodes[first]
+		_, s := st.Record(first)
 		return s != nil && !s.HeldAt.IsZero()
 	})
 	waitUntil(t, "its credit withheld and its host held", func() bool {

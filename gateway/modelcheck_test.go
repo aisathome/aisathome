@@ -190,7 +190,7 @@ func TestModelCheckPromptChoice(t *testing.T) {
 	a, b := &ModelCheckNode{Node: "a"}, &ModelCheckNode{Node: "b"}
 	seen := map[string]bool{}
 	for i := 0; i < 16; i++ {
-		id := mc.pickPromptLocked(a, r)
+		id := mc.pickPromptLocked(a.Node, a, r)
 		if seen[id] {
 			t.Fatalf("prompt %s sent twice to one node before the pool was used up", id)
 		}
@@ -198,12 +198,12 @@ func TestModelCheckPromptChoice(t *testing.T) {
 	}
 	// Node b gets the least used prompts first: here every prompt has been sent once, so any; after
 	// b's first, that one is used twice and b never gets it again in this round.
-	first := mc.pickPromptLocked(b, r)
+	first := mc.pickPromptLocked(b.Node, b, r)
 	if mc.st.Uses[first] != 2 {
 		t.Errorf("uses of %s: %d", first, mc.st.Uses[first])
 	}
 	// a has had them all: its list starts again.
-	id := mc.pickPromptLocked(a, r)
+	id := mc.pickPromptLocked(a.Node, a, r)
 	if len(a.Used) != 1 || a.Used[0] != id {
 		t.Errorf("after the pool: used %v", a.Used)
 	}
@@ -352,16 +352,16 @@ func TestModelCheckSaved(t *testing.T) {
 }
 
 // A probe takes only a free slot of a node that may get requests, and never one a waiting request
-// could have.
+// could have; a request waiting for what this node does not serve does not hold it back.
 func TestModelCheckReserve(t *testing.T) {
 	t.Parallel()
 	g := withRoutingForTest(&Gateway{})
 	n := &nodeConn{id: "n-1", models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1}}}
 	g.addNodeForTest(n)
-	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil) == nil || n.inflight != 1 {
+	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil, true, false) == nil || n.inflight != 1 {
 		t.Fatalf("a free node: inflight %d", n.inflight)
 	}
-	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil) != nil {
+	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil, true, false) != nil {
 		t.Error("a full node gave a slot")
 	}
 	n.inflight = 0
@@ -369,19 +369,41 @@ func TestModelCheckReserve(t *testing.T) {
 		"paused":      func() { n.paused = true },
 		"held":        func() { n.routing.held = true },
 		"registering": func() { n.routing.registering = true },
-		"waiting":     func() { g.editRoutingForTest(func(rs *routingView) { rs.waiting[&route{}] = struct{}{} }) },
-		"replaced":    func() { g.addNodeForTest(&nodeConn{id: n.id}) },
+		"waiting": func() {
+			g.editRoutingForTest(func(rs *routingView) { rs.waiting[&route{want: "qwen3.8-27b"}] = struct{}{} })
+		},
+		"replaced": func() { g.addNodeForTest(&nodeConn{id: n.id}) },
 		"past its deadline": func() {
 			n.pilot, n.deadline = "p-1", time.Now().Add(-time.Minute)
 		},
 	} {
 		mod()
-		if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil) != nil {
+		if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil, true, false) != nil {
 			t.Errorf("%s: a slot was taken", name)
 		}
 		n.paused, n.routing.held, n.routing.registering, n.pilot, n.deadline, n.inflight = false, false, false, "", time.Time{}, 0
 		g.editRoutingForTest(func(rs *routingView) { rs.waiting = map[*route]struct{}{} })
 		g.addNodeForTest(n)
+	}
+
+	// A busy gateway: requests wait for another model, for another operator's nodes, and one that n
+	// already failed. None could use n, so its probe goes.
+	g.editRoutingForTest(func(rs *routingView) {
+		rs.waiting[&route{want: "other-model"}] = struct{}{}
+		rs.waiting[&route{want: "qwen3.8-27b", operator: "someone-else"}] = struct{}{}
+		rs.waiting[&route{want: "qwen3.8-27b", exclude: map[string]bool{n.id: true}}] = struct{}{}
+	})
+	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil, true, false) == nil {
+		t.Error("requests this node cannot serve held its probe back")
+	}
+	n.inflight = 0
+	// One that could use it holds the probe back, except a pilot's at its connection (yield false).
+	g.editRoutingForTest(func(rs *routingView) { rs.waiting[&route{want: "qwen3.8-27b"}] = struct{}{} })
+	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil, true, false) != nil {
+		t.Error("a probe took a slot a waiting request could use")
+	}
+	if g.mcReserve(n, "qwen3.8-27b", &mcRef{}, nil, false, false) == nil || n.inflight != 1 {
+		t.Error("without yield, a waiting request held the probe back")
 	}
 }
 
@@ -494,13 +516,13 @@ func TestModelCheckNoRepeatInAGroup(t *testing.T) {
 	r := mc.refs["qwen3.8-27b"]
 	s := &ModelCheckNode{Node: "n-1"}
 	for i := 0; i < 15; i++ {
-		mc.pickPromptLocked(s, r)
+		mc.pickPromptLocked(s.Node, s, r)
 	}
-	last := mc.pickPromptLocked(s, r) // the 16th: the pool is used up
+	last := mc.pickPromptLocked(s.Node, s, r) // the 16th: the pool is used up
 	mc.pending["n-1"] = []mcAnswer{{id: last}}
 	for i := 0; i < 40; i++ {
 		s.Used = append([]string(nil), r.ids...) // used up again
-		if id := mc.pickPromptLocked(s, r); id == last {
+		if id := mc.pickPromptLocked(s.Node, s, r); id == last {
 			t.Fatalf("prompt %s twice in one group after the list started again", id)
 		}
 	}

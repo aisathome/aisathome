@@ -780,9 +780,12 @@ func replayTick(g *Gateway) {
 	}
 	mcBad := map[string]bool{}
 	g.mc.mu.Lock()
-	for id, s := range g.mc.st.Nodes {
+	for _, s := range g.mc.st.Nodes {
 		if v, _, _ := s.Status(g.mc.th); v == MCFail || v == MCSuspect {
-			mcBad[id] = true
+			mcBad[s.Node] = true
+			for p := range s.Pilots { // a host's record: each of its pilots has its result
+				mcBad[p] = true
+			}
 		}
 	}
 	g.mc.mu.Unlock()

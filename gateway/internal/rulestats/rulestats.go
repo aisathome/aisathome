@@ -405,6 +405,9 @@ type ModelNode struct {
 	LastSeen time.Time
 	Checks   []ModelCheck // the latest the check keeps
 	Dropped  int          // probe prompts it never answered, all time
+	// Shared: Checks are another node's record's (a BOINC host's, whose pilot this is): they make it
+	// checked, but count in Passed, Failed and Errors only with that node. A node's own record wins.
+	Shared bool
 }
 
 // Coverage is the model check over the window.
@@ -432,7 +435,9 @@ func ModelCoverage(rep *Report, mc []ModelNode, online []string, since time.Time
 	}
 	by := map[string]ModelNode{}
 	for _, m := range mc {
-		by[m.Node] = m
+		if prev, ok := by[m.Node]; !ok || !m.Shared || prev.Shared {
+			by[m.Node] = m
+		}
 		if !m.LastSeen.Before(since) {
 			nodes[m.Node] = true
 		}
@@ -448,6 +453,9 @@ func ModelCoverage(rep *Report, mc []ModelNode, online []string, since time.Time
 				continue
 			}
 			checked = true
+			if m.Shared {
+				continue
+			}
 			switch k.Verdict {
 			case "pass":
 				c.Passed++

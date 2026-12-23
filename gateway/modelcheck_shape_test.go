@@ -117,15 +117,15 @@ func TestModelCheckShapedFallback(t *testing.T) {
 	if first != mc.shaped["qwen3.8-27b"] || fallback != mc.refs["qwen3.8-27b"] {
 		t.Fatalf("probe sets %p %p", first, fallback)
 	}
-	if r := g.mcReserve(past, "qwen3.8-27b", first, fallback); r != first {
+	if r := g.mcReserve(past, "qwen3.8-27b", first, fallback, true, false); r != first {
 		t.Errorf("a node the project may use: %+v, want the shaped set", r)
 	}
-	if r := g.mcReserve(inProbation, "qwen3.8-27b", first, fallback); r != fallback {
+	if r := g.mcReserve(inProbation, "qwen3.8-27b", first, fallback, true, false); r != fallback {
 		t.Errorf("a chat-only node in probation: %+v, want the format-1 set (probed, not left unchecked)", r)
 	}
 	pt.byID["sciproj"].AgentOK = false
 	past.inflight = 0
-	if r := g.mcReserve(past, "qwen3.8-27b", first, fallback); r != fallback {
+	if r := g.mcReserve(past, "qwen3.8-27b", first, fallback, true, false); r != fallback {
 		t.Errorf("a project without agents on volunteers: %+v, want the format-1 set", r)
 	}
 	// A group never mixes the two sets: the answers of one set are dropped when the other's come.
