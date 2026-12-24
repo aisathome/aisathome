@@ -164,7 +164,7 @@ for pcn in cuda_big_old cuda_std_old; do
   [[ ! -e "$tmp/apps/pilot/1/windows_x86_64__$pcn" ]] || fail "$pcn on Windows: laid out"
   o="$(appv "${pcn}_win" windows_x86_64 aisathome-node-windows-amd64.exe "$wb.tar.xz")" || fail "${pcn}_win on Windows: $o"
   compgen -G "$tmp/apps/pilot/1/windows_x86_64__${pcn}_win/${wb}_*.tar.xz" >/dev/null || fail "${pcn}_win on Windows: no engine bundle laid out"
-  [[ "$o" == *"plan class ${pcn}_win: min_driver_version 55161 or more (min_driver_ptx=551.61), min_nvidia_compcap 700, max_nvidia_compcap 800"* ]] || fail "${pcn}_win, the driver minimum: $o"
+  [[ "$o" == *"plan class ${pcn}_win: min_driver_version 55178 or more (min_driver_ptx=551.78), min_nvidia_compcap 700, max_nvidia_compcap 800"* ]] || fail "${pcn}_win, the driver minimum: $o"
   for lb in "$ob" "$b"; do
     ! o="$(appv "${pcn}_win" x86_64-pc-linux-gnu aisathome-node-linux-amd64 "$lb.tar.xz")" || fail "${pcn}_win took a Linux app version ($lb)"
     [[ "$o" == *"plan class ${pcn}_win is Windows's; on x86_64-pc-linux-gnu use $pcn"* ]] || fail "${pcn}_win on Linux ($lb): $o"
@@ -173,7 +173,7 @@ done
 # The release's Windows CUDA bundle is the one the older cards run: its BUILD-INFO says from which compute
 # capability its PTX runs and which driver that needs (node/setup WindowsCUDA124, which the Windows node's
 # own card check reads), and no modern card's plan class is told a driver minimum.
-for want in "ptx_from=5.0" "min_driver_ptx=551.61" "min_driver=527.41" "compute_caps=8.6 8.9"; do
+for want in "ptx_from=5.0" "min_driver_ptx=551.78" "min_driver=527.41" "compute_caps=8.6 8.9"; do
   grep -qx "$want" "$tmp/w/$wb/BUILD-INFO" || fail "Windows bundle BUILD-INFO lacks $want"
 done
 o="$(./boinc/app-version.sh --version 2 --wrapper "$tmp/dist/aisathome-node-windows-amd64.exe" --node "$tmp/dist/aisathome-node-windows-amd64.exe" \

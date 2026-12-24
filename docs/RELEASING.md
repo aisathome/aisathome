@@ -33,7 +33,7 @@ into `CHANGELOG.md`.
    40; add an RTX 50 when its build changed. The bundle for the older generations has not run on
    a card yet: before its first BOINC app versions, one task on a V100, a Turing card with 16 GB or
    more, or an A100 must pass the speed test. Nor has the Windows engine run on one (from PTX, driver
-   551.61 or newer): the same holds before the first `cuda_*_old_win` app versions. On each, `aisathome-node modelcheck` must pass;
+   551.78 or newer): the same holds before the first `cuda_*_old_win` app versions. On each, `aisathome-node modelcheck` must pass;
    when llama.cpp or a model file changed, record the new reference on the RTX 40 first
    ([modelcheck.md](modelcheck.md)).
 
