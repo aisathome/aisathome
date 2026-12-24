@@ -36,6 +36,18 @@ const testOldPlanClasses = `
     <max_nvidia_compcap>800</max_nvidia_compcap><min_driver_version>52560</min_driver_version><min_gpu_ram_mb>15500</min_gpu_ram_mb></plan_class>
 </plan_classes>`
 
+// testOldWinPlanClasses are the same for Windows: plan classes of their own, because the Windows engine runs
+// those cards from PTX, which needs a newer driver (551.61) than the Linux bundle's native code (525.60).
+const testOldWinPlanClasses = `
+  <plan_class><name>cuda_big_old_win</name><gpu_type>nvidia</gpu_type><cuda/><min_nvidia_compcap>700</min_nvidia_compcap>
+    <max_nvidia_compcap>800</max_nvidia_compcap><min_driver_version>55161</min_driver_version><min_gpu_ram_mb>23000</min_gpu_ram_mb></plan_class>
+  <plan_class><name>cuda_std_old_win</name><gpu_type>nvidia</gpu_type><cuda/><min_nvidia_compcap>700</min_nvidia_compcap>
+    <max_nvidia_compcap>800</max_nvidia_compcap><min_driver_version>55161</min_driver_version><min_gpu_ram_mb>15500</min_gpu_ram_mb></plan_class>
+</plan_classes>`
+
+// testOldWinVersions: their app versions, on Windows only.
+var testOldWinVersions = []AppVersion{{"cuda_big_old_win", "windows_x86_64", false}, {"cuda_std_old_win", "windows_x86_64", false}}
+
 // testOldVersions: the older generations' classes on Linux only.
 var testOldVersions = []AppVersion{{"cuda_big_old", "x86_64-pc-linux-gnu", false}, {"cuda_std_old", "x86_64-pc-linux-gnu", false}}
 
@@ -294,5 +306,56 @@ func TestBridgeHosts(t *testing.T) {
 	off.b.store = &censusStore{fakeBOINC: off.boinc}
 	if err := off.b.Hosts(ctx); err != nil || len(off.gw.hosts) != 0 {
 		t.Errorf("host_report off: %v %+v", err, off.gw.hosts)
+	}
+}
+
+// The older generations on Windows: plan classes of their own name with the driver minimum of the Windows
+// engine's PTX. A Windows host is held to that minimum and a Linux host to its own, lower one; without the
+// Windows classes and their app versions a Windows host stays outside.
+func TestClassifyOlderNvidiaWindows(t *testing.T) {
+	t.Parallel()
+	spec := strings.Replace(testPlanClasses, "</plan_classes>", strings.Replace(testOldPlanClasses, "</plan_classes>", testOldWinPlanClasses, 1), 1)
+	p := filepath.Join(t.TempDir(), "plan_class_spec.xml")
+	if err := os.WriteFile(p, []byte(spec), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	classes, err := ReadPlanClasses(p)
+	if err != nil || len(classes) != 8 || classes["cuda_std_old_win"].MinDriver != 55161 || classes["cuda_big_old_win"].MinCC != 700 || classes["cuda_big_old_win"].MaxCC != 800 {
+		t.Fatalf("plan classes %+v %v", classes, err)
+	}
+	linuxOnly := append(append([]AppVersion{}, testVersions...), testOldVersions...)
+	both := append(append([]AppVersion{}, linuxOnly...), testOldWinVersions...)
+	betaWin := append(append([]AppVersion{}, linuxOnly...), AppVersion{"cuda_big_old_win", "windows_x86_64", true})
+	const win = "Microsoft Windows 11"
+	for _, c := range []struct {
+		name, os, model string
+		ramMB           int
+		driver          string
+		versions        []AppVersion
+		want            string
+	}{
+		{"TITAN RTX, driver 551.61", win, "NVIDIA TITAN RTX", 24220, "55161", both, ""},
+		{"TITAN RTX, driver 566.36", win, "NVIDIA TITAN RTX", 24220, "56636", both, ""},
+		{"V100 32 GB", win, "Tesla V100-SXM2-32GB", 32768, "55161", both, ""},
+		{"A100 40 GB", win, "NVIDIA A100-SXM4-40GB", 40536, "57260", both, ""},
+		{"Quadro RTX 5000, 16 GB", win, "Quadro RTX 5000", 16384, "55161", both, ""},
+		{"TITAN RTX, driver 551.52: too old for PTX", win, "NVIDIA TITAN RTX", 24220, "55152", both, protocol.HostDriver},
+		{"TITAN RTX, driver 538.78: Linux's minimum is not Windows's", win, "NVIDIA TITAN RTX", 24220, "53878", both, protocol.HostDriver},
+		{"Quadro RTX 5000, driver 527.41", win, "Quadro RTX 5000", 16384, "52741", both, protocol.HostDriver},
+		{"TITAN RTX on Linux, driver 535: Windows's minimum is not Linux's", "Linux", "NVIDIA TITAN RTX", 24220, "53518", both, ""},
+		{"TITAN RTX on Linux, driver 470", "Linux", "NVIDIA TITAN RTX", 24220, "47000", both, protocol.HostDriver},
+		{"TITAN RTX, no Windows app version", win, "NVIDIA TITAN RTX", 24220, "56636", linuxOnly, protocol.HostPlatform},
+		{"TITAN RTX, a beta Windows app version only", win, "NVIDIA TITAN RTX", 24220, "56636", betaWin, protocol.HostBetaOnly},
+		{"Quadro RTX 5000, the 24 GB class's beta only", win, "Quadro RTX 5000", 16384, "56636", betaWin, protocol.HostPlatform},
+		{"RTX 2080 Ti, 11 GB", win, "NVIDIA GeForce RTX 2080 Ti", 11264, "56636", both, protocol.HostGPUMemory},
+		{"Tesla P40 (6.1)", win, "Tesla P40", 24576, "56636", both, hostComputeCapability},
+		{"RTX 4090 on Windows: as before", win, "NVIDIA GeForce RTX 4090", 24080, "57260", both, protocol.HostBetaOnly},
+		{"RTX 3090 on Windows, driver 512: as before", win, "NVIDIA GeForce RTX 3090", 24576, "51215", both, protocol.HostDriver},
+		{"RTX 4090 on Linux: as before", "Linux", "NVIDIA GeForce RTX 4090", 24080, "57260", both, ""},
+		{"RTX 4090 on a Mac, old driver: the platform first", "Darwin", "NVIDIA GeForce RTX 4090", 24080, "47000", both, protocol.HostPlatform},
+	} {
+		if got := classify(HostInfo{OS: c.os, Misc: misc(c.model, c.ramMB, c.driver)}, c.versions, classes); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
 	}
 }

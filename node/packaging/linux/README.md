@@ -33,7 +33,8 @@ one; a rerun of the installer moves a token without that record, or another gate
 Requirements:
 
 - x86_64 with AVX2, systemd, glibc 2.35 or newer (Ubuntu 22.04, Debian 12 or newer);
-- an NVIDIA GPU with compute capability 8.6, 8.9 or 12.0 (RTX 30, 40, 50 series) with 16 GB
+- an NVIDIA GPU with compute capability 8.6, 8.9 or 12.0 (RTX 30, 40, 50 series; 7.0, 7.5 or 8.0
+  with the second bundle, below) with 16 GB
   or more, and enough of it free for its tier (below): 14,300 MiB on a 16 GB card (room for a
   light desktop of about 1.5 GB), 18,500 MiB on 24 GB and more;
 - a decode speed of at least 12 tokens/s after a 32,000-token prompt (measured at install);
@@ -58,10 +59,21 @@ else, and stops with a message naming the fix.
 
 A release also has `aisathome-node-bundle-linux-amd64-cuda-old.tar.xz`: the same files with a
 `llama-server` built for compute capability 7.0, 7.5 and 8.0 (`70-real;75-real;80-real`: Tesla
-V100, TITAN RTX and Quadro RTX, A100) instead. It is made for the BOINC app versions of those cards
-(`boinc/README.md`). Its `install.sh` reads the capabilities from its own `BUILD-INFO`, so it takes
-those cards and refuses the others, but no installed node has run on one: the speed floor, the
-memory figures and the model check above were all measured on RTX 30, 40 and 50 cards.
+V100, TITAN RTX and Quadro RTX, RTX 20, A100) instead, for an installed node on one of those cards
+and for their BOINC app versions (`boinc/README.md`). Which bundle a machine takes:
+
+- **The one-line install** (`site/public/node.sh`, also how a node is updated) asks `nvidia-smi` for
+  the cards' compute capability: all of 7.0, 7.5 or 8.0 takes `-cuda-old`, anything else the first
+  bundle. It asks again at every update, so the choice stays the card's; when `nvidia-smi` cannot
+  answer, an update takes the kind of the installed engine (`/opt/aisathome-node/BUILD-INFO`).
+- **By hand**, download the one for your card. Each `install.sh` reads the capabilities from its own
+  `BUILD-INFO`, takes those cards and names the other bundle to a card of the other kind.
+- **A machine with cards of both kinds is refused**, by `node.sh` before any download and by either
+  installer: one `llama-server` has code for one kind, and the installer does not keep the engine off
+  the other card. Use `--llama-build` with a llama.cpp built for all of the machine's cards.
+
+No installed node has run on one of the older cards: the speed floor, the memory figures and the
+model check above were all measured on RTX 30, 40 and 50 cards.
 
 CI builds the bundle (`.github/workflows/release.yml`, `scripts/build-llama.sh`, then
 `scripts/build-release.sh` with `LLAMA_DIR`). A manual run of the release workflow is a dry

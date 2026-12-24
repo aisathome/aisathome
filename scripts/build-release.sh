@@ -10,7 +10,8 @@
 # and its libraries, ready for `sudo ./install.sh`. With LLAMA_OLD_DIR (the output of
 # scripts/build-llama.sh with CUDA_ARCHS="70-real;75-real;80-real") it packs the same layout as
 # aisathome-node-bundle-linux-amd64-cuda-old.tar.xz, for NVIDIA cards older than the RTX 30 series
-# (the BOINC pilot's cuda_*_old app versions); the first bundle is the same with or without it.
+# (site/public/node.sh takes it for such a card; the BOINC pilot's cuda_*_old app versions); the first
+# bundle is the same with or without it.
 # With WIN_LLAMA_DIR (fetch-llama's llama/
 # folder: the pinned upstream Windows build, llama-server.exe beside its DLLs) it packs the
 # Windows engine bundle aisathome-node-bundle-windows-amd64.tar.xz for the BOINC pilot's Windows
@@ -22,7 +23,7 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
-[[ $# -eq 2 ]] || { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ $# -eq 2 ]] || { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 version="$1" out="$2"
 [[ "$version" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad version: $version" >&2; exit 2; }
 mkdir -p "$out"

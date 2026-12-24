@@ -87,13 +87,13 @@ grep -qx "compute_caps=7.0 7.5 8.0" "$od/BUILD-INFO" || fail "$ob: BUILD-INFO la
 grep -qx "aisathome_version=v0.0.0-test" "$od/BUILD-INFO" || fail "$ob: BUILD-INFO lacks the version"
 if [[ "$(uname -m)" = x86_64 ]] && grep -qw avx2 /proc/cpuinfo; then
   ! out="$(PATH="$tmp/fake:$PATH" "$od/install.sh" --dry-run --node-id ci 2>&1)" || fail "$ob took an RTX 3090"
-  [[ "$out" == *"has compute capability 8.6; the prebuilt llama-server supports 7.0 7.5 8.0 (Tesla V100, TITAN V; RTX 20, TITAN RTX, Quadro RTX, T4; A100)"* ]] ||
+  [[ "$out" == *"has compute capability 8.6; the prebuilt llama-server supports 7.0 7.5 8.0 (Tesla V100, TITAN V; RTX 20, TITAN RTX, Quadro RTX, T4; A100). The release has a bundle for this card: download $b.tar.xz "* ]] ||
     fail "$ob on an RTX 3090: $out"
   printf '#!/bin/sh\ncase "$*" in *memory.total*) echo "0, GPU-fake-0, Tesla V100-SXM2-32GB, 32768, 32500" ;; *query-compute-apps*) ;; *) echo "0, Tesla V100-SXM2-32GB, 535.183.01, 7.0" ;; esac\n' > "$tmp/fake/nvidia-smi"
   out="$(PATH="$tmp/fake:$PATH" "$od/install.sh" --dry-run --node-id ci 2>&1)" || fail "$ob, dry run on a V100: $out"
   [[ "$out" == *"GPU 0: Tesla V100-SXM2-32GB, driver 535.183.01, compute capability 7.0: supported"* ]] || fail "$ob on a V100: $out"
   ! out="$(PATH="$tmp/fake:$PATH" "$d/install.sh" --dry-run --node-id ci 2>&1)" || fail "$b took a V100"
-  [[ "$out" == *"has compute capability 7.0; the prebuilt llama-server supports 8.6 8.9 12.0 (RTX 30, RTX 40, RTX 50)"* ]] || fail "$b on a V100: $out"
+  [[ "$out" == *"has compute capability 7.0; the prebuilt llama-server supports 8.6 8.9 12.0 (RTX 30, RTX 40, RTX 50). The release has a bundle for this card: download $ob.tar.xz "* ]] || fail "$b on a V100: $out"
 fi
 # The first bundle is the same bytes whether the second one is built or not.
 LLAMA_DIR="$llama" ./scripts/build-release.sh v0.0.0-test "$tmp/dist1" >/dev/null
@@ -150,14 +150,41 @@ for n in "${nodes[@]}"; do
   done
 done
 # The plan classes for the older NVIDIA generations: on Linux their own bundle and no other, and the
-# other CUDA plan classes never take it; on Windows the one CUDA bundle, whose PTX those cards run.
+# other CUDA plan classes never take it; on Windows plan classes of their own name (a plan class has one
+# driver minimum) with the one CUDA bundle, whose PTX those cards run. Each says what its plan class's
+# driver minimum must be, from the bundle: CUDA 12's first for native code, the build's own for PTX.
 for pcn in cuda_big_old cuda_std_old; do
   ! o="$(appv "$pcn" x86_64-pc-linux-gnu aisathome-node-linux-amd64 "$b.tar.xz")" || fail "$pcn took the first CUDA bundle"
   [[ "$o" == *"--bundle must be $ob.tar.xz"* ]] || fail "$pcn, the first CUDA bundle: $o"
   o="$(appv "$pcn" x86_64-pc-linux-gnu aisathome-node-linux-amd64 "$ob.tar.xz")" || fail "$pcn on Linux: $o"
   compgen -G "$tmp/apps/pilot/1/x86_64-pc-linux-gnu__$pcn/${ob}_*.tar.xz" >/dev/null || fail "$pcn on Linux: no engine bundle laid out"
-  o="$(appv "$pcn" windows_x86_64 aisathome-node-windows-amd64.exe "$wb.tar.xz")" || fail "$pcn on Windows: $o"
-  compgen -G "$tmp/apps/pilot/1/windows_x86_64__$pcn/${wb}_*.tar.xz" >/dev/null || fail "$pcn on Windows: no engine bundle laid out"
+  [[ "$o" == *"plan class $pcn: min_driver_version 52560 or more (min_driver=525.60.13), min_nvidia_compcap 700, max_nvidia_compcap 800"* ]] || fail "$pcn on Linux, the driver minimum: $o"
+  ! o="$(appv "$pcn" windows_x86_64 aisathome-node-windows-amd64.exe "$wb.tar.xz")" || fail "$pcn took a Windows app version"
+  [[ "$o" == *"plan class $pcn is Linux's; on windows_x86_64 use ${pcn}_win"* ]] || fail "$pcn on Windows: $o"
+  [[ ! -e "$tmp/apps/pilot/1/windows_x86_64__$pcn" ]] || fail "$pcn on Windows: laid out"
+  o="$(appv "${pcn}_win" windows_x86_64 aisathome-node-windows-amd64.exe "$wb.tar.xz")" || fail "${pcn}_win on Windows: $o"
+  compgen -G "$tmp/apps/pilot/1/windows_x86_64__${pcn}_win/${wb}_*.tar.xz" >/dev/null || fail "${pcn}_win on Windows: no engine bundle laid out"
+  [[ "$o" == *"plan class ${pcn}_win: min_driver_version 55161 or more (min_driver_ptx=551.61), min_nvidia_compcap 700, max_nvidia_compcap 800"* ]] || fail "${pcn}_win, the driver minimum: $o"
+  for lb in "$ob" "$b"; do
+    ! o="$(appv "${pcn}_win" x86_64-pc-linux-gnu aisathome-node-linux-amd64 "$lb.tar.xz")" || fail "${pcn}_win took a Linux app version ($lb)"
+    [[ "$o" == *"plan class ${pcn}_win is Windows's; on x86_64-pc-linux-gnu use $pcn"* ]] || fail "${pcn}_win on Linux ($lb): $o"
+  done
+done
+# The release's Windows CUDA bundle is the one the older cards run: its BUILD-INFO says from which compute
+# capability its PTX runs and which driver that needs (node/setup WindowsCUDA124, which the Windows node's
+# own card check reads), and no modern card's plan class is told a driver minimum.
+for want in "ptx_from=5.0" "min_driver_ptx=551.61" "min_driver=527.41" "compute_caps=8.6 8.9"; do
+  grep -qx "$want" "$tmp/w/$wb/BUILD-INFO" || fail "Windows bundle BUILD-INFO lacks $want"
+done
+o="$(./boinc/app-version.sh --version 2 --wrapper "$tmp/dist/aisathome-node-windows-amd64.exe" --node "$tmp/dist/aisathome-node-windows-amd64.exe" \
+  --bundle "$tmp/dist/$wb.tar.xz" --out "$tmp/apps" --plan-class cuda_std --platform windows_x86_64 2>&1)" || fail "cuda_std on Windows, version 2: $o"
+[[ "$o" != *"min_driver_version"* ]] || fail "cuda_std was told a driver minimum: $o"
+# A Windows bundle whose PTX starts above 7.0, or that names no driver for it, is not the older cards'.
+for tc in "ptx_from=7.5:has no code for compute capability 7.0" "ptx_from=5.0:no min_driver_ptx in its BUILD-INFO"; do
+  rm -rf "$tmp/re" && mkdir -p "$tmp/re/$wb" && printf 'backend=cuda\ncompute_caps=8.6 8.9\n%s\n' "${tc%%:*}" > "$tmp/re/$wb/BUILD-INFO"
+  tar -cJf "$tmp/dist/$wb.ptx.tar.xz" -C "$tmp/re" "$wb"
+  ! o="$(appv cuda_big_old_win windows_x86_64 aisathome-node-windows-amd64.exe "$wb.ptx.tar.xz")" || fail "cuda_big_old_win took a bundle with ${tc%%:*} only"
+  [[ "$o" == *"${tc#*:}"* ]] || fail "cuda_big_old_win, ${tc%%:*}: $o"
 done
 ! o="$(appv cuda_std x86_64-pc-linux-gnu aisathome-node-linux-amd64 "$ob.tar.xz")" || fail "cuda_std took the older generations' bundle"
 [[ "$o" == *"--bundle must be $b.tar.xz"* ]] || fail "cuda_std, the older generations' bundle: $o"

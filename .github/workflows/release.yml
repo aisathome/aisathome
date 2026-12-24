@@ -49,7 +49,8 @@ jobs:
   # It runs twice, with nothing shared but the recipe: "llama" for the RTX 30, 40 and 50 series (the
   # node bundle; its key and its output do not depend on the other) and "llama-old" for compute
   # capability 7.0, 7.5 and 8.0 (V100, Turing, A100), which goes into a bundle of its own, so the
-  # first stays the size it was.
+  # first stays the size it was. Windows has no second build: upstream's Windows build (node-setup
+  # and "Fetch the Windows engine" below) carries PTX that those cards run, with a newer driver.
   llama:
     name: ${{ matrix.name }}
     strategy:

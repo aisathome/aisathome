@@ -1106,9 +1106,16 @@ if [[ "$(uname -m)" = x86_64 ]] && grep -qw avx2 /proc/cpuinfo; then
   check_gpus "0, NVIDIA GeForce RTX 4090, 580.95.05, 8.9" ok
   check_gpus "0, NVIDIA GeForce RTX 5090, 570.26, 12.0" ok
   check_gpus "0, NVIDIA GeForce RTX 5090, 565.57.01, 12.0" "needs NVIDIA driver 570.26 or newer; this machine has 565.57.01"
-  check_gpus "0, NVIDIA GeForce RTX 2080 Ti, 550.54.15, 7.5" "has compute capability 7.5; the prebuilt llama-server supports 8.6 8.9 12.0 (RTX 30, RTX 40, RTX 50). Build"
+  # A card of the release's other bundle is told which one; a card of neither, to build its own.
+  check_gpus "0, NVIDIA GeForce RTX 2080 Ti, 550.54.15, 7.5" "has compute capability 7.5; the prebuilt llama-server supports 8.6 8.9 12.0 (RTX 30, RTX 40, RTX 50). The release has a bundle for this card: download aisathome-node-bundle-linux-amd64-cuda-old.tar.xz and run its install.sh in place of this one"
+  check_gpus "0, NVIDIA GeForce GTX 1080, 550.54.15, 6.1" "supports 8.6 8.9 12.0 (RTX 30, RTX 40, RTX 50). Build llama.cpp for this GPU and use --llama-build."
   check_gpus "0, NVIDIA H100 80GB HBM3, 550.54.15, 9.0" "compute capability 9.0"
+  # A machine with a card the bundle supports and one it does not is refused as a whole, whichever comes
+  # first and whether or not the other bundle has code for the second: no bundle is offered.
   check_gpus "0, NVIDIA GeForce RTX 3090, 550.54.15, 8.6\n1, NVIDIA GeForce GTX 1080, 550.54.15, 6.1" "GPU 1 (NVIDIA GeForce GTX 1080) has compute capability 6.1"
+  has "mixed" "This machine also has a card it supports (GPU 0), and the installer does not set up a node on a machine with both kinds. Build llama.cpp for these GPUs and use --llama-build."
+  check_gpus "0, NVIDIA TITAN RTX, 550.54.15, 7.5\n1, NVIDIA GeForce RTX 3090, 550.54.15, 8.6" "GPU 0 (NVIDIA TITAN RTX) has compute capability 7.5"
+  has "mixed, the older card first" "This machine also has a card it supports (GPU 1)"; lacks "mixed, the older card first" "cuda-old"
   check_gpus "" "nvidia-smi lists no GPU"
   check_gpus "Field \"compute_cap\" is not a valid field to query." "cannot read nvidia-smi's output"
   run FAKE_SMI_FAIL=1 -- --dry-run --node-id t
@@ -1125,10 +1132,13 @@ if [[ "$(uname -m)" = x86_64 ]] && grep -qw avx2 /proc/cpuinfo; then
   check_gpus "0, Tesla V100-SXM2-32GB, 535.183.01, 7.0" ok
   check_gpus "0, NVIDIA TITAN RTX, 550.54.15, 7.5" ok
   check_gpus "0, NVIDIA A100-SXM4-40GB, 550.54.15, 8.0" ok
-  check_gpus "0, NVIDIA GeForce RTX 3090, 550.54.15, 8.6" "has compute capability 8.6; the prebuilt llama-server supports 7.0 7.5 8.0 (Tesla V100, TITAN V; RTX 20, TITAN RTX, Quadro RTX, T4; A100). Build"
+  check_gpus "0, NVIDIA GeForce RTX 3090, 550.54.15, 8.6" "has compute capability 8.6; the prebuilt llama-server supports 7.0 7.5 8.0 (Tesla V100, TITAN V; RTX 20, TITAN RTX, Quadro RTX, T4; A100). The release has a bundle for this card: download aisathome-node-bundle-linux-amd64.tar.xz and"
+  check_gpus "0, NVIDIA TITAN RTX, 550.54.15, 7.5\n1, NVIDIA GeForce RTX 3090, 550.54.15, 8.6" "GPU 1 (NVIDIA GeForce RTX 3090) has compute capability 8.6"
+  has "mixed, the older bundle" "This machine also has a card it supports (GPU 0)"
   check_gpus "0, NVIDIA GeForce GTX 1080, 550.54.15, 6.1" "has compute capability 6.1; the prebuilt llama-server supports 7.0 7.5 8.0"
+  has "the older bundle, a card of neither" "Build llama.cpp for this GPU and use --llama-build."
   sed -i 's/^compute_caps=.*/compute_caps=9.0/' "$b/BUILD-INFO"
-  check_gpus "0, NVIDIA GeForce RTX 3090, 550.54.15, 8.6" "the prebuilt llama-server supports 9.0. Build"
+  check_gpus "0, NVIDIA GeForce RTX 3090, 550.54.15, 8.6" "the prebuilt llama-server supports 9.0. The release has"
   sed -i 's/^compute_caps=.*/compute_caps=8.6 8.9 12.0/' "$b/BUILD-INFO"
   sed -i '/^min_driver=/d' "$b/BUILD-INFO"
   run -- --dry-run --node-id t

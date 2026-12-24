@@ -206,6 +206,22 @@ func TestSetupFlow(t *testing.T) {
 	}
 }
 
+// A card older than the RTX 30 series (compute capability 7.0, 7.5, 8.0) passes the card check with the
+// driver the Windows engine's PTX needs.
+func TestCardCheckOlderGenerations(t *testing.T) {
+	for line, cap := range map[string]string{
+		"0, GPU-v, Tesla V100-SXM2-32GB, 32768, 32000, 551.61, 7.0\n":  "7.0",
+		"0, GPU-t, NVIDIA TITAN RTX, 24576, 24000, 566.36, 7.5\n":      "7.5",
+		"0, GPU-q, Quadro RTX 5000, 16384, 15900, 551.61, 7.5\n":       "7.5",
+		"0, GPU-a, NVIDIA A100-SXM4-40GB, 40960, 40000, 572.83, 8.0\n": "8.0",
+	} {
+		e := newEnv(t, line)
+		if st := e.step(t, e.f.CheckCard); st.CardError != "" || st.Card.Cap != cap || st.Card.Tier == "" {
+			t.Errorf("%q: card %+v, error %q", line, st.Card, st.CardError)
+		}
+	}
+}
+
 // Two cards: the larger is chosen and the engine pinned to it; a card below every tier, an old
 // driver and too little free memory are refused with the reason.
 func TestCardChecks(t *testing.T) {
@@ -227,6 +243,8 @@ func TestCardChecks(t *testing.T) {
 		"0, GPU-x, RTX 3060, 12288, 12000, 566.36, 8.6\n": "16 GB or more",
 		"0, GPU-x, RTX 4080, 16376, 15800, 512.15, 8.9\n": "too old",
 		"0, GPU-x, RTX 4080, 16376, 9000, 566.36, 8.9\n":  "MiB free",
+		// A card older than the RTX 30 series with a driver too old to compile the engine's PTX.
+		"0, GPU-x, NVIDIA TITAN RTX, 24576, 24000, 538.78, 7.5\n": "needs NVIDIA driver 551.61 or newer",
 	} {
 		e := newEnv(t, line)
 		if st := e.step(t, e.f.CheckCard); !strings.Contains(st.CardError, want) {

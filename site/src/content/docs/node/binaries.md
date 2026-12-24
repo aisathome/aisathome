@@ -29,8 +29,17 @@ GitHub Actions from the tagged source, in public, by the workflow
   NVIDIA's own image `nvidia/cuda:12.8.1-devel-ubuntu22.04`, pinned by its digest, for the
   RTX 30 (`sm_86`), RTX 40 (`sm_89`) and RTX 50 (`sm_120`) series.
 - **No PTX** is included, only code for those three GPU generations. That is what lets the
-  CUDA 12.8 build run on older drivers (NVIDIA's minor version compatibility); other GPUs
+  CUDA 12.8 build run on older drivers (NVIDIA's minor version compatibility).
+- **A second bundle for older cards**, `aisathome-node-bundle-linux-amd64-cuda-old.tar.xz`: the
+  same commit, script and image with code for compute capability 7.0, 7.5 and 8.0 (`sm_70`,
+  `sm_75`, `sm_80`: Tesla V100, TITAN RTX, Quadro RTX, RTX 20, A100), again without PTX, so the
+  same drivers run it. Keeping it apart keeps the first bundle its size. The
+  [one-line install](/node/) takes the one for the machine's card; cards of any other generation
   need the [build-it-yourself](/node/install/#build-it-yourself) path.
+- **On Windows** there is one engine for all of them: upstream llama.cpp's Windows CUDA 12.4
+  build, which has code for the RTX 30 and 40 series and PTX for the others. PTX is compiled by
+  the driver at the engine's first start and needs the driver of the build's own CUDA version,
+  hence the newer driver minimums for those cards (below).
 - The bundle carries only the libraries `llama-server` actually loads (checked with `ldd`
   during the build, which fails on anything unexpected) and a `BUILD-INFO` file naming the
   llama.cpp tag and commit, the CUDA version and the GPU architectures.
@@ -39,10 +48,10 @@ GitHub Actions from the tagged source, in public, by the workflow
 
 | | Needed | Why |
 |---|---|---|
-| GPU | RTX 30, 40 or 50 series with 16 GB or more (16 GB: at most a light desktop on the card) | The model and its context need about 14 GB (`UD-Q3_K_XL`, 80k, 16 GB cards) or 18 GB (`UD-IQ4_XS`, 192k, 24 GB cards); the build targets these three generations |
+| GPU | RTX 30, 40 or 50 series with 16 GB or more (16 GB: at most a light desktop on the card); new and not yet run on one: Tesla V100, TITAN RTX, Quadro RTX, A100 and other cards of compute capability 7.0, 7.5 or 8.0 with 16 GB or more | The model and its context need about 14 GB (`UD-Q3_K_XL`, 80k, 16 GB cards) or 18 GB (`UD-IQ4_XS`, 192k, 24 GB cards); the builds target these generations |
 | NVIDIA driver | 525.60.13 or newer; **570.26 or newer for RTX 50** | CUDA 12.x programs run on any 12.x driver from 525 on; the RTX 50 series needs CUDA 12.8's driver |
 | Linux | x86_64 with AVX2, systemd, glibc 2.35 or newer (Ubuntu 22.04, Debian 12 or newer) | The build image is Ubuntu 22.04 |
-| Windows | Windows 10 or 11, 64-bit; NVIDIA driver 527.41 or newer, **570.65 or newer for RTX 50** | The Windows node runs upstream llama.cpp's Windows CUDA 12.4 build |
+| Windows | Windows 10 or 11, 64-bit; NVIDIA driver 527.41 or newer, **570.65 or newer for RTX 50**, **551.61 or newer for cards older than the RTX 30 series** | The Windows node runs upstream llama.cpp's Windows CUDA 12.4 build; cards it has no code for run from its PTX, which needs CUDA 12.4's driver (CUDA 12.8's for an RTX 50) |
 | Disk | about 17 GB free in `/var/lib` (16 GB cards), about 18 GB (24 GB cards) | The model is 13.1 GB (16 GB cards) or 14.3 GB; on 24 GB cards the Linux installer adds MTP's 1.4 GB draft model |
 | MTP (24 GB cards, Linux) | 21,000 MiB free on the card | The draft model's room; without it the node runs without MTP (the model check passes either way). See [model settings](/node/presets/#speculative-decoding-mtp) |
 
@@ -116,5 +125,5 @@ Later releases, each built by GitHub Actions:
   network from 2026-11-13, 151 requests, none failed, about 40-46 tokens/s.
 - **v0.7.0 (2026-11-25):** tested on an RTX 3090 and an RTX 4090; on 24 GB cards the model check
   passes with MTP on. RTX 50 cards were not tested on a GPU for this release.
-- **Not tested yet:** drivers between 525 and 535; the 16 GB tier through the installer; RTX 30
+- **Not tested yet:** any card older than the RTX 30 series, on Linux or Windows; drivers between 525 and 535; the 16 GB tier through the installer; RTX 30
   and 50 cards and the 16 GB tier on Windows.

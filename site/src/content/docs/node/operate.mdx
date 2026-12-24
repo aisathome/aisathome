@@ -193,9 +193,13 @@ CUDA 12.8 and needs driver 525.60.13 or newer (570.26 or newer for an RTX 50). U
 driver (Ubuntu: `sudo ubuntu-drivers install`), reboot, and run the installer again. Or
 [build llama.cpp yourself](/node/install/#build-it-yourself) for your driver.
 
-**`has compute capability ...; the prebuilt llama-server supports 8.6 8.9 12.0`.** The
-bundle is built for the RTX 30, 40 and 50 series only. Build llama.cpp yourself for your
-GPU.
+**`has compute capability ...; the prebuilt llama-server supports 8.6 8.9 12.0`** (or `7.0 7.5
+8.0`). A release has two bundles: one built for the RTX 30, 40 and 50 series, and
+`aisathome-node-bundle-linux-amd64-cuda-old` for compute capability 7.0, 7.5 and 8.0 (Tesla V100,
+TITAN RTX, Quadro RTX, RTX 20, A100). The message names the bundle for your card when there is
+one: [download that one](/node/install/#1-download-and-check), or use the one-line install, which
+picks it. For a card of neither kind, or a machine with cards of both, build llama.cpp yourself
+for your GPUs.
 
 **`not enough disk space`.** The model needs 13.1 GB (16 GB cards) or 14.3 GB, plus about 2 GB in `/var/lib`. Free
 some space and run the installer again; a started download resumes.

@@ -3,7 +3,8 @@
 #
 #   curl -fsSL https://aisathome.org/node.sh | sh
 #
-# It downloads the latest prebuilt bundle and its SHA256SUMS from GitHub, checks the bundle, runs the
+# It downloads the latest prebuilt bundle for this machine's NVIDIA card (below) and its SHA256SUMS from
+# GitHub, checks the bundle, runs the
 # installer's checks (--dry-run), says what it will do, asks before anything is installed (at the
 # terminal, not through the pipe), then runs the bundle's install.sh with sudo:
 # - A fresh machine: `install.sh --anonymous --enable-at-boot`, a node without an account that starts
@@ -19,6 +20,14 @@
 #   choice).
 # The same steps by hand, to read before running: https://aisathome.org/node/install/ (a new node) and
 # https://aisathome.org/node/update/ (an update).
+#
+# Which bundle: a release has two, the same node with llama-server compiled for different cards. Cards of
+# compute capability 7.0, 7.5 and 8.0 (Tesla V100, TITAN RTX, Quadro RTX, RTX 20, A100) get
+# aisathome-node-bundle-linux-amd64-cuda-old, every other card aisathome-node-bundle-linux-amd64 (built
+# for the RTX 30, 40 and 50 series; its installer says so to a card it has no code for). nvidia-smi names
+# the cards' compute capability; when it cannot (no driver yet, a broken one), an update keeps the
+# installed engine's kind and a fresh machine gets the first bundle, whose installer then says what is
+# wrong with the driver. A machine with cards of both kinds is refused: one llama-server runs one kind.
 #
 # AISATHOME_RELEASE_BASE: where the bundle comes from (default: the latest GitHub release);
 # AISATHOME_GATEWAY_URL: the gateway a new node connects to (default: the installer's, aisathome.org's); an
@@ -52,6 +61,19 @@ fetch() {
   echo "  $(($(wc -c <"$2") / 1000000)) MB downloaded" >&2
 }
 
+# old_caps <compute capabilities, one a line or space-separated>: "old" when all are 7.0, 7.5 or 8.0 (the
+# second bundle's), "new" when none is, "mixed" when some are; nothing when there is none to read.
+old_caps() {
+  o=0 n=0
+  for c in $1; do
+    case "$c" in
+      7.0 | 7.5 | 8.0) o=$((o + 1)) ;;
+      [0-9]*.[0-9]*) n=$((n + 1)) ;;
+    esac
+  done
+  if [ "$o" -gt 0 ] && [ "$n" -gt 0 ]; then echo mixed; elif [ "$o" -gt 0 ]; then echo old; elif [ "$n" -gt 0 ]; then echo new; fi
+}
+
 # version <aisathome-node>: the release it says it is ("v0.7.0", "v0.8.0-rc1"), or "an unknown version".
 version() {
   v="$("$1" -version 2>/dev/null | sed -n 's/^aisathome-node \(v[0-9][0-9A-Za-z.+-]*\)$/\1/p' | head -n 1)" || v=""
@@ -64,6 +86,26 @@ main() {
   [ "$(uname -m)" = x86_64 ] || die "the bundle is for x86_64 Linux"
   for c in curl sha256sum tar xz; do command -v "$c" >/dev/null 2>&1 || die "needs $c"; done
   [ -r "$tty" ] || die "needs a terminal to ask before installing; use the steps at https://aisathome.org/node/install/"
+
+  # The bundle for this machine's cards (the header says how).
+  kind="" cards=""
+  if command -v nvidia-smi >/dev/null 2>&1; then
+    cards="$(nvidia-smi --query-gpu=name,compute_cap --format=csv,noheader 2>/dev/null)" || cards=""
+    kind="$(old_caps "$(printf '%s\n' "$cards" | sed -n 's/^.*, *\([0-9][0-9]*\.[0-9][0-9]*\) *$/\1/p')")"
+  fi
+  if [ -z "$kind" ] && [ -r "$root/opt/aisathome-node/BUILD-INFO" ]; then
+    kind="$(old_caps "$(sed -n 's/^compute_caps=//p' "$root/opt/aisathome-node/BUILD-INFO" | head -n 1)")"
+    [ "$kind" != mixed ] || kind=""
+    [ -z "$kind" ] || echo "nvidia-smi does not name this machine's card: taking the bundle of the installed engine's kind"
+  fi
+  case "$kind" in
+    mixed)
+      printf '%s\n' "$cards" | sed 's/^/  /' >&2
+      die "this machine has NVIDIA cards of two kinds (above: name, compute capability). Cards of 7.0, 7.5 and 8.0 run one bundle's llama-server ($bundle-cuda-old), all others the other's ($bundle), and a node runs one. Nothing was downloaded. To run a node here, build llama.cpp for your cards and use the installer's --llama-build: https://aisathome.org/node/install/" ;;
+    old)
+      bundle="$bundle-cuda-old"
+      echo "This machine's NVIDIA card is of a generation before the RTX 30 series: taking the bundle built for it ($bundle)" ;;
+  esac
 
   dir="$(mktemp -d "${TMPDIR:-/tmp}/aisathome-node.XXXXXX")"
   cd "$dir"

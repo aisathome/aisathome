@@ -18,6 +18,11 @@ node's own page walks you through the rest.
   light desktop on the card; see [what you need](/node/#what-you-need)).
 - A current NVIDIA driver: at least 527.41, and 570.65 for an RTX 50. Update it from
   [nvidia.com/drivers](https://www.nvidia.com/drivers) or the NVIDIA app.
+- New: an NVIDIA card older than the RTX 30 series with 16 GB or more (compute capability 7.0,
+  7.5 or 8.0: Tesla V100, TITAN RTX, Quadro RTX, A100) runs with the same installer and needs
+  driver 551.61 or newer: the setup says so when the driver is older. The first start takes
+  longer on these cards (the driver compiles the engine's code for them once). None has run a
+  Windows node yet.
 - About 17 GB free on the system drive for the model (13.1 or 14.3 GB, by tier), which goes
   into `%ProgramData%\AIsAtHome`.
 - An account: sign in on [your account page](/account) with GitHub or Google. The setup
@@ -109,7 +114,7 @@ why, usually other GPU work or locked clocks.
 
 One RTX 4090 on Windows, with a pre-release build of the installer: on 2026-11-13 it served
 151 requests on the live network, none failed, at about 40-46 tokens/s. **RTX 30 and RTX 50
-cards and the 16 GB tier have not run on Windows yet.** Tell us what worked for you.
+cards, cards older than the RTX 30 series and the 16 GB tier have not run on Windows yet.** Tell us what worked for you.
 
 ## Check the download
 
