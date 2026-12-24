@@ -119,7 +119,7 @@ if [[ $backend = cuda ]]; then
       from_ptx=1
     done
   fi
-  # The older generations' driver minimum comes from the bundle, in BOINC's units (551.61 -> 55161): PTX
+  # The older generations' driver minimum comes from the bundle, in BOINC's units (551.78 -> 55178): PTX
   # needs the driver of the build's CUDA version, native code only CUDA 12's first.
   if [[ $old = 1 ]]; then
     key=min_driver; [[ $from_ptx = 0 ]] || key=min_driver_ptx

@@ -37,12 +37,12 @@ const testOldPlanClasses = `
 </plan_classes>`
 
 // testOldWinPlanClasses are the same for Windows: plan classes of their own, because the Windows engine runs
-// those cards from PTX, which needs a newer driver (551.61) than the Linux bundle's native code (525.60).
+// those cards from PTX, which needs a newer driver (551.78) than the Linux bundle's native code (525.60).
 const testOldWinPlanClasses = `
   <plan_class><name>cuda_big_old_win</name><gpu_type>nvidia</gpu_type><cuda/><min_nvidia_compcap>700</min_nvidia_compcap>
-    <max_nvidia_compcap>800</max_nvidia_compcap><min_driver_version>55161</min_driver_version><min_gpu_ram_mb>23000</min_gpu_ram_mb></plan_class>
+    <max_nvidia_compcap>800</max_nvidia_compcap><min_driver_version>55178</min_driver_version><min_gpu_ram_mb>23000</min_gpu_ram_mb></plan_class>
   <plan_class><name>cuda_std_old_win</name><gpu_type>nvidia</gpu_type><cuda/><min_nvidia_compcap>700</min_nvidia_compcap>
-    <max_nvidia_compcap>800</max_nvidia_compcap><min_driver_version>55161</min_driver_version><min_gpu_ram_mb>15500</min_gpu_ram_mb></plan_class>
+    <max_nvidia_compcap>800</max_nvidia_compcap><min_driver_version>55178</min_driver_version><min_gpu_ram_mb>15500</min_gpu_ram_mb></plan_class>
 </plan_classes>`
 
 // testOldWinVersions: their app versions, on Windows only.
@@ -320,7 +320,7 @@ func TestClassifyOlderNvidiaWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	classes, err := ReadPlanClasses(p)
-	if err != nil || len(classes) != 8 || classes["cuda_std_old_win"].MinDriver != 55161 || classes["cuda_big_old_win"].MinCC != 700 || classes["cuda_big_old_win"].MaxCC != 800 {
+	if err != nil || len(classes) != 8 || classes["cuda_std_old_win"].MinDriver != 55178 || classes["cuda_big_old_win"].MinCC != 700 || classes["cuda_big_old_win"].MaxCC != 800 {
 		t.Fatalf("plan classes %+v %v", classes, err)
 	}
 	linuxOnly := append(append([]AppVersion{}, testVersions...), testOldVersions...)
@@ -334,12 +334,12 @@ func TestClassifyOlderNvidiaWindows(t *testing.T) {
 		versions        []AppVersion
 		want            string
 	}{
-		{"TITAN RTX, driver 551.61", win, "NVIDIA TITAN RTX", 24220, "55161", both, ""},
+		{"TITAN RTX, driver 551.78", win, "NVIDIA TITAN RTX", 24220, "55178", both, ""},
 		{"TITAN RTX, driver 566.36", win, "NVIDIA TITAN RTX", 24220, "56636", both, ""},
-		{"V100 32 GB", win, "Tesla V100-SXM2-32GB", 32768, "55161", both, ""},
+		{"V100 32 GB", win, "Tesla V100-SXM2-32GB", 32768, "55178", both, ""},
 		{"A100 40 GB", win, "NVIDIA A100-SXM4-40GB", 40536, "57260", both, ""},
-		{"Quadro RTX 5000, 16 GB", win, "Quadro RTX 5000", 16384, "55161", both, ""},
-		{"TITAN RTX, driver 551.52: too old for PTX", win, "NVIDIA TITAN RTX", 24220, "55152", both, protocol.HostDriver},
+		{"Quadro RTX 5000, 16 GB", win, "Quadro RTX 5000", 16384, "55178", both, ""},
+		{"TITAN RTX, driver 551.61: too old for PTX", win, "NVIDIA TITAN RTX", 24220, "55161", both, protocol.HostDriver},
 		{"TITAN RTX, driver 538.78: Linux's minimum is not Windows's", win, "NVIDIA TITAN RTX", 24220, "53878", both, protocol.HostDriver},
 		{"Quadro RTX 5000, driver 527.41", win, "Quadro RTX 5000", 16384, "52741", both, protocol.HostDriver},
 		{"TITAN RTX on Linux, driver 535: Windows's minimum is not Linux's", "Linux", "NVIDIA TITAN RTX", 24220, "53518", both, ""},

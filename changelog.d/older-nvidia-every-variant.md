@@ -9,7 +9,7 @@ section: Added
   and again at every update; each bundle's installer names the other bundle to a card of the
   other kind. A machine with cards of both kinds is refused before anything is downloaded. On
   Windows the installer and the BOINC app run them with the one Windows engine, from PTX, which
-  needs NVIDIA driver 551.61 or newer: the setup says so, and the BOINC app versions get plan
+  needs NVIDIA driver 551.78 or newer: the setup says so, and the BOINC app versions get plan
   classes of their own, `cuda_big_old_win` and `cuda_std_old_win`, with that driver minimum
   (`boinc/app-version.sh` refuses `cuda_*_old` for Windows). None of these cards has run a node
   yet; the speed floor of 12 tokens/s applies to them as to every card. (node)

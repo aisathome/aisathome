@@ -146,7 +146,7 @@ export const needs = {
 	windowsDriver: '527.41',
 	windowsDriverRTX50: '570.65',
 	// Cards older than the RTX 30 series run the Windows engine from PTX (node/setup WindowsCUDA124, MinDriverPTX).
-	windowsDriverOlder: '551.61',
+	windowsDriverOlder: '551.78',
 	diskGB: 17,
 	modelGB: '13-14',
 	bundle: bundleSizeOf(nodeRelease.bundleBytes), // the build's copy; live in the browser

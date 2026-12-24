@@ -29,14 +29,15 @@ type DriverReq struct {
 // plan's choice; WindowsLlama pins the zips). ggml's default architectures for CUDA 12.4:
 // native code for 8.6 and 8.9, PTX for 5.0 to 9.0. Drivers (Checked 2026-11-10, NVIDIA's CUDA Toolkit release
 // notes, Windows x86_64 column): 527.41 is CUDA 12.0 GA's (CUDA 12.x minor-version
-// compatibility), 551.61 CUDA 12.4 GA's (PTX from 12.4 needs it), 570.65 CUDA 12.8 GA's, the
+// compatibility), 551.78 CUDA 12.4 Update 1's (upstream builds with that toolkit, nvcc 12.4.131, and its
+// PTX needs that driver; 12.4 GA's 551.61 is not enough by NVIDIA's table), 570.65 CUDA 12.8 GA's, the
 // first CUDA with RTX 50 (Blackwell, 12.0). To re-measure on the GPU checklist (slice 7).
 var WindowsCUDA124 = DriverReq{
 	CUDA:          "12.4",
 	MinDriver:     "527.41",
 	Native:        []string{"8.6", "8.9"},
 	PTXFrom:       "5.0",
-	MinDriverPTX:  "551.61",
+	MinDriverPTX:  "551.78",
 	MinDriverCC12: "570.65",
 	Hint:          "Update it from nvidia.com/drivers or the NVIDIA app, then restart the PC.",
 }

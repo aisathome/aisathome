@@ -928,7 +928,7 @@ cap_bundle() {
 # The prebuilt llama-server needs x86_64 with AVX2, glibc 2.35 or newer, and an NVIDIA
 # driver new enough for its CUDA version, on a GPU it was compiled for.
 check_bundle() {
-  local caps min min12 cuda out idx name drv cap n=0 missing cards drivers have="" other advice
+  local caps min min12 cuda out idx name drv cap n=0 missing cards drivers have="" other advice all=""
   caps="$(info compute_caps)" min="$(info min_driver)" min12="$(info min_driver_cc12)" cuda="$(info cuda_version)"
   [[ "$caps" =~ ^[0-9]+\.[0-9]+(\ [0-9]+\.[0-9]+)*$ && "$min" =~ ^[0-9]+(\.[0-9]+)+$ && "$min12" =~ ^[0-9]+(\.[0-9]+)+$ ]] ||
     die "$here/BUILD-INFO is incomplete; download the bundle again"
@@ -942,10 +942,14 @@ check_bundle() {
     die "nvidia-smi not found: install the NVIDIA driver ($drivers) and reboot"
   out="$(nvidia-smi --query-gpu=index,name,driver_version,compute_cap --format=csv,noheader 2>&1)" ||
     die "nvidia-smi failed, so the NVIDIA driver is not working: $out"
-  # A card this bundle has code for, if any: what to say to one it has none for depends on it.
+  # What to say to a card this bundle has no code for depends on the others: a card it does have code
+  # for (have), and whether one other bundle of the release has code for every card (all; "-": none has).
   while IFS=, read -r idx name drv cap; do
     cap="$(trim "${cap:-}")"
-    [[ " $caps " != *" $cap "* || -z "$cap" ]] || { have="GPU $(trim "$idx")"; break; }
+    [[ -n "$(trim "$idx")" ]] || continue
+    [[ " $caps " != *" $cap "* || -z "$cap" || -n "$have" ]] || have="GPU $(trim "$idx")"
+    other="$(cap_bundle "$cap")"
+    if [[ -z "$all" ]]; then all="${other:--}"; elif [[ "$all" != "$other" ]]; then all="-"; fi
   done <<<"$out"
   while IFS=, read -r idx name drv cap; do
     idx="$(trim "$idx")" name="$(trim "$name")" drv="$(trim "$drv")" cap="$(trim "${cap:-}")"
@@ -953,13 +957,15 @@ check_bundle() {
     [[ "$drv" =~ ^[0-9]+(\.[0-9]+)+$ && "$cap" =~ ^[0-9]+\.[0-9]+$ ]] || die "cannot read nvidia-smi's output: $out"
     ver_ge "$drv" "$min" || die "NVIDIA driver $drv is too old for the prebuilt llama-server (CUDA $cuda): it needs $min or newer. Update the driver (Ubuntu: sudo ubuntu-drivers install, then reboot), or build llama.cpp yourself and use --llama-build."
     if [[ " $caps " != *" $cap "* ]]; then
-      other="$(cap_bundle "$cap")"
+      other="$(cap_bundle "$cap")"; [[ "$all" = "$other" ]] || other=""
       if [[ -n "$have" ]]; then
         # A machine with both: refused, not half set up. One llama-server has code for one kind of card, and
         # the installer does not keep it off the other.
         advice="This machine also has a card it supports ($have), and the installer does not set up a node on a machine with both kinds. Build llama.cpp for these GPUs and use --llama-build."
       elif [[ -n "$other" ]]; then
         advice="The release has a bundle for this card: download $other.tar.xz and run its install.sh in place of this one (the one-line install picks it by itself: https://aisathome.org/node/install/)."
+      elif [[ $(wc -l <<<"$out") -gt 1 ]]; then
+        advice="No bundle of the release has code for all of this machine's cards. Build llama.cpp for these GPUs and use --llama-build."
       else
         advice="Build llama.cpp for this GPU and use --llama-build."
       fi

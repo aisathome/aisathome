@@ -1109,6 +1109,10 @@ if [[ "$(uname -m)" = x86_64 ]] && grep -qw avx2 /proc/cpuinfo; then
   # A card of the release's other bundle is told which one; a card of neither, to build its own.
   check_gpus "0, NVIDIA GeForce RTX 2080 Ti, 550.54.15, 7.5" "has compute capability 7.5; the prebuilt llama-server supports 8.6 8.9 12.0 (RTX 30, RTX 40, RTX 50). The release has a bundle for this card: download aisathome-node-bundle-linux-amd64-cuda-old.tar.xz and run its install.sh in place of this one"
   check_gpus "0, NVIDIA GeForce GTX 1080, 550.54.15, 6.1" "supports 8.6 8.9 12.0 (RTX 30, RTX 40, RTX 50). Build llama.cpp for this GPU and use --llama-build."
+  # The other bundle is named only when it has code for every card of the machine.
+  check_gpus "0, NVIDIA TITAN RTX, 550.54.15, 7.5\n1, Quadro RTX 8000, 550.54.15, 7.5" "download aisathome-node-bundle-linux-amd64-cuda-old.tar.xz"
+  check_gpus "0, NVIDIA TITAN RTX, 550.54.15, 7.5\n1, NVIDIA GeForce GTX 1080, 550.54.15, 6.1" "GPU 0 (NVIDIA TITAN RTX) has compute capability 7.5"
+  has "an older card and one of neither bundle" "No bundle of the release has code for all of this machine's cards."; lacks "an older card and one of neither bundle" "cuda-old"
   check_gpus "0, NVIDIA H100 80GB HBM3, 550.54.15, 9.0" "compute capability 9.0"
   # A machine with a card the bundle supports and one it does not is refused as a whole, whichever comes
   # first and whether or not the other bundle has code for the second: no bundle is offered.

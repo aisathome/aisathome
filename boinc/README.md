@@ -340,15 +340,17 @@ boinc/app-version.sh --version 1.14 --app pilot_std --plan-class cuda_std_old \
   card has run a task yet.
 - **On Windows** these cards take the one Windows CUDA bundle unchanged: upstream's build has
   PTX from compute capability 5.0 up, which the driver compiles at the engine's first start, and that
-  needs a driver of the build's own CUDA version (551.61 or newer: `min_driver_ptx` in the bundle's
+  needs a driver of the build's own CUDA version (551.78 or newer: `min_driver_ptx` in the bundle's
   `BUILD-INFO`, from `node/setup` `WindowsCUDA124`). The scheduler takes the first plan class of a
   name and a plan class has one driver minimum, so the Windows app versions have plan classes of
   their own, `cuda_big_old_win` and `cuda_std_old_win`: the same `min_nvidia_compcap` 700,
-  `max_nvidia_compcap` 800 and memory minimums as Linux's, and `min_driver_version` 55161. Linux
+  `max_nvidia_compcap` 800 and memory minimums as Linux's, and `min_driver_version` 55178. Linux
   hosts keep 52560, and no Windows host with an older driver downloads an engine it cannot start.
   `app-version.sh` refuses `cuda_*_old` for Windows and `cuda_*_old_win` for Linux, and prints the
   `min_driver_version` the plan class needs, read from the bundle. The bridge's host report holds a
   host to the plan classes that have an app version for its platform. No card has run this path.
+  BOINC's scheduler skips a plan class's driver minimum for a host whose client reports no driver
+  version (0), so such a Windows host may still get a task; its engine then fails at its start.
 
   ```sh
   boinc/app-version.sh --platform windows_x86_64 --version 1.14 --app pilot_std --plan-class cuda_std_old_win \
