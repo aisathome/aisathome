@@ -255,8 +255,11 @@ func classifyGPU(g gpu, os string, versions []AppVersion, fit []PlanClass) (stri
 		{hostIntegratedGPU, func(PlanClass) bool { return !amd || !integrated(g.Model) }},
 		{protocol.HostGPUMemory, func(c PlanClass) bool { return g.RAMMB >= c.MinGPURAM }},
 		{hostComputeCapability, func(c PlanClass) bool { return amd || !ccOutside(g, c) }},
-		{protocol.HostDriver, func(c PlanClass) bool { return amd || c.MinDriver == 0 || driver >= c.MinDriver }},
+		// The platform before the driver: plan classes that differ by platform may differ in their driver
+		// minimum (the older NVIDIA generations' Windows classes ask a newer one than Linux's), and a host is
+		// held to its own platform's.
 		{protocol.HostPlatform, func(c PlanClass) bool { return hasVersion(versions, c.Name, os, true) }},
+		{protocol.HostDriver, func(c PlanClass) bool { return amd || c.MinDriver == 0 || driver >= c.MinDriver }},
 		{protocol.HostBetaOnly, func(c PlanClass) bool { return hasVersion(versions, c.Name, os, false) }},
 	}
 	if len(fit) == 0 {

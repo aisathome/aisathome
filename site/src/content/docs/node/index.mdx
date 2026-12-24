@@ -28,7 +28,8 @@ Windows. [Run AIs@home in BOINC](/node/boinc/) says how, and how the two differ.
 
 - An NVIDIA GPU with **24 GB or more** (RTX 3090, 4090, 5090 class), or **16 GB** (RTX 4080,
   5070 Ti, 5080 class) with at most a light desktop on it. An RTX 5060 Ti with 16 GB just passes the
-  installer's speed test; slower cards do not.
+  installer's speed test; slower cards do not. New, and not yet run on one: older NVIDIA cards
+  with 16 GB or more (Tesla V100, TITAN RTX, Quadro RTX, A100), which must pass the same speed test.
 - Linux (x86_64, systemd; Ubuntu 22.04, Debian 12 or newer) or Windows 10 or 11, a current NVIDIA
   driver, and about 18 GB of free disk.
 - You must be 18 or older. Running a node means you accept the [terms](/about/terms/); the
@@ -39,8 +40,8 @@ Windows. [Run AIs@home in BOINC](/node/boinc/) says how, and how the two differ.
 
 | | Linux | Windows |
 |---|---|---|
-| GPU | NVIDIA RTX 30, 40 or 50, 16 GB or more | the same |
-| Driver | {needs.linuxDriver} or newer ({needs.linuxDriverRTX50} for an RTX 50) | {needs.windowsDriver} or newer ({needs.windowsDriverRTX50} for an RTX 50) |
+| GPU | NVIDIA RTX 30, 40 or 50, 16 GB or more; new: cards of compute capability 7.0, 7.5 or 8.0 (Tesla V100, TITAN RTX, Quadro RTX, A100) with 16 GB or more | the same |
+| Driver | {needs.linuxDriver} or newer ({needs.linuxDriverRTX50} for an RTX 50) | {needs.windowsDriver} or newer ({needs.windowsDriverRTX50} for an RTX 50, {needs.windowsDriverOlder} for a card older than the RTX 30 series) |
 | System | x86_64 with systemd, glibc 2.35 or newer | Windows 10 or 11, 64-bit |
 | Disk | about 17 GB on 16 GB cards, 18 GB on 24 GB cards (the faster mode's 1.4 GB draft model), in `/var/lib` | about 17 GB on the system drive |
 | Speed | at least 12 tokens/s after a 32,000-token prompt (the installer tests it) | the same |

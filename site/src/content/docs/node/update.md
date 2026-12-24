@@ -50,6 +50,12 @@ curl -fLO $base/aisathome-node-bundle-linux-amd64.tar.xz && curl -fLO $base/SHA2
   && sudo ./install.sh && aisathome-node status
 ```
 
+The one-line install takes the bundle for the machine's card again at every update. By hand, a
+card older than the RTX 30 series (compute capability 7.0, 7.5 or 8.0) updates with the bundle it
+was installed from: `aisathome-node-bundle-linux-amd64-cuda-old` for
+`aisathome-node-bundle-linux-amd64` in the commands above
+([which bundle](/node/install/#1-download-and-check)).
+
 **A node installed before v0.6.0:** the installer moves its token aside (to
 `/etc/aisathome-node/token.env.unlinked`) and asks **Link this node to your account? [Y/n]**:
 answer **y** (installers before v0.7.0 ask for a node token: press **Enter**), and the update ends

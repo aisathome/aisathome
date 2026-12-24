@@ -12,10 +12,13 @@
 # job-windows-staging.xml); the two programs' physical names end in .exe, which Windows needs.
 # An AMD plan class (amd_big, amd_std) takes the Vulkan engine bundle of its platform
 # (aisathome-node-bundle-linux-amd64-vulkan.tar.xz, -windows-amd64-vulkan.tar.xz), any other the CUDA
-# one; the other three files are the same. A plan class for the NVIDIA generations before the RTX 30
-# series (cuda_big_old, cuda_std_old: compute capability 7.0 to 8.0) takes, on Linux, the bundle built
-# for them (aisathome-node-bundle-linux-amd64-cuda-old.tar.xz) and, on Windows, the one Windows CUDA
-# bundle, whose engine those cards run from PTX.
+# one; the other three files are the same. The NVIDIA generations before the RTX 30 series (compute
+# capability 7.0 to 8.0) have plan classes per platform, because a plan class has one driver minimum:
+# cuda_big_old and cuda_std_old are Linux's and take the bundle built for those cards
+# (aisathome-node-bundle-linux-amd64-cuda-old.tar.xz: native code, any CUDA 12 driver); cuda_big_old_win
+# and cuda_std_old_win are Windows's and take the one Windows CUDA bundle, whose engine those cards run
+# from PTX, which needs the driver of the build's own CUDA version (min_driver_ptx in its BUILD-INFO; the
+# script prints it as the plan class's min_driver_version). Either name on the other platform is refused.
 # Signing is offline, with the project's code-signing
 # key (BOINC's sign_executable on the offline machine; a <file>.sig beside each file): this
 # script never sees a key. Each file's physical name carries the first 12 hex digits of its
@@ -31,7 +34,7 @@
 # (expected-windows.sha256).
 set -euo pipefail
 
-usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 version="" wrapper="" node="" bundle="" out="" app=pilot plan=cuda_big beta=0 staging=0
 platform=x86_64-pc-linux-gnu
 while [[ $# -gt 0 ]]; do
@@ -82,9 +85,16 @@ done
 # Its BUILD-INFO says which it is, as the pilot reads it (bundles from before the field are CUDA's).
 cuda="$stem" backend=cuda old=0
 [[ "$plan" != amd_* ]] || { stem="$stem-vulkan"; backend=vulkan; }
+# The older generations' plan classes are one platform's each (the header says why): a Windows app
+# version under Linux's name would reach hosts whose driver cannot compile the engine's PTX.
 if [[ "$plan" =~ ^cuda_.*_old$ ]]; then
+  [[ "$platform" = x86_64-pc-linux-gnu ]] ||
+    { echo "plan class $plan is Linux's; on $platform use ${plan}_win, whose driver minimum is the Windows engine's for PTX" >&2; exit 2; }
+  old=1 stem="$stem-cuda-old"
+elif [[ "$plan" =~ ^cuda_.*_old_win$ ]]; then
+  [[ "$platform" = windows_x86_64 ]] ||
+    { echo "plan class $plan is Windows's; on $platform use ${plan%_win}, which takes the bundle built for those cards" >&2; exit 2; }
   old=1
-  [[ "$platform" != x86_64-pc-linux-gnu ]] || stem="$stem-cuda-old"
 fi
 base="$(basename "$bundle")"
 # The name must be the stem's and no longer one's: the first CUDA bundle's name starts the others'.
@@ -98,14 +108,24 @@ is="$(sed -n 's/^backend=//p' <<<"$info")"
 # plan class lets in must be there: code for 7.x does not run on an 8.0 card, nor 8.x on a 12.0 one.
 if [[ $backend = cuda ]]; then
   caps=" $(sed -n 's/^compute_caps=//p' <<<"$info" | head -n1) " ptx="$(sed -n 's/^ptx_from=//p' <<<"$info" | head -n1)"
-  need="8.6"
+  need="8.6" from_ptx=0
   if [[ $old = 1 ]]; then need="7.0 7.5 8.0"; elif [[ "$plan" == *_bw ]]; then need="12.0"; fi
   # A bundle from before the field says nothing: only the older generations' classes insist on it.
   if [[ "$caps" != "  " || $old = 1 ]]; then
     for c in $need; do
-      [[ "$caps" == *" $c "* ]] || { [[ "$ptx" =~ ^[0-9]+\.[0-9]+$ ]] && [[ "$(printf '%s\n%s\n' "$ptx" "$c" | sort -V | head -n1)" = "$ptx" ]]; } ||
+      [[ "$caps" != *" $c "* ]] || continue
+      { [[ "$ptx" =~ ^[0-9]+\.[0-9]+$ ]] && [[ "$(printf '%s\n%s\n' "$ptx" "$c" | sort -V | head -n1)" = "$ptx" ]]; } ||
         { echo "$bundle has no code for compute capability $c (compute_caps=${caps# }ptx_from=$ptx); plan class $plan needs it" >&2; exit 2; }
+      from_ptx=1
     done
+  fi
+  # The older generations' driver minimum comes from the bundle, in BOINC's units (551.61 -> 55161): PTX
+  # needs the driver of the build's CUDA version, native code only CUDA 12's first.
+  if [[ $old = 1 ]]; then
+    key=min_driver; [[ $from_ptx = 0 ]] || key=min_driver_ptx
+    drv="$(sed -n "s/^$key=//p" <<<"$info" | head -n1)"
+    [[ "$drv" =~ ^([0-9]+)\.([0-9]+)(\.[0-9]+)*$ ]] || { echo "$bundle: no $key in its BUILD-INFO; plan class $plan needs it" >&2; exit 2; }
+    min_driver_note="plan class $plan: min_driver_version $((10#${BASH_REMATCH[1]} * 100 + 10#${BASH_REMATCH[2]})) or more ($key=$drv), min_nvidia_compcap 700, max_nvidia_compcap 800"
   fi
 fi
 
@@ -146,5 +166,6 @@ install -m 0644 "$bundle" "$dir/$b"
 
 echo "$dir"
 echo "gateway: $(grep -o -- '--gateway [^ ]*' "$here/$job" | cut -d' ' -f2) ($job)"
+[[ -z "${min_driver_note:-}" ]] || echo "$min_driver_note"
 echo "sign these offline (a .sig beside each):"
 printf '  %s\n' "$w" "$n" "$j" "$b"

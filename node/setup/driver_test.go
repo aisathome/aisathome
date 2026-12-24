@@ -32,6 +32,16 @@ func TestCheckDriverWindows(t *testing.T) {
 		{"RTX 3090", "522.25", "8.6", "NVIDIA driver 522.25 is too old for the node's llama-server (CUDA 12.4): it needs 527.41 or newer. Update it from nvidia.com/drivers"},
 		{"Tesla T4", "538.78", "7.5", "needs NVIDIA driver 551.61 or newer for the node's llama-server (CUDA 12.4); this machine has 538.78"}, // PTX
 		{"Tesla T4", "553.24", "7.5", ""},
+		// The generations before the RTX 30 series run from PTX: every one from the build's own CUDA driver on,
+		// and below it a refusal that names that driver, not the lower one the RTX 30 and 40 need.
+		{"Tesla V100-SXM2-32GB", "551.61", "7.0", ""},
+		{"TITAN RTX", "551.61", "7.5", ""},
+		{"Quadro RTX 8000", "572.83", "7.5", ""},
+		{"A100-SXM4-40GB", "551.61", "8.0", ""},
+		{"TITAN RTX", "551.52", "7.5", "GPU 0 (TITAN RTX) needs NVIDIA driver 551.61 or newer for the node's llama-server (CUDA 12.4); this machine has 551.52. Update it from nvidia.com/drivers"},
+		{"Tesla V100-SXM2-32GB", "527.41", "7.0", "needs NVIDIA driver 551.61 or newer"},
+		{"A100-SXM4-40GB", "537.13", "8.0", "needs NVIDIA driver 551.61 or newer"},
+		{"TITAN RTX", "522.25", "7.5", "is too old for the node's llama-server (CUDA 12.4): it needs 527.41 or newer"},
 		{"RTX 5070 Ti", "566.36", "12.0", "needs NVIDIA driver 570.65 or newer; this machine has 566.36"},
 		{"RTX 5070 Ti", "576.88", "12.0", ""},
 		{"GTX 780", "474.30", "3.5", "too old"},

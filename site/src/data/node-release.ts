@@ -112,7 +112,9 @@ export async function updateRelease(root: ParentNode = document): Promise<NodeRe
 // SHA256SUMS, then the installer (it asks for the node token). The long form is /node/install/.
 // Each download on its own with -f and every step joined by &&: a failed download stops it, and
 // the check reads the bundle's own line, so it never unpacks a file that was not checked (a stale
-// bundle in the directory, code review 2026-11-22). The docs' long form does the same.
+// bundle in the directory, code review 2026-11-22). The docs' long form does the same. It names the first
+// bundle (RTX 30, 40, 50); a card older than those takes the -cuda-old one, which node.sh picks by itself and
+// /node/install/ says how to take by hand.
 const bundle = 'aisathome-node-bundle-linux-amd64.tar.xz';
 const linuxBundleCheck = `grep ' ${bundle}$' SHA256SUMS | sha256sum -c -`;
 const bundleThen = (script: string) =>
@@ -143,6 +145,8 @@ export const needs = {
 	linuxDriverRTX50: '570.26',
 	windowsDriver: '527.41',
 	windowsDriverRTX50: '570.65',
+	// Cards older than the RTX 30 series run the Windows engine from PTX (node/setup WindowsCUDA124, MinDriverPTX).
+	windowsDriverOlder: '551.61',
 	diskGB: 17,
 	modelGB: '13-14',
 	bundle: bundleSizeOf(nodeRelease.bundleBytes), // the build's copy; live in the browser

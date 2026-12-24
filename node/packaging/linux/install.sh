@@ -20,7 +20,9 @@
 # the one --tier names (standard: 16 GB cards, big: 24 GB and more), so it also works on a
 # machine without the card. Without --node-config, node.json is written from --node-id
 # (default: the host name), --gateway-url and the tier. The bundle checks the NVIDIA driver and
-# GPU first. --node-release downloads aisathome-node for this machine's architecture from a
+# GPU first: a release has two bundles, one for the RTX 30, 40 and 50 series and one (-cuda-old) for
+# compute capability 7.0, 7.5 and 8.0, and each takes its own cards only (a machine with both kinds is
+# refused). --node-release downloads aisathome-node for this machine's architecture from a
 # GitHub release of aisathome/aisathome and checks it against that release's SHA256SUMS, whose
 # SHA-256 the release's MANIFEST names, signed by a release key (checked with ssh-keygen).
 # Tier, from the card's size: standard (16 GB cards: UD-Q3_K_XL, 80k context, room for a light
@@ -914,10 +916,19 @@ cap_cards() {
   if [[ "$names" == *,* ]]; then printf '%s' "${names//|/; }"; else printf '%s' "${names//|/, }"; fi
 }
 
+# cap_bundle CAP: the release's bundle whose llama-server has code for compute capability CAP (the names
+# and capabilities of .github/workflows/release.yml's two builds), or nothing: no release bundle has any.
+cap_bundle() {
+  case "$1" in
+    7.0 | 7.5 | 8.0) echo aisathome-node-bundle-linux-amd64-cuda-old ;;
+    8.6 | 8.9 | 12.0) echo aisathome-node-bundle-linux-amd64 ;;
+  esac
+}
+
 # The prebuilt llama-server needs x86_64 with AVX2, glibc 2.35 or newer, and an NVIDIA
 # driver new enough for its CUDA version, on a GPU it was compiled for.
 check_bundle() {
-  local caps min min12 cuda out idx name drv cap n=0 missing cards drivers
+  local caps min min12 cuda out idx name drv cap n=0 missing cards drivers have="" other advice
   caps="$(info compute_caps)" min="$(info min_driver)" min12="$(info min_driver_cc12)" cuda="$(info cuda_version)"
   [[ "$caps" =~ ^[0-9]+\.[0-9]+(\ [0-9]+\.[0-9]+)*$ && "$min" =~ ^[0-9]+(\.[0-9]+)+$ && "$min12" =~ ^[0-9]+(\.[0-9]+)+$ ]] ||
     die "$here/BUILD-INFO is incomplete; download the bundle again"
@@ -931,15 +942,29 @@ check_bundle() {
     die "nvidia-smi not found: install the NVIDIA driver ($drivers) and reboot"
   out="$(nvidia-smi --query-gpu=index,name,driver_version,compute_cap --format=csv,noheader 2>&1)" ||
     die "nvidia-smi failed, so the NVIDIA driver is not working: $out"
+  # A card this bundle has code for, if any: what to say to one it has none for depends on it.
+  while IFS=, read -r idx name drv cap; do
+    cap="$(trim "${cap:-}")"
+    [[ " $caps " != *" $cap "* || -z "$cap" ]] || { have="GPU $(trim "$idx")"; break; }
+  done <<<"$out"
   while IFS=, read -r idx name drv cap; do
     idx="$(trim "$idx")" name="$(trim "$name")" drv="$(trim "$drv")" cap="$(trim "${cap:-}")"
     [[ -n "$idx" ]] || continue
     [[ "$drv" =~ ^[0-9]+(\.[0-9]+)+$ && "$cap" =~ ^[0-9]+\.[0-9]+$ ]] || die "cannot read nvidia-smi's output: $out"
     ver_ge "$drv" "$min" || die "NVIDIA driver $drv is too old for the prebuilt llama-server (CUDA $cuda): it needs $min or newer. Update the driver (Ubuntu: sudo ubuntu-drivers install, then reboot), or build llama.cpp yourself and use --llama-build."
-    case " $caps " in
-      *" $cap "*) ;;
-      *) die "GPU $idx ($name) has compute capability $cap; the prebuilt llama-server supports $caps${cards:+ ($cards)}. Build llama.cpp for this GPU and use --llama-build." ;;
-    esac
+    if [[ " $caps " != *" $cap "* ]]; then
+      other="$(cap_bundle "$cap")"
+      if [[ -n "$have" ]]; then
+        # A machine with both: refused, not half set up. One llama-server has code for one kind of card, and
+        # the installer does not keep it off the other.
+        advice="This machine also has a card it supports ($have), and the installer does not set up a node on a machine with both kinds. Build llama.cpp for these GPUs and use --llama-build."
+      elif [[ -n "$other" ]]; then
+        advice="The release has a bundle for this card: download $other.tar.xz and run its install.sh in place of this one (the one-line install picks it by itself: https://aisathome.org/node/install/)."
+      else
+        advice="Build llama.cpp for this GPU and use --llama-build."
+      fi
+      die "GPU $idx ($name) has compute capability $cap; the prebuilt llama-server supports $caps${cards:+ ($cards)}. $advice"
+    fi
     if [[ "${cap%%.*}" -ge 12 ]] && ! ver_ge "$drv" "$min12"; then
       die "GPU $idx ($name) needs NVIDIA driver $min12 or newer; this machine has $drv. Update the driver, then reboot."
     fi

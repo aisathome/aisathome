@@ -312,7 +312,9 @@ land on the same one. AMD cards that differ are refused.
 The first CUDA bundle has code for compute capability 8.6, 8.9 and 12.0 only, and a card of another
 generation cannot run it: the engine fails at its first kernel. Cards of compute capability 7.0
 (Tesla V100, TITAN V), 7.5 (TITAN RTX, Quadro RTX, RTX 20, T4) and 8.0 (A100, A30) get their own
-plan classes, `cuda_big_old` (24 GB) and `cuda_std_old` (16 GB), in the same two apps. On Linux
+plan classes in the same two apps: `cuda_big_old` (24 GB) and `cuda_std_old` (16 GB) on Linux,
+`cuda_big_old_win` and `cuda_std_old_win` on Windows (below: a plan class has one driver minimum, and
+the two platforms' engines need different ones). On Linux
 their app versions take a second bundle, `aisathome-node-bundle-linux-amd64-cuda-old.tar.xz`: the
 same llama.cpp commit, built by the same script in the same CUDA 12.8 image with
 `CUDA_ARCHS="70-real;75-real;80-real"`, in the same layout. `app-version.sh` refuses any other
@@ -336,12 +338,23 @@ boinc/app-version.sh --version 1.14 --app pilot_std --plan-class cuda_std_old \
 - **Speed is unknown.** The floor is the same 12 tokens/s after a 32,000-token prompt, measured in the
   task; a card below it ends as any slow card does (the task is postponed with its reason). No such
   card has run a task yet.
-- **On Windows** the two plan classes take the one Windows CUDA bundle unchanged: upstream's build has
+- **On Windows** these cards take the one Windows CUDA bundle unchanged: upstream's build has
   PTX from compute capability 5.0 up, which the driver compiles at the engine's first start, and that
-  needs a driver of the build's own CUDA version (551.61 or newer, `node/setup` `WindowsCUDA124`).
-  A plan class has one driver minimum for every platform, so a Windows app version of these two
-  either raises it for Linux as well or gets plan classes of its own name; neither has been tried,
-  and no card has run that path. The Linux versions do not depend on it.
+  needs a driver of the build's own CUDA version (551.61 or newer: `min_driver_ptx` in the bundle's
+  `BUILD-INFO`, from `node/setup` `WindowsCUDA124`). The scheduler takes the first plan class of a
+  name and a plan class has one driver minimum, so the Windows app versions have plan classes of
+  their own, `cuda_big_old_win` and `cuda_std_old_win`: the same `min_nvidia_compcap` 700,
+  `max_nvidia_compcap` 800 and memory minimums as Linux's, and `min_driver_version` 55161. Linux
+  hosts keep 52560, and no Windows host with an older driver downloads an engine it cannot start.
+  `app-version.sh` refuses `cuda_*_old` for Windows and `cuda_*_old_win` for Linux, and prints the
+  `min_driver_version` the plan class needs, read from the bundle. The bridge's host report holds a
+  host to the plan classes that have an app version for its platform. No card has run this path.
+
+  ```sh
+  boinc/app-version.sh --platform windows_x86_64 --version 1.14 --app pilot_std --plan-class cuda_std_old_win \
+    --wrapper ~/.cache/aisathome-boinc/wrapper/26019-windows/wrapper_26019_windows_x86_x64.exe \
+    --node aisathome-node-windows-amd64.exe --bundle aisathome-node-bundle-windows-amd64.tar.xz --out <dir>
+  ```
 - **The model check's references** were recorded on RTX 40 cards. Another generation runs other
   kernel code and may round differently; whether its answers stay within the check's limits is not
   measured.
@@ -451,7 +464,8 @@ The project has one app per tier, because a work unit brings its model as an inp
 decides which hosts may get it: `pilot` for the big tier (cards with 24 GB, plan classes `cuda_big`
 and `cuda_big_bw`) and `pilot_std` for the standard tier (16 GB cards, `cuda_std` and
 `cuda_std_bw`), and for AMD cards `amd_big` and `amd_std`; for NVIDIA cards older than the RTX 30
-series, `cuda_big_old` and `cuda_std_old` ("NVIDIA cards older than the RTX 30 series", above). One bridge serves both apps, on one connector and one batch: it creates each tier's
+series, `cuda_big_old` and `cuda_std_old` on Linux and `cuda_big_old_win` and `cuda_std_old_win` on
+Windows ("NVIDIA cards older than the RTX 30 series", above). One bridge serves both apps, on one connector and one batch: it creates each tier's
 work units in that tier's app, with that tier's model file. Never run one bridge per app on the same
 connector: a bridge reconciles every pilot of its connector and would end the other's. BOINC's
 plan classes have a minimum GPU memory but no maximum, so a 24 GB host may also get a `pilot_std`
@@ -671,7 +685,8 @@ address leaves the bridge. The card's memory and driver come from `host.misc` (B
 `serialnum` before) and the thresholds from `plan_class_spec.xml`. The database has no compute
 capability, so it is judged from the card's name: an A100 (8.0), a Turing card (7.5) or a V100 (7.0)
 fits only a plan class that sets both `min_nvidia_compcap` and `max_nvidia_compcap` and includes it, other
-data-centre and older cards fit none, and a name it does not know passes as an RTX 30 or 40. A host that contacted the scheduler and runs no pilot asked for
+data-centre and older cards fit none, and a name it does not know passes as an RTX 30 or 40. Of the plan
+classes a card fits, a host is held to the driver minimum of those with an app version for its platform. A host that contacted the scheduler and runs no pilot asked for
 work and got none, or did not want GPU work: the database cannot tell those apart.
 Without `validator` the bridge only writes the credit files; with it or `grant_unreported`,
 `max_granted_credit` is needed (the cap on one result; the gateway caps a pilot's credit too).

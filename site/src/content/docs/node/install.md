@@ -35,6 +35,17 @@ llama.cpp b12774 (v1.1.0), built with CUDA 12.8 for the RTX 30, 40 and 50 series
 CUDA runtime and cuBLAS libraries it needs (see `THIRD_PARTY_NOTICES.md`). If the latest
 release has no bundle yet, use [build it yourself](#build-it-yourself).
 
+**An NVIDIA card older than the RTX 30 series** (compute capability 7.0, 7.5 or 8.0: Tesla V100,
+TITAN RTX, Quadro RTX, RTX 20, A100; `nvidia-smi --query-gpu=name,compute_cap --format=csv` says
+which yours is) takes the release's second bundle, the same node with `llama-server` built for
+those cards: write `aisathome-node-bundle-linux-amd64-cuda-old` for
+`aisathome-node-bundle-linux-amd64` everywhere in the commands above. The [one-line
+install](/node/) picks the bundle by itself. Each bundle's installer takes its own cards only and
+names the other bundle to a card of the other kind; a machine with cards of both kinds is refused
+(one `llama-server` has code for one kind): [build it yourself](#build-it-yourself) there. The
+tiers, the 16 GB minimum and the speed test are the same. These cards are new and none has run a
+node yet: tell us how yours does.
+
 ### 2. Check, then install
 
 ```bash

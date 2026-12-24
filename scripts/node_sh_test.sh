@@ -4,7 +4,9 @@
 # is there already) against a fake release: it checks the bundle against SHA256SUMS, runs the installer's
 # checks first, asks at the terminal (here a file) and, only on yes, installs a new node with --anonymous
 # and start at boot (--enable-at-boot), or updates an installed one with no account option, as the
-# installer updates a node at a terminal. What the real installer then does with each kind of installed
+# installer updates a node at a terminal. It takes the bundle for the machine's cards: the one for compute
+# capability 7.0, 7.5 and 8.0 or the first one, the installed engine's kind on an update when nvidia-smi
+# cannot say, and none on a machine with both kinds. What the real installer then does with each kind of installed
 # token (linked, without an account, from before v0.6.0) is tested in node/packaging/linux/handoff_test.sh.
 #
 # SPDX-License-Identifier: Apache-2.0
@@ -38,6 +40,14 @@ mkdir -p "$tmp/root"
 # sleep: a twentieth of a second, whatever node.sh asks (its download loop waits a second a turn; no
 # check here depends on the wait)
 mkdir -p "$tmp/stubs"; printf '#!/bin/sh\nexec /bin/sleep 0.05\n' > "$tmp/stubs/sleep"; chmod +x "$tmp/stubs/sleep"
+# nvidia-smi: the cards of $FAKE_CARDS ("name, compute capability" lines; default one RTX 3090), or a
+# driver that does not work (FAKE_CARDS=fail).
+cat > "$tmp/stubs/nvidia-smi" <<'SH'
+#!/bin/sh
+[ "${FAKE_CARDS:-}" != fail ] || { echo "NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver." >&2; exit 9; }
+printf '%b\n' "${FAKE_CARDS:-NVIDIA GeForce RTX 3090, 8.6}"
+SH
+chmod +x "$tmp/stubs/nvidia-smi"
 run() {
   printf '%s\n' "$1" > "$tmp/tty"; : > "$tmp/calls"; rm -f "$tmp/calls.stdin"
   out="$(CALLS="$tmp/calls" AISATHOME_RELEASE_BASE="file://$rel" AISATHOME_SUDO="" AISATHOME_TTY="$tmp/tty" TMPDIR="$tmp" \
@@ -113,6 +123,61 @@ rm -rf "$tmp/root"; mkdir -p "$tmp/root"
 site_run
 want=$'install.sh --dry-run --anonymous --enable-at-boot --gateway-url wss://api.staging.example.org/v1/node/connect\ninstall.sh --anonymous --enable-at-boot --gateway-url wss://api.staging.example.org/v1/node/connect'
 [[ $code -eq 0 && "$(cat "$tmp/calls")" == "$want" ]] || fail "fresh, a test site's default gateway: calls were: $(cat "$tmp/calls")"
+
+# The bundle for the machine's cards. A second fake bundle, for the older generations: its installer says
+# which one it is in the calls.
+ob=aisathome-node-bundle-linux-amd64-cuda-old
+mkdir -p "$rel/b/$ob/bin"
+sed 's/^echo "install.sh/echo "cuda-old install.sh/' "$rel/b/aisathome-node-bundle-linux-amd64/install.sh" > "$rel/b/$ob/install.sh"
+cp "$rel/b/aisathome-node-bundle-linux-amd64/bin/aisathome-node" "$rel/b/$ob/bin/"
+chmod +x "$rel/b/$ob/install.sh"
+(cd "$rel/b" && tar -cJf "$rel/$ob.tar.xz" "$ob")
+(cd "$rel" && sha256sum aisathome-node-bundle-linux-amd64.tar.xz "$ob.tar.xz" > SHA256SUMS)
+fresh=' --dry-run --anonymous --enable-at-boot'
+for cards in "Tesla V100-SXM2-32GB, 7.0" "NVIDIA TITAN RTX, 7.5" "NVIDIA A100-SXM4-40GB, 8.0" "Quadro RTX 8000, 7.5\nQuadro RTX 8000, 7.5"; do
+  FAKE_CARDS="$cards" run y
+  [[ $code -eq 0 && "$calls" == "cuda-old install.sh$fresh"$'\n'"cuda-old install.sh --anonymous --enable-at-boot" ]] || fail "$cards: exit $code, calls: $calls: $out"
+  [[ "$out" == *"a generation before the RTX 30 series: taking the bundle built for it ($ob)"* && "$out" == *"$ob.tar.xz: OK"* ]] || fail "$cards: $out"
+done
+# Every other card gets the first bundle, also one that no bundle has code for (its installer says so).
+for cards in "NVIDIA GeForce RTX 3090, 8.6" "NVIDIA GeForce RTX 4090, 8.9" "NVIDIA GeForce RTX 5090, 12.0" "NVIDIA H100 80GB HBM3, 9.0" \
+  "NVIDIA GeForce GTX 1080 Ti, 6.1" "NVIDIA GeForce RTX 3090, 8.6\nNVIDIA GeForce RTX 4090, 8.9"; do
+  FAKE_CARDS="$cards" run y
+  [[ $code -eq 0 && "$calls" == "install.sh$fresh"$'\n'"install.sh --anonymous --enable-at-boot" ]] || fail "$cards: exit $code, calls: $calls: $out"
+  [[ "$out" != *"cuda-old"* ]] || fail "$cards: the older generations' bundle: $out"
+done
+# A machine with both kinds: nothing is downloaded or run, and the message names the cards.
+for cards in "NVIDIA GeForce RTX 3090, 8.6\nNVIDIA TITAN RTX, 7.5" "NVIDIA TITAN RTX, 7.5\nNVIDIA GeForce GTX 1080, 6.1"; do
+  FAKE_CARDS="$cards" run y
+  [[ $code -ne 0 && -z "$calls" && "$out" == *"NVIDIA cards of two kinds"* && "$out" == *"  NVIDIA TITAN RTX, 7.5"* && "$out" == *"Nothing was downloaded"* ]] ||
+    fail "both kinds ($cards): exit $code, calls: $calls: $out"
+  [[ "$out" != *"Downloading"* ]] || fail "both kinds ($cards): a download"
+done
+# nvidia-smi cannot say (no driver, a broken one, a driver without the field): a fresh machine gets the
+# first bundle, whose installer names the fault.
+for cards in fail 'Field "compute_cap" is not a valid field to query.'; do
+  FAKE_CARDS="$cards" run y
+  [[ $code -eq 0 && "$calls" == "install.sh$fresh"$'\n'"install.sh --anonymous --enable-at-boot" ]] || fail "no answer from nvidia-smi ($cards): calls: $calls: $out"
+done
+# An update makes the same choice again: from the card, and from the installed engine when nvidia-smi
+# cannot say (never from the installed engine against the card: a changed card gets its own bundle).
+mkdir -p "$tmp/root/opt/aisathome-node/bin"
+printf '#!/bin/sh\n[ "$1" = -version ] && echo "aisathome-node v0.6.0"\n' > "$tmp/root/opt/aisathome-node/bin/aisathome-node"
+chmod +x "$tmp/root/opt/aisathome-node/bin/aisathome-node"
+printf 'backend=cuda\ncompute_caps=7.0 7.5 8.0\n' > "$tmp/root/opt/aisathome-node/BUILD-INFO"
+FAKE_CARDS="NVIDIA TITAN RTX, 7.5" run y
+[[ $code -eq 0 && "$calls" == $'cuda-old install.sh --dry-run\ncuda-old install.sh' && "$out" == *"Existing node found"* ]] || fail "update, an older card: calls: $calls: $out"
+FAKE_CARDS=fail run y
+[[ $code -eq 0 && "$calls" == $'cuda-old install.sh --dry-run\ncuda-old install.sh' ]] || fail "update, no answer from nvidia-smi, an older engine installed: calls: $calls: $out"
+[[ "$out" == *"taking the bundle of the installed engine's kind"* ]] || fail "update, no answer from nvidia-smi: no word of it: $out"
+FAKE_CARDS="NVIDIA GeForce RTX 4090, 8.9" run y
+[[ $code -eq 0 && "$calls" == $'install.sh --dry-run\ninstall.sh' ]] || fail "update, the card changed to an RTX 40: calls: $calls: $out"
+printf 'backend=cuda\ncompute_caps=8.6 8.9 12.0\n' > "$tmp/root/opt/aisathome-node/BUILD-INFO"
+FAKE_CARDS=fail run y
+[[ $code -eq 0 && "$calls" == $'install.sh --dry-run\ninstall.sh' && "$out" != *"cuda-old"* ]] || fail "update, no answer from nvidia-smi, the first engine installed: calls: $calls: $out"
+FAKE_CARDS="Tesla V100-SXM2-32GB, 7.0" run y
+[[ $code -eq 0 && "$calls" == $'cuda-old install.sh --dry-run\ncuda-old install.sh' ]] || fail "update, the card changed to a V100: calls: $calls: $out"
+rm -rf "$tmp/root"; mkdir -p "$tmp/root"
 
 # Piped (no terminal), the download shows plain lines, not curl's bar.
 [[ "$out" != *"#"* && "$out" != *$'\r'* ]] || fail "yes: a progress bar in piped output"
