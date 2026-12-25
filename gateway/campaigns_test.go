@@ -3,8 +3,12 @@ package gateway
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -606,5 +610,75 @@ func TestResultReuse(t *testing.T) {
 		b := resultBody("accepted")
 		b["reuse"] = bad
 		r.want(400, "POST", resPath, testProjectKey, b)
+	}
+}
+
+// putIfNoneMatch is a campaign PUT with If-None-Match set to inm.
+func (r *taskRig) putIfNoneMatch(path, inm string, body any) (int, map[string]any) {
+	r.t.Helper()
+	req := httptest.NewRequest("PUT", path, bytes.NewReader(statusJSON(body)))
+	req.Header.Set("Authorization", "Bearer "+testProjectKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("If-None-Match", inm)
+	w := httptest.NewRecorder()
+	r.g.Handler().ServeHTTP(w, req)
+	var out map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out
+}
+
+// PUT with If-None-Match: * creates a campaign and never replaces one: 201 when it was absent, 412
+// with the record unchanged when it exists; of concurrent creates exactly one wins. Without the
+// header a PUT still replaces.
+func TestCampaignCreateOnly(t *testing.T) {
+	t.Parallel()
+	r := sciRig(t, t.TempDir())
+	if code, out := r.putIfNoneMatch(campPath+"/t8", "*", trialBody()); code != 201 || out["created"] != true {
+		t.Fatalf("absent: HTTP %d %v", code, out)
+	}
+	before := r.want(200, "GET", campPath+"/t8", testProjectKey, nil)["campaign"]
+	other := trialBody()
+	other["title"] = "Another trial"
+	other["items"] = []map[string]any{}
+	if code, out := r.putIfNoneMatch(campPath+"/t8", "*", other); code != 412 || !strings.Contains(fmt.Sprint(out["error"]), "exists already") {
+		t.Fatalf("present: HTTP %d %v", code, out)
+	}
+	if after := r.want(200, "GET", campPath+"/t8", testProjectKey, nil)["campaign"]; !reflect.DeepEqual(before, after) {
+		t.Fatalf("a refused create changed the campaign:\n%v\n%v", before, after)
+	}
+	if code, _ := r.putIfNoneMatch(campPath+"/t8", "*", trialBody()); code != 412 {
+		t.Fatalf("the same body again: HTTP %d, want 412", code)
+	}
+	if code, out := r.putIfNoneMatch(campPath+"/t9", `"v1"`, trialBody()); code != 400 {
+		t.Fatalf("an entity tag: HTTP %d %v", code, out)
+	}
+	r.want(404, "GET", campPath+"/t9", testProjectKey, nil)
+	r.want(200, "PUT", campPath+"/t8", testProjectKey, other) // without the header: replaced, as before
+
+	const n = 8
+	codes := make([]int, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b := trialBody()
+			b["title"] = fmt.Sprintf("Trial %d", i)
+			codes[i], _ = r.putIfNoneMatch(campPath+"/t10", "*", b)
+		}()
+	}
+	wg.Wait()
+	won := 0
+	for _, c := range codes {
+		switch c {
+		case 201:
+			won++
+		case 412:
+		default:
+			t.Errorf("concurrent create: HTTP %d", c)
+		}
+	}
+	if won != 1 {
+		t.Fatalf("concurrent creates: %d answered 201 (%v), want exactly one", won, codes)
 	}
 }

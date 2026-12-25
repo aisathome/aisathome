@@ -685,6 +685,19 @@ func (s *scienceDB) campaigns(project string, limit int, after string) ([]*Campa
 // putCampaign stores c (validated and normalised by the caller against old) for a project. It
 // reports whether it was new; an unchanged campaign is not written.
 func (s *scienceDB) putCampaign(c *Campaign, links []string, now time.Time, patch *campaignPatch) (*Campaign, bool, error) {
+	return s.storeCampaign(c, links, now, patch, false)
+}
+
+// createCampaign stores c only if the project has no campaign of its id: else 412 and nothing
+// changes (PUT with If-None-Match: *). The check and the insert are one transaction.
+func (s *scienceDB) createCampaign(c *Campaign, links []string, now time.Time) (*Campaign, bool, error) {
+	return s.storeCampaign(c, links, now, nil, true)
+}
+
+// storeCampaign is putCampaign, and with createOnly createCampaign. The science database's
+// transactions take its write lock at the start (_txlock=immediate, one connection), so no other
+// write comes between the read of the old campaign and the write.
+func (s *scienceDB) storeCampaign(c *Campaign, links []string, now time.Time, patch *campaignPatch, createOnly bool) (*Campaign, bool, error) {
 	ctx, cancel := scienceCtx()
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -695,6 +708,9 @@ func (s *scienceDB) putCampaign(c *Campaign, links []string, now time.Time, patc
 	old, err := getCampaign(ctx, tx, c.Project, c.ID)
 	if err != nil {
 		return nil, false, s.fail("put campaign: read", c.Project, err)
+	}
+	if createOnly && old != nil {
+		return nil, false, &taskErr{code: http.StatusPreconditionFailed, msg: "the campaign exists already (If-None-Match: *)"}
 	}
 	if patch != nil {
 		if old == nil {
@@ -783,6 +799,19 @@ func (c *Campaign) patched(p *campaignPatch) *Campaign {
 }
 
 // deleteCampaign removes a campaign and its items; one that results refer to stays (409).
+// campaignCreatedSince reports whether a campaign of the project was created at or after t (to the
+// second, as created_at is kept), for the heartbeats' low-lead rule.
+func (s *scienceDB) campaignCreatedSince(project string, t time.Time) (bool, error) {
+	ctx, cancel := scienceCtx()
+	defer cancel()
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM campaigns WHERE project = ? AND created_at >= ?)`,
+		project, fmtTime(t)).Scan(&n); err != nil {
+		return false, s.fail("campaign created since", project, err)
+	}
+	return n == 1, nil
+}
+
 func (s *scienceDB) deleteCampaign(project, id string) error {
 	ctx, cancel := scienceCtx()
 	defer cancel()

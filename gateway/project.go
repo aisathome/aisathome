@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/heartbeat"
 	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
 
@@ -109,6 +110,11 @@ type Project struct {
 	// campaign priority (tasks_priority.go); 1 to maxAutoFinishLabels names. None: campaign_auto_finish's
 	// labels, and without those no task belongs to a campaign (every priority is 0).
 	CampaignLabels []string `json:"campaign_labels,omitempty"`
+	// Heartbeats: the heartbeats of the project's scheduled jobs that the gateway watches
+	// (internal/heartbeat, campaigns_http.go): a health warning, and mail to notify, while one is late
+	// or reports a low lead with no campaign created since. None: none is watched (they are still
+	// kept and shown).
+	Heartbeats []heartbeat.Rule `json:"heartbeats,omitempty"`
 }
 
 // CampaignAutoFinish is a project's campaign_auto_finish (campaigns_auto.go).
@@ -195,6 +201,13 @@ func newProjectTable(ps []Project) (*projectTable, error) {
 				return nil, fmt.Errorf("project %q: campaign_labels: %w", p.ID, err)
 			}
 			p.CampaignLabels = slices.Clone(p.CampaignLabels)
+		}
+		if p.Heartbeats != nil {
+			hs, err := heartbeat.CheckRules(p.Heartbeats)
+			if err != nil {
+				return nil, fmt.Errorf("project %q: heartbeats: %w", p.ID, err)
+			}
+			p.Heartbeats = hs
 		}
 		if p.Page != "" && (!projectPageRe.MatchString(p.Page) || strings.Contains(p.Page, "//")) {
 			return nil, fmt.Errorf("project %q: page must be a site path such as /science/%s/", p.ID, p.ID)

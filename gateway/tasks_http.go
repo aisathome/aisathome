@@ -5,6 +5,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway/internal/fieldcheck"
+	"github.com/aisathome/aisathome/gateway/internal/heartbeat"
 	"github.com/aisathome/aisathome/gateway/internal/routes"
 	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
@@ -40,7 +42,8 @@ const (
 
 // scienceAPI serves the projects' science endpoints: their task queues (internal/taskq), campaign
 // priorities (tasks_priority.go), campaigns and external results (campaigns.go, campaigns_auto.go),
-// the public list of tasks (tasks_public.go) and the live counts of running tasks (tasks_live.go). It
+// the public list of tasks (tasks_public.go), the live counts of running tasks (tasks_live.go) and the
+// projects' heartbeats (campaigns_http.go). It
 // holds what they use and nothing else of the gateway: New wires it once setup has opened the stores,
 // and the rest of the gateway reaches it through Gateway.sciAPI. It takes no routing lock.
 type scienceAPI struct {
@@ -54,6 +57,9 @@ type scienceAPI struct {
 	served   *servedIndex   // who served each task; the relay adds to it (tasks_served.go)
 	ptasks   publicTaskList // the built list of GET /v1/tasks (tasks_public.go)
 	campMu   sync.Mutex     // serialises the campaign sweep with a new task's reopen (campaigns_auto.go)
+	beats    *heartbeat.Store
+	// notice mails a heartbeat incident's event (campaigns_http.go); nil without outgoing mail
+	notice func(ctx context.Context, e heartbeat.Event) error
 }
 
 // scienceHost is what scienceAPI asks of the rest of the gateway (Gateway implements it).

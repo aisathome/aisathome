@@ -1,9 +1,14 @@
-// The HTTP endpoints of campaigns and external results (campaigns.go).
+// The HTTP endpoints of campaigns and external results (campaigns.go), and the projects' heartbeats
+// with their watchdog (internal/heartbeat): a project's scheduled job posts one each time it runs,
+// and the heartbeats its config watches raise a health warning (health.go) and mail its notify address
+// while one is late, or reports a low lead with no campaign created since.
 //
 // SPDX-License-Identifier: Apache-2.0
 package gateway
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -11,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/heartbeat"
 	"github.com/aisathome/aisathome/gateway/internal/routes"
 	"github.com/aisathome/aisathome/gateway/internal/taskq"
 )
@@ -105,7 +111,8 @@ func (a *scienceAPI) handleCampaignGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"campaign": c})
 }
 
-// handleCampaignPut creates or replaces a campaign (project key): 201 created, 200 otherwise.
+// handleCampaignPut creates or replaces a campaign (project key): 201 created, 200 otherwise. With
+// If-None-Match: * it only creates: 412 when the campaign exists, which then stays as it was.
 func (a *scienceAPI) handleCampaignPut(w http.ResponseWriter, r *http.Request) {
 	id, cid := r.PathValue("id"), r.PathValue("campaign")
 	if !a.host.projectFor(w, r, id) {
@@ -115,12 +122,26 @@ func (a *scienceAPI) handleCampaignPut(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, "campaign: 1-64 letters, digits, '.', '_' or '-', nothing key-shaped")
 		return
 	}
+	inm, createOnly := r.Header["If-None-Match"]
+	if createOnly && (len(inm) != 1 || strings.TrimSpace(inm[0]) != "*") {
+		apiError(w, http.StatusBadRequest, "If-None-Match: only * (create, never replace) is supported")
+		return
+	}
 	var in campaignIn
 	if !decodeTaskBody(w, r, maxCampaignBody, &in) {
 		return
 	}
 	c := &Campaign{Project: id, ID: cid, Title: in.Title, Status: in.Status, StartedAt: in.StartedAt, EndedAt: in.EndedAt,
 		Labels: in.Labels, Text: in.Text, Items: in.Items}
+	if createOnly {
+		stored, _, err := a.sci.createCampaign(c, a.projectLinks(id), time.Now())
+		if err != nil {
+			taskError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"created": true, "campaign": stored})
+		return
+	}
 	a.writeCampaign(w, c, nil)
 }
 
@@ -288,4 +309,157 @@ func (a *scienceAPI) campaignRoutes(rt *routes.Table) {
 	rt.Handle("POST /v1/projects/{id}/results", routes.ProjectKey, a.handleResultPost)
 	rt.Handle("PATCH /v1/projects/{id}/results/{result}", routes.ProjectKey, a.handleResultPatch)
 	rt.Handle("DELETE /v1/projects/{id}/results/{result}", routes.ProjectKey, a.handleResultDelete)
+	rt.Handle("POST /v1/projects/{id}/heartbeat", routes.ProjectKey, a.handleHeartbeatPost)
+}
+
+// heartbeatSweepEvery: how often the watched heartbeats are checked for their mails.
+const heartbeatSweepEvery = time.Minute
+
+// handleHeartbeatPost serves POST /v1/projects/{id}/heartbeat (project key): {"name", "decision",
+// "reason", "lead_h", "next_check_s"}. The latest of each name is kept, with when it came.
+func (a *scienceAPI) handleHeartbeatPost(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !a.host.projectFor(w, r, id) {
+		return
+	}
+	var in heartbeat.In
+	if !decodeTaskBody(w, r, heartbeat.MaxBody, &in) {
+		return
+	}
+	if err := in.Validate(); err != nil {
+		apiError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	b, err := a.beats.Put(id, in, time.Now())
+	saved := true
+	switch {
+	case errors.Is(err, heartbeat.ErrTooSoon):
+		w.Header().Set("Retry-After", "10")
+		apiError(w, http.StatusTooManyRequests, err.Error())
+		return
+	case errors.Is(err, heartbeat.ErrTooMany):
+		apiError(w, http.StatusConflict, err.Error())
+		return
+	case err != nil: // kept in memory, not on disk: a restart before the next write loses it
+		a.log.Warn("saving heartbeats failed", "project", id, "err", err)
+		saved = false
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"stored": true, "saved": saved, "heartbeat": b})
+}
+
+// heartbeatRules are the heartbeats a project's config watches.
+func (a *scienceAPI) heartbeatRules(project string) []heartbeat.Rule {
+	if t := a.projects.Load(); t != nil && t.byID[project] != nil {
+		return t.byID[project].Heartbeats
+	}
+	return nil
+}
+
+// heartbeatFindings is each watched heartbeat's finding at now ("" = fine). None for a gateway
+// without the science endpoints (a test's).
+func (a *scienceAPI) heartbeatFindings(project string, now time.Time) []heartbeat.Result {
+	if a == nil || a.beats == nil {
+		return nil
+	}
+	var out []heartbeat.Result
+	since := func(t time.Time) (bool, error) { return a.sci.campaignCreatedSince(project, t) } // a failure is logged there
+	for _, r := range a.heartbeatRules(project) {
+		last := a.beats.Last(project, r.Name)
+		f, err := r.Finding(last, a.beats.Started(), since, now)
+		out = append(out, heartbeat.Result{Project: project, Rule: r, Finding: f, Unknown: err != nil, NeverReceived: last == nil})
+	}
+	return out
+}
+
+// heartbeatWarnings are the health warnings of a project's watched heartbeats at now.
+func (a *scienceAPI) heartbeatWarnings(project string, now time.Time) []healthWarning {
+	var out []healthWarning
+	for _, f := range a.heartbeatFindings(project, now) {
+		switch {
+		case f.Unknown:
+			out = append(out, healthWarning{Rule: ruleHeartbeat, Text: "Heartbeat " + f.Rule.Name + ": its lead cannot be checked (the science records cannot be read)."})
+		case f.Finding != "":
+			out = append(out, healthWarning{Rule: ruleHeartbeat, Text: f.Finding})
+		}
+	}
+	return out
+}
+
+// sweepHeartbeats checks every project's watched heartbeats at now and sends the mails that are due:
+// one when an incident starts, one a day while it holds, one when it clears. Without outgoing mail
+// (accounts.email) the log says what would have gone out. The log never names the address.
+func (a *scienceAPI) sweepHeartbeats(ctx context.Context, now time.Time) {
+	t := a.projects.Load()
+	if t == nil {
+		return
+	}
+	var all []heartbeat.Result
+	for _, id := range t.ids {
+		all = append(all, a.heartbeatFindings(id, now)...)
+	}
+	for _, e := range a.beats.Sweep(all, now) {
+		attrs := []any{"project", e.Project, "heartbeat", e.Name, "event", e.Kind, "since", fmtTime(e.Since)}
+		if e.Kind == heartbeat.Recovered {
+			a.log.Info("heartbeat incident over", attrs...)
+		} else {
+			a.log.Warn("heartbeat incident: "+e.Text, attrs...)
+		}
+		switch {
+		case e.Notify == "":
+		case a.notice == nil:
+			a.log.Warn("heartbeat mail not sent: no outgoing mail is configured (accounts.email)", attrs...)
+		default:
+			if err := a.notice(ctx, e); err != nil {
+				a.log.Warn("heartbeat mail not sent", append(attrs, "err", redactSMTP(err, e.Notify))...)
+			}
+		}
+	}
+}
+
+// opsHeartbeat is one heartbeat on the operations page: a watched one (received or not) or one
+// received without a rule.
+type opsHeartbeat struct {
+	Name, Age, Decision, Reason, LeadH, Watch string
+	Warn                                      bool
+}
+
+// opsHeartbeats are a project's heartbeats for the operations page: the watched ones in the
+// config's order, then the others by name.
+func (a *scienceAPI) opsHeartbeats(project string, now time.Time) []opsHeartbeat {
+	if a == nil || a.beats == nil {
+		return nil
+	}
+	latest, beats := a.beats.Latest(project), map[string]heartbeat.Beat{}
+	for _, b := range latest {
+		beats[b.Name] = b
+	}
+	row := func(name string) opsHeartbeat {
+		o := opsHeartbeat{Name: name, Age: "none since the gateway started"}
+		if b, ok := beats[name]; ok {
+			o.Age, o.Decision, o.Reason = ago(now.Sub(b.ReceivedAt)), b.Decision, b.Reason
+			if b.LeadH != nil {
+				o.LeadH = fmt.Sprintf("%.1f h", *b.LeadH)
+			}
+			delete(beats, name)
+		}
+		return o
+	}
+	var out []opsHeartbeat
+	for _, f := range a.heartbeatFindings(project, now) {
+		o := row(f.Rule.Name)
+		o.Watch, o.Warn = "at most "+f.Rule.MaxAge+" apart", f.Finding != "" || f.Unknown
+		if f.Rule.MinLeadH != nil {
+			o.Watch += fmt.Sprintf(", lead at least %.1f h", *f.Rule.MinLeadH)
+		}
+		if f.Rule.Notify == "" {
+			o.Watch += ", no mail"
+		}
+		out = append(out, o)
+	}
+	for _, b := range latest {
+		if _, ok := beats[b.Name]; ok {
+			out = append(out, row(b.Name))
+		}
+	}
+	return out
 }

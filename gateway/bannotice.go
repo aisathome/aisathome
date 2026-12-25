@@ -24,13 +24,9 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"mime/quotedprintable"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -244,26 +240,7 @@ func banMailText(name, user string, ban AccountBan, termsURL string) string {
 
 // banMessage builds the notice's mail: plain text, no tracking.
 func banMessage(from *mail.Address, to, text string, now time.Time) []byte {
-	id := make([]byte, 16)
-	rand.Read(id)
-	domain := from.Address[strings.LastIndexByte(from.Address, '@')+1:]
-	hdr := []string{
-		"From: " + from.String(),
-		"To: <" + to + ">",
-		"Subject: AIs@home: your account is banned",
-		"Date: " + now.UTC().Format(time.RFC1123Z),
-		"Message-ID: <" + hex.EncodeToString(id) + "@" + domain + ">",
-		"MIME-Version: 1.0",
-		"Auto-Submitted: auto-generated",
-		"Content-Type: text/plain; charset=utf-8",
-		"Content-Transfer-Encoding: quoted-printable",
-	}
-	var b bytes.Buffer
-	b.WriteString(strings.Join(hdr, "\r\n") + "\r\n\r\n")
-	qw := quotedprintable.NewWriter(&b)
-	qw.Write([]byte(strings.ReplaceAll(text, "\n", "\r\n")))
-	qw.Close()
-	return b.Bytes()
+	return plainMessage(from, to, "AIs@home: your account is banned", text, now)
 }
 
 // banNoticeAPI serves the connector's ban-notice calls. out is the mail's outbox: nil for the sign-in
