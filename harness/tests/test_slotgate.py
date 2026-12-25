@@ -33,11 +33,15 @@ class Clock:
 class FakeList:
     gateway = "http://gw"
 
-    def __init__(self, tasks, code=200):
-        self.tasks, self.code = tasks, code
+    def __init__(self, tasks, code=200, filters=True):
+        self.tasks, self.code, self.filters = tasks, code, filters
+        self.asked: list[str] = []
 
-    def list(self):
-        return self.code, {"tasks": self.tasks}
+    def list(self, state=""):
+        """As the gateway: the tasks of the states asked for (`filters` False: one that ignores the filter)."""
+        self.asked.append(state)
+        states = state.split(",") if state and self.filters else None
+        return self.code, {"tasks": [t for t in self.tasks if states is None or t.get("state") in states]}
 
 
 def uses_model(t: dict) -> bool:
@@ -555,6 +559,67 @@ class SpareCapacity(unittest.TestCase):
         self.assertEqual(cap(old, idle_s=20), {"free": 0, "queued": 1, "slots": 2})       # no in_flight: as without
         # 2 slots x 2 per slot less the 1 busy leaves 3, but the ceiling (2 x max(1, 2) = 4) less the 2 leased: 2
         self.assertEqual(cap(idle_s=20, per_slot=2, max_per_slot=1), {"free": 2, "queued": 1, "slots": 2})
+
+
+class ListFilter(unittest.TestCase):
+    """The gate and spare_capacity ask for the queued and leased tasks only, and finished tasks in the list (a
+    gateway that ignores the filter) change neither the gate's answer nor the capacity."""
+
+    FINISHED = [task(f"old-{s}-{i}", state=s, order=0, seq=i, prefer_worker="w1", prefer_until="2026-11-14T21:00:00Z")
+                for s in ("done", "failed", "cancelled") for i in range(3)]
+
+    def cases(self):
+        full = [leased("a", {"in_flight": 1, "updated_at": ago(5)}), task("q1", order=2), task("c1", role="check", order=3)]
+        idle = [leased("a", {"in_flight": 0, "updated_at": ago(900)}), task("q1", order=2)]
+        held = [task("h", prefer_worker="w2", prefer_until="2026-11-14T20:05:00Z"), task("q1", order=2)]
+        return [(full, {}), (idle, {"idle_s": 120.0}), (held, {}), ([task("q1"), task("q0", order=0)], {}),
+                ([task("r2", release="r2")], {"runnable": runnable}), ([], {})]
+
+    def test_the_gate_asks_for_queued_and_leased_only(self):
+        c = FakeList([task("q1")])
+        g = G.SlotGate(c, 1, stats=lambda: {"nodes": {"slots": 1}}, clock=Clock(), worker="w1", log=lambda m: None)
+        self.assertIsNone(g())
+        self.assertEqual(c.asked, ["queued,leased"])
+        self.assertEqual(g.pick, "q1")
+
+    def test_finished_tasks_in_the_list_change_nothing(self):
+        for tasks, kw in self.cases():
+            got = []
+            for ts, filters in ((tasks, True), (tasks + self.FINISHED, True), (self.FINISHED + tasks, False)):
+                g = G.SlotGate(FakeList(ts, filters=filters), 1, stats=lambda: {"nodes": {"slots": 1}}, clock=Clock(),
+                               worker="w1", uses_model=uses_model, log=lambda m: None, **kw)
+                got.append((g(), g.pick))
+            self.assertEqual(got[1], got[0], tasks)
+            self.assertEqual(got[2], got[0], tasks)
+
+    def test_spare_capacity_asks_alike_and_ignores_finished_tasks(self):
+        tasks = [leased("a", {"in_flight": 1, "updated_at": ago(5)}), task("q1"), task("q2")]
+        st = lambda: {"nodes": {"slots": 3, "busy": 0}}
+        c = FakeList(tasks + self.FINISHED)
+        want = G.spare_capacity(FakeList(tasks), st, clock=Clock())
+        self.assertEqual(want, {"free": 2, "queued": 2, "slots": 3})
+        self.assertEqual(G.spare_capacity(c, st, clock=Clock()), want)
+        self.assertEqual(c.asked, ["queued,leased"])
+        self.assertEqual(G.spare_capacity(FakeList(self.FINISHED + tasks, filters=False), st, clock=Clock()), want)
+
+    def test_a_client_whose_list_takes_no_state_is_asked_for_the_whole_list(self):
+        class Plain:
+            gateway = "http://gw"
+
+            def __init__(self, tasks):
+                self.tasks, self.calls = tasks, 0
+
+            def list(self):
+                self.calls += 1
+                return 200, {"tasks": self.tasks}
+
+        busy = leased("a", {"in_flight": 1, "updated_at": ago(5)})
+        c = Plain(self.FINISHED + [busy, task("q1")])
+        g = G.SlotGate(c, 1, stats=lambda: {"nodes": {"slots": 1}}, clock=Clock(), worker="w1", log=lambda m: None)
+        self.assertEqual(g(), "1 task(s) running for 1 model slot(s) online (1 per slot)")
+        self.assertEqual(c.calls, 1)
+        st = lambda: {"nodes": {"slots": 3, "busy": 0}}
+        self.assertEqual(G.spare_capacity(c, st, clock=Clock()), {"free": 2, "queued": 1, "slots": 3})
 
 
 class Epoch(unittest.TestCase):

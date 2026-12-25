@@ -17,6 +17,11 @@ gate picks the first queued task of that sort instead. /v1/stats unreadable (or 
 time (logged), as a worker without the gate; the memory gate still applies. The task list unreadable: OSError, which
 the worker logs before claiming as without a gate.
 
+The task list: the gate reads the project's queued and leased tasks only, and asks the gateway for those
+(`LIVE_STATES`), not for the finished ones, which it never looks at and which only grow in number. A gateway that
+sent the other states too would change nothing: every count and the pick go by a task's `state`. A client of
+one's own whose `list()` takes no `state` is asked for the whole list, as before (`live_tasks`).
+
 Waiting is demand (`waiting_s`): the gateway asks a connector for pilots (GPU nodes made on demand) for the
 sessions its project's workers could run, counting a worker it has seen claim, renew a lease, or say it waits. A
 worker held back here claims nothing, so while the gate waits for a model slot (the slots, or the idle-release
@@ -81,6 +86,7 @@ STARTUP_S = 300.0              # idle release: a leased task with no model reque
 MAX_PER_SLOT = 2               # idle release: the ceiling of leased model tasks per model slot
 WAITING_S = 60.0               # a worker waiting for a model slot says so at most this often (the gateway counts it 5 min)
 WAITING_RETRY_S = 3600.0       # a gateway that refused `waiting` (an older one) is asked again after this long
+LIVE_STATES = "queued,leased"  # the states the gate and spare_capacity read: the task list is asked for these only
 
 
 def epoch(ts) -> float:
@@ -98,6 +104,15 @@ def get_json(url: str, timeout: float = 15, user_agent: str = "aisathome-harness
     """A public GET (no key), e.g. the gateway's /v1/stats."""
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": user_agent}), timeout=timeout) as r:
         return json.loads(r.read())
+
+
+def live_tasks(client):
+    """The client's reply to a list of the queued and leased tasks, (status, body). A client whose `list` takes
+    no `state` (one of a project's own, from before the gate asked for states) is asked for the whole list."""
+    try:
+        return client.list(state=LIVE_STATES)
+    except TypeError:
+        return client.list()
 
 
 def holds_slot(t: dict, now: float, idle_s: float | None, inflight_known: bool = False,
@@ -209,7 +224,7 @@ def claim_key(t: dict) -> tuple:
 
 class SlotGate:
     """The worker's gate (worker.Worker `gate`, see the top): a reason to wait, else None, and the task to claim in
-    `pick`. `client` needs `list()` (and `gateway` for the default `stats`)."""
+    `pick`. `client` needs `list` (and `gateway` for the default `stats`)."""
 
     def __init__(self, client, per_slot: int | None, stats: Callable[[], dict] | None = None, clock=time,
                  worker: str = "", kinds: list[str] | None = None, runnable: Callable[[dict], str | None] | None = None,
@@ -245,7 +260,7 @@ class SlotGate:
 
     def __call__(self) -> str | None:
         self.pick = None
-        code, body = self.c.list()
+        code, body = live_tasks(self.c)
         if code != 200:
             raise OSError(f"list: HTTP {code}")
         now = self.clock.time()
@@ -363,7 +378,7 @@ def spare_capacity(client, stats: Callable[[], dict], per_slot: int = 1, idle_s:
     uses_model = uses_model or every_task
     try:
         st = stats()
-        code, body = client.list()
+        code, body = live_tasks(client)
         if code != 200:
             return None
         nodes = (st or {}).get("nodes") or {}
