@@ -166,7 +166,7 @@ const stRows = String(statusRows(st));
 		</table>
 	</div>
 	<p data-p2m-subs-all set:html={parts.submissionsAll} />
-	<p class="caps">Closed by reuse: the proof imports a theorem someone else had already proved; not counted as the model’s proof.</p>
+	<p class="caps">Closed by reuse: the leaf was closed by a theorem already proved on prove2me, which our submission pointed to and prove2me accepted.</p>
 
 	<h2 id="trials">Trials</h2>
 	<p>
@@ -196,7 +196,7 @@ const stRows = String(statusRows(st));
 				<tr>
 					<th scope="col">Role</th><th scope="col" class="num">Leaves</th><th scope="col" class="num">Runs</th>
 					<th scope="col" class="num">Runs proved</th><th scope="col" class="num">Proofs accepted</th>
-					<th scope="col" class="num">Closed by reuse</th><th scope="col" class="num">Output tokens</th><th scope="col" class="num">Prompt tokens</th>
+					<th scope="col" class="num">Of them by reuse</th><th scope="col" class="num">Output tokens</th><th scope="col" class="num">Prompt tokens</th>
 				</tr>
 			</thead>
 			<tbody set:html={score.body} />
@@ -225,7 +225,7 @@ const stRows = String(statusRows(st));
 	<ul class="p2m-read" data-p2m-read>
 		<li><strong>The Lean kernel is the judge.</strong> A proof counts only when it passes our full check, and as accepted only when prove2me says so.</li>
 		<li><strong>Every attempt counts.</strong> Failed runs stay in the tables and the totals.</li>
-		<li><strong>Reuses are not the model’s proofs.</strong> A leaf closed by a theorem someone else proved is listed, marked, and never counted as proved by the model.</li>
+		<li><strong>Accepted means accepted by prove2me.</strong> The count of proofs is every submission its machine check accepted. A few close their leaf with a theorem already proved on prove2me; each is listed and marked “closed by reuse”.</li>
 		<li><strong>These are our own records, live.</strong> The page reads the gateway’s public records every minute.</li>
 	</ul>
 	<details class="p2m-method" data-p2m-method>
@@ -241,8 +241,9 @@ const stRows = String(statusRows(st));
 			<li>
 				<strong>Calibration and open leaves.</strong> A calibration leaf had already been proved by someone else when we chose it. It
 				tells us whether the setup works; the model is not shown that proof, and we never submit one. An open leaf had no accepted proof
-				when we chose it. An open leaf “closed by reuse” has the same statement as a theorem already proved on prove2me, or is a part of
-				one: we submit the one-line proof that uses it, name its author, and do not count it as proved by the model.
+				when we chose it. An open leaf “closed by reuse” has the same statement as a theorem already proved on prove2me, is a part of
+				one or follows by importing one: we submit the one-line proof that points to it and name its author. When prove2me accepts
+				it, it counts among the accepted proofs, marked as a reuse; it has no run of its own.
 			</li>
 			<li>
 				<strong>Every run counts.</strong> A run is one leaf in one trial: a first round, and from trial 2 up to two fix rounds in which
@@ -304,7 +305,7 @@ const stRows = String(statusRows(st));
 	import { CURRENT_URL, FROZEN_THROUGH, day, fetchAllTasks, hhmm, parseCurrent, probeRound, refutedOutlines, taskTableRows, theoremURL, walkPages } from '../../data/prove2me-current';
 	import { CAMPAIGNS_URL, RESULTS_URL, allRuns, getJSON, leavesView, parseCampaigns, parseResults, scienceView, trialDetails, type History, type Records } from '../../data/prove2me-records';
 	import {
-		RECORD_JSON, RECORD_PATH, acceptedLeaves, acceptedOf, showBuiltDays, frozenListHTML, headlineStripHTML, kpisHTML, leafFiltersHTML, leafListHTML, leafRowsHTML, leafScoreHTML, leafScoreNote, smallNumbersHTML,
+		RECORD_JSON, RECORD_PATH, acceptedLeaves, acceptedOf, reusedOf, showBuiltDays, frozenListHTML, headlineStripHTML, kpisHTML, leafFiltersHTML, leafListHTML, leafRowsHTML, leafScoreHTML, leafScoreNote, smallNumbersHTML,
 		SUBS_SHOWN, setLeafPages, submissionRowsHTML, submissionsAllHTML, trialDetailHTML, trialInnerHTML, trialPlainRowHTML, trialsFootHTML, trialsNewestFirst,
 	} from '../../data/prove2me-view';
 	import type { Prove2meRecord } from '../../data/prove2me-page';
@@ -662,7 +663,7 @@ const stRows = String(statusRows(st));
 				if (t.probe) return fromHTML(trialPlainRowHTML(t));
 				const old = rowsBox.querySelector<HTMLElement>(`:scope > [data-p2m-trial="${t.number}"]`);
 				const d = details.get(t.number);
-				if (!d) return old ?? fromHTML(trialPlainRowHTML(t, acceptedOf(v, t.number)));
+				if (!d) return old ?? fromHTML(trialPlainRowHTML(t, acceptedOf(v, t.number), reusedOf(v, t.number)));
 				// an open trial's list is drawn with it; a closed one's when it opens
 				const open = old instanceof HTMLDetailsElement && old.open;
 				const fresh = fromHTML(trialDetailHTML(d, open, open, false)) as HTMLDetailsElement;

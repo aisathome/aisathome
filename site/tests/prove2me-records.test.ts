@@ -16,7 +16,7 @@ import {
 } from '../src/data/prove2me-records';
 import { provesLeaf } from '../src/data/prove2me-outcomes';
 import {
-	acceptedOf, cardNumbers, cardStatus, headlineStripHTML, homeLine, kpisHTML, newestFirst, plainHTML, smallNumbersHTML, submissionRowHTML, submissionRowsHTML, trialDetailHTML, trialFacts,
+	acceptedOf, reusedOf, cardNumbers, cardStatus, headlineStripHTML, homeLine, kpisHTML, newestFirst, plainHTML, smallNumbersHTML, submissionRowHTML, submissionRowsHTML, trialDetailHTML, trialFacts,
 	trialListHTML, trialPlainRowHTML, trialSummaryHTML, trialsFootHTML, trialsHeadHTML, trialsNewestFirst,
 } from '../src/data/prove2me-view';
 import { tokCount } from '../src/data/prove2me-trials';
@@ -38,8 +38,12 @@ test('without the gateway the numbers are the build’s', () => {
 	assert.equal(v.source, 'build');
 	assert.deepEqual(
 		[v.kpis.runs, v.kpis.proved, v.kpis.openTried, v.kpis.openProved, v.kpis.accepted, v.kpis.submitted, v.kpis.reused, v.kpis.calibrationRuns, v.kpis.calibrationProved],
-		[t.runs, t.proved, t.open_leaves, t.open_leaves_proved, t.accepted, t.submitted, t.reused, t.calibration_runs, t.calibration_proved],
+		// the open leaves tried: those a trial ran and those closed by reuse (none of the build's reuses had a run)
+		[t.runs, t.proved, t.open_leaves + t.reused, t.open_leaves_proved, t.accepted, t.submitted, t.reused, t.calibration_runs, t.calibration_proved],
 	);
+	// one count of proofs: every accepted submission, the reuses included
+	assert.equal(v.kpis.proofs, t.accepted);
+	assert.equal(v.kpis.openAccepted, t.accepted);
 	assert.equal(v.kpis.hours.toFixed(1), t.model_hours.toFixed(1));
 	assert.deepEqual(v.trials.map((x) => x.label), ['1', '2', '3', '4', '5', '6p', '6', '7p', '7']);
 	assert.ok(v.trials.every((x) => x.source === 'build'));
@@ -52,7 +56,8 @@ test('with the gateway: trials 6 on from its records, 1 to 5 the build’s, ever
 	// trials 1-5: 42 runs, 10 proved (the build's); t6 2 of 2, t7 3 of 4, t8 2 of 6 so far
 	assert.deepEqual([v.kpis.runs, v.kpis.proved], [54, 17]);
 	assert.deepEqual([v.kpis.calibrationRuns, v.kpis.calibrationProved], [16, 11]);
-	assert.deepEqual([v.kpis.openTried, v.kpis.openProved], [26, 6]);
+	// 26 open leaves run and the 2 closed by reuse without a run; all 8 accepted are of them
+	assert.deepEqual([v.kpis.openTried, v.kpis.openProved, v.kpis.openAccepted, v.kpis.proofs], [28, 6, 8, 8]);
 	assert.deepEqual(v.kpis.openProvedLeaves.map((l) => l.leaf).sort(), ['p2m-527634', 'p2m-7f145a', 'p2m-a146ce', 'p2m-aec6a2', 'p2m-d00cfc', 'p2m-dbd69f']);
 	assert.deepEqual([v.kpis.accepted, v.kpis.submitted, v.kpis.reused], [8, 8, 2]);
 	assert.equal(v.kpis.lastTrial, 8);
@@ -113,27 +118,27 @@ const r_tasks = (trial: string) => (fixture.tasks.tasks as unknown as PublicTask
 test('the headline numbers, the submissions and the trials table as HTML: escaped, output tokens first', () => {
 	const v = scienceView(h, records());
 	const k = kpisHTML(v.kpis);
-	assert.equal(k.n, 4);
-	// the model's proofs: 8 accepted, 2 of them reuses, never counted as proofs
-	assert.match(k.html, /<div data-kpi="accepted"><dt>proofs by the model accepted by prove2me, of 8 submitted \(2 of them reuses\)<\/dt><dd>6<\/dd><\/div>/);
-	assert.match(k.html, /<dt>open leaves with an accepted proof, of 26 tried<\/dt><dd>6<\/dd>/);
-	assert.match(k.html, /<dt>open leaves closed by reuse of a proof already on prove2me \(not counted as proofs\)<\/dt><dd>2<\/dd>/);
+	assert.equal(k.n, 3);
+	// the proofs: all 8 accepted, the 2 closed by reuse among them; no cell of their own (a second count)
+	assert.match(k.html, /<div data-kpi="accepted"><dt>proofs accepted by prove2me, of 8 submitted<\/dt><dd>8<\/dd><\/div>/);
+	assert.match(k.html, /<dt>open leaves with an accepted proof, of 28 tried<\/dt><dd>8<\/dd>/);
+	assert.doesNotMatch(k.html, /reuse|not counted|by the model/);
 	assert.match(k.html, /<dt>runs that passed our own check, of 54 in trials 1 to 8<\/dt><dd>17<\/dd>/);
 	const small = smallNumbersHTML(v, 21, (a) => ({ O04: 'p2m-7f145a', F01: 'p2m-a146ce' })[a] ?? a);
-	assert.match(small, /^Small numbers: 6 open leaves with an accepted proof so far\. That shows the model can do it, not yet how often\./);
+	assert.match(small, /^Small numbers: 8 open leaves with an accepted proof so far\. That shows the model can do it, not yet how often\./);
 	assert.match(small, /11 of 16 runs succeeded/);
-	assert.match(small, new RegExp(`All runs together took (at least )?${tokCount(v.kpis.output + v.kpis.probeOutput)} output tokens, about ${tokCount((v.kpis.output + v.kpis.probeOutput) / 6)} per accepted proof\\.`));
+	assert.match(small, new RegExp(`All runs together took (at least )?${tokCount(v.kpis.output + v.kpis.probeOutput)} output tokens, about ${tokCount((v.kpis.output + v.kpis.probeOutput) / 8)} per accepted proof\\.`));
 	assert.doesNotMatch(small, /GPU|hours/);
 	// the headline: the theorems page's number, what it is out of, the way there
 	const hl = headlineStripHTML(v, 'M <b>');
-	assert.match(hl, /data-p2m-hl-n>6</);
-	assert.match(hl, /Lean 4 proofs written by M &lt;b&gt; and accepted by prove2me, out of 26 open leaves tried\./);
+	assert.match(hl, /data-p2m-hl-n>8</);
+	assert.match(hl, /Lean 4 proofs done by AIs@home with M &lt;b&gt; and accepted by prove2me’s machine check, out of 28 open leaves tried\./);
 	assert.match(hl, /<a href="\/science\/prove2me\/theorems\/" data-p2m-theorems-link="headline">/);
 	// the trials, newest first, a trial's probes under it; each row: dates, scaffold, cap per leaf, leaves, accepted
 	// proofs, output tokens per proof
 	assert.deepEqual(trialsNewestFirst(v).map((t) => t.label), ['8', '7', '7p', '6', '6p', '5', '4', '3', '2', '1']);
 	assert.equal(acceptedOf(v, 7), 2);
-	assert.equal(acceptedOf(v, 6), 1, 'trial 6’s reuse is no proof');
+	assert.equal(acceptedOf(v, 6), 3, 'trial 6’s two reuses count, as in the headline');
 	const t7 = row(v, '7');
 	const t7row = trialSummaryHTML(t7, 2);
 	assert.match(t7row, /<span class="tr-name">Trial 7<\/span>/);
@@ -154,7 +159,10 @@ test('the headline numbers, the submissions and the trials table as HTML: escape
 	const foot = trialsFootHTML(v);
 	assert.match(foot, /data-cell="trials">8<span class="u"> trials/);
 	assert.match(foot, /data-cell="leaves">54</);
-	assert.match(foot, /data-cell="accepted">6</);
+	assert.match(foot, /data-cell="accepted">8</);
+	// a trial's row: its accepted count is the headline's, and says which of them had no run
+	assert.match(trialPlainRowHTML(row(v, '6'), acceptedOf(v, 6), reusedOf(v, 6)), /data-cell="accepted" title="2 of them closed by reusing a theorem already proved on prove2me: no run, so not among the trial’s leaves">3</);
+	assert.doesNotMatch(t7row, /data-cell="accepted" title=/);
 	const text = (html: string) => html.replace(/<[^>]+>/g, '');
 	assert.match(text(foot), /Runs that passed our own check: 17 of 54 \(calibration 11 of 16, open 6 of 38\) · Output tokens: ≥ 12\.4 M · prompt tokens: ≥ 16\.5 M, outline probes included$/);
 	assert.match(foot, /<span data-cell="proved">17 of 54<\/span>/);
@@ -175,7 +183,10 @@ test('a trial’s list: generated facts, the campaign’s own text as plain text
 	const d7 = ds[1];
 	assert.equal(trialFacts(d7), 'Trial 7 ran from 15 to 17 November 2026 on scaffold v8: 4 leaves (1 calibration, 3 open), 3 of 4 runs proved; prove2me accepted 2 proofs from it.');
 	assert.equal(trialFacts(ds[2]), 'Trial 8 has run since 16 November 2026 on scaffold v9: 6 leaves (1 calibration, 5 open), so far 2 of 6 runs proved; prove2me accepted 1 proof from it.');
-	assert.match(trialFacts(ds[0]), /^Trial 6 ran on 15 November 2026 on scaffold v7: 2 leaves \(1 calibration, 1 open\), 2 of 2 runs proved; prove2me accepted 1 proof from it and 1 leaf closed by reuse\.$/);
+	assert.match(trialFacts(ds[0]), /^Trial 6 ran on 15 November 2026 on scaffold v7: 2 leaves \(1 calibration, 1 open\), 2 of 2 runs proved; prove2me accepted 3 proofs from it \(2 of them by reusing a theorem already proved there\)\.$/);
+	// every trial's list counts what its row does: the rows add up to the headline
+	const sv = scienceView(h, r);
+	for (const d of ds) assert.deepEqual([d.accepted, d.reused], [acceptedOf(sv, d.sum.number), reusedOf(sv, d.sum.number)], `trial ${d.sum.number}`);
 	const html = trialDetailHTML(d7);
 	assert.match(html, /^<details class="p2m-trial" id="trial-7" data-p2m-trial="7" data-trial="7" data-source="live"><summary class="p2m-trow"><span class="tr-name">Trial 7<\/span>.*data-cell="accepted">2</);
 	assert.match(html.replace(/<(?!\/?p[ >])[^>]+>/g, ''), /<p class="caps" data-trial-numbers>Runs that passed our own check: 3 of 4 \(calibration 1 of 1, open 2 of 3\) · Output tokens: 3\.1 M · prompt tokens: 3\.3 M<\/p>/);
@@ -319,12 +330,12 @@ test('campaigns and results: every page, a bad entry left out, a failed source k
 test('the home page’s line and the /science/ card', () => {
 	const v = scienceView(h, records());
 	// one number and what it is from; what prove2me is, the links and Tau Ceti are lines of their own on the page
-	assert.equal(homeLine(v, 'Qwen3.8 27B'), 'Lean proofs by Qwen3.8 27B accepted by prove2me so far, from 26 open leaves tried.');
+	assert.equal(homeLine(v, 'Qwen3.8 27B'), 'Lean proofs done by AIs@home with Qwen3.8 27B and accepted by prove2me so far, from 28 open leaves tried.');
 	// the card as the Tau Ceti one: a status line and two numbers
 	assert.equal(cardStatus(v), 'Active: trial 8 running since 16 November 2026');
 	assert.deepEqual(cardNumbers(v), [
-		{ key: 'accepted', value: '6', label: 'Lean proofs by the model accepted by prove2me' },
-		{ key: 'open', value: '6 of 26', label: 'open leaves tried, with a proof accepted' },
+		{ key: 'accepted', value: '8', label: 'Lean proofs done by AIs@home, accepted by prove2me' },
+		{ key: 'open', value: '8 of 28', label: 'open leaves tried, with a proof accepted' },
 	]);
 	const done = scienceView(h, { ...records(), campaigns: records().campaigns.map((c) => (c.id === 't8' ? { ...c, status: 'finished' as const, ended_at: '2026-11-19T00:00:00Z' } : c)) });
 	assert.equal(done.current, null);
@@ -452,5 +463,5 @@ test('live on the home page and /science/: a leaf proved by its in-place task co
 	assert.equal(v.kpis.openAccepted, before.openAccepted);
 	assert.match(homeLine(v, 'M'), new RegExp(`from ${before.openTried + 1} open leaves tried`));
 	assert.equal(cardNumbers(v).find((n) => n.key === 'open')!.value, `${before.openAccepted} of ${before.openTried + 1}`);
-	assert.match(smallNumbersHTML(v), new RegExp(`^Small numbers: ${before.openAccepted} open leaves with an accepted proof so far \\(${v.kpis.openProved - before.openAccepted} more passed our own check without an accepted proof\\)\\.`));
+	assert.match(smallNumbersHTML(v), new RegExp(`^Small numbers: ${before.openAccepted} open leaves with an accepted proof so far \\(1 more passed our own check without an accepted proof\\)\\.`));
 });

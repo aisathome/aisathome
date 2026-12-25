@@ -1,11 +1,11 @@
 ---
-// The chart of the model's proofs prove2me accepted, counted up over time (src/data/prove2me-chart.ts), with its legend, a text
+// The chart of the proofs prove2me accepted, counted up over time (src/data/prove2me-chart.ts), with its legend, a text
 // alternative (the SVG's aria-label) and its numbers in a table. On the home page, /science/prove2me/ and the proved
 // theorems page. The build
 // draws it at a default width; the page's script mounts it (mountAcceptedChart), which draws it again at its real width
 // and with the gateway's newer records. With nothing to draw (no proof accepted yet) the figure is there but hidden, so
 // the live records can fill it; a live read with nothing accepted hides it again. Extra attributes go on the figure
-// (the home page keeps data-home-p2m-chart). A reuse is never in the series (prove2me-chart.ts acceptedSeries).
+// (the home page keeps data-home-p2m-chart). A reuse is in the series as any accepted proof is (prove2me-chart.ts acceptedSeries).
 // rows={n} keeps only the newest n rows in the table, with a link to the full list (the home page: its weight; the browser
 // keeps the same limit). inlineSeries={false} leaves the series out of the HTML (the prove2me page, for its weight): the build's drawing then
 // scales to its width until the page's script draws it again from the gateway's records.
@@ -25,7 +25,7 @@ const limit = rows && rows > 0 ? rows : undefined;
 ---
 
 <figure class:list={['p2m-chart not-content', cls as string | undefined]} data-p2m-chart data-source="build" data-p2m-chart-limit={limit} hidden={!series} {...attrs}>
-	<figcaption>Proofs by the model accepted by prove2me, counted up</figcaption>
+	<figcaption>Proofs accepted by prove2me, counted up</figcaption>
 	<ul class="legend" aria-hidden="true">
 		<li><span class="swatch dot"></span>Proof</li>
 		<li><span class="swatch dash"></span>A trial starts (its number above)</li>
@@ -33,7 +33,7 @@ const limit = rows && rows > 0 ? rows : undefined;
 	<div class="p2m-svg" data-p2m-chart-svg set:html={series ? acceptedChartSVG(series) : ''} />
 	{numbersHref ? <p class="p2m-chart-numbers"><a href={numbersHref}>Every proof accepted, with its date →</a></p> : <details class="p2m-chart-table">
 		<summary>{limit ? 'The newest proofs' : 'The numbers'}</summary>
-		<div class="p2m-chart-wrap" tabindex="0" role="region" aria-label="Proofs by the model accepted by prove2me, newest first">
+		<div class="p2m-chart-wrap" tabindex="0" role="region" aria-label="Proofs accepted by prove2me, newest first">
 			<table>
 				<thead>
 					<tr>

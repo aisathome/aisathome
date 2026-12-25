@@ -59,12 +59,12 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 // ---- the headline numbers
 
-/** The KPIs' cells (the dl's children); `--kpis` is their number. */
+/** The KPIs' cells (the dl's children); `--kpis` is their number. The accepted proofs are the headline's number (the
+ * reuses in it: no cell of their own, which read as a second count). */
 export function kpisHTML(k: Kpis): { html: string; n: number } {
 	const cells = [
-		`<div data-kpi="accepted"><dt>${k.proofs === 1 ? 'proof' : 'proofs'} by the model accepted by prove2me, of ${k.submitted} submitted${k.reused ? ` (${k.reused} of them ${k.reused === 1 ? 'a reuse' : 'reuses'})` : ''}</dt><dd>${k.proofs}</dd></div>`,
+		`<div data-kpi="accepted"><dt>${k.proofs === 1 ? 'proof' : 'proofs'} accepted by prove2me, of ${k.submitted} submitted</dt><dd>${k.proofs}</dd></div>`,
 		`<div data-kpi="open"><dt>open leaves with an accepted proof, of ${k.openTried} tried</dt><dd>${k.openAccepted}</dd></div>`,
-		k.reused > 0 ? `<div data-kpi="reused"><dt>${k.reused === 1 ? 'open leaf' : 'open leaves'} closed by reuse of a proof already on prove2me (not counted as proofs)</dt><dd>${k.reused}</dd></div>` : '',
 		`<div data-kpi="runs"><dt>runs that passed our own check, of ${k.runs} in trials 1 to ${k.lastTrial}</dt><dd>${k.proved}</dd></div>`,
 	].filter(Boolean);
 	return { html: cells.join(''), n: cells.length };
@@ -79,7 +79,7 @@ export function headlineStripHTML(v: ScienceView, model: string): string {
 	const n = v.kpis.proofs; // the proved theorems page's headline number (prove2me-records.ts Kpis)
 	return (
 		`<p class="p2m-hl-n" data-p2m-hl-n>${n}</p>` +
-		`<div class="p2m-hl-text"><p class="p2m-hl-what">Lean 4 ${n === 1 ? 'proof' : 'proofs'} written by ${esc(model)} and accepted by prove2me, ` +
+		`<div class="p2m-hl-text"><p class="p2m-hl-what">Lean 4 ${n === 1 ? 'proof' : 'proofs'} done by AIs@home with ${esc(model)} and accepted by prove2me’s machine check, ` +
 		`out of ${esc(plural(v.kpis.openTried, 'open leaf', 'open leaves'))} tried.</p>` +
 		`<p class="p2m-hl-go"><a href="${THEOREMS}" data-p2m-theorems-link="headline">The proved theorems, and what each cost <span aria-hidden="true">→</span></a></p></div>`
 	);
@@ -90,9 +90,12 @@ export function headlineStripHTML(v: ScienceView, model: string): string {
 export function smallNumbersHTML(v: ScienceView, _f01Tasks?: number, _idOf?: (alias: string) => string): string {
 	const k = v.kpis;
 	const output = k.output + k.probeOutput;
+	// passed our own check, not (yet) accepted by prove2me: by leaf (a leaf closed by reuse is accepted without such a run)
+	const accepted = new Set(v.submissions.filter((s) => s.verdict === 'accepted').map((s) => s.leaf));
+	const ours = k.openProvedLeaves.filter((l) => !accepted.has(l.leaf)).length;
 	return esc(
 		`Small numbers: ${k.openAccepted} open leaves with an accepted proof so far` +
-			`${k.openProved > k.openAccepted ? ` (${k.openProved - k.openAccepted} more passed our own check without an accepted proof)` : ''}. ` +
+			`${ours ? ` (${ours} more passed our own check without an accepted proof)` : ''}. ` +
 			`That shows the model can do it, not yet how often. ` +
 			`On calibration leaves, which others had proved before, ${k.calibrationProved} of ${k.calibrationRuns} runs succeeded. ` +
 			`All runs together took ${k.exact ? '' : 'at least '}${tokCount(output)} output tokens${k.proofs ? `, about ${tokCount(output / k.proofs)} per accepted proof` : ''}.`,
@@ -135,8 +138,7 @@ export const SUBS_SHOWN = 5;
 export function submissionsAllHTML(v: ScienceView): string {
 	const n = (f: (s: SubRec) => boolean) => v.submissions.filter(f).length;
 	const parts = [
-		[n((s) => s.kind !== 'reuse' && s.verdict === 'accepted'), 'accepted'],
-		[n((s) => s.kind === 'reuse' && s.verdict === 'accepted'), 'closed by reuse'],
+		[n((s) => s.verdict === 'accepted'), 'accepted'],
 		[n((s) => s.verdict === 'rejected'), 'rejected'],
 		[n((s) => s.verdict !== 'accepted' && s.verdict !== 'rejected'), 'not judged yet'],
 	].filter(([k]) => k) as [number, string][];
@@ -146,11 +148,13 @@ export function submissionsAllHTML(v: ScienceView): string {
 // ---- the trials (2026-11-28: one list, newest first; each trial one row that opens to its own list, instead of a
 // table of eight columns above a second list of the same trials)
 
-/** The model's proofs from trial `n` that prove2me accepted (reuses left out, as in the headline). */
 /** The trial whose proof of each leaf prove2me accepted (not a reuse), by leaf id. */
 export const acceptedLeaves = (v: ScienceView): Record<string, number> =>
 	Object.fromEntries(v.submissions.filter((s) => s.kind !== 'reuse' && s.verdict === 'accepted').map((s) => [s.leaf, s.trial]));
-export const acceptedOf = (v: ScienceView, n: number) => v.submissions.filter((s) => s.trial === n && s.kind !== 'reuse' && s.verdict === 'accepted').length;
+/** The submissions from trial `n` that prove2me accepted (the reuses included, as in the headline). */
+export const acceptedOf = (v: ScienceView, n: number) => v.submissions.filter((s) => s.trial === n && s.verdict === 'accepted').length;
+/** Of those, the ones that closed their leaf by reuse: no run, so not among the trial's leaves (the row says so). */
+export const reusedOf = (v: ScienceView, n: number) => v.submissions.filter((s) => s.trial === n && s.verdict === 'accepted' && s.kind === 'reuse').length;
 
 /** A trial's dates for its row: "7 Nov", "9–12 Nov", "16 Nov–" while it runs; '' before it starts. */
 function rowDates(t: TrialSum): string {
@@ -174,7 +178,9 @@ const overProofs = (accepted: number) => (accepted ? ` over ${plural(accepted, '
 
 /** A trial's row (its list's summary): trial, dates, scaffold, cap per leaf, leaves tried, accepted proofs, output
  * tokens per accepted proof (all its runs' over them; – when none was accepted, its tokens in the tooltip). */
-export function trialSummaryHTML(t: TrialSum, accepted: number): string {
+export function trialSummaryHTML(t: TrialSum, accepted: number, reused = 0): string {
+	// a leaf closed by reuse is accepted without a run: the row's leaves are its runs, so the cell says where the rest is from
+	const byReuse = reused ? ` title="${esc(`${reused} of them closed by reusing a theorem already proved on prove2me: no run, so not among the trial’s leaves`)}"` : '';
 	const state = t.status === 'running' ? ' <span class="tr-run">running</span>' : t.status === 'preparing' ? ' <span class="tr-run">being prepared</span>' : '';
 	return (
 		`<span class="tr-name">Trial ${t.number}${state}</span>` +
@@ -182,7 +188,7 @@ export function trialSummaryHTML(t: TrialSum, accepted: number): string {
 		cell('scaffold', esc(t.scaffold || '–'), 'scaffold', '', true) +
 		capCell(t) +
 		cell('leaves', String(t.all.runs), t.all.runs === 1 ? 'leaf' : 'leaves') +
-		cell('accepted', String(accepted), 'accepted') +
+		cell('accepted', String(accepted), 'accepted', byReuse) +
 		cell('per-proof', accepted ? esc(tokCount(t.output / accepted)) : '–', accepted ? 'output tokens per proof' : 'output tokens per proof:', ` data-output="${t.output}" title="${esc(`${tokWords(t.output, t.prompt, !t.exact)}${overProofs(accepted)}`)}"`, !accepted)
 	);
 }
@@ -214,9 +220,9 @@ export const trialNumbersHTML = (t: TrialSum) =>
 
 /** A row with no list under it: an outline probe round (its tokens count in the totals), or a trial whose list the
  * page does not have. */
-export function trialPlainRowHTML(t: TrialSum, accepted = 0): string {
+export function trialPlainRowHTML(t: TrialSum, accepted = 0, reused = 0): string {
 	if (!t.probe)
-		return `<div class="p2m-trow" id="trial-${t.number}" data-p2m-trial="${t.number}" data-trial="${esc(t.label)}" data-source="${t.source}">${trialSummaryHTML(t, accepted)}</div>`;
+		return `<div class="p2m-trow" id="trial-${t.number}" data-p2m-trial="${t.number}" data-trial="${esc(t.label)}" data-source="${t.source}">${trialSummaryHTML(t, accepted, reused)}</div>`;
 	return (
 		`<div class="p2m-trow p2m-tprobe" data-trial="${esc(t.label)}" data-probes data-source="${t.source}">` +
 		`<span class="tr-name">Trial ${t.number} probes</span>` +
@@ -269,7 +275,7 @@ export function trialFacts(d: TrialDetail): string {
 	const leaves = ran.length ? `: ${plural(ran.length, 'leaf', 'leaves')}${roles.length ? ` (${roles.join(', ')})` : ''}` : '';
 	const proved = ran.length ? `, ${t.status === 'running' ? 'so far ' : ''}${t.all.proved} of ${t.all.runs} ${t.all.runs === 1 ? 'run' : 'runs'} proved` : '';
 	const acc = d.accepted ? `; prove2me accepted ${plural(d.accepted, 'proof')} from it` : '';
-	const reuse = d.reused ? `${acc ? ' and' : ';'} ${plural(d.reused, 'leaf', 'leaves')} closed by reuse` : '';
+	const reuse = d.reused ? ` (${d.reused === d.accepted ? '' : `${d.reused} of them `}by reusing a theorem already proved there)` : '';
 	return `Trial ${t.number} ${when} on scaffold ${t.scaffold || '?'}${leaves}${proved}${acc}${reuse}.`;
 }
 
@@ -343,7 +349,7 @@ export function trialDetailHTML(d: TrialDetail, list = true, open = false, plans
 	const t = d.sum;
 	return (
 		`<details${open ? ' open' : ''} class="p2m-trial" id="trial-${t.number}" data-p2m-trial="${t.number}" data-trial="${esc(t.label)}" data-source="${t.source}"${t.status !== 'finished' ? ` data-status="${t.status}"` : ''}>` +
-		`<summary class="p2m-trow">${trialSummaryHTML(t, d.accepted)}</summary>` +
+		`<summary class="p2m-trow">${trialSummaryHTML(t, d.accepted, d.reused)}</summary>` +
 		(list ? trialInnerHTML(d, plans) : trialLazyHTML(t.number)) +
 		`</details>`
 	);
@@ -436,7 +442,7 @@ export function trialRowsHTML(v: ScienceView, frozen: FrozenTrial[], details: Tr
 			const built = details.find((d) => d.sum.number === t.number);
 			if (built) return trialDetailHTML(built, list, open);
 			const f = t.number <= FROZEN_THROUGH ? frozen.find((x) => x.trial === t.number) : undefined;
-			return f ? frozenTrialHTML(f, t, acceptedOf(v, t.number), list, open) : trialPlainRowHTML(t, acceptedOf(v, t.number));
+			return f ? frozenTrialHTML(f, t, acceptedOf(v, t.number), list, open) : trialPlainRowHTML(t, acceptedOf(v, t.number), reusedOf(v, t.number));
 		})
 		.join('');
 }
@@ -492,12 +498,13 @@ const scoreTok = (output: number, prompt: number, exactCount: boolean) =>
 	`<td data-label="Prompt tokens" class="num" data-cell="prompt" data-prompt="${prompt}">${exactCount ? '' : '≥ '}${esc(tokCount(prompt))}</td>`;
 export const scoreLabel: Record<ScoreKey, string> = { calibration: 'Calibration', open: 'Open', reuse_only: 'Closed by reuse, no run' };
 
-/** The scorecard: a row per kind of leaf (the tbody; the Open row is the headline's open leaves tried and those of
- * them with an accepted proof) and the All row, their sum (the tfoot). */
+/** The scorecard: a row per kind of leaf (the tbody; the Open row and the row of leaves closed by reuse without a run
+ * are together the headline's open leaves tried and those of them with an accepted proof) and the All row, their sum
+ * (the tfoot). */
 export function leafScoreHTML(v: LeavesView): { body: string; foot: string } {
 	const row = (key: string, label: string, r: LeavesView['all'], runs = true) =>
 		`<tr data-role="${key}"><th scope="row">${esc(label)}</th>${numCell('Leaves', 'leaves', r.leaves)}${numCell('Runs', 'runs', runs ? r.runs : '–')}` +
-		`${numCell('Runs proved', 'proved', runs ? r.proved : '–')}${numCell('Proofs accepted', 'accepted', r.accepted)}${numCell('Closed by reuse', 'reused', r.reused)}` +
+		`${numCell('Runs proved', 'proved', runs ? r.proved : '–')}${numCell('Proofs accepted', 'accepted', r.accepted)}${numCell('Of them by reuse', 'reused', r.reused)}` +
 		(runs ? scoreTok(r.output, r.prompt, r.exact) : numCell('Output tokens', 'output', '–') + numCell('Prompt tokens', 'prompt', '–')) +
 		`</tr>`;
 	return { body: v.rows.map((r) => row(r.key, scoreLabel[r.key], r, r.key !== 'reuse_only')).join(''), foot: row('all', 'All', v.all) };
@@ -508,11 +515,11 @@ export function leafScoreHTML(v: LeavesView): { body: string; foot: string } {
 export function leafScoreNote(v: LeavesView): string {
 	const p = v.probes;
 	return (
-		`Every leaf is in one row, so the rows add up to All. Open: a leaf that a trial ran as an open leaf, as in the headline. ` +
+		`Every leaf is in one row, so the rows add up to All. Open: a leaf that a trial ran as an open leaf. ` +
 			(v.comparison
 				? `${v.comparison} of the open leaves ${v.comparison === 1 ? 'was' : 'were'} also run again as comparison leaves, to compare a new scaffold with the trials before it: those runs count in the Open row. `
 				: '') +
-			`A leaf closed by reuse that no trial ran has no run and no tokens. ` +
+			`A leaf closed by reuse that no trial ran has no run and no tokens; it counts among the headline’s open leaves tried, with the Open row. ` +
 			(p
 				? `An outline probe is one short outline task on a candidate leaf, run to choose a trial’s leaves: it is no run and in no row. The probes of ${plural(p.leaves, 'leaf', 'leaves')} took ${tokWords(p.output, p.prompt, !p.exact)}. `
 				: '') +
@@ -588,7 +595,7 @@ export function leafListHTML(v: LeavesView): string {
  * four claims; what prove2me is, the ways in and Tau Ceti are their own short lines on the page). */
 export function homeLine(v: ScienceView, model: string): string {
 	const k = v.kpis;
-	return `Lean ${k.proofs === 1 ? 'proof' : 'proofs'} by ${model} accepted by prove2me so far, from ${plural(k.openTried, 'open leaf', 'open leaves')} tried.`;
+	return `Lean ${k.proofs === 1 ? 'proof' : 'proofs'} done by AIs@home with ${model} and accepted by prove2me so far, from ${plural(k.openTried, 'open leaf', 'open leaves')} tried.`;
 }
 
 /** The /science/ card's status line: active, and the trial running or being prepared. */
@@ -598,12 +605,12 @@ export function cardStatus(v: ScienceView): string {
 	return `Active: trial ${c.number} ${c.status === 'preparing' ? 'being prepared' : c.start ? `running since ${day(c.start)}` : 'running'}`;
 }
 
-/** The /science/ card's numbers, in the Tau Ceti card's style: the headline number (the model's proofs prove2me
+/** The /science/ card's numbers, in the Tau Ceti card's style: the headline number (the proofs prove2me
  * accepted), and the open leaves with one of the open leaves tried. */
 export function cardNumbers(v: ScienceView): { key: string; value: string; label: string }[] {
 	const k = v.kpis;
 	return [
-		{ key: 'accepted', value: String(k.proofs), label: `Lean ${k.proofs === 1 ? 'proof' : 'proofs'} by the model accepted by prove2me` },
+		{ key: 'accepted', value: String(k.proofs), label: `Lean ${k.proofs === 1 ? 'proof' : 'proofs'} done by AIs@home, accepted by prove2me` },
 		{ key: 'open', value: `${k.openAccepted} of ${k.openTried}`, label: 'open leaves tried, with a proof accepted' },
 	];
 }

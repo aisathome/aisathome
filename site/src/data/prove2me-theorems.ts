@@ -4,18 +4,19 @@
 // three costs are computed from the records, by the build and again by the browser every minute, with the same
 // renderers (every value escaped), so the two never say different things.
 //
-// One definition of a proof runs through the page: a submission by the model that prove2me accepted (`counts.proofs`).
-// The headline is it; the open leaves, the submissions line, the charts, the per-trial bars and the costs all count the
-// same proofs. A reuse (the gateway's `reuse` record on a result: the accepted proof is a theorem someone else had
-// proved) is listed, marked as such, and never counted as a proof by the model or in the costs. Our own check passing is
-// not prove2me's acceptance and is not counted here (the prove2me page has it, labelled as ours).
+// One definition of a proof runs through the page: a submission of ours that prove2me's machine check accepted
+// (`counts.proofs`). The headline is it; the open leaves, the submissions line, the charts, the per-trial bars and the
+// all-in costs all count the same proofs. A reuse (the gateway's `reuse` record on a result: the leaf was closed by a
+// theorem already proved on prove2me, which our submission pointed to) is one of them, listed and marked as such; it
+// has no run, so it has no cost of its own and is not in the median of a proof's own tasks. Our own check passing is not
+// prove2me's acceptance and is not counted here (the prove2me page has it, labelled as ours).
 //
 // SPDX-License-Identifier: Apache-2.0
 import { esc } from './html';
 import { FROZEN_THROUGH, day, hhmm, theoremURL } from './prove2me-current';
 import { compact } from './prove2me-live';
 import { acceptedSeries, type AcceptedSeries } from './prove2me-chart';
-import { allRuns, scienceView, type History, type Records, type RunRec, type SubRec } from './prove2me-records';
+import { allRuns, openLeavesOf, scienceView, type History, type Records, type RunRec, type SubRec } from './prove2me-records';
 import { nice } from './pressure-chart';
 import { plainTitle } from './prove2me-view';
 import { tokCount } from './prove2me-trials';
@@ -42,9 +43,9 @@ export const CONTRIBUTE = {
 /** One trial's open leaves tried and its proofs prove2me accepted (the per-trial chart). */
 export interface TrialBar {
 	trial: number;
-	/** Open leaves run in the trial (calibration leaves left out). */
+	/** Open leaves of the trial: those it ran (calibration leaves left out) and those an accepted reuse from it closed. */
 	tried: number;
-	/** Proofs by the model from the trial that prove2me accepted. */
+	/** Submissions from the trial that prove2me accepted (reuses included). */
 	accepted: number;
 }
 
@@ -87,32 +88,32 @@ export interface TheoremsView {
 	theorems: TheoremRow[];
 	counts: {
 		submitted: number;
-		/** Every accepted submission, proofs and reuses: `proofs + reused`. Never shown as a count of proofs. */
+		/** Every accepted submission; the same number as `proofs`. */
 		accepted: number;
 		rejected: number;
 		pending: number;
 		error: number;
-		/** Accepted proofs by the model (the headline); accepted reuses. */
+		/** The headline: every accepted submission. Of them, those that close their leaf by reuse. */
 		proofs: number;
 		reused: number;
 		openTried: number;
-		/** Open leaves tried with an accepted proof by the model. */
+		/** Open leaves tried with an accepted proof. */
 		openAccepted: number;
-		/** From SELECTED_FROM on: the open leaves tried, and how many of them prove2me accepted a proof by the model of. */
+		/** From SELECTED_FROM on: the open leaves tried, and how many of them prove2me accepted a proof of. */
 		selected: { from: number; to: number; tried: number; accepted: number };
 	};
 	costs: {
 		/** The median and 90th percentile of a proof's own model hours (MEDIAN_FROM on); null with no proof. `n` of the
-		 * `of` proofs: those of trials before MEDIAN_FROM (`early`, their trials) and those without a recorded run
-		 * (`noRun`) are left out. */
-		median: { value: number; p90: number; n: number; of: number; early: { n: number; trials: number[] }; noRun: number; from: number; to: number } | null;
+		 * `of` proofs: those closed by reuse (`reused`: no run, so no cost of their own), those of trials before
+		 * MEDIAN_FROM (`early`, their trials) and those without a recorded run (`noRun`) are left out. */
+		median: { value: number; p90: number; n: number; of: number; reused: number; early: { n: number; trials: number[] }; noRun: number; from: number; to: number } | null;
 		/** All-in from SELECTED_FROM on: every model hour of those trials over their accepted proofs. */
 		recent: CostLine;
 		/** All-in over every trial and outline probe round. */
 		overall: CostLine;
 	};
 	lastTrial: number;
-	/** Accepted proofs by the model, counted up over time (prove2me-chart.ts; reuses left out, as in the headline). */
+	/** Accepted proofs, counted up over time (prove2me-chart.ts; reuses included, as in the headline). */
 	series: AcceptedSeries | null;
 	/** Every trial with a run, oldest first. */
 	perTrial: TrialBar[];
@@ -160,10 +161,12 @@ export function theoremsView(h: History, live: Records | null): TheoremsView {
 	const early = proofs.filter((t) => t.trial < MEDIAN_FROM);
 	const line = (from: number): CostLine => {
 		const hours = sum(v.trials.filter((t) => t.number >= from), (t) => t.model_min) / 60;
-		const n = proofs.filter((t) => t.trial >= from).length;
+		// all-in: every accepted proof from those trials, the reuses too (their probes' and trials' hours are in `hours`)
+		const n = theorems.filter((t) => t.trial >= from).length;
 		return { hours, proofs: n, perProof: n ? hours / n : null, from, to: lastTrial };
 	};
-	const selectedOpen = new Set(runs.filter((r) => r.trial >= SELECTED_FROM && r.group === 'open').map((r) => r.leaf));
+	const selectedOpen = openLeavesOf(runs, subs, SELECTED_FROM);
+	const reuses = accepted.filter((s) => s.kind === 'reuse');
 	return {
 		source: v.source,
 		updated: v.updated,
@@ -174,16 +177,16 @@ export function theoremsView(h: History, live: Records | null): TheoremsView {
 			rejected: subs.filter((s) => s.verdict === 'rejected').length,
 			pending: subs.filter((s) => s.verdict === 'pending').length,
 			error: subs.filter((s) => s.verdict === 'error').length,
-			proofs: proofs.length,
+			proofs: theorems.length,
 			reused: theorems.length - proofs.length,
 			openTried: v.kpis.openTried,
 			openAccepted: v.kpis.openAccepted,
-			selected: { from: SELECTED_FROM, to: lastTrial, tried: selectedOpen.size, accepted: proofs.filter((t) => t.trial >= SELECTED_FROM && selectedOpen.has(t.leaf)).length },
+			selected: { from: SELECTED_FROM, to: lastTrial, tried: selectedOpen.size, accepted: theorems.filter((t) => t.trial >= SELECTED_FROM && selectedOpen.has(t.leaf)).length },
 		},
 		costs: {
 			median: own.length
 				? {
-						value: quantile(own, 0.5), p90: quantile(own, 0.9), n: own.length, of: proofs.length,
+						value: quantile(own, 0.5), p90: quantile(own, 0.9), n: own.length, of: theorems.length, reused: theorems.length - proofs.length,
 						early: { n: early.length, trials: [...new Set(early.map((t) => t.trial))].sort((a, b) => a - b) },
 						noRun: proofs.length - own.length - early.length, from: Math.min(...ownTrials), to: Math.max(...ownTrials),
 					}
@@ -194,7 +197,11 @@ export function theoremsView(h: History, live: Records | null): TheoremsView {
 		lastTrial,
 		series: acceptedSeries(v),
 		perTrial: real
-			.map((t) => ({ trial: t.number, tried: t.open.runs, accepted: proofs.filter((p) => p.trial === t.number).length }))
+			.map((t) => ({
+				trial: t.number,
+				tried: new Set([...runs.filter((r) => r.trial === t.number && r.group === 'open').map((r) => r.leaf), ...reuses.filter((s) => s.trial === t.number).map((s) => s.leaf)]).size,
+				accepted: theorems.filter((p) => p.trial === t.number).length,
+			}))
 			.sort((a, b) => a.trial - b.trial),
 	};
 }
@@ -294,11 +301,10 @@ export function pageDescription(t: TitleOf & Pick<TheoremRow, 'verdict_at' | 'su
 }
 const relationWord = (r?: string) => (r === 'part' ? 'part of' : r === 'import' ? 'imports' : 'same statement as');
 
-/** "64 submissions: 59 accepted proofs, 3 reuses, 1 rejected, 1 not judged": every submission once, by what became of it. */
+/** "64 submissions: 62 accepted, 1 rejected, 1 not judged": every submission once, by what became of it. */
 export function submissionsText(c: TheoremsView['counts']): string {
 	const parts = [
-		plural(c.proofs, 'accepted proof'),
-		c.reused ? plural(c.reused, 'reuse') : '',
+		`${c.proofs} accepted`,
 		c.rejected ? `${c.rejected} rejected` : '',
 		c.error ? `${c.error} not judged` : '',
 		c.pending ? `${c.pending} waiting` : '',
@@ -306,13 +312,13 @@ export function submissionsText(c: TheoremsView['counts']): string {
 	return `${plural(c.submitted, 'submission')}: ${parts.join(', ')}`;
 }
 
-/** The numbers under the headline (the dl's children; the headline has the model's proofs); `--kpis` is their number. */
+/** The number under the headline (the dl's children; the headline has the proofs): the open leaves with an accepted
+ * proof, of those tried. The submissions and the reuses have no cell: beside the headline they read as a second count
+ * of proofs. `--kpis` is the number of cells. */
 export function theoremKpisHTML(v: TheoremsView): { html: string; n: number } {
 	const c = v.counts;
 	const cells = [
 		`<div data-kpi="open"><dt>open leaves with an accepted proof, of ${c.openTried} tried</dt><dd>${c.openAccepted}</dd></div>`,
-		`<div data-kpi="submitted"><dt>${esc(submissionsText(c).replace(/^\d+ submissions?: /, 'submissions: '))}</dt><dd>${c.submitted}</dd></div>`,
-		c.reused ? `<div data-kpi="reused"><dt>${c.reused === 1 ? 'leaf' : 'leaves'} closed by reuse (not counted as proofs)</dt><dd>${c.reused}</dd></div>` : '',
 	].filter(Boolean);
 	return { html: cells.join(''), n: cells.length };
 }
@@ -321,7 +327,7 @@ export function theoremKpisHTML(v: TheoremsView): { html: string; n: number } {
 export function selectionText(v: TheoremsView): string {
 	const s = v.counts.selected;
 	const tail = s.tried
-		? ` In ${trials(s.from, s.to)}, prove2me accepted proofs by the model of ${s.accepted} of the ${plural(s.tried, 'open leaf', 'open leaves')} tried.`
+		? ` In ${trials(s.from, s.to)}, prove2me accepted proofs of ${s.accepted} of the ${plural(s.tried, 'open leaf', 'open leaves')} tried.`
 		: '';
 	return (
 		`From trial ${s.from} on, the trials ran only leaves we judged easy or moderate, so the faster count and the lower cost since then reflect that choice, not only the model.` +
@@ -330,10 +336,23 @@ export function selectionText(v: TheoremsView): string {
 	);
 }
 
+/** The one sentence on reuse, under "What the count means": how many of the proofs close their leaf with a theorem
+ * already proved on prove2me, in the records' own terms (a result's `reuse`: relation same, part or import). '' with
+ * none. */
+export function reuseText(v: TheoremsView): string {
+	const n = v.counts.reused;
+	if (!n) return '';
+	return (
+		`${n} of the ${plural(v.counts.proofs, 'proof')} ${n === 1 ? 'closes its leaf' : 'close their leaf'} with a theorem already proved on prove2me: the leaf has the same statement as that theorem, ` +
+		`is a part of it or follows by importing it, our submission pointed to it, and prove2me accepted it. Each is marked in the list below; it had no run of its own, so it has no cost of its own.`
+	);
+}
+
 /** Which proofs the median counts, and why that is fewer than the headline when it is: "57 of the 59 proofs, trials 6 to
  * 16 (the 2 of trials 3 and 5 are left out: before trial 6 the gateway’s task records are not the source)". */
 export function medianScope(m: NonNullable<TheoremsView['costs']['median']>): string {
 	const out = [
+		m.reused ? `the ${m.reused} closed by reusing a theorem ${m.reused === 1 ? 'has' : 'have'} no run` : '',
 		m.early.n ? `the ${plural(m.early.n, 'proof')} of ${m.early.trials.length === 1 ? 'trial' : 'trials'} ${m.early.trials.join(m.early.trials.length === 2 ? ' and ' : ', ')} ${m.early.n === 1 ? 'is' : 'are'} left out: before trial ${MEDIAN_FROM} the gateway’s task records are not the source` : '',
 		m.noRun ? `${plural(m.noRun, 'proof')} without a recorded run` : '',
 	].filter(Boolean);
@@ -371,7 +390,7 @@ const reuseWhat = (t: TheoremRow) => {
 		? `${relationWord(r.relation)} ${r.url && theoremURL.test(r.url) ? `<a href="${esc(r.url)}">${esc(r.theorem)}</a>` : esc(r.theorem)}${r.author ? ` by ${esc(r.author)}` : ''}`
 		: 'a theorem already proved on prove2me';
 };
-const reuseLine = (t: TheoremRow) => (t.kind === 'reuse' ? `<span class="sub" data-reuses>Closed by reuse: ${reuseWhat(t)}. Not counted as a proof by the model.</span>` : '');
+const reuseLine = (t: TheoremRow) => (t.kind === 'reuse' ? `<span class="sub" data-reuses>Closed by reuse: ${reuseWhat(t)}.</span>` : '');
 /** prove2me's page of the theorem: its statement, until this page has its own. */
 const statementLink = (t: TheoremRow) => (t.url ? `<a href="${esc(t.url)}" data-statement>statement on prove2me →</a>` : '–');
 
@@ -407,10 +426,9 @@ export function headline(v: TheoremsView, model: string): { number: number; what
 	const c = v.counts;
 	return {
 		number: c.proofs,
-		what: `Lean 4 ${c.proofs === 1 ? 'proof' : 'proofs'} written by ${model}, an open-weight model on consumer GPUs, and accepted by prove2me’s machine check.`,
+		what: `Lean 4 ${c.proofs === 1 ? 'proof' : 'proofs'} done by AIs@home, with ${model}, an open-weight model on consumer GPUs, and accepted by prove2me’s machine check.`,
 		scope:
-			`Proofs of ${c.openAccepted} of the ${c.openTried} open leaves tried. ${submissionsText(c)}` +
-			`${c.reused ? `; a reuse is not counted as a proof` : ''}. ` +
+			`Proofs of ${c.openAccepted} of the ${c.openTried} open leaves tried. ${submissionsText(c)}. ` +
 			`From trial ${c.selected.from} on, we chose only leaves we judged easy or moderate.`,
 	};
 }
@@ -443,10 +461,10 @@ export function ctaHTML(t?: Pick<TheoremRow, 'kind' | 'output' | 'exact'>): stri
 	);
 }
 
-/** The line over the list: every accepted leaf, the proofs and the reuses apart. */
+/** The line over the list: every accepted leaf, one per proof. */
 export function listCountText(v: TheoremsView): string {
 	const c = v.counts;
-	return `${plural(v.theorems.length, 'leaf', 'leaves')}, newest first: ${c.proofs} proved by the model${c.reused ? `, ${c.reused} closed by reuse` : ''}.`;
+	return `${plural(v.theorems.length, 'leaf', 'leaves')}, newest first, one per accepted proof${c.reused ? ` (${c.reused} closed by reuse, marked)` : ''}.`;
 }
 
 /** What the per-trial chart says, for its aria-label. */
@@ -553,8 +571,8 @@ export function cardOf(t: TheoremRow): TheoremCard {
 export function listCardOf(v: TheoremsView): TheoremCard {
 	return {
 		kicker: `Proved theorems · as of ${day(v.updated)}`,
-		title: `${v.counts.proofs} Lean proofs by an open model, accepted by prove2me`,
-		mono: `${v.counts.proofs} of ${v.counts.submitted} submissions accepted as proofs`,
+		title: `${v.counts.proofs} Lean proofs done by AIs@home, accepted by prove2me`,
+		mono: `${v.counts.proofs} of ${v.counts.submitted} submissions accepted`,
 		facts: [
 			{ label: 'GPU-h per proof, median', value: gpuH(v.costs.median?.value ?? null) },
 			{ label: `All-in, trials ${v.costs.recent.from}+`, value: gpuH(v.costs.recent.perProof) },
@@ -569,17 +587,17 @@ export function listCardOf(v: TheoremsView): TheoremCard {
 export function theoremsJSON(v: TheoremsView, site: string, model: string) {
 	return {
 		about:
-			`Leaves of prove2me (theorems from research papers, stated in Lean 4) that ${model}, an open model on the AIs@home network, proved, and that prove2me accepted. ` +
+			`Leaves of prove2me (theorems from research papers, stated in Lean 4) that AIs@home proved with ${model}, an open model on its network, and that prove2me accepted. ` +
 			`Computed from the gateway's public records (${site}/v1/projects/prove2me/results, /campaigns and /v1/tasks?project=prove2me) at the site's build; the page reads them live.`,
 		updated: v.updated,
 		source: v.source === 'live' ? 'gateway' : 'build',
 		definitions: {
 			gpu_hours: 'The time the model spent generating, summed over a run’s tasks (model minutes / 60). Lean checks and runner time are not counted; tasks cancelled before they finished are missing from the counts.',
-			median: `The median of each accepted proof’s own model hours (the leaf’s tasks in the trial that proved it), trial ${MEDIAN_FROM} on.`,
-			all_in: 'Every model hour of the trials in range (failed leaves, calibration leaves and outline probes included) over the proofs by the model accepted from them.',
+			median: `The median of each accepted proof’s own model hours (the leaf’s tasks in the trial that proved it), trial ${MEDIAN_FROM} on. A proof that closes its leaf by reuse has no run and is not in it.`,
+			all_in: 'Every model hour of the trials in range (failed leaves, calibration leaves and outline probes included) over the proofs accepted from them, those by reuse included.',
 			selection: `From trial ${SELECTED_FROM} on, the trials ran only leaves judged easy or moderate.`,
-			reuse: 'A leaf closed by reuse: the accepted proof is a theorem someone else had already proved on prove2me. Never counted as a proof by the model or in the costs.',
-			counts: 'proofs: submissions by the model that prove2me accepted (the headline); reused: accepted reuses; accepted: proofs + reused; openAccepted: open leaves tried with an accepted proof by the model; submitted = proofs + reused + rejected + error + pending.',
+			reuse: 'A leaf closed by reuse: it has the same statement as a theorem already proved on prove2me, is a part of it or follows by importing it; our submission pointed to that theorem and prove2me accepted it. Counted as a proof (kind "reuse" in the list); it has no run, so no cost of its own.',
+			counts: 'proofs: submissions that prove2me accepted, reuses included (the headline); accepted: the same number; reused: how many of them close their leaf by reuse; openTried: leaves a trial ran as open leaves, and leaves closed by an accepted reuse; openAccepted: those of them with an accepted proof; submitted = proofs + rejected + error + pending.',
 		},
 		counts: v.counts,
 		costs: v.costs,

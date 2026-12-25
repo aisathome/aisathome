@@ -97,10 +97,10 @@ test('llms.txt states the build’s counts, dated, and the BOINC project; withou
 	const facts = { proofs: 220, openTried: 337, asOf: '2026-12-16T08:00:00Z', tauCetiMerged: 27 };
 	const text = llmsTxt(origin, facts);
 	assert.deepEqual(llmsProblems(text, origin), []);
-	assert.match(text, /as of 16 December 2026, prove2me has accepted 220 Lean 4 proofs\s+written by the model on AIs@home, from 337 open leaves tried\./);
+	assert.match(text, /as of 16 December 2026, prove2me has accepted 220 Lean 4 proofs\s+done by AIs@home with the model, from 337 open leaves tried\./);
 	assert.match(text, /27 pull requests by the model were merged into Tau Ceti/);
 	assert.ok(text.includes('https://boinc.aisathome.org/aisathome/') && text.includes(`${origin}/node/boinc/`));
-	assert.match(llmsTxt(origin, { ...facts, proofs: 1, openTried: 1, asOf: '' }), /so far, prove2me has accepted 1 Lean 4 proof\s+written by the model on AIs@home, from 1 open leaf tried/);
+	assert.match(llmsTxt(origin, { ...facts, proofs: 1, openTried: 1, asOf: '' }), /so far, prove2me has accepted 1 Lean 4 proof\s+done by AIs@home with the model, from 1 open leaf tried/);
 	assert.ok(!/Science result|Tau Ceti, a library/.test(llmsTxt()));
 });
 
