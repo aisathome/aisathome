@@ -9,7 +9,7 @@ description: "Short answers about AIs@home: what it is, whether it is free or pr
 ## What is AIs@home?
 
 AIs@home is a volunteer computing project. Volunteers run the open-weight language model Qwen3.8
-27B on their own NVIDIA GPUs, and the network uses it for science that a machine checks and offers
+27B on their own GPUs, and the network uses it for science that a machine checks and offers
 it to anyone as a free chat and an OpenAI-compatible API. It is non-commercial and open source
 (Apache-2.0), and an early experiment with a small network. See [Mission](/about/).
 
@@ -51,7 +51,8 @@ Yes. Attach the project URL `https://boinc.aisathome.org/aisathome/` in BOINC Ma
 task loads the model on your GPU for up to 4 hours and serves requests from the network. The
 BOINC project is in alpha, and anyone can join; it runs on Linux and Windows 10 or 11.
 There is also a standalone node that does not need BOINC.
-[Run AIs@home in BOINC](/node/boinc/).
+[Run AIs@home in BOINC](/node/boinc/). For help with a task or a card, ask on the project’s
+[message boards](https://boinc.aisathome.org/aisathome/forum_index.php).
 
 ## Can I run a node on Windows or a smaller GPU?
 
@@ -96,7 +97,8 @@ work is science that a machine checks.
 In BOINC, yes: AIs@home tasks take turns with your other projects, and a task gives the GPU back
 within seconds when BOINC suspends it. The standalone node uses the GPU fully while it serves, so
 pause one while the other runs; BOINC can do the pausing itself: see
-[Running BOINC on the same GPU](/node/operate/#running-boinc-on-the-same-gpu).
+[Running BOINC on the same GPU](/node/operate/#running-boinc-on-the-same-gpu). Settings, credit and
+speed are discussed on the BOINC project’s [message boards](https://boinc.aisathome.org/aisathome/forum_index.php).
 
 ## Gridcoin?
 

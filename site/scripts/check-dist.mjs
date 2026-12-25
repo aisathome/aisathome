@@ -102,6 +102,24 @@ for (const f of html) {
 	if (relative(dist, f) !== '404.html' && !/<a href="\/discord\/" rel="me"/.test(readFileSync(f, 'utf8'))) errors.push(`${relative(dist, f)}: no Discord link in the header`);
 }
 if (!/<a [^>]*href="\/discord\/"[^>]*data-home-discord/.test(home)) errors.push('index.html: no Discord link');
+// The community page: it links the BOINC project's message boards, Discord through /discord/, the issues, the
+// subreddit and the contact address; the home page and every page's menu link to it.
+const boards = 'https://boinc.aisathome.org/aisathome/forum_index.php';
+const communityFile = join(dist, 'community', 'index.html');
+if (!existsSync(communityFile)) errors.push('community/index.html: missing');
+else {
+	const page = readFileSync(communityFile, 'utf8');
+	for (const href of [boards, '/discord/', 'https://github.com/aisathome/aisathome/issues', 'https://www.reddit.com/r/aisathome/', 'mailto:contact@aisathome.org']) {
+		if (!page.includes(`<a href="${href}"`)) errors.push(`community/index.html: no link to ${href}`);
+	}
+}
+const homeLinks = home.match(/<p[^>]*data-home-community[^>]*>.*?<\/p>/s)?.[0] ?? '';
+for (const href of [boards, '/community/']) {
+	if (!homeLinks.includes(`href="${href}"`)) errors.push(`index.html: no link to ${href} in the home page's community links`);
+}
+for (const f of html) {
+	if (relative(dist, f) !== '404.html' && !/<nav class="top-links"[^>]*>(?:(?!<\/nav>).)*<a href="\/community\/"/s.test(readFileSync(f, 'utf8'))) errors.push(`${relative(dist, f)}: no Community link in the menu`);
+}
 const discordFile = join(dist, 'discord', 'index.html');
 if (!existsSync(discordFile)) errors.push('discord/index.html: missing');
 else {

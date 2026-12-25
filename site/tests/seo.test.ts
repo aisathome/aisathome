@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { blogPostingJsonLd, breadcrumbJsonLd, docsTrail, faqJsonLd, homeJsonLd, homeTitle, jsonLdScript, llmsTxt, nodeJsonLd, origin, robotsTxt, searchCrawlers, trainingCrawlers } from '../src/data/seo';
+import { blogPostingJsonLd, breadcrumbJsonLd, docsTrail, faqJsonLd, homeDescription, homeJsonLd, homeTitle, jsonLdScript, llmsTxt, nodeJsonLd, origin, robotsTxt, searchCrawlers, trainingCrawlers } from '../src/data/seo';
 import { readFileSync } from 'node:fs';
 import { nodeRelease } from '../src/data/node-release';
 import { blogPostingProblems, breadcrumbProblems, faqJsonLdProblems, jsonLdProblems, llmsProblems, nodeJsonLdProblems, robotsGroups, robotsProblems } from '../scripts/seo-checks.mjs';
@@ -80,6 +80,13 @@ test('llms.txt has the llmstxt.org shape, the main links and only the site’s o
 	assert.ok(llmsProblems(llmsTxt().replace('hardened, not confidential', 'confidential'), origin).includes('claims confidentiality'));
 	assert.ok(llmsProblems(llmsTxt() + '\nThe Windows installer is signed.\n', origin).includes('claims a signed installer'));
 	assert.ok(llmsProblems(llmsTxt().replace(`${origin}/use/api/`, `${origin}/x/`), origin).includes('no link to /use/api/'));
+	assert.ok(llmsProblems(llmsTxt().replace(`${origin}/community/`, `${origin}/x/`), origin).includes('no link to /community/'));
+	assert.ok(llmsProblems(llmsTxt().replace('forum_index.php', 'forum.php'), origin).includes('no link to the message boards'));
+	assert.ok(llmsProblems(llmsTxt().replace('no investors', 'no company, no investors'), origin).includes('says "no company"'));
+	assert.match(llmsTxt(), /holding company as the legal operator/);
+	// AMD cards run in BOINC: the summaries say GPUs, and the vendors are named where the two ways in are listed.
+	assert.ok(!/NVIDIA/.test(homeDescription) && !/volunteers'\s+>?\s*NVIDIA/.test(llmsTxt()));
+	assert.match(llmsTxt(), /\(NVIDIA; AMD in BOINC only\)/);
 });
 
 test('the home page title names the brand once', () => {

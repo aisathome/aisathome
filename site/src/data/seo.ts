@@ -11,11 +11,13 @@ export const githubOrg = 'https://github.com/aisathome';
 export const githubRepos = [`${githubOrg}/aisathome`, `${githubOrg}/prove2me-agent`];
 // The BOINC project, as BOINC Manager's "Add project" takes it.
 export const boincProjectURL = 'https://boinc.aisathome.org/aisathome/';
+// Its message boards: where volunteers ask for help and compare credit and settings.
+export const boincBoardsURL = `${boincProjectURL}forum_index.php`;
 export const tagline = 'Open-weight AI on volunteers’ GPUs';
 export const description = 'Open-weight AI on volunteers’ GPUs. Non-commercial and open source.';
 // The home page's own description (search results show it under the title): what you can do there.
 export const homeDescription =
-	'Volunteer computing for open-weight LLMs, BOINC-style: Qwen3.8 27B on volunteers’ NVIDIA GPUs. Free chat and OpenAI-compatible API. Non-commercial, open source.';
+	'Volunteer computing for open-weight LLMs, BOINC-style: Qwen3.8 27B on volunteers’ GPUs. Free chat and OpenAI-compatible API. Non-commercial, open source.';
 // How the name is written where "@" cannot go (the domain, the GitHub organisation): for search engines
 // and AI answers, in the JSON-LD and llms.txt.
 export const alternateName = 'aisathome';
@@ -240,9 +242,10 @@ export function llmsTxt(base = origin, facts: LlmsFacts | null = null) {
 	return `# AIs@home
 
 > AIs@home is a volunteer computing project that runs the open-weight language model Qwen3.8 27B on volunteers'
-> NVIDIA GPUs and offers it as a free chat and a free OpenAI-compatible API. It is also a BOINC project. It is
-> non-commercial and open source (Apache-2.0), run by one volunteer maintainer: no company, no investors, no token,
-> no ads. The name is written "AIs@home"; in web addresses it is "aisathome" (aisathome.org).
+> GPUs and offers it as a free chat and a free OpenAI-compatible API. It is also a BOINC project. It is
+> non-commercial and open source (Apache-2.0), run by one volunteer maintainer: no investors, no token, no ads. The
+> terms of use name the maintainer's own holding company as the legal operator; it does not run AIs@home as a
+> business. The name is written "AIs@home"; in web addresses it is "aisathome" (aisathome.org).
 
 Status: an early experiment with a small network, not a production service.
 
@@ -301,6 +304,8 @@ ${link('Tau Ceti', '/science/tauceti/', 'pull requests the model opened on a lib
 ${link('Network', '/network/', 'nodes online and credit earned by volunteers, live')}
 ${link('Dev log', '/devlog/', 'dated notes from building AIs@home: what we tried, what it cost, what we learned')}
 ${link('Mission', '/about/', 'why AIs@home exists and who runs it')}
+${link('Community', '/community/', 'where to ask, talk and report: the message boards, Discord, GitHub, Reddit and email, and which to use for what')}
+${link('Message boards', boincBoardsURL, 'the BOINC project’s message boards: help, credit, performance and settings, and the project’s news')}
 ${link('FAQ', '/about/faq/', 'common questions: what it is, cost, privacy, the model, GPUs, BOINC, the science, payment')}
 ${link('Privacy', '/about/privacy/', 'who handles your data and what a volunteer’s GPU can see')}
 ${link('Terms of use', '/about/terms/', 'terms for users and for node operators')}

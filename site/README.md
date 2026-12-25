@@ -53,6 +53,11 @@ itself, so the visitor statistics count the clicks as views of `/discord/`. With
 page says the server is coming soon; setting `invite` in `src/data/discord.ts` (an invite that never
 expires) makes it send visitors on to the server. `npm run check` checks both.
 
+Community (`/community/`, `src/pages/community.astro`): the places to ask, talk and report, and which one to use for
+what: the BOINC project's message boards (`links.boards` in `src/data/home.ts`; they stay on the BOINC site), Discord
+through `/discord/`, GitHub, the subreddit and the contact address. Nothing on it is loaded live. It is in the menu
+(`src/data/nav.json`) and the footer; `npm run check` checks its links.
+
 prove2me (`/science/prove2me/`): built from `src/data/science/prove2me.json` (committed, exported from
 the trial records, public fields only), which stays the history (trials 1 to 5 are frozen there),
 and from the gateway's public records, which every build reads (`src/data/prove2me-build.ts`): from

@@ -252,10 +252,13 @@ export function llmsProblems(text, origin) {
 		if (!items.length || !items.every((l) => /^- \[[^\]]+\]\(https:\/\/[^)\s]+\): \S/.test(l))) p.push(`section "${s.split('\n')[0]}" is not a list of "- [title](url): about"`);
 	}
 	const links = [...text.matchAll(/\]\((https:\/\/[^)\s]+)\)/g)].map((m) => m[1]);
-	for (const path of ['/node/', '/node/windows/', '/node/operate/', '/science/', '/science/prove2me/', '/use/api/', '/network/', '/devlog/', '/about/privacy/', '/about/terms/']) {
+	for (const path of ['/node/', '/node/windows/', '/node/operate/', '/science/', '/science/prove2me/', '/use/api/', '/network/', '/devlog/', '/community/', '/about/privacy/', '/about/terms/']) {
 		if (!links.includes(origin + path)) p.push(`no link to ${path}`);
 	}
 	if (!links.includes('https://github.com/aisathome')) p.push('no link to GitHub');
+	if (!links.includes('https://boinc.aisathome.org/aisathome/forum_index.php')) p.push('no link to the message boards');
+	// The terms name a company as the operator, so "no company" would contradict them.
+	if (/no company/i.test(text)) p.push('says "no company"');
 	// What the site says: hardened, not confidential; an unsigned installer; credit is not money.
 	if (/(?<!not )confidential/i.test(text.replace(/hardened, not confidential/gi, ''))) p.push('claims confidentiality');
 	if (!/hardened, not confidential/i.test(text)) p.push('does not say "hardened, not confidential"');

@@ -19,14 +19,20 @@ measure.
 
 ## Who runs it
 
-One volunteer maintainer. AIs@home is non-commercial: no company, no investors,
-no token, no ads. The software is open source under Apache-2.0; the name
-“AIs@home” and the logo are not licensed.
+One volunteer maintainer, with the people who lend their GPUs. AIs@home is non-commercial:
+no investors, no token, no ads. The [terms of use](/about/terms/) name a company as the legal
+operator: it is the maintainer’s own holding company, and it does not run AIs@home as a
+business. The software is open source under Apache-2.0; the name “AIs@home” and the logo are
+not licensed.
 
 ## Contact and community
 
+- Help, speed and credit: the [message boards](https://boinc.aisathome.org/aisathome/forum_index.php), on our BOINC site
+- Chat and quick questions: [Discord](/discord/)
 - Discuss: [r/aisathome](https://www.reddit.com/r/aisathome/)
 - Questions, ideas and bug reports:
   [GitHub Issues](https://github.com/aisathome/aisathome/issues)
 - Code: [github.com/aisathome/aisathome](https://github.com/aisathome/aisathome)
 - Email: [contact@aisathome.org](mailto:contact@aisathome.org)
+
+Which one to use for what: [Community](/community/).

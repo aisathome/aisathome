@@ -69,6 +69,13 @@ attach with the line it shows. Either way you end with an account on the BOINC p
 same credit. Without a desktop, `boinccmd` works too:
 [how to join](https://boinc.aisathome.org/aisathome/about.php).
 
+## Help and message boards
+
+The project's [message boards](https://boinc.aisathome.org/aisathome/forum_index.php) are the place for help with a task or a card, and for
+comparing credit, speed and settings; outages and new app versions are announced there under News.
+They are on the BOINC site, and posting needs your account on the BOINC project. The other places
+to talk are on the [community page](/community/).
+
 ## BOINC or the standalone node
 
 The same model and the same network, through two pieces of software. You need only one.

@@ -4,8 +4,10 @@
 // (gateway/page.go headerNav; e2e/header_test.go checks they match).
 //
 // Where the menu is at each width (the gateway's pages do the same):
-//   72rem and up    the links in the header (nav.top-links);
-//   50 to 72rem     a Menu button in the header that opens them (details.nav-drop);
+//   72rem and up    the links in the header (nav.top-links), on pages without a sidebar (the home page);
+//   98rem and up    the same on pages with a sidebar: there Starlight's header keeps the sidebar's width for the
+//                   title, and the links do not fit beside the search box before that;
+//   from 50rem up to there   a Menu button in the header that opens them (details.nav-drop);
 //   below 50rem     the header's right side is hidden; on pages with a sidebar Starlight's menu
 //                   button opens it with the links on top (Sidebar.astro), on the others a menu
 //                   button of our own does (Header.astro).
@@ -27,10 +29,13 @@ import MainNav from './MainNav.astro';
 	.top-links a { color: var(--sl-color-gray-2); text-decoration: none; font-size: var(--sl-text-sm); }
 	.top-links a:hover { color: var(--sl-color-accent-high); }
 	.top-links a[aria-current='page'] { color: var(--sl-color-white); box-shadow: inset 0 -2px var(--sl-color-accent); }
-	@media (min-width: 72rem) { .top-links { display: flex; align-items: center; } }
+	/* :where() keeps these as specific as the plain class rules, so the mobile menu's rule below still wins. */
+	@media (min-width: 72rem) { :where(:root:not([data-has-sidebar])) .top-links { display: flex; align-items: center; } }
+	@media (min-width: 98rem) { .top-links { display: flex; align-items: center; } }
 
 	.nav-drop { display: none; position: relative; }
 	@media (min-width: 50rem) and (max-width: 71.99rem) { .nav-drop { display: block; } }
+	@media (min-width: 72rem) and (max-width: 97.99rem) { :where(:root[data-has-sidebar]) .nav-drop { display: block; } }
 	.nav-drop > summary {
 		display: flex; align-items: center; gap: 0.4rem; padding: 0.35rem 0.6rem; border: 1px solid var(--sl-color-gray-5);
 		border-radius: 0.4rem; color: var(--sl-color-gray-2); font-size: var(--sl-text-sm); cursor: pointer; list-style: none;
