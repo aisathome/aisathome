@@ -136,6 +136,7 @@ export default defineConfig({
 					items: [
 						{ label: 'Mission', slug: 'about' },
 						{ label: 'FAQ', slug: 'about/faq' },
+						{ label: 'Community', link: '/community/' },
 						{ label: 'Privacy', slug: 'about/privacy' },
 						{ label: 'Terms of use', slug: 'about/terms' },
 						{ label: 'Contribute', link: 'https://github.com/aisathome/aisathome/blob/main/CONTRIBUTING.md' },

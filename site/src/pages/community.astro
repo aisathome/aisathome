@@ -25,7 +25,7 @@ const contributing = `${links.github}/blob/main/CONTRIBUTING.md`;
 	</p>
 
 	<h2 id="where-to-go">Where to go for what</h2>
-	<table data-community-places>
+	<table class="com-places" data-community-places>
 		<thead>
 			<tr><th>You want to</th><th>Go to</th><th>Good to know</th></tr>
 		</thead>
@@ -67,7 +67,7 @@ const contributing = `${links.github}/blob/main/CONTRIBUTING.md`;
 	<p>
 		The <a href={links.boards}>message boards</a> are part of our <a href={links.boincProject}>BOINC project</a>, and you read
 		and post there, not here. There are three: <strong>News</strong> (new app versions, outages, changes announced in
-		advance), <strong>Number crunching</strong> (credit, performance, GPUs and settings) and
+		advance), <strong>Number crunching</strong> (credit, performance, GPUs and settings) and{' '}
 		<strong>Problems and questions</strong> (attaching, tasks that fail, anything that does not work).
 	</p>
 
@@ -83,3 +83,15 @@ const contributing = `${links.github}/blob/main/CONTRIBUTING.md`;
 		<a href={contributing}>How to contribute code and docs</a>
 	</p>
 </StarlightPage>
+
+<style is:global>
+	/* Phones: each row of "Where to go for what" as a small block (what you want, the place, the note), as the proved
+	   theorems' table does; the headings are clipped out of sight, not removed. Global: the page's HTML is the slot of StarlightPage. */
+	@media (max-width: 40rem) {
+		.sl-markdown-content table.com-places, .sl-markdown-content table.com-places tbody { display: block; overflow: visible; }
+		.sl-markdown-content table.com-places thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+		.sl-markdown-content table.com-places tbody tr { display: grid; grid-template-columns: 1fr; gap: 0.25rem; padding: 0.75rem 0; border-bottom: 1px solid var(--sl-color-gray-5); }
+		.sl-markdown-content table.com-places tbody :is(th, td) { display: block; padding: 0; border: 0; text-align: start; overflow-wrap: anywhere; }
+		.sl-markdown-content table.com-places tbody td:last-child { font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); }
+	}
+</style>

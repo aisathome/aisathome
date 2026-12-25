@@ -489,9 +489,43 @@ def test_community_page_links_every_place(site_pages, dist_url):
         assert a.get_attribute("href") == BOARDS
     expect(main.locator('a[href*="discord.gg"], a[href*="discord.com"]')).to_have_count(0)
     expect(main).to_contain_text("no token")
+    # The words around the bold board names keep their spaces (one was lost before "Problems and questions").
+    boards = main.locator("p", has_text="There are three")
+    expect(boards).to_contain_text("and settings) and Problems and questions (attaching")
+    assert not re.search(r"[a-z][A-Z]|\)[A-Za-z]", boards.inner_text()), boards.inner_text()
     expect(page.locator("header nav.top-links a[aria-current=page]")).to_have_text("Community")
+    # The docs sidebar's About group lists it after the FAQ, and marks it here.
+    about = [a.inner_text().strip() for a in page.locator("nav.sidebar ul.top-level details", has_text="Mission").locator("a").all()]
+    assert about == ["Mission", "FAQ", "Community", "Privacy", "Terms of use", "Contribute"], about
+    expect(page.locator("nav.sidebar ul.top-level a[href='/community/']")).to_have_attribute("aria-current", "page")
     elsewhere = [u for u in asked if not u.startswith((dist_url, "data:", "blob:"))]
     assert not elsewhere, elsewhere
+
+
+@pytest.mark.parametrize("width", [390, 1400])
+def test_community_table_fits_a_phone(site_pages, dist_url, width):
+    """"Where to go for what" at 390 px: nothing scrolls sideways, each row is a block of its own (what you want, the
+    place, the note, one below the other) and the first row's note is whole inside the window (it was cut off at the
+    right edge). On a desktop it is a table: the three cells side by side, under their headings."""
+    page = site_pages(width=width, height=844)
+    page.goto(dist_url + "/community/")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"the page scrolls sideways at {width} px"
+    table = page.locator("[data-community-places]")
+    cells = [c.bounding_box() for c in table.locator('tr[data-place="boards"] > *').all()]
+    assert len(cells) == 3
+    for b in table.locator("tbody tr > *").all():
+        box = b.bounding_box()
+        assert box["x"] >= 0 and box["x"] + box["width"] <= width, f"a cell reaches past the window at {width} px: {box}"
+    note = table.locator('tr[data-place="boards"] td').last
+    expect(note).to_contain_text("Posting needs an account on the BOINC project")
+    assert page.evaluate("(e) => e.scrollWidth <= e.clientWidth", note.element_handle()), "the note's text is clipped"
+    if width == 390:
+        assert cells[0]["y"] + cells[0]["height"] <= cells[1]["y"] + 1 and cells[1]["y"] + cells[1]["height"] <= cells[2]["y"] + 1, cells
+        assert all(c["width"] > 300 for c in cells), cells
+        expect(table.locator("thead")).not_to_have_css("display", "none")  # clipped out of sight, not removed
+    else:
+        assert cells[0]["x"] < cells[1]["x"] < cells[2]["x"] and abs(cells[0]["y"] - cells[2]["y"]) < 2, cells
+        expect(table.locator("thead th", has_text="Good to know")).to_be_visible()
 
 
 def test_home_faq_and_boinc_page_link_the_message_boards(site_pages, dist_url):
