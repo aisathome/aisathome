@@ -662,8 +662,8 @@ def _records_page(pages, records, doc=404, campaigns=None, results=None, width=N
 
 def test_the_numbers_submissions_and_trials_come_live_from_the_records(pages, site, data, records):
     """With the gateway's campaigns, results and tasks (as on 2026-11-18): the headline numbers count trials 1 to 5 from
-    the build and trial 6 on from the records (8 of 8 accepted: 6 proofs and 2 reuses, never counted as proofs; 6 of 26
-    open leaves with an accepted proof; 17 of 54 runs passed our own check); the submissions
+    the build and trial 6 on from the records (8 of 8 accepted, the 2 that close their leaf by reuse included; 8 of 28
+    open leaves with an accepted proof, no cell for the reuses; 17 of 54 runs passed our own check); the submissions
     list gains trial 8's (the newest five shown, all of them counted in the line under it); the trials table's rows from
     trial 6 on are live, trial 8 running, tokens computed leading, the All row counting them; each trial's row from
     trial 6 on opens to its generated facts, the campaign's own text as plain text and every leaf, each linking to its
@@ -671,18 +671,19 @@ def test_the_numbers_submissions_and_trials_come_live_from_the_records(pages, si
     page = _records_page(pages, records, site=site)
     kpis = page.locator("[data-p2m-kpis][data-source=live]")
     expect(kpis).to_be_visible()
-    expect(kpis.locator("[data-kpi=accepted] dd")).to_have_text("6")
-    expect(kpis.locator("[data-kpi=accepted] dt")).to_have_text("proofs by the model accepted by prove2me, of 8 submitted (2 of them reuses)")
-    expect(kpis.locator("[data-kpi=open] dd")).to_have_text("6")
-    expect(kpis.locator("[data-kpi=open] dt")).to_have_text("open leaves with an accepted proof, of 26 tried")
-    expect(kpis.locator("[data-kpi=reused] dd")).to_have_text("2")
+    expect(kpis.locator("[data-kpi=accepted] dd")).to_have_text("8")
+    expect(kpis.locator("[data-kpi=accepted] dt")).to_have_text("proofs accepted by prove2me, of 8 submitted")
+    expect(kpis.locator("[data-kpi=open] dd")).to_have_text("8")
+    expect(kpis.locator("[data-kpi=open] dt")).to_have_text("open leaves with an accepted proof, of 28 tried")
+    expect(kpis.locator("[data-kpi=reused]")).to_have_count(0)
+    expect(kpis).not_to_contain_text("reuse")
     expect(kpis.locator("[data-kpi=runs] dt")).to_have_text("runs that passed our own check, of 54 in trials 1 to 8")
     expect(kpis.locator("[data-kpi=runs] dd")).to_have_text("17")
-    expect(page.locator("[data-p2m-small]")).to_contain_text("Small numbers: 6 open leaves with an accepted proof so far.")
+    expect(page.locator("[data-p2m-small]")).to_contain_text("Small numbers: 8 open leaves with an accepted proof so far.")
     # the headline: the proved theorems page's number, what it is out of, and the way there
     head = page.locator("[data-p2m-headline][data-source=live]")
-    expect(head.locator("[data-p2m-hl-n]")).to_have_text("6")
-    expect(head).to_contain_text("Lean 4 proofs written by Qwen3.8 27B and accepted by prove2me, out of 26 open leaves tried.")
+    expect(head.locator("[data-p2m-hl-n]")).to_have_text("8")
+    expect(head).to_contain_text("Lean 4 proofs done by AIs@home with Qwen3.8 27B and accepted by prove2me’s machine check, out of 28 open leaves tried.")
     expect(head.get_by_role("link", name="The proved theorems, and what each cost")).to_have_attribute("href", "/science/prove2me/theorems/")
 
     subs = page.locator("[data-p2m-submissions][data-source=live] tbody tr")
@@ -690,7 +691,7 @@ def test_the_numbers_submissions_and_trials_come_live_from_the_records(pages, si
     # newest trial first, the newest five (2026-11-29); all of them on the record page
     assert [s.get_attribute("data-submission") for s in subs.all()] == ["N12", "N07", "N10", "N03", "N05"]
     every = page.locator("[data-p2m-subs-all]")
-    expect(every).to_have_text("All 8 submissions (6 accepted, 2 closed by reuse) →")
+    expect(every).to_have_text("All 8 submissions (8 accepted) →")
     expect(every.locator("a")).to_have_attribute("href", "/science/prove2me/record/#submissions")
     n12 = page.locator("[data-p2m-submissions] tr[data-submission=N12]")
     expect(n12.locator("th a[data-leaf-link]")).to_have_text("p2m-527634")
@@ -722,7 +723,15 @@ def test_the_numbers_submissions_and_trials_come_live_from_the_records(pages, si
     expect(table.locator("[data-trial='7p']")).to_contain_text("Outline probes to choose its leaves")
     all_ = table.locator("[data-p2m-trials-all]")
     expect(all_.locator("[data-cell=leaves]")).to_have_text("54 leaves")
-    expect(all_.locator("[data-cell=accepted]")).to_have_text("6 accepted")
+    expect(all_.locator("[data-cell=accepted]")).to_have_text("8 accepted")
+    # trial 6: its accepted count is the headline's (one run's proof and two leaves closed by reuse), and says which
+    # of them had no run, so are not among its leaves
+    t6 = table.locator("details#trial-6 > summary")
+    expect(t6.locator("[data-cell=leaves]")).to_have_text("2 leaves")
+    expect(t6.locator("[data-cell=accepted]")).to_have_text("3 accepted")
+    expect(t6.locator("[data-cell=accepted]")).to_have_attribute(
+        "title", "2 of them closed by reusing a theorem already proved on prove2me: no run, so not among the trial’s leaves")
+    expect(t7.locator("[data-cell=accepted][title]")).to_have_count(0)
     expect(all_).to_contain_text("Runs that passed our own check: 17 of 54 (calibration 11 of 16, open 6 of 38)")
     assert "Qwen tokens" not in page.locator("[data-p2m-trials]").inner_text()
     # a trial's row opens to its facts and list; so does its address (the theorems page links #trial-N)
@@ -807,7 +816,7 @@ def test_a_campaigns_text_is_plain_text(pages, site, records):
 @pytest.mark.parametrize("broken", ["campaigns", "results", "campaigns not a list"])
 def test_the_numbers_stay_the_builds_when_the_records_fail(pages, site, data, records, broken):
     """When the campaigns or the results fail (the tasks answer), the headline numbers, the submissions, the trials
-    table and every leaf stay the build's (the records at the build: 6 proofs and 2 reuses accepted of 8, 17 runs passed
+    table and every leaf stay the build's (the records at the build: 8 accepted of 8, 2 of them by reuse, 17 runs passed
     our own check); the task table
     still takes the tasks."""
     kw = {"campaigns": 500} if broken == "campaigns" else {"results": 500} if broken == "results" else {"campaigns": {"campaigns": {}}}
@@ -815,7 +824,7 @@ def test_the_numbers_stay_the_builds_when_the_records_fail(pages, site, data, re
     page.wait_for_timeout(1500)
     kpis = page.locator("[data-p2m-kpis]")
     expect(kpis).to_have_attribute("data-source", "build")
-    expect(kpis.locator("[data-kpi=accepted] dd")).to_have_text("6")
+    expect(kpis.locator("[data-kpi=accepted] dd")).to_have_text("8")
     expect(kpis.locator("[data-kpi=runs] dd")).to_have_text("17")
     expect(page.locator("[data-p2m-trials]")).to_have_attribute("data-source", "build")
     expect(page.locator("[data-p2m-scorecard]")).to_have_attribute("data-source", "build")
@@ -833,9 +842,9 @@ def test_without_javascript_the_page_is_the_builds(pages, site, data, records):
     tables; nothing to push by hand. The record page has every submission and what the page leaves closed."""
     page = pages(js=False)
     page.goto(site + PAGE)
-    expect(page.locator("[data-p2m-kpis] [data-kpi=accepted] dd")).to_have_text("6")
-    expect(page.locator("[data-p2m-kpis] [data-kpi=open] dt")).to_have_text("open leaves with an accepted proof, of 26 tried")
-    expect(page.locator("[data-p2m-headline] [data-p2m-hl-n]")).to_have_text("6")
+    expect(page.locator("[data-p2m-kpis] [data-kpi=accepted] dd")).to_have_text("8")
+    expect(page.locator("[data-p2m-kpis] [data-kpi=open] dt")).to_have_text("open leaves with an accepted proof, of 28 tried")
+    expect(page.locator("[data-p2m-headline] [data-p2m-hl-n]")).to_have_text("8")
     rows = page.locator("[data-p2m-trials] [data-p2m-trial-lists] > [data-trial]")
     assert [r.get_attribute("data-trial") for r in rows.all()] == ["8", "7", "7p", "6", "6p", "5", "4", "3", "2", "1"]
     expect(page.locator("[data-p2m-trials] .p2m-thead")).to_have_text("TrialDatesScaffoldCap per leafLeavesAcceptedOutput tokens per proof")
@@ -844,7 +853,7 @@ def test_without_javascript_the_page_is_the_builds(pages, site, data, records):
         expect(page.locator(f"details#trial-{n}")).to_have_count(1)
     expect(page.locator("[data-p2m-submissions] tbody tr")).to_have_count(5)
     assert [s.get_attribute("data-submission") for s in page.locator("[data-p2m-submissions] tbody tr").all()][:2] == ["N12", "N07"]
-    expect(page.locator("[data-p2m-subs-all]")).to_have_text("All 8 submissions (6 accepted, 2 closed by reuse) →")
+    expect(page.locator("[data-p2m-subs-all]")).to_have_text("All 8 submissions (8 accepted) →")
     now = page.locator("[data-p2m-now][data-source=build][data-trial=t8]")
     expect(now.locator("[data-now-head]")).to_have_text("Trial 8, since 16 November 2026")
     expect(now.locator("li[data-current-leaf]")).to_have_count(6)
@@ -1158,19 +1167,19 @@ def test_the_overview_and_theorems_page_label_the_build_copy(pages, site, record
 
 
 def test_home_and_science_overview_read_the_records(pages, site, records):
-    """The home page's prove2me line and the /science/ card: the records' numbers (6 proofs accepted, the 2 reuses apart;
-    6 of 26 open leaves; trial 8 running); the build's when the gateway fails."""
+    """The home page's prove2me line and the /science/ card: the records' numbers (8 proofs accepted, the 2 by reuse among them;
+    8 of 28 open leaves; trial 8 running); the build's when the gateway fails."""
     page = _records_page(pages, records, path="/", site=site)
     line = page.locator("[data-home-prove2me][data-source=live]")
-    expect(line.locator("[data-home-p2m-accepted]")).to_have_text("6")
-    expect(line.locator("[data-home-p2m-text]")).to_have_text("Lean proofs by Qwen3.8 27B accepted by prove2me so far, from 26 open leaves tried.")
+    expect(line.locator("[data-home-p2m-accepted]")).to_have_text("8")
+    expect(line.locator("[data-home-p2m-text]")).to_have_text("Lean proofs done by AIs@home with Qwen3.8 27B and accepted by prove2me so far, from 28 open leaves tried.")
     sci = page.locator("[data-home-science]")
     expect(sci.get_by_role("link", name="The proved theorems")).to_have_attribute("href", "/science/prove2me/theorems/")
     expect(sci.get_by_role("link", name="prove2me, live")).to_have_attribute("href", "/science/prove2me/")
     page = _records_page(pages, records, path="/science/", site=site)
     card = page.locator("[data-project=prove2me][data-source=live]")
-    expect(card.locator("[data-number=accepted] dd")).to_have_text("6")
-    expect(card.locator("[data-number=open] dd")).to_have_text("6 of 26")
+    expect(card.locator("[data-number=accepted] dd")).to_have_text("8")
+    expect(card.locator("[data-number=open] dd")).to_have_text("8 of 28")
     expect(card.locator("[data-number]")).to_have_count(2)
     expect(card.locator("[data-project-status]")).to_have_text("Active: trial 8 running since 16 November 2026")
     expect(card.locator("[data-card-link=theorems]")).to_have_attribute("href", "/science/prove2me/theorems/")
@@ -1187,21 +1196,21 @@ def test_home_and_science_overview_read_the_records(pages, site, records):
 
 def test_home_chart_of_accepted_proofs(pages, site, records):
     """The home page's science section comes before the live strip and the node block, and carries a chart of the
-    proofs prove2me accepted: one point per accepted proof by the model (6 with the records of 2026-11-18; their 2 reuses
-    are not proofs), its total at the end, a text alternative, and the same proofs in its table, newest first (at most
+    proofs prove2me accepted: one point per accepted proof (8 with the records of 2026-11-18, the 2 that close their leaf by
+    reuse among them), its total at the end, a text alternative, and the same proofs in its table, newest first (at most
     10, with a link to every proof). Without JavaScript the build's chart is there."""
     page = _records_page(pages, records, path="/", site=site)
     expect(page.locator("[data-home-prove2me][data-source=live]")).to_be_attached()
     fig = page.locator("[data-home-p2m-chart]")
     expect(fig).to_have_attribute("data-source", "live")
     svg = fig.locator("svg[role=img]")
-    assert svg.get_attribute("aria-label").startswith("6 proofs by the model accepted by prove2me from ")
-    expect(svg.locator("circle")).to_have_count(6)
-    expect(svg.locator("text.end-n")).to_have_text("6")
+    assert svg.get_attribute("aria-label").startswith("8 proofs accepted by prove2me from ")
+    expect(svg.locator("circle")).to_have_count(8)
+    expect(svg.locator("text.end-n")).to_have_text("8")
     fig.locator("summary").click()
     rows = fig.locator("tbody tr")
-    expect(rows).to_have_count(6)
-    expect(rows.first.locator("td").last).to_have_text("6")
+    expect(rows).to_have_count(8)
+    expect(rows.first.locator("td").last).to_have_text("8")
     expect(fig).to_have_attribute("data-p2m-chart-limit", "10")
     expect(fig.locator("p.p2m-chart-numbers a")).to_have_attribute("href", "/science/prove2me/theorems/#theorems")
     order = page.evaluate("""() => [...document.querySelectorAll('[data-home-science], [data-live-stats], [data-home-node], [data-home-devlog]')]
@@ -1219,9 +1228,9 @@ def test_home_chart_of_accepted_proofs(pages, site, records):
 
 def test_prove2me_page_chart_of_accepted_proofs(pages, site, records):
     """/science/prove2me/ has the home page's chart of accepted proofs right under its headline numbers (before the
-    submissions): with the gateway's records (6 proofs accepted on 2026-11-18, and 2 reuses that are not proofs) it
-    redraws to 6 points, the same count as the headline number; in place of its table of the numbers (2026-11-29) a
-    link to the proved theorems list, whose table has the 6 rows; it fits a phone; without JavaScript the build's chart
+    submissions): with the gateway's records (8 proofs accepted on 2026-11-18, 2 of them by reuse) it
+    redraws to 8 points, the same count as the headline number; in place of its table of the numbers (2026-11-29) a
+    link to the proved theorems list, whose table has the 8 rows; it fits a phone; without JavaScript the build's chart
     is there."""
     page = _records_page(pages, records, site=site)
     expect(page.locator("[data-p2m-kpis][data-source=live]")).to_be_attached()
@@ -1229,9 +1238,9 @@ def test_prove2me_page_chart_of_accepted_proofs(pages, site, records):
     expect(fig).to_have_count(1)
     expect(fig).to_have_attribute("data-source", "live")
     svg = fig.locator("svg[role=img]")
-    assert svg.get_attribute("aria-label").startswith("6 proofs by the model accepted by prove2me from ")
-    expect(svg.locator("circle")).to_have_count(6)
-    expect(svg.locator("text.end-n")).to_have_text("6")
+    assert svg.get_attribute("aria-label").startswith("8 proofs accepted by prove2me from ")
+    expect(svg.locator("circle")).to_have_count(8)
+    expect(svg.locator("text.end-n")).to_have_text("8")
     expect(fig.locator("details, table, [data-p2m-chart-rows]")).to_have_count(0)
     numbers = fig.locator("p.p2m-chart-numbers a")
     expect(numbers).to_have_text("Every proof accepted, with its date →")
@@ -1248,7 +1257,7 @@ def test_prove2me_page_chart_of_accepted_proofs(pages, site, records):
     expect(still.locator("figure[data-p2m-chart] svg[role=img] circle").first).to_be_attached()
     numbers.click()
     expect(page).to_have_url(re.compile(r"/science/prove2me/theorems/#theorems$"))
-    expect(page.locator("figure[data-p2m-chart][data-source=live] [data-p2m-chart-rows] tr")).to_have_count(6)
+    expect(page.locator("figure[data-p2m-chart][data-source=live] [data-p2m-chart-rows] tr")).to_have_count(8)
 
 
 
@@ -1267,8 +1276,8 @@ def _serve_tasks(page, tasks):
 
 def _with_inplace_proof(records):
     """The records with trial 11's p2m-a5e581 shape added to trial 8: an outline with its holes in place and the in-place
-    task proved (its own file passed the full check), no assembly, nothing submitted yet. Open leaves tried: 27 instead
-    of 26; with an accepted proof: still 6 (our own check is not prove2me's acceptance)."""
+    task proved (its own file passed the full check), no assembly, nothing submitted yet. Open leaves tried: 29 instead
+    of 28; with an accepted proof: still 8 (our own check is not prove2me's acceptance)."""
     rec = json.loads(json.dumps(records))
     t8 = next(c for c in rec["campaigns"]["campaigns"] if c["id"] == "t8")
     t8["items"].append({"id": "p2m-a5e581", "title": "Alice’s marginal is uniform", "role": "open",
@@ -1286,13 +1295,13 @@ def test_home_and_science_count_a_leaf_its_in_place_task_proved(pages, site, rec
     """Code review: the home page and /science/ asked the gateway for outline and assembly tasks only, so a leaf proved
     by its in-place task (outcome `proved` on a `rest` task, as trial 11's p2m-a5e581) dropped out of their count of open
     leaves proved while the prove2me page counted it. With a gateway that filters by role as the real one does, all three
-    count it as tried (27); none counts it as proved, which takes prove2me's acceptance (6 of 27), and the prove2me
+    count it as tried (29); none counts it as proved, which takes prove2me's acceptance (8 of 29), and the prove2me
     page says it passed our own check."""
     rec = _with_inplace_proof(records)
-    for path, sel, want in (("/", "[data-home-prove2me][data-source=live] [data-home-p2m-text]", re.compile(r"from 27 open leaves tried")),
-                            ("/science/", "[data-project=prove2me][data-source=live] [data-number=open] dd", "6 of 27"),
-                            (PAGE, "[data-p2m-kpis][data-source=live] [data-kpi=open] dt", "open leaves with an accepted proof, of 27 tried"),
-                            (PAGE, "[data-p2m-small]", re.compile(r"^Small numbers: 6 open leaves with an accepted proof so far \(1 more passed our own check without an accepted proof\)\."))):
+    for path, sel, want in (("/", "[data-home-prove2me][data-source=live] [data-home-p2m-text]", re.compile(r"from 29 open leaves tried")),
+                            ("/science/", "[data-project=prove2me][data-source=live] [data-number=open] dd", "8 of 29"),
+                            (PAGE, "[data-p2m-kpis][data-source=live] [data-kpi=open] dt", "open leaves with an accepted proof, of 29 tried"),
+                            (PAGE, "[data-p2m-small]", re.compile(r"^Small numbers: 8 open leaves with an accepted proof so far \(1 more passed our own check without an accepted proof\)\."))):
         page = _page(pages, live=(404, rec["tasks"]), records={"campaigns": rec["campaigns"], "results": rec["results"]})
         _serve_tasks(page, rec["tasks"])
         page.goto(site + path)
@@ -1310,19 +1319,19 @@ def _pending(records, n=None):
 def test_home_and_science_refresh_every_minute(pages, site, records):
     """The home page's prove2me line and chart and the /science/ card read the gateway's records again every minute
     (as the live strip and the prove2me page do): a proof prove2me accepts after the page opened shows without a reload. The first 7 results
-    accepted are 5 proofs and the 2 reuses, which are not counted; the 8th makes 6."""
+    accepted are 7 proofs (2 of them by reuse); the 8th makes 8."""
     for path, sel in (("/", "[data-home-prove2me][data-source=live] [data-home-p2m-accepted]"),
                       ("/science/", "[data-project=prove2me][data-source=live] [data-number=accepted] dd")):
         page = _page(pages, live=(404, records["tasks"]), records={"campaigns": records["campaigns"], "results": _pending(records, 7)})
         page.clock.install()
         page.goto(site + path)
-        expect(page.locator(sel)).to_have_text("5")
+        expect(page.locator(sel)).to_have_text("7")
         page.unroute("**/v1/projects/prove2me/results?*")
         _serve(page, "**/v1/projects/prove2me/results?*", records["results"])
         page.clock.run_for(60_000)
-        expect(page.locator(sel)).to_have_text("6", timeout=15_000)
+        expect(page.locator(sel)).to_have_text("8", timeout=15_000)
         if path == "/":
-            expect(page.locator("[data-home-p2m-chart] svg[role=img] circle")).to_have_count(6)
+            expect(page.locator("[data-home-p2m-chart] svg[role=img] circle")).to_have_count(8)
 
 
 @pytest.mark.parametrize("path", ("/", PAGE))
@@ -1343,11 +1352,11 @@ def test_the_chart_hides_when_nothing_is_accepted_and_comes_back(pages, site, re
     page.unroute("**/v1/projects/prove2me/results?*")
     _serve(page, "**/v1/projects/prove2me/results?*", records["results"])
     page.clock.run_for(60_000)
-    expect(page.locator(head)).to_have_text("6", timeout=15_000)
+    expect(page.locator(head)).to_have_text("8", timeout=15_000)
     expect(fig).to_be_visible()
-    expect(fig.locator("svg[role=img] circle")).to_have_count(6)
+    expect(fig.locator("svg[role=img] circle")).to_have_count(8)
     if path == "/":
-        expect(fig.locator("tbody tr")).to_have_count(6)
+        expect(fig.locator("tbody tr")).to_have_count(8)
     else:
         expect(fig.locator("p.p2m-chart-numbers a")).to_be_visible()
     assert fig.locator("svg").bounding_box()["width"] > 200, "drawn at its real width once shown"
@@ -1706,7 +1715,7 @@ def test_every_leaf_comes_live_from_the_records(pages, site, records):
     page = _records_page(pages, rec, site=site)
     card = page.locator("[data-p2m-scorecard][data-source=live]")
     expect(card).to_be_visible()
-    expect(card.locator("tfoot [data-cell=accepted]")).to_have_text("5")
+    expect(card.locator("tfoot [data-cell=accepted]")).to_have_text("7")      # the 2 closed by reuse among them
     page.locator("[data-p2m-list] > summary").click()
     row = page.locator("[data-p2m-leaf-table] tr[data-leaf-id=p2m-527634]")
     expect(row).to_have_attribute("data-outcome", "proved")
@@ -1735,10 +1744,10 @@ def test_the_submissions_show_the_newest_five_and_link_all(pages, site, records,
         return b.scrollHeight <= b.clientHeight + 2 && l.bottom <= r.bottom + 3; }""")
     assert page.evaluate("document.documentElement.scrollWidth") <= width, "the page scrolls sideways"
     caption = page.locator("h2#submissions ~ p.caps").first
-    expect(caption).to_have_text("Closed by reuse: the proof imports a theorem someone else had already proved; not counted as the model’s proof.")
+    expect(caption).to_have_text("Closed by reuse: the leaf was closed by a theorem already proved on prove2me, which our submission pointed to and prove2me accepted.")
     expect(page.locator("[data-p2m-theorems-link=submissions]")).to_have_attribute("href", "/science/prove2me/theorems/")
     every = page.locator("[data-p2m-subs-all]")
-    expect(every).to_have_text("All 8 submissions (6 accepted, 2 closed by reuse) →")
+    expect(every).to_have_text("All 8 submissions (8 accepted) →")
     every.locator("a").click()
     expect(page).to_have_url(re.compile(r"/science/prove2me/record/#submissions$"))
     expect(page.locator("#submissions")).to_be_in_viewport()
@@ -1753,31 +1762,41 @@ THEOREMS = "/science/prove2me/theorems/"
 
 def _theorems_counts(page) -> dict:
     """Every number the proved theorems page shows, read from the page, checked against each other: the headline is the
-    list's proofs (reuses left out), and the scope line, the KPIs, the chart, the per-trial bars, the all-in cost and the
-    line over the list count the same proofs and the same reuses."""
+    list's rows (every accepted proof, the ones that close their leaf by reuse included), and the scope line, the one
+    cell under it, the chart, the per-trial bars, the all-in cost and the line over the list count the same proofs.
+    Nothing shows a second count (no cell for the submissions or the reuses) or says a reuse is not counted; the one
+    sentence on reuse is under "What the count means"."""
     n = int(page.locator("[data-th-headline-n]").inner_text())
+    expect(page.locator("[data-th-headline] .th-hero-what")).to_have_text(
+        re.compile(r"^Lean 4 proofs? done by AIs@home, with .+, an open-weight model on consumer GPUs, and accepted by prove2me’s machine check\.$"))
     scope = " ".join(page.locator("[data-th-scope]").inner_text().split())
-    m = re.search(r"Proofs of (\d+) of the (\d+) open leaves tried\. (\d+) submissions?: (.*?)(?:; a reuse is not counted as a proof)?\. From trial", scope)
+    m = re.search(r"Proofs of (\d+) of the (\d+) open leaves tried\. (\d+) submissions?: (.*?)\. From trial", scope)
     assert m, scope
     open_acc, tried, submitted, parts = int(m[1]), int(m[2]), int(m[3]), m[4]
-    got = {k: 0 for k in ("proof", "reuse", "rejected", "not judged", "waiting")}
+    got = {k: 0 for k in ("accepted", "rejected", "not judged", "waiting")}
     for p in parts.split(", "):
-        pm = re.fullmatch(r"(\d+) (accepted proofs?|reuses?|rejected|not judged|waiting)", p)
+        pm = re.fullmatch(r"(\d+) (accepted|rejected|not judged|waiting)", p)
         assert pm, p
-        got["proof" if pm[2].startswith("accepted") else "reuse" if pm[2].startswith("reuse") else pm[2]] = int(pm[1])
+        got[pm[2]] = int(pm[1])
     proofs = page.locator("[data-th-rows] tr[data-kind=proof]").count()
     reuses = page.locator("[data-th-rows] tr[data-kind=reuse]").count()
-    assert n == proofs == got["proof"], (n, proofs, got)
-    assert got["reuse"] == reuses, (got, reuses)
+    assert n == proofs + reuses == got["accepted"], (n, proofs, reuses, got)
     assert sum(got.values()) == submitted, (got, submitted)
     kpis = page.locator("[data-th-kpis]")
+    expect(kpis.locator("[data-kpi]")).to_have_count(1)
     expect(kpis.locator("[data-kpi=open] dd")).to_have_text(str(open_acc))
     expect(kpis.locator("[data-kpi=open] dt")).to_have_text(f"open leaves with an accepted proof, of {tried} tried")
-    expect(kpis.locator("[data-kpi=submitted] dd")).to_have_text(str(submitted))
-    expect(kpis.locator("[data-kpi=submitted] dt")).to_have_text(f"submissions: {parts}")
+    main = page.locator("main")
+    expect(main).not_to_contain_text(re.compile(r"not counted as|by the model", re.I))
+    note = page.locator("[data-th-reuse]")
     if reuses:
-        expect(kpis.locator("[data-kpi=reused] dd")).to_have_text(str(reuses))
-        expect(kpis.locator("[data-kpi=reused] dt")).to_contain_text("not counted as proofs")
+        expect(note).to_be_visible()
+        expect(note).to_have_text(re.compile(
+            rf"^{reuses} of the {n} proofs? closes? (its|their) leaf with a theorem already proved on prove2me: the leaf has the same statement as that "
+            r"theorem, is a part of it or follows by importing it, our submission pointed to it, and prove2me accepted it\."))
+        assert page.evaluate("document.querySelector('[data-th-reuse]').compareDocumentPosition(document.querySelector('#counts')) & 2"), "under What the count means"
+    else:
+        expect(note).to_be_hidden()
     chart = page.locator("[data-p2m-chart] svg[role=img]")
     expect(chart.locator("circle")).to_have_count(n)
     expect(chart.locator("text.end-n")).to_have_text(str(n))
@@ -1786,20 +1805,23 @@ def _theorems_counts(page) -> dict:
     assert re.search(rf": {n} accepted of \d+ open leaves tried in all\.$", bars), bars
     overall = page.locator("[data-th-costs] [data-cost=overall] .sub").inner_text()
     assert re.search(rf"over {n} accepted proofs?\.$", overall), overall
+    if reuses:      # a proof closed by reuse has no run: the median of a proof's own tasks leaves it out and says so
+        expect(page.locator("[data-th-costs] [data-cost=median] .sub")).to_contain_text(re.compile(rf"the {reuses} closed by reusing a theorem ha(s|ve) no run"))
     expect(page.locator("[data-th-count]")).to_have_text(
-        f"{proofs + reuses} leaves, newest first: {n} proved by the model" + (f", {reuses} closed by reuse." if reuses else "."))
+        f"{n} leaves, newest first, one per accepted proof" + (f" ({reuses} closed by reuse, marked)." if reuses else "."))
     return {"proofs": n, "reuses": reuses, "open": open_acc, "tried": tried, "submitted": submitted}
 
 
 def test_the_theorems_page_has_one_count_of_proofs_as_built_and_live(pages, site, records):
-    """The owner on 2026-11-28: the page's numbers did not agree (a headline of the model's proofs beside KPIs that
-    counted the reuses, and open leaves our own check passed). One count now: without JavaScript (the build's, from the
-    records of 2026-11-18: 6 proofs, 2 reuses) and after the live redraw from newer records (one proof since recorded as
-    a reuse, as N18's backfill was), every number on the page agrees with the headline, and a reuse is never a proof."""
+    """The page's numbers did not agree (a headline that left the reuses out beside cells that counted them and the
+    submissions, which read as a second count of proofs). One count now, every submission prove2me accepted: without
+    JavaScript (the build's, from the records of 2026-11-18: 8 accepted, 2 of them by reuse) and after the live redraw
+    from newer records (one proof since recorded as a reuse, as N18's backfill was), every number on the page agrees
+    with the headline, and a proof recorded as a reuse stays in the count."""
     still = pages(js=False)
     still.goto(site + THEOREMS)
     built = _theorems_counts(still)
-    assert built == {"proofs": 6, "reuses": 2, "open": 6, "tried": 26, "submitted": 8}, built
+    assert built == {"proofs": 8, "reuses": 2, "open": 8, "tried": 28, "submitted": 8}, built
     res = json.loads(json.dumps(records["results"]))
     r = next(x for x in res["results"] if x["item"] == "p2m-d00cfc")
     r["reuse"] = {"name": "Someone.else_theorem", "author": "someone", "relation": "same"}
@@ -1807,8 +1829,8 @@ def test_the_theorems_page_has_one_count_of_proofs_as_built_and_live(pages, site
     expect(page.locator("[data-th-rows]")).to_have_attribute("data-source", "live")
     expect(page.locator("[data-p2m-chart]")).to_have_attribute("data-source", "live")
     live = _theorems_counts(page)
-    # a leaf closed by reuse is credited as a reuse, never as a run: it leaves the open leaves tried too
-    assert live == {"proofs": 5, "reuses": 3, "open": 5, "tried": 25, "submitted": 8}, live
+    # the leaf now closed by reuse has no run any more, and stays an open leaf tried with an accepted proof
+    assert live == {"proofs": 8, "reuses": 3, "open": 8, "tried": 28, "submitted": 8}, live
 
 
 PROOF_LEAF = "p2m-527634"  # accepted from trial 8, ten tasks in the records of 2026-11-18

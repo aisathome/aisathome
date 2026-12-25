@@ -213,7 +213,7 @@ export function robotsTxt(base = origin) {
 /** What llms.txt states that changes with the records: filled in by the build (src/pages/llms.txt.ts) from the same
  * records the pages render, so the file never carries a stale count. */
 export interface LlmsFacts {
-	/** The model's proofs prove2me accepted, the open leaves tried, and the time of the data they come from. */
+	/** The proofs prove2me accepted (reuses included, as on every page), the open leaves tried, and the time of the data they come from. */
 	proofs: number;
 	openTried: number;
 	asOf: string;
@@ -234,7 +234,7 @@ export function llmsTxt(base = origin, facts: LlmsFacts | null = null) {
 	const science = facts
 		? [
 				`- Science result: ${Number.isNaN(Date.parse(facts.asOf)) ? 'so far' : `as of ${longDay(facts.asOf)}`}, prove2me has accepted ${count(facts.proofs, 'Lean 4 proof', 'Lean 4 proofs')}`,
-				`  written by the model on AIs@home, from ${count(facts.openTried, 'open leaf', 'open leaves')} tried. Every attempt is published, failed ones included.`,
+				`  done by AIs@home with the model, from ${count(facts.openTried, 'open leaf', 'open leaves')} tried. Every attempt is published, failed ones included.`,
 				`- Earlier: ${count(facts.tauCetiMerged, 'pull request', 'pull requests')} by the model were merged into Tau Ceti, a library of formal mathematics;`,
 				'  that work stopped on 7 November 2026 at the maintainers’ request.',
 			].join('\n') + '\n'

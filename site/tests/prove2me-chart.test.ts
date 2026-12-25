@@ -9,6 +9,7 @@ import type { Prove2me } from '../src/data/prove2me';
 import type { PublicTask } from '../src/data/prove2me-current';
 import { historyOf, parseCampaigns, parseResults, scienceView, type Records } from '../src/data/prove2me-records';
 import { acceptedChartSVG, acceptedRowsHTML, acceptedSeries, acceptedSummary, mountAcceptedChart, shortDay } from '../src/data/prove2me-chart';
+import { plainTitle } from '../src/data/prove2me-view';
 
 const h = historyOf(raw as unknown as Prove2me);
 const records = (): Records => ({
@@ -18,14 +19,14 @@ const records = (): Records => ({
 	tasks: { updated: fixture.tasks.updated, tasks: fixture.tasks.tasks as unknown as PublicTask[] },
 });
 
-test('the series is every accepted proof by the model (no reuse), oldest first, from the first trial to the data’s time', () => {
+test('the series is every accepted proof (the reuses included, as in the headline), oldest first, from the first trial to the data’s time', () => {
 	const v = scienceView(h, records());
 	const s = acceptedSeries(v)!;
 	assert.equal(v.kpis.reused, 2);
 	assert.equal(s.accepted.length, v.kpis.proofs);
-	assert.equal(s.accepted.length, v.kpis.accepted - v.kpis.reused);
-	const reuseTitles = v.submissions.filter((x) => x.kind === 'reuse').map((x) => x.title);
-	assert.ok(!s.accepted.some((a) => reuseTitles.includes(a.title)));
+	assert.equal(s.accepted.length, v.submissions.filter((x) => x.verdict === 'accepted').length);
+	const reuseTitles = v.submissions.filter((x) => x.kind === 'reuse').map((x) => plainTitle(x.title));
+	assert.ok(reuseTitles.every((t) => s.accepted.some((a) => a.title === t)), 'a leaf closed by reuse is a point too');
 	assert.ok(s.accepted.every((a, i) => i === 0 || Date.parse(s.accepted[i - 1].at) <= Date.parse(a.at)));
 	assert.equal(s.start, v.trials.find((t) => !t.probe)!.start);
 	assert.ok(Date.parse(s.end) >= Date.parse(s.accepted[s.accepted.length - 1].at), 'the line stops before the last proof');
@@ -62,7 +63,7 @@ test('titles and links are escaped; the table lists newest first with the runnin
 	assert.ok(!svg.includes('<img') && !rows.includes('<img') && !rows.includes('/"x'));
 	const totals = [...acceptedRowsHTML(s).matchAll(/<td class="num">(\d+)<\/td><\/tr>/g)].map((m) => Number(m[1]));
 	assert.deepEqual(totals, s.accepted.map((_, i) => s.accepted.length - i));
-	assert.match(acceptedSummary(s), new RegExp(`^${s.accepted.length} proofs by the model accepted by prove2me from .*\\. Leaves closed by reuse are not counted\\.$`));
+	assert.match(acceptedSummary(s), new RegExp(`^${s.accepted.length} proofs accepted by prove2me from .*, which started [^.]+\\.$`));
 });
 
 test('with a limit the table keeps only the newest rows, their running totals unchanged (the home page)', () => {

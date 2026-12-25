@@ -1,6 +1,6 @@
-// The prove2me chart (home page, /science/prove2me/, the proved theorems): the model's proofs prove2me accepted, counted
-// up over time, with the start of each trial marked. A reuse (accepted, but a theorem someone else had proved) is never
-// a proof, so it is not in the series: the count at the end is every page's proof count.
+// The prove2me chart (home page, /science/prove2me/, the proved theorems): the proofs prove2me accepted, counted
+// up over time, with the start of each trial marked. Every accepted submission is in the series, the ones that close
+// their leaf by reuse included: the count at the end is every page's proof count.
 // Pure: an SVG string and table rows from a ScienceView, so the build draws it (the page works without JavaScript) and
 // the browser draws it again at its real width and with the gateway's newer records. The look follows the network
 // page's charts (pressure-chart.ts): gridlines at 0, half and the top, the first and last date under the plot, a title
@@ -42,11 +42,11 @@ const when = (iso: string) => {
 	return `${shortDay(iso)} ${d.getUTCFullYear()}, ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`;
 };
 
-/** The chart's data from a view: its accepted proofs by the model (reuses left out) and its trials. Null when there is
+/** The chart's data from a view: its accepted proofs (reuses included, as in the headline) and its trials. Null when there is
  * nothing to draw. */
 export function acceptedSeries(v: ScienceView): AcceptedSeries | null {
 	const accepted = v.submissions
-		.filter((s) => s.verdict === 'accepted' && s.kind !== 'reuse')
+		.filter((s) => s.verdict === 'accepted')
 		.map((s) => ({ at: s.verdict_at || s.submitted_at, trial: s.trial, title: plainTitle(s.title), url: s.url }))
 		.filter((a) => Number.isFinite(ms(a.at)))
 		.sort((a, b) => ms(a.at) - ms(b.at));
@@ -65,8 +65,8 @@ export function acceptedSeries(v: ScienceView): AcceptedSeries | null {
 export function acceptedSummary(s: AcceptedSeries): string {
 	const n = s.accepted.length;
 	const first = s.trials[0].number, lastTrial = s.trials[s.trials.length - 1].number;
-	return `${n} ${n === 1 ? 'proof' : 'proofs'} by the model accepted by prove2me from ${shortDay(s.accepted[0].at)} to ${shortDay(s.end)}, ` +
-		`over trials ${first} to ${lastTrial}, which started ${shortDay(s.start)}. Leaves closed by reuse are not counted.`;
+	return `${n} ${n === 1 ? 'proof' : 'proofs'} accepted by prove2me from ${shortDay(s.accepted[0].at)} to ${shortDay(s.end)}, ` +
+		`over trials ${first} to ${lastTrial}, which started ${shortDay(s.start)}.`;
 }
 
 const H = 200, L = 30, R = 30, T = 22, B = 24;

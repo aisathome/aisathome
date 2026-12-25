@@ -46,7 +46,7 @@ test('one trial open: the queue is its running and waiting tasks; its line has e
 	assert.deepEqual(v.trials[0].counts, t8);
 	assert.deepEqual(v.trials[0].leaves, { proved: 2, of: 6 }); // the trials table's count of trial 8
 	assert.deepEqual(v.queue, [{ label: 't8', running: 2, queued: 9 }]);
-	assert.deepEqual(v.submissions, { submitted: 8, accepted: 6, pending: 0 }); // 2 of the 8 accepted are reuses, not proofs
+	assert.deepEqual(v.submissions, { submitted: 8, accepted: 8, pending: 0 }); // 2 of the 8 accepted close their leaf by reuse; counted, as in the headline
 	const tx = statusTexts(v, at);
 	assert.equal(tx.head, 'Trial 8 is running, scaffold v9, since 16 Nov.');
 	assert.equal(tx.queue, '11 tasks in the queue: 2 in progress, 9 waiting.');
@@ -56,7 +56,7 @@ test('one trial open: the queue is its running and waiting tasks; its line has e
 	assert.deepEqual(rows(v), [['Trial 8', '2 of 6', '46', '14', '18', '3', '2', '9']]);
 	assert.deepEqual([...statusHeadHTML().matchAll(/<th[^>]*>([^<]*)</g)].map((m) => m[1]), ['Trial', 'Leaves proved', 'Tasks', 'Proved', 'Ended otherwise', 'Stopped', 'In progress', 'Waiting']);
 	assert.equal(tx.cap, ''); // trial 8's record states no cap per leaf
-	assert.deepEqual(tx.nums, { nodes: '2', slots: '1 of 2', accepted: '6 of 8' });
+	assert.deepEqual(tx.nums, { nodes: '2', slots: '1 of 2', accepted: '8 of 8' });
 	assert.match(tx.updated, /^Live from the gateway, updated 14:58 UTC/);
 	// no percentage anywhere: there is no fixed total of work
 	assert.ok(![tx.head, tx.queue, String(statusRows(v)), tx.updated, ...Object.values(tx.nums)].some((x) => x.includes('%')));

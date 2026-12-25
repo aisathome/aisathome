@@ -260,21 +260,23 @@ export interface History {
 	/** The leaves of each finished outline probe round of the build's data, by the trials table's label ("6p"). */
 	probeLeaves: Record<string, string[]>;
 }
-/** The headline numbers. One definition of a proof runs through every page: a submission by the model that prove2me
- * accepted (`proofs`). A reuse is accepted too but is never a proof (`reused`); `accepted` is the two together, and our
- * own check (`openProved`, `proved`) is not prove2me's acceptance. */
+/** The headline numbers. One definition of a proof runs through every page: a submission of ours that prove2me's
+ * machine check accepted (`proofs`), the ones that close their leaf by reusing a theorem already proved on prove2me
+ * included (`reused` of them). Our own check (`openProved`, `proved`) is not prove2me's acceptance. */
 export interface Kpis {
-	/** Every accepted submission: the proofs and the reuses. Not a count of proofs. */
+	/** Every accepted submission; the same number as `proofs` (kept for readers of the JSON). */
 	accepted: number;
-	/** The model's own proofs that prove2me accepted (accepted submissions that are not reuses). */
+	/** The headline: every submission prove2me accepted, the reuses included. */
 	proofs: number;
 	submitted: number;
-	/** Accepted reuses (a leaf closed by a theorem someone else had proved). */
+	/** Of `proofs`: the accepted submissions that close their leaf by reusing a theorem already proved on prove2me. */
 	reused: number;
-	/** Open leaves tried with a proof by the model that prove2me accepted. */
+	/** Open leaves tried with a submission that prove2me accepted. */
 	openAccepted: number;
 	/** Open leaves tried whose run passed our own full check, accepted by prove2me or not; `openProvedLeaves` them. */
 	openProved: number;
+	/** Open leaves tried: every leaf a trial ran as an open leaf, and every leaf closed by an accepted reuse (it has no
+	 * run of its own, and it is an open leaf we took on). */
 	openTried: number;
 	openProvedLeaves: { leaf: string; alias: string }[];
 	runs: number;
@@ -510,6 +512,14 @@ export function allRuns(h: History, live: Records): RunRec[] {
 	return runs.sort((a, b) => a.trial - b.trial); // stable: a trial's leaves in their order
 }
 
+/** The open leaves tried, as every page counts them: the leaves with a run in the open group, and the leaves an accepted
+ * reuse closed (no run of their own). `from`: only the trials from that one on. */
+export const openLeavesOf = (runs: RunRec[], submissions: SubRec[], from = 0) =>
+	new Set([
+		...runs.filter((r) => r.group === 'open' && r.trial >= from).map((r) => r.leaf),
+		...submissions.filter((s) => s.kind === 'reuse' && s.verdict === 'accepted' && s.trial >= from).map((s) => s.leaf),
+	]);
+
 /** The page's numbers and rows: the build's history alone (`live` null), or with the gateway's records. */
 export function scienceView(h: History, live: Records | null): ScienceView {
 	let runs = h.runs, trials = h.trials, submissions = h.submissions, current = h.current;
@@ -535,14 +545,14 @@ export function scienceView(h: History, live: Records | null): ScienceView {
 	const probes = trials.filter((t) => t.probe);
 	const real = trials.filter((t) => !t.probe && t.all.runs > 0);
 	const accepted = submissions.filter((s) => s.verdict === 'accepted');
-	const proofLeaves = new Set(accepted.filter((s) => s.kind !== 'reuse').map((s) => s.leaf));
-	const openLeaves = new Set(open.map((r) => r.leaf));
+	const acceptedLeaves = new Set(accepted.map((s) => s.leaf));
+	const openLeaves = openLeavesOf(runs, submissions);
 	const kpis: Kpis = {
 		accepted: accepted.length,
-		proofs: accepted.filter((s) => s.kind !== 'reuse').length,
+		proofs: accepted.length,
 		submitted: submissions.length,
 		reused: accepted.filter((s) => s.kind === 'reuse').length,
-		openAccepted: [...openLeaves].filter((l) => proofLeaves.has(l)).length,
+		openAccepted: [...openLeaves].filter((l) => acceptedLeaves.has(l)).length,
 		openProved: openProvedLeaves.length,
 		openTried: openLeaves.size,
 		openProvedLeaves,
@@ -590,7 +600,7 @@ export interface TrialDetail {
 	/** The trial's own words: the campaign's text, else the build's summary (plain text). */
 	text: string;
 	leaves: DetailLeaf[];
-	/** Proofs from the trial that prove2me accepted, and leaves it closed by reuse. */
+	/** Submissions from the trial that prove2me accepted, and how many of them closed their leaf by reuse. */
 	accepted: number;
 	reused: number;
 }
@@ -640,8 +650,10 @@ export function campaignDetail(c: Campaign, live: Records, runs: RunRec[]): Tria
 			...(caps.has(item.id) ? { cap: caps.get(item.id)! } : {}),
 		});
 	}
-	const rs = live.results.filter((r) => r.campaign === c.id && r.state === 'accepted');
-	return { sum, budget: c.labels.budget ?? '', text: c.text, leaves: out, accepted: rs.filter((r) => r.labels.kind !== 'reuse').length, reused: rs.filter((r) => r.labels.kind === 'reuse').length };
+	// the trial's accepted submissions as the trials' rows and the headline count them (resultSub): by the trial they
+	// name, so a leaf closed by reuse while the trial was prepared (its probe round's result) is the trial's too
+	const rs = live.results.filter((r) => r.state === 'accepted' && r.item && trialOf(r.labels.trial ?? r.campaign)?.number === sum.number);
+	return { sum, budget: c.labels.budget ?? '', text: c.text, leaves: out, accepted: rs.length, reused: rs.filter((r) => r.labels.kind === 'reuse').length };
 }
 
 /** A finished trial of the build's data (trial 6 on, v5 tasks) as its own list. */
@@ -660,7 +672,7 @@ export function builtDetail(p: Prove2me, h: History, n: number): TrialDetail | n
 		};
 	});
 	const subs = p.submissions.filter((s) => s.trial === n && s.verdict === 'accepted');
-	return { sum, budget: tr.caps, text: tr.summary, leaves, accepted: subs.filter((s) => s.kind !== 'reuse').length, reused: subs.filter((s) => s.kind === 'reuse').length };
+	return { sum, budget: tr.caps, text: tr.summary, leaves, accepted: subs.length, reused: subs.filter((s) => s.kind === 'reuse').length };
 }
 
 /** Every trial's own list from trial 6 on: the gateway's where it has the campaign, else the build's. */
@@ -752,8 +764,9 @@ export interface LeafRow {
 	exact: boolean;
 }
 /** The scorecard's rows. Every leaf is in exactly one, so the rows add up to the All row: `open`, a leaf with a run in
- * the open group (the headline's open leaves tried: a comparison run is a run of an open leaf); `calibration`, a leaf
- * run only as a calibration leaf; `reuse_only`, a leaf closed by reuse that no trial ran. */
+ * the open group (a comparison run is a run of an open leaf); `calibration`, a leaf run only as a calibration leaf;
+ * `reuse_only`, an open leaf closed by reuse that no trial ran. The headline's open leaves tried are the `open` and
+ * `reuse_only` rows together. */
 export type ScoreKey = 'calibration' | 'open' | 'reuse_only';
 export interface ScoreRow {
 	key: ScoreKey;
@@ -761,9 +774,10 @@ export interface ScoreRow {
 	/** Runs of the row's group (a run is a calibration run or an open one), and those that passed our own check. */
 	runs: number;
 	proved: number;
-	/** The row's leaves with a proof by the model that prove2me accepted (the open row's: the headline's). */
+	/** The row's leaves with a submission that prove2me accepted (the open row's and the no-run row's together: the
+	 * headline's). */
 	accepted: number;
-	/** The row's leaves closed by reuse. */
+	/** Of `accepted`: the row's leaves closed by reuse. */
 	reused: number;
 	output: number;
 	prompt: number;
@@ -790,7 +804,7 @@ const SCORE: ScoreKey[] = ['calibration', 'open', 'reuse_only'];
 /** Every leaf tried, from the build's history alone (`live` null) or with the gateway's records: trials 1 to 5 (and any
  * later trial the gateway has no campaign of) from the build, trial 6 on from the gateway. The leaves keep the order
  * they were first tried in; leaves closed by reuse (no run) come last. The scorecard counts open leaves as the headline
- * does (scienceView: `openTried`, `openAccepted`). */
+ * does (scienceView: `openTried`, `openAccepted`: its open and no-run rows together). */
 export function leavesView(h: History, live: Records | null): LeavesView {
 	const v = scienceView(h, live);
 	const runs = live ? allRuns(h, live) : h.runs;
@@ -833,7 +847,7 @@ export function leavesView(h: History, live: Records | null): LeavesView {
 		const rs = key === 'reuse_only' ? [] : runs.filter((r) => r.group === key);
 		return {
 			key, leaves: mine.length, runs: rs.length, proved: rs.filter((r) => r.proved).length,
-			accepted: mine.filter((l) => proofLeaves.has(l.id)).length, reused: mine.filter((l) => reuseLeaves.has(l.id)).length,
+			accepted: mine.filter((l) => proofLeaves.has(l.id) || reuseLeaves.has(l.id)).length, reused: mine.filter((l) => reuseLeaves.has(l.id)).length,
 			output: sum(rs, (r) => r.output), prompt: sum(rs, (r) => r.prompt), exact: rs.every((r) => r.exact),
 		};
 	}).filter((r) => r.leaves > 0 || r.runs > 0);

@@ -11,7 +11,7 @@ import type { Prove2me } from '../src/data/prove2me';
 import { historyOf, type Records } from '../src/data/prove2me-records';
 import { loadRecords, recordsOf } from '../src/data/prove2me-build';
 import {
-	CONTRIBUTE, MEDIAN_FROM, SELECTED_FROM, cardOf, headTitle, ctaHTML, ctaCost, trialBarsSVG, costsHTML, listCardOf, quantile, selectionText, theoremFactsHTML, theoremKpisHTML, theoremRowsHTML, theoremsJSON,
+	CONTRIBUTE, MEDIAN_FROM, SELECTED_FROM, cardOf, headTitle, ctaHTML, ctaCost, trialBarsSVG, costsHTML, listCardOf, medianScope, quantile, reuseText, selectionText, theoremFactsHTML, theoremKpisHTML, theoremRowsHTML, theoremsJSON,
 	theoremsView, updatedText, DESCRIPTION_MAX, TITLE_MAX, headTitles, pageDescription, pageTitle,
 } from '../src/data/prove2me-theorems';
 import { theoremCardPNG } from '../src/data/og-card';
@@ -25,7 +25,7 @@ const snap = nov27 as unknown as { results: { results: RawResult[] }; tasks: { t
 const live = () => recordsOf(nov27)!;
 const trialNo = (c: string | null) => Number(/^t(\d+)/.exec(c ?? '')?.[1] ?? 0);
 
-test('a reuse is a reuse: listed and marked, never a proof by the model nor in the costs', () => {
+test('a reuse is a proof prove2me accepted: counted, listed and marked, with no cost of its own', () => {
 	const v = theoremsView(h, live());
 	const reuses = v.theorems.filter((t) => t.kind === 'reuse');
 	assert.deepEqual(reuses.map((t) => t.alias).sort(), ['N02', 'N05', 'N18']);
@@ -34,17 +34,28 @@ test('a reuse is a reuse: listed and marked, never a proof by the model nor in t
 	const acceptedRaw = snap.results.results.filter((r) => r.state === 'accepted');
 	const ownRaw = acceptedRaw.filter((r) => !r.reuse && r.labels.kind !== 'reuse');
 	assert.equal(v.counts.reused, 3);
-	assert.equal(v.counts.proofs + v.counts.reused, v.counts.accepted);
+	assert.equal(v.counts.proofs, v.counts.accepted);
+	assert.equal(v.counts.proofs, v.theorems.length);
 	// the build's history adds O04 (trial 3), which the gateway's records hold too or not
-	assert.ok(v.counts.proofs >= ownRaw.length && v.counts.proofs <= ownRaw.length + 1, `${v.counts.proofs} vs ${ownRaw.length}`);
+	assert.ok(v.counts.proofs >= acceptedRaw.length && v.counts.proofs <= acceptedRaw.length + 1, `${v.counts.proofs} vs ${acceptedRaw.length}`);
+	assert.equal(acceptedRaw.length - ownRaw.length, 3);
 	const rows = theoremRowsHTML(v, new Set(['p2m-faf1e3']));
 	assert.match(rows, /data-theorem-leaf="p2m-faf1e3" data-kind="reuse"/);
 	assert.match(rows, /Closed by reuse: imports <a href="https:\/\/prove2\.me\/theorems\/896d696c[^"]*">WilliamsonShmoys\./);
 	assert.match(rows, /<a href="\/science\/prove2me\/theorems\/p2m-faf1e3\/">p2m-faf1e3<\/a>/);
 	// a leaf without a page of its own (accepted since the build) links to prove2me only
 	assert.doesNotMatch(rows, /href="\/science\/prove2me\/theorems\/p2m-f181df\/"/);
-	assert.match(theoremKpisHTML(v).html, /leaves closed by reuse \(not counted as proofs\)<\/dt><dd>3</);
-	assert.match(theoremKpisHTML(v).html, new RegExp(`<dt>submissions: ${v.counts.proofs} accepted proofs, 3 reuses, `));
+	assert.doesNotMatch(rows, /not counted/i);
+	// no cell of their own, nor one for the submissions: beside the headline those read as a second count of proofs
+	assert.deepEqual([...theoremKpisHTML(v).html.matchAll(/data-kpi="(\w+)"/g)].map((m) => m[1]), ['open']);
+	// the one sentence on reuse, in the records' terms
+	assert.match(reuseText(v), new RegExp(`^3 of the ${v.counts.proofs} proofs close their leaf with a theorem already proved on prove2me: the leaf has the same statement as that theorem, is a part of it or follows by importing it, our submission pointed to it, and prove2me accepted it\\.`));
+	assert.equal(reuseText(theoremsView(h, { ...live(), results: live().results.map((r) => ({ ...r, reuse: null, labels: { ...r.labels, kind: 'proof' } })) })), '');
+	// the median of a proof's own tasks leaves them out and says so; the all-in costs are over every accepted proof
+	assert.equal(v.costs.median!.reused, 3);
+	assert.equal(v.costs.median!.of, v.counts.proofs);
+	assert.match(medianScope(v.costs.median!), /the 3 closed by reusing a theorem have no run/);
+	assert.equal(v.costs.overall.proofs, v.counts.proofs);
 	// the same result without its reuse record counts as a proof (the gateway's record decides, not a file of ours)
 	const noRecord: Records = { ...live(), results: live().results.map((r) => (r.item === 'p2m-faf1e3' ? { ...r, reuse: null, labels: { alias: 'N18', kind: 'proof', trial: 't9' } } : r)) };
 	assert.equal(theoremsView(h, noRecord).counts.reused, 2);
@@ -116,15 +127,17 @@ test('every value is escaped; a theorem’s facts, card and JSON', () => {
 	assert.equal(n18.page, 'https://aisathome.org/science/prove2me/theorems/p2m-faf1e3/');
 });
 
-test('the headline is the model’s accepted proofs, with what they are out of right under it', async () => {
+test('the headline is the accepted proofs, done by AIs@home, with what they are out of right under it', async () => {
 	const { headline, headlineHTML } = await import('../src/data/prove2me-theorems');
 	const v = theoremsView(h, live());
-	const own = snap.results.results.filter((r) => r.state === 'accepted' && !r.reuse && r.labels.kind !== 'reuse').length;
+	const own = snap.results.results.filter((r) => r.state === 'accepted').length; // the reuses included
 	const hl = headline(v, 'Qwen3.8 27B');
 	assert.equal(hl.number, v.counts.proofs);
 	assert.ok(hl.number >= own && hl.number <= own + 1); // the build's history may add O04 (trial 3)
-	assert.match(hl.scope, new RegExp(`^Proofs of ${v.counts.openAccepted} of the ${v.counts.openTried} open leaves tried\\. ${v.counts.submitted} submissions: ${v.counts.proofs} accepted proofs, 3 reuses, 1 rejected(, 1 not judged)?; a reuse is not counted as a proof\\. From trial ${SELECTED_FROM} on, we chose only leaves we judged easy or moderate\\.$`));
+	assert.match(hl.scope, new RegExp(`^Proofs of ${v.counts.openAccepted} of the ${v.counts.openTried} open leaves tried\\. ${v.counts.submitted} submissions: ${v.counts.proofs} accepted, 1 rejected(, 1 not judged)?\\. From trial ${SELECTED_FROM} on, we chose only leaves we judged easy or moderate\\.$`));
+	assert.equal(hl.what, 'Lean 4 proofs done by AIs@home, with Qwen3.8 27B, an open-weight model on consumer GPUs, and accepted by prove2me’s machine check.');
 	const html = headlineHTML(v, 'Qwen3.8 27B');
+	assert.doesNotMatch(html, /written by|not counted|reuse/);
 	assert.match(html, new RegExp(`<p class="th-hero-n" data-th-headline-n>${v.counts.proofs}</p>`));
 	assert.match(html, /<a href="#counts">What the count means →<\/a>/);
 	// one more accepted proof in the records is one more in the headline
@@ -138,18 +151,18 @@ test('the charts’ series come from the records: the count of accepted proofs o
 	const v = theoremsView(h, live());
 	const s = v.series!;
 	assert.ok(s);
-	// the model's proofs only, oldest first, ending at the headline's number
+	// every accepted proof, oldest first, ending at the headline's number
 	assert.equal(s.accepted.length, v.counts.proofs);
 	assert.ok(s.accepted.every((a, i) => i === 0 || a.at >= s.accepted[i - 1].at));
 	// the gateway's accepted proofs, by verdict time, are all in it
-	const rawTimes = snap.results.results.filter((x) => x.state === 'accepted' && !x.reuse).map((x) => (x as unknown as { verdict_at: string }).verdict_at).sort();
+	const rawTimes = snap.results.results.filter((x) => x.state === 'accepted').map((x) => (x as unknown as { verdict_at: string }).verdict_at).sort();
 	const times = new Set(s.accepted.map((a) => a.at));
 	assert.ok(rawTimes.every((t) => times.has(t)));
 	// per trial: accepted proofs add up to the headline, and never exceed the open leaves tried
 	assert.equal(v.perTrial.reduce((a, b) => a + b.accepted, 0), v.counts.proofs);
 	assert.ok(v.perTrial.every((b) => b.accepted <= b.tried));
 	const t16 = v.perTrial.find((b) => b.trial === 16)!;
-	assert.equal(t16.accepted, snap.results.results.filter((x) => x.state === 'accepted' && !x.reuse && x.campaign === 't16').length);
+	assert.equal(t16.accepted, snap.results.results.filter((x) => x.state === 'accepted' && x.campaign === 't16').length);
 	// the bars are drawn from it, the selection marked
 	const svg = trialBarsSVG(v.perTrial, 640);
 	assert.match(svg, /easy and moderate leaves from here/);

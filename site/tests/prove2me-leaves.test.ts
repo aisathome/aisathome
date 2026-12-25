@@ -43,13 +43,17 @@ test('from the build alone: the export’s own leaves, row for row, with their o
 	assert.equal(v.notScored, t.runs - t.scored);
 });
 
-// One definition of an open leaf: the scorecard's Open row is the headline's numbers, on every set of records.
+// One definition of an open leaf: the scorecard's Open row and its row of leaves closed by reuse without a run are
+// together the headline's numbers, on every set of records.
 for (const [name, live] of [['the build alone', null], ['the records of 2026-11-18', records()], ['the records of 2026-11-27', records(later as unknown as typeof fixture)]] as const)
-	test(`the scorecard’s Open row is the headline’s open leaves tried and accepted, and the rows add up: ${name}`, () => {
+	test(`the scorecard’s Open and no-run rows are the headline’s open leaves tried and accepted, and the rows add up: ${name}`, () => {
 		const v = leavesView(h, live);
 		const k = scienceView(h, live).kpis;
-		const open = v.rows.find((r) => r.key === 'open')!;
-		assert.deepEqual([open.leaves, open.accepted], [k.openTried, k.openAccepted]);
+		const open = v.rows.find((r) => r.key === 'open')!, noRunRow = v.rows.find((r) => r.key === 'reuse_only');
+		assert.deepEqual([open.leaves + (noRunRow?.leaves ?? 0), open.accepted + (noRunRow?.accepted ?? 0)], [k.openTried, k.openAccepted]);
+		// the accepted are the headline's proofs, a leaf closed by reuse among them
+		assert.equal(v.all.accepted, k.proofs);
+		assert.equal(v.all.reused, k.reused);
 		// every leaf is in one row: leaves, runs and tokens add up to All, and All's runs are the headline's
 		for (const f of ['leaves', 'runs', 'proved', 'accepted', 'reused', 'output', 'prompt'] as const)
 			assert.equal(v.rows.reduce((a, r) => a + r[f], 0), v.all[f], f);
@@ -58,7 +62,7 @@ for (const [name, live] of [['the build alone', null], ['the records of 2026-11-
 		// a leaf closed by reuse that no trial ran: its own row, no run
 		const only = v.rows.find((r) => r.key === 'reuse_only');
 		const noRun = v.leaves.filter((l) => l.runs === 0).length;
-		assert.deepEqual([only?.leaves ?? 0, only?.runs ?? 0, only?.reused ?? 0], [noRun, 0, noRun]);
+		assert.deepEqual([only?.leaves ?? 0, only?.runs ?? 0, only?.accepted ?? 0, only?.reused ?? 0], [noRun, 0, noRun, noRun]);
 		// a proof from a comparison run is an open leaf's proof (it used to be filed under a row of its own)
 		assert.ok(!v.rows.some((r) => (r.key as string) === 'comparison'));
 		assert.equal(v.comparison, v.leaves.filter((l) => l.roles.includes('comparison')).length);
@@ -71,7 +75,8 @@ test('a proof accepted from a comparison run counts in the Open row, as in the h
 	for (const r of hh.runs) if (r.leaf === sub.leaf && r.proved) r.role = 'comparison';
 	const before = leavesView(h, null).rows.find((r) => r.key === 'open')!, after = leavesView(hh, null).rows.find((r) => r.key === 'open')!;
 	assert.deepEqual([after.leaves, after.accepted, after.runs], [before.leaves, before.accepted, before.runs]);
-	assert.equal(after.accepted, scienceView(hh, null).kpis.openAccepted);
+	const noRun = leavesView(hh, null).rows.find((r) => r.key === 'reuse_only');
+	assert.equal(after.accepted + (noRun?.accepted ?? 0), scienceView(hh, null).kpis.openAccepted);
 	assert.equal(leavesView(hh, null).comparison, leavesView(h, null).comparison + 1);
 });
 

@@ -126,8 +126,8 @@ const tags = topics(s);
 	{
 		reuse ? (
 			<p>
-				This leaf was closed by reuse: the accepted proof is a theorem someone else had already proved on prove2me. We submitted the
-				proof that uses it; it is not counted as a proof by {p2m.model}, nor in the costs. The proof <span data-reuses set:html={theoremReuseHTML(t)} />.
+				This leaf was closed by reuse: a theorem already proved on prove2me closes it. We submitted the proof that points to that
+				theorem, and prove2me’s check accepted it; no run of {p2m.model} wrote a proof of its own for it, so it has no cost of its own. The proof <span data-reuses set:html={theoremReuseHTML(t)} />.
 			</p>
 		) : (
 			<p>

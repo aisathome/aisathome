@@ -75,8 +75,8 @@ export interface Submission {
 	/** The trial of the run that proved it; for a reuse, the trial whose outline probes found it. */
 	trial: number;
 	/** "proof": the model's own proof from a run; "reuse": the leaf is the same statement as a theorem already proved on
-	 * prove2me, or a part of one ("relation"), which our index found, and the proof is one line that uses it (not counted as
-	 * a leaf proved). */
+	 * prove2me, or a part of one ("relation"), which our index found, and the proof is one line that uses it (no run of
+	 * ours proved it; accepted, it counts among the accepted proofs). */
 	kind: 'proof' | 'reuse';
 	/** A reuse: the proved theorem it imports, its prove2me page and its author as that page shows it. */
 	reuses?: { theorem: string; url: string; author: string; relation?: 'same' | 'part' };

@@ -8,7 +8,7 @@
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { p2m } from '../../../../data/prove2me';
 import {
-	THEOREMS_PATH, costsHTML, ctaHTML, headlineHTML, listCountText, selectionText, theoremKpisHTML, theoremRowsHTML, trialBarRowsHTML, trialBarsSVG, updatedText,
+	THEOREMS_PATH, costsHTML, ctaHTML, headlineHTML, listCountText, reuseText, selectionText, theoremKpisHTML, theoremRowsHTML, trialBarRowsHTML, trialBarsSVG, updatedText,
 } from '../../../../data/prove2me-theorems';
 import { builtLabelHTML } from '../../../../data/prove2me-view';
 import AcceptedChart from '../../../../components/AcceptedChart.astro';
@@ -21,7 +21,8 @@ const leaves = pages.map((t) => t.leaf);
 const kp = theoremKpisHTML(view);
 const known = { history, pages: leaves, model: p2m.model };
 const image = new URL(`${THEOREMS_PATH}og.png`, Astro.site).href;
-const imageAlt = `${view.counts.proofs} Lean proofs by ${p2m.model} accepted by prove2me, and what each cost in GPU-hours.`;
+const imageAlt = `${view.counts.proofs} Lean proofs done by AIs@home with ${p2m.model} and accepted by prove2me, and what a proof costs in GPU-hours.`;
+const reuse = reuseText(view);
 ---
 
 <StarlightPage
@@ -33,7 +34,7 @@ const imageAlt = `${view.counts.proofs} Lean proofs by ${p2m.model} accepted by 
 			{ tag: 'meta', attrs: { property: 'og:image:alt', content: imageAlt } },
 			{ tag: 'meta', attrs: { name: 'twitter:image:alt', content: imageAlt } },
 		],
-		description: `Every prove2me leaf (a research theorem stated in Lean 4) that ${p2m.model}, an open model on AIs@home, proved and prove2me accepted, and what a proof costs.`,
+		description: `Every prove2me leaf (a research theorem stated in Lean 4) that AIs@home proved with ${p2m.model}, an open model, and prove2me accepted, and what a proof costs.`,
 	}}
 	headings={[
 		{ depth: 2, slug: 'progress', text: 'Progress' },
@@ -44,7 +45,7 @@ const imageAlt = `${view.counts.proofs} Lean proofs by ${p2m.model} accepted by 
 		{ depth: 2, slug: 'data', text: 'The data' },
 	]}
 >
-	{/* The headline: the model's accepted proofs, what they are, and at once what they are out of (live, see the script). */}
+	{/* The headline: the accepted proofs, what they are, and at once what they are out of (live, see the script). */}
 	<section class="th-hero not-content" data-th-headline data-source="build" set:html={headlineHTML(view, p2m.model)} />
 	<p>
 		Each is a proof of a leaf of <a href="https://prove2.me/">prove2me</a>: one small piece of a theorem from a research paper, stated
@@ -81,10 +82,8 @@ const imageAlt = `${view.counts.proofs} Lean proofs by ${p2m.model} accepted by 
 
 	<h2 id="counts">What the count means</h2>
 	<p data-th-selection>{selectionText(view)}</p>
-	<p>
-		A leaf closed by reuse is one whose accepted proof is a theorem someone else had already proved on prove2me: we submitted the
-		proof that uses it and name its author. It is listed below, marked, and counted neither as a proof by the model nor in the costs.
-	</p>
+	{/* The one sentence on reuse (prove2me-theorems.ts reuseText; live like the counts): hidden with none. */}
+	<p data-th-reuse hidden={!reuse}>{reuse}</p>
 
 	<h2 id="cost">What a proof costs</h2>
 	<dl class="th-costs not-content" data-th-costs data-source="build" style="--kpis: 3" set:html={costsHTML(view)} />

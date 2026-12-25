@@ -8,7 +8,7 @@ import { fetchRecords, getJSON, type History, type Records } from '../data/prove
 import { proofLeaf, proofTasksHTML } from '../data/prove2me-proof';
 import { showBuiltDays } from '../data/prove2me-view';
 import {
-	costsHTML, ctaHTML, headlineHTML, listCountText, selectionText, theoremFactsHTML, theoremKpisHTML, theoremRowsHTML, theoremsView, trialBarRowsHTML,
+	costsHTML, ctaHTML, headlineHTML, listCountText, reuseText, selectionText, theoremFactsHTML, theoremKpisHTML, theoremRowsHTML, theoremsView, trialBarRowsHTML,
 	trialBarsSVG, updatedText, type TrialBar, type TheoremsView,
 } from '../data/prove2me-theorems';
 
@@ -77,6 +77,11 @@ function draw(v: TheoremsView, known: Known) {
 	if (known.model) set('[data-th-headline]', headlineHTML(v, known.model));
 	const sel = document.querySelector<HTMLElement>('[data-th-selection]');
 	if (sel) sel.textContent = selectionText(v);
+	const reuse = document.querySelector<HTMLElement>('[data-th-reuse]');
+	if (reuse) {
+		reuse.textContent = reuseText(v);
+		reuse.hidden = !reuse.textContent;
+	}
 	set('[data-th-costs]', costsHTML(v));
 	set('[data-th-rows]', theoremRowsHTML(v, new Set(known.pages)));
 	document.querySelectorAll<HTMLElement>('[data-th-count]').forEach((e) => (e.textContent = listCountText(v)));
