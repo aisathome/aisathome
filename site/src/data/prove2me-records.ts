@@ -19,7 +19,7 @@ import { FROZEN_THROUGH, TRIAL_LABEL, fetchAllTasks, theoremURL, trialQueue, wal
 import { fromStatic, leafDetail, liveLeaves, type LeafDetail, type Outline, type StaticTask } from './prove2me-live';
 import { leafPlan } from './prove2me-outlines';
 import { provesLeaf } from './prove2me-outcomes';
-import { capOf, type LeafCap } from './prove2me-caps';
+import { capOf, leafCaps, type LeafCap } from './prove2me-caps';
 import type { Prove2me } from './prove2me';
 import type { TaskTableRow } from './task-table';
 
@@ -581,6 +581,8 @@ export interface DetailLeaf {
 	detail: LeafDetail;
 	/** The theorem a leaf closed by reuse imports. */
 	reuse?: string;
+	/** The leaf's own cap in output tokens, in a trial not finished whose record gives its class one (prove2me-caps.ts). */
+	cap?: number;
 }
 export interface TrialDetail {
 	sum: TrialSum;
@@ -623,6 +625,8 @@ export function campaignDetail(c: Campaign, live: Records, runs: RunRec[]): Tria
 	const q = trialQueue(live.tasks, doc);
 	const leaves = liveLeaves(q, c.id, doc.leaves.map((l) => l.alias));
 	const reused = reusedIn(live.results, c.id);
+	// a leaf's cap is shown while the trial goes on (a leaf still running or queued: prove2me-view.ts trialListHTML)
+	const caps = sum.status === 'finished' ? new Map<string, number>() : leafCaps(sum.cap, c.id, live.tasks.tasks);
 	const out: DetailLeaf[] = [];
 	for (const item of c.items) {
 		const alias = item.labels.alias ?? item.id;
@@ -633,6 +637,7 @@ export function campaignDetail(c: Campaign, live: Records, runs: RunRec[]): Tria
 		out.push({
 			id: item.id, alias, theorem: item.labels.theorem ?? '', title: item.title, url: item.url, role: item.role, earlier: earlierOf(runs, item.id, sum.number),
 			summary: leafPlan(l.detail, [], reuse).summary, proved: l.proved, detail: l.detail, ...(reuse ? { reuse } : {}),
+			...(caps.has(item.id) ? { cap: caps.get(item.id)! } : {}),
 		});
 	}
 	const rs = live.results.filter((r) => r.campaign === c.id && r.state === 'accepted');

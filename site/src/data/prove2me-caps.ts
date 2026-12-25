@@ -64,3 +64,17 @@ export function leafCap(c: LeafCap | null, rubricClass: string | undefined): num
 	if (rubricClass === 'moderate-hard' || (rubricClass === 'hard' && c.hard)) return c.high.cap;
 	return null;
 }
+
+/** Each leaf's own cap in a trial, by leaf id: the trial's cap for the leaf's class (its tasks' label rubric_class).
+ * Empty without a cap in tokens; a leaf whose tasks name no class has none. */
+export function leafCaps(c: LeafCap | null, trial: string, tasks: { labels: Record<string, string> }[]): Map<string, number> {
+	const caps = new Map<string, number>();
+	if (!c || c.unit !== 'tokens') return caps;
+	for (const x of tasks) {
+		if (x.labels.trial !== trial || !x.labels.leaf || !x.labels.rubric_class) continue;
+		const cap = leafCap(c, x.labels.rubric_class);
+		if (cap === null) caps.delete(x.labels.leaf);
+		else caps.set(x.labels.leaf, cap);
+	}
+	return caps;
+}

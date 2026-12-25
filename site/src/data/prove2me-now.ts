@@ -15,7 +15,7 @@ import { esc } from './html';
 import { day, submissionText, theoremURL, trialQueue, type CurrentDoc, type TasksView } from './prove2me-current';
 import { leafTokensText, liveLeaves, taskTableHTML, type LiveLeaf } from './prove2me-live';
 import { OVER_CAP_NOTE, leafNumsHTML, leafPlan, leafPlanHTML, type LeafPlan } from './prove2me-outlines';
-import { capOf, leafCap } from './prove2me-caps';
+import { capOf, leafCaps } from './prove2me-caps';
 import { texText } from './tex-text';
 import { lazyHTML, leafIdHTML } from './prove2me-view';
 import { nowDocs, type Records } from './prove2me-records';
@@ -63,7 +63,8 @@ export const nowAll = (doc: CurrentDoc | null, live: Records | null) => [...nowD
 
 export const isBenchDoc = (d: CurrentDoc) => d.schema === 'bench';
 
-/** "Working on now"'s lines a block at most on the prove2me page (compact), so the page does not grow with a campaign. */
+/** "Working on now"'s lines a block at most on the prove2me page (compact) until a reader asks for the rest, so the
+ * page does not grow with a campaign. */
 export const NOW_CAP = 8;
 
 /** A block's head line. */
@@ -92,6 +93,10 @@ export interface NowCtx {
 	 * it every row's are. The page draws them for the rows that are open only (2026-11-28), the rest when opened
 	 * (nowLeafPartsHTML); the record page draws them all. */
 	full?: (trial: string, alias: string) => boolean;
+	/** In the browser, with compact: a block's leaves past NOW_CAP can be shown in place, and whether they are for the
+	 * block of this trial's id. The link to the rest is then a button that shows or hides them. Without it (the build)
+	 * the rest is a link. */
+	rest?: (trial: string) => boolean;
 }
 
 /** A leaf's short title for its row: prove2me's title in plain text, cut to `max` characters; else its Lean name. */
@@ -184,19 +189,21 @@ function blockHTML(doc: CurrentDoc, tasks: TasksView, ctx: NowCtx, taken: Set<st
 		...doc.leaves.map((l) => ({ l, x: live.find((x) => x.leaf === l.alias) })),
 		...live.filter((x) => !doc.leaves.some((l) => l.alias === x.leaf)).map((x) => ({ l: undefined, x })),
 	];
-	// compact (the prove2me page): at most NOW_CAP lines a block, the leaves at work first, the rest a link to the
-	// trial's row (every leaf, a line each) or, for a bench, to the record page
+	// compact (the prove2me page): at most NOW_CAP lines a block, the leaves at work first. The rest is a link to the
+	// trial's row (every leaf, a line each) or, for a bench, to the record page; in the browser (ctx.rest) a button
+	// that shows them here, under the first lines, as the same lines
 	const more = ctx.compact ? Math.max(0, rows.length - NOW_CAP) : 0;
+	const open = more > 0 && !!ctx.rest?.(t.id);
 	if (more) {
 		const rank = (s: string | undefined) => (s === 'running' ? 0 : s === 'queued' ? 1 : 2);
-		rows = rows.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r.x?.state) - rank(b.r.x?.state) || a.i - b.i).slice(0, NOW_CAP).sort((a, b) => a.i - b.i).map((a) => a.r);
+		const order = rows.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r.x?.state) - rank(b.r.x?.state) || a.i - b.i);
+		const inOrder = (xs: typeof order) => xs.sort((a, b) => a.i - b.i).map((a) => a.r);
+		rows = [...inOrder(order.slice(0, NOW_CAP)), ...(open ? inOrder(order.slice(NOW_CAP)) : [])];
 	}
 	// a leaf's cap: the trial's (its campaign's text) for the leaf's class (its tasks' label rubric_class); none for a
 	// bench, a calibration leaf, or a trial whose record states its cap in another unit or not at all
-	const trialCap = isBenchDoc(doc) ? null : capOf(t.description);
-	const classOf = new Map<string, string>();
-	if (trialCap) for (const x of tasks.tasks) if (x.labels.trial === t.id && x.labels.leaf && x.labels.rubric_class) classOf.set(x.labels.leaf, x.labels.rubric_class);
-	const capFor = (l: CurrentDoc['leaves'][number] | undefined) => (l ? leafCap(trialCap, classOf.get(l.id)) : null);
+	const caps = leafCaps(isBenchDoc(doc) ? null : capOf(t.description), t.id, tasks.tasks);
+	const capFor = (l: CurrentDoc['leaves'][number] | undefined) => (l ? caps.get(l.id) ?? null : null);
 	const items = rows.map(({ l, x }) => leafHTML(doc, l, x, ctx, taken, capFor(l)));
 	const over = rows.some(({ l, x }) => {
 		const c = capFor(l);
@@ -204,7 +211,15 @@ function blockHTML(doc: CurrentDoc, tasks: TasksView, ctx: NowCtx, taken: Set<st
 	});
 	if (more) {
 		const href = isBenchDoc(doc) ? '/science/prove2me/record/#working-on-now' : `#trial-${t.number}`;
-		items.push(`<li class="now-more-leaves" data-now-more="${more}"><a href="${esc(href)}">+${more} more ${more === 1 ? 'leaf' : 'leaves'} in ${esc(isBenchDoc(doc) ? benchName(t.id) : `trial ${t.number}`)} →</a></li>`);
+		const where = isBenchDoc(doc) ? benchName(t.id) : `trial ${t.number}`;
+		const text = `+${more} more ${more === 1 ? 'leaf' : 'leaves'} in ${where}`;
+		items.push(
+			`<li class="now-more-leaves" data-now-more="${more}"${open ? ' data-now-rest' : ''}>` +
+				(ctx.rest
+					? `<button type="button" data-now-toggle="${esc(t.id)}" aria-expanded="${open}">${esc(open ? `Show the first ${NOW_CAP} leaves only` : text)}</button>`
+					: `<a href="${esc(href)}">${esc(text)} →</a>`) +
+				`</li>`,
+		);
 	}
 	// the trial's submissions of leaves it does not list (a leaf closed by reuse while the trial was prepared)
 	const others = doc.submissions.filter((s) => !doc.leaves.some((l) => l.id === s.leaf));

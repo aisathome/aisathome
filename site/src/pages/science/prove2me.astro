@@ -18,7 +18,8 @@
 //
 // Fixed size (2026-11-29): the page went over its budget as campaigns and proofs accrued. Every leaf tried or queued now
 // has its own page (/science/prove2me/theorems/<leaf>/, prove2me-leaf.ts) with its runs, outlines, holes and tasks;
-// here a leaf is one line that links there ("Working on now", at most eight a campaign; a trial's list), a trial's row
+// here a leaf is one line that links there ("Working on now", at most eight a campaign until a reader asks for the
+// rest, which the browser draws from the gateway's records; a trial's list), a trial's row
 // opens to its facts and list drawn when it opens, the submissions are the newest five (all of them on the record
 // page), and the chart's table of numbers is a link. tests/prove2me-size.test.ts holds it to that.
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
@@ -92,7 +93,7 @@ const stRows = String(statusRows(st));
 			<div class="p2m-bar" data-st-bar set:html={bar.bar} />
 			<div class="p2m-qlabels" data-st-qlabels set:html={bar.labels} />
 			<ul class="p2m-legend">
-				<li><span class="sw q-running" />running</li>
+				<li><span class="sw q-running" />in progress</li>
 				<li><span class="sw q-queued" />waiting</li>
 			</ul>
 		</div>
@@ -103,6 +104,7 @@ const stRows = String(statusRows(st));
 				<tbody data-st-rows set:html={stRows} />
 			</table>
 		</div>
+		<p class="p2m-st-queue" data-st="progress" hidden={!stx.progress}>{stx.progress}</p>
 		<dl class="p2m-st-nums">
 			<div data-num="nodes" hidden><dt>nodes online (whole network)</dt><dd /></div>
 			<div data-num="slots" hidden><dt>GPU slots busy now</dt><dd /></div>
@@ -584,6 +586,7 @@ const stRows = String(statusRows(st));
 		set('head', tx.head);
 		set('cap', tx.cap);
 		set('queue', tx.queue);
+		set('progress', tx.progress);
 		set('updated', tx.updated);
 		// the whole queue: a part per benchmark and per trial (its running tasks, then its waiting ones), its name under it
 		const bar = queueBarHTML(v);
@@ -695,21 +698,27 @@ const stRows = String(statusRows(st));
 		for (const c of live?.campaigns ?? []) for (const i of c.items) if (i.title) t[i.id] = i.title;
 		return t;
 	};
+	// The blocks whose leaves past the first lines a reader asked for ("+N more leaves in trial X"), by the trial's id:
+	// they are drawn in place as the same lines, from the same records, and stay shown over the minute's refresh.
+	const nowRest = new Set<string>();
+	let nowShown: [CurrentDoc | null, Records | null, TasksView] | null = null;
 	const showNow = (doc: CurrentDoc | null, live: Records | null, tasks: TasksView) => {
 		const docs = nowAll(doc, live);
 		if (!nowBox || !docs.length) return;
+		nowShown = [doc, live, tasks];
 		const trialsShown = docs.filter((d) => !isBenchDoc(d));
 		const newest = trialsShown[trialsShown.length - 1];
 		const probes = nowBox.querySelector<HTMLElement>('[data-now-probes]')!;
 		const runs = live && recordsKnown ? allRuns(recordsKnown.history, live) : [];
 		const earlier = (leaf: string, n: number) => [...new Set(runs.filter((r) => r.leaf === leaf && r.trial < n).map((r) => r.trial))].sort((a, b) => a - b);
 		const tpl = document.createElement('template');
-		const ctx: NowCtx = { theorems: known.theorems, reuses: known.reuses, titles: titlesOf(live), earlier, accepted: acceptedNow };
-		// the leaf's link the reader is on keeps the focus
+		const ctx: NowCtx = { theorems: known.theorems, reuses: known.reuses, titles: titlesOf(live), earlier, accepted: acceptedNow, rest: (trial) => nowRest.has(trial) };
+		// the leaf's link the reader is on keeps the focus, and so does a block's button for the rest of its leaves
 		const focusKey = (() => {
 			const a = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-p2m-now] a[data-leaf-link]');
 			return a ? `${a.closest<HTMLElement>('[data-now-trial]')?.dataset.nowTrial}|${a.getAttribute('href')}` : '';
 		})();
+		const focusToggle = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-p2m-now] [data-now-toggle]')?.dataset.nowToggle;
 		// every value escaped (prove2me-now.ts); one line per leaf, linking to its page (2026-11-29)
 		setHTML(tpl, trusted(nowBlocksHTML(docs, tasks, { ...ctx, compact: true })));
 		const blocks = [...tpl.content.children] as HTMLElement[];
@@ -726,6 +735,8 @@ const stRows = String(statusRows(st));
 			nowBox.querySelectorAll<HTMLElement>('a[data-leaf-link]').forEach((a) => {
 				if (`${a.closest<HTMLElement>('[data-now-trial]')?.dataset.nowTrial}|${a.getAttribute('href')}` === focusKey) a.focus({ preventScroll: true });
 			});
+		if (focusToggle !== undefined)
+			[...nowBox.querySelectorAll<HTMLElement>('[data-now-toggle]')].find((b) => b.dataset.nowToggle === focusToggle)?.focus({ preventScroll: true });
 		asof.hidden = false;
 		const own = docs.filter((d) => d.schema !== 'campaign' && !isBenchDoc(d));
 		asof.textContent = !own.length
@@ -736,6 +747,19 @@ const stRows = String(statusRows(st));
 		nowBox.dataset.status = (newest ?? docs[0]).trial.status;
 		markLeaf();
 	};
+	// A block's button for the rest of its leaves: shows them under the first lines, or hides them again (the blocks are
+	// drawn again from the records they were last drawn from). Until the first read the rest is a link to the trial's row.
+	nowBox?.addEventListener('click', (e) => {
+		const b = (e.target as Element | null)?.closest<HTMLElement>('[data-now-toggle]');
+		const trial = b?.dataset.nowToggle;
+		if (!b || trial === undefined || !nowShown) return;
+		if (!nowRest.delete(trial)) nowRest.add(trial);
+		// hidden again, the button would be far above where the reader clicked: it stays where it is on the screen
+		const top = b.getBoundingClientRect().top;
+		showNow(...nowShown);
+		const again = [...nowBox.querySelectorAll<HTMLElement>('[data-now-toggle]')].find((x) => x.dataset.nowToggle === trial);
+		if (again && !nowRest.has(trial)) window.scrollBy(0, again.getBoundingClientRect().top - top);
+	});
 	// "Every leaf": the scorecard, the filters and the list from the records (trials 1 to 5 the build's); the reader's
 	// filter and sort stay (a filter whose value is gone falls back to all).
 	let reapplyLeaves = () => {};
