@@ -146,6 +146,7 @@ type opsData struct {
 	CheckMode   string
 	HostClasses []opsHostClass // the checks above and the model check by host class (hostclass)
 	Funnel      *opsFunnel     // from a visit to a node connecting, per day (funnel.go)
+	Heartbeats  []opsHeartbeat // the project's scheduled jobs' heartbeats (campaigns_http.go)
 }
 
 // opsModelCheck is the model check card (modelcheck.go).
@@ -534,6 +535,7 @@ func (g *Gateway) opsData(project string, now time.Time) opsData {
 			Discarded: share(c.Discarded, c.Answers), Degenerate: share(c.Degenerate, c.Answers)})
 	}
 	g.opsTasks(&d, project, now)
+	d.Heartbeats = g.sciAPI.opsHeartbeats(project, now)
 	d.Rules = opsRulesCard(g.rules, g.cfg.Verify, g.tok != nil, g.mc, d.Nodes, nil, now)
 	d.ModelCheck = g.opsModelCheck(connected, now)
 	if g.mc != nil && g.mc.capCfg != nil {
@@ -755,6 +757,11 @@ var opsTmpl = newPage("ops", template.FuncMap{
 <div class="kvs"><span>CI back-off: <strong>{{if and .CI .CI.Pause}}on{{else}}off{{end}}</strong>{{if and .CI .CI.Pause}}{{with $.CISince}}, since {{.}}{{end}}{{end}}</span>
 {{with $.CIReasons}}<span class="mut small">{{.}}</span>{{end}}</div></div>
 {{end}}
+{{if .Heartbeats}}<div class="card" id="heartbeats"><h2>Heartbeats</h2>
+<p class="mut small">The latest heartbeat of each of the project's scheduled jobs. A watched one (the project's <code>heartbeats</code>) raises a warning, and mails its address, while it is late or reports a low lead with no campaign created since.</p>
+<div class="table-wrap"><table><tr><th>Name</th><th>Received</th><th>Decision</th><th>Reason</th><th class="num">Lead</th><th>Watched</th></tr>
+{{range .Heartbeats}}<tr{{if .Warn}} class="warn"{{end}} data-heartbeat="{{.Name}}"><td data-label="Name"><code>{{.Name}}</code></td><td data-label="Received">{{.Age}}</td><td data-label="Decision">{{.Decision}}</td>
+<td data-label="Reason">{{.Reason}}</td><td data-label="Lead" class="num">{{.LeadH}}</td><td data-label="Watched">{{if .Watch}}{{.Watch}}{{else}}<span class="mut">no</span>{{end}}</td></tr>{{end}}</table></div></div>{{end}}
 <div class="card" id="attempts"><h2>Attempts running</h2>
 {{if .Running}}<div class="table-wrap"><table><tr><th>Attempt</th><th>State</th><th class="num">Steps</th><th class="num">Minutes</th><th class="num">Min/step</th><th class="num">Cache hit</th><th>Node</th><th class="num">Interr.</th><th>Last activity</th><th>ETA</th></tr>
 {{range .Running}}<tr{{if .Warn}} class="warn"{{end}} data-attempt="{{.Attempt}}"><td data-label="Attempt"><code>{{.Attempt}}</code>{{if .TaskType}} <span class="mut small">{{.TaskType}}{{with .Size}} {{.}}{{end}}</span>{{end}}{{if .Round}} <span class="mut small">follow-up {{.Round}}</span>{{end}}</td>

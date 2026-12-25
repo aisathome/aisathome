@@ -1,7 +1,10 @@
 // Health warnings for the operations page: computed from a project's latest runner
 // status (projstatus.go) and the gateway's own data each time they are shown, so a warning
-// clears as soon as its cause is gone. No push: the page (/account/ops) shows them at the top,
-// and the runner's daily summary lists them (GET /v1/projects/<id>/status).
+// clears as soon as its cause is gone. The page (/account/ops) shows them at the top, and the
+// runner's daily summary lists them (GET /v1/projects/<id>/status). No push, with one exception
+// that a project turns on in its config: a watched heartbeat (projects[].heartbeats,
+// campaigns_http.go) also mails its notify address when its warning starts, once a day while it
+// holds, and when it clears.
 //
 // SPDX-License-Identifier: Apache-2.0
 package gateway
@@ -49,6 +52,7 @@ const (
 	ruleCandidate    = "candidate-waiting"
 	ruleStatusStale  = "status-stale"
 	ruleStatusAbsent = "no-status"
+	ruleHeartbeat    = "heartbeat" // a watched heartbeat is late or low (campaigns_http.go)
 )
 
 func mins(d time.Duration) string {
@@ -161,5 +165,6 @@ func holdWarnings(holds []NodeHold) []healthWarning {
 func (g *Gateway) healthOf(id string, now time.Time) []healthWarning {
 	c, online, why := g.serveCapacity(now)
 	out := append(holdWarnings(g.holds()), capacityWarning(c, online, why)...)
-	return append(out, health(g.pstatus.get(id), online, now)...)
+	out = append(out, health(g.pstatus.get(id), online, now)...)
+	return append(out, g.sciAPI.heartbeatWarnings(id, now)...)
 }

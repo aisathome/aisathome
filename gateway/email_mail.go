@@ -1,5 +1,7 @@
 // The sign-in mail and its delivery: one plain multipart (text and HTML) message, no images,
-// no tracking, sent over SMTP with STARTTLS required, from a queue after the HTTP answer.
+// no tracking, sent over SMTP with STARTTLS required, from a queue after the HTTP answer. The
+// same server sends the plain-text mails: ban notices (bannotice.go) and heartbeat incidents
+// (campaigns_http.go).
 //
 // SPDX-License-Identifier: Apache-2.0
 package gateway
@@ -16,12 +18,15 @@ import (
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
+	"net/mail"
 	"net/smtp"
 	"net/textproto"
 	"strconv"
 	"strings"
 	texttemplate "text/template"
 	"time"
+
+	"github.com/aisathome/aisathome/gateway/internal/heartbeat"
 )
 
 const (
@@ -122,6 +127,38 @@ func (e *emailSignIn) deliver(ctx context.Context, to string, msg []byte) error 
 	}
 	c.Quit() // the server took the mail with its answer to the data: a QUIT that fails changes nothing
 	return nil
+}
+
+// plainMessage builds a plain-text mail, no tracking (a ban notice, a heartbeat's mail). The subject
+// is the caller's own text, never a client's: it must hold no line break.
+func plainMessage(from *mail.Address, to, subject, text string, now time.Time) []byte {
+	id := make([]byte, 16)
+	rand.Read(id)
+	domain := from.Address[strings.LastIndexByte(from.Address, '@')+1:]
+	hdr := []string{
+		"From: " + from.String(),
+		"To: <" + to + ">",
+		"Subject: " + strings.NewReplacer("\r", " ", "\n", " ").Replace(subject),
+		"Date: " + now.UTC().Format(time.RFC1123Z),
+		"Message-ID: <" + hex.EncodeToString(id) + "@" + domain + ">",
+		"MIME-Version: 1.0",
+		"Auto-Submitted: auto-generated",
+		"Content-Type: text/plain; charset=utf-8",
+		"Content-Transfer-Encoding: quoted-printable",
+	}
+	var b bytes.Buffer
+	b.WriteString(strings.Join(hdr, "\r\n") + "\r\n\r\n")
+	qw := quotedprintable.NewWriter(&b)
+	qw.Write([]byte(strings.ReplaceAll(text, "\n", "\r\n")))
+	qw.Close()
+	return b.Bytes()
+}
+
+// sendHeartbeat mails a heartbeat incident's event to its rule's address, from the sign-in mail's
+// sender through its server (campaigns_http.go).
+func (e *emailSignIn) sendHeartbeat(ctx context.Context, ev heartbeat.Event) error {
+	subject, text := ev.Mail(e.site)
+	return e.deliver(ctx, ev.Notify, plainMessage(e.from, ev.Notify, subject, text, time.Now()))
 }
 
 type mailBody struct {

@@ -5,6 +5,7 @@
 package gateway
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/aisathome/aisathome/gateway/internal/failures"
 	"github.com/aisathome/aisathome/gateway/internal/guard"
+	"github.com/aisathome/aisathome/gateway/internal/heartbeat"
 	"github.com/aisathome/aisathome/gateway/internal/rulestats"
 	"github.com/aisathome/aisathome/gateway/internal/taskq"
 	"github.com/aisathome/aisathome/gateway/internal/tokenizer"
@@ -212,8 +214,15 @@ func New(cfg Config, log *slog.Logger) (*Gateway, error) {
 		return nil, err
 	}
 	// The science endpoints, once setup has opened the science database and the accounts.
+	beatsFile := ""
+	if cfg.StateDir != "" {
+		beatsFile = filepath.Join(cfg.StateDir, heartbeat.File)
+	}
 	g.sciAPI = &scienceAPI{host: g, log: log, projects: &g.projects, acfg: &g.acfg, accounts: g.accounts, tasks: g.tasks,
-		sci: g.sci, served: &g.served}
+		sci: g.sci, served: &g.served, beats: heartbeat.Open(beatsFile, g.start, log)}
+	if g.email != nil {
+		g.sciAPI.notice = g.email.sendHeartbeat
+	}
 	g.startBackground()
 	return g, nil
 }
@@ -356,6 +365,15 @@ func (g *Gateway) startBackground() {
 	g.every(interval(g.cfg.PilotLedgerEvery, pilotLedgerEvery), func() { ledgerFinalPilots(g) })
 	g.every(connectorRequestSweep, g.sweepRequests)
 	g.every(interval(g.cfg.CampaignSweepEvery, campaignSweepEvery), func() { g.sciAPI.sweepCampaigns(g.tasks.Now()) }) // campaign_auto_finish
+	// The heartbeats' watchdog (projects[].heartbeats); shutdown interrupts a mail it sends.
+	mailCtx, cancelMail := context.WithCancel(context.Background())
+	g.bg.Add(1)
+	go func() {
+		defer g.bg.Done()
+		<-g.stop
+		cancelMail()
+	}()
+	g.every(heartbeatSweepEvery, func() { g.sciAPI.sweepHeartbeats(mailCtx, time.Now()) })
 	if g.cfg.StateDir != "" {
 		g.every(saveEvery, func() {
 			if err := g.budget.save(); err != nil {

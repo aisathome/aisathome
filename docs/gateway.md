@@ -205,6 +205,7 @@ an account's budget, the lowest priority, and a cap on its share of the nodes:
 | `task_compact_days` | Days after a finished task's end until it is compacted (below), 1-3650; default 30. |
 | `public_links` | The https prefixes (each ending in `/`, at most 8) that the project's campaign items and external results may link to (below). None: they carry no links. |
 | `campaign_labels` | The task labels whose value is the id of the campaign a task belongs to, for campaign priority (below, "Campaign priority"): 1-4 label names, such as `["trial", "campaign"]`. None: `campaign_auto_finish`'s labels; without either, no task belongs to a campaign and every priority is 0. |
+| `heartbeats` | The heartbeats of the project's scheduled jobs that the gateway watches (below, "Heartbeats"): `[{"name": "replenish", "max_age": "36h", "min_lead_h": 6, "notify": "ops@example.org"}]`, at most 16. `name` as the job posts it; `max_age` a duration from `1m` to `720h`; `min_lead_h` optional; `notify` optional, one bare address. A bad name, duration or address stops the config from loading. None: nothing is watched. |
 | `campaign_auto_finish` | Finish the project's campaigns by themselves (below, "Campaigns that finish by themselves"): `{"labels": ["trial", "campaign"], "idle_hours": 6}`. `labels` (1-4 label names) are the task labels whose value is the id of the campaign a task belongs to; `idle_hours` (more than 0, at most 720; default 6) is how long its tasks must be idle; `keep_finished_roles` (at most 8 task roles, such as `["submit"]`) are roles whose new tasks never reopen a finished campaign. None: off, and campaigns end only when the project finishes them. |
 
 Before the typed task schema the gateway also ran TauCeti's review loop (`auto_rounds`, `review_loop`,
@@ -465,6 +466,7 @@ Writes take the project's own key (401 without one, 403 with another project's):
 
 ```
 PUT    /v1/projects/{id}/campaigns/{campaign}   create or replace the whole campaign: 201, or 200
+                                                 with If-None-Match: * only create: 201, or 412 when it exists
 PATCH  /v1/projects/{id}/campaigns/{campaign}   change the fields given; finish: {"status": "finished"}
 DELETE /v1/projects/{id}/campaigns/{campaign}   remove it (409 while results refer to it)
 POST   /v1/projects/{id}/results                create or update, by (source, external_id): 201, or 200
@@ -476,6 +478,12 @@ A result's `PATCH` takes `reuse` (an object, or `null`) and `labels` (the whole 
 its answer is `{"changed": ..., "result": ...}` without the external id. It corrects a result, or
 backfills `reuse` on results recorded before the field, without the service's id, which only the
 writer has.
+
+A `PUT` with `If-None-Match: *` creates and never replaces: when the campaign exists it answers
+412 Precondition Failed and changes nothing, even when the body is the same. The check and the insert
+are one transaction, so of two such creates at once exactly one gets 201. A scheduled job that posts a
+campaign under a name it computed uses it, so a second run never overwrites the first one's campaign.
+Any other `If-None-Match` value is refused (400); without the header a `PUT` replaces, as before.
 
 The writes are idempotent: the same body again answers 200 with `"created": false` (a result's
 `PATCH`: `"changed": false`) and changes nothing (not even `updated_at`). The rules for times: a campaign that becomes `running` gets
@@ -587,6 +595,52 @@ has (ended, not yet marked), which the next passes add again. Tasks are not in i
 failed read or write answers 503 "science records unavailable, try again" and logs `science
 database failed` with the operation, the project and the cause (a full disk, a damaged file), never
 a record's content.
+
+### Heartbeats
+
+A project's scheduled job (a cron that decides whether the queue needs a new campaign, for instance a
+trial replenisher run from CI) says that it ran, and what it decided, with a heartbeat:
+
+```
+POST /v1/projects/{id}/heartbeat   {"name": "replenish", "decision": "wait", "reason": "lead 9.5 h", "lead_h": 9.5, "next_check_s": 3600}
+```
+
+It takes the project's own key (401 without one, 403 with another project's), at most 4 KiB, and
+unknown fields are refused. `name` is 1-40 lower-case letters, digits or `-`; `decision` (required,
+at most 40 bytes) and `reason` (at most 300) are short text without control characters,
+key-shaped strings or email addresses (they go into the log and the mails); `lead_h` (hours of queued work the job measured, 0 to 100000) and
+`next_check_s` (when it runs next, 0 to 30 days) may be `null` or left out. The gateway keeps the
+latest heartbeat of each name with the time it got it, at most 16 names per project (409 beyond),
+one per name every 10 s (429 with `Retry-After`; a request older than the newest by less than that
+is refused the same way, so a heartbeat never replaces a newer one), in `state_dir/heartbeats.json`,
+so a restart keeps them. The answer is `{"stored": true, "saved": true, "heartbeat": {...}}`;
+`"saved": false` means the file write failed (logged): the heartbeat counts until a restart. An
+unreadable file is moved aside to `heartbeats.json.unreadable` (logged as an error) and the gateway
+starts without it. The operations page (`/account/ops`)
+shows them per project: name, when received, decision, reason, lead, and whether it is watched.
+
+A project's `heartbeats` (above) watches some of them. A watched heartbeat's rule fires when:
+
+- the last one is older than `max_age`, or none came: counted from the gateway's start (a restart
+  keeps the heartbeats it had, so it only restarts the count for one never received); or
+- `min_lead_h` is set, the last heartbeat's `lead_h` is below it, and no campaign of the project was
+  created since that heartbeat came (to the second). The job should post its heartbeat before it
+  creates the campaign it decided on; a lead the job did not measure (`null`) never fires this.
+
+While it fires, the project has a `heartbeat` health warning, as the other rules (shown on the
+operations page and given to the project's key by `GET /v1/projects/<id>/status`). Health warnings
+are otherwise pull-only; this is the one exception, and only for a rule with `notify`: the gateway
+checks the rules every minute and mails that address once when the warning starts, once a day while
+it holds, and once when it clears ("recovered"). The mail is plain text from the sign-in mail's sender
+through its server (`accounts.email`); without that, nothing is sent and the log says
+`heartbeat mail not sent`. Each mail goes out once: a failed send is logged and not tried again, and
+an open incident survives a restart (in the same file), so a restart sends no second "started" mail.
+An incident of a rule removed from the config ends without a mail. An incident of a heartbeat never
+received ends only when one comes (a restart's new count from the start is no recovery). When the
+science records cannot be read, the low-lead check is unknown: the warning says so and an incident
+stays as it is. The log says
+`heartbeat incident` when one starts or reminds and `heartbeat incident over` when it ends, with the
+project and the heartbeat's name, never the address.
 
 ## Public statistics
 
@@ -1930,6 +1984,7 @@ sign-in); the table shows them all. The sections above describe what each endpoi
 | DELETE | `/v1/projects/{id}/campaigns/{campaign}/priority` | the project's key, checked by the handler |
 | GET | `/v1/projects/{id}/campaigns/{campaign}/priority` | the project's key, checked by the handler |
 | PUT | `/v1/projects/{id}/campaigns/{campaign}/priority` | the project's key, checked by the handler |
+| POST | `/v1/projects/{id}/heartbeat` | the project's key, checked by the handler |
 | GET | `/v1/projects/{id}/priorities` | the project's key, checked by the handler |
 | GET | `/v1/projects/{id}/queue` | nothing before the handler (public, or the page checks the session itself) |
 | GET | `/v1/projects/{id}/results` | the project's key, checked by the handler |
