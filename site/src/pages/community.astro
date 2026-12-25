@@ -1,0 +1,85 @@
+---
+// /community/: the places where people around AIs@home talk, ask and report, and which one to use for what. Each
+// place stays where it is (the message boards on the BOINC site, Discord through the site's own /discord/); nothing
+// here is loaded live. The links are src/data/home.ts's. SPDX-License-Identifier: Apache-2.0
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { discordPath } from '../data/discord';
+import { feed } from '../data/devlog';
+import { links } from '../data/home';
+
+const contributing = `${links.github}/blob/main/CONTRIBUTING.md`;
+---
+
+<StarlightPage
+	frontmatter={{
+		title: 'Community',
+		tableOfContents: false,
+		head: [{ tag: 'title', content: 'AIs@home community: message boards, Discord, GitHub, Reddit' }],
+		description:
+			'Where people around AIs@home talk, ask and report: the BOINC message boards, Discord, GitHub, Reddit and email, and which one to use for what.',
+	}}
+>
+	<p>
+		Where people around AIs@home talk, ask and report. Each place stays where it is; this page tells you which one to
+		use.
+	</p>
+
+	<h2 id="where-to-go">Where to go for what</h2>
+	<table data-community-places>
+		<thead>
+			<tr><th>You want to</th><th>Go to</th><th>Good to know</th></tr>
+		</thead>
+		<tbody>
+			<tr data-place="boards">
+				<th scope="row">Get help with a task or a card, compare speed, credit and settings</th>
+				<td><a href={links.boards}>Message boards</a></td>
+				<td>On our BOINC site. Say which card, system and app version. Posting needs an account on the BOINC project</td>
+			</tr>
+			<tr data-place="discord">
+				<th scope="row">Chat with others, quick questions</th>
+				<td><a href={discordPath}>Discord</a></td>
+				<td>Live, but answers are hard to find again later</td>
+			</tr>
+			<tr data-place="issues">
+				<th scope="row">Report a bug or suggest a change</th>
+				<td><a href={links.issues}>GitHub Issues</a></td>
+				<td>Needs a GitHub account. Never paste node tokens, API keys or prompts you would not publish</td>
+			</tr>
+			<tr data-place="discussions">
+				<th scope="row">Ask or discuss in the open, next to the code</th>
+				<td><a href={links.discussions}>GitHub Discussions</a></td>
+				<td>Needs a GitHub account; the code is Apache-2.0</td>
+			</tr>
+			<tr data-place="follow">
+				<th scope="row">Follow the project</th>
+				<td><a href="/devlog/">Dev log</a> or <a href={links.reddit}>r/aisathome</a> on Reddit</td>
+				<td>The dev log has an <a href={feed.path}>RSS feed</a></td>
+			</tr>
+			<tr data-place="email">
+				<th scope="row">Write to us privately</th>
+				<td><a href={`mailto:${links.contact}`}>{links.contact}</a></td>
+				<td>Also for security problems, which do not belong in a public issue</td>
+			</tr>
+		</tbody>
+	</table>
+
+	<h2 id="message-boards">The message boards</h2>
+	<p>
+		The <a href={links.boards}>message boards</a> are part of our <a href={links.boincProject}>BOINC project</a>, and you read
+		and post there, not here. There are three: <strong>News</strong> (new app versions, outages, changes announced in
+		advance), <strong>Number crunching</strong> (credit, performance, GPUs and settings) and
+		<strong>Problems and questions</strong> (attaching, tasks that fail, anything that does not work).
+	</p>
+
+	<h2 id="who-runs-this">Who runs this</h2>
+	<p>
+		One maintainer, with volunteers who lend their GPUs. Non-commercial, open source, no token. Answers can take a
+		day, and this is an early experiment, so things break. <a href={links.mission}>Why we do this</a>
+	</p>
+
+	<h2 id="help-without-a-gpu">Help without a GPU</h2>
+	<p>
+		Test the installer, improve the docs, or read the proofs and tell us where a statement looks wrong.{' '}
+		<a href={contributing}>How to contribute code and docs</a>
+	</p>
+</StarlightPage>

@@ -413,13 +413,14 @@ def test_node_page_sections_and_the_update_notes(site_pages, dist_url):
 # ---- the footer and the about page
 
 def test_footer_docs_and_no_subreddit(site_pages, dist_url):
-    """The site footer (home, docs, dev log): Docs opens the docs index; no subreddit link. The dev log posts and the
-    about page still name it."""
+    """The site footer (home, docs, dev log): Docs opens the docs index and Community the community page; no subreddit
+    link. The dev log posts, the about page and the community page name it."""
     page = site_pages()
     for path in ("/", "/docs/", "/devlog/"):
         page.goto(dist_url + path)
         footer = page.locator(".site-footer")
         expect(footer.get_by_role("link", name="Docs")).to_have_attribute("href", "/docs/")
+        expect(footer.get_by_role("link", name="Community")).to_have_attribute("href", "/community/")
         expect(footer.locator('a[href*="reddit.com"]')).to_have_count(0)
 
 
@@ -438,6 +439,80 @@ def test_about_page_links_issues_not_discussions(site_pages, dist_url):
     item = page.locator(".sl-markdown-content li", has_text="Questions, ideas and bug reports")
     expect(item.get_by_role("link")).to_have_attribute("href", "https://github.com/aisathome/aisathome/issues")
     expect(page.locator('a[href*="/discussions"]')).to_have_count(0)
+
+
+BOARDS = "https://boinc.aisathome.org/aisathome/forum_index.php"
+
+
+def test_about_page_says_who_runs_it_and_where_the_community_is(site_pages, dist_url):
+    """Who runs it: one volunteer maintainer, and the company the terms name, without "no company" (the terms and the
+    privacy notice name one). Contact and community lists the message boards and Discord too, and the community page."""
+    page = site_pages()
+    page.goto(dist_url + "/about/")
+    main = page.locator(".sl-markdown-content")
+    expect(main).to_contain_text("One volunteer maintainer")
+    expect(main).to_contain_text("no investors, no token, no ads")
+    expect(main).to_contain_text("it does not run AIs@home as a business")
+    expect(main).not_to_contain_text("no company")
+    who = main.locator("p", has_text="holding company")
+    expect(who.get_by_role("link", name="terms of use")).to_have_attribute("href", "/about/terms/")
+    expect(main.get_by_role("link", name="message boards")).to_have_attribute("href", BOARDS)
+    expect(main.locator("li").get_by_role("link", name="Discord")).to_have_attribute("href", "/discord/")
+    expect(main.get_by_role("link", name="Community", exact=True)).to_have_attribute("href", "/community/")
+
+
+def test_community_page_links_every_place(site_pages, dist_url):
+    """/community/: one row per thing you may want, each with its place: the message boards on the BOINC site (the
+    forum index), Discord through the site's own /discord/ (never Discord itself), GitHub Issues and Discussions, the
+    subreddit, the dev log and its feed, and the contact address. The menu marks it; nothing is loaded from elsewhere."""
+    page = site_pages(width=1600)
+    asked = []
+    page.on("request", lambda r: asked.append(r.url))
+    page.goto(dist_url + "/community/")
+    expect(page.locator("h1")).to_have_text("Community")
+    rows = page.locator("[data-community-places] tbody tr")
+    expect(rows).to_have_count(6)
+    for place, name, href in [
+        ("boards", "Message boards", BOARDS),
+        ("discord", "Discord", "/discord/"),
+        ("issues", "GitHub Issues", "https://github.com/aisathome/aisathome/issues"),
+        ("discussions", "GitHub Discussions", "https://github.com/aisathome/aisathome/discussions"),
+        ("follow", "Dev log", "/devlog/"),
+        ("follow", "r/aisathome", REDDIT),
+        ("follow", "RSS feed", "/devlog/rss.xml"),
+        ("email", "contact@aisathome.org", "mailto:contact@aisathome.org"),
+    ]:
+        row = page.locator(f'[data-community-places] tr[data-place="{place}"]')
+        expect(row.get_by_role("link", name=name, exact=True)).to_have_attribute("href", href)
+    main = page.locator(".sl-markdown-content")
+    for a in main.get_by_role("link", name=re.compile("message boards", re.I)).all():
+        assert a.get_attribute("href") == BOARDS
+    expect(main.locator('a[href*="discord.gg"], a[href*="discord.com"]')).to_have_count(0)
+    expect(main).to_contain_text("no token")
+    expect(page.locator("header nav.top-links a[aria-current=page]")).to_have_text("Community")
+    elsewhere = [u for u in asked if not u.startswith((dist_url, "data:", "blob:"))]
+    assert not elsewhere, elsewhere
+
+
+def test_home_faq_and_boinc_page_link_the_message_boards(site_pages, dist_url):
+    """The home page's community links (message boards, Discord, the community page), the FAQ's BOINC answers and
+    /node/boinc/ all reach the message boards; the FAQ's first answer says GPUs, not one vendor's."""
+    page = site_pages()
+    page.goto(dist_url + "/")
+    links = page.locator("[data-home-community]")
+    expect(links.get_by_role("link", name="Message boards")).to_have_attribute("href", BOARDS)
+    expect(links.get_by_role("link", name="Discord")).to_have_attribute("href", "/discord/")
+    expect(links.get_by_role("link", name="All community places")).to_have_attribute("href", "/community/")
+    page.goto(dist_url + "/about/faq/")
+    main = page.locator(".sl-markdown-content")
+    expect(main.locator(f'a[href="{BOARDS}"]')).to_have_count(2)
+    expect(main).to_contain_text("on their own GPUs")
+    expect(main).not_to_contain_text("on their own NVIDIA GPUs")
+    page.goto(dist_url + "/node/boinc/")
+    main = page.locator(".sl-markdown-content")
+    expect(main.get_by_role("heading", name="Help and message boards")).to_be_visible()
+    expect(main.get_by_role("link", name="message boards", exact=True)).to_have_attribute("href", BOARDS)
+    expect(main.get_by_role("link", name="community page", exact=True)).to_have_attribute("href", "/community/")
 
 
 # ---- the live strip (a fixed /v1/stats)
@@ -487,9 +562,10 @@ def test_live_tokens_stat_and_its_note(site_pages, dist_url):
 
 # ---- the menu at every width (site/src/components/Header.astro, Sidebar.astro, HeaderLinks.astro): a phone menu
 # button on pages without a sidebar, the main links on top of the sidebar's menu, a Menu button between 50 and 72rem,
-# the links in the header from 72rem. (The gateway's own pages have their own menu.)
+# the links in the header from 72rem on pages without a sidebar and from 98rem on the others. (The gateway's own pages
+# have their own menu.)
 
-MENU = ["Chat", "Account", "Docs", "Run a node", "Network", "Science", "Dev log", "About"]
+MENU = ["Chat", "Account", "Docs", "Run a node", "Network", "Science", "Community", "Dev log", "About"]
 MENU_PAGES = ["/", "/network/", "/docs/", "/science/prove2me/", "/devlog/"]
 # The menu buttons: ours on pages without a sidebar, Starlight's (it opens the sidebar), the header's Menu (50 to 72rem).
 BUTTONS = ["details.phone-menu > summary", "button.sl-menu-button", "header .right-group details.nav-drop > summary"]
@@ -536,11 +612,28 @@ def test_a_tablet_has_a_menu_on_every_page(site_pages, dist_url, path):
 
 @pytest.mark.parametrize("path", MENU_PAGES)
 def test_a_desktop_shows_the_links_in_the_header(site_pages, dist_url, path):
-    """From 72rem the main links are in the header, with no menu button."""
-    page = site_pages(width=1400, height=844, scheme="dark")
+    """On a wide screen (1600 px) the main links are in the header, with no menu button; the home page, which has no
+    sidebar, shows them from 72rem."""
+    page = site_pages(width=1600 if path != "/" else 1160, height=844, scheme="dark")
     page.goto(dist_url + path)
     assert _visible_links(page) == MENU, f"{path}: the header's links"
     assert not [b for b in BUTTONS if page.locator(b).first.is_visible()], f"{path}: a menu button on a desktop"
+
+
+HEADER_RIGHT = """() => Math.max(...[...document.querySelectorAll('header.header *')]
+    .map((e) => e.getBoundingClientRect()).filter((b) => b.width > 0).map((b) => b.right))"""
+
+
+@pytest.mark.parametrize("width", [1160, 1280, 1400, 1440, 1560, 1600])
+@pytest.mark.parametrize("path", MENU_PAGES + ["/community/"])
+def test_the_header_fits_the_window(site_pages, dist_url, path, width):
+    """Between a small laptop and a wide screen nothing in the header reaches past the window's edge (with nine links
+    beside the search box it did, on pages with a sidebar, until the Menu button took over there), and the main links
+    are there: in the header, or behind the one Menu button."""
+    page = site_pages(width=width, height=844, scheme="dark")
+    page.goto(dist_url + path)
+    assert page.evaluate(HEADER_RIGHT) <= width, f"{path} at {width} px: the header is wider than the window"
+    assert (_visible_links(page) or _open_menu(page)) == MENU, f"{path} at {width} px: the main links"
 
 
 def test_the_menu_marks_the_current_section(site_pages, dist_url):

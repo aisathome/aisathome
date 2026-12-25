@@ -2,6 +2,9 @@
 // driver minimums come from node-release.ts, so a release changes them in one place.
 import { chatURL } from './site';
 
+// The BOINC project, as BOINC Manager's "Add project" takes it. Its message boards stay on the BOINC site.
+const boincProject = 'https://boinc.aisathome.org/aisathome/';
+
 export const links = {
 	chat: chatURL,
 	node: '/node/',
@@ -13,6 +16,9 @@ export const links = {
 	terms: '/about/terms/',
 	docs: '/docs/',
 	mission: '/about/',
+	community: '/community/',
+	boincProject,
+	boards: `${boincProject}forum_index.php`,
 	github: 'https://github.com/aisathome/aisathome',
 	issues: 'https://github.com/aisathome/aisathome/issues',
 	discussions: 'https://github.com/aisathome/aisathome/discussions',
@@ -40,7 +46,7 @@ export const nodeBlock = {
 	// The other way in: the BOINC project (its URL, as BOINC Manager takes it), on /node/boinc/.
 	boincLead: 'Already run BOINC?',
 	boincText: 'AIs@home is a BOINC project too: in BOINC Manager, add the project',
-	boincURL: 'https://boinc.aisathome.org/aisathome/',
+	boincURL: boincProject,
 	boincLink: 'Run AIs@home in BOINC',
 };
 

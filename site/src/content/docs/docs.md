@@ -27,6 +27,7 @@ description: "Every AIs@home doc in one place: the chat, the OpenAI-compatible A
 
 - [Mission](/about/): why this exists, and who runs it.
 - [FAQ](/about/faq/): what AIs@home is, cost, privacy, the model, GPUs, BOINC.
+- [Community](/community/): the message boards, Discord, GitHub, Reddit and email, and which to use for what.
 - [Privacy](/about/privacy/): what happens to your messages, and what is kept.
 - [Terms of use](/about/terms/)
 
