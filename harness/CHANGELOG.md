@@ -44,6 +44,14 @@ From here a check in CI (`scripts/harness_version.py`) fails when the package di
   order is the old one. `QueueClient` gets `priorities`, `campaign_priority`, `set_campaign_priority`,
   `clear_campaign_priority` and `set_order`, and `python -m aisathome_harness.queuectl` is their command line.
 
+### Changed
+
+- **The slot gate asks for the queued and leased tasks only.** `SlotGate` and `spare_capacity` listed every task
+  of the project at each poll, the finished ones too, which they never read: a list that grows with every task
+  the project ever had, fetched by every waiting worker once a poll. They now ask the gateway for
+  `state=queued,leased` (`slotgate.LIVE_STATES`). The gate's answers are the same, also against a gateway that
+  ignored the filter. A client of one's own whose `list()` takes no `state` is still asked for the whole list.
+
 ## [0.4.2] - unreleased
 
 The slot gate tells the gateway when its worker waits for a model slot, so the gateway's pilot demand counts that
