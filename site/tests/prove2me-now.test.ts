@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fixture from './fixtures/prove2me-records-2026-11-18.json';
 import type { PublicTask } from '../src/data/prove2me-current';
 import { parseCampaigns, parseResults, type Records } from '../src/data/prove2me-records';
-import { benchDocs, nowAll, nowBlocksHTML, nowHead, shortTitle } from '../src/data/prove2me-now';
+import { NOW_CAP, benchDocs, nowAll, nowBlocksHTML, nowHead, shortTitle } from '../src/data/prove2me-now';
 import { holesDone } from '../src/data/prove2me-outlines';
 
 const records = (): Records => ({
@@ -118,4 +118,60 @@ test('a short title: prove2me’s title without TeX, cut; else the Lean name', (
 		}),
 		{ solved: 1, total: 2, text: '1 of 2 holes solved' },
 	);
+});
+
+test('the leaves past the first lines: a link in the build, in the browser a button that shows them in place as the same lines', () => {
+	const live = records();
+	const [doc] = nowAll(null, live);
+	// trial 8 with five leaves more than its six, none started: eleven, three past the first lines
+	const extra = Array.from({ length: 5 }, (_, i) => ({ id: `p2m-0000a${i}`, alias: `X0${i}`, role: 'open' as const, theorem: `E2e.<extra>_${i}`, url: '' }));
+	const big = { ...doc, leaves: [...doc.leaves, ...extra] };
+	const more = big.leaves.length - NOW_CAP;
+	const lines = (html: string) => [...html.matchAll(/<li [^>]*data-current-leaf="([^"]+)"[^>]*>.*?<\/li>/gs)];
+	const ctl = (html: string) => /<li class="now-more-leaves".*?<\/li>/.exec(html)![0];
+	// the build: the first lines and a link to the trial's row
+	const built = nowBlocksHTML([big], live.tasks, { compact: true });
+	assert.equal(lines(built).length, NOW_CAP);
+	assert.equal(ctl(built), `<li class="now-more-leaves" data-now-more="${more}"><a href="#trial-8">+${more} more leaves in trial 8 →</a></li>`);
+	// the browser, not asked: the same lines, the link a button
+	const closed = nowBlocksHTML([big], live.tasks, { compact: true, rest: () => false });
+	assert.deepEqual(lines(closed).map((m) => m[0]), lines(built).map((m) => m[0]));
+	assert.equal(ctl(closed), `<li class="now-more-leaves" data-now-more="${more}"><button type="button" data-now-toggle="t8" aria-expanded="false">+${more} more leaves in trial 8</button></li>`);
+	// asked for this trial: the first lines as they were, then the rest in the trial's order, each the same line it
+	// would have among the first; the button hides them again
+	const asked: string[] = [];
+	const open = nowBlocksHTML([big], live.tasks, { compact: true, rest: (t) => (asked.push(t), t === 't8') });
+	assert.deepEqual(asked, ['t8']);
+	assert.deepEqual(lines(open).slice(0, NOW_CAP).map((m) => m[0]), lines(built).map((m) => m[0]));
+	const first = new Set(lines(built).map((m) => m[1]));
+	assert.deepEqual(lines(open).slice(NOW_CAP).map((m) => m[1]), big.leaves.map((l) => l.alias).filter((a) => !first.has(a)));
+	assert.equal(lines(open).length, big.leaves.length);
+	for (const m of lines(open).slice(NOW_CAP)) assert.match(m[0], /^<li [^>]*><p class="now-row now-line"[^>]*><span class="leaf">.*<span class="now-nums">.*<\/span><\/p><\/li>$/s);
+	assert.equal(ctl(open), `<li class="now-more-leaves" data-now-more="${more}" data-now-rest><button type="button" data-now-toggle="t8" aria-expanded="true">Show the first ${NOW_CAP} leaves only</button></li>`);
+	assert.ok(open.indexOf('now-more-leaves') > open.lastIndexOf('data-current-leaf='), 'the button is under the last line');
+	// every value escaped, in the lines shown on request too
+	assert.ok(open.includes('E2e.&lt;extra&gt;_4') && !open.includes('<extra>'));
+	// a block within the first lines has no button, asked or not; the record page (not compact) draws every leaf
+	assert.doesNotMatch(nowBlocksHTML([doc], live.tasks, { compact: true, rest: () => true }), /now-more-leaves|data-now-toggle/);
+	const record = nowBlocksHTML([big], live.tasks, { rest: () => true });
+	assert.equal(lines(record).length, big.leaves.length);
+	assert.doesNotMatch(record, /now-more-leaves|data-now-toggle/);
+});
+
+test('the leaves shown on request: their cap as the first lines’, and the footnote when one of them is above it', () => {
+	const live = records();
+	const text = 'Trial 8 runs 6 leaves: 0 easy or moderate with a hard cap of 360,000 completion tokens a leaf and 6 moderate-hard with a hard cap of 450,000.';
+	live.campaigns = live.campaigns.map((c) => (c.id === 't8' ? { ...c, text } : c));
+	// N12 is proved (652,148 output tokens, above 450,000). With eight leaves not started listed before it, it is past
+	// the first lines: those are the four leaves at work and the first four of the others
+	for (const t of live.tasks.tasks) if (t.labels.trial === 't8' && t.labels.alias === 'N12') t.labels.rubric_class = 'moderate-hard';
+	const [doc] = nowAll(null, live);
+	const n12 = doc.leaves.find((l) => l.alias === 'N12')!;
+	const extra = Array.from({ length: NOW_CAP }, (_, i) => ({ id: `p2m-0000b${i}`, alias: `Y0${i}`, role: 'open' as const, theorem: `E2e.first_${i}`, url: '' }));
+	const big = { ...doc, leaves: [...extra, ...doc.leaves.filter((l) => l !== n12), n12] };
+	const closed = nowBlocksHTML([big], live.tasks, { compact: true, rest: () => false });
+	assert.doesNotMatch(closed, /data-current-leaf="N12"|data-now-over/);
+	const open = nowBlocksHTML([big], live.tasks, { compact: true, rest: () => true });
+	assert.match(open, /data-current-leaf="N12".*?data-now-output="652148" data-now-cap="450000" data-over>/s);
+	assert.equal((open.match(/data-now-over/g) ?? []).length, 1);
 });

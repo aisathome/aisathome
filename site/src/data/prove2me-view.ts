@@ -7,7 +7,7 @@
 import { esc } from './html';
 import { FROZEN_THROUGH, day, hhmm, theoremURL } from './prove2me-current';
 import { fromStatic, leafDetail, leafOutcomeLabel, leafOutcomes, leafRoleLabel, taskTableHTML, type Outline, type StaticTask } from './prove2me-live';
-import { leafNumsHTML, leafPlan, leafPlanHTML } from './prove2me-outlines';
+import { OVER_CAP_NOTE, leafNumsHTML, leafPlan, leafPlanHTML } from './prove2me-outlines';
 import { attemptOf, provesLeaf } from './prove2me-outcomes';
 import type { Kpis, LeavesView, ScienceView, ScoreKey, SubRec, TrialDetail, TrialSum } from './prove2me-records';
 import { TOKENS_NOTE, shortSpan, tokCellHTML, tokCount, tokWords } from './prove2me-trials';
@@ -281,10 +281,14 @@ export function trialListHTML(d: TrialDetail, plans = true): string {
 		.map((l) => {
 			// as the build's earlier trials: the outcome first (the outline that proved it), the leaf's line under it
 			// a leaf still going says so in the word its line starts with (leafSummary: "Running" with a task running, else
-			// "Queued"), then what "Working on now" says of it: the holes solved and the output tokens so far (leafNumsHTML)
+			// "Queued"), then what "Working on now" says of it, from the same renderer (leafNumsHTML), a line each: the
+			// holes solved, and its output tokens so far against its cap where the trial's record gives one. The row says
+			// them once: the tokens' column (the table's last, past the edge of a narrow box) keeps the prompt tokens only
+			// (on a phone, where a cell says its column, "Tokens: 1.2 M prompt")
 			const going = l.reuse || l.proved ? null : /^(Running|Queued)/.exec(l.summary);
 			const res = l.reuse ? 'reused' : l.proved ? 'proved' : going ? 'running' : 'not_proved';
-			const nums = going ? leafNumsHTML(leafPlan(l.detail, [], l.reuse), l.detail, true) : [];
+			const nums = going ? leafNumsHTML(leafPlan(l.detail, [], l.reuse), l.detail, true, l.cap ?? null) : [];
+			const prompt = l.detail.computed - l.detail.output;
 			const outlines = new Set(l.detail.rows.map((r) => r.gen)).size;
 			const won = l.detail.rows.find((r) => provesLeaf(attemptOf(r)));
 			const word = { reused: 'Closed by reuse', proved: won && outlines > 1 ? `Proved with outline ${won.gen}` : 'Proved', running: going?.[1] ?? 'Running', not_proved: 'Not proved' }[res];
@@ -293,13 +297,17 @@ export function trialListHTML(d: TrialDetail, plans = true): string {
 				`<th scope="row">${leafIdHTML(l.id)}${l.alias && l.alias !== l.id ? `<span class="sub" data-alias title="The id the trials used">${esc(l.alias)}</span>` : ''}</th>` +
 				`<td class="thm">${link(l.url, l.theorem)}${l.title ? `<span class="sub">${esc(plainTitle(l.title))}</span>` : ''}</td>` +
 				`<td data-label="Kind">${esc(leafRoleLabel[l.role] ?? 'Open')}${l.earlier.length ? `<span class="sub">tried before in trial${l.earlier.length > 1 ? 's' : ''} ${esc(andList(l.earlier.map(String)))}</span>` : ''}</td>` +
-				`<td data-label="Result" class="result ${res === 'proved' ? 'proved' : res === 'not_proved' ? 'failed' : ''}" data-cell="result">${esc(word)}<span class="sub" data-leaf-line>${esc(l.summary)}</span>${nums.length ? `<span class="sub" data-leaf-now>${nums.join(' · ')}</span>` : ''}</td>` +
+				`<td data-label="Result" class="result ${res === 'proved' ? 'proved' : res === 'not_proved' ? 'failed' : ''}" data-cell="result">${esc(word)}<span class="sub" data-leaf-line>${esc(l.summary)}</span>${nums.map((n) => `<span class="sub" data-leaf-now>${n}</span>`).join('')}</td>` +
 				`<td data-label="Tasks" class="num">${l.detail.rows.length}<span class="sub">${outlines === 1 ? '1 outline' : `${outlines} outlines`}</span></td>` +
-				`<td data-label="Output tokens" class="num" data-cell="tokens">${tokCellHTML(l.detail.output, l.detail.computed - l.detail.output)}</td>` +
+				(going && l.detail.rows.length
+					? `<td data-label="Tokens" class="num" data-cell="tokens"><span class="sub" data-prompt="${prompt}">${tokCount(prompt)} prompt</span></td>`
+					: `<td data-label="Output tokens" class="num" data-cell="tokens">${tokCellHTML(l.detail.output, prompt)}</td>`) +
 				`</tr>`
 			);
 		})
 		.join('');
+	// a leaf still going above its cap is marked in its row: what the mark means, under the table
+	const over = d.leaves.some((l) => !l.reuse && !l.proved && /^(Running|Queued)/.test(l.summary) && l.cap != null && l.detail.output > l.cap);
 	const parts = d.leaves
 		.filter((l) => plans && l.detail.rows.length)
 		.map(
@@ -312,7 +320,8 @@ export function trialListHTML(d: TrialDetail, plans = true): string {
 		.join('');
 	return (
 		(rows
-			? `<div class="p2m-wrap not-content"><table class="p2m-table p2m-leaves"><thead><tr><th scope="col">Leaf</th><th scope="col">Theorem</th><th scope="col">Kind</th><th scope="col">Result</th><th scope="col" class="num">Tasks</th><th scope="col" class="num">Output tokens</th></tr></thead><tbody>${rows}</tbody></table></div>`
+			? `<div class="p2m-wrap not-content"><table class="p2m-table p2m-leaves"><thead><tr><th scope="col">Leaf</th><th scope="col">Theorem</th><th scope="col">Kind</th><th scope="col">Result</th><th scope="col" class="num">Tasks</th><th scope="col" class="num">Output tokens</th></tr></thead><tbody>${rows}</tbody></table></div>` +
+				(over ? `<p class="caps" data-trial-over>${esc(OVER_CAP_NOTE)}</p>` : '')
 			: '') +
 		(parts
 			? `<div class="p2m-trial-tasks not-content" data-p2m-trial-tasks="${d.sum.number}"><p class="caps">Each leaf’s outlines, newest first, with what became of every hole; under each, every task (outline, hole, try and assembly) with its counts, as in “Working on now”.</p>${parts}</div>`

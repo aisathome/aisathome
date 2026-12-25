@@ -9,11 +9,11 @@ import raw from '../src/data/science/prove2me.json';
 import fixture from './fixtures/prove2me-records-2026-11-18.json';
 import type { Prove2me } from '../src/data/prove2me';
 import type { PublicTask } from '../src/data/prove2me-current';
-import { capOf, capText, capWords, leafCap } from '../src/data/prove2me-caps';
-import { historyOf, nowDocs, parseCampaigns, parseResults, scienceView, type Records } from '../src/data/prove2me-records';
+import { capOf, capText, capWords, leafCap, leafCaps } from '../src/data/prove2me-caps';
+import { historyOf, nowDocs, parseCampaigns, parseResults, scienceView, trialDetails, type Records } from '../src/data/prove2me-records';
 import { nowBlocksHTML } from '../src/data/prove2me-now';
 import { OVER_CAP_NOTE, leafTokensHTML } from '../src/data/prove2me-outlines';
-import { trialSummaryHTML, trialsHeadHTML } from '../src/data/prove2me-view';
+import { trialListHTML, trialSummaryHTML, trialsHeadHTML } from '../src/data/prove2me-view';
 
 const h = historyOf(raw as unknown as Prove2me);
 const TOKENS = 'Trial 51 runs 30 leaves on scaffold v28: 5 easy or moderate with a hard cap of 360,000 completion tokens a leaf and 25 moderate-hard with a hard cap of 450,000 (converted at 3,000 completion tokens a budget-minute).';
@@ -105,6 +105,46 @@ test('"Working on now": a leaf with a known class shows its cap, the others none
 	// a trial capped in GPU-hours: no figure is converted to tokens
 	const gpu = records(GPU_H, classes);
 	assert.doesNotMatch(nowBlocksHTML(nowDocs(null, gpu), gpu.tasks, {}), /data-now-cap|data-now-over/);
+});
+
+test('a trial’s list: a leaf still going shows its line’s numbers, its tokens once and against its cap; over it, one footnote', () => {
+	// trial 8: N14 (running, 282,879 so far) and N13 (running, 1,114,649) get a class, and N12 (proved, 652,148) too
+	const id = (alias: string) => (fixture.tasks.tasks as unknown as PublicTask[]).find((t) => t.labels.trial === 't8' && t.labels.alias === alias)!.labels.leaf;
+	const classes = { [id('N14')]: 'moderate-hard', [id('N13')]: 'moderate-hard', [id('N12')]: 'easy' };
+	const list = (r: Records) => trialListHTML(trialDetails([], r, h).find((d) => d.sum.number === 8)!, false);
+	const r = records(TOKENS, classes);
+	assert.deepEqual([...leafCaps(capOf(TOKENS), 't8', r.tasks.tasks)].sort(), [[id('N12'), 360000], [id('N13'), 450000], [id('N14'), 450000]].sort());
+	assert.equal(leafCaps(capOf(GPU_H), 't8', r.tasks.tasks).size, 0);
+	const html = list(r);
+	const row = (alias: string, of = html) => new RegExp(`<tr data-leaf="${alias}" .*?</tr>`, 's').exec(of)![0];
+	const now = nowBlocksHTML(nowDocs(null, r), r.tasks, { compact: true });
+	const line = (alias: string) => new RegExp(`<li[^>]*data-current-leaf="${alias}".*?</li>`, 's').exec(now)![0];
+	// the same span as the leaf's line in "Working on now", under the leaf's line; the row says its output tokens once,
+	// and its tokens' column keeps the prompt tokens
+	for (const alias of ['N14', 'N13']) {
+		const span = /<span class="now-cap".*?<\/i><\/span><\/span>/.exec(line(alias))![0];
+		assert.ok(row(alias).includes(`<span class="sub" data-leaf-now>${span}</span></td>`), alias);
+		assert.equal((row(alias).match(/output tokens/g) ?? []).length, 1, `${alias}: its tokens once`);
+		assert.match(row(alias), /<td data-label="Tokens" class="num" data-cell="tokens"><span class="sub" data-prompt="\d+">[\d,.]+( M)? prompt<\/span><\/td><\/tr>$/);
+	}
+	assert.match(row('N14'), /data-now-output="282879" data-now-cap="450000">283,000 <span class="of">of 450,000 output tokens<\/span>/);
+	assert.match(row('N14'), /data-cell="result">Running<span class="sub" data-leaf-line>Running: outline 1, hole 2<\/span><span class="sub" data-leaf-now><span data-now-holes="0\/3">0 of 3 holes solved<\/span><\/span><span class="sub" data-leaf-now><span class="now-cap"/);
+	assert.match(row('N13'), /data-now-output="1114649" data-now-cap="450000" data-over>/);
+	// a finished leaf is as it was, whatever its class; a leaf going without a class has its tokens alone
+	assert.equal(row('N12'), row('N12', list(records('Trial 8 runs scaffold v9.'))));
+	assert.doesNotMatch(row('N12'), /data-now-/);
+	assert.match(row('N11'), /<span class="sub" data-leaf-now><span data-now-output="884365">884,000 output tokens so far<\/span><\/span><\/td>/);
+	// one footnote under the table for the leaf above its cap; none with no leaf above, no cap, or a cap in GPU-hours
+	assert.equal((html.match(/data-trial-over/g) ?? []).length, 1);
+	assert.ok(html.includes(`</table></div><p class="caps" data-trial-over>${OVER_CAP_NOTE}</p>`));
+	const calm = list(records(TOKENS, { [id('N14')]: 'moderate-hard', [id('N12')]: 'easy' }));
+	assert.match(calm, /data-now-cap="450000"/);
+	assert.doesNotMatch(calm, /data-trial-over|data-over/);
+	for (const text of ['Trial 8 runs scaffold v9.', GPU_H]) assert.doesNotMatch(list(records(text, classes)), /data-now-cap|data-trial-over|data-over/, text);
+	// a finished trial: no cap on any row, whatever its text and its tasks' classes
+	const ended = records(TOKENS, classes);
+	ended.campaigns = ended.campaigns.map((c) => (c.id === 't8' ? { ...c, status: 'finished' as const } : c));
+	assert.ok(trialDetails([], ended, h).find((d) => d.sum.number === 8)!.leaves.every((l) => l.cap === undefined));
 });
 
 test('no cap per task: a task’s own budget label shows nowhere', () => {

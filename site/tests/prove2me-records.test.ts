@@ -195,22 +195,31 @@ test('a trial’s list: generated facts, the campaign’s own text as plain text
 	assert.match(trialDetailHTML(ds[2]), /try 1: a sorry left; try 2 cancelled: outline abandoned after hole 1 failed/);
 	assert.doesNotMatch(trialDetailHTML(ds[2]), /closed by another task/);
 	assert.ok(n13.detail.rows.length > 5);
-	// a leaf still going (trial 8): under its line, what "Working on now" says of it, from the same renderer: the holes
-	// solved of its newest outline (none before an outline has holes) and the output tokens so far; with every open task
-	// waiting it reads "Queued". A finished leaf's cell is as it was, and so is every cell of a finished trial.
+	// a leaf still going (trial 8): under its line, what "Working on now" says of it, from the same renderer, a line
+	// each: the holes solved of its newest outline (none before an outline has holes) and the output tokens so far.
+	// The row says its output tokens once: the tokens' column keeps the prompt tokens. With every open task waiting it
+	// reads "Queued". A finished leaf's cells are as they were, and so is every cell of a finished trial.
+	const rowOf = (list: string, alias: string) => new RegExp(`<tr data-leaf="${alias}" .*?</tr>`, 's').exec(list)![0];
 	const cellOf = (list: string, alias: string) => new RegExp(`<tr data-leaf="${alias}" [^>]*data-outcome="(\\w+)">.*?data-cell="result">(.*?)</td>`, 's').exec(list)!.slice(1);
+	const tokOf = (list: string, alias: string) => /data-cell="tokens">(.*?)<\/td>/.exec(rowOf(list, alias))![1];
 	const l8 = trialListHTML(ds[2], false);
-	assert.deepEqual(cellOf(l8, 'N14'), ['running', 'Running<span class="sub" data-leaf-line>Running: outline 1, hole 2</span><span class="sub" data-leaf-now><span data-now-holes="0/3">0 of 3 holes solved</span> · <span data-now-output="282879">283,000 output tokens so far</span></span>']);
+	assert.deepEqual(cellOf(l8, 'N14'), ['running', 'Running<span class="sub" data-leaf-line>Running: outline 1, hole 2</span><span class="sub" data-leaf-now><span data-now-holes="0/3">0 of 3 holes solved</span></span><span class="sub" data-leaf-now><span data-now-output="282879">283,000 output tokens so far</span></span>']);
 	assert.deepEqual(cellOf(l8, 'N13'), ['running', 'Running<span class="sub" data-leaf-line>Running: outline 2 (being written)</span><span class="sub" data-leaf-now><span data-now-output="1114649">1.1 M output tokens so far</span></span>']);
-	assert.deepEqual(cellOf(l8, 'N11'), ['running', 'Queued<span class="sub" data-leaf-line>Queued: outline 2, holes 1, 2, 3, 4, 5, 6 and 7</span><span class="sub" data-leaf-now><span data-now-holes="0/7">0 of 7 holes solved</span> · <span data-now-output="884365">884,000 output tokens so far</span></span>']);
+	assert.deepEqual(cellOf(l8, 'N11'), ['running', 'Queued<span class="sub" data-leaf-line>Queued: outline 2, holes 1, 2, 3, 4, 5, 6 and 7</span><span class="sub" data-leaf-now><span data-now-holes="0/7">0 of 7 holes solved</span></span><span class="sub" data-leaf-now><span data-now-output="884365">884,000 output tokens so far</span></span>']);
 	assert.deepEqual(cellOf(l8, 'N12'), ['proved', 'Proved<span class="sub" data-leaf-line>Proved: outline 1 assembled</span>']);
-	assert.doesNotMatch(trialListHTML(d7, false) + trialListHTML(ds[0], false), /data-leaf-now|data-now-/);
-	// the two views never differ: each going leaf's numbers in the list are its line's in "Working on now"
+	assert.match(tokOf(l8, 'N12'), /^<span data-output="652148">652,000<\/span><span class="sub" data-prompt="\d+">[\d,.]+( M)? prompt<\/span>$/);
+	assert.doesNotMatch(trialListHTML(d7, false) + trialListHTML(ds[0], false), /data-leaf-now|data-now-|data-trial-over/);
+	// the two views never differ: each going leaf's numbers in the list are its line's in "Working on now"; and the
+	// row has its output tokens once, its prompt tokens in the tokens' column
 	const now = nowBlocksHTML(nowDocs(null, r), r.tasks, { compact: true });
 	for (const alias of ['N11', 'N13', 'N14', 'N15']) {
-		const nums = /<span class="sub" data-leaf-now>(.*?)<\/span><\/td>/.exec(new RegExp(`<tr data-leaf="${alias}" .*?</tr>`, 's').exec(l8)![0])![1].split(' · ');
+		const row = rowOf(l8, alias);
+		const nums = [...row.matchAll(/<span class="sub" data-leaf-now>(.*?<\/span>)<\/span>/g)].map((m) => m[1]);
 		const line = new RegExp(`<li[^>]*data-current-leaf="${alias}".*?</li>`, 's').exec(now)![0];
 		assert.equal(/<span class="now-nums">(.*?)<\/span><\/p>/.exec(line)![1], nums.join(''), alias);
+		assert.match(tokOf(l8, alias), /^<span class="sub" data-prompt="\d+">[\d,.]+( M)? prompt<\/span>$/, alias);
+		assert.match(row, /<td data-label="Tokens" class="num" data-cell="tokens">/, alias);
+		assert.equal((row.match(/data-now-output=|data-output=/g) ?? []).length, 1, alias);
 	}
 	assert.match(l8, /<th scope="col">Result<\/th><th scope="col" class="num">Tasks<\/th><th scope="col" class="num">Output tokens<\/th>/);
 	// the build's list of a trial it has (trial 7) and of one it lacks (none)

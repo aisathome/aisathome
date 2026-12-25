@@ -12,7 +12,7 @@ import fixture from './fixtures/prove2me-records-2026-11-18.json';
 import type { Prove2me } from '../src/data/prove2me';
 import type { PublicTask } from '../src/data/prove2me-current';
 import { historyOf, parseCampaigns, parseResults, scienceView, type Records } from '../src/data/prove2me-records';
-import { barPart, builtStatus, capLine, isBench, parseNodes, queueBarHTML, shortName, statusHeadHTML, statusRows, statusTexts, statusView, type StatusView } from '../src/data/prove2me-status';
+import { IN_PROGRESS_NOTE, barPart, builtStatus, capLine, isBench, parseNodes, queueBarHTML, shortName, statusHeadHTML, statusRows, statusTexts, statusView, type StatusView } from '../src/data/prove2me-status';
 
 const h = historyOf(raw as unknown as Prove2me);
 const records = (): Records => ({
@@ -49,9 +49,12 @@ test('one trial open: the queue is its running and waiting tasks; its line has e
 	assert.deepEqual(v.submissions, { submitted: 8, accepted: 6, pending: 0 }); // 2 of the 8 accepted are reuses, not proofs
 	const tx = statusTexts(v, at);
 	assert.equal(tx.head, 'Trial 8 is running, scaffold v9, since 16 Nov.');
-	assert.equal(tx.queue, '11 tasks in the queue: 2 running, 9 waiting.');
+	assert.equal(tx.queue, '11 tasks in the queue: 2 in progress, 9 waiting.');
+	// what "in progress" means, while a task is: it is not the count of GPU slots busy
+	assert.equal(tx.progress, IN_PROGRESS_NOTE);
+	assert.match(IN_PROGRESS_NOTE, /^A task in progress alternates between the model on a GPU and a Lean check/);
 	assert.deepEqual(rows(v), [['Trial 8', '2 of 6', '46', '14', '18', '3', '2', '9']]);
-	assert.deepEqual([...statusHeadHTML().matchAll(/<th[^>]*>([^<]*)</g)].map((m) => m[1]), ['Trial', 'Leaves proved', 'Tasks', 'Proved', 'Ended otherwise', 'Stopped', 'Running', 'Waiting']);
+	assert.deepEqual([...statusHeadHTML().matchAll(/<th[^>]*>([^<]*)</g)].map((m) => m[1]), ['Trial', 'Leaves proved', 'Tasks', 'Proved', 'Ended otherwise', 'Stopped', 'In progress', 'Waiting']);
 	assert.equal(tx.cap, ''); // trial 8's record states no cap per leaf
 	assert.deepEqual(tx.nums, { nodes: '2', slots: '1 of 2', accepted: '6 of 8' });
 	assert.match(tx.updated, /^Live from the gateway, updated 14:58 UTC/);
@@ -67,7 +70,7 @@ test('two trials open: the queue is every trial’s, the head names both, a line
 	assert.deepEqual(v.trials[1].leaves, { proved: 0, of: 6 });
 	const tx = statusTexts(v, at);
 	assert.equal(tx.head, 'Trials 8 (scaffold v9) and 9 (scaffold v10) are running.');
-	assert.equal(tx.queue, '16 tasks in the queue: 3 running, 13 waiting (Trial 8: 2 running, 9 waiting; Trial 9: 1 running, 4 waiting).');
+	assert.equal(tx.queue, '16 tasks in the queue: 3 in progress, 13 waiting (Trial 8: 2 in progress, 9 waiting; Trial 9: 1 in progress, 4 waiting).');
 	assert.deepEqual(rows(v)[1], ['Trial 9', '0 of 6', '7', '0', '2', '0', '1', '4']);
 });
 
@@ -105,6 +108,7 @@ test('an empty queue: every task ended, the trial still open', () => {
 	assert.deepEqual(v.queue, []);
 	assert.deepEqual(v.trials[0].counts, { proved: 14, ended: 18, stopped: 14, running: 0, queued: 0, total: 46 });
 	assert.equal(statusTexts(v, at).queue, 'Nothing in the queue now.');
+	assert.equal(statusTexts(v, at).progress, '', 'no task in progress: nothing to explain');
 });
 
 test('a trial with no tasks yet', () => {
@@ -201,7 +205,7 @@ test('a bench is shown as a trial: its part of the queue, its line, named after 
 	assert.deepEqual(v.queue, [{ label: 't8', running: 2, queued: 9 }, { label: 'bench-v13', running: 2, queued: 3 }]);
 	const tx = statusTexts(v, at);
 	assert.equal(tx.head, 'Trial 8 (scaffold v9) and bench v13 (scaffold v13) are running.');
-	assert.equal(tx.queue, '16 tasks in the queue: 4 running, 12 waiting (Trial 8: 2 running, 9 waiting; Bench v13: 2 running, 3 waiting).');
+	assert.equal(tx.queue, '16 tasks in the queue: 4 in progress, 12 waiting (Trial 8: 2 in progress, 9 waiting; Bench v13: 2 in progress, 3 waiting).');
 	assert.deepEqual(rows(v), [
 		['Trial 8', '2 of 6', '46', '14', '18', '3', '2', '9'],
 		['Bench v13', '–', '7', '1', '1', '0', '2', '3'],

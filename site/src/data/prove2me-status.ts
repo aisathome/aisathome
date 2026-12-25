@@ -32,7 +32,7 @@ export interface Nodes {
 export const BAR_PARTS = ['proved', 'ended', 'stopped', 'running', 'queued'] as const;
 export type BarPart = (typeof BAR_PARTS)[number];
 /** The table's column heads. */
-export const BAR_HEAD: Record<BarPart, string> = { proved: 'Proved', ended: 'Ended otherwise', stopped: 'Stopped', running: 'Running', queued: 'Waiting' };
+export const BAR_HEAD: Record<BarPart, string> = { proved: 'Proved', ended: 'Ended otherwise', stopped: 'Stopped', running: 'In progress', queued: 'Waiting' };
 export type Counts = Record<BarPart, number> & { total: number };
 
 /** One open trial: its campaign's facts, its tasks by state and (a trial, not a probe round) its leaves. */
@@ -255,8 +255,12 @@ export const statusHeadHTML = () =>
 	BAR_PARTS.map((p) => `<th scope="col" class="num">${BAR_HEAD[p]}</th>`).join('') +
 	`</tr>`;
 
-/** The block's texts: the head line, the cap per leaf, the queue in words (the bar's text equivalent), the numbers and
- * the time. The open trials' own counts are a table (statusRowsHTML). */
+/** Under the counts, while a task is in progress: why that count is not the GPU slots busy now. */
+export const IN_PROGRESS_NOTE =
+	'A task in progress alternates between the model on a GPU and a Lean check on our servers, so more tasks can be in progress than GPU slots are busy.';
+
+/** The block's texts: the head line, the cap per leaf, the queue in words (the bar's text equivalent), what
+ * "in progress" means while a task is, the numbers and the time. The open trials' own counts are a table (statusRowsHTML). */
 export function statusTexts(v: StatusView, now: Date = new Date()) {
 	const q = v.queue;
 	const running = q ? q.reduce((a, x) => a + x.running, 0) : 0;
@@ -265,8 +269,10 @@ export function statusTexts(v: StatusView, now: Date = new Date()) {
 		? ''
 		: running + queued === 0
 			? 'Nothing in the queue now.'
-			: `${plural(running + queued, 'task')} in the queue: ${running} running, ${queued} waiting` +
-				(q.length > 1 ? ` (${q.map((x) => `${shortName(x.label)}: ${x.running} running, ${x.queued} waiting`).join('; ')})` : '') + '.';
+			: `${plural(running + queued, 'task')} in the queue: ${running} in progress, ${queued} waiting` +
+				(q.length > 1 ? ` (${q.map((x) => `${shortName(x.label)}: ${x.running} in progress, ${x.queued} waiting`).join('; ')})` : '') + '.';
+	// "in progress", not "running": a runner has claimed the task, which is on a GPU only while the model writes
+	const progress = running > 0 ? IN_PROGRESS_NOTE : '';
 	const age = (now.getTime() - Date.parse(v.updated)) / 60000;
 	const hm = `${v.updated.slice(11, 16)} UTC`;
 	const asOf =
@@ -287,7 +293,7 @@ export function statusTexts(v: StatusView, now: Date = new Date()) {
 		slots: v.nodes ? `${v.nodes.busy} of ${v.nodes.slots}` : '',
 		accepted: `${s.accepted} of ${s.submitted}`,
 	};
-	return { head: headText(v), cap: capLine(v), queue, updated, nums };
+	return { head: headText(v), cap: capLine(v), queue, progress, updated, nums };
 }
 
 /** The queue bar's parts (the bar's children) and their names under it: a part per trial or bench, its running tasks
