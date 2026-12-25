@@ -35,9 +35,6 @@ export interface TaskTableRow {
 	tokens: number | null;
 	/** With the cache re-reads (shown on hover only); null or absent: unknown. */
 	tokens_with_cache?: number | null;
-	/** A running task's cap in tokens written (completion tokens) and what it has written so far; absent: no such cap. */
-	budget_tokens?: number;
-	used_tokens?: number;
 	started_at: string | null;
 	finished_at: string | null;
 	/** The project's own fields, as text (prove2me: trial, leaf, alias, outline, hole, holes). */
@@ -89,19 +86,6 @@ export function workText(r: Pick<TaskTableRow, 'steps' | 'model_min' | 'tokens'>
 	return parts.length ? parts.join(' · ') : '–';
 }
 
-/** Tokens written against a task's cap: "120k of 360k tokens". */
-export const budgetText = (used: number, budget: number) => `${compactNum(used)} of ${compactNum(budget)} tokens`;
-
-/** The hover text of budgetText. */
-export const budgetTitle = (used: number, budget: number) => `${exact(used)} tokens written so far, of the task’s budget of ${exact(budget)}`;
-
-/** A running task's tokens against its cap, as a line of its own (`cls` its class); '' without a cap. */
-export function budgetHTML(r: { state: string; budget_tokens?: number; used_tokens?: number }, cls: string): string {
-	if (r.state !== 'running' || !r.budget_tokens) return '';
-	const used = r.used_tokens ?? 0;
-	return `<span class="${cls}" data-budget="${r.budget_tokens}" data-used="${used}" title="${esc(budgetTitle(used, r.budget_tokens))}">${esc(budgetText(used, r.budget_tokens))}</span>`;
-}
-
 /** One row's HTML. `first`: the first row of its group (the group cell shows). */
 export function taskRowHTML(r: TaskTableRow, o: TaskTableOptions, byId: Map<string, TaskTableRow>, first: boolean, live = false): string {
 	const link = (id: string, text: string) => (byId.has(id) ? `<a href="#${esc(taskAnchor(o.name, id))}" data-rel-to="${esc(id)}">${esc(text)}</a>` : esc(text));
@@ -134,7 +118,7 @@ export function taskRowHTML(r: TaskTableRow, o: TaskTableOptions, byId: Map<stri
 			: '–';
 	const work = workText(r);
 	return `<tr ${attrs.join(' ')}>
-<td class="tt-group" data-cell="group">${g.html}</td><th scope="row" data-cell="task"><span class="tt-task" title="${esc(r.id)}">${esc(lab.text)}</span>${lab.noteHTML ? `<span class="tt-note">${lab.noteHTML}</span>` : ''}</th><td data-cell="result" class="tt-r tt-r-${res.show}">${esc(res.text)}</td><td data-cell="work" class="tt-work"${r.tokens !== null ? ` title="${exact(r.tokens)} tokens computed${r.tokens_with_cache ? `; ${exact(r.tokens_with_cache)} with cache re-reads` : ''}"` : ''}>${esc(work)}${budgetHTML(r, 'tt-budget')}</td><td data-cell="finished" class="tt-time">${fin}</td>
+<td class="tt-group" data-cell="group">${g.html}</td><th scope="row" data-cell="task"><span class="tt-task" title="${esc(r.id)}">${esc(lab.text)}</span>${lab.noteHTML ? `<span class="tt-note">${lab.noteHTML}</span>` : ''}</th><td data-cell="result" class="tt-r tt-r-${res.show}">${esc(res.text)}</td><td data-cell="work" class="tt-work"${r.tokens !== null ? ` title="${exact(r.tokens)} tokens computed${r.tokens_with_cache ? `; ${exact(r.tokens_with_cache)} with cache re-reads` : ''}"` : ''}>${esc(work)}</td><td data-cell="finished" class="tt-time">${fin}</td>
 </tr>`;
 }
 

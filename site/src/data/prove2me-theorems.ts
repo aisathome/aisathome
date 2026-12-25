@@ -18,6 +18,7 @@ import { acceptedSeries, type AcceptedSeries } from './prove2me-chart';
 import { allRuns, scienceView, type History, type Records, type RunRec, type SubRec } from './prove2me-records';
 import { nice } from './pressure-chart';
 import { plainTitle } from './prove2me-view';
+import { tokCount } from './prove2me-trials';
 import type { TheoremCard } from './og-card';
 
 /** From this trial on, the trials ran only leaves we judged easy or moderate (the page says so beside every count). */
@@ -64,6 +65,9 @@ export interface TheoremRow {
 	hours: number | null;
 	/** Tokens computed by those tasks; `exact` false when a task's count is missing (a lower bound). */
 	tokens: number | null;
+	/** What those tasks wrote (output tokens) and read without the cache's re-reads (prompt tokens); null for a reuse. */
+	output: number | null;
+	prompt: number | null;
 	exact: boolean;
 	reuses?: SubRec['reuses'];
 }
@@ -140,7 +144,7 @@ export function theoremsView(h: History, live: Records | null): TheoremsView {
 			const run = s.kind === 'proof' ? runOf(runs, s) : undefined;
 			return {
 				leaf: s.leaf, alias: s.alias, kind: s.kind, theorem: s.theorem, title: s.title, url: theoremURL.test(s.url) ? s.url : '', trial: s.trial,
-				submitted_at: s.submitted_at, verdict_at: s.verdict_at, hours: run ? run.model_min / 60 : null, tokens: run ? run.computed : null,
+				submitted_at: s.submitted_at, verdict_at: s.verdict_at, hours: run ? run.model_min / 60 : null, tokens: run ? run.computed : null, output: run ? run.output : null, prompt: run ? run.prompt : null,
 				exact: run?.exact ?? true, ...(s.reuses ? { reuses: s.reuses } : {}),
 			};
 		})
@@ -421,20 +425,20 @@ export function headlineHTML(v: TheoremsView, model: string): string {
 	);
 }
 
-/** A proof page's own number for the call to action: "This proof took 1.82 GPU-hours of inference."; null for a reuse
- * or a proof without a recorded run. */
-export function ctaHours(t: Pick<TheoremRow, 'kind' | 'hours'>): string | null {
-	if (t.kind !== 'proof' || t.hours === null || !Number.isFinite(t.hours)) return null;
-	return `This proof took ${gpuH(t.hours)} GPU-hours of inference.`;
+/** A proof page's own number for the call to action: "This proof took 23,000 output tokens."; null for a reuse or a
+ * proof without a recorded run. */
+export function ctaCost(t: Pick<TheoremRow, 'kind' | 'output' | 'exact'>): string | null {
+	if (t.kind !== 'proof' || t.output === null || !Number.isFinite(t.output)) return null;
+	return `This proof took ${t.exact ? '' : 'at least '}${tokCount(t.output)} output tokens.`;
 }
 
 /** The call to action (the block's children): an opening line, the proof's own number on a proof page, the link and
  * who can join today (CONTRIBUTE). */
-export function ctaHTML(t?: Pick<TheoremRow, 'kind' | 'hours'>): string {
-	const hours = t ? ctaHours(t) : null;
+export function ctaHTML(t?: Pick<TheoremRow, 'kind' | 'output' | 'exact'>): string {
+	const cost = t ? ctaCost(t) : null;
 	return (
 		`<p class="th-cta-head">Your GPU could help prove the next lemma.</p>` +
-		(hours ? `<p class="th-cta-hours" data-th-cta-hours>${esc(hours)}</p>` : '') +
+		(cost ? `<p class="th-cta-hours" data-th-cta-cost>${esc(cost)}</p>` : '') +
 		`<p class="th-cta-go"><a href="${esc(CONTRIBUTE.url)}" data-th-contribute>${esc(CONTRIBUTE.label)}</a> <span class="th-cta-req">${esc(CONTRIBUTE.requirement)}</span></p>`
 	);
 }
@@ -492,8 +496,9 @@ export function theoremFactsHTML(t: TheoremRow): string {
 		row('accepted', 'Accepted by prove2me', `<time datetime="${esc(at)}">${esc(day(at))}, ${esc(hhmm(at))}</time>`),
 		row('kind', 'Proof', t.kind === 'reuse' ? 'Closed by reuse of a theorem already proved on prove2me' : 'Written by the model, checked by Lean, accepted by prove2me'),
 		row('trial', 'Trial', `<a href="/science/prove2me/#trial-${t.trial}">Trial ${t.trial}</a>`),
-		row('hours', 'GPU-hours', t.kind === 'reuse' ? '– (no run: closed by reuse)' : esc(gpuH(t.hours))),
-		row('tokens', 'Tokens computed', t.tokens === null ? '–' : `${t.exact ? '' : '≥ '}${esc(compact(t.tokens))}`),
+		row('output', 'Output tokens', t.kind === 'reuse' ? '– (no run: closed by reuse)' : t.output === null ? '–' : `${t.exact ? '' : '≥ '}${esc(tokCount(t.output))}`),
+		...(t.prompt === null ? [] : [row('prompt', 'Prompt tokens', esc(tokCount(t.prompt)))]),
+		...(t.kind === 'reuse' || t.hours === null || !(t.hours > 0) ? [] : [row('hours', 'GPU time', `about ${esc(gpuH(t.hours))} GPU-hours on the nodes that served it`)]),
 		row('leaf', 'Leaf', `<code>${esc(t.leaf)}</code>${t.alias ? ` (${esc(t.alias)} in the trials)` : ''}`),
 	].join('');
 }
@@ -537,9 +542,9 @@ export function cardOf(t: TheoremRow): TheoremCard {
 		facts: t.kind === 'reuse'
 			? [{ label: 'Trial', value: String(t.trial) }, { label: 'Model run', value: 'none' }, { label: 'Leaf', value: t.leaf }]
 			: [
-					{ label: 'GPU-hours', value: gpuH(t.hours) },
+					{ label: 'Output tokens', value: t.output === null ? '–' : tokCount(t.output) },
 					{ label: 'Trial', value: String(t.trial) },
-					{ label: 'Tokens computed', value: t.tokens === null ? '–' : compact(t.tokens) },
+					{ label: 'Prompt tokens', value: t.prompt === null ? '–' : tokCount(t.prompt) },
 				],
 	};
 }

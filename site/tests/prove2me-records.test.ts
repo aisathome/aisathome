@@ -17,8 +17,9 @@ import {
 import { provesLeaf } from '../src/data/prove2me-outcomes';
 import {
 	acceptedOf, cardNumbers, cardStatus, headlineStripHTML, homeLine, kpisHTML, newestFirst, plainHTML, smallNumbersHTML, submissionRowHTML, submissionRowsHTML, trialDetailHTML, trialFacts,
-	trialListHTML, trialPlainRowHTML, trialSummaryHTML, trialsFootHTML, trialsNewestFirst,
+	trialListHTML, trialPlainRowHTML, trialSummaryHTML, trialsFootHTML, trialsHeadHTML, trialsNewestFirst,
 } from '../src/data/prove2me-view';
+import { tokCount } from '../src/data/prove2me-trials';
 import { nowBlocksHTML } from '../src/data/prove2me-now';
 
 const p2m = raw as unknown as Prove2me;
@@ -59,8 +60,13 @@ test('with the gateway: trials 6 on from its records, 1 to 5 the build’s, ever
 	const t7 = row(v, '7');
 	assert.deepEqual([t7.all, t7.calibration, t7.open], [{ proved: 3, runs: 4 }, { proved: 1, runs: 1 }, { proved: 2, runs: 3 }]);
 	assert.deepEqual([t7.start, t7.end, t7.scaffold, t7.status], ['2026-11-15', '2026-11-17', 'v8', 'finished']);
-	// tokens computed lead (the gateway's tokens_computed, summed); t6 and t8 have a started task without its counts
+	// output tokens lead, prompt tokens beside them: together the gateway's tokens_computed, summed; t6 and t8 have a
+	// started task without its counts
 	assert.equal(t7.computed, 201793 + 138170 + 270465 + 5776280);
+	assert.equal(t7.output + t7.prompt, t7.computed);
+	assert.equal(t7.output, r_tasks('t7').reduce((a, t) => a + (t.completion_tokens ?? 0), 0));
+	assert.equal(v.kpis.output, v.trials.filter((x) => !x.probe).reduce((a, x) => a + x.output, 0));
+	assert.equal(t7.cap, null); // its record states no cap per leaf
 	assert.ok(t7.withCache > 10 * t7.computed);
 	assert.equal(t7.exact, true);
 	assert.equal(row(v, '6').exact, false);
@@ -101,7 +107,10 @@ test('a later trial the gateway has no campaign of keeps the build’s row; a fr
 	assert.deepEqual(none.current, h.current);
 });
 
-test('the headline numbers, the submissions and the trials table as HTML: escaped, tokens computed first', () => {
+/** A trial's tasks in the fixture, as the gateway served them. */
+const r_tasks = (trial: string) => (fixture.tasks.tasks as unknown as PublicTask[]).filter((t) => t.labels.trial === trial);
+
+test('the headline numbers, the submissions and the trials table as HTML: escaped, output tokens first', () => {
 	const v = scienceView(h, records());
 	const k = kpisHTML(v.kpis);
 	assert.equal(k.n, 4);
@@ -113,12 +122,15 @@ test('the headline numbers, the submissions and the trials table as HTML: escape
 	const small = smallNumbersHTML(v, 21, (a) => ({ O04: 'p2m-7f145a', F01: 'p2m-a146ce' })[a] ?? a);
 	assert.match(small, /^Small numbers: 6 open leaves with an accepted proof so far\. That shows the model can do it, not yet how often\./);
 	assert.match(small, /11 of 16 runs succeeded/);
+	assert.match(small, new RegExp(`All runs together took (at least )?${tokCount(v.kpis.output + v.kpis.probeOutput)} output tokens, about ${tokCount((v.kpis.output + v.kpis.probeOutput) / 6)} per accepted proof\\.`));
+	assert.doesNotMatch(small, /GPU|hours/);
 	// the headline: the theorems page's number, what it is out of, the way there
 	const hl = headlineStripHTML(v, 'M <b>');
 	assert.match(hl, /data-p2m-hl-n>6</);
 	assert.match(hl, /Lean 4 proofs written by M &lt;b&gt; and accepted by prove2me, out of 26 open leaves tried\./);
 	assert.match(hl, /<a href="\/science\/prove2me\/theorems\/" data-p2m-theorems-link="headline">/);
-	// the trials, newest first, a trial's probes under it; each row: dates, scaffold, leaves, accepted proofs, GPU-h per proof
+	// the trials, newest first, a trial's probes under it; each row: dates, scaffold, cap per leaf, leaves, accepted
+	// proofs, output tokens per proof
 	assert.deepEqual(trialsNewestFirst(v).map((t) => t.label), ['8', '7', '7p', '6', '6p', '5', '4', '3', '2', '1']);
 	assert.equal(acceptedOf(v, 7), 2);
 	assert.equal(acceptedOf(v, 6), 1, 'trial 6’s reuse is no proof');
@@ -129,22 +141,24 @@ test('the headline numbers, the submissions and the trials table as HTML: escape
 	assert.match(t7row, /data-cell="scaffold"><span class="u">scaffold <\/span>v8</);
 	assert.match(t7row, /data-cell="leaves">4<span class="u"> leaves<\/span>/);
 	assert.match(t7row, /data-cell="accepted">2<span class="u"> accepted<\/span>/);
-	assert.match(t7row, new RegExp(`data-cell="per-proof" title="[^"]+">${(t7.model_min / 120).toFixed(1)}<span class="u"> GPU-h per proof</span>`));
+	assert.match(t7row, new RegExp(`data-cell="per-proof" data-output="${t7.output}" title="[^"]+ over 2 accepted proofs">${tokCount(t7.output / 2)}<span class="u"> output tokens per proof</span>`));
+	assert.match(t7row, /data-cell="cap" title="The trial’s record states no cap per leaf in words this page reads"><span class="u">cap per leaf: <\/span>–</);
+	assert.deepEqual([...trialsHeadHTML().matchAll(/<span class="tr-c[^"]*">([^<]+)</g)].map((m) => m[1]), ['Dates', 'Scaffold', 'Cap per leaf', 'Leaves', 'Accepted', 'Output tokens per proof']);
 	const t8row = trialSummaryHTML(row(v, '8'), 1);
 	assert.match(t8row, /Trial 8 <span class="tr-run">running<\/span>/);
 	assert.match(t8row, /16 Nov–<\/time>/);
-	assert.match(trialSummaryHTML(row(v, '4'), 0), /data-cell="per-proof" title="[\d.]+ GPU-hours, no proof accepted"><span class="u">GPU-h per proof: <\/span>–/);
-	assert.match(trialPlainRowHTML(row(v, '7p')), /^<div class="p2m-trow p2m-tprobe" data-trial="7p" data-probes data-source="live"><span class="tr-name">Trial 7 probes<\/span>.*Outline probes to choose its leaves: <span data-cell="hours">0\.99<\/span> GPU-h, /s);
+	assert.match(trialSummaryHTML(row(v, '4'), 0), /data-cell="per-proof" data-output="\d+" title="[^"]+, no proof accepted"><span class="u">output tokens per proof: <\/span>–/);
+	assert.match(trialPlainRowHTML(row(v, '7p')), /^<div class="p2m-trow p2m-tprobe" data-trial="7p" data-probes data-source="live"><span class="tr-name">Trial 7 probes<\/span>.*Outline probes to choose its leaves: /s);
+	assert.match(trialPlainRowHTML(row(v, '7p')), new RegExp(`data-output="${row(v, '7p').output}"`));
 	assert.match(trialPlainRowHTML(row(v, '8'), 1), /^<div class="p2m-trow" id="trial-8" data-p2m-trial="8"/);
 	const foot = trialsFootHTML(v);
 	assert.match(foot, /data-cell="trials">8<span class="u"> trials/);
 	assert.match(foot, /data-cell="leaves">54</);
 	assert.match(foot, /data-cell="accepted">6</);
 	const text = (html: string) => html.replace(/<[^>]+>/g, '');
-	assert.match(text(foot), /Runs that passed our own check: 17 of 54 \(calibration 11 of 16, open 6 of 38\) · Model hours: [\d.]+, outline probes included · Tokens computed: ≥ /);
+	assert.match(text(foot), /Runs that passed our own check: 17 of 54 \(calibration 11 of 16, open 6 of 38\) · Output tokens: ≥ 12\.4 M · prompt tokens: ≥ 16\.5 M, outline probes included$/);
 	assert.match(foot, /<span data-cell="proved">17 of 54<\/span>/);
-	assert.match(foot, /<span class="tok" data-cell="tokens" data-tokens="\d+" data-with-cache="\d+" title="At least: [\d,]+ tokens computed; [\d,]+ with the cache re-reads">≥ /);
-	assert.match(trialPlainRowHTML(row(v, '7p')), new RegExp(`<span class="tok" data-cell="tokens" data-tokens="${row(v, '7p').computed}"`));
+	assert.doesNotMatch(foot + t7row + t8row + trialPlainRowHTML(row(v, '7p')), /GPU|hours|Model min/);
 	const sub = submissionRowHTML({ ...v.submissions.at(-1)!, title: 'A <b>title</b> & $x$' });
 	assert.match(sub, /^<tr data-submission="N12" data-leaf-id="p2m-527634" data-verdict="accepted" data-kind="proof">/);
 	assert.match(sub, /<span class="sub">A &lt;b&gt;title&lt;\/b&gt; &amp; x<\/span>/);
@@ -164,11 +178,11 @@ test('a trial’s list: generated facts, the campaign’s own text as plain text
 	assert.match(trialFacts(ds[0]), /^Trial 6 ran on 15 November 2026 on scaffold v7: 2 leaves \(1 calibration, 1 open\), 2 of 2 runs proved; prove2me accepted 1 proof from it and 1 leaf closed by reuse\.$/);
 	const html = trialDetailHTML(d7);
 	assert.match(html, /^<details class="p2m-trial" id="trial-7" data-p2m-trial="7" data-trial="7" data-source="live"><summary class="p2m-trow"><span class="tr-name">Trial 7<\/span>.*data-cell="accepted">2</);
-	assert.match(html.replace(/<(?!\/?p[ >])[^>]+>/g, ''), /<p class="caps" data-trial-numbers>Runs that passed our own check: 3 of 4 \(calibration 1 of 1, open 2 of 3\) · Model hours: 23\.5 · Tokens computed: 6\.4M<\/p>/);
+	assert.match(html.replace(/<(?!\/?p[ >])[^>]+>/g, ''), /<p class="caps" data-trial-numbers>Runs that passed our own check: 3 of 4 \(calibration 1 of 1, open 2 of 3\) · Output tokens: 3\.1 M · prompt tokens: 3\.3 M<\/p>/);
 	assert.match(html, /<div data-trial-text><p>Scaffold v8: v7 with what trial 6 taught\./);
 	assert.match(html, /<p>Closing: &lt;script&gt;x&lt;\/script&gt; &amp; \[a link\]\(https:\/\/example\.org\) \*not em\*<\/p><\/div>/);
 	assert.doesNotMatch(html, /<script>|<a href="https:\/\/example/);
-	assert.match(html, /<p class="caps">Budget per leaf: one round of 110 steps/);
+	assert.match(html, /<p class="caps" data-trial-rounds>Rounds per task: one round of 110 steps/);
 	assert.match(html, /<tr data-leaf="N10" data-leaf-id="p2m-aec6a2" data-outcome="proved">/);
 	assert.match(html, /<tr data-leaf="N08" data-leaf-id="p2m-115f6c" data-outcome="not_proved">/);
 	assert.match(html, /<tr data-leaf="N07" [^>]*>.*?data-cell="result">Proved with outline 3<span class="sub" data-leaf-line>Proved: outline 3 assembled<\/span>/s);
@@ -182,13 +196,13 @@ test('a trial’s list: generated facts, the campaign’s own text as plain text
 	assert.doesNotMatch(trialDetailHTML(ds[2]), /closed by another task/);
 	assert.ok(n13.detail.rows.length > 5);
 	// a leaf still going (trial 8): under its line, what "Working on now" says of it, from the same renderer: the holes
-	// solved of its newest outline (none before an outline has holes) and the GPU-hours so far; with every open task
+	// solved of its newest outline (none before an outline has holes) and the output tokens so far; with every open task
 	// waiting it reads "Queued". A finished leaf's cell is as it was, and so is every cell of a finished trial.
 	const cellOf = (list: string, alias: string) => new RegExp(`<tr data-leaf="${alias}" [^>]*data-outcome="(\\w+)">.*?data-cell="result">(.*?)</td>`, 's').exec(list)!.slice(1);
 	const l8 = trialListHTML(ds[2], false);
-	assert.deepEqual(cellOf(l8, 'N14'), ['running', 'Running<span class="sub" data-leaf-line>Running: outline 1, hole 2</span><span class="sub" data-leaf-now><span data-now-holes="0/3">0 of 3 holes solved</span> · <span data-now-hours="1.735">1.74 GPU-h so far</span></span>']);
-	assert.deepEqual(cellOf(l8, 'N13'), ['running', 'Running<span class="sub" data-leaf-line>Running: outline 2 (being written)</span><span class="sub" data-leaf-now><span data-now-hours="10.643">10.6 GPU-h so far</span></span>']);
-	assert.deepEqual(cellOf(l8, 'N11'), ['running', 'Queued<span class="sub" data-leaf-line>Queued: outline 2, holes 1, 2, 3, 4, 5, 6 and 7</span><span class="sub" data-leaf-now><span data-now-holes="0/7">0 of 7 holes solved</span> · <span data-now-hours="7.062">7.06 GPU-h so far</span></span>']);
+	assert.deepEqual(cellOf(l8, 'N14'), ['running', 'Running<span class="sub" data-leaf-line>Running: outline 1, hole 2</span><span class="sub" data-leaf-now><span data-now-holes="0/3">0 of 3 holes solved</span> · <span data-now-output="282879">283,000 output tokens so far</span></span>']);
+	assert.deepEqual(cellOf(l8, 'N13'), ['running', 'Running<span class="sub" data-leaf-line>Running: outline 2 (being written)</span><span class="sub" data-leaf-now><span data-now-output="1114649">1.1 M output tokens so far</span></span>']);
+	assert.deepEqual(cellOf(l8, 'N11'), ['running', 'Queued<span class="sub" data-leaf-line>Queued: outline 2, holes 1, 2, 3, 4, 5, 6 and 7</span><span class="sub" data-leaf-now><span data-now-holes="0/7">0 of 7 holes solved</span> · <span data-now-output="884365">884,000 output tokens so far</span></span>']);
 	assert.deepEqual(cellOf(l8, 'N12'), ['proved', 'Proved<span class="sub" data-leaf-line>Proved: outline 1 assembled</span>']);
 	assert.doesNotMatch(trialListHTML(d7, false) + trialListHTML(ds[0], false), /data-leaf-now|data-now-/);
 	// the two views never differ: each going leaf's numbers in the list are its line's in "Working on now"
@@ -198,7 +212,7 @@ test('a trial’s list: generated facts, the campaign’s own text as plain text
 		const line = new RegExp(`<li[^>]*data-current-leaf="${alias}".*?</li>`, 's').exec(now)![0];
 		assert.equal(/<span class="now-nums">(.*?)<\/span><\/p>/.exec(line)![1], nums.join(''), alias);
 	}
-	assert.match(l8, /<th scope="col">Result<\/th><th scope="col" class="num">Tasks<\/th><th scope="col" class="num">Model min<\/th><th scope="col" class="num">Tokens computed<\/th>/);
+	assert.match(l8, /<th scope="col">Result<\/th><th scope="col" class="num">Tasks<\/th><th scope="col" class="num">Output tokens<\/th>/);
 	// the build's list of a trial it has (trial 7) and of one it lacks (none)
 	const b7 = builtDetail(p2m, h, 7)!;
 	assert.equal(b7.sum.source, 'build');

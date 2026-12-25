@@ -11,9 +11,8 @@
 //    every task's state, outcome, try, relations, labels (trial, leaf id, alias, outline, hole, and from 2026-11-25 the
 //    outline's holes in one word each: hole_states) and counts, and for a
 //    running task the gateway's own live counters when it has them (`live`: requests, prompt_tokens with the cache
-//    reads in them, cached_tokens, completion_tokens, model_s; gateway tasks_live.go). A task of a scaffold that caps
-//    its tasks in completion tokens names its cap in the label `budget_tokens` (a decimal number), which a running
-//    task's row sets against what it has written so far.
+//    reads in them, cached_tokens, completion_tokens, model_s; gateway tasks_live.go). A task's own cap (the label
+//    `budget_tokens`) is not shown: the pages set a leaf's output tokens against the leaf's cap (prove2me-caps.ts).
 //
 // The task list stands on its own (2026-11-17): the gateway is the record of every trial from trial 6 on,
 // so the table of every task and the trials table take every such trial from it, not only the document's (trial 7's
@@ -307,17 +306,6 @@ export function counts(t: PublicTask) {
 	};
 }
 
-/** A budget label: a whole positive number in decimal digits. */
-const budgetLabel = /^[1-9][0-9]{0,14}$/;
-
-/** A running task's cap in completion tokens: its label `budget_tokens` (the project writes it on every task of a
- * scaffold capped in tokens) when it is a whole positive number; anything else is no budget, never a reason to drop
- * the task. */
-export function budgetOf(t: PublicTask): number | undefined {
-	const b = t.state === 'leased' ? t.labels.budget_tokens : undefined;
-	return b !== undefined && budgetLabel.test(b) ? Number(b) : undefined;
-}
-
 /** The document's leaf of a task: by its leaf id label, else by its alias (a task made before v7 names the alias "leaf"). */
 const docLeaf = (doc: CurrentDoc, lab: Record<string, string>) => doc.leaves.find((l) => l.id === lab.leaf || l.alias === (lab.alias ?? lab.leaf));
 
@@ -346,7 +334,6 @@ export function asQueueTask(t: PublicTask, doc: CurrentDoc): QueueTask {
 		closed_by: und(t.closed_by),
 		hole_states: lab.hole_states,
 		...(t.served_by ? { served_by: t.served_by } : {}),
-		...(budgetOf(t) ? { budget_tokens: budgetOf(t) } : {}),
 		...counts(t),
 	};
 }
@@ -381,7 +368,6 @@ export function taskTableRows(v: TasksView, doc: CurrentDoc | null, leafIds: Rec
 			const gen = int(lab.outline) ?? 1;
 			const docHoles = leaf?.outlines?.find((o) => o.outline === gen)?.holes.length;
 			const n = kind === 'outline' && t.state === 'done' && t.outcome === 'outline' ? (docHoles ? String(docHoles) : holes[t.id]) : undefined;
-			const budget = budgetOf(t);
 			return {
 				project: 'prove2me',
 				id: t.id,
@@ -398,7 +384,6 @@ export function taskTableRows(v: TasksView, doc: CurrentDoc | null, leafIds: Rec
 				model_min: c.model_min ?? null,
 				tokens,
 				tokens_with_cache: withCache,
-				...(budget ? { budget_tokens: budget, used_tokens: c.completion_tokens ?? 0 } : {}),
 				started_at: t.started_at,
 				finished_at: t.finished_at,
 				labels: {

@@ -2,7 +2,7 @@
 // theorems' pages were the only per-leaf pages, so the prove2me page carried every running leaf's outlines, holes and
 // tasks, and grew with every campaign. Now the prove2me page lists a leaf in one line that links here, and this page
 // has the leaf's status (queued, in progress, not proved, proved) and its history over the trials and benches: each
-// run's outlines, holes and how each ended, and its GPU-hours. A leaf prove2me accepted a proof of keeps its proof page
+// run's outlines, holes and how each ended, and its output and prompt tokens. A leaf prove2me accepted a proof of keeps its proof page
 // (theorems/[leaf].astro); this is the page of every other leaf, drawn by the build and again in the browser from the
 // gateway's records (scripts/leaf-live.ts) with the same functions.
 // SPDX-License-Identifier: Apache-2.0
@@ -14,7 +14,8 @@ import { benchDocs } from './prove2me-now';
 import { trialDetails, trialOf, type History, type Records, type TrialDetail } from './prove2me-records';
 import { benchName } from './prove2me-status';
 import { pageLeaf } from './prove2me-theorems';
-import { leafIdHTML, type FrozenTrial } from './prove2me-view';
+import { type FrozenTrial } from './prove2me-view';
+import { tokCount, tokWords } from './prove2me-trials';
 
 
 /** A run's state, and a leaf's: the best of its runs, a run going on first. */
@@ -41,7 +42,11 @@ export interface LeafRun {
 	state: LeafState;
 	/** The leaf's line ("Proved: outline 1 assembled"). */
 	summary: string;
+	/** Model hours of its tasks (whether it has started; no cost figure on the page). */
 	hours: number;
+	/** What its tasks wrote (output tokens) and read without the cache's re-reads (prompt tokens). */
+	output: number;
+	prompt: number;
 	/** The trial's or bench's own place on the prove2me page. */
 	href: string;
 	/** Its outlines with every hole and its task table (escaped HTML); empty when the run kept none. */
@@ -96,7 +101,7 @@ export function leafRuns(src: LeafSources): Map<string, { facts: LeafFacts; runs
 			const state: LeafState = l.reuse ? 'reused' : l.outcome === 'proved' ? 'proved' : !l.scored ? 'stopped' : 'not_proved';
 			add(
 				{ id: l.id, alias: l.leaf, theorem: l.theorem, title: l.title, url: l.url },
-				{ kind: 'trial', label: `Trial ${t.trial}`, trial: t.trial, campaign: `t${t.trial}`, start: null, state, summary: l.why ? `${l.result}: ${l.why}` : l.result, hours: l.minutes / 60, href: `/science/prove2me/#trial-${t.trial}`, parts: '' },
+				{ kind: 'trial', label: `Trial ${t.trial}`, trial: t.trial, campaign: `t${t.trial}`, start: null, state, summary: l.why ? `${l.result}: ${l.why}` : l.result, hours: l.minutes / 60, output: l.output, prompt: l.prompt, href: `/science/prove2me/#trial-${t.trial}`, parts: '' },
 			);
 		}
 	const details = trialDetails(src.built, src.records, src.history).filter((d) => d.sum.number > FROZEN_THROUGH);
@@ -107,7 +112,7 @@ export function leafRuns(src: LeafSources): Map<string, { facts: LeafFacts; runs
 				{ id: l.id, alias: l.alias, theorem: l.theorem, title: l.title, url: l.url },
 				{
 					kind: 'trial', label: `Trial ${d.sum.number}`, trial: d.sum.number, campaign: `t${d.sum.number}`, start: d.sum.start, state: runState(l.summary, l.proved, !!l.reuse, hoursOf(l.detail)),
-					summary: l.summary, hours: hoursOf(l.detail), href: `/science/prove2me/#trial-${d.sum.number}`,
+					summary: l.summary, hours: hoursOf(l.detail), ...tokensOf(l.detail), href: `/science/prove2me/#trial-${d.sum.number}`,
 					parts: l.detail.rows.length ? leafPlanHTML(l.alias, plan, true) + taskTableHTML(l.alias, l.detail, 'Every task') : '',
 				},
 			);
@@ -121,7 +126,7 @@ export function leafRuns(src: LeafSources): Map<string, { facts: LeafFacts; runs
 			if (out.get(i.id)?.runs.some((r) => r.campaign === c.id)) continue;
 			add(
 				{ id: i.id, alias: i.labels.alias ?? i.id, theorem: i.labels.theorem ?? '', title: i.title, url: i.url },
-				{ kind: 'trial', label: `Trial ${t.number}`, trial: t.number, campaign: c.id, start: c.started_at ? day(c.started_at) : null, state: 'queued', summary: 'Not started yet', hours: 0, href: `/science/prove2me/#trial-${t.number}`, parts: '' },
+				{ kind: 'trial', label: `Trial ${t.number}`, trial: t.number, campaign: c.id, start: c.started_at ? day(c.started_at) : null, state: 'queued', summary: 'Not started yet', hours: 0, output: 0, prompt: 0, href: `/science/prove2me/#trial-${t.number}`, parts: '' },
 			);
 		}
 	}
@@ -137,7 +142,7 @@ export function leafRuns(src: LeafSources): Map<string, { facts: LeafFacts; runs
 				{ id: l.id, alias: l.alias, theorem: l.theorem || x.theorem || '', title: titles.get(l.id) ?? '', url: l.url },
 				{
 					kind: 'bench', label: benchName(doc.trial.id), trial: 0, campaign: doc.trial.id, start: doc.trial.start, state: runState(plan.summary, x.proved, false, hoursOf(x.detail)),
-					summary: plan.summary, hours: hoursOf(x.detail),
+					summary: plan.summary, hours: hoursOf(x.detail), ...tokensOf(x.detail),
 					href: doc.trial.status === 'finished' ? '/science/prove2me/#trials' : '/science/prove2me/#working-on-now',
 					parts: x.detail.rows.length ? leafPlanHTML(l.alias, plan, true) + taskTableHTML(l.alias, x.detail, 'Every task') : '',
 				},
@@ -148,6 +153,7 @@ export function leafRuns(src: LeafSources): Map<string, { facts: LeafFacts; runs
 }
 
 const hoursOf = (d: { rows: { minutes?: number | null }[] }) => d.rows.reduce((a, r) => a + (r.minutes ?? 0), 0) / 60;
+const tokensOf = (d: { output: number; computed: number }) => ({ output: d.output, prompt: d.computed - d.output });
 
 const sortRuns = (m: Map<string, { facts: LeafFacts; runs: LeafRun[] }>) => {
 	for (const e of m.values()) e.runs.sort((a, b) => (a.start ?? '').localeCompare(b.start ?? '') || a.trial - b.trial);
@@ -160,8 +166,8 @@ export function leafState(runs: LeafRun[]): LeafState {
 	return 'not_proved';
 }
 
-export const leafHours = (runs: LeafRun[]) => runs.reduce((a, r) => a + r.hours, 0);
-const gpu = (h: number) => (h < 10 ? h.toFixed(2) : h.toFixed(1));
+/** The output and prompt tokens of every run of a leaf. */
+export const leafTokens = (runs: LeafRun[]) => ({ output: runs.reduce((a, r) => a + r.output, 0), prompt: runs.reduce((a, r) => a + r.prompt, 0) });
 
 /** The status line at the head of a leaf's page. */
 export function leafStatusHTML(runs: LeafRun[]): string {
@@ -171,11 +177,11 @@ export function leafStatusHTML(runs: LeafRun[]): string {
 	const tried = runs.filter((r) => r.state !== 'queued').length;
 	return (
 		`<span class="lf-state lf-${s}" data-lf-state="${s}">${esc(leafStateWord[s])}</span>${where}` +
-		(tried ? ` · ${tried === 1 ? '1 run' : `${tried} runs`} · ${esc(gpu(leafHours(runs)))} GPU-h` : '; no attempt yet')
+		(tried ? ` · ${tried === 1 ? '1 run' : `${tried} runs`} · <span data-lf-output="${leafTokens(runs).output}">${esc(tokCount(leafTokens(runs).output))} output tokens</span>` : '; no attempt yet')
 	);
 }
 
-/** The leaf's history: a part per run, newest first, its line, GPU-hours and outlines with every hole and task. */
+/** The leaf's history: a part per run, newest first, its line, tokens and outlines with every hole and task. */
 export function leafHistoryHTML(runs: LeafRun[]): string {
 	if (!runs.length) return '<p>No run of this leaf yet.</p>';
 	return [...runs]
@@ -184,20 +190,9 @@ export function leafHistoryHTML(runs: LeafRun[]): string {
 			(r) =>
 				`<section class="lf-run" data-lf-run="${esc(r.campaign)}" data-state="${r.state}">` +
 				`<h3><a href="${esc(r.href)}">${esc(r.label)}</a>${r.start ? ` <span class="lf-when">${esc(day(r.start))}</span>` : ''}</h3>` +
-				`<p class="lf-line"><span class="lf-state lf-${r.state}">${esc(leafStateWord[r.state])}</span> · ${esc(r.summary)} · ${esc(gpu(r.hours))} GPU-h</p>` +
+				`<p class="lf-line"><span class="lf-state lf-${r.state}">${esc(leafStateWord[r.state])}</span> · ${esc(r.summary)} · <span data-lf-run-output="${r.output}">${esc(tokWords(r.output, r.prompt))}</span></p>` +
 				r.parts +
 				`</section>`,
 		)
 		.join('');
-}
-
-/** A leaf's one line on the prove2me page (a trial's list, "Working on now"): its id, linking to its page, its name,
- * its state in that run and the run's GPU-hours. */
-export function leafLineHTML(l: { id: string; alias?: string; name: string; theorem?: string }, state: string, words: string, hours: number | null, running = false): string {
-	return (
-		`<span class="leaf">${leafIdHTML(l.id)}</span>` +
-		`<span class="now-title"${l.theorem && l.theorem !== l.name ? ` title="${esc(l.theorem)}"` : ''}>${esc(l.name)}</span>` +
-		`<span class="state state-${esc(state)}" data-leaf-summary>${esc(words)}</span>` +
-		`<span class="now-nums">${hours !== null && hours > 0 ? `<span data-now-hours="${hours.toFixed(3)}">${esc(gpu(hours))} GPU-h${running ? ' so far' : ''}</span>` : ''}</span>`
-	);
 }

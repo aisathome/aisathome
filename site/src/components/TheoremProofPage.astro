@@ -11,12 +11,13 @@
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { p2m } from '../data/prove2me';
 import { day } from '../data/prove2me-current';
-import { THEOREMS_PATH, ctaHTML, gpuH, headTitle, headTitles, nameOf, namespaceOf, pageDescription, shortName, theoremCrumbs, theoremFactsHTML, theoremNeighbours, theoremPath, theoremReuseHTML, updatedText, type TheoremRow } from '../data/prove2me-theorems';
+import { THEOREMS_PATH, ctaHTML, headTitle, headTitles, nameOf, namespaceOf, pageDescription, shortName, theoremCrumbs, theoremFactsHTML, theoremNeighbours, theoremPath, theoremReuseHTML, updatedText, type TheoremRow } from '../data/prove2me-theorems';
 import { arxivURL, paperName, plainHTML, statementFor, topics } from '../data/prove2me-statements';
 import { buildTheorems } from '../data/prove2me-theorems-build';
 import { builtDetail, type TrialDetail } from '../data/prove2me-records';
 import { proofLeaf, proofTasksHTML } from '../data/prove2me-proof';
 import { builtLabelHTML } from '../data/prove2me-view';
+import { TOKENS_NOTE, tokCount } from '../data/prove2me-trials';
 import '../styles/theorems.css';
 
 const { t } = Astro.props as { t: TheoremRow };
@@ -36,7 +37,7 @@ const image = new URL(`${theoremPath(t.leaf)}og.png`, Astro.site).href;
 const short = shortName(t);
 const imageAlt = reuse
 	? `${short}: closed by reuse on prove2me, ${day(at)}.`
-	: `${short}: proved by ${p2m.model}, accepted by prove2me on ${day(at)}, ${gpuH(t.hours)} GPU-hours.`;
+	: `${short}: proved by ${p2m.model}, accepted by prove2me on ${day(at)}${t.output === null ? '' : `, ${tokCount(t.output)} output tokens`}.`;
 const description = pageDescription(t, p2m.model, paper);
 const crumbs = theoremCrumbs(t);
 const ns = namespaceOf(t);
@@ -137,9 +138,9 @@ const tags = topics(s);
 		)
 	}
 	<dl class="th-facts not-content" data-th-facts data-source="build" set:html={theoremFactsHTML(t)} />
-	<p class="th-note">
-		GPU-hours and tokens are those of the leaf’s own tasks in the trial that proved it: the time the model spent generating, on one GPU.
-		What a proof costs across all trials, failed leaves included, is on the <a href={THEOREMS_PATH + '#cost'}>list of proved theorems</a>.
+	<p class="th-note" data-th-note>
+		The tokens are those of the leaf’s own tasks in the trial that proved it. {TOKENS_NOTE} What the proofs cost across all
+		trials, failed leaves included, is on the <a href={THEOREMS_PATH + '#cost'}>list of proved theorems</a>.
 	</p>
 	{
 		!reuse && (

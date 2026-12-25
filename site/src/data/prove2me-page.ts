@@ -16,7 +16,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from 'node:crypto';
-import { counts, outcomeLabel, p2m, plainTitle, sumTokens, theoremURL, tokTitle, tokensWithCache, computedTokens } from './prove2me';
+import { counts, outcomeLabel, p2m, plainTitle, sumTokens, theoremURL } from './prove2me';
 import { FROZEN_THROUGH, taskTableRows, type TasksView } from './prove2me-current';
 import { allRuns, builtDetail, builtTaskRows, historyOf, leavesView, scienceView, trialDetails, type Records, type TrialDetail } from './prove2me-records';
 import { mergeRows, type TaskTableRow } from './task-table';
@@ -25,7 +25,7 @@ import { pageLeaf, theoremsView } from './prove2me-theorems';
 import { statusView, type StatusView } from './prove2me-status';
 import { nowAll, nowBlocksHTML, type NowCtx } from './prove2me-now';
 import { buildRecords, type RecordsFrom } from './prove2me-build';
-import { SUBS_SHOWN, headlineStripHTML, kpisHTML, leafScoreHTML, smallNumbersHTML, submissionRowsHTML, submissionsAllHTML, trialRowsHTML, trialsFootHTML } from './prove2me-view';
+import { SUBS_SHOWN, headlineStripHTML, kpisHTML, leafScoreHTML, leafScoreNote, smallNumbersHTML, submissionRowsHTML, submissionsAllHTML, trialRowsHTML, trialsFootHTML } from './prove2me-view';
 import { acceptedChartSVG, acceptedRowsHTML, acceptedSeries } from './prove2me-chart';
 import { leafRuns } from './prove2me-leaf';
 import type { FrozenTrial } from './prove2me-view';
@@ -95,9 +95,8 @@ export function computeFrom(rec: Records, recFrom: RecordsFrom) {
 			why: r.not_scored_why ?? '',
 			rounds: r.rounds,
 			minutes: r.model_minutes,
-			computed: computedTokens(r),
-			withCache: tokensWithCache(r),
-			tokTitle: tokTitle(r),
+			output: r.output_tokens,
+			prompt: r.prompt_tokens - r.cached_tokens,
 			tasks: r.tasks ?? null,
 			outlines: r.outlines ?? [],
 			...(reuseOf[r.theorem] ? { reuse: reuseOf[r.theorem] } : {}),
@@ -193,6 +192,7 @@ export function overviewParts(p: Prove2mePage) {
 		trials: trialRowsHTML(p.view, p.frozen, p.builtDetails, false),
 		trialsFoot: trialsFootHTML(p.view),
 		score,
+		scoreNote: leafScoreNote(p.lv),
 		series,
 		chartSVG: series ? acceptedChartSVG(series) : '',
 		chartRows: series ? acceptedRowsHTML(series) : '',

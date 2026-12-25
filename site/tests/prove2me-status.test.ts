@@ -12,7 +12,7 @@ import fixture from './fixtures/prove2me-records-2026-11-18.json';
 import type { Prove2me } from '../src/data/prove2me';
 import type { PublicTask } from '../src/data/prove2me-current';
 import { historyOf, parseCampaigns, parseResults, scienceView, type Records } from '../src/data/prove2me-records';
-import { barPart, builtStatus, isBench, parseNodes, queueBarHTML, shortName, statusTexts, statusView, trialLine } from '../src/data/prove2me-status';
+import { barPart, builtStatus, capLine, isBench, parseNodes, queueBarHTML, shortName, statusHeadHTML, statusRows, statusTexts, statusView, type StatusView } from '../src/data/prove2me-status';
 
 const h = historyOf(raw as unknown as Prove2me);
 const records = (): Records => ({
@@ -24,6 +24,10 @@ const records = (): Records => ({
 const nodes = parseNodes({ nodes: { online: 2, busy: 1, slots: 2, held: 0, paused: 0 }, updated: '2026-11-18T14:58:00Z' })!;
 const at = new Date('2026-11-18T15:00:00Z');
 const t8 = { proved: 14, ended: 18, stopped: 3, running: 2, queued: 9, total: 46 };
+/** The open trials' table as its cells' text, a row per trial: the trial, its leaves proved, its tasks, then proved,
+ * ended otherwise, stopped, running, waiting (statusHeadHTML's columns). */
+const rows = (v: StatusView) =>
+	[...String(statusRows(v)).matchAll(/<tr [^>]*>(.*?)<\/tr>/g)].map((m) => [...m[1].matchAll(/<t[hd][^>]*>([^<]*)<\/t[hd]>/g)].map((c) => c[1]));
 
 /** The records with trial 9 started beside trial 8 (scaffold v10): 2 tasks done, 1 running, 4 waiting. */
 const twoOpen = () => {
@@ -46,11 +50,13 @@ test('one trial open: the queue is its running and waiting tasks; its line has e
 	const tx = statusTexts(v, at);
 	assert.equal(tx.head, 'Trial 8 is running, scaffold v9, since 16 Nov.');
 	assert.equal(tx.queue, '11 tasks in the queue: 2 running, 9 waiting.');
-	assert.deepEqual(tx.lines, ['Trial 8, 46 tasks: 14 proved, 18 ended otherwise, 3 stopped, 2 running, 9 waiting; 2 of 6 leaves proved.']);
+	assert.deepEqual(rows(v), [['Trial 8', '2 of 6', '46', '14', '18', '3', '2', '9']]);
+	assert.deepEqual([...statusHeadHTML().matchAll(/<th[^>]*>([^<]*)</g)].map((m) => m[1]), ['Trial', 'Leaves proved', 'Tasks', 'Proved', 'Ended otherwise', 'Stopped', 'Running', 'Waiting']);
+	assert.equal(tx.cap, ''); // trial 8's record states no cap per leaf
 	assert.deepEqual(tx.nums, { nodes: '2', slots: '1 of 2', accepted: '6 of 8' });
 	assert.match(tx.updated, /^Live from the gateway, updated 14:58 UTC/);
 	// no percentage anywhere: there is no fixed total of work
-	assert.ok(![tx.head, tx.queue, ...tx.lines, tx.updated, ...Object.values(tx.nums)].some((x) => x.includes('%')));
+	assert.ok(![tx.head, tx.queue, String(statusRows(v)), tx.updated, ...Object.values(tx.nums)].some((x) => x.includes('%')));
 });
 
 test('two trials open: the queue is every trial’s, the head names both, a line each', () => {
@@ -62,7 +68,7 @@ test('two trials open: the queue is every trial’s, the head names both, a line
 	const tx = statusTexts(v, at);
 	assert.equal(tx.head, 'Trials 8 (scaffold v9) and 9 (scaffold v10) are running.');
 	assert.equal(tx.queue, '16 tasks in the queue: 3 running, 13 waiting (Trial 8: 2 running, 9 waiting; Trial 9: 1 running, 4 waiting).');
-	assert.equal(tx.lines[1], 'Trial 9, 7 tasks: 2 ended otherwise, 1 running, 4 waiting; 0 of 6 leaves proved.');
+	assert.deepEqual(rows(v)[1], ['Trial 9', '0 of 6', '7', '0', '2', '0', '1', '4']);
 });
 
 test('a trial whose campaign ended keeps its open tasks in the queue', () => {
@@ -88,7 +94,7 @@ test('a probe round beside a trial, a test’s tasks left out', () => {
 	assert.deepEqual(v.queue![1], { label: 't9p', running: 1, queued: 1 });
 	const tx = statusTexts(v, at);
 	assert.equal(tx.head, 'Trial 8 (scaffold v9) and outline probes for trial 9 (scaffold v10) are running.');
-	assert.equal(tx.lines[1], 'Outline probes for trial 9, 2 tasks: 1 running, 1 waiting.');
+	assert.deepEqual(rows(v)[1], ['Outline probes for trial 9', '–', '2', '0', '0', '0', '1', '1']);
 	assert.equal(shortName('t9p'), 'Probes 9');
 });
 
@@ -105,11 +111,11 @@ test('a trial with no tasks yet', () => {
 	const r = records();
 	r.tasks.tasks = r.tasks.tasks.filter((t) => t.labels.trial !== 't8');
 	const v = statusView(r, nodes)!;
-	assert.equal(trialLine(v.trials[0]), 'Trial 8, no tasks yet; 0 of 6 leaves proved.');
+	assert.deepEqual(rows(v), [['Trial 8', '0 of 6', '0', '0', '0', '0', '0', '0']]);
 	assert.equal(statusTexts(v, at).queue, 'Nothing in the queue now.');
 });
 
-test('no trial open: the last that ended, no lines', () => {
+test('no trial open: the last that ended, no rows', () => {
 	const r = records();
 	r.campaigns.find((c) => c.id === 't8')!.status = 'finished';
 	r.campaigns.find((c) => c.id === 't8')!.ended_at = '2026-11-18T12:00:00Z';
@@ -119,7 +125,7 @@ test('no trial open: the last that ended, no lines', () => {
 	assert.deepEqual(v.lastEnded, { number: 8, end: '2026-11-18T12:00:00Z' });
 	const tx = statusTexts(v, at);
 	assert.equal(tx.head, 'No trial is running. Trial 8 ended on 18 Nov.');
-	assert.deepEqual(tx.lines, []);
+	assert.deepEqual(rows(v), []);
 	assert.equal(tx.queue, 'Nothing in the queue now.');
 });
 
@@ -150,7 +156,7 @@ test('the gateway down: the build’s copy stays, nodes alone join it', () => {
 	const tb = statusTexts(b, at);
 	assert.match(tb.updated, /^As of the site’s last build/);
 	assert.equal(tb.queue, '');
-	assert.deepEqual(tb.lines, []);
+	assert.equal(String(statusRows(b)), '');
 	assert.deepEqual([tb.nums.nodes, tb.nums.slots], ['', '']);
 	const v = statusView(null, nodes, b)!;
 	assert.equal(v.source, 'build');
@@ -196,9 +202,9 @@ test('a bench is shown as a trial: its part of the queue, its line, named after 
 	const tx = statusTexts(v, at);
 	assert.equal(tx.head, 'Trial 8 (scaffold v9) and bench v13 (scaffold v13) are running.');
 	assert.equal(tx.queue, '16 tasks in the queue: 4 running, 12 waiting (Trial 8: 2 running, 9 waiting; Bench v13: 2 running, 3 waiting).');
-	assert.deepEqual(tx.lines, [
-		'Trial 8, 46 tasks: 14 proved, 18 ended otherwise, 3 stopped, 2 running, 9 waiting; 2 of 6 leaves proved.',
-		'Bench v13, 7 tasks: 1 proved, 1 ended otherwise, 2 running, 3 waiting.',
+	assert.deepEqual(rows(v), [
+		['Trial 8', '2 of 6', '46', '14', '18', '3', '2', '9'],
+		['Bench v13', '–', '7', '1', '1', '0', '2', '3'],
 	]);
 	assert.equal(shortName('bench-v13'), 'Bench v13');
 	// a bench alone
@@ -240,7 +246,35 @@ test('the queue bar as HTML: a part per trial or bench, alternating, escaped', (
 test('the build’s copy from the records: the queue and the lines, as of the build', () => {
 	const v = { ...statusView(withBench(), null)!, source: 'build' as const };
 	const tx = statusTexts(v, at);
-	assert.equal(tx.lines.length, 2);
+	assert.equal(rows(v).length, 2);
 	assert.match(tx.queue, /^16 tasks in the queue/);
 	assert.equal(tx.updated, 'As of the gateway’s records at the site’s last build, 18 Nov, 14:58 UTC. The page refreshes it every minute when it can reach the gateway.');
+});
+
+// ---- the scaffold named once, and the cap per leaf (prove2me-caps.ts): in the unit the trial's record states it in
+
+const T51 = 'Trial 51 runs 30 leaves on scaffold v28: 5 easy or moderate with a hard cap of 360,000 completion tokens a leaf and 25 moderate-hard with a hard cap of 450,000 (converted at 3,000 completion tokens a budget-minute).';
+const T47 = 'Trial 47 runs 30 leaves on scaffold v22: 9 easy or moderate with a hard 2.0 GPU-h per-leaf cap and 21 moderate-hard with a hard 2.5 GPU-h cap.';
+/** Trial 9 beside trial 8, both on one scaffold, each with its own text. */
+const capped = (text8: string, text9: string) => {
+	const r = twoOpen();
+	for (const c of r.campaigns) if (c.id === 't8' || c.id === 't9') Object.assign(c, { text: c.id === 't8' ? text8 : text9, labels: { ...c.labels, scaffold: 'v28 (calibration leaf: v22)' } });
+	return statusView(r, nodes)!;
+};
+
+test('trials on one scaffold name it once; their cap per leaf is one sentence in output tokens', () => {
+	const v = capped(T51, T51.replace('Trial 51', 'Trial 52'));
+	const tx = statusTexts(v, at);
+	assert.equal(tx.head, 'Trials 8 and 9 are running on scaffold v28 (calibration leaf: v22).');
+	assert.equal(tx.cap, 'Each leaf may use up to 360,000 output tokens (450,000 for a moderate-hard one).');
+	assert.equal(capLine(v), tx.cap);
+});
+
+test('a trial capped in GPU-hours keeps its unit: never a converted number; a trial whose record states no cap has none', () => {
+	const v = capped(T47, T51);
+	assert.equal(statusTexts(v, at).cap, 'Each leaf may use up to 2.0 GPU-hours (2.5 for a moderate-hard one) in trial 8; 360,000 output tokens (450,000 for a moderate-hard one) in trial 9.');
+	// trial 9's text says it another way: nothing is said of it, and nothing is made up
+	const one = capped(T47, 'Trial 9 runs scaffold v10 on six new open leaves.');
+	assert.equal(statusTexts(one, at).cap, 'Each leaf may use up to 2.0 GPU-hours (2.5 for a moderate-hard one).');
+	assert.equal(statusTexts(capped('', ''), at).cap, '');
 });

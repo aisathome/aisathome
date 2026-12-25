@@ -25,7 +25,7 @@ import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { day, hhmm, p2m } from '../../data/prove2me';
 import { FROZEN_THROUGH } from '../../data/prove2me-current';
 import { builtLabelHTML, lazyHTML, trialsHeadHTML, RECORD_PATH } from '../../data/prove2me-view';
-import { queueBarHTML, statusTexts } from '../../data/prove2me-status';
+import { queueBarHTML, statusHeadHTML, statusRows, statusTexts } from '../../data/prove2me-status';
 import AcceptedChart from '../../components/AcceptedChart.astro';
 import { THEOREMS_PATH } from '../../data/prove2me-theorems';
 import { overviewParts, prove2mePage } from '../../data/prove2me-page';
@@ -43,8 +43,8 @@ const score = parts.score;
 const stx = statusTexts(st, new Date(rec.updated));
 const bar = queueBarHTML(st);
 const nowHTML = parts.now;
-const cacheTimes = Math.round(view.kpis.withCache / Math.max(view.kpis.computed, 1));
 const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed)) / Math.max(view.kpis.withCache, 1));
+const stRows = String(statusRows(st));
 
 ---
 
@@ -86,6 +86,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 	<section class="p2m-status not-content" data-p2m-status data-p2m-fresh data-source="build" data-p2m-known-src={knownFile.path} data-trials={st.trials.map((x) => x.label).join(' ')} aria-labelledby="status">
 		<h2 id="status">Status</h2>
 		<p class="p2m-st-head" data-st="head">{stx.head}</p>
+		<p class="p2m-st-cap" data-st="cap" hidden={!stx.cap}>{stx.cap}</p>
 		<p class="p2m-st-queue" data-st="queue" hidden={!stx.queue}>{stx.queue}</p>
 		<div class="p2m-queue" data-st-queue aria-hidden="true" hidden={!bar.bar}>
 			<div class="p2m-bar" data-st-bar set:html={bar.bar} />
@@ -95,9 +96,13 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 				<li><span class="sw q-queued" />waiting</li>
 			</ul>
 		</div>
-		<ul class="p2m-st-trials" data-st-trials hidden={!stx.lines.length}>
-			{stx.lines.map((line, i) => <li data-trial={st.trials[i].label}>{line}</li>)}
-		</ul>
+		{/* one row per open trial: its leaves proved and its tasks by state */}
+		<div class="p2m-st-wrap" data-st-trials hidden={!stRows}>
+			<table class="p2m-st-table">
+				<thead set:html={statusHeadHTML()} />
+				<tbody data-st-rows set:html={stRows} />
+			</table>
+		</div>
 		<dl class="p2m-st-nums">
 			<div data-num="nodes" hidden><dt>nodes online (whole network)</dt><dd /></div>
 			<div data-num="slots" hidden><dt>GPU slots busy now</dt><dd /></div>
@@ -122,6 +127,10 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 		</div>
 		<Fragment set:html={nowHTML} />
 	</section>
+	<p class="caps" data-p2m-now-note>
+		The model first writes an outline with gaps, called holes, then proves one hole at a time. A leaf’s output tokens are what the
+		model wrote for it in this trial, shown against the leaf’s cap where the trial’s record states one.
+	</p>
 
 	<h2 id="results">Results so far</h2>
 	{/* The build's numbers; the browser redoes them from the gateway's records (see the script). */}
@@ -137,8 +146,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 			<div><dt>requests today (UTC)</dt><dd data-live="today-requests"></dd></div>
 			<div><dt>of all the network’s requests today</dt><dd data-live="today-share"></dd></div>
 			<div><dt>requests in all</dt><dd data-live="requests"></dd></div>
-			<div><dt>tokens computed in all</dt><dd data-live="tokens"></dd></div>
-			<div><dt>GPU hours in all</dt><dd data-live="hours"></dd></div>
+			<div><dt>output tokens in all</dt><dd data-live="tokens"></dd></div>
 		</dl>
 		<p class="p2m-note">Live, updated <time data-live="updated"></time> UTC.</p>
 	</section>
@@ -186,18 +194,14 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 				<tr>
 					<th scope="col">Role</th><th scope="col" class="num">Leaves</th><th scope="col" class="num">Runs</th>
 					<th scope="col" class="num">Runs proved</th><th scope="col" class="num">Proofs accepted</th>
-					<th scope="col" class="num">Closed by reuse</th><th scope="col" class="num">Model hours</th><th scope="col" class="num">Tokens computed</th>
+					<th scope="col" class="num">Closed by reuse</th><th scope="col" class="num">Output tokens</th><th scope="col" class="num">Prompt tokens</th>
 				</tr>
 			</thead>
 			<tbody set:html={score.body} />
 			<tfoot set:html={score.foot} />
 		</table>
 	</div>
-	<p class="caps">
-		A comparison leaf is an open leaf run again to compare a new scaffold with the trials before it. A leaf can have more than one role
-		over its trials, so the leaves by role add up to more than <span data-p2m-leaf-total>{lv.all.leaves}</span>. A proof accepted counts under the role of the run that proved
-		it; a leaf closed by reuse has no run. An outline probe is one short outline task on a candidate leaf, run to choose a trial’s leaves: it is no run, but its model time and tokens count in the totals.
-	</p>
+	<p class="caps" data-p2m-score-note>{parts.scoreNote}</p>
 	<details class="p2m-list" data-p2m-list>
 		<summary>All <span data-p2m-leaf-total>{lv.all.leaves}</span> leaves</summary>
 		{/* the filters and the list, drawn when it opens */}
@@ -247,12 +251,13 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 				on a newer scaffold: its runs are not counted in the numbers, the trials or the leaves, where they would count those leaves twice.
 			</li>
 			<li>
-				<strong>Model minutes</strong> are the time the model spent generating, summed over a run’s rounds (from trial 5, its tasks).
-				A trial’s GPU-hours per proof are its model hours over the proofs from it that prove2me accepted.
-				{' '}<strong>Tokens computed</strong> are the work the GPU did: what the model read that was not already in the cache, plus
-				what it wrote. An agent reads the same files again and again, and the cache serves those re-reads: counted with them, the
-				tokens are about <span data-p2m-cache-times>{cacheTimes}</span> times as many (<span data-p2m-cache-share>{cacheShare}%</span> of everything read and written were re-reads).
-				Hover a token count for both numbers. Two first tries in trial 2 that the gateway’s personal-data filter cut off are not in the counts.
+				<strong>Output tokens</strong> are the cost figure on this page: what the model wrote, summed over a run’s rounds (from
+				trial 5, its tasks). A trial’s output tokens per proof are all its runs’ output tokens over the proofs from it that prove2me
+				accepted. <strong>Prompt tokens</strong>, the smaller figure beside them, are what the model read, without the text the
+				cache served again: an agent reads the same files again and again, and <span data-p2m-cache-share>{cacheShare}%</span> of
+				everything read and written were such re-reads, which are in neither count. A trial’s <strong>cap per leaf</strong> is in the
+				unit its record states it in: output tokens, or GPU-hours for the trials that were capped in those; a dash where the
+				record does not state one in words this page reads. Two first tries in trial 2 that the gateway’s personal-data filter cut off are not in the counts.
 			</li>
 			<li>
 				<strong>Working on now</strong> and the trials from trial 5 show each leaf’s outlines, newest first. An outline is in progress,
@@ -261,8 +266,9 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 				by the pre-pass of standard tactics, by our index of prove2me’s library (reuse) or by the ledger (proved before), or it is
 				running, queued, not tried or cancelled; the holes left in the outline’s file (“in place”) share one task. A cancelled
 				task says why: its outline refuted, replaced or abandoned after a hole failed, or its leaf proved. A leaf’s row counts the
-				holes of its newest outline. A leaf’s tokens count every task, each outline and each try included: tokens computed as above, and the count with the cache re-reads beside
-				them. Open “Every task” for each task’s result, steps, model minutes and tokens. A running task’s steps and tokens show as the gateway counts them where it can, else once the task ends.
+				holes of its newest outline. A leaf’s output tokens count every task, each outline and each try included, and are set against
+				the leaf’s cap where the trial’s record states one for leaves of its class. Open “Every task” for each task’s result,
+				steps and tokens. A running task’s steps and tokens show as the gateway counts them where it can, else once the task ends.
 			</li>
 			<li>
 				<strong>Small samples.</strong> <span data-p2m-runs-trials>{view.kpis.runs} runs in {view.kpis.lastTrial} trials</span>, each with a different scaffold, budget and set of leaves.
@@ -289,18 +295,19 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 
 <script>
 	import { html, setHTML, trusted } from '../../data/html';
+	import { tokCount } from '../../data/prove2me-trials';
 	import { compareLeaves, leafFirstDir, type LeafKeys, type LeafSort, type LeafSortKey } from '../../data/prove2me-live';
 	import { attachTaskTable, taskAnchor, taskTableHTML, workText, type TaskTableRow } from '../../data/task-table';
 	import { p2mTaskOptions, taskResult, type LeafInfo } from '../../data/prove2me-tasks';
 	import { CURRENT_URL, FROZEN_THROUGH, day, fetchAllTasks, hhmm, parseCurrent, probeRound, refutedOutlines, taskTableRows, theoremURL, walkPages } from '../../data/prove2me-current';
 	import { CAMPAIGNS_URL, RESULTS_URL, allRuns, getJSON, leavesView, parseCampaigns, parseResults, scienceView, trialDetails, type History, type Records } from '../../data/prove2me-records';
 	import {
-		RECORD_JSON, RECORD_PATH, acceptedLeaves, acceptedOf, showBuiltDays, frozenListHTML, headlineStripHTML, kpisHTML, leafFiltersHTML, leafListHTML, leafRowsHTML, leafScoreHTML, smallNumbersHTML,
+		RECORD_JSON, RECORD_PATH, acceptedLeaves, acceptedOf, showBuiltDays, frozenListHTML, headlineStripHTML, kpisHTML, leafFiltersHTML, leafListHTML, leafRowsHTML, leafScoreHTML, leafScoreNote, smallNumbersHTML,
 		SUBS_SHOWN, setLeafPages, submissionRowsHTML, submissionsAllHTML, trialDetailHTML, trialInnerHTML, trialPlainRowHTML, trialsFootHTML, trialsNewestFirst,
 	} from '../../data/prove2me-view';
 	import type { Prove2meRecord } from '../../data/prove2me-page';
 	import type { CurrentDoc, TasksView } from '../../data/prove2me-current';
-	import { parseNodes, queueBarHTML, statusTexts, statusView, type Nodes, type StatusView } from '../../data/prove2me-status';
+	import { parseNodes, queueBarHTML, statusRows, statusTexts, statusView, type Nodes, type StatusView } from '../../data/prove2me-status';
 	import { isBenchDoc, nowAll, nowBlocksHTML, type NowCtx } from '../../data/prove2me-now';
 	import { mountAcceptedChart, type AcceptedSeries } from '../../data/prove2me-chart';
 
@@ -575,6 +582,7 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 			e.hidden = !text;
 		};
 		set('head', tx.head);
+		set('cap', tx.cap);
 		set('queue', tx.queue);
 		set('updated', tx.updated);
 		// the whole queue: a part per benchmark and per trial (its running tasks, then its waiting ones), its name under it
@@ -582,15 +590,10 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 		statusBox.querySelector<HTMLElement>('[data-st-queue]')!.hidden = !bar.bar;
 		setHTML(statusBox.querySelector('[data-st-bar]')!, trusted(bar.bar)); // escaped (prove2me-status.ts)
 		setHTML(statusBox.querySelector('[data-st-qlabels]')!, trusted(bar.labels));
-		const lines = statusBox.querySelector<HTMLElement>('[data-st-trials]')!;
-		lines.replaceChildren(
-			...tx.lines.map((t, i) => {
-				const li = el('li', '', t);
-				li.dataset.trial = v.trials[i].label;
-				return li;
-			}),
-		);
-		lines.hidden = !tx.lines.length;
+		// a row per open trial: its leaves proved and its tasks by state
+		const rows = statusRows(v);
+		setHTML(statusBox.querySelector('[data-st-rows]')!, rows);
+		statusBox.querySelector<HTMLElement>('[data-st-trials]')!.hidden = !String(rows);
 		for (const [k, val] of Object.entries(tx.nums)) {
 			const d = statusBox.querySelector<HTMLElement>(`[data-num="${k}"]`);
 			if (!d) continue;
@@ -642,8 +645,6 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 		if (runsTrials) runsTrials.textContent = `${v.kpis.runs} runs in ${v.kpis.lastTrial} trials`;
 		const share = document.querySelector<HTMLElement>('[data-p2m-cache-share]');
 		if (share && v.kpis.withCache > 0) share.textContent = `${Math.round((100 * (v.kpis.withCache - v.kpis.computed)) / v.kpis.withCache)}%`;
-		const times = document.querySelector<HTMLElement>('[data-p2m-cache-times]');
-		if (times && v.kpis.computed > 0) times.textContent = String(Math.round(v.kpis.withCache / v.kpis.computed));
 		// the submissions' paragraph and the reuse notes, made from the submissions
 		showLeaves(h, live);
 		// the trials, newest first: trials 1 to 5 keep the build's list; from trial 6 on each trial's list is made again from
@@ -747,6 +748,8 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 			setHTML(card.querySelector('tfoot')!, trusted(sc.foot));
 			card.dataset.source = 'live';
 		}
+		const note = document.querySelector<HTMLElement>('[data-p2m-score-note]');
+		if (note) note.textContent = leafScoreNote(v);
 		document.querySelectorAll<HTMLElement>('[data-p2m-leaf-total]').forEach((e) => (e.textContent = String(v.all.leaves)));
 		const notScored = document.querySelector<HTMLElement>('[data-p2m-not-scored]');
 		if (notScored) notScored.textContent = String(v.notScored);
@@ -856,16 +859,14 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 			const today = d?.today?.projects?.prove2me ?? { requests: 0 };
 			const todayAll = d?.today?.requests;
 			const at = new Date(d?.updated);
-			// tokens computed: the prompt tokens the model computed (its cache re-reads left out) and the ones it wrote
-			const fresh = all?.uncached_prompt_tokens ?? (all?.prompt_tokens ?? NaN) - (all?.cached_tokens ?? NaN);
-			const tokens = fresh + (all?.completion_tokens ?? NaN);
-			if (!all || ![all.requests, tokens, all.node_seconds ?? 0, today.requests, todayAll].every(ok) || Number.isNaN(at.getTime())) throw new Error('data');
+			// output tokens: what the model wrote for the project
+			const tokens = all?.completion_tokens ?? NaN;
+			if (!all || ![all.requests, tokens, today.requests, todayAll].every(ok) || Number.isNaN(at.getTime())) throw new Error('data');
 			const vals: Record<string, string> = {
 				'today-requests': full.format(today.requests),
 				'today-share': todayAll > 0 ? `${Math.round((100 * today.requests) / todayAll)}%` : '0%',
 				requests: full.format(all.requests),
-				tokens: compact.format(tokens),
-				hours: (all.node_seconds / 3600).toFixed(1),
+				tokens: tokCount(tokens),
 				updated: `${String(at.getUTCHours()).padStart(2, '0')}:${String(at.getUTCMinutes()).padStart(2, '0')}`,
 			};
 			box.querySelectorAll<HTMLElement>('[data-live]').forEach((el) => (el.textContent = vals[el.dataset.live ?? ''] ?? ''));
@@ -950,7 +951,6 @@ const cacheShare = Math.round((100 * (view.kpis.withCache - view.kpis.computed))
 		first: Number(r.dataset.sortFirst),
 		outcome: Number(r.dataset.sortOutcome),
 		tokens: numOrNull(r.dataset.sortTokens),
-		minutes: numOrNull(r.dataset.sortMinutes),
 		order: Number(r.dataset.order),
 	});
 	const applyLeaves = () => {

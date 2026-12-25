@@ -31,3 +31,29 @@ export const tokTitle = (r: Tok) =>
 /** The same from the two totals (the gateway's tokens_computed and tokens_with_cache). */
 export const tokTitleOf = (computed: number, withCache: number, exactCount = true) =>
 	`${exactCount ? '' : 'At least: '}${exact(computed)} tokens computed; ${exact(withCache)} with the cache re-reads`;
+
+// ---- output tokens lead (what the model wrote: completion tokens); prompt tokens (what it read, without the text the
+// cache served again) are the second, smaller figure. GPU time is no cost figure on these pages.
+
+/** A token count for people: exact under ten thousand, to the thousand below a million ("388,000"), then "1.3 M"
+ * and, from a hundred million, "191 M". */
+export const tokCount = (v: number) =>
+	v >= 1e8 ? `${Math.round(v / 1e6)} M` : v >= 999_500 ? `${(v / 1e6).toFixed(1)} M` : v >= 1e4 ? exact(Math.round(v / 1e3) * 1e3) : exact(Math.round(v));
+
+/** Output tokens and, under them, prompt tokens, as the content of a table cell: `output` null for no run ('–'),
+ * `prompt` null where the records have no prompt count; `atLeast` when a task's count is missing. */
+export function tokCellHTML(output: number | null, prompt: number | null, atLeast = false): string {
+	if (output === null) return '–';
+	return (
+		`<span data-output="${output}">${atLeast ? '≥ ' : ''}${tokCount(output)}</span>` +
+		(prompt === null ? '' : `<span class="sub" data-prompt="${prompt}">${tokCount(prompt)} prompt</span>`)
+	);
+}
+
+/** The same in a sentence: "1.3 M output tokens (4.1 M prompt tokens)". */
+export const tokWords = (output: number, prompt: number | null, atLeast = false) =>
+	`${atLeast ? 'at least ' : ''}${tokCount(output)} output tokens${prompt === null ? '' : ` (${tokCount(prompt)} prompt tokens)`}`;
+
+/** Said once where a table has both: what the two counts are. */
+export const TOKENS_NOTE =
+	'Output tokens are what the model wrote. Prompt tokens are what it read, without the text the cache served again.';

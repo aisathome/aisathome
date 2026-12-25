@@ -19,6 +19,7 @@ import { FROZEN_THROUGH, TRIAL_LABEL, fetchAllTasks, theoremURL, trialQueue, wal
 import { fromStatic, leafDetail, liveLeaves, type LeafDetail, type Outline, type StaticTask } from './prove2me-live';
 import { leafPlan } from './prove2me-outlines';
 import { provesLeaf } from './prove2me-outcomes';
+import { capOf, type LeafCap } from './prove2me-caps';
 import type { Prove2me } from './prove2me';
 import type { TaskTableRow } from './task-table';
 
@@ -197,6 +198,9 @@ export interface RunRec {
 	/** The day its trial started. */
 	date: string | null;
 	model_min: number;
+	/** What the model wrote (completion tokens), and what it read without the cache's re-reads (prompt tokens). */
+	output: number;
+	prompt: number;
 	computed: number;
 	withCache: number;
 	/** False when a task that ran has no cache count: its tokens are then a lower bound. */
@@ -236,9 +240,13 @@ export interface TrialSum {
 	calibration: Count;
 	open: Count;
 	model_min: number;
+	output: number;
+	prompt: number;
 	computed: number;
 	withCache: number;
 	exact: boolean;
+	/** The cap per leaf its record states (prove2me-caps.ts); null: none stated there (the build's history has none). */
+	cap: LeafCap | null;
 }
 /** What the page needs of the build's data: every run, submission and trials-table row, and each theorem's leaf id. */
 export interface History {
@@ -279,6 +287,13 @@ export interface Kpis {
 	probeHours: number;
 	/** The newest trial with a run. */
 	lastTrial: number;
+	/** Output and prompt tokens of the runs; of the outline probes. */
+	output: number;
+	prompt: number;
+	probeOutput: number;
+	probePrompt: number;
+	/** False when a task that ran has no count: the tokens are then a lower bound. */
+	exact: boolean;
 	computed: number;
 	withCache: number;
 }
@@ -305,6 +320,8 @@ type Tok = { prompt_tokens: number; cached_tokens: number; output_tokens: number
 /** The build's counts: prompt tokens with the cache re-reads in them. */
 export const computedOf = (t: Tok) => t.prompt_tokens - t.cached_tokens + t.output_tokens;
 export const withCacheOf = (t: Tok) => t.prompt_tokens + t.output_tokens;
+/** The build's prompt tokens without the cache re-reads. */
+export const promptOf = (t: Tok) => t.prompt_tokens - t.cached_tokens;
 
 /** The build's data as History (the build runs this; the page embeds the result for its script). */
 export function historyOf(p: Prove2me): History {
@@ -314,7 +331,7 @@ export function historyOf(p: Prove2me): History {
 		tr.leaves.map((r) => ({
 			trial: tr.trial, leaf: idOf(r.theorem, r.url), alias: r.leaf, group: r.group === 'calibration' ? 'calibration' : 'open',
 			role: r.role ?? (r.group === 'calibration' ? 'calibration' : 'open'), proved: r.outcome === 'proved', scored: r.scored,
-			stopped: !r.scored && r.outcome === 'cancelled', date: tr.start, model_min: r.model_minutes, computed: computedOf(r), withCache: withCacheOf(r), exact: true,
+			stopped: !r.scored && r.outcome === 'cancelled', date: tr.start, model_min: r.model_minutes, output: r.output_tokens, prompt: promptOf(r), computed: computedOf(r), withCache: withCacheOf(r), exact: true,
 		})),
 	);
 	const count = (rs: RunRec[]): Count => ({ proved: rs.filter((r) => r.proved).length, runs: rs.length });
@@ -323,7 +340,8 @@ export function historyOf(p: Prove2me): History {
 		return {
 			label: String(tr.trial), number: tr.trial, probe: false, source: 'build', status: 'finished', start: tr.start, end: tr.end, scaffold: tr.scaffold,
 			all: count(rs), calibration: count(rs.filter((r) => r.group === 'calibration')), open: count(rs.filter((r) => r.group === 'open')),
-			model_min: sum(rs, (r) => r.model_min), computed: sum(rs, (r) => r.computed), withCache: sum(rs, (r) => r.withCache), exact: true,
+			model_min: sum(rs, (r) => r.model_min), output: sum(rs, (r) => r.output), prompt: sum(rs, (r) => r.prompt), computed: sum(rs, (r) => r.computed),
+			withCache: sum(rs, (r) => r.withCache), exact: true, cap: null,
 		};
 	});
 	for (const pr of p.probes ?? []) {
@@ -332,7 +350,7 @@ export function historyOf(p: Prove2me): History {
 		trials.push({
 			label: pr.trial.slice(1), number: pr.for_trial, probe: true, source: 'build', status: 'finished', start: pr.start, end: pr.end ?? pr.start,
 			scaffold: pr.scaffold, all: { proved: 0, runs: 0 }, calibration: { proved: 0, runs: 0 }, open: { proved: 0, runs: 0 },
-			model_min: pr.model_minutes ?? 0, computed: computedOf(tok), withCache: withCacheOf(tok), exact: true,
+			model_min: pr.model_minutes ?? 0, output: tok.output_tokens, prompt: promptOf(tok), computed: computedOf(tok), withCache: withCacheOf(tok), exact: true, cap: null,
 		});
 	}
 	const submissions: SubRec[] = p.submissions.map((s) => ({
@@ -375,10 +393,20 @@ const tokensOf = (t: PublicTask) => {
 	const p = t.prompt_tokens ?? 0, o = t.completion_tokens ?? 0;
 	return { computed: p + o, withCache: p + t.cached_tokens + o };
 };
+/** A task's output tokens (what it wrote) and prompt tokens (what it read without the cache's re-reads); the prompt
+ * count null when the worker did not say what the cache served. */
+const splitOf = (t: PublicTask) => {
+	const output = t.completion_tokens ?? 0;
+	if (t.uncached_prompt_tokens !== undefined && t.uncached_prompt_tokens !== null) return { output, prompt: t.uncached_prompt_tokens };
+	const k = tokensOf(t);
+	return { output, prompt: k.computed === null ? null : Math.max(k.computed - output, 0) };
+};
 const tokSum = (ts: PublicTask[]) => {
-	let computed = 0, withCache = 0, exact = true;
+	let computed = 0, withCache = 0, output = 0, prompt = 0, exact = true;
 	for (const t of ts) {
-		const k = tokensOf(t);
+		const k = tokensOf(t), sp = splitOf(t);
+		output += sp.output;
+		prompt += sp.prompt ?? 0;
 		if (k.computed === null || k.withCache === null) {
 			if (started(t)) exact = false;
 			computed += k.computed ?? 0;
@@ -387,7 +415,7 @@ const tokSum = (ts: PublicTask[]) => {
 		computed += k.computed;
 		withCache += k.withCache;
 	}
-	return { computed, withCache, exact };
+	return { output, prompt, computed, withCache, exact };
 };
 
 /** The leaves closed by reuse in a campaign (an accepted reuse result): credited in the reuse note, never as a run. */
@@ -420,7 +448,7 @@ export function campaignSum(c: Campaign, tasks: PublicTask[], results: ExtResult
 	const count = (rs: RunRec[]): Count => ({ proved: rs.filter((r) => r.proved).length, runs: rs.length });
 	const base = {
 		label: c.id.slice(1), number: t.number, probe: t.probe, source: 'live' as const, status: c.status, start: day(c.started_at), end: day(c.ended_at),
-		scaffold: c.labels.scaffold ?? '',
+		scaffold: c.labels.scaffold ?? '', cap: t.probe ? null : capOf(c.text),
 	};
 	if (t.probe) {
 		const ts = tasks.filter((x) => x.labels.trial === c.id);
@@ -430,7 +458,8 @@ export function campaignSum(c: Campaign, tasks: PublicTask[], results: ExtResult
 	const rs = campaignRuns(c, tasks, results);
 	return {
 		...base, all: count(rs), calibration: count(rs.filter((r) => r.group === 'calibration')), open: count(rs.filter((r) => r.group === 'open')),
-		model_min: sum(rs, (r) => r.model_min), computed: sum(rs, (r) => r.computed), withCache: sum(rs, (r) => r.withCache), exact: rs.every((r) => r.exact),
+		model_min: sum(rs, (r) => r.model_min), output: sum(rs, (r) => r.output), prompt: sum(rs, (r) => r.prompt), computed: sum(rs, (r) => r.computed),
+		withCache: sum(rs, (r) => r.withCache), exact: rs.every((r) => r.exact),
 	};
 }
 
@@ -524,6 +553,11 @@ export function scienceView(h: History, live: Records | null): ScienceView {
 		hours: sum(runs, (r) => r.model_min) / 60,
 		probeHours: sum(probes, (t) => t.model_min) / 60,
 		lastTrial: Math.max(0, ...real.map((t) => t.number)),
+		output: sum(runs, (r) => r.output),
+		prompt: sum(runs, (r) => r.prompt),
+		probeOutput: sum(probes, (t) => t.output),
+		probePrompt: sum(probes, (t) => t.prompt),
+		exact: trials.every((t) => t.exact),
 		computed: sum(trials, (t) => t.computed),
 		withCache: sum(trials, (t) => t.withCache),
 	};
@@ -686,7 +720,7 @@ export async function liveSummary(h: History, get: (url: string) => Promise<unkn
 	return live ? scienceView(h, live) : null;
 }
 
-// ---- every leaf: the scorecard by role and the list of every leaf tried (2026-11-23: live like the rest)
+// ---- every leaf: the scorecard and the list of every leaf tried, live like the rest
 
 export type LeafRole = 'calibration' | 'open' | 'comparison';
 export type LeafOutcome = 'accepted' | 'reused' | 'proved' | 'not_proved' | 'stopped' | 'not_scored';
@@ -698,6 +732,7 @@ export interface LeafRow {
 	theorem: string;
 	title: string;
 	url: string;
+	/** The roles of its runs; none for a leaf closed by reuse without a run. */
 	roles: LeafRole[];
 	trials: number[];
 	/** The day it was first tried (its first run's trial start; a leaf closed by reuse, the day of that submission). */
@@ -706,55 +741,67 @@ export interface LeafRow {
 	provedRuns: number;
 	/** The best of its runs: accepted by prove2me, closed by reuse, proved, not proved, stopped by us, not scored. */
 	outcome: LeafOutcome;
-	/** Null for a leaf with no run (closed by reuse). */
-	minutes: number | null;
-	computed: number | null;
-	withCache: number | null;
+	/** Output and prompt tokens of its runs; null for a leaf with no run (closed by reuse). */
+	output: number | null;
+	prompt: number | null;
 	exact: boolean;
 }
-/** The scorecard's row of one role (a leaf counts under every role it had). */
-export interface RoleRow {
-	role: LeafRole;
+/** The scorecard's rows. Every leaf is in exactly one, so the rows add up to the All row: `open`, a leaf with a run in
+ * the open group (the headline's open leaves tried: a comparison run is a run of an open leaf); `calibration`, a leaf
+ * run only as a calibration leaf; `reuse_only`, a leaf closed by reuse that no trial ran. */
+export type ScoreKey = 'calibration' | 'open' | 'reuse_only';
+export interface ScoreRow {
+	key: ScoreKey;
 	leaves: number;
+	/** Runs of the row's group (a run is a calibration run or an open one), and those that passed our own check. */
 	runs: number;
 	proved: number;
-	/** Proofs prove2me accepted, under the role of the run that proved the leaf. */
+	/** The row's leaves with a proof by the model that prove2me accepted (the open row's: the headline's). */
 	accepted: number;
+	/** The row's leaves closed by reuse. */
 	reused: number;
-	hours: number;
-	computed: number;
-	withCache: number;
+	output: number;
+	prompt: number;
 	exact: boolean;
 }
 export interface LeavesView {
 	leaves: LeafRow[];
-	roles: RoleRow[];
-	/** The outline probe rounds: their leaves, model hours and tokens (no runs); null with none. */
-	probes: { leaves: number; hours: number; computed: number; withCache: number; exact: boolean } | null;
-	all: { leaves: number; runs: number; proved: number; accepted: number; reused: number; hours: number; computed: number; withCache: number; exact: boolean };
+	rows: ScoreRow[];
+	/** The roles the list's leaves have, for its filter. */
+	roles: LeafRole[];
+	/** Open leaves that were also run as comparison leaves (their runs count in the open row). */
+	comparison: number;
+	/** The outline probe rounds: their leaves and tokens (no runs, in no row); null with none. */
+	probes: { leaves: number; output: number; prompt: number; exact: boolean } | null;
+	/** The rows together. */
+	all: Omit<ScoreRow, 'key'>;
 	/** Runs cut short by a fault on our side, or stopped by us because of one. */
 	notScored: number;
 }
 
 const ROLES: LeafRole[] = ['calibration', 'open', 'comparison'];
+const SCORE: ScoreKey[] = ['calibration', 'open', 'reuse_only'];
 
 /** Every leaf tried, from the build's history alone (`live` null) or with the gateway's records: trials 1 to 5 (and any
  * later trial the gateway has no campaign of) from the build, trial 6 on from the gateway. The leaves keep the order
- * they were first tried in; leaves closed by reuse (no run) come last. */
+ * they were first tried in; leaves closed by reuse (no run) come last. The scorecard counts open leaves as the headline
+ * does (scienceView: `openTried`, `openAccepted`). */
 export function leavesView(h: History, live: Records | null): LeavesView {
 	const v = scienceView(h, live);
 	const runs = live ? allRuns(h, live) : h.runs;
 	const info: Record<string, LeafInfo> = { ...h.leafInfo };
 	for (const c of live?.campaigns ?? []) for (const i of c.items) if (leafID.test(i.id)) info[i.id] ??= { theorem: i.labels.theorem ?? '', title: i.title, url: i.url };
 	const accepted = v.submissions.filter((s) => s.verdict === 'accepted');
-	const proofs = accepted.filter((s) => s.kind !== 'reuse');
+	const proofLeaves = new Set(accepted.filter((s) => s.kind !== 'reuse').map((s) => s.leaf));
 	const reuses = accepted.filter((s) => s.kind === 'reuse');
+	const reuseLeaves = new Set(reuses.map((s) => s.leaf));
 	const ids = [...new Set([...runs.map((r) => r.leaf), ...reuses.map((s) => s.leaf)])];
+	const keyOf = new Map<string, ScoreKey>();
 	const leaves = ids.map((id): LeafRow => {
 		const rs = runs.filter((r) => r.leaf === id);
 		const reuse = reuses.find((s) => s.leaf === id);
 		const i = info[id] ?? reuse ?? { theorem: id, title: '', url: '' };
-		const outcome: LeafOutcome = proofs.some((s) => s.leaf === id)
+		const outcome: LeafOutcome = proofLeaves.has(id)
 			? 'accepted'
 			: reuse
 				? 'reused'
@@ -766,28 +813,25 @@ export function leavesView(h: History, live: Records | null): LeavesView {
 							? 'stopped'
 							: 'not_scored';
 		const roles = new Set<LeafRole>(rs.map((r) => r.role));
-		if (!rs.length) roles.add('open'); // closed by reuse: an open leaf
+		keyOf.set(id, rs.some((r) => r.group === 'open') ? 'open' : rs.length ? 'calibration' : 'reuse_only');
 		const dates = rs.map((r) => r.date).filter((d): d is string => !!d);
 		return {
 			id, aliases: [...new Set([...rs.map((r) => r.alias), reuse?.alias ?? ''].filter(Boolean))], theorem: i.theorem, title: i.title, url: i.url,
 			roles: ROLES.filter((r) => roles.has(r)), trials: [...new Set(rs.map((r) => r.trial))].sort((a, b) => a - b),
 			first: dates.length ? dates.sort()[0] : reuse ? reuse.submitted_at.slice(0, 10) : null,
 			runs: rs.length, provedRuns: rs.filter((r) => r.proved).length, outcome,
-			minutes: rs.length ? sum(rs, (r) => r.model_min) : null, computed: rs.length ? sum(rs, (r) => r.computed) : null,
-			withCache: rs.length ? sum(rs, (r) => r.withCache) : null, exact: rs.every((r) => r.exact),
+			output: rs.length ? sum(rs, (r) => r.output) : null, prompt: rs.length ? sum(rs, (r) => r.prompt) : null, exact: rs.every((r) => r.exact),
 		};
 	});
-	// a proof accepted counts under the role of the run that proved it (in the submission's trial)
-	const roleOfProof = (s: SubRec): LeafRole =>
-		(runs.find((r) => r.leaf === s.leaf && r.trial === s.trial && r.proved) ?? runs.find((r) => r.leaf === s.leaf && r.proved))?.role ?? 'open';
-	const roles = ROLES.map((role): RoleRow => {
-		const rs = runs.filter((r) => r.role === role);
+	const rows = SCORE.map((key): ScoreRow => {
+		const mine = leaves.filter((l) => keyOf.get(l.id) === key);
+		const rs = key === 'reuse_only' ? [] : runs.filter((r) => r.group === key);
 		return {
-			role, leaves: leaves.filter((l) => l.roles.includes(role)).length, runs: rs.length, proved: rs.filter((r) => r.proved).length,
-			accepted: proofs.filter((s) => roleOfProof(s) === role).length, reused: role === 'open' ? reuses.length : 0,
-			hours: sum(rs, (r) => r.model_min) / 60, computed: sum(rs, (r) => r.computed), withCache: sum(rs, (r) => r.withCache), exact: rs.every((r) => r.exact),
+			key, leaves: mine.length, runs: rs.length, proved: rs.filter((r) => r.proved).length,
+			accepted: mine.filter((l) => proofLeaves.has(l.id)).length, reused: mine.filter((l) => reuseLeaves.has(l.id)).length,
+			output: sum(rs, (r) => r.output), prompt: sum(rs, (r) => r.prompt), exact: rs.every((r) => r.exact),
 		};
-	}).filter((r) => r.leaves > 0);
+	}).filter((r) => r.leaves > 0 || r.runs > 0);
 	const probeTrials = v.trials.filter((t) => t.probe);
 	const keep = live ? keepBuilt(h, live) : () => true;
 	const probeIds = new Set([
@@ -795,16 +839,18 @@ export function leavesView(h: History, live: Records | null): LeavesView {
 		...(live?.campaigns ?? []).filter((c) => liveCampaign(c)?.probe).flatMap((c) => c.items.map((i) => i.id)),
 	]);
 	const probes = probeTrials.length
-		? { leaves: probeIds.size, hours: sum(probeTrials, (t) => t.model_min) / 60, computed: sum(probeTrials, (t) => t.computed), withCache: sum(probeTrials, (t) => t.withCache), exact: probeTrials.every((t) => t.exact) }
+		? { leaves: probeIds.size, output: sum(probeTrials, (t) => t.output), prompt: sum(probeTrials, (t) => t.prompt), exact: probeTrials.every((t) => t.exact) }
 		: null;
+	const total = (f: (r: ScoreRow) => number) => sum(rows, f);
 	return {
 		leaves,
-		roles,
+		rows,
+		roles: ROLES.filter((r) => leaves.some((l) => l.roles.includes(r))),
+		comparison: leaves.filter((l) => keyOf.get(l.id) === 'open' && l.roles.includes('comparison')).length,
 		probes,
 		all: {
-			leaves: leaves.length, runs: runs.length, proved: runs.filter((r) => r.proved).length, accepted: proofs.length, reused: reuses.length,
-			hours: (sum(runs, (r) => r.model_min) + sum(probeTrials, (t) => t.model_min)) / 60,
-			computed: v.kpis.computed, withCache: v.kpis.withCache, exact: v.trials.every((t) => t.exact),
+			leaves: total((r) => r.leaves), runs: total((r) => r.runs), proved: total((r) => r.proved), accepted: total((r) => r.accepted), reused: total((r) => r.reused),
+			output: total((r) => r.output), prompt: total((r) => r.prompt), exact: rows.every((r) => r.exact),
 		},
 		notScored: runs.filter((r) => !r.scored).length,
 	};

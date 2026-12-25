@@ -6,11 +6,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { esc } from './html';
 import { FROZEN_THROUGH, day, hhmm, theoremURL } from './prove2me-current';
-import { compact, fromStatic, leafDetail, leafOutcomeLabel, leafOutcomes, leafRoleLabel, taskTableHTML, type Outline, type StaticTask } from './prove2me-live';
+import { fromStatic, leafDetail, leafOutcomeLabel, leafOutcomes, leafRoleLabel, taskTableHTML, type Outline, type StaticTask } from './prove2me-live';
 import { leafNumsHTML, leafPlan, leafPlanHTML } from './prove2me-outlines';
 import { attemptOf, provesLeaf } from './prove2me-outcomes';
-import type { Kpis, LeavesView, ScienceView, SubRec, TrialDetail, TrialSum } from './prove2me-records';
-import { shortSpan, tokTitleOf } from './prove2me-trials';
+import type { Kpis, LeavesView, ScienceView, ScoreKey, SubRec, TrialDetail, TrialSum } from './prove2me-records';
+import { TOKENS_NOTE, shortSpan, tokCellHTML, tokCount, tokWords } from './prove2me-trials';
+import { capText } from './prove2me-caps';
 import { texText } from './tex-text';
 
 const safe = (u: string | undefined | null) => (u && theoremURL.test(u) ? u : '');
@@ -84,17 +85,17 @@ export function headlineStripHTML(v: ScienceView, model: string): string {
 	);
 }
 
-/** "Small numbers": what the counts show and what they do not. The two early proofs (O04, F01) are history and named
- * so; every count comes from the view. `f01Tasks`: F01's task count in trial 5 (the build's). */
+/** "Small numbers": what the counts show and what they do not, and what the whole effort took in output tokens (the
+ * outline probes included, as in the trials' All line). Every count comes from the view. */
 export function smallNumbersHTML(v: ScienceView, _f01Tasks?: number, _idOf?: (alias: string) => string): string {
 	const k = v.kpis;
-	const hours = k.hours + (k.probeHours > 0 ? k.probeHours : 0);
+	const output = k.output + k.probeOutput;
 	return esc(
 		`Small numbers: ${k.openAccepted} open leaves with an accepted proof so far` +
 			`${k.openProved > k.openAccepted ? ` (${k.openProved - k.openAccepted} more passed our own check without an accepted proof)` : ''}. ` +
 			`That shows the model can do it, not yet how often. ` +
 			`On calibration leaves, which others had proved before, ${k.calibrationProved} of ${k.calibrationRuns} runs succeeded. ` +
-			`All runs together took ${Math.round(hours)} GPU-hours.`,
+			`All runs together took ${k.exact ? '' : 'at least '}${tokCount(output)} output tokens${k.proofs ? `, about ${tokCount(output / k.proofs)} per accepted proof` : ''}.`,
 	);
 }
 
@@ -145,10 +146,6 @@ export function submissionsAllHTML(v: ScienceView): string {
 // ---- the trials (2026-11-28: one list, newest first; each trial one row that opens to its own list, instead of a
 // table of eight columns above a second list of the same trials)
 
-const tokText = (computed: number, exactCount: boolean) => `${exactCount ? '' : '≥ '}${compact(computed)}`;
-/** GPU-hours as the theorems page writes them: two decimals under 10, one above. */
-const gpuH = (h: number) => (h < 10 ? h.toFixed(2) : h.toFixed(1));
-
 /** The model's proofs from trial `n` that prove2me accepted (reuses left out, as in the headline). */
 /** The trial whose proof of each leaf prove2me accepted (not a reuse), by leaf id. */
 export const acceptedLeaves = (v: ScienceView): Record<string, number> =>
@@ -166,43 +163,56 @@ function rowDates(t: TrialSum): string {
 const cell = (key: string, value: string, unit: string, attrs = '', before = false) =>
 	`<span class="tr-c tr-${key}" data-cell="${key}"${attrs}>${before ? `<span class="u">${esc(unit)} </span>${value}` : `${value}<span class="u"> ${esc(unit)}</span>`}</span>`;
 
-/** A trial's row (its list's summary): trial, dates, scaffold, leaves tried, accepted proofs, GPU-hours per accepted
- * proof (its model hours over them; – when none was accepted, its hours in the tooltip). */
+/** A trial's cap per leaf for its row, in the unit its record states it in; '–' where the record states none. */
+const capCell = (t: TrialSum) => {
+	const text = capText(t.cap);
+	return text
+		? cell('cap', esc(text), 'cap per leaf:', '', true)
+		: `<span class="tr-c tr-cap" data-cell="cap" title="The trial’s record states no cap per leaf in words this page reads"><span class="u">cap per leaf: </span>–</span>`;
+};
+const overProofs = (accepted: number) => (accepted ? ` over ${plural(accepted, 'accepted proof')}` : ', no proof accepted');
+
+/** A trial's row (its list's summary): trial, dates, scaffold, cap per leaf, leaves tried, accepted proofs, output
+ * tokens per accepted proof (all its runs' over them; – when none was accepted, its tokens in the tooltip). */
 export function trialSummaryHTML(t: TrialSum, accepted: number): string {
-	const h = t.model_min / 60;
 	const state = t.status === 'running' ? ' <span class="tr-run">running</span>' : t.status === 'preparing' ? ' <span class="tr-run">being prepared</span>' : '';
 	return (
 		`<span class="tr-name">Trial ${t.number}${state}</span>` +
 		`<span class="tr-c tr-dates" data-cell="dates">${rowDates(t) || '–'}</span>` +
 		cell('scaffold', esc(t.scaffold || '–'), 'scaffold', '', true) +
+		capCell(t) +
 		cell('leaves', String(t.all.runs), t.all.runs === 1 ? 'leaf' : 'leaves') +
 		cell('accepted', String(accepted), 'accepted') +
-		cell('per-proof', accepted ? esc(gpuH(h / accepted)) : '–', accepted ? 'GPU-h per proof' : 'GPU-h per proof:', ` title="${esc(`${gpuH(h)} GPU-hours${accepted ? ` over ${plural(accepted, 'accepted proof')}` : ', no proof accepted'}`)}"`, !accepted)
+		cell('per-proof', accepted ? esc(tokCount(t.output / accepted)) : '–', accepted ? 'output tokens per proof' : 'output tokens per proof:', ` data-output="${t.output}" title="${esc(`${tokWords(t.output, t.prompt, !t.exact)}${overProofs(accepted)}`)}"`, !accepted)
 	);
 }
 
 /** The list's head on a wide screen: the columns' names (the rows say them themselves to a screen reader). */
 export const trialsHeadHTML = () =>
-	`<span class="tr-name">Trial</span><span class="tr-c">Dates</span><span class="tr-c">Scaffold</span><span class="tr-c">Leaves</span>` +
-	`<span class="tr-c">Accepted</span><span class="tr-c tr-per-proof">GPU-h per proof</span>`;
+	`<span class="tr-name">Trial</span><span class="tr-c">Dates</span><span class="tr-c">Scaffold</span><span class="tr-c tr-cap">Cap per leaf</span><span class="tr-c">Leaves</span>` +
+	`<span class="tr-c">Accepted</span><span class="tr-c tr-per-proof">Output tokens per proof</span>`;
 
-/** The counts a trial's row leaves out (our own check's, by role; model hours; tokens computed), as one line: under a
+/** Output tokens and, after them, prompt tokens, in a line of counts. */
+const tokLine = (output: number, prompt: number, exactCount: boolean) =>
+	`Output tokens: <span data-cell="output" data-output="${output}">${exactCount ? '' : '≥ '}${esc(tokCount(output))}</span>` +
+	` · prompt tokens: <span data-cell="prompt" data-prompt="${prompt}">${exactCount ? '' : '≥ '}${esc(tokCount(prompt))}</span>`;
+
+/** The counts a trial's row leaves out (our own check's, by role; its output and prompt tokens), as one line: under a
  * trial's row and in the All line. */
-function runCounts(all: { proved: number; runs: number }, cal: { proved: number; runs: number }, open: { proved: number; runs: number }, hours: number, computed: number, withCache: number, exactCount: boolean, hoursNote = '') {
+function runCounts(all: { proved: number; runs: number }, cal: { proved: number; runs: number }, open: { proved: number; runs: number }, output: number, prompt: number, exactCount: boolean, note = '') {
 	const c = (key: string, x: { proved: number; runs: number }) => `<span data-cell="${key}">${x.proved} of ${x.runs}</span>`;
 	return (
 		`Runs that passed our own check: ${c('proved', all)}` +
 		(cal.runs ? ` (calibration ${c('calibration', cal)}, open ${c('open', open)})` : ` (open ${c('open', open)})`) +
-		` · Model hours: <span data-cell="hours">${esc(hours.toFixed(1))}</span>${esc(hoursNote)}` +
-		` · Tokens computed: <span class="tok" data-cell="tokens" data-tokens="${computed}" data-with-cache="${withCache}" title="${esc(tokTitleOf(computed, withCache, exactCount))}">${esc(tokText(computed, exactCount))}</span>`
+		` · ${tokLine(output, prompt, exactCount)}${esc(note)}`
 	);
 }
 
 /** Under a trial's row: its counts the row leaves out. */
 export const trialNumbersHTML = (t: TrialSum) =>
-	`<p class="caps" data-trial-numbers>${runCounts(t.all, t.calibration, t.open, t.model_min / 60, t.computed, t.withCache, t.exact)}</p>`;
+	`<p class="caps" data-trial-numbers>${runCounts(t.all, t.calibration, t.open, t.output, t.prompt, t.exact)}</p>`;
 
-/** A row with no list under it: an outline probe round (its model time counts in the totals), or a trial whose list the
+/** A row with no list under it: an outline probe round (its tokens count in the totals), or a trial whose list the
  * page does not have. */
 export function trialPlainRowHTML(t: TrialSum, accepted = 0): string {
 	if (!t.probe)
@@ -211,8 +221,8 @@ export function trialPlainRowHTML(t: TrialSum, accepted = 0): string {
 		`<div class="p2m-trow p2m-tprobe" data-trial="${esc(t.label)}" data-probes data-source="${t.source}">` +
 		`<span class="tr-name">Trial ${t.number} probes</span>` +
 		`<span class="tr-c tr-dates" data-cell="dates">${rowDates(t) || '–'}</span>` +
-		`<span class="tr-c tr-wide">Outline probes to choose its leaves: <span data-cell="hours">${esc(gpuH(t.model_min / 60))}</span> GPU-h, ` +
-		`<span class="tok" data-cell="tokens" data-tokens="${t.computed}" data-with-cache="${t.withCache}" title="${esc(tokTitleOf(t.computed, t.withCache, t.exact))}">${esc(tokText(t.computed, t.exact))}</span> tokens computed</span>` +
+		`<span class="tr-c tr-wide">Outline probes to choose its leaves: <span data-cell="output" data-output="${t.output}">${t.exact ? '' : '≥ '}${esc(tokCount(t.output))}</span> output tokens, ` +
+		`<span data-cell="prompt" data-prompt="${t.prompt}">${esc(tokCount(t.prompt))}</span> prompt tokens</span>` +
 		`</div>`
 	);
 }
@@ -220,22 +230,21 @@ export function trialPlainRowHTML(t: TrialSum, accepted = 0): string {
 /** The order of the list: newest trial first, a trial's outline probes under it (they ran before it). */
 export const trialsNewestFirst = (v: ScienceView) => [...v.trials].reverse();
 
-/** The list's All line: every trial and probe round together, as the theorems page's all-in cost counts them. */
+/** The list's All line: every trial and probe round together. */
 export function trialsFootHTML(v: ScienceView): string {
 	const k = v.kpis;
 	const trials = v.trials.filter((t) => !t.probe && t.all.runs > 0);
-	const hours = k.hours + k.probeHours;
+	const output = k.output + k.probeOutput, prompt = k.prompt + k.probePrompt;
 	const proofs = k.proofs;
 	const open = trials.reduce((a, t) => ({ proved: a.proved + t.open.proved, runs: a.runs + t.open.runs }), { proved: 0, runs: 0 });
-	const exactCount = v.trials.every((t) => t.exact);
 	return (
 		`<span class="tr-name">All</span>` +
 		cell('trials', String(trials.length), trials.length === 1 ? 'trial' : 'trials') +
-		`<span class="tr-c tr-scaffold"></span>` +
+		`<span class="tr-c tr-scaffold"></span><span class="tr-c tr-cap"></span>` +
 		cell('leaves', String(k.runs), k.runs === 1 ? 'leaf' : 'leaves') +
 		cell('accepted', String(proofs), 'accepted') +
-		cell('per-proof', proofs ? esc(gpuH(hours / proofs)) : '–', 'GPU-h per proof', ` title="${esc(`${gpuH(hours)} GPU-hours, outline probes included${proofs ? `, over ${plural(proofs, 'accepted proof')}` : ''}`)}"`) +
-		`<span class="tr-more" data-trials-numbers>${runCounts({ proved: k.proved, runs: k.runs }, { proved: k.calibrationProved, runs: k.calibrationRuns }, open, hours, k.computed, k.withCache, exactCount, ', outline probes included')}</span>`
+		cell('per-proof', proofs ? esc(tokCount(output / proofs)) : '–', 'output tokens per proof', ` data-output="${output}" title="${esc(`${tokWords(output, prompt, !k.exact)}, outline probes included${proofs ? `, over ${plural(proofs, 'accepted proof')}` : ''}`)}"`) +
+		`<span class="tr-more" data-trials-numbers>${runCounts({ proved: k.proved, runs: k.runs }, { proved: k.calibrationProved, runs: k.calibrationRuns }, open, output, prompt, k.exact, ', outline probes included')}</span>`
 	);
 }
 
@@ -272,14 +281,13 @@ export function trialListHTML(d: TrialDetail, plans = true): string {
 		.map((l) => {
 			// as the build's earlier trials: the outcome first (the outline that proved it), the leaf's line under it
 			// a leaf still going says so in the word its line starts with (leafSummary: "Running" with a task running, else
-			// "Queued"), then what "Working on now" says of it: the holes solved and the GPU-hours so far (leafNumsHTML)
+			// "Queued"), then what "Working on now" says of it: the holes solved and the output tokens so far (leafNumsHTML)
 			const going = l.reuse || l.proved ? null : /^(Running|Queued)/.exec(l.summary);
 			const res = l.reuse ? 'reused' : l.proved ? 'proved' : going ? 'running' : 'not_proved';
 			const nums = going ? leafNumsHTML(leafPlan(l.detail, [], l.reuse), l.detail, true) : [];
 			const outlines = new Set(l.detail.rows.map((r) => r.gen)).size;
 			const won = l.detail.rows.find((r) => provesLeaf(attemptOf(r)));
 			const word = { reused: 'Closed by reuse', proved: won && outlines > 1 ? `Proved with outline ${won.gen}` : 'Proved', running: going?.[1] ?? 'Running', not_proved: 'Not proved' }[res];
-			const mins = l.detail.rows.reduce((a, r) => a + (r.minutes ?? 0), 0);
 			return (
 				`<tr data-leaf="${esc(l.alias)}" data-leaf-id="${esc(l.id)}" data-outcome="${res}">` +
 				`<th scope="row">${leafIdHTML(l.id)}${l.alias && l.alias !== l.id ? `<span class="sub" data-alias title="The id the trials used">${esc(l.alias)}</span>` : ''}</th>` +
@@ -287,8 +295,7 @@ export function trialListHTML(d: TrialDetail, plans = true): string {
 				`<td data-label="Kind">${esc(leafRoleLabel[l.role] ?? 'Open')}${l.earlier.length ? `<span class="sub">tried before in trial${l.earlier.length > 1 ? 's' : ''} ${esc(andList(l.earlier.map(String)))}</span>` : ''}</td>` +
 				`<td data-label="Result" class="result ${res === 'proved' ? 'proved' : res === 'not_proved' ? 'failed' : ''}" data-cell="result">${esc(word)}<span class="sub" data-leaf-line>${esc(l.summary)}</span>${nums.length ? `<span class="sub" data-leaf-now>${nums.join(' · ')}</span>` : ''}</td>` +
 				`<td data-label="Tasks" class="num">${l.detail.rows.length}<span class="sub">${outlines === 1 ? '1 outline' : `${outlines} outlines`}</span></td>` +
-				`<td data-label="Model min" class="num">${mins.toFixed(1)}</td>` +
-				`<td data-label="Tokens computed" class="num tok" data-tokens="${l.detail.computed}" data-with-cache="${l.detail.total}" title="${esc(tokTitleOf(l.detail.computed, l.detail.total, l.detail.exact))}">${esc(compact(l.detail.computed))}</td>` +
+				`<td data-label="Output tokens" class="num" data-cell="tokens">${tokCellHTML(l.detail.output, l.detail.computed - l.detail.output)}</td>` +
 				`</tr>`
 			);
 		})
@@ -305,7 +312,7 @@ export function trialListHTML(d: TrialDetail, plans = true): string {
 		.join('');
 	return (
 		(rows
-			? `<div class="p2m-wrap not-content"><table class="p2m-table p2m-leaves"><thead><tr><th scope="col">Leaf</th><th scope="col">Theorem</th><th scope="col">Kind</th><th scope="col">Result</th><th scope="col" class="num">Tasks</th><th scope="col" class="num">Model min</th><th scope="col" class="num">Tokens computed</th></tr></thead><tbody>${rows}</tbody></table></div>`
+			? `<div class="p2m-wrap not-content"><table class="p2m-table p2m-leaves"><thead><tr><th scope="col">Leaf</th><th scope="col">Theorem</th><th scope="col">Kind</th><th scope="col">Result</th><th scope="col" class="num">Tasks</th><th scope="col" class="num">Output tokens</th></tr></thead><tbody>${rows}</tbody></table></div>`
 			: '') +
 		(parts
 			? `<div class="p2m-trial-tasks not-content" data-p2m-trial-tasks="${d.sum.number}"><p class="caps">Each leaf’s outlines, newest first, with what became of every hole; under each, every task (outline, hole, try and assembly) with its counts, as in “Working on now”.</p>${parts}</div>`
@@ -318,7 +325,7 @@ export const trialInnerHTML = (d: TrialDetail, plans = true) =>
 	`<p data-trial-facts>${esc(trialFacts(d))}</p>` +
 	trialNumbersHTML(d.sum) +
 	(d.text.trim() ? `<div data-trial-text>${plainHTML(d.text)}</div>` : '') +
-	(d.budget ? `<p class="caps">Budget per leaf: ${esc(d.budget)}.</p>` : '') +
+	(d.budget ? `<p class="caps" data-trial-rounds>Rounds per task: ${esc(d.budget)}.</p>` : '') +
 	trialListHTML(d, plans);
 
 /** A trial's row and what it opens to (trialInnerHTML) with `list`; else (2026-11-29: the facts and text too, so the
@@ -378,9 +385,9 @@ export interface FrozenLeaf {
 	why: string;
 	rounds: number;
 	minutes: number;
-	computed: number;
-	withCache: number;
-	tokTitle: string;
+	/** Output tokens, and prompt tokens without the cache re-reads. */
+	output: number;
+	prompt: number;
 	/** From trial 5 (v5): the run's tasks and outlines; null before. */
 	tasks: StaticTask[] | null;
 	outlines: Outline[];
@@ -404,7 +411,7 @@ export function frozenTrialHTML(f: FrozenTrial, t: TrialSum, accepted: number, l
 		`<summary class="p2m-trow">${trialSummaryHTML(t, accepted)}</summary>` +
 		`<p>${esc(f.summary)}</p>` +
 		trialNumbersHTML(t) +
-		`<p class="caps">Budget per leaf: ${esc(f.caps)}.</p>` +
+		`<p class="caps" data-trial-rounds>Rounds per task: ${esc(f.caps)}.</p>` +
 		(list ? frozenListHTML(f) : trialLazyHTML(f.trial)) +
 		`</details>`
 	);
@@ -439,8 +446,7 @@ export function frozenListHTML(f: FrozenTrial, plans = true): string {
 				(r.tasks
 					? `<td data-label="Tasks" class="num">${r.tasks.length}<span class="sub">${r.rounds === 1 ? '1 outline' : `${r.rounds} outlines`}</span></td>`
 					: `<td data-label="Rounds" class="num">${r.rounds}</td>`) +
-				`<td data-label="Model min" class="num">${r.minutes.toFixed(1)}</td>` +
-				`<td data-label="Tokens computed" class="num tok" data-tokens="${r.computed}" data-with-cache="${r.withCache}" title="${esc(r.tokTitle)}">${esc(compact(r.computed))}</td>` +
+				`<td data-label="Output tokens" class="num" data-cell="tokens">${tokCellHTML(r.output, r.prompt)}</td>` +
 				`</tr>`
 			);
 		})
@@ -462,7 +468,7 @@ export function frozenListHTML(f: FrozenTrial, plans = true): string {
 		: '';
 	return (
 		`<div class="p2m-wrap not-content"><table class="p2m-table p2m-leaves"><thead><tr><th scope="col">Leaf</th><th scope="col">Theorem</th><th scope="col">Kind</th><th scope="col">Result</th>` +
-		`<th scope="col" class="num">${f.v5 ? 'Tasks' : 'Rounds'}</th><th scope="col" class="num">Model min</th><th scope="col" class="num">Tokens computed</th></tr></thead><tbody>${rows}</tbody></table></div>` +
+		`<th scope="col" class="num">${f.v5 ? 'Tasks' : 'Rounds'}</th><th scope="col" class="num">Output tokens</th></tr></thead><tbody>${rows}</tbody></table></div>` +
 		(parts
 			? `<div class="p2m-trial-tasks not-content" data-p2m-trial-tasks="${f.trial}"><p class="caps">Each leaf’s outlines, newest first, with what became of every hole; under each, every task (outline, hole, try and assembly) with its counts, as in “Working on now”.</p>${parts}</div>`
 			: '')
@@ -472,28 +478,37 @@ export function frozenListHTML(f: FrozenTrial, plans = true): string {
 // ---- every leaf: the scorecard by role, the filters and the list (prove2me-records.ts leavesView)
 
 const numCell = (label: string, cell: string, v: string | number) => `<td data-label="${label}" class="num" data-cell="${cell}">${esc(v)}</td>`;
-const scoreTok = (computed: number, withCache: number, exactCount: boolean) =>
-	`<td data-label="Tokens computed" class="num tok" data-cell="tokens" data-tokens="${computed}" title="${esc(tokTitleOf(computed, withCache, exactCount))}">${exactCount ? '' : '≥ '}${esc(compact(computed))}</td>`;
+const scoreTok = (output: number, prompt: number, exactCount: boolean) =>
+	`<td data-label="Output tokens" class="num" data-cell="output" data-output="${output}">${exactCount ? '' : '≥ '}${esc(tokCount(output))}</td>` +
+	`<td data-label="Prompt tokens" class="num" data-cell="prompt" data-prompt="${prompt}">${exactCount ? '' : '≥ '}${esc(tokCount(prompt))}</td>`;
+export const scoreLabel: Record<ScoreKey, string> = { calibration: 'Calibration', open: 'Open', reuse_only: 'Closed by reuse, no run' };
 
-/** The scorecard: a row per role and the outline probes (the tbody), the All row (the tfoot). */
+/** The scorecard: a row per kind of leaf (the tbody; the Open row is the headline's open leaves tried and those of
+ * them with an accepted proof) and the All row, their sum (the tfoot). */
 export function leafScoreHTML(v: LeavesView): { body: string; foot: string } {
-	const roles = v.roles.map(
-		(r) =>
-			`<tr data-role="${r.role}"><th scope="row">${esc(leafRoleLabel[r.role])}</th>${numCell('Leaves', 'leaves', r.leaves)}${numCell('Runs', 'runs', r.runs)}` +
-			`${numCell('Runs proved', 'proved', r.proved)}${numCell('Proofs accepted', 'accepted', r.accepted)}${numCell('Closed by reuse', 'reused', r.reused)}` +
-			`${numCell('Model hours', 'hours', r.hours.toFixed(1))}${scoreTok(r.computed, r.withCache, r.exact)}</tr>`,
-	);
+	const row = (key: string, label: string, r: LeavesView['all'], runs = true) =>
+		`<tr data-role="${key}"><th scope="row">${esc(label)}</th>${numCell('Leaves', 'leaves', r.leaves)}${numCell('Runs', 'runs', runs ? r.runs : '–')}` +
+		`${numCell('Runs proved', 'proved', runs ? r.proved : '–')}${numCell('Proofs accepted', 'accepted', r.accepted)}${numCell('Closed by reuse', 'reused', r.reused)}` +
+		(runs ? scoreTok(r.output, r.prompt, r.exact) : numCell('Output tokens', 'output', '–') + numCell('Prompt tokens', 'prompt', '–')) +
+		`</tr>`;
+	return { body: v.rows.map((r) => row(r.key, scoreLabel[r.key], r, r.key !== 'reuse_only')).join(''), foot: row('all', 'All', v.all) };
+}
+
+/** Under the scorecard, as plain text: what the rows are, where the comparison leaves are counted, and the outline
+ * probes (in no row). */
+export function leafScoreNote(v: LeavesView): string {
 	const p = v.probes;
-	const probes = p
-		? `<tr data-role="probes"><th scope="row">Outline probes</th>${numCell('Leaves', 'leaves', p.leaves)}${['Runs:runs', 'Runs proved:proved', 'Proofs accepted:accepted', 'Closed by reuse:reused'].map((x) => numCell(x.split(':')[0], x.split(':')[1], '–')).join('')}` +
-			`${numCell('Model hours', 'hours', p.hours.toFixed(1))}${scoreTok(p.computed, p.withCache, p.exact)}</tr>`
-		: '';
-	const a = v.all;
-	const foot =
-		`<tr data-role="all"><th scope="row">All</th>${numCell('Leaves', 'leaves', a.leaves)}${numCell('Runs', 'runs', a.runs)}${numCell('Runs proved', 'proved', a.proved)}` +
-		`${numCell('Proofs accepted', 'accepted', a.accepted)}${numCell('Closed by reuse', 'reused', a.reused)}${numCell('Model hours', 'hours', a.hours.toFixed(1))}` +
-		`${scoreTok(a.computed, a.withCache, a.exact)}</tr>`;
-	return { body: roles.join('') + probes, foot };
+	return (
+		`Every leaf is in one row, so the rows add up to All. Open: a leaf that a trial ran as an open leaf, as in the headline. ` +
+			(v.comparison
+				? `${v.comparison} of the open leaves ${v.comparison === 1 ? 'was' : 'were'} also run again as comparison leaves, to compare a new scaffold with the trials before it: those runs count in the Open row. `
+				: '') +
+			`A leaf closed by reuse that no trial ran has no run and no tokens. ` +
+			(p
+				? `An outline probe is one short outline task on a candidate leaf, run to choose a trial’s leaves: it is no run and in no row. The probes of ${plural(p.leaves, 'leaf', 'leaves')} took ${tokWords(p.output, p.prompt, !p.exact)}. `
+				: '') +
+			TOKENS_NOTE
+	);
 }
 
 /** The list's filters: one per role there is and one per outcome a leaf has. */
@@ -501,7 +516,7 @@ export function leafFiltersHTML(v: LeavesView): string {
 	const btn = (key: string, value: string, label: string) => `<button type="button" data-filter="${key}" data-value="${esc(value)}" aria-pressed="${value ? 'false' : 'true'}">${esc(label)}</button>`;
 	return (
 		btn('role', '', 'All roles') +
-		v.roles.map((r) => btn('role', r.role, leafRoleLabel[r.role])).join('') +
+		v.roles.map((r) => btn('role', r, leafRoleLabel[r])).join('') +
 		'<span class="sep"></span>' +
 		btn('outcome', '', 'Any outcome') +
 		leafOutcomes.filter((o) => v.leaves.some((l) => l.outcome === o)).map((o) => btn('outcome', o, leafOutcomeLabel[o])).join('')
@@ -514,21 +529,17 @@ export function leafRowsHTML(v: LeavesView): string {
 		.map((l, i) => {
 			const cls = ['result', ['accepted', 'proved'].includes(l.outcome) ? 'proved' : '', ['not_scored', 'stopped'].includes(l.outcome) ? 'unscored' : ''].filter(Boolean).join(' ');
 			const first = l.first ? `<time datetime="${esc(l.first)}">${esc(day(l.first))}</time>` : '–';
-			const tok =
-				l.computed === null
-					? `<td data-label="Tokens computed" class="num" data-cell="tokens" title="No run: closed by reuse">–</td>`
-					: `<td data-label="Tokens computed" class="num tok" data-cell="tokens" data-tokens="${l.computed}" title="${esc(tokTitleOf(l.computed, l.withCache ?? 0, l.exact))}">${l.exact ? '' : '≥ '}${esc(compact(l.computed))}</td>`;
+			const tok = `<td data-label="Output tokens" class="num" data-cell="tokens"${l.output === null ? ' title="No run: closed by reuse"' : ''}>${tokCellHTML(l.output, l.prompt, !l.exact)}</td>`;
 			return (
 				`<tr data-leaf-id="${esc(l.id)}" data-roles="${esc(l.roles.join(' '))}" data-outcome="${esc(l.outcome)}" data-order="${i}"` +
 				`${l.first ? ` data-sort-first="${Date.parse(`${l.first}T00:00:00Z`)}"` : ''} data-sort-outcome="${leafOutcomes.indexOf(l.outcome)}"` +
-				`${l.computed !== null ? ` data-sort-tokens="${l.computed}"` : ''}${l.minutes !== null ? ` data-sort-minutes="${l.minutes}"` : ''}>` +
+				`${l.output !== null ? ` data-sort-tokens="${l.output}"` : ''}>` +
 				`<th scope="row">${leafIdHTML(l.id)}<span class="sub" data-alias title="The id the trials used">${esc(l.aliases.join(', '))}</span></th>` +
 				`<td class="thm">${link(l.url, l.theorem, `${l.title ? ` title="${esc(plainTitle(l.title))}"` : ''} data-sort-theorem`)}</td>` +
-				`<td data-label="Role">${esc(l.roles.map((r) => leafRoleLabel[r]).join(', '))}</td>` +
+				`<td data-label="Role">${l.roles.length ? esc(l.roles.map((r) => leafRoleLabel[r]).join(', ')) : '–'}</td>` +
 				`<td data-label="Trials" data-cell="trials">${l.trials.length ? esc(l.trials.join(', ')) : '–'}</td>` +
 				`<td data-label="Outcome" data-cell="outcome" class="${cls}">${esc(leafOutcomeLabel[l.outcome])}${l.runs > 1 ? `<span class="sub">${l.provedRuns} of ${l.runs} runs proved</span>` : ''}</td>` +
 				`<td data-label="First tried" class="nowrap">${first}</td>` +
-				`<td data-label="Model min" class="num" data-cell="minutes">${l.minutes === null ? '–' : l.minutes.toFixed(1)}</td>` +
 				tok +
 				`</tr>`
 			);
@@ -543,8 +554,7 @@ const leafCols: { key: string; label: string; num?: boolean }[] = [
 	{ key: '', label: 'Trials' },
 	{ key: 'outcome', label: 'Outcome' },
 	{ key: 'first', label: 'First tried' },
-	{ key: 'minutes', label: 'Model min', num: true },
-	{ key: 'tokens', label: 'Tokens computed', num: true },
+	{ key: 'tokens', label: 'Output tokens', num: true },
 ];
 
 /** The list of every leaf as it opens: its filters, "Showing N of M" and the table (the browser filters and sorts it). */

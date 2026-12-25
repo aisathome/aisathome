@@ -4,7 +4,8 @@
 //
 // A block names the trial or bench, its start and scaffold, then one row per leaf (2026-11-28: the block had grown to
 // every outline, hole and task of every leaf at once): the leaf, a short title, its line in words, holes solved of its
-// newest outline's and GPU-hours so far. The row opens to the rest: role, earlier trials, tokens, submissions, the
+// newest outline's and the output tokens its tasks wrote so far, against the leaf's cap where the records give one
+// (the trial's cap for the leaf's class: prove2me-caps.ts). The row opens to the rest: role, earlier trials, tokens, submissions, the
 // theorem's link, the outlines with every hole, and the task table. One HTML renderer for the build (from the records
 // the build fetched) and the browser (live, every minute), so the two never say different things. Every value is
 // escaped.
@@ -13,7 +14,8 @@
 import { esc } from './html';
 import { day, submissionText, theoremURL, trialQueue, type CurrentDoc, type TasksView } from './prove2me-current';
 import { leafTokensText, liveLeaves, taskTableHTML, type LiveLeaf } from './prove2me-live';
-import { leafNumsHTML, leafPlan, leafPlanHTML, type LeafPlan } from './prove2me-outlines';
+import { OVER_CAP_NOTE, leafNumsHTML, leafPlan, leafPlanHTML, type LeafPlan } from './prove2me-outlines';
+import { capOf, leafCap } from './prove2me-caps';
 import { texText } from './tex-text';
 import { lazyHTML, leafIdHTML } from './prove2me-view';
 import { nowDocs, type Records } from './prove2me-records';
@@ -68,11 +70,8 @@ export const NOW_CAP = 8;
 export function nowHead(d: CurrentDoc): string {
 	const t = d.trial;
 	if (isBenchDoc(d)) return `${benchName(t.id)}${t.start ? `, since ${day(t.start)}` : ''} · scaffold ${t.scaffold}`;
-	return t.status === 'preparing'
-		? `Trial ${t.number} is being prepared · scaffold ${t.scaffold}`
-		: t.status === 'finished'
-			? `Trial ${t.number} has ended · scaffold ${t.scaffold}`
-			: `Trial ${t.number}${t.start ? `, since ${day(t.start)}` : ''} · scaffold ${t.scaffold}`;
+	// a trial's scaffold is named once, in the status block and the trials' list
+	return t.status === 'preparing' ? `Trial ${t.number} is being prepared` : t.status === 'finished' ? `Trial ${t.number} has ended` : `Trial ${t.number}${t.start ? `, since ${day(t.start)}` : ''}`;
 }
 
 export interface NowCtx {
@@ -85,7 +84,7 @@ export interface NowCtx {
 	/** prove2me's title of a leaf by its id (the campaigns' items and the build's leaves), for the row's short title. */
 	titles?: Record<string, string>;
 	/** One line per leaf (the prove2me page, 2026-11-29): its id linking to its own page (prove2me-leaf.ts), its title,
-	 * its state and GPU-hours, nothing under it: the leaf's page has its outlines, holes and tasks. */
+	 * its state and output tokens, nothing under it: the leaf's page has its outlines, holes and tasks. */
 	compact?: boolean;
 	/** The trial whose proof of a leaf prove2me accepted, by leaf id: a bench's line for such a leaf says so. */
 	accepted?: Record<string, number>;
@@ -117,7 +116,7 @@ const partsHTML = (alias: string, plan: LeafPlan, live: LiveLeaf) => leafPlanHTM
 /** The leaves of a block with their tasks (liveLeaves over the block's trial). */
 const liveOf = (doc: CurrentDoc, tasks: TasksView) => liveLeaves(trialQueue(tasks, doc), doc.trial.id, doc.leaves.map((l) => l.alias));
 
-function leafHTML(doc: CurrentDoc, l: CurrentDoc['leaves'][number] | undefined, live: LiveLeaf | undefined, ctx: NowCtx, taken: Set<string>): string {
+function leafHTML(doc: CurrentDoc, l: CurrentDoc['leaves'][number] | undefined, live: LiveLeaf | undefined, ctx: NowCtx, taken: Set<string>, cap: number | null = null): string {
 	const bench = isBenchDoc(doc);
 	const alias = l?.alias ?? live!.leaf;
 	const id = (x: string) => (taken.has(x) ? '' : (taken.add(x), ` id="${esc(x)}"`));
@@ -136,7 +135,7 @@ function leafHTML(doc: CurrentDoc, l: CurrentDoc['leaves'][number] | undefined, 
 		meta.push(`<span data-submission="${esc(s.verdict)}">${esc(`${submissionText(s)} (${day(s.verdict_at ?? s.submitted_at, false)})`)}</span>`);
 	const plan = planOf(doc, l, live, ctx);
 	const words = state === 'planned' || !plan ? 'Not started yet' : plan.summary;
-	const nums = leafNumsHTML(plan, d, state === 'running' || state === 'queued');
+	const nums = leafNumsHTML(plan, d, state === 'running' || state === 'queued', cap);
 	const title = shortTitle(ctx.titles?.[leafID], theorem || leafID);
 	if (ctx.compact) {
 		const done = bench ? ctx.accepted?.[leafID] : undefined;
@@ -192,7 +191,17 @@ function blockHTML(doc: CurrentDoc, tasks: TasksView, ctx: NowCtx, taken: Set<st
 		const rank = (s: string | undefined) => (s === 'running' ? 0 : s === 'queued' ? 1 : 2);
 		rows = rows.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r.x?.state) - rank(b.r.x?.state) || a.i - b.i).slice(0, NOW_CAP).sort((a, b) => a.i - b.i).map((a) => a.r);
 	}
-	const items = rows.map(({ l, x }) => leafHTML(doc, l, x, ctx, taken));
+	// a leaf's cap: the trial's (its campaign's text) for the leaf's class (its tasks' label rubric_class); none for a
+	// bench, a calibration leaf, or a trial whose record states its cap in another unit or not at all
+	const trialCap = isBenchDoc(doc) ? null : capOf(t.description);
+	const classOf = new Map<string, string>();
+	if (trialCap) for (const x of tasks.tasks) if (x.labels.trial === t.id && x.labels.leaf && x.labels.rubric_class) classOf.set(x.labels.leaf, x.labels.rubric_class);
+	const capFor = (l: CurrentDoc['leaves'][number] | undefined) => (l ? leafCap(trialCap, classOf.get(l.id)) : null);
+	const items = rows.map(({ l, x }) => leafHTML(doc, l, x, ctx, taken, capFor(l)));
+	const over = rows.some(({ l, x }) => {
+		const c = capFor(l);
+		return c !== null && !!x && x.detail.output > c;
+	});
 	if (more) {
 		const href = isBenchDoc(doc) ? '/science/prove2me/record/#working-on-now' : `#trial-${t.number}`;
 		items.push(`<li class="now-more-leaves" data-now-more="${more}"><a href="${esc(href)}">+${more} more ${more === 1 ? 'leaf' : 'leaves'} in ${esc(isBenchDoc(doc) ? benchName(t.id) : `trial ${t.number}`)} →</a></li>`);
@@ -204,6 +213,7 @@ function blockHTML(doc: CurrentDoc, tasks: TasksView, ctx: NowCtx, taken: Set<st
 		`<div class="now-trial" data-now-trial="${esc(t.id)}" data-status="${esc(t.status)}">` +
 		`<p class="head" data-now-head>${esc(nowHead(doc))}</p>` +
 		`<ul data-now-leaves>${items.join('')}</ul>` +
+		(over ? `<p class="meta" data-now-over>${esc(OVER_CAP_NOTE)}</p>` : '') +
 		`<p class="meta" data-now-subs${others.length ? '' : ' hidden'}>${others.length ? esc(`Also from this trial: ${subs}.`) : ''}</p>` +
 		`</div>`
 	);

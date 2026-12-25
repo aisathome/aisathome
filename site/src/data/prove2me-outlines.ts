@@ -27,6 +27,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 import { esc } from './html';
+import { tokCount } from './prove2me-trials';
 import type { LeafDetail, Outline, TaskRow } from './prove2me-live';
 import { attemptOf, closedByText, failWord, inplaceStanding, isStaleCancel, outlineRefusal, provesLeaf, staleCancelReason, tryWord } from './prove2me-outcomes';
 
@@ -71,7 +72,7 @@ export interface OutlineView {
 	text: string;
 	/** Why, alone ("hole 2 is false"), for the leaf's line; empty when the state says it all. */
 	reason: string;
-	/** The outline task's own steps and model minutes: "written in 28 steps · 12.8 min". */
+	/** The outline task's own steps and output tokens: "written in 28 steps · 21,000 output tokens". */
 	cost: string;
 	holes: HoleView[];
 }
@@ -179,7 +180,7 @@ function triesText(ts: TaskRow[], why: string, peers: TaskRow[] = []): { state: 
 const cost = (sk: TaskRow | undefined) => {
 	if (!sk || sk.steps === null) return '';
 	if (sk.state === 'running') return `${sk.steps} steps so far`;
-	return `written in ${sk.steps} steps${sk.minutes !== null ? ` · ${sk.minutes.toFixed(1)} min` : ''}`;
+	return `written in ${sk.steps} steps${sk.output !== null ? ` · ${tokCount(sk.output)} output tokens` : ''}`;
 };
 
 /** An outline whose in-place task's own file passed our full check (no assembly follows). */
@@ -441,18 +442,32 @@ export function holesDone(p: LeafPlan | null): { solved: number; total: number; 
 	return { solved, total: hs.length, text: `${solved} of ${hs.length} ${hs.length === 1 ? 'hole' : 'holes'} solved` };
 }
 
-/** GPU-hours as the theorems page writes them: two decimals under 10, one above. */
-const gpuText = (h: number) => `${h < 10 ? h.toFixed(2) : h.toFixed(1)} GPU-h`;
+/** A leaf's output tokens, against its cap when it has one: "388,000 of 450,000 output tokens" with a thin bar (the
+ * "of" part muted), else "388,000 output tokens"; "so far" while the leaf is `going`. A leaf above its cap is marked
+ * (data-over): the list it is in says what that means (OVER_CAP_NOTE). */
+export function leafTokensHTML(output: number, cap: number | null, going: boolean): string {
+	if (cap === null) return `<span data-now-output="${output}">${esc(tokCount(output))} output tokens${going ? ' so far' : ''}</span>`;
+	const over = output > cap;
+	const pct = Math.min(100, Math.round((100 * output) / cap));
+	return (
+		`<span class="now-cap" data-now-output="${output}" data-now-cap="${cap}"${over ? ' data-over' : ''}>${esc(tokCount(output))} ` +
+		`<span class="of">of ${esc(tokCount(cap))} output tokens</span>${over ? '<span class="over" aria-hidden="true">*</span><span class="u"> (above its cap)</span>' : ''}` +
+		`<span class="cap-bar" aria-hidden="true"><i style="width: ${pct}%"></i></span></span>`
+	);
+}
+
+/** Under a list with a leaf above its cap. */
+export const OVER_CAP_NOTE = '* Above its cap: a leaf’s cap can be extended so that it can finish.';
 
 /** A leaf's two numbers, each a span: the holes solved of its newest outline's (holesDone; none before an outline has
- * holes) and its GPU-hours, "so far" while it is `going` (running or queued; none before it has a task). One renderer
- * for "Working on now" and a trial's list, so the two never say different things. */
-export function leafNumsHTML(p: LeafPlan | null, d: LeafDetail | undefined, going: boolean): string[] {
+ * holes) and the output tokens of its tasks, against the leaf's `cap` when that is known, "so far" while it is `going`
+ * (running or queued; none before it has a task). One renderer for "Working on now" and a trial's list, so the two
+ * never say different things. */
+export function leafNumsHTML(p: LeafPlan | null, d: LeafDetail | undefined, going: boolean, cap: number | null = null): string[] {
 	const holes = holesDone(p);
-	const hours = d ? d.rows.reduce((a, r) => a + (r.minutes ?? 0), 0) / 60 : 0;
 	return [
 		...(holes ? [`<span data-now-holes="${holes.solved}/${holes.total}">${esc(holes.text)}</span>`] : []),
-		...(d && d.rows.length ? [`<span data-now-hours="${hours.toFixed(3)}">${esc(gpuText(hours))}${going ? ' so far' : ''}</span>`] : []),
+		...(d && d.rows.length ? [leafTokensHTML(d.output, cap, going)] : []),
 	];
 }
 
