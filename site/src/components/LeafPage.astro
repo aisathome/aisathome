@@ -1,7 +1,7 @@
 ---
 // The page of a leaf tried or queued that prove2me has not accepted a proof of (/science/prove2me/theorems/<leaf>/,
 // pages/science/prove2me/theorems/[leaf].astro; since 2026-11-29): its status (queued, in progress, not proved, proved
-// by our check) and its history over the trials and benches, each run's outlines, holes and tasks with its GPU-hours
+// by our check) and its history over the trials and benches, each run's outlines, holes and tasks with its output and prompt tokens
 // (prove2me-leaf.ts). The prove2me page lists the leaf in one line that links here. Not in search engines' indexes nor in
 // the sitemap (noindex; astro.config.mjs leaves such pages out of it) unless prove2me-leaf.ts leafIndexable says so,
 // until a proof is accepted and this URL becomes its proof page. The browser reads the gateway's records every minute and draws the runs they have again
@@ -14,6 +14,7 @@ import { leafHistoryHTML, leafIndexable, leafState, leafStateWord, leafStatusHTM
 import { THEOREMS_PATH, nameOf } from '../data/prove2me-theorems';
 import { builtLabelHTML, RECORD_PATH } from '../data/prove2me-view';
 import { day, hhmm } from '../data/prove2me-current';
+import { TOKENS_NOTE } from '../data/prove2me-trials';
 import '../styles/prove2me.css';
 import '../styles/theorems.css';
 
@@ -66,7 +67,7 @@ const known = { leaf, src: knownFile.path, runs: built };
 	<h2 id="runs">Runs</h2>
 	<p>
 		Every run of {p2m.model} on this leaf, newest first: in a trial, or in a bench (leaves of earlier trials run again on a newer
-		scaffold). Each with its outlines, what became of every hole, and every task. GPU-hours are the time the model spent generating.
+		scaffold). Each with its outlines, what became of every hole, and every task. {TOKENS_NOTE}
 	</p>
 	<div class="lf-runs not-content" data-lf-history data-source="build" set:html={leafHistoryHTML(runs)} />
 	<ul>

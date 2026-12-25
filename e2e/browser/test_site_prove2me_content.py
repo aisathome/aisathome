@@ -4,7 +4,7 @@ it from the fixed records site/tests/fixtures/prove2me-records-2026-11-18.json) 
 fixed documents. Checked here: the committed data's public fields and its own sums (site/src/data/science/prove2me.json);
 the table of every task (grouped, labelled, every result in words, every trial the gateway has, the outline probes);
 the list of every leaf (filters, sorting) and its scorecard; the headline numbers and the submissions (reuses marked
-and credited; all of them on the record page); the trials and every run (counts, tokens computed); "Working on now"
+and credited; all of them on the record page); the trials and every run (counts, output tokens); "Working on now"
 as built (one line per leaf, each leaf's full row on the record page); the network's share
 (a fixed /v1/stats); "How to read this"; a phone in both themes; the sidebar; the overview's cards and the home page's
 line and chart. Consistency is checked against the page itself and the data, not fixed counts, so a new export of the
@@ -938,7 +938,7 @@ def test_working_on_now_shows_the_next_trials_outline_probes(site_pages, dist_ur
         expect(li.locator(".leaf")).to_have_attribute("title", f"Q0{i + 1}")
         expect(li.locator("[data-probe-result]")).to_have_text(w)
     expect(items.nth(2).locator(".meta")).to_have_text("41 steps · 39 min · 109k")     # tokens computed: 62,521 read fresh + 46,804 written
-    expect(now.locator("[data-now-head]")).to_have_text("Trial 96 has ended · scaffold v7")
+    expect(now.locator("[data-now-head]")).to_have_text("Trial 96 has ended")
     assert page.evaluate("document.documentElement.scrollWidth") <= 390, "the page scrolls sideways"
     for li in items.all():
         b = li.bounding_box()
@@ -957,9 +957,9 @@ def test_working_on_now_shows_the_next_trials_outline_probes(site_pages, dist_ur
     # its minute's refresh (the clock moved on), not on fresh pages: a fresh page loads its live data once and retries
     # only a minute later, so each extra load was one more chance to miss the 15 s (2026-11-19). The head
     # changes with each document, so it shows the refresh happened before the probes are checked.
-    for doc, ts, head in ((_fix_doc(data, status="running"), ended + probes, "Trial 96, since 15 November 2026 · scaffold v7"),
+    for doc, ts, head in ((_fix_doc(data, status="running"), ended + probes, "Trial 96, since 15 November 2026"),
                           (_fix_doc(data, status="finished"), ended + [dict(t, state="done", live=None) for t in probes],
-                           "Trial 96 has ended · scaffold v7")):
+                           "Trial 96 has ended")):
         page.unroute("**/data/prove2me/current.json")
         page.unroute("**/v1/tasks?*")
         _serve(page, "**/data/prove2me/current.json", doc)
@@ -979,7 +979,13 @@ def _visible_ids(page):
 
 
 def _cell_int(loc) -> int:
-    return int(loc.inner_text().strip())
+    """A scorecard cell's number; a dash (no run) counts as none."""
+    text = loc.inner_text().strip()
+    return 0 if text == "–" else int(text)
+
+
+# The scorecard's rows: every leaf is in exactly one.
+SCORE_ROWS = ("calibration", "open", "reuse_only")
 
 
 def _leaf_table(page) -> list[dict]:
@@ -1004,12 +1010,21 @@ def test_the_leaf_table_filters_and_sorts(site_pages, dist_url, data):
     page.goto(dist_url + PAGE)
     score = page.locator("[data-p2m-scorecard]")
     foot = score.locator("tfoot tr[data-role=all]")
-    roles = [r.get_attribute("data-role") for r in score.locator("tbody tr[data-role]").all() if r.get_attribute("data-role") != "probes"]
-    assert roles and set(roles) <= set(ROLES), roles
-    for cell in ("runs", "proved", "accepted", "reused"):
+    roles = [r.get_attribute("data-role") for r in score.locator("tbody tr[data-role]").all()]
+    assert roles and set(roles) <= set(SCORE_ROWS), roles
+    for cell in ("leaves", "runs", "proved", "accepted", "reused"):
         total = sum(_cell_int(score.locator(f"tbody tr[data-role={r}] [data-cell={cell}]")) for r in roles)
         expect(foot.locator(f"[data-cell={cell}]")).to_have_text(str(total))
     n = _cell_int(foot.locator("[data-cell=leaves]"))
+    # one definition of an open leaf: the Open row is the headline's open leaves tried and those with an accepted proof
+    open_row = score.locator("tbody tr[data-role=open]")
+    expect(page.locator("[data-p2m-kpis] [data-kpi=open] dd")).to_have_text(open_row.locator("[data-cell=accepted]").inner_text())
+    expect(page.locator("[data-p2m-kpis] [data-kpi=open] dt")).to_have_text(
+        f"open leaves with an accepted proof, of {open_row.locator('[data-cell=leaves]').inner_text()} tried")
+    note = page.locator("[data-p2m-score-note]")
+    expect(note).to_contain_text("Every leaf is in one row, so the rows add up to All.")
+    expect(note).to_contain_text("as comparison leaves")
+    expect(note).to_contain_text("An outline probe is one short outline task")
 
     lst = page.locator("details[data-p2m-list]")
     expect(lst).not_to_have_attribute("open", "")
@@ -1020,8 +1035,15 @@ def test_the_leaf_table_filters_and_sorts(site_pages, dist_url, data):
     expect(count).to_have_text(f"Showing {n} of {n}")
     rows = _leaf_table(page)
     assert [r["order"] for r in rows] == list(range(n)), "the build's order is the rows' data-order"
-    for role in roles:
-        expect(score.locator(f"tbody tr[data-role={role}] [data-cell=leaves]")).to_have_text(str(sum(role in r["roles"] for r in rows)))
+    # each leaf is in one row: open when a trial ran it as an open leaf, without a run when only a reuse closed it
+    want = {"open": sum("open" in r["roles"] or "comparison" in r["roles"] for r in rows), "reuse_only": sum(not r["roles"] for r in rows)}
+    want["calibration"] = n - want["open"] - want["reuse_only"]
+    for role in SCORE_ROWS:
+        row = score.locator(f"tbody tr[data-role={role}] [data-cell=leaves]")
+        if want[role]:
+            expect(row).to_have_text(str(want[role]))
+        else:
+            expect(row).to_have_count(0)
     by_id = {r["id"]: r for r in rows}
     for l in data["leaves"]:
         assert l["id"] in by_id, f"{l['id']} of the frozen data is not in the list"
@@ -1074,7 +1096,7 @@ def test_the_leaf_table_filters_and_sorts(site_pages, dist_url, data):
         return [v[0] for v in have] + none
 
     heads = lst.locator("th[data-sort-col]")
-    for key, first in (("tokens", "desc"), ("minutes", "desc"), ("outcome", "asc"), ("first", "asc"), ("leaf", "asc"), ("theorem", "asc")):
+    for key, first in (("tokens", "desc"), ("outcome", "asc"), ("first", "asc"), ("leaf", "asc"), ("theorem", "asc")):
         btn = lst.locator(f"button[data-leaf-sort={key}]")
         for d in (first, "asc" if first == "desc" else "desc"):
             btn.click()
@@ -1083,7 +1105,7 @@ def test_the_leaf_table_filters_and_sorts(site_pages, dist_url, data):
             expect(th.locator(".sort-mark")).to_have_text("▲" if d == "asc" else "▼")
             expect(lst.locator("th[data-sort-col][aria-sort]")).to_have_count(1)
             assert _visible_ids(page) == expected(key, d == "desc"), (key, d)
-    assert heads.count() == 6
+    assert heads.count() == 5
 
 
 def _leaf_ids(data) -> dict:
@@ -1335,51 +1357,63 @@ def _compact(v: int) -> str:
     return f"{v / 1e6:.1f}M" if v >= 1e6 else f"{round(v / 1e3)}k" if v >= 1e3 else str(v)
 
 
-def _tok_cell(cell, rows):
-    """Tokens computed in the cell, the count with the cache re-reads beside it (attribute, hover)."""
-    want = {k: sum(r[k] for r in rows) for k in TOK}
-    computed = _computed(want)
-    with_cache = want["prompt_tokens"] + want["output_tokens"]
-    expect(cell).to_have_attribute("data-tokens", str(computed))
-    expect(cell).to_have_attribute("data-with-cache", str(with_cache))
-    expect(cell).to_have_text(_compact(computed))
-    title = cell.get_attribute("title")
-    assert f"{computed:,} tokens computed" in title, title
-    assert f"{with_cache:,} with" in title, title
+def _tok_count(v: int) -> str:
+    """A token count as the pages write it (prove2me-trials.ts tokCount): "388,000", "1.3 M", "191 M"."""
+    return f"{_jsround(v / 1e6)} M" if v >= 1e8 else f"{v / 1e6:.1f} M" if v >= 999_500 else f"{_jsround(v / 1e3) * 1000:,}" if v >= 1e4 else f"{v:,}"
+
+
+def _tok_cell(scope, rows):
+    """Output tokens lead in the cell or line, the prompt tokens (without the cache re-reads) beside them."""
+    out = sum(r["output_tokens"] for r in rows)
+    prompt = sum(r["prompt_tokens"] - (r["cached_tokens"] or 0) for r in rows)
+    expect(scope.locator("[data-output]")).to_have_attribute("data-output", str(out))
+    expect(scope.locator("[data-output]")).to_have_text(_tok_count(out))
+    expect(scope.locator("[data-prompt]")).to_have_attribute("data-prompt", str(prompt))
+    expect(scope.locator("[data-prompt]")).to_contain_text(_tok_count(prompt))
 
 
 def test_tokens_per_run_and_per_trial(site_pages, dist_url, data):
-    """Every run's tokens computed (read without the cache, plus written) in compact form, with the count
-    with the cache re-reads in its hover text: trials 1 to 5 and their runs recomputed here from the frozen data; the All
-    row the sum of every row (the outline probes' too), the scorecard's All row the same, and the share of cache re-reads
-    in "How to read this" from those sums."""
+    """Every run's output tokens, with its prompt tokens (what the model read, without the cache re-reads) beside
+    them: trials 1 to 5 and their runs recomputed here from the frozen data; the All row the sum of every row (the
+    outline probes' too), the scorecard's All row the sum of the trials' without the probes, which its note has. No
+    model minutes or GPU-hours in any table."""
     page = _page(site_pages, "fail")
     page.goto(dist_url + PAGE)
     _open_all(page, "details[data-p2m-trial]")
     for tr in [t for t in data["trials"] if t["trial"] <= 5]:
-        _tok_cell(_trial(page, tr["trial"]).locator("[data-trial-numbers] .tok"), tr["leaves"])
+        _tok_cell(_trial(page, tr["trial"]).locator("[data-trial-numbers]"), tr["leaves"])
         for r in tr["leaves"]:
-            _tok_cell(page.locator(f"details[data-p2m-trial='{tr['trial']}'] tr[data-leaf='{r['leaf']}'] .tok"), [r])
-    cells = page.locator(f"{TRIAL_ROWS} [data-trial-numbers] .tok, {TRIAL_ROWS}[data-probes] .tok").all()
-    computed = sum(int(c.get_attribute("data-tokens")) for c in cells)
-    with_cache = sum(int(c.get_attribute("data-with-cache")) for c in cells)
-    foot = page.locator(f"{TRIALS_ALL} .tok")
-    expect(foot).to_have_attribute("data-tokens", str(computed))
-    expect(foot).to_have_attribute("data-with-cache", str(with_cache))
-    expect(page.locator("details[data-p2m-method]")).to_contain_text("Tokens computed are the work the GPU did")
-    expect(page.locator("[data-p2m-cache-share]")).to_have_text(f"{round(100 * (with_cache - computed) / with_cache)}%")
-    expect(page.locator("[data-p2m-cache-times]")).to_have_text(str(round(with_cache / computed)))
+            _tok_cell(page.locator(f"details[data-p2m-trial='{tr['trial']}'] tr[data-leaf='{r['leaf']}'] td[data-label='Output tokens']"), [r])
+    def total(sel, attr):
+        return sum(int(c.get_attribute(attr)) for c in page.locator(sel).all())
+    trials = {a: total(f"{TRIAL_ROWS} [data-trial-numbers] [data-cell={c}]", a) for c, a in (("output", "data-output"), ("prompt", "data-prompt"))}
+    probes = {a: total(f"{TRIAL_ROWS}[data-probes] [{a}]", a) for a in ("data-output", "data-prompt")}
+    foot = page.locator(f"{TRIALS_ALL} [data-trials-numbers]")
+    for c, a in (("output", "data-output"), ("prompt", "data-prompt")):
+        expect(foot.locator(f"[data-cell={c}]")).to_have_attribute(a, str(trials[a] + probes[a]))
+    method = page.locator("details[data-p2m-method]")
+    expect(method).to_contain_text("Output tokens are the cost figure on this page")
+    expect(method).to_contain_text("without the text the cache served again")
+    expect(page.locator("[data-p2m-cache-share]")).to_have_text(re.compile(r"^\d\d%$"))
+    expect(page.locator("[data-p2m-cache-times]")).to_have_count(0)
     score = page.locator("[data-p2m-scorecard]")
-    expect(score.locator("tfoot [data-cell=tokens]")).to_have_attribute("data-tokens", str(computed))
-    expect(score.locator("tfoot [data-cell=hours]")).to_have_text(page.locator(f"{TRIALS_ALL} [data-cell=hours]").inner_text())
-    probes = page.locator(f"{TRIAL_ROWS}[data-probes] .tok").all()
-    if probes:
-        row = score.locator("tbody tr[data-role=probes]")
-        expect(row.locator("th")).to_have_text("Outline probes")
-        expect(row.locator("[data-cell=tokens]")).to_have_attribute("data-tokens", str(sum(int(c.get_attribute("data-tokens")) for c in probes)))
-        expect(row.locator("[data-cell=runs]")).to_have_text("–")
+    assert score.locator("thead th").all_text_contents() == ["Role", "Leaves", "Runs", "Runs proved", "Proofs accepted", "Closed by reuse", "Output tokens", "Prompt tokens"]
+    for c, a in (("output", "data-output"), ("prompt", "data-prompt")):
+        expect(score.locator(f"tfoot [data-cell={c}]")).to_have_attribute(a, str(trials[a]))
+        assert sum(int(x.get_attribute(a)) for x in score.locator(f"tbody [data-cell={c}][{a}]").all()) == trials[a]
+    # the outline probes are no row: the note under the table has what they took
+    expect(score.locator("tbody tr[data-role=probes]")).to_have_count(0)
+    note = page.locator("[data-p2m-score-note]")
+    if probes["data-output"]:
+        expect(note).to_contain_text(f"took {_tok_count(probes['data-output'])} output tokens ({_tok_count(probes['data-prompt'])} prompt tokens)")
     else:
-        expect(score.locator("tbody tr[data-role=probes]")).to_have_count(0)
+        expect(note).not_to_contain_text("outline probe")
+    # no model time in a table's head, row or counts (a trial's own text may still name the GPU-hours it was capped in)
+    for sel in ("[data-p2m-trials] .p2m-thead", "[data-p2m-trials] .p2m-trow", "[data-p2m-trials] [data-trial-numbers]", "[data-p2m-trials] table.p2m-leaves thead",
+                "[data-p2m-scorecard]"):
+        assert page.locator(sel).count(), sel
+        for box in page.locator(sel).all():
+            assert not re.search(r"GPU-h|Model min|Model hours|tokens computed", box.text_content(), re.I), (sel, box.text_content())
 
 
 def test_working_on_now_names_the_current_trial(site_pages, dist_url, data):
@@ -1398,7 +1432,8 @@ def test_working_on_now_names_the_current_trial(site_pages, dist_url, data):
         return
     trials = box.get_attribute("data-trial").split()
     assert trials == [b.get_attribute("data-now-trial") for b in blocks.all()]
-    head = re.compile(r"^(Trial \d+(, since \d+ \w+ \d{4})? · scaffold \S+|Trial \d+ (is being prepared|has ended) · scaffold \S*"
+    # a trial's scaffold is named once, in the status block; a bench's own is its name
+    head = re.compile(r"^(Trial \d+(, since \d+ \w+ \d{4})?|Trial \d+ (is being prepared|has ended)"
                       r"|Bench \S+(, since \d+ \w+ \d{4})? · scaffold \S*)$")
     for b in blocks.all():
         expect(b.locator("[data-now-head]")).to_have_text(head)
@@ -1430,7 +1465,7 @@ def test_working_on_now_names_the_current_trial(site_pages, dist_url, data):
         tok = li.locator(".meta [data-tokens]")
         if tok.count():
             assert int(tok.get_attribute("data-computed")) <= int(tok.get_attribute("data-tokens"))
-            expect(tok).to_contain_text("tokens computed")
+            expect(tok).to_have_text(re.compile(r"^[\d,.]+( M)? output tokens( so far)? \([\d,.]+( M)? prompt tokens\)$"))
         table = li.locator("details[data-leaf-tasks]")
         if table.count():
             m = re.search(r"\((\d+)\)", table.locator("summary").inner_text())
@@ -1450,9 +1485,10 @@ def test_the_networks_share_shows_real_numbers_only(site_pages, dist_url):
     expect(box.locator("[data-live=today-requests]")).to_have_text("100")
     expect(box.locator("[data-live=today-share]")).to_have_text("25%")
     expect(box.locator("[data-live=requests]")).to_have_text("1,234")
-    expect(box.locator("[data-live=tokens]")).to_have_text("1.7M")      # tokens computed: 1.0M read fresh + 0.7M written
-    expect(box).to_contain_text("tokens computed in all")
-    expect(box.locator("[data-live=hours]")).to_have_text("10.0")
+    expect(box.locator("[data-live=tokens]")).to_have_text("700,000")   # output tokens: what the model wrote
+    expect(box).to_contain_text("output tokens in all")
+    expect(box.locator("[data-live=hours]")).to_have_count(0)
+    expect(box).not_to_contain_text("GPU")
     expect(box.locator("time[data-live=updated]")).to_have_text("16:10")
     page = _page(site_pages, "fail")
     page.goto(dist_url + PAGE)
@@ -1551,10 +1587,10 @@ def test_a_finished_v5_trial_keeps_its_tasks(site_pages, dist_url, data):
             if r["outcome"] == "proved" and ngen > 1:
                 expect(row.locator(".result")).to_contain_text(f"Proved with outline {r['proved_in_outline']}")
             expect(row.locator("th a[data-leaf-link]")).to_have_attribute("href", f"/science/prove2me/theorems/{lids[r['leaf']]}/")
-        # a finished trial's leaves are not going: no holes-solved or GPU-hours line under a result (a running leaf's:
+        # a finished trial's leaves are not going: no holes-solved or output-tokens line under a result (a running leaf's:
         # test_site_prove2me.py, with the gateway's records)
         expect(details.locator("table.p2m-leaves [data-leaf-now]")).to_have_count(0)
-        assert details.locator("table.p2m-leaves thead th").all_text_contents() == ["Leaf", "Theorem", "Kind", "Result", "Tasks", "Model min", "Tokens computed"]
+        assert details.locator("table.p2m-leaves thead th").all_text_contents() == ["Leaf", "Theorem", "Kind", "Result", "Tasks", "Output tokens"]
 
     for tr in v5:
         expect(now).not_to_have_attribute("data-trial", f"t{tr['trial']}")
@@ -1584,9 +1620,12 @@ def test_a_finished_v5_trial_keeps_its_tasks(site_pages, dist_url, data):
                 trow = table.locator(f"tr[data-task='{tk['id']}']")
                 expect(trow).to_have_attribute("data-state", tk["state"])
                 expect(trow).to_have_attribute("data-gen", str(tk["gen"]))
-            total = sum((tk["prompt_tokens"] or 0) + (tk["output_tokens"] or 0) for tk in r["tasks"])
-            expect(table.locator("tr[data-task=all] td[data-total]")).to_have_attribute("data-total", str(total))
-            assert total == r["prompt_tokens"] + r["output_tokens"], r["leaf"]
+            # the leaf's row sums its tasks: output tokens, and prompt tokens without the cache re-reads
+            output = sum(tk["output_tokens"] or 0 for tk in r["tasks"])
+            prompt = sum((tk["prompt_tokens"] or 0) - (tk["cached_tokens"] or 0) for tk in r["tasks"])
+            expect(table.locator("tr[data-task=all] td[data-label='Output tokens']")).to_have_attribute("data-output", str(output))
+            expect(table.locator("tr[data-task=all] td[data-label='Prompt tokens']")).to_have_attribute("data-prompt", str(prompt))
+            assert output == r["output_tokens"] and prompt == r["prompt_tokens"] - r["cached_tokens"], r["leaf"]
     for s in data["submissions"]:
         if s["kind"] == "proof" and any(s["trial"] == tr["trial"] for tr in v5):
             row = page.locator(f"[data-p2m-submissions] tr[data-submission='{s['leaf']}']")
@@ -1745,7 +1784,7 @@ def test_the_theorems_page_says_what_the_count_is(site_pages, dist_url):
 
 def test_a_proof_page_says_what_it_took(site_pages, dist_url):
     """Every accepted proof in the list links a page of its own; the newest renders: its title, "Accepted by
-    prove2me", its leaf, the GPU-hours in its call to action the same as its facts', its statement on prove2me, its own
+    prove2me", its leaf, the output tokens in its call to action the same as its facts', its statement on prove2me, its own
     share card (built), and its tasks under "The tasks" with a "Served by" column."""
     page = _page(site_pages)
     page.goto(dist_url + THEOREMS)
@@ -1758,8 +1797,14 @@ def test_a_proof_page_says_what_it_took(site_pages, dist_url):
     expect(proof.locator("h1")).not_to_be_empty()
     expect(proof.locator(".th-kicker")).to_contain_text("Accepted by prove2me")
     expect(proof.locator("[data-th-facts] [data-fact=leaf]")).to_contain_text(leaf)
-    hours = proof.locator("[data-th-facts] [data-fact=hours] dd").inner_text()
-    expect(proof.locator("[data-th-cta] [data-th-cta-hours]")).to_have_text(f"This proof took {hours} GPU-hours of inference.")
+    facts = proof.locator("[data-th-facts]")
+    output = facts.locator("[data-fact=output] dd").inner_text()
+    assert re.fullmatch(r"(≥ )?[\d,.]+( M)?", output), output
+    expect(proof.locator("[data-th-cta] [data-th-cta-cost]")).to_have_text(f"This proof took {output.replace('≥ ', 'at least ')} output tokens.")
+    # output tokens lead, prompt tokens after them; GPU-hours are one small line
+    assert facts.locator("[data-fact=output], [data-fact=prompt], [data-fact=hours]").evaluate_all("es => es.map(e => e.dataset.fact)") == ["output", "prompt", "hours"]
+    expect(facts.locator("[data-fact=hours] dd")).to_have_text(re.compile(r"^about \d+(\.\d+)? GPU-hours on the nodes that served it$"))
+    expect(proof.locator("[data-th-note]")).to_contain_text("without the text the cache served again")
     expect(proof.locator("[data-statement]").first).to_have_attribute("href", THEOREM)
     og = proof.locator("meta[property='og:image']").get_attribute("content")
     assert og.endswith(f"{href}og.png"), og

@@ -2,7 +2,7 @@
 //
 //  - the queue: every prove2me task running or waiting now, whatever trial it belongs to (2026-11-19: a new trial
 //    can start while the last one still has tasks), as one bar in parts per trial, from GET /v1/tasks?project=prove2me;
-//  - one line per open trial (a trial or probe-round campaign that is running or being prepared, or a trial label with
+//  - one table row per open trial (a trial or probe-round campaign that is running or being prepared, or a trial label with
 //    open tasks and no campaign yet): its tasks by state (proved, ended otherwise, stopped, running, waiting) and, for a
 //    trial, its leaves proved (a run that proved its leaf, as the trials table counts it), from the campaigns and tasks;
 //  - a bench (a task label bench-<name>, e.g. bench-v13; no campaign) is shown as a trial is while it has open tasks:
@@ -15,9 +15,10 @@
 // outlines), so the block shows counts, never a percentage of a whole. Pure functions; the page draws them.
 //
 // SPDX-License-Identifier: Apache-2.0
-import { esc } from './html';
+import { esc, html, join, type Html } from './html';
 import { isLiveTrial, type PublicTask } from './prove2me-current';
 import { campaignRuns, trialOf, type Campaign, type History, type Records } from './prove2me-records';
+import { capOf, capWords, type LeafCap } from './prove2me-caps';
 
 /** The network's nodes now, as GET /v1/stats gives them. */
 export interface Nodes {
@@ -30,13 +31,8 @@ export interface Nodes {
 /** A trial's tasks by state, in this order. */
 export const BAR_PARTS = ['proved', 'ended', 'stopped', 'running', 'queued'] as const;
 export type BarPart = (typeof BAR_PARTS)[number];
-export const BAR_LABEL: Record<BarPart, string> = {
-	proved: 'proved',
-	ended: 'ended otherwise',
-	stopped: 'stopped',
-	running: 'running',
-	queued: 'waiting',
-};
+/** The table's column heads. */
+export const BAR_HEAD: Record<BarPart, string> = { proved: 'Proved', ended: 'Ended otherwise', stopped: 'Stopped', running: 'Running', queued: 'Waiting' };
 export type Counts = Record<BarPart, number> & { total: number };
 
 /** One open trial: its campaign's facts, its tasks by state and (a trial, not a probe round) its leaves. */
@@ -53,6 +49,8 @@ export interface OpenTrial {
 	leaves: { proved: number; of: number } | null;
 	/** A bench (label bench-<name>): shown as a trial, counted in no result. */
 	bench: boolean;
+	/** The cap per leaf the trial's record states (prove2me-caps.ts); null or absent: none stated there. */
+	cap?: LeafCap | null;
 }
 
 /** A bench's label on a task: bench-<name> (bench-v13, bench-v12b); never a trial's t<N>. */
@@ -138,7 +136,7 @@ export function statusView(live: Records | null, nodes: Nodes | null, fallback: 
 			}
 			return {
 				label, number: n.number, probe: n.probe, status: c?.status === 'preparing' ? 'preparing' : 'running', scaffold: c?.labels.scaffold ?? '',
-				start: c?.started_at ?? null, counts: countsOf(byTrial.get(label) ?? []), leaves, bench: false,
+				start: c?.started_at ?? null, counts: countsOf(byTrial.get(label) ?? []), leaves, bench: false, cap: c && !n.probe ? capOf(c.text) : null,
 			} as OpenTrial;
 		});
 	// a bench with open tasks, as a trial is shown: its scaffold from its tasks, its start their first start, no leaves
@@ -200,7 +198,8 @@ export const shortName = (label: string) => {
 };
 const facts = (t: OpenTrial) => [t.scaffold ? `scaffold ${t.scaffold}` : '', t.start ? `since ${shortDay(t.start)}` : ''].filter(Boolean).join(', ');
 
-/** The head line: every open trial, with its scaffold and start. */
+/** The head line: every open trial, and its scaffold. Trials on one scaffold name it once ("Trials 53 and 54 are
+ * running on scaffold v28"); else each names its own. */
 function headText(v: StatusView): string {
 	if (!v.trials.length) {
 		const e = v.lastEnded;
@@ -212,28 +211,52 @@ function headText(v: StatusView): string {
 			const f = facts(ts[0]);
 			return `${trialName(ts[0])} ${ts[0].probe ? verb[1] : verb[0]}${f ? `, ${f}` : ''}`;
 		}
-		const names = ts.map((t) => `${trialName(t)}${t.scaffold ? ` (scaffold ${t.scaffold})` : ''}`);
+		const shared = ts.every((t) => t.scaffold && t.scaffold === ts[0].scaffold) ? ts[0].scaffold : '';
+		const own = (t: OpenTrial) => (!shared && t.scaffold ? ` (scaffold ${t.scaffold})` : '');
 		// "Trials 8 (scaffold v9) and 9 (scaffold v10)" when every one is a trial
 		const plain = ts.every((t) => !t.probe && !t.bench)
-			? `Trials ${and(ts.map((t) => `${t.number}${t.scaffold ? ` (scaffold ${t.scaffold})` : ''}`))}`
-			: and(names.map((n, i) => (i ? n.replace(/^(Trial|Outline|Bench)/, (w) => w.toLowerCase()) : n)));
-		return `${plain} ${verb[1]}`;
+			? `Trials ${and(ts.map((t) => `${t.number}${own(t)}`))}`
+			: and(ts.map((t) => `${trialName(t)}${own(t)}`).map((n, i) => (i ? n.replace(/^(Trial|Outline|Bench)/, (w) => w.toLowerCase()) : n)));
+		return `${plain} ${verb[1]}${shared ? ` on scaffold ${shared}` : ''}`;
 	};
 	const running = part(v.trials.filter((t) => t.status === 'running'), ['is running', 'are running']);
 	const preparing = part(v.trials.filter((t) => t.status === 'preparing'), ['is being prepared', 'are being prepared']);
 	return [running, preparing].filter(Boolean).join('; ') + '.';
 }
 
-/** One open trial's line: its tasks by state and its leaves. */
-export function trialLine(t: OpenTrial): string {
-	const c = t.counts;
-	const tasks = c.total === 0 ? 'no tasks yet' : `${plural(c.total, 'task')}: ` + BAR_PARTS.filter((p) => c[p] > 0).map((p) => `${c[p]} ${BAR_LABEL[p]}`).join(', ');
-	const leaves = t.leaves ? `; ${t.leaves.proved} of ${plural(t.leaves.of, 'leaf', 'leaves')} proved` : '';
-	return `${trialName(t)}, ${tasks}${leaves}.`;
+/** The open trials' cap per leaf in one sentence, each in the unit its record states it in (output tokens, or
+ * GPU-hours for a trial capped in those; never converted): "Each leaf may use up to 360,000 output tokens (450,000 for
+ * a moderate-hard or hard one)."; trials with different caps each name theirs. '' when no open trial's record states one. */
+export function capLine(v: StatusView): string {
+	const by = new Map<string, number[]>();
+	for (const t of v.trials) {
+		const w = t.probe || t.bench ? '' : capWords(t.cap ?? null);
+		if (w) by.set(w, [...(by.get(w) ?? []), t.number]);
+	}
+	if (!by.size) return '';
+	if (by.size === 1) return `Each leaf may use up to ${[...by.keys()][0]}.`;
+	return `Each leaf may use up to ${[...by].map(([w, ns]) => `${w} in ${ns.length > 1 ? 'trials' : 'trial'} ${and(ns.map(String))}`).join('; ')}.`;
 }
 
-/** The block's texts: the head line, the queue in words (the bar's text equivalent), each open trial's line, the
- * numbers and the time. */
+/** The open trials as a table's rows (the tbody's children): each one's leaves proved and its tasks by state. Empty
+ * without the records (no task counts). */
+export function statusRows(v: StatusView): Html {
+	if (v.queue === null) return html``;
+	const num = (key: string, label: string, n: number | string) => html`<td class="num" data-label="${label}" data-cell="${key}">${n}</td>`;
+	return join(
+		v.trials.map((t) => {
+			const c = t.counts;
+			return html`<tr data-trial="${t.label}"><th scope="row">${trialName(t)}</th>${num('leaves', 'Leaves proved', t.leaves ? `${t.leaves.proved} of ${t.leaves.of}` : '–')}${num('tasks', 'Tasks', c.total)}${BAR_PARTS.map((p) => num(p, BAR_HEAD[p], c[p]))}</tr>`;
+		}),
+	);
+}
+export const statusHeadHTML = () =>
+	`<tr><th scope="col">Trial</th><th scope="col" class="num">Leaves proved</th><th scope="col" class="num">Tasks</th>` +
+	BAR_PARTS.map((p) => `<th scope="col" class="num">${BAR_HEAD[p]}</th>`).join('') +
+	`</tr>`;
+
+/** The block's texts: the head line, the cap per leaf, the queue in words (the bar's text equivalent), the numbers and
+ * the time. The open trials' own counts are a table (statusRowsHTML). */
 export function statusTexts(v: StatusView, now: Date = new Date()) {
 	const q = v.queue;
 	const running = q ? q.reduce((a, x) => a + x.running, 0) : 0;
@@ -264,8 +287,7 @@ export function statusTexts(v: StatusView, now: Date = new Date()) {
 		slots: v.nodes ? `${v.nodes.busy} of ${v.nodes.slots}` : '',
 		accepted: `${s.accepted} of ${s.submitted}`,
 	};
-	const recs = v.queue !== null; // the records, live or the build's
-	return { head: headText(v), queue, lines: recs ? v.trials.map(trialLine) : [], updated, nums };
+	return { head: headText(v), cap: capLine(v), queue, updated, nums };
 }
 
 /** The queue bar's parts (the bar's children) and their names under it: a part per trial or bench, its running tasks

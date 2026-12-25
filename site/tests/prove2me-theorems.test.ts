@@ -11,10 +11,11 @@ import type { Prove2me } from '../src/data/prove2me';
 import { historyOf, type Records } from '../src/data/prove2me-records';
 import { loadRecords, recordsOf } from '../src/data/prove2me-build';
 import {
-	CONTRIBUTE, MEDIAN_FROM, SELECTED_FROM, cardOf, headTitle, ctaHTML, ctaHours, trialBarsSVG, costsHTML, listCardOf, quantile, selectionText, theoremFactsHTML, theoremKpisHTML, theoremRowsHTML, theoremsJSON,
+	CONTRIBUTE, MEDIAN_FROM, SELECTED_FROM, cardOf, headTitle, ctaHTML, ctaCost, trialBarsSVG, costsHTML, listCardOf, quantile, selectionText, theoremFactsHTML, theoremKpisHTML, theoremRowsHTML, theoremsJSON,
 	theoremsView, updatedText, DESCRIPTION_MAX, TITLE_MAX, headTitles, pageDescription, pageTitle,
 } from '../src/data/prove2me-theorems';
 import { theoremCardPNG } from '../src/data/og-card';
+import { tokCount } from '../src/data/prove2me-trials';
 import { pngSize } from '../scripts/seo-checks.mjs';
 
 const h = historyOf(raw as unknown as Prove2me);
@@ -102,7 +103,8 @@ test('every value is escaped; a theorem’s facts, card and JSON', () => {
 	const head = headTitle({ ...t, title: 'A </title><script>alert(1)</script>' });
 	assert.doesNotMatch(head, /[<>]/);
 	assert.equal(head, 'A &lt;/title&gt;&lt;script&gt;alert(1)&lt;/script&gt; – Lean 4 proof');
-	assert.match(theoremFactsHTML(t), /data-fact="hours"><dt>GPU-hours<\/dt><dd>\d+\.\d+</);
+	// output tokens lead, prompt tokens after them; GPU-hours are one small line
+	assert.match(theoremFactsHTML(t), /data-fact="output"><dt>Output tokens<\/dt><dd>[\d,.]+( M)?<\/dd><\/div><div data-fact="prompt"><dt>Prompt tokens<\/dt><dd>[\d,.]+( M)?<\/dd><\/div><div data-fact="hours"><dt>GPU time<\/dt><dd>about \d+\.\d+ GPU-hours on the nodes that served it</);
 	const png = theoremCardPNG(cardOf(t));
 	assert.deepEqual(pngSize(png), { width: 1200, height: 630 });
 	assert.deepEqual(pngSize(theoremCardPNG(listCardOf(v))), { width: 1200, height: 630 });
@@ -154,19 +156,21 @@ test('the charts’ series come from the records: the count of accepted proofs o
 	assert.match(svg, new RegExp(`Trial 16: ${t16.accepted} accepted of ${t16.tried} open leaves tried`));
 });
 
-test('the call to action: the proof page’s own GPU-hours, the link and who can join', () => {
+test('the call to action: the proof’s own output tokens, the link and who can join', () => {
 	const v = theoremsView(h, live());
-	const t = v.theorems.find((x) => x.kind === 'proof' && x.hours !== null)!;
-	assert.equal(ctaHours(t), `This proof took ${t.hours! < 10 ? t.hours!.toFixed(2) : t.hours!.toFixed(1)} GPU-hours of inference.`);
-	assert.equal(ctaHours({ kind: 'proof', hours: 1.8234 }), 'This proof took 1.82 GPU-hours of inference.');
+	const t = v.theorems.find((x) => x.kind === 'proof' && x.output !== null)!;
+	assert.equal(ctaCost(t), `This proof took ${t.exact ? '' : 'at least '}${tokCount(t.output!)} output tokens.`);
+	assert.equal(ctaCost({ kind: 'proof', output: 388214, exact: true }), 'This proof took 388,000 output tokens.');
+	assert.equal(ctaCost({ kind: 'proof', output: 388214, exact: false }), 'This proof took at least 388,000 output tokens.');
+	assert.equal(ctaCost({ kind: 'proof', output: null, exact: true }), null);
 	const n18 = v.theorems.find((x) => x.leaf === 'p2m-faf1e3')!;
-	assert.equal(ctaHours(n18), null);
+	assert.equal(ctaCost(n18), null);
 	const html = ctaHTML(t);
 	assert.match(html, /Your GPU could help prove the next lemma\./);
 	assert.match(html, new RegExp(`<a href="${CONTRIBUTE.url}" data-th-contribute>Contribute your GPU →</a>`));
 	assert.match(html, /24 GB/);
-	assert.doesNotMatch(ctaHTML(n18), /GPU-hours of inference/);
-	assert.doesNotMatch(ctaHTML(), /GPU-hours of inference/);
+	assert.doesNotMatch(ctaHTML(n18), /output tokens/);
+	assert.doesNotMatch(ctaHTML(), /output tokens/);
 });
 
 const row = (leaf: string, title: string, kind: 'proof' | 'reuse' = 'proof') => ({ leaf, title, theorem: 'X.y', kind, verdict_at: '2026-11-12T06:51:23Z', submitted_at: '2026-11-12T06:49:21Z' });

@@ -34,6 +34,7 @@ main .th-note { font-size: 0.85rem; }
 .th-facts dt { margin: 0; font-size: 0.85rem; color: var(--sl-color-gray-3); }
 .th-facts dd { margin: 0; color: var(--sl-color-white); font-variant-numeric: tabular-nums; }
 .th-facts a { color: var(--sl-color-accent-high); }
+.th-facts :is([data-fact='prompt'], [data-fact='hours']) dd { font-size: 0.85rem; color: var(--sl-color-gray-2); }
 @media (max-width: 40rem) { .th-facts { grid-template-columns: 1fr; gap: 0 0; } .th-facts dd { margin-bottom: 0.5rem; } }
 .th-statement { margin: 1rem 0; padding: 0.75rem 1rem; border: 1px dashed var(--sl-color-gray-4); border-radius: 0.4rem; }
 .th-statement p { margin: 0.25rem 0 0; }

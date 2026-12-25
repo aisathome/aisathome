@@ -75,5 +75,5 @@ test('every leaf, opened: the filters, the count and every row', () => {
 	const html = leafListHTML(v);
 	assert.ok(html.includes(leafRowsHTML(v)));
 	assert.ok(html.includes(`Showing ${v.leaves.length} of ${v.leaves.length}`));
-	assert.equal((html.match(/data-leaf-sort=/g) ?? []).length, 6);
+	assert.equal((html.match(/data-leaf-sort=/g) ?? []).length, 5); // no model minutes: output tokens are the cost
 });

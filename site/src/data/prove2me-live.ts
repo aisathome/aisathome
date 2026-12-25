@@ -16,7 +16,7 @@ import { esc } from './html';
 import type { CurrentLeaf } from './prove2me';
 import type { ServedRow } from './prove2me-current';
 import { attemptOf, inplaceStanding, provesLeaf, resultLabel as outcomeWords } from './prove2me-outcomes';
-import { budgetHTML } from './task-table';
+import { tokCount } from './prove2me-trials';
 
 /** One task as the leaf view reads it (prove2me-current.ts asQueueTask makes it from GET /v1/tasks). */
 export interface QueueTask {
@@ -47,8 +47,6 @@ export interface QueueTask {
 	hole_states?: string;
 	/** Who served its model calls (GET /v1/tasks `served_by`); absent: not recorded. */
 	served_by?: ServedRow[];
-	/** A running task's cap in completion tokens (its label `budget_tokens`); absent: none. */
-	budget_tokens?: number;
 }
 
 export interface QueueView {
@@ -107,8 +105,6 @@ export interface TaskRow {
 	hole_states?: string;
 	/** Who served its model calls, when the gateway recorded it (absent: not recorded, or the build's data). */
 	served?: ServedRow[];
-	/** A running task's cap in completion tokens, set against `output` (absent: none, or the build's data). */
-	budget?: number;
 }
 
 /** A leaf's tasks summed and per outline. */
@@ -117,6 +113,8 @@ export interface LeafDetail {
 	/** Sum of the known totals plus, for a task whose total is unknown, its computed tokens: a lower bound unless `exact`. */
 	total: number;
 	computed: number;
+	/** What its tasks wrote (output tokens); what they read without the cache's re-reads is `computed - output`. */
+	output: number;
 	exact: boolean;
 	gens: GenView[];
 	outlines: Outline[];
@@ -166,7 +164,6 @@ export function fromQueue(t: QueueTask, known?: StaticTask): TaskRow {
 		closed_by: t.closed_by ?? null, started: !!t.since || t.state === 'leased',
 		...(t.hole_states ? { hole_states: t.hole_states } : {}),
 		...(t.served_by?.length ? { served: t.served_by } : {}),
-		...(t.state === 'leased' && t.budget_tokens ? { budget: t.budget_tokens } : {}),
 	};
 	const p = t.prompt_tokens ?? 0, o = t.completion_tokens ?? 0;
 	if (t.cached_tokens !== undefined) Object.assign(row, { total: p + t.cached_tokens + o, computed: p + o, cached: t.cached_tokens, output: o });
@@ -209,6 +206,7 @@ export function leafDetail(rows: TaskRow[], outlines: Outline[] = []): LeafDetai
 		rows: rs,
 		total: rs.reduce((a, r) => a + (r.total ?? r.computed ?? 0), 0),
 		computed: rs.reduce((a, r) => a + (r.computed ?? 0), 0),
+		output: rs.reduce((a, r) => a + (r.computed === null ? 0 : (r.output ?? 0)), 0),
 		exact: rs.every((r) => r.total !== null || (r.computed === null && r.state !== 'finished' && r.state !== 'failed')),
 		gens,
 		outlines,
@@ -296,8 +294,6 @@ export const compact = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v
 
 // ---- the per-leaf task table (one renderer for the build and the browser: an HTML string, every value escaped)
 
-const exact = (v: number) => new Intl.NumberFormat('en').format(v);
-
 /** A task's role: Outline, Hole N, In place (the holes left in the outline's file, one task), Assembly. */
 export function roleLabel(r: TaskRow): string {
 	return { skeleton: 'Outline', hole: `Hole ${r.hole ?? '?'}`, rest: 'In place', asm: 'Assembly' }[r.role] ?? 'Task';
@@ -306,12 +302,8 @@ export function roleLabel(r: TaskRow): string {
 /** A task's state or outcome in words (prove2me-outcomes.ts). */
 export const resultLabel = (r: TaskRow): string => outcomeWords(r.state, r.outcome);
 
-/** The hover text of a task's or leaf's tokens. */
-export function tokensTitle(total: number | null, computed: number | null, cached: number | null, output: number | null): string {
-	if (total === null) return computed === null ? 'Not counted yet' : `${exact(computed)} tokens computed; the cache re-reads of this task are not known`;
-	const c = computed ?? 0;
-	return `${exact(c)} tokens computed${output !== null ? ` (${exact(output)} written, ${exact(c - output)} read fresh)` : ''}; ${exact(total)} with ${exact(cached ?? 0)} cache re-reads`;
-}
+/** A task's prompt tokens: what it read without the cache's re-reads; null when not counted. */
+export const promptTokens = (r: Pick<TaskRow, 'computed' | 'output'>) => (r.computed === null || r.output === null ? null : Math.max(r.computed - r.output, 0));
 
 const prepassText = (o: Outline | undefined, r: TaskRow) => {
 	if (o && r.role === 'rest' && r.attempt === 1) return `the ${plural(o.inplace, 'hole')} left in place, in one task`;
@@ -329,8 +321,7 @@ export function outlineNote(o: Outline): string {
 	return `Outline ${o.gen}: ${plural(o.holes, 'hole')}, ${split}${pp}.`;
 }
 
-const tokCell = (label: string, cls: string, v: number | null, title: string, attr: string) =>
-	`<td data-label="${label}" class="num ${cls}" ${attr}="${v ?? ''}" title="${esc(title)}">${v === null ? '–' : esc(compact(v))}</td>`;
+const tokCell = (label: string, v: number | null, attr: string) => `<td data-label="${label}" class="num" ${attr}="${v ?? ''}">${v === null ? '–' : esc(tokCount(v))}</td>`;
 
 // ---- who served a task (GET /v1/tasks `served_by`, gateway tasks_served.go): a node is named only by its owner's public
 // username, the leaderboard's opt-in; any other node by the kind it is, never more.
@@ -384,39 +375,35 @@ export function taskTableHTML(leaf: string, d: LeafDetail, label = 'Tasks', opts
 				`<th scope="row">${esc(roleLabel(r))}${pp ? `<span class="sub" data-prepass>${esc(pp)}</span>` : ''}${stmt}</th>` +
 				`<td data-label="Outline" class="num">${r.gen}</td>` +
 				`<td data-label="Try" class="num">${r.attempt}</td>` +
-				`<td data-label="Result" class="result ${cls}">${esc(resultLabel(r))}${budgetHTML({ state: r.state, budget_tokens: r.budget, used_tokens: r.output ?? 0 }, 'sub')}</td>` +
+				`<td data-label="Result" class="result ${cls}">${esc(resultLabel(r))}</td>` +
 				`<td data-label="Steps" class="num">${r.steps ?? '–'}</td>` +
-				`<td data-label="Model min" class="num">${r.minutes === null ? '–' : r.minutes.toFixed(1)}</td>` +
-				tokCell('Tokens computed', 'tok', r.computed, tokensTitle(r.total, r.computed, r.cached, r.output), 'data-computed') +
-				tokCell('With cache re-reads', 'tok', r.total, tokensTitle(r.total, r.computed, r.cached, r.output), 'data-total') +
+				tokCell('Output tokens', r.output, 'data-output') +
+				tokCell('Prompt tokens', promptTokens(r), 'data-prompt') +
 				(opts.served ? servedCellHTML(r, opts.served === 'later') : '') +
 				`</tr>`
 			);
 		})
 		.join('');
-	const mins = d.rows.reduce((a, r) => a + (r.minutes ?? 0), 0);
 	const steps = d.rows.reduce((a, r) => a + (r.steps ?? 0), 0);
-	const totalText = `${d.exact ? '' : 'at least '}${compact(d.total)}`;
 	const foot =
 		`<tr data-task="all"><th scope="row">All ${d.rows.length} tasks</th><td></td><td></td><td></td>` +
-		`<td data-label="Steps" class="num">${steps}</td><td data-label="Model min" class="num">${mins.toFixed(1)}</td>` +
-		`<td data-label="Tokens computed" class="num tok" data-computed="${d.computed}" title="${esc(`${exact(d.computed)} tokens computed`)}">${esc(compact(d.computed))}</td>` +
-		`<td data-label="With cache re-reads" class="num tok" data-total="${d.total}" data-exact="${d.exact}" title="${esc(`${exact(d.total)} with cache re-reads${d.exact ? '' : ' at least: the cache re-reads of some tasks are not known'}`)}">${esc(totalText)}</td>` +
+		`<td data-label="Steps" class="num">${steps}</td>` +
+		tokCell('Output tokens', d.output, 'data-output') +
+		tokCell('Prompt tokens', d.computed - d.output, 'data-prompt') +
 		`${opts.served ? '<td></td>' : ''}</tr>`;
 	const notes = d.outlines.map((o) => `<p class="outline-note" data-outline-note="${o.gen}">${esc(outlineNote(o))}</p>`).join('');
 	return (
 		`<details class="p2m-tasks" data-leaf-tasks="${esc(leaf)}"${opts.open ? ' open' : ''}><summary>${esc(label)} (${d.rows.length})</summary>` +
 		`<div class="p2m-tasks-wrap"><table><thead><tr><th scope="col">Task</th><th scope="col" class="num">Outline</th><th scope="col" class="num">Try</th>` +
-		`<th scope="col">Result</th><th scope="col" class="num">Steps</th><th scope="col" class="num">Model min</th>` +
-		`<th scope="col" class="num">Tokens computed</th><th scope="col" class="num">With cache re-reads</th>${opts.served ? '<th scope="col">Served by</th>' : ''}</tr></thead>` +
+		`<th scope="col">Result</th><th scope="col" class="num">Steps</th>` +
+		`<th scope="col" class="num">Output tokens</th><th scope="col" class="num">Prompt tokens</th>${opts.served ? '<th scope="col">Served by</th>' : ''}</tr></thead>` +
 		`<tbody>${rows}</tbody><tfoot>${foot}</tfoot></table></div>${notes}</details>`
 	);
 }
 
-/** The leaf's tokens line: "1.6M tokens computed (18.3M with cache re-reads)" ("at least" when some cache re-reads
- * are not known). */
+/** The leaf's tokens line: "388,000 output tokens so far (1.2 M prompt tokens)". */
 export function leafTokensText(d: LeafDetail, soFar: boolean): string {
-	return `${compact(d.computed)} tokens computed${soFar ? ' so far' : ''} (${d.exact ? '' : 'at least '}${compact(d.total)} with cache re-reads)`;
+	return `${tokCount(d.output)} output tokens${soFar ? ' so far' : ''} (${tokCount(d.computed - d.output)} prompt tokens)`;
 }
 
 // ---- The table of every leaf (2026-11-14): its outcome labels, and the sort the browser applies (filters and sort are
@@ -433,12 +420,12 @@ export const leafOutcomeLabel: Record<string, string> = {
 };
 export const leafRoleLabel: Record<string, string> = { calibration: 'Calibration', open: 'Open', comparison: 'Comparison' };
 
-export type LeafSortKey = 'leaf' | 'theorem' | 'first' | 'outcome' | 'tokens' | 'minutes';
+export type LeafSortKey = 'leaf' | 'theorem' | 'first' | 'outcome' | 'tokens';
 export type LeafSort = { key: LeafSortKey; dir: 'asc' | 'desc' };
 /** A row's sort values: text for leaf and theorem, numbers for the rest (null: none, always last). */
-export type LeafKeys = { leaf: string; theorem: string; first: number; outcome: number; tokens: number | null; minutes: number | null; order: number };
-/** Names and dates go up first, the outcome best first, tokens and minutes most first. */
-export const leafFirstDir = (k: LeafSortKey): 'asc' | 'desc' => (k === 'tokens' || k === 'minutes' ? 'desc' : 'asc');
+export type LeafKeys = { leaf: string; theorem: string; first: number; outcome: number; tokens: number | null; order: number };
+/** Names and dates go up first, the outcome best first, tokens most first. */
+export const leafFirstDir = (k: LeafSortKey): 'asc' | 'desc' => (k === 'tokens' ? 'desc' : 'asc');
 export function compareLeaves(a: LeafKeys, b: LeafKeys, s: LeafSort): number {
 	const x = a[s.key], y = b[s.key];
 	if (x === null || y === null) return x === y ? a.order - b.order : x === null ? 1 : -1;

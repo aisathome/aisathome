@@ -69,7 +69,7 @@ test('every value is escaped', () => {
 	assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
 });
 
-test('a leaf is one row: id, short title, its line, holes solved and GPU-hours; the rest opens under it, closed', () => {
+test('a leaf is one row: id, short title, its line, holes solved and output tokens; the rest opens under it, closed', () => {
 	const live = records();
 	const t8 = live.campaigns.find((c) => c.id === 't8')!;
 	const titles = Object.fromEntries(t8.items.map((i) => [i.id, i.title]));
@@ -83,14 +83,15 @@ test('a leaf is one row: id, short title, its line, holes solved and GPU-hours; 
 		const [summary] = r.split('</summary>');
 		assert.ok(!summary.includes('data-leaf-plan') && !summary.includes('data-leaf-tasks') && !summary.includes('<a '));
 	}
-	// trial 8's p2m-527634 (N12), proved by outline 1 with its 8 holes: all solved, its GPU-hours from its tasks
+	// trial 8's p2m-527634 (N12), proved by outline 1 with its 8 holes: all solved, its output tokens from its tasks
 	const n12 = rows.find((r) => r.includes('data-current-leaf="N12"'))!;
 	assert.match(n12, /data-leaf-summary>Proved: outline 1 assembled</);
 	assert.match(n12, /data-now-holes="8\/8">8 of 8 holes solved</);
-	assert.match(n12, /data-now-hours="[\d.]+">\d+\.\d\d GPU-h</);
+	assert.match(n12, /<span data-now-output="652148">652,000 output tokens<\/span>/);
+	assert.doesNotMatch(html, /GPU-h|data-now-hours|data-now-cap/); // trial 8's record states no cap per leaf
 	assert.match(n12, new RegExp(`data-now-title title="[^"]+">${shortTitle(titles['p2m-527634'], '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}<`));
 	// a running leaf says "so far"
-	assert.match(rows.find((r) => r.includes('data-state="running"'))!, /GPU-h so far</);
+	assert.match(rows.find((r) => r.includes('data-state="running"'))!, /output tokens so far</);
 });
 
 test('a short title: prove2me’s title without TeX, cut; else the Lean name', () => {
