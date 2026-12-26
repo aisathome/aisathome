@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/hellolimit"
 	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/protocol"
 	"github.com/coder/websocket"
@@ -488,5 +491,128 @@ func TestQueueBudgetEndsStreamWithError(t *testing.T) {
 				t.Fatal("the stream did not end")
 			}
 		})
+	}
+}
+
+// A node token that connects more often than node_hellos_per_minute and node_hello_burst allow is
+// refused with 429 and Retry-After before the upgrade, which the node agent retries with its backoff;
+// a refill lets it in again. The refusal is logged once per token and minute without the token, and
+// counted on the operations page.
+func TestNodeHelloRateLimit(t *testing.T) {
+	t.Parallel()
+	const token = "node-token-hello-secret-7f3a"
+	var logs lockedBuffer
+	g, err := New(Config{NodeTokens: map[string]NodeToken{token: {Operator: "op1", NodeID: "n-hello"}}, NodeHellosPerMinute: 60, NodeHelloBurst: 2},
+		slog.New(slog.NewTextHandler(&logs, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	var clockMu sync.Mutex
+	g.lim.hellos = hellolimit.New(hellolimit.Options{PerMinute: 60, Burst: 2, Now: func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return now }})
+	srv := httptest.NewServer(g.Handler())
+	t.Cleanup(func() { srv.Close(); g.Close() })
+	dial := func() (*http.Response, error) { return helloDial(t, srv, token) }
+	for i := range 2 {
+		if _, err := dial(); err != nil {
+			t.Fatalf("attempt %d of the burst: %v", i+1, err)
+		}
+	}
+	for range 3 {
+		resp, err := dial()
+		if err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") != "1" {
+			t.Fatalf("over the burst: err %v, response %+v", err, resp)
+		}
+	}
+	clockMu.Lock()
+	now = now.Add(time.Second)
+	clockMu.Unlock()
+	if _, err := dial(); err != nil {
+		t.Fatalf("after a refill: %v", err)
+	}
+	// The bucket is empty again. With the token gone from the config, an attempt that reached
+	// authentication would get 401: the 429 shows it was refused before.
+	g.editRoutingForTest(func(r *routingView) { delete(r.tokens, token) })
+	if resp, err := dial(); err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("an empty bucket before authentication: err %v, response %+v", err, resp)
+	}
+	clockMu.Lock()
+	now = now.Add(time.Second)
+	clockMu.Unlock()
+	if resp, err := dial(); err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("after a refill, the revoked token: err %v, response %+v", err, resp)
+	}
+	out := logs.String()
+	if strings.Count(out, "too many attempts") != 1 || !strings.Contains(out, "node=n-hello") || !strings.Contains(out, "token_id="+keyHash(token)[:12]) {
+		t.Errorf("want one refusal line naming the node and the token id:\n%s", out)
+	}
+	if strings.Contains(out, token) || strings.Contains(out, "secret") {
+		t.Errorf("the log shows the token:\n%s", out)
+	}
+	d := g.opsData("", time.Now())
+	if d.HelloDenied != 4 || d.HelloLimit == "" {
+		t.Errorf("ops page: %d refused (%q), want 4", d.HelloDenied, d.HelloLimit)
+	}
+	var page bytes.Buffer
+	if err := opsTmpl.Execute(&page, d); err != nil || !strings.Contains(page.String(), "<strong data-hello-refused>4</strong>") {
+		t.Errorf("ops page: %v", err)
+	}
+}
+
+// helloDial opens a node connection to srv with token and closes it at once: the HTTP response, and
+// the error when it was not upgraded.
+func helloDial(t *testing.T, srv *httptest.Server, token string) (*http.Response, error) {
+	h := http.Header{}
+	h.Set("Authorization", "Bearer "+token)
+	c, resp, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/node/connect", &websocket.DialOptions{HTTPHeader: h})
+	if err == nil {
+		c.CloseNow()
+	}
+	return resp, err
+}
+
+// The hello limit's defaults follow max_nodes_per_token (the default 8 when it is below 0); -1 turns
+// it off, and below that is an error; set values are the limiter's.
+func TestNodeHelloRateConfig(t *testing.T) {
+	t.Parallel()
+	g := newTestGateway(t, Config{NodeTokens: map[string]NodeToken{"tok-a": {Operator: "op1"}}, NodeHellosPerMinute: 1, NodeHelloBurst: 3})
+	srv := httptest.NewServer(g.Handler())
+	for i := range 3 {
+		if _, err := helloDial(t, srv, "tok-a"); err != nil {
+			t.Fatalf("attempt %d of a burst of 3: %v", i+1, err)
+		}
+	}
+	if resp, err := helloDial(t, srv, "tok-a"); err == nil || resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") != "60" {
+		t.Fatalf("the 4th attempt at 1 a minute, burst 3: err %v, response %+v", err, resp)
+	}
+	srv.Close()
+	g.Close()
+	g = newTestGateway(t, Config{MaxNodesPerToken: -1})
+	if g.cfg.NodeHellosPerMinute != 64 || g.cfg.NodeHelloBurst != 64 || g.lim.hellos == nil {
+		t.Errorf("with max_nodes_per_token -1: %d a minute, burst %d", g.cfg.NodeHellosPerMinute, g.cfg.NodeHelloBurst)
+	}
+	g.Close()
+	g = newTestGateway(t, Config{})
+	if g.cfg.NodeHellosPerMinute != 64 || g.cfg.NodeHelloBurst != 64 || g.lim.hellos == nil {
+		t.Errorf("defaults %d a minute, burst %d", g.cfg.NodeHellosPerMinute, g.cfg.NodeHelloBurst)
+	}
+	g.Close()
+	g = newTestGateway(t, Config{MaxNodesPerToken: 20})
+	if g.cfg.NodeHellosPerMinute != 160 || g.cfg.NodeHelloBurst != 160 {
+		t.Errorf("with 20 nodes per token: %d a minute, burst %d", g.cfg.NodeHellosPerMinute, g.cfg.NodeHelloBurst)
+	}
+	g.Close()
+	for _, c := range []Config{{NodeHellosPerMinute: -1}, {NodeHelloBurst: -1}} {
+		g = newTestGateway(t, c)
+		if g.lim.hellos != nil || !g.lim.hellos.Allow("k", hellolimit.Who{}).OK {
+			t.Errorf("%+v: the limit is on", c)
+		}
+		if d := g.opsData("", time.Now()); d.HelloLimit != "" {
+			t.Errorf("%+v: the ops page shows a limit", c)
+		}
+		g.Close()
+	}
+	if _, err := New(Config{NodeHelloBurst: -2}, slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
+		t.Error("node_hello_burst -2 accepted")
 	}
 }

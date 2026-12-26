@@ -47,6 +47,15 @@ type Config struct {
 	MaxQueued int `json:"max_queued"`
 	// MaxNodesPerToken caps simultaneous node connections per node token. Default 8.
 	MaxNodesPerToken int `json:"max_nodes_per_token"`
+	// NodeHellosPerMinute and NodeHelloBurst limit how often one node token (a config token, an
+	// account's node token, a node without an account's token, a pilot's credential: each its own)
+	// may connect: a token bucket per token, refilled at NodeHellosPerMinute and holding at most
+	// NodeHelloBurst. A connection over it is refused with 429 and Retry-After before it is upgraded,
+	// and the node agent tries again with its usual backoff. Defaults: 8 per connection the token may
+	// hold (8 × max_nodes_per_token) for both, so 64 and 64 (the reasoning is in New); -1 in either
+	// turns the limit off.
+	NodeHellosPerMinute int `json:"node_hellos_per_minute"`
+	NodeHelloBurst      int `json:"node_hello_burst"`
 	// NodeProtocolMin and NodeProtocolMax are the node protocol versions the gateway accepts
 	// (protocol.Version; a node that announces none speaks version 1). Others are refused at
 	// connect with a message the node shows its volunteer. Defaults: the gateway's own version

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/hellolimit"
 	"github.com/aisathome/aisathome/internal/atomicfile"
 )
 
@@ -99,11 +100,15 @@ func (s StaticKeys) Lookup(_ context.Context, key string) (KeyInfo, bool) {
 	return k, ok
 }
 
-// limiter enforces per-key RPM (token bucket) and concurrency.
+// limiter enforces per-key RPM (token bucket) and concurrency, and holds the node tokens' limit on
+// how often each may connect (hellos).
 type limiter struct {
 	mu      sync.Mutex
 	buckets map[string]*bucket
 	swept   time.Time
+	// hellos: how often each node token may connect (nodeconn.go, helloRateOK); nil when the limit is
+	// off. It has its own lock; set once in New.
+	hellos *hellolimit.Limiter
 }
 
 type bucket struct {

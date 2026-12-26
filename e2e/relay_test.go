@@ -25,7 +25,10 @@ import (
 // disconnect while the end is still buffered, so the race is run many times.
 func TestNodeLeavingRightAfterTheAnswer(t *testing.T) {
 	t.Parallel()
-	r := newRigCfg(t, func(c *gateway.Config) { c.QueueTimeoutSec = 1 })
+	r := newRigCfg(t, func(c *gateway.Config) {
+		c.QueueTimeoutSec = 1
+		c.NodeHellosPerMinute = -1 // one token connects 200 times here; the limit has its own tests
+	})
 	const runs = 200
 	for i := 0; i < runs; i++ {
 		var c *websocket.Conn
