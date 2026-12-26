@@ -30,6 +30,8 @@ func TestAccountsHostClasses(t *testing.T) {
 		fmt.Sprintf(`{"time":%q,"node":"p-000000000001","operator":"op-a","model":"qwen3.8-27b-q3","outcome":"ok","signals":{"tps":11}}`, at(time.Hour)),
 		fmt.Sprintf(`{"time":%q,"node":"p-000000000002","operator":"op-b","model":"qwen3.8-27b-q3","outcome":"ok","signals":{"tps":20}}`, at(time.Hour)),
 		fmt.Sprintf(`{"time":%q,"node":"p-000000000003","operator":"op-c","model":"qwen3.8-27b-q3","outcome":"ok","signals":{"tps":30}}`, at(20*24*time.Hour)),
+		// op-a's earlier pilot, 35 days back, with a long prompt: only a span over 35 days reads it
+		fmt.Sprintf(`{"time":%q,"node":"p-000000000004","operator":"op-a","model":"qwen3.8-27b-q3","outcome":"ok","tokens":{"prompt":90000}}`, at(35*24*time.Hour)),
 	}
 	os.WriteFile(log, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 	st := gateway.ModelCheckState{Thresholds: modelcheck.DefaultThresholds, Nodes: map[string]*gateway.ModelCheckNode{
@@ -58,7 +60,8 @@ func TestAccountsHostClasses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"never checked", "last 7 days", "pilots' hosts and versions unknown", "(2 nodes and hosts)", "TOK/S p50/p10/min (n)"} {
+	for _, want := range []string{"never checked", "last 7 days", "pilots' hosts and versions unknown", "(2 nodes and hosts)", "TOK/S p50/p10/min (n)",
+		"Ladder inputs, observe only", "LARGEST", "ESTABLISHED", "DUTY p50", "RUNG 1"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -77,6 +80,10 @@ func TestAccountsHostClasses(t *testing.T) {
 		if !strings.Contains(amd, want) {
 			t.Errorf("AMD row lacks %q: %s", want, amd)
 		}
+	}
+	// One account each, every answer its own: 100%, established unknown over 7 days, one hour of 169.
+	if f := strings.Fields(amd); len(f) < 5 || strings.Join(f[len(f)-6:], " ") != "100% n/a 0.6% 0 (0.0%) no" {
+		t.Errorf("AMD row's ladder: %s", amd)
 	}
 	for _, want := range []string{"cuda", "linux", "0/1/0/0", "20.0/20.0/20.0 (1)"} {
 		if !strings.Contains(nv, want) {
@@ -107,6 +114,25 @@ func TestAccountsHostClasses(t *testing.T) {
 	if f := strings.Fields(cell); strings.Count(out, "\npilot") != 1 || len(f) < 9 ||
 		strings.Join(f[:9], " ") != "pilot qwen3.8-27b-q3 UD-Q3_K_XL unknown unknown 3 3 3 4" {
 		t.Errorf("one cell of three pilots over 30 days:\n%s", out)
+	}
+	// Over 40 days: op-a's two pilots are one account with 3 of the 5 answers, the only one established
+	// (35 days back), and one long prompt; three accounts make rung 1.
+	out, err = run("40", "-cells")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cell = ""
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "pilot ") {
+			cell = l
+		}
+	}
+	if f := strings.Fields(cell); len(f) < 9 || strings.Join(f[5:9], " ") != "4 4 3 5" ||
+		strings.Join(f[len(f)-6:], " ") != "60% 1 0.1% 1 (20.0%) ready" {
+		t.Errorf("40 days by cell:\n%s", out)
+	}
+	if strings.Contains(out, "op-a") {
+		t.Errorf("the output names an account:\n%s", out)
 	}
 	after, _ := os.ReadDir(state)
 	if len(after) != len(before) {

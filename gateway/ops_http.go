@@ -145,6 +145,7 @@ type opsData struct {
 	Checks      []opsCheck     // answer checks and signals per node since the start (verify.go)
 	CheckMode   string
 	HostClasses []opsHostClass // the checks above and the model check by host class (hostclass)
+	Rung1       int            // hostclass.Rung1Accounts, for the card's text
 	Funnel      *opsFunnel     // from a visit to a node connecting, per day (funnel.go)
 	Heartbeats  []opsHeartbeat // the project's scheduled jobs' heartbeats (campaigns_http.go)
 }
@@ -171,18 +172,26 @@ type opsCheck struct {
 	Answers, Failed                                              int
 }
 
-// opsHostClass is one row of the card "By host class": a cell's nodes, answers and checks.
+// opsHostClass is one row of the card "By host class": a cell's nodes, answers and checks, and the ladder's
+// inputs (hostclass.Rung1Accounts): the largest account's share, never which account it is.
 type opsHostClass struct {
 	Cell, GPUs, Engines, MC, Rules, KL, TPS string
 	Hosts, Nodes, Accounts, Answers, Failed int
 	MCChecks, Flips                         int
+	Largest, Duty, Long                     string
+	Rung1                                   bool
 }
 
 // hostClassRows builds the card "By host class" from what the gateway has: the nodes online (what they
 // announced), the pilots' records (sci: the whole record for those offline, what their connector reported
 // about the machine for all; nil: none), the answer checks since the start and the model check's results
-// (nil: off). Classes are reported, never checked, and choose nothing.
-func hostClassRows(nodes []opsNode, checks []NodeCheckStats, mc *ModelCheckState, sci *scienceDB) []opsHostClass {
+// (nil: off). w is the span the checks were counted over (the gateway's start to now); the duty cycle reads at
+// most the activeHoursKept hours a node's answers are kept by. Classes are reported, never checked, and choose
+// nothing, and so do the ladder's inputs.
+func hostClassRows(nodes []opsNode, checks []NodeCheckStats, mc *ModelCheckState, sci *scienceDB, w hostclass.Window) []opsHostClass {
+	if kept := time.Unix((hostclass.HourOf(w.To)-activeHoursKept+1)*3600, 0); w.From.Before(kept) {
+		w.From = kept
+	}
 	reports := map[string]hostclass.Report{}
 	for _, n := range nodes {
 		reports[n.ID] = n.report
@@ -191,7 +200,7 @@ func hostClassRows(nodes []opsNode, checks []NodeCheckStats, mc *ModelCheckState
 	for _, c := range checks {
 		for model, m := range c.ByModel {
 			answers = append(answers, hostclass.Answers{Node: c.Node, Operator: c.Operator, Model: model, Answers: m.Answers,
-				Failed: m.Failed, ByRule: m.ByRule, TPS: m.TPS})
+				Failed: m.Failed, ByRule: m.ByRule, TPS: m.TPS, Long: m.Long, First: m.First, Hours: m.Hours()})
 		}
 	}
 	results := HostModelChecks(mc)
@@ -217,8 +226,8 @@ func hostClassRows(nodes []opsNode, checks []NodeCheckStats, mc *ModelCheckState
 		}
 	}
 	// Per cell, with the cards and engines in each listed: the classes within a cell are few nodes each.
-	cells := hostclass.Aggregate(reports, answers, results, true)
-	full := hostclass.Aggregate(reports, answers, results, false)
+	cells := hostclass.Aggregate(reports, answers, results, true, w)
+	full := hostclass.Aggregate(reports, answers, results, false, w)
 	engines := map[hostclass.Class][]string{}
 	for _, r := range full {
 		c := r.Class.Cell()
@@ -232,7 +241,14 @@ func hostClassRows(nodes []opsNode, checks []NodeCheckStats, mc *ModelCheckState
 		sort.Strings(e)
 		row := opsHostClass{Cell: r.Class.String(), GPUs: strings.Join(r.GPUs, ", "), Engines: strings.Join(e, ", "), MC: r.MCText(),
 			Rules: r.Rules(), Hosts: r.Hosts, Nodes: r.Nodes, Accounts: r.Accounts, Answers: r.Answers, Failed: r.Failed,
-			MCChecks: r.MCChecks, Flips: r.Flips, KL: "–", TPS: "–"}
+			MCChecks: r.MCChecks, Flips: r.Flips, KL: "–", TPS: "–", Duty: "n/a",
+			Long: share(r.Long, r.Answers), Rung1: r.Rung1}
+		if r.TopShare > 0 {
+			row.Largest = fmt.Sprintf("%.0f%%", 100*r.TopShare)
+		}
+		if r.DutyKnown {
+			row.Duty = fmt.Sprintf("%.1f%%", 100*r.DutyMedian)
+		}
 		if r.KLN > 0 {
 			row.KL = fmt.Sprintf("%.4f / %.4f", r.WorstKL, r.MedianKL)
 		}
@@ -528,7 +544,8 @@ func (g *Gateway) opsData(project string, now time.Time) opsData {
 		st := g.mc.snapshot()
 		mcState = &st
 	}
-	d.HostClasses = hostClassRows(d.Nodes, checks, mcState, g.sci)
+	d.HostClasses = hostClassRows(d.Nodes, checks, mcState, g.sci, hostclass.Window{From: g.start, To: now})
+	d.Rung1 = hostclass.Rung1Accounts
 	for _, c := range checks {
 		d.Checks = append(d.Checks, opsCheck{Node: c.Node, Answers: c.Answers, Failed: c.Failed, Rules: c.rules(),
 			Voided: fmt.Sprintf("%.1f", c.Voided), Length: share(c.Length, c.Answers), BadCalls: share(c.BadCalls, c.ToolCalls),
@@ -822,11 +839,12 @@ Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release 
 <td data-label="Rules" data-rules>{{.Rules}}</td><td data-label="Voided" class="num">{{.Voided}}</td><td data-label="At max_tokens" class="num">{{.Length}}</td><td data-label="Bad tool calls" class="num">{{.BadCalls}}</td><td data-label="Discarded" class="num">{{.Discarded}}</td><td data-label="Degenerate" class="num">{{.Degenerate}}</td></tr>{{end}}</table></div>
 {{else}}<p class="mut">No answers since the gateway started.</p>{{end}}</div>
 <div class="card" id="host-classes"><h2>By host class</h2>
-<p class="mut small">The answer checks and the model check above, per cell: the kind of node, the model name and the file its tier pins, the backend and the OS. Since the gateway started (speeds: each node's latest 128 per model); model check: each node's latest checks. <strong>Reported, never checked</strong>: the model name and node version are what each node announced; the gateway learns no OS, card or backend of a node, so those show unknown, and a pilot's are what its connector reported (BOINC: OS, plan class, app version, card and memory). For reading only: a class chooses no verifier, limit, route or credit. Over days, with the operator's host file: <code>aisathome-gateway accounts host-classes</code>.</p>
-{{if .HostClasses}}<div class="table-wrap"><table><tr><th>Cell</th><th class="num">Hosts</th><th class="num">Nodes</th><th class="num">Accounts</th><th class="num">Answers</th><th class="num">Failed</th><th>Rules</th><th>Model check (nodes)</th><th class="num">Checks</th><th class="num">KL largest / median</th><th class="num">Flips</th><th class="num">Tok/s median / p10 (answers)</th></tr>
+<p class="mut small">The answer checks and the model check above, per cell: the kind of node, the model name and the file its tier pins, the backend and the OS. Since the gateway started (speeds: each node's latest 128 per model); model check: each node's latest checks. <strong>Reported, never checked</strong>: the model name and node version are what each node announced; the gateway learns no OS, card or backend of a node, so those show unknown, and a pilot's are what its connector reported (BOINC: OS, plan class, app version, card and memory). For reading only: a class chooses no verifier, limit, route or credit. <strong>Ladder</strong>, observe only, the inputs of the per-cell ladder and nothing that enforces it: the largest account's share of the cell's answers; rung 1 is ready at {{.Rung1}} accounts with answers; established accounts are not shown here (a node's counts here can be dropped as pilots come and go): see <code>aisathome-gateway accounts host-classes 31</code>, which reads the usage log; the duty cycle is each account's share of the hours (at most the last 32 days) with an answer, its median over the cell's accounts; long prompts are answers to prompts over 80,000 tokens. Over days, with the operator's host file: <code>aisathome-gateway accounts host-classes</code>.</p>
+{{if .HostClasses}}<div class="table-wrap"><table><tr><th>Cell</th><th class="num">Hosts</th><th class="num">Nodes</th><th class="num">Accounts</th><th class="num">Answers</th><th class="num">Failed</th><th>Rules</th><th>Model check (nodes)</th><th class="num">Checks</th><th class="num">KL largest / median</th><th class="num">Flips</th><th class="num">Tok/s median / p10 (answers)</th><th>Ladder</th></tr>
 {{range .HostClasses}}<tr data-host-class="{{.Cell}}"{{if .Failed}} class="warn"{{end}}><td data-label="Cell">{{.Cell}}{{if .GPUs}}<br><span class="mut small">{{.GPUs}}</span>{{end}}{{if .Engines}}<br><span class="mut small">{{.Engines}}</span>{{end}}</td>
-<td data-label="Hosts" class="num">{{.Hosts}}</td><td data-label="Nodes" class="num">{{.Nodes}}</td><td data-label="Accounts" class="num">{{.Accounts}}</td><td data-label="Answers" class="num">{{.Answers}}</td><td data-label="Failed" class="num" data-failed>{{.Failed}}</td>
-<td data-label="Rules" data-rules>{{.Rules}}</td><td data-label="Model check" data-mc>{{.MC}}</td><td data-label="Checks" class="num">{{.MCChecks}}</td><td data-label="KL" class="num" data-kl>{{.KL}}</td><td data-label="Flips" class="num">{{.Flips}}</td><td data-label="Tok/s" class="num" data-tps>{{.TPS}}</td></tr>{{end}}</table></div>
+<td data-label="Hosts" class="num">{{.Hosts}}</td><td data-label="Nodes" class="num">{{.Nodes}}</td><td data-label="Accounts" class="num">{{.Accounts}}{{if .Largest}}<br><span class="mut small" data-largest>largest {{.Largest}}</span>{{end}}</td><td data-label="Answers" class="num">{{.Answers}}</td><td data-label="Failed" class="num" data-failed>{{.Failed}}</td>
+<td data-label="Rules" data-rules>{{.Rules}}</td><td data-label="Model check" data-mc>{{.MC}}</td><td data-label="Checks" class="num">{{.MCChecks}}</td><td data-label="KL" class="num" data-kl>{{.KL}}</td><td data-label="Flips" class="num">{{.Flips}}</td><td data-label="Tok/s" class="num" data-tps>{{.TPS}}</td>
+<td data-label="Ladder" data-ladder>{{if .Rung1}}rung 1 ready{{else}}rung 1 not yet{{end}}<br><span class="mut small">duty median {{.Duty}} · long prompts {{.Long}}</span></td></tr>{{end}}</table></div>
 {{else}}<p class="mut">No answers or model checks yet.</p>{{end}}</div>
 {{if not .Status}}<p class="mut">No status from the runner yet: it posts one every minute (research tools/status_report.py).</p>{{end}}
 {{if gt (len .ProjectList) 1}}<p class="small">Projects: {{range .ProjectList}}<a href="/account/ops?project={{.}}">{{.}}</a> {{end}}</p>{{end}}
