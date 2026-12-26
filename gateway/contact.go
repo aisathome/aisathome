@@ -102,7 +102,7 @@ func (g *Gateway) handleContactConnect(w http.ResponseWriter, r *http.Request) {
 	case ContactGitHub, ContactGoogle:
 		g.startLogin(w, r, oauthFlow{provider: way, contact: "1", connect: "1"})
 	default:
-		http.Redirect(w, r, g.acfg.PublicURL+"/account#contact", http.StatusSeeOther)
+		http.Redirect(w, r, g.acfg.PublicURL+accountContact, http.StatusSeeOther)
 	}
 }
 
@@ -111,7 +111,7 @@ func (g *Gateway) handleContactConnect(w http.ResponseWriter, r *http.Request) {
 func (g *Gateway) handleContactEmail(w http.ResponseWriter, r *http.Request) {
 	id := routes.Account(r)
 	if g.contactWay(id) != ContactEmail {
-		http.Redirect(w, r, g.acfg.PublicURL+"/account#contact", http.StatusSeeOther)
+		http.Redirect(w, r, g.acfg.PublicURL+accountContact, http.StatusSeeOther)
 		return
 	}
 	typed := strings.TrimSpace(r.FormValue("email"))
@@ -126,7 +126,7 @@ func (g *Gateway) handleContactEmail(w http.ResponseWriter, r *http.Request) {
 	if err := g.accounts.SetContact(id, typed, ContactEmail, time.Now()); err != nil {
 		g.log.Error("contact address not stored", "err", err) // errors never carry the address
 	}
-	http.Redirect(w, r, g.acfg.PublicURL+"/account#contact", http.StatusSeeOther)
+	http.Redirect(w, r, g.acfg.PublicURL+accountContact, http.StatusSeeOther)
 }
 
 // handleContactOff deletes the address at once.
@@ -139,7 +139,7 @@ func (g *Gateway) handleContactOff(w http.ResponseWriter, r *http.Request) {
 		g.accountPage(w, r, http.StatusInternalServerError, d)
 		return
 	}
-	http.Redirect(w, r, g.acfg.PublicURL+"/account#contact", http.StatusSeeOther)
+	http.Redirect(w, r, g.acfg.PublicURL+accountContact, http.StatusSeeOther)
 }
 
 // storeContact keeps a provider's verified address for id after a sign-in that asked for it;

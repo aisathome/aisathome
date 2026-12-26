@@ -151,9 +151,15 @@ var keyRe = regexp.MustCompile(`ak-[A-Za-z0-9_-]{40,}`)
 var onceRe = regexp.MustCompile(`name="once" value="([0-9a-f]+)"`)
 
 // createKey creates a key the way the page does (with the form's one-time token).
+// The account page's tabs beside the default one (Contribute, /account).
+const (
+	useTab     = "/account?tab=use"     // usage, where requests run, API keys
+	accountTab = "/account?tab=account" // username, email notices, sign-in and linked accounts, sign out
+)
+
 func (a *acctRig) createKey(t *testing.T, session string) (*http.Response, string) {
 	t.Helper()
-	_, page := a.get(t, "/account", session)
+	_, page := a.get(t, useTab, session)
 	once := ""
 	if m := onceRe.FindStringSubmatch(page); m != nil {
 		once = m[1]
@@ -267,7 +273,7 @@ func TestSelfServiceKeys(t *testing.T) {
 		keys = append(keys, k)
 	}
 	// At the limit the form gives way to a message that says why.
-	if _, page := a.get(t, "/account", s); !strings.Contains(page, "You have 3 of 3 keys. Revoke one to create another.") ||
+	if _, page := a.get(t, useTab, s); !strings.Contains(page, "You have 3 of 3 keys. Revoke one to create another.") ||
 		strings.Contains(page, `action="/account/keys"`) {
 		t.Fatalf("no key limit message at 3 of 3: %s", page)
 	}
@@ -279,7 +285,7 @@ func TestSelfServiceKeys(t *testing.T) {
 	if strings.Contains(string(raw), keys[0]) {
 		t.Fatal("the accounts file holds a key in clear")
 	}
-	if _, page := a.get(t, "/account", s); keyRe.MatchString(page) {
+	if _, page := a.get(t, useTab, s); keyRe.MatchString(page) {
 		t.Fatal("a key was shown again")
 	}
 	ask := func(key string) int {
@@ -304,7 +310,7 @@ func TestSelfServiceKeys(t *testing.T) {
 	if c := ask(keys[0]); c != 401 {
 		t.Fatalf("revoked key: %d", c)
 	}
-	if _, page := a.get(t, "/account", s); strings.Contains(page, "You have") || !strings.Contains(page, `action="/account/keys"`) {
+	if _, page := a.get(t, useTab, s); strings.Contains(page, "You have") || !strings.Contains(page, `action="/account/keys"`) {
 		t.Fatalf("below the key limit the form must be back: %s", page)
 	}
 	// A banned account's keys stop working.
@@ -375,7 +381,7 @@ func TestKeyFormInRealBrowsers(t *testing.T) {
 	t.Parallel()
 	a := newAcctRig(t, 100, nil)
 	s, _ := a.signIn(t, 5)
-	_, page := a.get(t, "/account", s)
+	_, page := a.get(t, useTab, s)
 	once := onceRe.FindStringSubmatch(page)[1]
 	post := func(site, origin string) string {
 		req, _ := http.NewRequest("POST", a.gw.URL+"/account/keys", strings.NewReader("once="+once))
@@ -445,7 +451,7 @@ func TestAccountKeyEndpointsAndFormRaces(t *testing.T) {
 	t.Parallel()
 	a := newAcctRig(t, 100, nil)
 	s, _ := a.signIn(t, 21)
-	_, page := a.get(t, "/account", s)
+	_, page := a.get(t, useTab, s)
 	once := onceRe.FindStringSubmatch(page)[1]
 	post := func() string {
 		req, _ := http.NewRequest("POST", a.gw.URL+"/account/keys", strings.NewReader("once="+once))
@@ -639,7 +645,7 @@ func TestAccountUsedTodayMatchesPage(t *testing.T) {
 	waitUsage(t, a.rig, 4)
 	todayRe := regexp.MustCompile(`Today: <strong>([\d,]+)</strong> of`)
 	page := func(session string) int64 {
-		_, body := a.get(t, "/account", session)
+		_, body := a.get(t, useTab, session)
 		m := todayRe.FindStringSubmatch(body)
 		if m == nil {
 			t.Fatalf("no Today line on the account page")

@@ -170,11 +170,13 @@ func TestChatRulesNodeCreateAccepts(t *testing.T) {
 	for _, want := range []string{"(you accepted them on " + time.Now().UTC().Format("2006-01-02") + ")",
 		`name="serve" value="chat" checked`, "serves science, chat and API", "Science, chat and API</span>", "2026-11-19",
 		html.EscapeString("Users may not put personal data into their chats, and we send your node no account, name, email address or IP address."),
-		html.EscapeString("Not let anyone else run your node's work for you or pass requests on."),
-		html.EscapeString(gateway.UserRule)} {
+		html.EscapeString("Not let anyone else run your node's work for you or pass requests on.")} {
 		if !strings.Contains(page, want) {
 			t.Errorf("account page after creating a node lacks %q", want)
 		}
+	}
+	if _, use := a.get(t, useTab, sA); !strings.Contains(use, html.EscapeString(gateway.UserRule)) {
+		t.Error("the Use tab lacks the rule for people who chat")
 	}
 	if strings.Contains(page, "The operator terms are a draft") {
 		t.Error("the final terms are shown as a draft")

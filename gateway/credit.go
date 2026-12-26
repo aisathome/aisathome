@@ -356,6 +356,21 @@ func (l *creditLedger) pilotHost(key string) *creditEntry {
 	return l.get(func() *creditEntry { return l.f.PilotHosts[key] })
 }
 
+// pilotHostsOf returns copies of account's connector hosts, by "<connector>:<host id>" (pilotLedgerHost
+// without the account).
+func (l *creditLedger) pilotHostsOf(account string) map[string]*creditEntry {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := map[string]*creditEntry{}
+	for key, e := range l.f.PilotHosts {
+		if rest, ok := strings.CutSuffix(key, ":"+account); ok && e.Account == account {
+			c := *e
+			out[rest] = &c
+		}
+	}
+	return out
+}
+
 func (l *creditLedger) get(f func() *creditEntry) *creditEntry {
 	l.mu.Lock()
 	defer l.mu.Unlock()

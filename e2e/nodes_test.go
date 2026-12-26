@@ -646,13 +646,13 @@ func TestNodeVersionLoggedAndShown(t *testing.T) {
 	a := nodeRig(t, nil)
 	s, _ := a.signIn(t, 1)
 	token, id, _ := a.addNode(t, s, "")
-	if _, page := a.get(t, "/account", s); !strings.Contains(page, "<th>Version</th>") || strings.Contains(page, "<code>dev</code>") {
+	if _, page := a.get(t, "/account", s); !strings.Contains(page, `<span class="sub">Installer</span>`) || strings.Contains(page, "<code>dev</code>") {
 		t.Fatalf("an offline node shows no version: %s", page)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.startTokenNode(ctx, token, mockEngine(t, false), 2, 32768) // a test build reports aisathome-node/dev
 	a.waitNodes(t, 1)
-	if _, page := a.get(t, "/account", s); !strings.Contains(page, "<code>dev</code></td>") || strings.Contains(page, "protocol "+fmt.Sprint(protocol.Version)) {
+	if _, page := a.get(t, "/account", s); !strings.Contains(page, `<span class="sub">Installer, version <code>dev</code></span>`) || strings.Contains(page, "protocol "+fmt.Sprint(protocol.Version)) {
 		t.Fatalf("the connected node's version is not shown, or its protocol is (jargon): %s", page)
 	}
 	if !regexp.MustCompile(`msg="node connected" node=` + id + ` .*version=aisathome-node/dev protocol=` + fmt.Sprint(protocol.Version)).MatchString(logs.String()) {
@@ -675,7 +675,7 @@ func TestNodeVersionLoggedAndShown(t *testing.T) {
 	c.Write(context.Background(), websocket.MessageText, b)
 	a.waitNodes(t, 1)
 	if _, page := a.get(t, "/account", s); strings.Contains(page, "<b>x</b>") || strings.Contains(page, "&lt;b&gt;") ||
-		!strings.Contains(page, `<td class="mut">unknown</td>`) {
+		!strings.Contains(page, `<span class="sub">Installer, version unknown</span>`) {
 		t.Fatalf("an invalid version was shown: %s", page)
 	}
 	waitFor(t, func() bool { return strings.Contains(logs.String(), "version=unknown") })

@@ -430,6 +430,53 @@ func (s *scienceDB) accountPilots(account string, limit int) ([]*Pilot, error) {
 	return out, rows.Err()
 }
 
+// accountHosts is what the account page's table of computers needs of all of account's pilots, however many
+// there are: the newest pilot of each connector host (newest), the pilots that have not ended (live), and
+// the connectors one of its pilots has connected through (ran).
+func (s *scienceDB) accountHosts(account string) (newest, live []*Pilot, ran map[string]bool, err error) {
+	ctx, cancel := pilotCtx()
+	defer cancel()
+	list := func(query string) ([]*Pilot, error) {
+		rows, err := s.db.QueryContext(ctx, query, account)
+		if err != nil {
+			return nil, s.fail("pilot hosts", "", err)
+		}
+		defer rows.Close()
+		var out []*Pilot
+		for rows.Next() {
+			p, err := scanPilot(rows)
+			if err != nil {
+				return nil, s.fail("pilot hosts", "", err)
+			}
+			out = append(out, p)
+		}
+		return out, rows.Err()
+	}
+	// SQLite takes a group's other columns from the row with its MAX.
+	if newest, err = list(`SELECT ` + pilotCols + ` FROM (SELECT ` + pilotCols + `, MAX(created_at) FROM pilots
+		WHERE account = ? AND ext_host != '' GROUP BY connector, ext_host) ORDER BY created_at DESC, id`); err != nil {
+		return nil, nil, nil, err
+	}
+	if live, err = list(`SELECT ` + pilotCols + ` FROM pilots WHERE account = ? AND ext_host != '' AND state != 'ended'
+		ORDER BY created_at DESC, id`); err != nil {
+		return nil, nil, nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT connector FROM pilots WHERE account = ? AND first_connected_at IS NOT NULL`, account)
+	if err != nil {
+		return nil, nil, nil, s.fail("pilot hosts", "", err)
+	}
+	defer rows.Close()
+	ran = map[string]bool{}
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, nil, nil, s.fail("pilot hosts", "", err)
+		}
+		ran[c] = true
+	}
+	return newest, live, ran, rows.Err()
+}
+
 // ---------------------------------------------------------------- the connector's side
 
 // view is a pending request as its connector sees it: what it needs to carry it out, never the account

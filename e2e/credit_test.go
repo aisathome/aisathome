@@ -239,7 +239,7 @@ func TestCreditVolunteerFlow(t *testing.T) {
 	if _, page := a.get(t, "/account", s1); strings.Count(page, want) < 2 || !strings.Contains(page, "Credit today") {
 		t.Fatalf("account page lacks credit %s:\n%s", want, page)
 	}
-	if _, page := a.get(t, "/account", s2); strings.Contains(page, "in total") {
+	if _, page := a.get(t, "/account", s2); strings.Contains(page, "Credit in total") {
 		t.Fatal("the requester's page shows credit")
 	}
 
@@ -256,7 +256,7 @@ func TestCreditVolunteerFlow(t *testing.T) {
 	}
 
 	// A username is the consent to appear.
-	_, page = a.get(t, "/account", s1)
+	_, page = a.get(t, accountTab, s1)
 	if !strings.Contains(page, "You are anonymous: your credit counts in the totals only. A username is public: on the") {
 		t.Fatal("the username field lacks its explanation")
 	}

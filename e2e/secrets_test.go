@@ -23,7 +23,7 @@ func secretPanel(t *testing.T, resp *http.Response, page, secret, title, section
 		t.Fatalf("%s: status %d, secret not shown", title, resp.StatusCode)
 	}
 	for _, want := range []string{`<h1 id="secret-title">` + title + `</h1>`, "You will not see this again", `id="copy"`,
-		`<form method="get" action="/account#` + section + `"><button class="btn">Done</button>`} {
+		`<form method="get" action="/account#` + section + `">` + map[string]string{"keys": `<input type="hidden" name="tab" value="use">`}[section] + `<button class="btn">Done</button>`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("%s: the panel lacks %q: %s", title, want, page)
 		}
@@ -49,20 +49,30 @@ func TestNewSecretsOnTheirOwnPanel(t *testing.T) {
 	a := nodeRig(t, nil)
 	s, _ := a.signIn(t, 1)
 	resp, page := a.createKey(t, s)
-	secretPanel(t, resp, page, keyRe.FindString(page), "Your new API key", "keys")
+	key := keyRe.FindString(page)
+	secretPanel(t, resp, page, key, "Your new API key", "keys")
 
 	_, before := a.get(t, "/account", s)
 	once := nodeOnceRe.FindStringSubmatch(before)[1]
 	resp, page = a.post(t, "/account/nodes", s, "once="+once+"&name=rig")
-	secretPanel(t, resp, page, nodeTokenRe.FindString(page), "Your new node token", "nodes")
+	token := nodeTokenRe.FindString(page)
+	secretPanel(t, resp, page, token, "Your new node token", "nodes")
 
-	// Done (GET /account) shows the account page again: no secret, no script, sections there.
-	resp, page = a.get(t, "/account", s)
-	if keyRe.MatchString(page) || nodeTokenRe.MatchString(page) || scriptRe.MatchString(page) ||
-		strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src") {
-		t.Fatal("the account page shows a secret again, or runs a script")
+	// Done shows the account page again: no secret and no script on any of its tabs, the API keys' tab
+	// (where Done of a new key lands) included, and the sections are there.
+	pages := map[string]string{}
+	for _, path := range []string{"/account", useTab, accountTab} {
+		resp, page = a.get(t, path, s)
+		if strings.Contains(page, key) || strings.Contains(page, token) || keyRe.MatchString(page) || nodeTokenRe.MatchString(page) ||
+			scriptRe.MatchString(page) || strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src") || strings.Contains(page, "You will not see this again") {
+			t.Fatalf("%s shows a secret again, or runs a script", path)
+		}
+		pages[path] = page
 	}
-	if !strings.Contains(page, `id="keys"`) || !strings.Contains(page, `id="nodes"`) || strings.Contains(page, "You will not see this again") {
-		t.Fatalf("the account page after Done: %s", page)
+	if page := pages["/account"]; !strings.Contains(page, `<div class="card" id="nodes">`) || !strings.Contains(page, "rig") {
+		t.Fatalf("the account page after Done lacks the node: %s", page)
+	}
+	if page := pages[useTab]; !strings.Contains(page, `<div class="card" id="keys">`) || !strings.Contains(page, `action="/account/keys/revoke"`) {
+		t.Fatalf("the Use tab after Done lacks the key's row: %s", page)
 	}
 }

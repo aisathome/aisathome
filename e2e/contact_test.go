@@ -211,7 +211,7 @@ func TestContactGitHub(t *testing.T) {
 	if addr, src, at := a.contactOf(t, "gh:2"); addr != "primary2@example.com" || src != "github" || at == nil || at.Before(before) {
 		t.Fatalf("stored %q %q %v", addr, src, at)
 	}
-	_, page := a.get(t, "/account", s2)
+	_, page := a.get(t, accountTab, s2)
 	if !strings.Contains(page, `<strong class="addr">primary2@example.com</strong>`) || strings.Contains(page, "•••") ||
 		!strings.Contains(page, `<span class="badge on">On</span>`) || !strings.Contains(page, "the address is from GitHub") {
 		t.Fatalf("account page: %s", page)
@@ -223,13 +223,13 @@ func TestContactGitHub(t *testing.T) {
 	loc, oauth = a.startForm(t, "/account/login", "provider=github&next=chat&contact=1", "")
 	resp = a.githubBack(t, loc, oauth, 3, "")
 	s3 := cookieValue(resp, "aisathome_session")
-	if s3 == "" || resp.Header.Get("Location") != "https://site.test/account?contact=none#contact" {
+	if s3 == "" || resp.Header.Get("Location") != "https://site.test/account?tab=account&contact=none#contact" {
 		t.Fatalf("no verified address: %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	if addr, _, _ := a.contactOf(t, "gh:3"); addr != "" {
 		t.Fatalf("an unverified address was stored: %q", addr)
 	}
-	if _, page := a.get(t, "/account?contact=none", s3); !strings.Contains(page, "GitHub gave no verified email address, so none is stored") {
+	if _, page := a.get(t, "/account?tab=account&contact=none", s3); !strings.Contains(page, "GitHub gave no verified email address, so none is stored") {
 		t.Fatalf("account page does not say why: %s", page)
 	}
 	// GitHub refusing the list (no scope granted) is the same: no address, sign-in works.
@@ -239,13 +239,13 @@ func TestContactGitHub(t *testing.T) {
 	}
 
 	// Turning it off deletes the address at once, from the file too.
-	if r := a.postForm(t, "/account/contact/off", "", s2); r.Header.Get("Location") != "https://site.test/account#contact" {
+	if r := a.postForm(t, "/account/contact/off", "", s2); r.Header.Get("Location") != "https://site.test/account?tab=account#contact" {
 		t.Fatalf("off: %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
 	if addr, src, at := a.contactOf(t, "gh:2"); addr != "" || src != "" || at != nil || fileHas(t, a.file, "primary2@") {
 		t.Fatalf("after off: %q %q %v", addr, src, at)
 	}
-	if _, page := a.get(t, "/account", s2); !strings.Contains(page, `<span class="badge off">Off</span>`) ||
+	if _, page := a.get(t, accountTab, s2); !strings.Contains(page, `<span class="badge off">Off</span>`) ||
 		!strings.Contains(page, `action="/account/contact/connect"`) {
 		t.Fatalf("account page after off: %s", page)
 	}
@@ -265,7 +265,7 @@ func TestContactGitHub(t *testing.T) {
 		t.Fatalf("connect as another user stored %q", addr)
 	}
 	loc, oauth = a.startForm(t, "/account/contact/connect", "", s1)
-	if r := a.githubBack(t, loc, oauth, 1, s1); r.Header.Get("Location") != "https://site.test/account#contact" {
+	if r := a.githubBack(t, loc, oauth, 1, s1); r.Header.Get("Location") != "https://site.test/account?tab=account#contact" {
 		t.Fatalf("connect: %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
 	if addr, src, _ := a.contactOf(t, "gh:1"); addr != "primary1@example.com" || src != "github" {
@@ -336,13 +336,13 @@ func TestContactGoogle(t *testing.T) {
 		loc, oauth = a.startForm(t, "/account/login", "provider=google&contact=1", "")
 		r := a.googleBack(t, loc, oauth, sub, "")
 		s := cookieValue(r, "aisathome_session")
-		if s == "" || r.Header.Get("Location") != "https://site.test/account?contact=none#contact" {
+		if s == "" || r.Header.Get("Location") != "https://site.test/account?tab=account&contact=none#contact" {
 			t.Fatalf("email_verified %v: %d %s", v, r.StatusCode, r.Header.Get("Location"))
 		}
 		if addr, _, _ := a.contactOf(t, "google:"+sub); addr != "" {
 			t.Fatalf("email_verified %v: stored %q", v, addr)
 		}
-		if _, page := a.get(t, "/account?contact=none", s); !strings.Contains(page, "Google gave no verified email address") {
+		if _, page := a.get(t, "/account?tab=account&contact=none", s); !strings.Contains(page, "Google gave no verified email address") {
 			t.Fatalf("account page does not say why: %s", page)
 		}
 	}
@@ -361,7 +361,7 @@ func TestContactGoogle(t *testing.T) {
 	if loc.Query().Get("scope") != "openid email" {
 		t.Fatalf("connect: scope %q", loc.Query().Get("scope"))
 	}
-	if r := a.googleBack(t, loc, oauth, "111", s1); r.Header.Get("Location") != "https://site.test/account#contact" {
+	if r := a.googleBack(t, loc, oauth, "111", s1); r.Header.Get("Location") != "https://site.test/account?tab=account#contact" {
 		t.Fatalf("connect: %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
 	if addr, src, _ := a.contactOf(t, "google:111"); addr != "someone@gmail.example" || src != "google" {
@@ -412,7 +412,7 @@ func TestContactEmailSignIn(t *testing.T) {
 	if addr, src, at := e.contactOf(t, id2); addr != "Second@Example.com" || src != "email" || at == nil {
 		t.Fatalf("ticked stored %q %q %v", addr, src, at)
 	}
-	if _, page := e.get(t, "/account", s2); !strings.Contains(page, `<strong class="addr">Second@Example.com</strong>`) || !strings.Contains(page, "the address is from email sign-in") {
+	if _, page := e.get(t, accountTab, s2); !strings.Contains(page, `<strong class="addr">Second@Example.com</strong>`) || !strings.Contains(page, "the address is from email sign-in") {
 		t.Fatalf("account page: %s", page)
 	}
 	// Off deletes it.
@@ -421,7 +421,7 @@ func TestContactEmailSignIn(t *testing.T) {
 		t.Fatalf("after off: %q", addr)
 	}
 	// On from the account page: the address must be the one the account signs in with.
-	if _, page := e.get(t, "/account", s1); !strings.Contains(page, `action="/account/contact/email"`) {
+	if _, page := e.get(t, accountTab, s1); !strings.Contains(page, `action="/account/contact/email"`) {
 		t.Fatalf("no way to turn it on: %s", page)
 	}
 	req, _ := http.NewRequest("POST", e.gw.URL+"/account/contact/email", strings.NewReader("email=second%40example.com"))

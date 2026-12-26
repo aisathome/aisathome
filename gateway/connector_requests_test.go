@@ -96,7 +96,17 @@ func (r *pilotRig) legacyLink(id, user string, ownPassword bool) {
 // page is account id's account page.
 func (r *pilotRig) page(id string) string {
 	r.t.Helper()
-	req := httptest.NewRequest("GET", "/account", nil)
+	return r.tab(id, "")
+}
+
+// tab is the account page's tab ("use", "account"; "": the default, Contribute) as account id sees it.
+func (r *pilotRig) tab(id, tab string) string {
+	r.t.Helper()
+	path := "/account"
+	if tab != "" {
+		path += "?tab=" + tab
+	}
+	req := httptest.NewRequest("GET", path, nil)
 	req.AddCookie(&http.Cookie{Name: r.g.cookieName(sessionCookie), Value: signSession(r.g.acfg.SessionSecret, id, time.Now().Add(time.Hour))})
 	w := httptest.NewRecorder()
 	r.g.Handler().ServeHTTP(w, req)
@@ -257,7 +267,7 @@ func TestClaimMergesUnclaimedAccount(t *testing.T) {
 	}
 	page := r.page("gh:42")
 	for _, want := range []string{"boinccmd --project_attach https://boinc.test/proj/ " + weakKey("5"), "(claimed)", pid, "Science only</span>",
-		"log in to the BOINC site with your account key", "The first task on a machine downloads the app and the model, about 15 GB, once (a 24 GB card"} {
+		"log in to the BOINC site with your account key", "The first task on a computer downloads the app and the model, about 15 GB, once (a 24 GB card"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("account page lacks %q", want)
 		}
@@ -387,7 +397,7 @@ func TestWaitlistedCanLink(t *testing.T) {
 	r.bind(pid, "5")
 	r.addAccount("gh:7", StatusWaitlisted) // held: stays on the waitlist
 	page := r.page("gh:7")
-	for _, want := range []string{"You are on the waitlist", "Already have a BOINC account? Claim it", "Run on BOINC</button>", "What your machines serve"} {
+	for _, want := range []string{"You are on the waitlist", "Already have a BOINC account? Claim it", "Run on BOINC</button>", "What your nodes serve"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("waitlist page lacks %q", want)
 		}
@@ -683,9 +693,9 @@ func TestServeForm(t *testing.T) {
 	r.addAccount("gh:42", StatusActive)
 	r.g.accounts.Link("gh:42", "boinc", "42", r.clock())
 	page := r.page("gh:42")
-	for _, want := range []string{"hardened, not confidential", "Science only</span>", "What your machines serve",
-		"One setting for your nodes and your BOINC pilots", `name="serve" value="science" checked`,
-		"people's prompts are processed on your GPU too", "a BOINC task that runs your GPU as a node"} {
+	for _, want := range []string{"hardened, not confidential", "Science only</span>", "What your nodes serve",
+		"One setting for all your nodes, through our installer or through BOINC", `name="serve" value="science" checked`,
+		"people's prompts are processed on your GPU too", "a BOINC task runs your GPU as a node"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}

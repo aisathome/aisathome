@@ -312,7 +312,7 @@ func (s *AccountStore) setLinkOwnEmail(id, connector, user string) error {
 
 // handleAccountSettings serves GET and PATCH /v1/account/settings for an account's own API key:
 // {"serve": "science" | "chat"}, what the account's machines serve, its nodes and pilots alike (the account
-// page's "What your machines serve"; chat serves people's requests once the operator terms are accepted on
+// page's "What your nodes serve"; chat serves people's requests once the operator terms are accepted on
 // the page). The answer says what was chosen ("serve") and whether its machines serve people's requests now
 // ("serves_chat": not while the current terms are not accepted, with the chat rules on).
 //
@@ -344,7 +344,7 @@ func (g *Gateway) handleAccountSettings(w http.ResponseWriter, r *http.Request) 
 		case body.ChatOnPilots != nil && *body.ChatOnPilots:
 			if a, _, ok := g.accounts.Get(acct); !ok || a.Serve != ServeChat {
 				apiError(w, http.StatusConflict, `chat_on_pilots now sets what all your machines serve, your nodes too: `+
-					`send {"serve": "chat"}, or choose under "What your machines serve" on your account page`)
+					`send {"serve": "chat"}, or choose under "What your nodes serve" on your account page`)
 				return
 			}
 			serve, keep = ServeChat, true // chosen already: nothing to write, so nothing a concurrent save could lose

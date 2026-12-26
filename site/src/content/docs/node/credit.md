@@ -134,8 +134,8 @@ pilot's own record. When it is final, the validator grants exactly the gateway's
 BOINC host; BOINC computes none of its own. A task gets at most 150,000.
 
 You see it in BOINC Manager, on the BOINC project's pages and on BOINC statistics sites. If
-you linked your BOINC account on your [account page](/account), its pilots table lists each
-pilot's credit and whether it is final.
+you linked your BOINC account on your [account page](/account), **Your nodes** lists each
+computer, and its Details each BOINC task's credit and whether it is final.
 
 ### Does BOINC credit count on this site?
 
