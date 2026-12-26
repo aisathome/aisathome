@@ -30,7 +30,7 @@ export const RESULTS_URL = '/v1/projects/prove2me/results?limit=500';
  * (prove2me-outcomes.ts provesLeaf). Hole tasks prove only their hole. */
 export const DECIDING_TASKS_URL = '/v1/tasks?project=prove2me&role=outline,assembly,rest&limit=500';
 
-// ---- the gateway's records (docs/gateway.md, "Campaigns and external results")
+// ---- the gateway's records (docs/gateway/campaigns.md, "Campaigns and external results")
 
 export interface CampaignItem {
 	id: string;

@@ -3,6 +3,7 @@ package gateway
 
 import (
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -11,9 +12,15 @@ import (
 	"github.com/aisathome/aisathome/gateway/internal/jsonkeys"
 )
 
-// configDocs are the documents that describe the gateway's config file: docs/gateway.md, and
-// docs/modelcheck.md for model_check.
-var configDocs = []string{"../docs/gateway.md", "../docs/modelcheck.md"}
+// configDocs are the documents that describe the gateway's config file: the pages of
+// docs/gateway/, and docs/modelcheck.md for model_check.
+func configDocs(t *testing.T) []string {
+	pages, err := filepath.Glob("../docs/gateway/*.md")
+	if err != nil || len(pages) < 10 {
+		t.Fatalf("the pages of docs/gateway/ are missing (%d found): %v", len(pages), err)
+	}
+	return append(pages, "../docs/modelcheck.md")
+}
 
 // TestConfigKeysDocumented: every key the gateway reads from its config file (each json tag below
 // Config) is named in the docs, so a setting cannot exist only in the code. A key counts as named
@@ -27,7 +34,8 @@ var configDocs = []string{"../docs/gateway.md", "../docs/modelcheck.md"}
 func TestConfigKeysDocumented(t *testing.T) {
 	t.Parallel()
 	var code strings.Builder
-	for _, path := range configDocs {
+	docs := configDocs(t)
+	for _, path := range docs {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -52,7 +60,7 @@ func TestConfigKeysDocumented(t *testing.T) {
 	}
 	for _, k := range keys {
 		if name := k[strings.LastIndexAny(k, ".]")+1:]; !words[name] {
-			t.Errorf("config key %s is not in %s: describe it there, naming it in backticks (`%s`)", k, strings.Join(configDocs, " or "), name)
+			t.Errorf("config key %s is not in %s: describe it there, naming it in backticks (`%s`)", k, "docs/gateway/ or docs/modelcheck.md", name)
 		}
 	}
 }

@@ -3,7 +3,7 @@
 // was just given, so an honest answer padded with a copy of its prompt up to max_tokens would earn
 // several times its credit unseen by a replay that scores the answer. This number sees it.
 //
-// Definition (docs/gateway.md, "Answer checks and node signals"), so that a script can compute the
+// Definition (docs/gateway/node-checks.md, "Answer checks and node signals"), so that a script can compute the
 // same over stored transcripts:
 //
 //   - the answer is the generated text the gateway counts for credit (count.Meter.Generated: the

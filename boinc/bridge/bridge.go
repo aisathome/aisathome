@@ -1,5 +1,5 @@
 // Package bridge joins a BOINC project to an AIs@home gateway as one of its connectors
-// (docs/gateway.md, "Connectors and pilots"). It runs beside the project's stock server and holds
+// (docs/gateway/connectors.md, "Connectors and pilots"). It runs beside the project's stock server and holds
 // the only connector key. The gateway is the source of truth; the bridge mirrors it into BOINC
 // and tells it what BOINC saw:
 //

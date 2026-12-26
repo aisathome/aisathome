@@ -18,7 +18,7 @@
             <open_name>credential</open_name>
         </file_ref>
         <!--
-          Runtime estimate (boinc/README.md, "How a pilot runs"). The client estimates a task's
+          Runtime estimate (boinc/docs/pilot.md, "How a pilot runs"). The client estimates a task's
           runtime as rsc_fpops_est / flops (client/result.cpp, estimated_runtime_uncorrected), where
           flops is the app version's projected FLOPS from the scheduler. Until it has statistics
           (over 10 results of the app version from the host, or over 100 from all hosts), it sets

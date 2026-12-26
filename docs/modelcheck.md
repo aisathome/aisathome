@@ -133,7 +133,7 @@ above (KL per group of 4 prompts, confident flips, the same limits).
   `accounts node-clear` lets it serve again with a fresh window. For a pilot the hold reaches BOINC
   and outlasts the work unit: the BOINC host it ran on is held for the connector's `hold_hours`
   (default 72; with `hold_users`, its BOINC user too), so a pilot BOINC sends that host meanwhile is
-  ended at its bind and serves nothing, and its other running pilots end (docs/gateway.md, "Held
+  ended at its bind and serves nothing, and its other running pilots end (docs/gateway/connectors.md, "Held
   hosts"); once the withheld credit is final, the bridge writes "withheld" for the validator, which
   marks the BOINC result invalid rather than valid with 0 credit, so BOINC counts it against the
   host (docs/credit.md). `node-clear` of the pilot lifts the host's hold too. It takes effect only once the

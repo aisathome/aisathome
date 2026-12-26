@@ -3,7 +3,7 @@
 // The pilot app's validator: BOINC's validator framework (sched/validator.cpp in BOINC's source)
 // with this file's check_set and check_pair, the framework's lower-level interface. A pilot's
 // result carries no output worth comparing; its credit is what the gateway metered, which the
-// bridge writes to <credit_dir>/<work unit name> once it is final (boinc/README.md, "The
+// bridge writes to <credit_dir>/<work unit name> once it is final (boinc/docs/bridge.md, "The
 // bridge"). check_set reads that file into the result's claimed credit and makes the result
 // canonical and valid; with --post_assigned_credit the framework grants exactly that, capped by
 // --max_granted_credit.

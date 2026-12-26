@@ -54,14 +54,14 @@ func jobGateway(j jobTask) string {
 	return ""
 }
 
-// wuCommandLine is the work unit's command line as boinc/README.md documents it, for tier ("" for
+// wuCommandLine is the work unit's command line as boinc/docs/files.md documents it, for tier ("" for
 // a bridge without tiers).
 func wuCommandLine(t *testing.T, tier string) string {
 	t.Helper()
 	m := regexp.MustCompile("A work unit's command line is `([^`]+)`, and from a bridge with tiers `([^`]+)`").
-		FindStringSubmatch(readFile(t, filepath.Join("..", "..", "..", "boinc", "README.md")))
+		FindStringSubmatch(readFile(t, filepath.Join("..", "..", "..", "boinc", "docs", "files.md")))
 	if m == nil {
-		t.Fatal("boinc/README.md does not give the work unit's command line")
+		t.Fatal("boinc/docs/files.md does not give the work unit's command line")
 	}
 	if tier == "" {
 		return m[1]
