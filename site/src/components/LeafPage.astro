@@ -27,7 +27,7 @@ const { facts, runs } = leaves.get(leaf)!;
 const name = nameOf({ title: facts.title, theorem: facts.theorem, leaf });
 const state = leafState(runs);
 // what the script needs of the build's runs to merge the gateway's with them (no outlines or tasks: those are in the page)
-const built = runs.map(({ parts: _parts, ...r }) => r);
+const built = runs.map(({ parts: _parts, detail: _detail, scaffold: _scaffold, role: _role, ...r }) => r);
 const known = { leaf, src: knownFile.path, runs: built };
 ---
 

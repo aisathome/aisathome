@@ -12,7 +12,7 @@
 // with cache re-reads says "at least".
 //
 // SPDX-License-Identifier: Apache-2.0
-import { esc } from './html';
+import { esc, html, type Html } from './html';
 import type { CurrentLeaf } from './prove2me';
 import type { ServedRow } from './prove2me-current';
 import { attemptOf, inplaceStanding, provesLeaf, resultLabel as outcomeWords } from './prove2me-outcomes';
@@ -321,7 +321,8 @@ export function outlineNote(o: Outline): string {
 	return `Outline ${o.gen}: ${plural(o.holes, 'hole')}, ${split}${pp}.`;
 }
 
-const tokCell = (label: string, v: number | null, attr: string) => `<td data-label="${label}" class="num" ${attr}="${v ?? ''}">${v === null ? '–' : esc(tokCount(v))}</td>`;
+/** A token count's cell: the number for people, the exact one in `attr`; '–' when not counted. */
+export const tokCell = (label: string, v: number | null, attr: string) => `<td data-label="${label}" class="num" ${attr}="${v ?? ''}">${v === null ? '–' : esc(tokCount(v))}</td>`;
 
 // ---- who served a task (GET /v1/tasks `served_by`, gateway tasks_served.go): a node is named only by its owner's public
 // username, the leaderboard's opt-in; any other node by the kind it is, never more.
@@ -339,16 +340,19 @@ const calls = (n: number) => `${n} model ${n === 1 ? 'call' : 'calls'}`;
 /** A task's "Served by" cell: who served its model calls, the calls of each when there are several; '–' when not
  * recorded (a task from before the gateway kept it, or the build's data) or without a model (the assembly). `later`: the
  * build's copy, which never names anyone (prove2me-build.ts withoutServed): the browser fills it in. */
-export function servedCellHTML(r: Pick<TaskRow, 'served' | 'role' | 'steps'>, later = false): string {
+export const servedCellHTML = (r: Pick<TaskRow, 'served' | 'role' | 'steps'>, later = false): string => servedCell(r, later).toString();
+
+/** The same cell as Html, for a script that puts it in the page itself (a proof page's attempts: scripts/theorems-live.ts). */
+export function servedCell(r: Pick<TaskRow, 'served' | 'role' | 'steps'>, later = false): Html {
 	const s = r.served;
 	if (!s?.length) {
 		const why = r.role === 'asm' ? 'The assembly runs no model' : later ? 'Shown once the page has read the gateway’s records' : r.steps ? 'Not recorded for this task' : 'No model calls recorded';
-		return `<td data-label="Served by" class="served none" data-served="" title="${esc(why)}">–</td>`;
+		return html`<td data-label="Served by" class="served none" data-served="" title="${why}">–</td>`;
 	}
 	const all = s.reduce((a, x) => a + x.requests, 0);
 	const title = s.map((x) => `${servedLabel(x)}: ${calls(x.requests)}`).join('; ');
-	const text = s.map((x) => `<span class="srv"${x.name ? ' data-named' : ''}>${esc(servedLabel(x))}${s.length > 1 ? ` <span class="calls">(${x.requests})</span>` : ''}</span>`).join('');
-	return `<td data-label="Served by" class="served" data-served="${all}" title="${esc(title)}">${text}</td>`;
+	const text = s.map((x) => html`<span class="srv"${x.name ? ' data-named' : ''}>${servedLabel(x)}${s.length > 1 ? html` <span class="calls">(${x.requests})</span>` : ''}</span>`);
+	return html`<td data-label="Served by" class="served" data-served="${all}" title="${title}">${text}</td>`;
 }
 
 /** Options of the task table: open it, add the "Served by" column ('later': the build's copy, filled in live), and keep

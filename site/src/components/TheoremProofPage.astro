@@ -6,7 +6,9 @@
 // statement, the plain-language one, the source paper and prove2me's tags); a theorem the snapshot lacks links its
 // statement on prove2me. "The tasks": the leaf's tasks in the trial that proved it and who served each
 // (prove2me-proof.ts). Breadcrumbs (their JSON-LD: theorems-jsonld.ts), the theorems of the same Lean namespace and the
-// next newer and older proof link the page into the list.
+// next newer and older proof link the page into the list. "Every attempt on this leaf": the trials that tried the leaf
+// before it was proved and the one that proved it, each with its tasks in the order they finished (prove2me-attempts.ts),
+// built in full; the browser adds who served each task.
 // SPDX-License-Identifier: Apache-2.0
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { p2m } from '../data/prove2me';
@@ -16,6 +18,8 @@ import { arxivURL, paperName, plainHTML, statementFor, topics } from '../data/pr
 import { buildTheorems } from '../data/prove2me-theorems-build';
 import { builtDetail, type TrialDetail } from '../data/prove2me-records';
 import { proofLeaf, proofTasksHTML } from '../data/prove2me-proof';
+import { attemptsHTML, attemptsView } from '../data/prove2me-attempts';
+import { prove2mePage } from '../data/prove2me-page';
 import { builtLabelHTML } from '../data/prove2me-view';
 import { TOKENS_NOTE, tokCount } from '../data/prove2me-trials';
 import '../styles/theorems.css';
@@ -33,6 +37,13 @@ const reuse = t.kind === 'reuse';
 const built = [builtDetail(p2m, history, t.trial)].filter((d): d is TrialDetail => !!d);
 const proof = reuse ? null : proofLeaf(history, records, built, t);
 const known = { history, pages: pages.map((x) => x.leaf), leaf: t.leaf };
+// Every attempt on the leaf: its runs as its own page would have them (prove2me-leaf.ts), each task's time from the
+// build's rows of every task (the frozen trials') and the records' (a bench's tasks are in the records only).
+const page = await prove2mePage();
+const finishedAt = new Map<string, string | null>([...page.rec.tasks.tasks.map((x) => [x.id, x.finished_at] as const), ...page.builtRows.map((x) => [x.id, x.finished_at] as const)]);
+// the task whose proof was submitted (the accepted result names it) says which run proved the leaf
+const task = records.results.find((r) => r.item === t.leaf && r.state === 'accepted' && r.labels.kind !== 'reuse')?.task;
+const attempts = attemptsHTML(attemptsView(page.leaves.get(t.leaf)?.runs ?? [], { kind: t.kind, trial: t.trial, task }), (id) => finishedAt.get(id));
 const image = new URL(`${theoremPath(t.leaf)}og.png`, Astro.site).href;
 const short = shortName(t);
 const imageAlt = reuse
@@ -62,6 +73,7 @@ const tags = topics(s);
 		{ depth: 2, slug: 'statement', text: 'Statement' },
 		{ depth: 2, slug: 'proof', text: 'The proof' },
 		...(reuse ? [] : [{ depth: 2, slug: 'tasks', text: 'The tasks' }]),
+		{ depth: 2, slug: 'attempts', text: 'Every attempt on this leaf' },
 		{ depth: 2, slug: 'more', text: 'More proved theorems' },
 	]}
 >
@@ -161,6 +173,8 @@ const tags = topics(s);
 			</Fragment>
 		)
 	}
+	<h2 id="attempts">Every attempt on this leaf</h2>
+	<div class="th-tasks th-attempts not-content" data-th-attempts data-source="build" set:html={attempts} />
 	<h2 id="more">More proved theorems</h2>
 	{
 		near.samePaper.length > 0 && (

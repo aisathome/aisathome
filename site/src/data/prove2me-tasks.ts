@@ -16,7 +16,7 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** A trial label's place in time: trial N's outline probes ("6p") come just before trial N. */
 export const roundNo = (t: string) => (t.endsWith('p') ? Number(t.slice(0, -1)) - 0.5 : Number(t));
-export const isProbe = (r: TaskTableRow) => (r.labels.trial ?? '').endsWith('p');
+export const isProbe = (r: Pick<TaskTableRow, 'labels'>) => (r.labels.trial ?? '').endsWith('p');
 /** "Trial 5", "Trial 7 probes". */
 export const roundName = (t: string) => (t.endsWith('p') ? `Trial ${t.slice(0, -1)} probes` : `Trial ${t}`);
 const leafOf = (r: TaskTableRow) => r.labels.leaf || r.labels.alias || '';
@@ -26,7 +26,7 @@ const kindOrder: Record<string, number> = { run: 0, outline: 0, hole: 1, rest: 2
 
 /** The task in words: "Run", "Outline 2", "Hole 4 (outline 2)", "In place (outline 2)", "Assembly (outline 2)",
  * "Probe: outline", with " · try N" after a first try. */
-export function taskLabel(r: TaskTableRow): string {
+export function taskLabel(r: Pick<TaskTableRow, 'kind' | 'try' | 'labels'>): string {
 	const o = r.labels.outline ?? '1';
 	const base =
 		r.kind === 'run' ? 'Run'

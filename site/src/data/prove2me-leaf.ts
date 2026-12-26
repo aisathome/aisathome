@@ -8,7 +8,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { esc } from './html';
 import { FROZEN_THROUGH, day, trialQueue, type TasksView } from './prove2me-current';
-import { liveLeaves, taskTableHTML } from './prove2me-live';
+import { fromStatic, leafDetail, liveLeaves, taskTableHTML, type LeafDetail } from './prove2me-live';
 import { leafPlan, leafPlanHTML } from './prove2me-outlines';
 import { benchDocs } from './prove2me-now';
 import { trialDetails, trialOf, type History, type Records, type TrialDetail } from './prove2me-records';
@@ -51,6 +51,14 @@ export interface LeafRun {
 	href: string;
 	/** Its outlines with every hole and its task table (escaped HTML); empty when the run kept none. */
 	parts: string;
+	/** The scaffold it ran on ("v23"); empty when the records do not say. */
+	scaffold?: string;
+	/** The leaf's role in the trial or bench: open, calibration, or comparison (an open leaf run again to compare
+	 * scaffolds). */
+	role?: string;
+	/** Its tasks, when the records keep them one by one (trial 5 on); absent for a run recorded as a whole. Not part of
+	 * what a page hands its script. */
+	detail?: LeafDetail;
 }
 
 export interface LeafFacts {
@@ -95,13 +103,16 @@ export function leafRuns(src: LeafSources): Map<string, { facts: LeafFacts; runs
 		e.facts = { ...e.facts, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) } as LeafFacts;
 		out.set(f.id, e);
 	};
+	const scaffoldOf = (n: number) => src.history.trials.find((x) => !x.probe && x.number === n)?.scaffold ?? '';
 	for (const t of src.frozen)
 		for (const l of t.leaves) {
 			if (!l.id) continue;
+			const role = src.history.runs.find((r) => r.trial === t.trial && r.leaf === l.id)?.role ?? l.group;
+			const detail = l.tasks?.length ? { detail: leafDetail(l.tasks.map(fromStatic), l.outlines) } : {};
 			const state: LeafState = l.reuse ? 'reused' : l.outcome === 'proved' ? 'proved' : !l.scored ? 'stopped' : 'not_proved';
 			add(
 				{ id: l.id, alias: l.leaf, theorem: l.theorem, title: l.title, url: l.url },
-				{ kind: 'trial', label: `Trial ${t.trial}`, trial: t.trial, campaign: `t${t.trial}`, start: null, state, summary: l.why ? `${l.result}: ${l.why}` : l.result, hours: l.minutes / 60, output: l.output, prompt: l.prompt, href: `/science/prove2me/#trial-${t.trial}`, parts: '' },
+				{ kind: 'trial', label: `Trial ${t.trial}`, trial: t.trial, campaign: `t${t.trial}`, start: null, state, summary: l.why ? `${l.result}: ${l.why}` : l.result, hours: l.minutes / 60, output: l.output, prompt: l.prompt, href: `/science/prove2me/#trial-${t.trial}`, parts: '', scaffold: scaffoldOf(t.trial), role, ...detail },
 			);
 		}
 	const details = trialDetails(src.built, src.records, src.history).filter((d) => d.sum.number > FROZEN_THROUGH);
@@ -114,6 +125,7 @@ export function leafRuns(src: LeafSources): Map<string, { facts: LeafFacts; runs
 					kind: 'trial', label: `Trial ${d.sum.number}`, trial: d.sum.number, campaign: `t${d.sum.number}`, start: d.sum.start, state: runState(l.summary, l.proved, !!l.reuse, hoursOf(l.detail)),
 					summary: l.summary, hours: hoursOf(l.detail), ...tokensOf(l.detail), href: `/science/prove2me/#trial-${d.sum.number}`,
 					parts: l.detail.rows.length ? leafPlanHTML(l.alias, plan, true) + taskTableHTML(l.alias, l.detail, 'Every task') : '',
+					scaffold: d.sum.scaffold, role: l.role, ...(l.detail.rows.length ? { detail: l.detail } : {}),
 				},
 			);
 		}
@@ -126,7 +138,7 @@ export function leafRuns(src: LeafSources): Map<string, { facts: LeafFacts; runs
 			if (out.get(i.id)?.runs.some((r) => r.campaign === c.id)) continue;
 			add(
 				{ id: i.id, alias: i.labels.alias ?? i.id, theorem: i.labels.theorem ?? '', title: i.title, url: i.url },
-				{ kind: 'trial', label: `Trial ${t.number}`, trial: t.number, campaign: c.id, start: c.started_at ? day(c.started_at) : null, state: 'queued', summary: 'Not started yet', hours: 0, output: 0, prompt: 0, href: `/science/prove2me/#trial-${t.number}`, parts: '' },
+				{ kind: 'trial', label: `Trial ${t.number}`, trial: t.number, campaign: c.id, start: c.started_at ? day(c.started_at) : null, state: 'queued', summary: 'Not started yet', hours: 0, output: 0, prompt: 0, href: `/science/prove2me/#trial-${t.number}`, parts: '', scaffold: c.labels.scaffold ?? '', role: i.role },
 			);
 		}
 	}
@@ -145,6 +157,7 @@ export function leafRuns(src: LeafSources): Map<string, { facts: LeafFacts; runs
 					summary: plan.summary, hours: hoursOf(x.detail), ...tokensOf(x.detail),
 					href: doc.trial.status === 'finished' ? '/science/prove2me/#trials' : '/science/prove2me/#working-on-now',
 					parts: x.detail.rows.length ? leafPlanHTML(l.alias, plan, true) + taskTableHTML(l.alias, x.detail, 'Every task') : '',
+					scaffold: doc.trial.scaffold, role: l.role, ...(x.detail.rows.length ? { detail: x.detail } : {}),
 				},
 			);
 		}

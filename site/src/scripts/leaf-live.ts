@@ -9,7 +9,7 @@ import { leafHistoryHTML, leafRuns, leafStatusHTML, type LeafRun } from '../data
 import { hhmm } from '../data/prove2me-current';
 import { showBuiltDays } from '../data/prove2me-view';
 
-type Known = { leaf: string; src: string; runs: Omit<LeafRun, 'parts'>[] };
+type Known = { leaf: string; src: string; runs: Omit<LeafRun, 'parts' | 'detail'>[] };
 
 export function liveLeaf() {
 	let known: Known | null = null;

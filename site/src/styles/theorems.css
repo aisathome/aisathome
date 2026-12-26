@@ -153,6 +153,38 @@ main .th-note { font-size: 0.85rem; }
 	.th-tasks .p2m-tasks tfoot td:empty { display: none; }
 }
 
+/* "Every attempt on this leaf" (prove2me-attempts.ts): the task table above (.th-tasks .p2m-tasks), a group of rows per
+   attempt under a head row that names the trial and how the attempt ended; the proving attempt's head is marked. */
+.th-attempts .at-sum { margin: 0 0 0.6rem; font-size: 1rem; color: var(--sl-color-gray-2); }
+.th-attempts .at-sum strong { color: var(--sl-color-white); }
+.th-attempts .p2m-tasks { margin-top: 0; }
+.th-attempts .at-head :is(th, td) { padding-top: 0.55rem; padding-bottom: 0.55rem; border-top: 2px solid var(--sl-color-gray-5); background: var(--b-surface); font-weight: 700; color: var(--sl-color-white); }
+.th-attempts .p2m-tasks tbody .at-head th { padding-left: 0.6rem; border-left: 3px solid var(--sl-color-gray-4); font-weight: 400; }
+/* six columns in the text's width: a task's name and who served it may wrap */
+.th-attempts .p2m-tasks tbody th, .th-attempts .p2m-tasks .served .srv { white-space: normal; }
+.th-attempts .p2m-tasks tbody tr:not(.at-head) th { min-width: 6.5rem; }
+.th-attempts tbody[data-at-proving] .at-head th { border-left-color: var(--sl-color-accent); }
+.th-attempts .at-name { margin-right: 0.4rem; font-weight: 700; }
+.th-attempts .at-where { color: var(--sl-color-gray-2); }
+.th-attempts .at-where a { color: var(--sl-color-accent-high); }
+.th-attempts .at-end { display: block; margin-top: 0.1rem; font-size: 0.8rem; font-weight: 600; }
+.th-attempts .at-end.lf-proved, .th-attempts .at-end.lf-reused { color: var(--sl-color-accent-high); }
+.th-attempts .at-end:is(.lf-not_proved, .lf-stopped, .lf-running, .lf-queued) { color: var(--sl-color-gray-2); }
+.th-attempts tbody tr:not(.at-head) > :first-child { padding-left: 0.6rem; }
+.th-attempts .when { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--sl-color-gray-2); }
+.th-attempts .at-whole td { color: var(--sl-color-gray-3); }
+.th-attempts .th-note { margin: 0.6rem 0 0; }
+@media (max-width: 40rem) {
+	.th-attempts .p2m-tasks tbody .at-head { padding: 0.5rem 0.6rem; background: var(--b-surface); border-left: 3px solid var(--sl-color-gray-4); }
+	.th-attempts .p2m-tasks tbody[data-at-proving] .at-head { border-left-color: var(--sl-color-accent); }
+	.th-attempts .at-head :is(th, td) { border: 0; background: none; }
+	.th-attempts .p2m-tasks tbody .at-head th { padding-left: 0; border: 0; }
+	.th-attempts .at-head td:empty { display: none; }
+	.th-attempts tbody tr:not(.at-head) > :first-child { padding-left: 0; }
+	.th-attempts .p2m-tasks tbody tr.at-whole { display: block; }
+	.th-attempts .p2m-tasks tbody .when { order: -1; grid-column: 1 / -1; font-size: 0.75rem; }
+}
+
 /* Until the page's first read of the gateway has run (data-p2m-read on the root), the build's "As of the site's build"
    line gives way to "As of the last build, … · updating…" (one line for one line). Without scripting the build's line. */
 .th-pending { display: none; font-style: italic; }
