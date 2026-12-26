@@ -467,7 +467,7 @@ To let them serve chat and API too, accept the operator terms under <a href="#se
 {{else}}<input type="hidden" name="serve" value="chat"><p class="hint" id="terms-on-create">By creating this node your machines serve science, chat and API.</p>{{end}}{{end}}
 {{define "terms-created"}}{{if .RulesOn}}{{if .ServesChat}}<p class="small" id="terms-created">It serves science, chat and API, under the {{template "terms-link" .}} you accepted on {{day .TermsSince}}. You can choose science only on your account page.</p>
 {{else if .ScienceOnly}}<p class="small" id="terms-created">Your machines serve science only{{if .ServeAsk}} until you choose on your account page{{else}}, as you chose{{end}}; this node too.</p>{{end}}{{end}}{{end}}
-{{define "serve"}}<div class="card{{if .ServeAsk}} accent{{end}}" id="serve">{{if .ServeAsk}}<p role="status" data-serve-ask><strong>We simplified this. Choose what your nodes serve.</strong>
+{{define "serve"}}<div class="card{{if .ServeAsk}} accent{{end}}" id="serve">{{if .ServeAsk}}<p role="status" data-serve-ask><strong>Choose what your nodes serve.</strong>
 One setting now covers your installer nodes and your BOINC computers{{if .RulesOn}}; until you choose, they serve science only{{end}}.</p>{{end}}<div class="card-head"><h3>What your nodes serve</h3>{{if .ServesChat}}<span class="badge on">Science, chat and API</span>{{else}}<span class="badge off">Science only</span>{{end}}</div>
 <p>One setting for all your nodes, through our installer or through BOINC. Science is work for research projects and carries no personal data.</p>
 {{if .TermsDraft}}<p role="status"><strong>The operator terms are a draft.</strong> Your machines serve science only until the final terms are published.</p>{{end}}

@@ -14,6 +14,9 @@ import (
 
 var scriptRe = regexp.MustCompile(`(?s)<script>(.*?)</script>`)
 
+// liveScriptRe: a CSP whose only script is the refresh of the account page's table of nodes.
+var liveScriptRe = regexp.MustCompile(`; script-src https://site\.test/account/assets/account-live\.[0-9a-f]{10}\.js; connect-src https://site\.test/account/nodes/live$`)
+
 // secretPanel checks the page that shows a new secret: the panel replaces the account page,
 // says it is shown once, has a Copy button (its one script allowed by hash) and a Done
 // button back to the right section.
@@ -39,8 +42,9 @@ func secretPanel(t *testing.T, resp *http.Response, page, secret, title, section
 		t.Fatalf("%s: no script for the Copy button", title)
 	}
 	sum := sha256.Sum256([]byte(script[1]))
-	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'") {
-		t.Fatalf("%s: CSP %q does not allow the Copy script by hash", title, csp)
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.HasSuffix(csp, "; script-src 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'") ||
+		strings.Contains(csp, "connect-src") || strings.Count(page, "<script") != 1 {
+		t.Fatalf("%s: CSP %q does not allow the Copy script by hash and nothing else", title, csp)
 	}
 }
 
@@ -58,14 +62,20 @@ func TestNewSecretsOnTheirOwnPanel(t *testing.T) {
 	token := nodeTokenRe.FindString(page)
 	secretPanel(t, resp, page, token, "Your new node token", "nodes")
 
-	// Done shows the account page again: no secret and no script on any of its tabs, the API keys' tab
-	// (where Done of a new key lands) included, and the sections are there.
+	// Done shows the account page again: no secret on any of its tabs, the API keys' tab (where Done of a
+	// new key lands) included, and the sections are there. No tab has a script in the page; the tab with
+	// the new node in its table loads the table's refresh, one file of the gateway, and the others nothing.
 	pages := map[string]string{}
 	for _, path := range []string{"/account", useTab, accountTab} {
 		resp, page = a.get(t, path, s)
 		if strings.Contains(page, key) || strings.Contains(page, token) || keyRe.MatchString(page) || nodeTokenRe.MatchString(page) ||
-			scriptRe.MatchString(page) || strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src") || strings.Contains(page, "You will not see this again") {
-			t.Fatalf("%s shows a secret again, or runs a script", path)
+			scriptRe.MatchString(page) || strings.Contains(page, "You will not see this again") {
+			t.Fatalf("%s shows a secret again, or has a script in the page", path)
+		}
+		csp := resp.Header.Get("Content-Security-Policy")
+		if live := liveScriptRe.MatchString(csp); live != (path == "/account") || strings.Contains(csp, "script-src") != live ||
+			strings.Count(page, "<script") != map[bool]int{true: 1}[live] {
+			t.Fatalf("%s: CSP %q", path, csp)
 		}
 		pages[path] = page
 	}

@@ -40,8 +40,8 @@ are outside the rule.
   creating or linking a node under the line "your machines serve science, chat and API", chooses chat
   and records no acceptance.
 - **Migration** (accounts file `schema` 2): every account starts at science only, whatever its nodes,
-  pilots or terms did before, and the account page asks it to choose ("We simplified this. Choose what
-  your machines serve.", with the setting at the top) until it does (`serve_ask`); its acceptance of the
+  pilots or terms did before, and the account page asks it to choose ("Choose what your nodes serve.",
+  with the setting at the top) until it does (`serve_ask`); its acceptance of the
   terms is kept. An account with an API key whose box "Run requests through nodes operated by other
   people" was unticked gets "only my nodes", and the page says why until it saves that setting
   (`pref_from_keys`).

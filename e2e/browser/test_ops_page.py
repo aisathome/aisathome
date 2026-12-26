@@ -64,7 +64,7 @@ def test_what_needs_the_operator_comes_first(account, harness, size):  # noqa: F
         "/account/ops?tab=science", "/account/ops?tab=science#tasks", "/account/ops?tab=nodes#nodes", "/account/ops?tab=nodes#rules",
         "/account/ops?tab=growth"]
     expect(tiles.nth(0)).to_contain_text("2 running, 1 queued")
-    expect(tiles.nth(2)).to_contain_text("7 online, 1 held")
+    expect(tiles.nth(2)).to_contain_text("8 online, 1 held")
     expect(p.locator(f'#attempts tr.warn[data-attempt="{QUIET}"]')).to_be_visible()
 
 
@@ -110,7 +110,7 @@ def test_held_node_first_on_nodes_and_checks(account, harness):  # noqa: F811
     reason, what matched and the button; the nodes online and the checks follow."""
     p = account("admin")
     p.goto("/account/ops?tab=nodes")
-    expect(p.locator("#flag-summary")).to_contain_text("1 nodes held, 0 connector hosts or users held, 0 with a failed check, of 8 connected.")
+    expect(p.locator("#flag-summary")).to_contain_text("1 nodes held, 0 connector hosts or users held, 0 with a failed check, of 9 connected.")
     expect(p.get_by_role("heading", name="Held nodes (1)")).to_be_visible()
     row = p.locator(f'#holds tr[data-hold="{harness["held"]}"]')
     expect(row.locator('td[data-label="Rule"]')).to_contain_text("file-upload")
@@ -123,8 +123,10 @@ def test_held_node_first_on_nodes_and_checks(account, harness):  # noqa: F811
     expect(p.locator(f'#nodes tr[data-node="{harness["held"]}"] .badge.held')).to_be_visible()
     # The rules stay as they were: observe mode, their limits and the speed what-if.
     expect(p.locator('#rules tr[data-rule="speed"] [data-mode]')).to_have_text("observe")
-    expect(p.locator("#rules tr[data-whatif]")).to_have_count(0)  # no answers in the harness: the card says so
-    expect(p.locator("#rules-speed")).to_have_text("No answers in the window.")
+    # The harness's seven short answers all fit inside the burst: no rate would have failed one.
+    expect(p.locator("#rules-speed [data-in-burst]")).to_have_text("7 of 7 (100.0%)")
+    expect(p.locator('#rules tr[data-whatif] [data-fail]:text-is("0")')).to_have_count(p.locator("#rules tr[data-whatif]").count())
+    assert p.locator("#rules tr[data-whatif]").count() > 0
 
 
 OLD = {"holds": "nodes", "host-holds": "nodes", "nodes": "nodes", "rules": "nodes", "model-check": "nodes", "capacity-probe": "nodes",
@@ -227,7 +229,7 @@ def test_clearing_a_hold_comes_back_to_its_tab(account, harness):  # noqa: F811
     expect(p).to_have_url(re.compile(r"/account/ops\?tab=nodes$"))
     expect(p.locator("#ops-error")).to_have_count(0)
     expect(p.locator("#holds")).to_have_count(0)
-    expect(p.locator("#flag-summary")).to_contain_text("No node is held and none has a failed check, of 8 connected.")
+    expect(p.locator("#flag-summary")).to_contain_text("No node is held and none has a failed check, of 9 connected.")
     expect(p.locator(f'#nodes tr[data-node="{held}"] .badge.held')).to_have_count(0)
     expect(p.locator('.tabs [data-tab="nodes"] [data-count]')).to_have_count(0)
     p.goto("/account/ops")

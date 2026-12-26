@@ -43,6 +43,7 @@ sign-in); the table shows them all. The sections above describe what each endpoi
 | POST | `/account/logout` | a form from this site's pages |
 | POST | `/account/nodes` | a form from this site's pages, signed in |
 | POST | `/account/nodes/confirm` | a form from this site's pages, signed in |
+| GET | `/account/nodes/live` | nothing before the handler (public, or the page checks the session itself) |
 | POST | `/account/nodes/pref` | a form from this site's pages, signed in |
 | POST | `/account/nodes/revoke` | a form from this site's pages, signed in |
 | GET | `/account/notice/chat` | nothing before the handler (public, or the page checks the session itself) |
