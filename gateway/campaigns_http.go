@@ -416,6 +416,52 @@ func (a *scienceAPI) sweepHeartbeats(ctx context.Context, now time.Time) {
 	}
 }
 
+// A project's scheduled job that creates campaigns by itself (prove2me's trial replenisher) labels
+// each posted_by=replenisher, with its run id in run; one it gave up on it finishes with voided=<run>.
+const (
+	autoPostLabel, autoPostBy = "posted_by", "replenisher"
+	autoPostsShown            = 10
+)
+
+// opsAutoPost is one campaign a scheduled job created, on the operations page.
+type opsAutoPost struct {
+	ID, Title, URL, Created, CreatedAt, Status, Run, Bundle string
+	Voided                                                  string // the run that voided it, while it is finished
+	Reopened                                                string // the run that voided it, when it ran again since
+	Items                                                   int
+}
+
+// opsAutoPosts are the newest campaigns of the project that a scheduled job created, newest first;
+// ok is false when the science records cannot be read. The labels shown passed the gateway's label
+// checks (readLabels), and the link is the campaign's own read, which takes an admin's session.
+func (a *scienceAPI) opsAutoPosts(project string, now time.Time) (out []opsAutoPost, ok bool) {
+	if a == nil || a.sci == nil {
+		return nil, true
+	}
+	cs, err := a.sci.campaignsLabelled(project, autoPostLabel, autoPostBy, autoPostsShown)
+	if err != nil {
+		return nil, false
+	}
+	for _, c := range cs {
+		o := opsAutoPost{ID: c.ID, Title: c.Title, URL: "/v1/projects/" + project + "/campaigns/" + c.ID,
+			Created: ago(now.Sub(c.CreatedAt)), CreatedAt: c.CreatedAt.UTC().Format("01-02 15:04"),
+			Status: c.Status, Run: c.Labels["run"], Items: c.NItems}
+		// The job voids only a campaign with nothing in it. A new task can reopen it (campaign_auto_finish)
+		// and the idle sweep finish it again, both keeping the label: voided only while it is finished
+		// and still empty.
+		switch v, voided := c.Labels["voided"]; {
+		case voided && c.Status == CampaignFinished && c.NItems == 0:
+			o.Voided = v
+		case voided:
+			o.Reopened, o.Bundle = v, c.Labels["bundle"]
+		default:
+			o.Bundle = c.Labels["bundle"]
+		}
+		out = append(out, o)
+	}
+	return out, true
+}
+
 // opsHeartbeat is one heartbeat on the operations page: a watched one (received or not) or one
 // received without a rule.
 type opsHeartbeat struct {

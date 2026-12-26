@@ -4,6 +4,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -313,5 +314,94 @@ func TestHeartbeatConfig(t *testing.T) {
 			!strings.Contains(err.Error(), "heartbeats") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// The operations page lists the campaigns a scheduled job created, newest first: not those created by
+// hand or another project's, a voided one marked without its bundle, a label that fails the checks left out.
+func TestOpsAutoPosts(t *testing.T) {
+	t.Parallel()
+	r, _, _ := beatRig(t, nil)
+	page := func() (opsData, string) {
+		t.Helper()
+		d := r.g.opsData("lab", opsTabScience, time.Now())
+		d.shell = shell{Title: "Operations"}
+		var b strings.Builder
+		if err := opsTmpl.Execute(&b, d); err != nil {
+			t.Fatal(err)
+		}
+		return d, b.String()
+	}
+	if d, html := page(); len(d.AutoPosts) != 0 || !d.AutoPostsOK || !strings.Contains(html, `No automatic post yet.`) {
+		t.Fatalf("empty: %+v ok %v", d.AutoPosts, d.AutoPostsOK)
+	}
+	base := time.Now().Add(-4 * time.Hour)
+	put := func(project, id, status string, labels map[string]string, items int, at time.Time) {
+		t.Helper()
+		c := &Campaign{Project: project, ID: id, Title: "Trial <" + id + ">", Status: status, Labels: labels}
+		for i := range items {
+			c.Items = append(c.Items, CampaignItem{ID: fmt.Sprintf("leaf-%d", i)})
+		}
+		if _, _, err := r.g.sci.putCampaign(c, nil, at, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	auto := func(run string, more ...string) map[string]string {
+		m := map[string]string{"posted_by": "replenisher", "run": run, "bundle": "b-" + run}
+		for i := 0; i+1 < len(more); i += 2 {
+			m[more[i]] = more[i+1]
+		}
+		return m
+	}
+	put("lab", "t1", CampaignFinished, auto("r1"), 3, base)
+	put("lab", "t7", CampaignFinished, auto("r7", "voided", "r7"), 6, base.Add(30*time.Minute)) // voided, reopened, then finished again
+	put("lab", "t2", CampaignFinished, auto("r2", "voided", "r2"), 0, base.Add(time.Hour))
+	put("lab", "t3", CampaignRunning, auto("r3"), 4, base.Add(2*time.Hour))
+	put("lab", "t9", CampaignRunning, map[string]string{"posted_by": "hand"}, 1, base.Add(150*time.Minute)) // not the job's
+	put("other", "t4", CampaignRunning, auto("r4"), 1, base.Add(2*time.Hour))                               // another project's
+	put("lab", "t6", CampaignRunning, auto("r6", "voided", "r6"), 5, base.Add(160*time.Minute))             // voided, then reopened by a new task
+	put("lab", "t5", CampaignPreparing, auto("r5"), 0, base.Add(170*time.Minute))
+	// A stored label that fails today's checks is not shown.
+	if _, err := r.g.sci.db.Exec(`UPDATE campaigns SET labels = ? WHERE project = 'lab' AND id = 't5'`,
+		`{"posted_by":"replenisher","run":"bad\u0001","bundle":"ops@example.org"}`); err != nil {
+		t.Fatal(err)
+	}
+	d, html := page()
+	var got []string
+	for _, p := range d.AutoPosts {
+		got = append(got, fmt.Sprintf("%s %s %d run=%s bundle=%s voided=%s reopened=%s", p.ID, p.Status, p.Items, p.Run, p.Bundle, p.Voided, p.Reopened))
+	}
+	want := []string{"t5 preparing 0 run= bundle= voided= reopened=", "t6 running 5 run=r6 bundle=b-r6 voided= reopened=r6",
+		"t3 running 4 run=r3 bundle=b-r3 voided= reopened=", "t2 finished 0 run=r2 bundle= voided=r2 reopened=",
+		"t7 finished 6 run=r7 bundle=b-r7 voided= reopened=r7", "t1 finished 3 run=r1 bundle=b-r1 voided= reopened="}
+	if !slices.Equal(got, want) {
+		t.Fatalf("rows\n got %q\nwant %q", got, want)
+	}
+	if d.AutoPosts[2].Created != "2.0 h ago" || d.AutoPosts[2].URL != "/v1/projects/lab/campaigns/t3" {
+		t.Errorf("t3: %+v", d.AutoPosts[2])
+	}
+	for _, s := range []string{`<tr data-auto-post="t2" class="warn">`, `<a href="/v1/projects/lab/campaigns/t2"><code>t2</code></a> <span class="badge held" data-voided>voided</span>`,
+		`voided by run <code>r2</code>`, `Trial &lt;t3&gt;`, `bundle <code>b-r3</code>`, `<tr data-auto-post="t6"><td`, `<tr data-auto-post="t7"><td`,
+		`voided by run <code>r7</code>, then reopened</span><br><span class="mut small">bundle <code>b-r7</code></span>`,
+		`<span class="mut small" data-reopened>voided by run <code>r6</code>, then reopened</span><br><span class="mut small">bundle <code>b-r6</code></span>`} {
+		if !strings.Contains(html, s) {
+			t.Errorf("page lacks %s", s)
+		}
+	}
+	if strings.Contains(html, `b-r2`) || strings.Contains(html, `data-auto-post="t9"`) || strings.Contains(html, `data-auto-post="t4"`) ||
+		strings.Contains(html, `<a href="/v1/projects/lab/campaigns/t6"><code>t6</code></a> <span class="badge held" data-voided>`) {
+		t.Error("page shows a voided post's bundle, a campaign made by hand or another project's, or a reopened one as voided")
+	}
+	// The newest ten of 17: u11 down to u02.
+	for i := range 12 {
+		put("lab", fmt.Sprintf("u%02d", i), CampaignRunning, auto(fmt.Sprintf("u%d", i)), 1, base.Add(time.Duration(171+i)*time.Minute))
+	}
+	d, _ = page()
+	got = nil
+	for _, p := range d.AutoPosts {
+		got = append(got, p.ID)
+	}
+	if want := []string{"u11", "u10", "u09", "u08", "u07", "u06", "u05", "u04", "u03", "u02"}; !slices.Equal(got, want) {
+		t.Fatalf("newest ten\n got %q\nwant %q", got, want)
 	}
 }

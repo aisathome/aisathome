@@ -798,7 +798,6 @@ func (c *Campaign) patched(p *campaignPatch) *Campaign {
 	return &n
 }
 
-// deleteCampaign removes a campaign and its items; one that results refer to stays (409).
 // campaignCreatedSince reports whether a campaign of the project was created at or after t (to the
 // second, as created_at is kept), for the heartbeats' low-lead rule.
 func (s *scienceDB) campaignCreatedSince(project string, t time.Time) (bool, error) {
@@ -812,6 +811,52 @@ func (s *scienceDB) campaignCreatedSince(project string, t time.Time) (bool, err
 	return n == 1, nil
 }
 
+// labelledCampaign is a campaign without its items and results, with the number of its items.
+type labelledCampaign struct {
+	Campaign
+	NItems int
+}
+
+// campaignsLabelled lists a project's newest campaigns (by created_at, then id) whose label key
+// (taskq.LabelKeyRe, a constant of the caller's) has value, at most limit, for the operations page.
+// It reads no items, only their number.
+func (s *scienceDB) campaignsLabelled(project, key, value string, limit int) ([]labelledCampaign, error) {
+	ctx, cancel := scienceCtx()
+	defer cancel()
+	// CASE: json_extract fails on text that is not JSON, and only CASE is sure to skip it.
+	rows, err := s.db.QueryContext(ctx, `SELECT `+campaignCols+`,
+		(SELECT COUNT(*) FROM campaign_items i WHERE i.project = c.project AND i.campaign = c.id)
+		FROM campaigns c WHERE project = ? AND CASE WHEN json_valid(labels) THEN json_extract(labels, ?) END = ?
+		ORDER BY created_at DESC, id DESC LIMIT ?`, project, `$."`+key+`"`, value, limit)
+	if err != nil {
+		return nil, s.fail("list labelled campaigns", project, err)
+	}
+	defer rows.Close()
+	var out []labelledCampaign
+	for rows.Next() {
+		var lc labelledCampaign
+		c, err := scanCampaign(project, scanPlus{rows, &lc.NItems})
+		if err != nil {
+			return nil, s.fail("list labelled campaigns: scan", project, err)
+		}
+		lc.Campaign = *c
+		out = append(out, lc)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, s.fail("list labelled campaigns: rows", project, err)
+	}
+	return out, nil
+}
+
+// scanPlus scans a row of campaignCols followed by the extra columns.
+type scanPlus struct {
+	rows  *sql.Rows
+	extra *int
+}
+
+func (p scanPlus) Scan(dest ...any) error { return p.rows.Scan(append(dest, p.extra)...) }
+
+// deleteCampaign removes a campaign and its items; one that results refer to stays (409).
 func (s *scienceDB) deleteCampaign(project, id string) error {
 	ctx, cancel := scienceCtx()
 	defer cancel()

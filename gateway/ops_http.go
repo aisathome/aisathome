@@ -88,6 +88,8 @@ type opsData struct {
 	Rung1       int            // hostclass.Rung1Accounts, for the card's text
 	Funnel      *opsFunnel     // from a visit to a node connecting, per day (funnel.go)
 	Heartbeats  []opsHeartbeat // the project's scheduled jobs' heartbeats (campaigns_http.go)
+	AutoPosts   []opsAutoPost  // the newest campaigns a scheduled job created (campaigns_http.go)
+	AutoPostsOK bool           // false: the science records could not be read
 }
 
 // opsModelCheck is the model check card (modelcheck.go).
@@ -393,6 +395,7 @@ func (g *Gateway) opsData(project, tab string, now time.Time) opsData {
 	}
 	if d.Tab == opsTabScience {
 		d.Heartbeats = g.sciAPI.opsHeartbeats(project, now)
+		d.AutoPosts, d.AutoPostsOK = g.sciAPI.opsAutoPosts(project, now)
 	}
 	d.ModelCheck = g.opsModelCheck(connected, now)
 	if g.mc != nil && g.mc.capCfg != nil {
@@ -939,6 +942,14 @@ var opsTmpl = newPage("ops", template.FuncMap{
 <div class="table-wrap"><table><tr><th>Name</th><th>Received</th><th>Decision</th><th>Reason</th><th class="num">Lead</th><th>Watched</th></tr>
 {{range .Heartbeats}}<tr{{if .Warn}} class="warn"{{end}} data-heartbeat="{{.Name}}"><td data-label="Name"><code>{{.Name}}</code></td><td data-label="Received">{{.Age}}</td><td data-label="Decision">{{.Decision}}</td>
 <td data-label="Reason">{{.Reason}}</td><td data-label="Lead" class="num">{{.LeadH}}</td><td data-label="Watched">{{if .Watch}}{{.Watch}}{{else}}<span class="mut">no</span>{{end}}</td></tr>{{end}}</table></div></div>{{end}}
+<div class="card" id="auto-posts"><h2>Automatic posts</h2>
+<p class="mut small">The newest campaigns that a scheduled job created by itself (labelled <code>posted_by=replenisher</code>), newest first. A voided one is a post the job gave up on and finished.</p>
+{{if not .AutoPostsOK}}<p class="mut" role="status">The campaigns cannot be read now: see the gateway's log.</p>
+{{else if .AutoPosts}}<div class="table-wrap"><table><tr><th>Campaign</th><th>Created</th><th>Status</th><th class="num">Items</th><th>Run</th></tr>
+{{range .AutoPosts}}<tr data-auto-post="{{.ID}}"{{if .Voided}} class="warn"{{end}}><td data-label="Campaign"><a href="{{.URL}}"><code>{{.ID}}</code></a>{{if .Voided}} <span class="badge held" data-voided>voided</span>{{end}}{{with .Title}}<br><span class="mut small">{{.}}</span>{{end}}</td>
+<td data-label="Created">{{.Created}} <span class="mut small">({{.CreatedAt}} UTC)</span></td><td data-label="Status"><span class="badge {{badge .Status}}" data-status>{{.Status}}</span></td><td data-label="Items" class="num">{{.Items}}</td>
+<td data-label="Run">{{with .Run}}<code>{{.}}</code>{{end}}{{with .Voided}}<br><span class="mut small">voided by run <code>{{.}}</code></span>{{end}}{{with .Reopened}}<br><span class="mut small" data-reopened>voided by run <code>{{.}}</code>, then reopened</span>{{end}}{{with .Bundle}}<br><span class="mut small">bundle <code>{{.}}</code></span>{{end}}</td></tr>{{end}}</table></div>
+{{else}}<p class="mut">No automatic post yet.</p>{{end}}</div>
 </section>
 {{else if eq .Tab "growth"}}<section aria-labelledby="growth-title"><h2 id="growth-title" class="sr-only">Growth</h2>
 {{with .Funnel}}<div class="card" id="funnel"><h2>Funnel</h2>
@@ -966,6 +977,7 @@ Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release 
 <p class="card moved" id="checks" role="status">The answer checks are on the <a href="{{.NodesURL}}#checks">Nodes and checks tab</a>.</p>
 <p class="card moved" id="host-classes" role="status">The host classes are on the <a href="{{.NodesURL}}#host-classes">Nodes and checks tab</a>.</p>
 <p class="card moved" id="heartbeats" role="status">The heartbeats are on the <a href="{{.ScienceURL}}#heartbeats">Science tab</a>.</p>
+<p class="card moved" id="auto-posts" role="status">The automatic posts are on the <a href="{{.ScienceURL}}#auto-posts">Science tab</a>.</p>
 <p class="card moved" id="tasks" role="status">The task queue is on the <a href="{{.ScienceURL}}#tasks">Science tab</a>.</p>
 <p class="card moved" id="funnel" role="status">The funnel is on the <a href="{{.GrowthURL}}#funnel">Growth tab</a>.</p>
 <div class="card" id="summary"><h2>Everything else</h2>

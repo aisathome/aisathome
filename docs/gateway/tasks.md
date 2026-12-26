@@ -329,6 +329,12 @@ so a restart keeps them. The answer is `{"stored": true, "saved": true, "heartbe
 unreadable file is moved aside to `heartbeats.json.unreadable` (logged as an error) and the gateway
 starts without it. The operations page (`/account/ops`, Science tab)
 shows them per project: name, when received, decision, reason, lead, and whether it is watched.
+Beside them, the card "Automatic posts" lists the project's ten newest campaigns that such a job
+created by itself, labelled `posted_by=replenisher` (its `run` and `bundle` labels shown), newest
+first: the campaign with a link to its read, when it was created, its status and number of items. A
+campaign the job gave up on (a `voided` label, finished and without items) is marked voided,
+without its bundle; one with that label that has items or runs again (a new task reopened it) shows
+its bundle and a note that it was voided, then reopened.
 
 A project's `heartbeats` (above) watches some of them. A watched heartbeat's rule fires when:
 
