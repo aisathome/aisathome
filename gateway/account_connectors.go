@@ -29,6 +29,9 @@ import (
 // accountPilotsShown: the newest pilots the account page lists.
 const accountPilotsShown = 20
 
+// hostsUnread is what the account page says when the account's connector hosts could not be read.
+const hostsUnread = "Your computers attached through BOINC could not be read just now; reload in a moment."
+
 // connectorCard is one connector's card on the account page.
 type connectorCard struct {
 	ID, Name, AttachURL, KeyURL string
@@ -76,6 +79,7 @@ type hostRow struct {
 	CreditTotal     string
 	CreditHold      string // the connector's credit hold in words
 	Tasks           []pilotRow
+	Live            liveRow // its status, and the work and speed of its connected tasks (accountWork)
 }
 
 // What a connector host is doing, by its newest pilots.
@@ -366,18 +370,35 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 	sci := g.sci
 	ps, err := sci.accountPilots(a.ID, accountPilotsShown)
 	if err != nil {
+		d.HostsFailed, d.Error = true, hostsUnread
 		return
 	}
 	// Which computers there are, which of them work and whether a first task has run are read from all of
 	// the account's pilots: the newest accountPilotsShown above are only the tasks the page lists.
 	newest, live, everRan, err := sci.accountHosts(a.ID)
 	if err != nil {
+		d.HostsFailed, d.Error = true, hostsUnread
 		return
 	}
 	rows := make([]pilotRow, 0, len(ps))
 	defer func() { // the hosts of the pilots, and what the connectors' cards say of them
 		credit := g.credit.pilotHostsOf(a.ID)
 		d.Hosts = hostRows(credit, t, newest, live, ps, rows, holds, now)
+		for i := range d.Hosts {
+			// A computer's work and speed are those of its connected tasks: a task (pilot) is a node whose id
+			// is the pilot's, and d.work holds only those connected under this account. One whose tasks are
+			// all paused with nothing in flight is paused, not working.
+			h := &d.Hosts[i]
+			h.Live = liveRow{Key: h.Connector + ":" + h.Host, Status: h.Status, Badge: h.Badge, Note: h.StatusNote, working: h.Status == hostWorking}
+			if h.Status == hostWorking {
+				for _, task := range d.work.host(h.Live.Key) {
+					h.Live.add(task)
+				}
+				if h.Live.idle() {
+					h.Status, h.Badge, h.StatusNote = h.Live.Status, h.Live.Badge, h.Live.Note
+				}
+			}
+		}
 		for i := range d.Connectors {
 			c := &d.Connectors[i]
 			ran := everRan[c.ID]
