@@ -39,6 +39,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/hostclass"
 	"github.com/aisathome/aisathome/gateway/internal/overlap"
 )
 
@@ -264,8 +265,60 @@ type NodeModelChecks struct {
 	Answers, Failed int
 	ByRule          map[string]int
 	TPS             []float64
+	Long            int       // answers whose prompt was over hostclass.LongPromptTokens (recordTokens)
+	First           time.Time // its first answer since the gateway started (or since the model was evicted)
+	hours           activeHours
 	tpsNext         int       // where the next speed goes once TPS is full
 	last            time.Time // its latest answer
+}
+
+// Hours lists the hours (hostclass.HourOf) of the latest activeHoursKept in which it answered.
+func (m *NodeModelChecks) Hours() []int64 { return m.hours.list() }
+
+// activeHoursKept bounds the hours a node's answers are kept by, for the host classes' duty cycle: 32 days,
+// a bit each, so that every node and model costs the same few bytes however long the gateway runs.
+const activeHoursKept = 32 * 24
+
+// activeHours marks, of the activeHoursKept hours up to the latest one marked, those with an answer: a ring
+// of bits indexed by the hour. A value: copying it copies the marks.
+type activeHours struct {
+	bits   [activeHoursKept / 64]uint64
+	latest int64 // the latest hour marked; 0: none
+}
+
+// at is hour's word in bits and its bit there (activeHoursKept is a multiple of 64).
+func (activeHours) at(hour int64) (int, uint64) {
+	i := hour % activeHoursKept
+	return int(i / 64), 1 << (i % 64)
+}
+
+func (h *activeHours) mark(hour int64) {
+	if hour <= 0 || (h.latest != 0 && hour <= h.latest-activeHoursKept) {
+		return // before the hours kept (or no time)
+	}
+	if hour > h.latest {
+		if h.latest == 0 || hour-h.latest >= activeHoursKept {
+			h.bits = [activeHoursKept / 64]uint64{}
+		} else {
+			for x := h.latest + 1; x <= hour; x++ { // the hours the ring moves past were not answered in yet
+				w, b := h.at(x)
+				h.bits[w] &^= b
+			}
+		}
+		h.latest = hour
+	}
+	w, b := h.at(hour)
+	h.bits[w] |= b
+}
+
+func (h activeHours) list() []int64 {
+	var out []int64
+	for x := h.latest; h.latest != 0 && x > h.latest-activeHoursKept && x > 0; x-- {
+		if w, b := h.at(x); h.bits[w]&b != 0 {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // checkTPSWindow bounds the speeds kept per node for the host classes' distribution.
@@ -328,6 +381,15 @@ func (c *nodeChecks) add(rec *usageRecord) {
 	}
 	m.last = rec.Time
 	m.Answers++
+	if p, _ := recordTokens(*rec); p > hostclass.LongPromptTokens {
+		m.Long++
+	}
+	if m.First.IsZero() || rec.Time.Before(m.First) {
+		m.First = rec.Time
+	}
+	if !rec.Time.IsZero() {
+		m.hours.mark(hostclass.HourOf(rec.Time))
+	}
 	if len(rec.Checks) > 0 {
 		m.Failed++
 		for _, r := range rec.Checks {

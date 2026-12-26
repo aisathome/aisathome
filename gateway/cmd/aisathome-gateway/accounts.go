@@ -98,7 +98,10 @@ const accountsUsage = `usage: aisathome-gateway accounts [-config gateway.json |
                        by host class: kind, model name and its file, backend, OS, card memory,
                        card and engine, all as reported (never checked; for reading only), with
                        hosts, nodes, accounts, failed checks by rule, model-check verdicts, KL
-                       and flips, and output tok/s (median, 10th percentile, slowest); -cells
+                       and flips, output tok/s (median, 10th percentile, slowest), and the
+                       ladder's inputs, observe only: the largest account's share, accounts
+                       established 30 days back (needs 31 days or more), the median duty
+                       cycle, answers to prompts over 80,000 tokens, rung 1 at 2 accounts with answers; -cells
                        groups by kind, model, file, backend and OS only; -hosts reads the
                        operator's host file (OS, card, plan class per node or connector host,
                        one JSON object a line); pilots are read from state_dir's science.db

@@ -316,7 +316,7 @@ func TestOpsHostClassReportedHost(t *testing.T) {
 	online := []opsNode{{ID: p.ID, report: hostclass.Report{Node: p.ID, Agent: "aisathome-node/0.11.0", Connector: "boinc", Host: "11",
 		Model: "qwen3.8-27b-q3"}}}
 	for name, nodes := range map[string][]opsNode{"online": online, "offline": nil} {
-		rows := hostClassRows(nodes, g.checks.snapshot(), nil, g.sci)
+		rows := hostClassRows(nodes, g.checks.snapshot(), nil, g.sci, hostclass.Window{})
 		if len(rows) != 1 || rows[0].Cell != "pilot · qwen3.8-27b-q3 · UD-Q3_K_XL · vulkan · linux" || rows[0].GPUs != "AMD Radeon RX 7800 XT" {
 			t.Errorf("%s: rows %+v", name, rows)
 		}

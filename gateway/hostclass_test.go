@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/hostclass"
 	"github.com/aisathome/aisathome/node/modelcheck"
 )
 
@@ -20,14 +22,16 @@ func TestHostClassReaders(t *testing.T) {
 	now := time.Now().UTC()
 	at := func(d time.Duration) string { return now.Add(-d).Format(time.RFC3339Nano) }
 	log := strings.Join([]string{
-		fmt.Sprintf(`{"time":%q,"node":"p-000000000001","operator":"op","model":"qwen3.8-27b-q3","outcome":"ok","checks":["speed"],"signals":{"tps":9.5}}`, at(time.Hour)),
-		fmt.Sprintf(`{"time":%q,"node":"p-000000000001","model":"qwen3.8-27b-q3","outcome":"cancelled","signals":{"tps":3}}`, at(time.Hour)), // counted, no speed
-		fmt.Sprintf(`{"time":%q,"node":"p-000000000001","outcome":"failed","signals":{"tps":1}}`, at(time.Hour)),                             // not counted
-		fmt.Sprintf(`{"time":%q,"node":"n-00000001","outcome":"ok","signals":{"tps":30}}`, at(10*24*time.Hour)),                              // too old
-		fmt.Sprintf(`{"time":%q,"node":"p-000000000001","model":"qwen3.8-27b","outcome":"ok","signals":{"tps":20}}`, at(time.Hour)),          // its other model
+		fmt.Sprintf(`{"time":%q,"node":"p-000000000001","operator":"op","model":"qwen3.8-27b-q3","outcome":"ok","checks":["speed"],"signals":{"tps":9.5},"tokens":{"prompt":90000}}`, at(time.Hour)),
+		fmt.Sprintf(`{"time":%q,"node":"p-000000000001","model":"qwen3.8-27b-q3","outcome":"cancelled","signals":{"tps":3},"usage":{"prompt_tokens":85000}}`, at(3*time.Hour)), // counted, no speed; long by the node's count
+		fmt.Sprintf(`{"time":%q,"node":"p-000000000001","model":"qwen3.8-27b-q3","outcome":"failed","tokens":{"prompt":95000}}`, at(5*time.Hour)),                              // not counted, not long
+		fmt.Sprintf(`{"time":%q,"node":"p-000000000001","outcome":"failed","signals":{"tps":1}}`, at(time.Hour)),                                                               // not counted
+		fmt.Sprintf(`{"time":%q,"node":"n-00000001","outcome":"ok","signals":{"tps":30}}`, at(10*24*time.Hour)),                                                                // too old
+		fmt.Sprintf(`{"time":%q,"node":"p-000000000001","model":"qwen3.8-27b","outcome":"ok","signals":{"tps":20}}`, at(time.Hour)),                                            // its other model
+		fmt.Sprintf(`{"time":%q,"node":"p-000000000001","model":"qwen3.8-27b-q3","outcome":"ok"}`, now.Add(time.Minute).Format(time.RFC3339Nano)),                              // after the end: appended while reading
 		`not json`,
 	}, "\n")
-	as, err := ReadHostAnswers(strings.NewReader(log), now.Add(-7*24*time.Hour))
+	as, err := ReadHostAnswers(strings.NewReader(log), now.Add(-7*24*time.Hour), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,6 +42,11 @@ func TestHostClassReaders(t *testing.T) {
 	if as[0].Node != "p-000000000001" || as[0].Answers != 2 || as[0].Failed != 1 || as[0].ByRule["speed"] != 1 ||
 		as[0].Model != "qwen3.8-27b-q3" || as[0].Operator != "op" || len(as[0].TPS) != 1 || as[0].TPS[0] != 9.5 {
 		t.Fatalf("answers %+v", as)
+	}
+	// The ladder's inputs: long prompts (the gateway's count, else the node's), the first answer, the hours.
+	hours := []int64{hostclass.HourOf(now.Add(-time.Hour)), hostclass.HourOf(now.Add(-3 * time.Hour))}
+	if as[0].Long != 2 || !as[0].First.Equal(now.Add(-3*time.Hour)) || !reflect.DeepEqual(as[0].Hours, hours) {
+		t.Errorf("long %d, first %v, hours %v (want %v)", as[0].Long, as[0].First, as[0].Hours, hours)
 	}
 
 	st := &ModelCheckState{Thresholds: modelcheck.DefaultThresholds, Nodes: map[string]*ModelCheckNode{
@@ -146,6 +155,9 @@ func TestOpsHostClassCard(t *testing.T) {
 		if i == 0 {
 			rec.Checks = []string{"speed"}
 		}
+		if i == 2 {
+			rec.Tokens = &creditTokens{Prompt: hostclass.LongPromptTokens + 1}
+		}
 		g.checks.add(rec)
 	}
 	g.checks.add(&usageRecord{Time: now, Node: "n-00000001", Operator: "op-b", Model: "qwen3.8-27b", Outcome: "ok", Signals: &answerSignals{TPS: 40}})
@@ -156,7 +168,7 @@ func TestOpsHostClassCard(t *testing.T) {
 		// Its only check had unusable answers: a check, but no KL to show.
 		"n-00000001": {Node: "n-00000001", Operator: "op-b", Model: "qwen3.8-27b", Checks: []ModelCheckResult{{Verdict: modelcheck.Fail}}},
 	}}
-	rows := hostClassRows(nil, g.checks.snapshot(), st, g.sci)
+	rows := hostClassRows(nil, g.checks.snapshot(), st, g.sci, hostclass.Window{From: now.Add(-2 * time.Hour), To: now})
 	if len(rows) != 2 {
 		t.Fatalf("rows %+v", rows)
 	}
@@ -165,6 +177,10 @@ func TestOpsHostClassCard(t *testing.T) {
 		r.Accounts != 1 || r.Answers != 3 || r.Failed != 1 || r.Rules != "speed 1" || r.MC != "1 pass · 0 suspect · 0 fail · 0 unknown" ||
 		r.MCChecks != 1 || r.KL != "0.0030 / 0.0030" || r.TPS != "12.0 / 8.0 (3)" {
 		t.Errorf("pilot row %+v", r)
+	}
+	// The ladder's inputs: one account with every answer, in one of the three hours the window touches.
+	if r.Largest != "100%" || r.Rung1 || r.Long != "1 (33.3%)" || r.Duty != "33.3%" {
+		t.Errorf("pilot ladder %+v", r)
 	}
 	if n := rows[1]; n.Cell != "node · qwen3.8-27b · UD-IQ4_XS · unknown · unknown" || n.Answers != 1 || n.KL != "–" || n.MCChecks != 1 ||
 		n.MC != "0 pass · 1 suspect · 0 fail · 0 unknown" || n.TPS != "40.0 / 40.0 (1)" {
@@ -185,10 +201,55 @@ func TestOpsHostClassCard(t *testing.T) {
 	card := page[i:]
 	card = card[:strings.Index(card, "</div>\n")]
 	for _, want := range []string{"Reported, never checked", "chooses no verifier, limit, route or credit",
-		`data-host-class="pilot · qwen3.8-27b-q3 · UD-Q3_K_XL · unknown · unknown"`, "node 0.11.0", "12.0 / 8.0 (3)", "accounts host-classes"} {
+		`data-host-class="pilot · qwen3.8-27b-q3 · UD-Q3_K_XL · unknown · unknown"`, "node 0.11.0", "12.0 / 8.0 (3)", "accounts host-classes",
+		"observe only", "rung 1 is ready at 2 accounts with answers", "largest 100%", "rung 1 not yet", "long prompts 1 (33.3%)",
+		"accounts host-classes 31"} {
 		if !strings.Contains(card, want) {
 			t.Errorf("card lacks %q", want)
 		}
+	}
+	if strings.Contains(card, "established n/a") || strings.Contains(card, "established 0") { // the CLI's only
+		t.Error("the card shows established accounts")
+	}
+	for _, never := range []string{"op-a", "op-b"} { // the share, never whose it is
+		if strings.Contains(card, never) {
+			t.Errorf("card names the account %q", never)
+		}
+	}
+}
+
+// The hours kept per node and model for the duty cycle: a bit each over the latest activeHoursKept, an
+// answer that arrives late still marked, one older than the hours kept dropped, and the ring cleared as it
+// moves on; the snapshot holds its own copy.
+func TestNodeChecksHours(t *testing.T) {
+	t.Parallel()
+	var c nodeChecks
+	base := time.Date(2026, 3, 1, 0, 30, 0, 0, time.UTC)
+	add := func(d time.Duration) { c.add(&usageRecord{Time: base.Add(d), Node: "n-1", Model: "m", Outcome: "ok"}) }
+	h0 := hostclass.HourOf(base)
+	add(0)
+	add(10 * time.Minute) // the same hour
+	add(5 * time.Hour)
+	add(2 * time.Hour) // late, still within the hours kept
+	m := c.snapshot()[0].ByModel["m"]
+	if got := m.Hours(); !reflect.DeepEqual(got, []int64{h0 + 5, h0 + 2, h0}) || !m.First.Equal(base) {
+		t.Fatalf("hours %v, first %v", got, m.First)
+	}
+	// Moving the ring past h0 by the hours kept drops it; h0+2 and h0+5 are still within them.
+	add(time.Duration(activeHoursKept) * time.Hour)
+	add(-time.Hour) // older than every hour kept: dropped
+	if got := c.snapshot()[0].ByModel["m"].Hours(); !reflect.DeepEqual(got, []int64{h0 + activeHoursKept, h0 + 5, h0 + 2}) {
+		t.Errorf("after a move: %v", got)
+	}
+	// A gap longer than the hours kept clears them all.
+	add(3 * time.Duration(activeHoursKept) * time.Hour)
+	if got := c.snapshot()[0].ByModel["m"].Hours(); !reflect.DeepEqual(got, []int64{h0 + 3*activeHoursKept}) {
+		t.Errorf("after a gap: %v", got)
+	}
+	snap := c.snapshot()[0].ByModel["m"]
+	add(3*time.Duration(activeHoursKept)*time.Hour + time.Hour)
+	if got := snap.Hours(); len(got) != 1 {
+		t.Errorf("the snapshot shares the hours: %v", got)
 	}
 }
 

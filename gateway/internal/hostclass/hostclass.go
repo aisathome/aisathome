@@ -8,7 +8,8 @@
 // version a node announces, what a connector or the operator's host file says about the host. A node can
 // announce anything. So a class is for reading only: nothing here, and nothing that reads it, may choose a
 // node's verifiers, limits, routing or credit. Only the counts are the gateway's own: answers, failed checks,
-// model-check results and the gateway-timed speed of each answer. No prompt or answer text is read.
+// model-check results, the gateway-timed speed of each answer, and for the ladder's inputs (Rung1Accounts) each
+// answer's time and prompt length in tokens. No prompt or answer text is read.
 //
 // SPDX-License-Identifier: Apache-2.0
 package hostclass
@@ -18,18 +19,22 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/aisathome/aisathome/node/setup"
+	"github.com/aisathome/aisathome/protocol"
 )
 
-// Kinds of node, from the gateway's own id (never reported).
+// Kinds of node, from the gateway's own id (never reported): only an id in the full form the gateway issues
+// (protocol.ValidNodeID, protocol.ValidPilotID) is a node, pilot or anonymous node; any other id, such as a
+// config token's "n-worker", is a config token's.
 const (
-	KindNode   = "node"   // a volunteer's node with an account (n-…)
-	KindPilot  = "pilot"  // a connector's pilot (p-…), e.g. a BOINC task
-	KindAnon   = "anon"   // a node without an account (a-…)
-	KindConfig = "config" // a token from the gateway's config
+	KindNode   = "node"   // a volunteer's node with an account (n- and 8 hex digits)
+	KindPilot  = "pilot"  // a connector's pilot (p- and 12 hex digits), e.g. a BOINC task
+	KindAnon   = "anon"   // a node without an account (a- and 8 hex digits)
+	KindConfig = "config" // a token from the gateway's config, or any id the gateway does not issue
 )
 
 // Unknown is what a class shows for a field nobody reported.
@@ -38,12 +43,12 @@ const Unknown = "unknown"
 // KindOf is the kind of node id.
 func KindOf(node string) string {
 	switch {
-	case strings.HasPrefix(node, "p-"):
+	case protocol.ValidPilotID(node):
 		return KindPilot
-	case strings.HasPrefix(node, "n-"):
-		return KindNode
-	case strings.HasPrefix(node, "a-"):
+	case protocol.AnonNodeID(node):
 		return KindAnon
+	case protocol.ValidNodeID(node): // valid and not anonymous: an account's
+		return KindNode
 	}
 	return KindConfig
 }
@@ -253,6 +258,41 @@ type Answers struct {
 	Failed                int            // of those, answers that failed a per-answer check (verify.go)
 	ByRule                map[string]int // failed checks by rule
 	TPS                   []float64      // output tok/s of its ok answers (gateway-timed); the page keeps the latest 128
+	Long                  int            // of Answers, those whose prompt was over LongPromptTokens
+	First                 time.Time      // its first answer in the span read (zero: not known)
+	Hours                 []int64        // the hours (HourOf) in which it answered, each once, in any order
+}
+
+// HourOf is t's hour as a number: Unix seconds over 3,600. An answer's hour is what a duty cycle counts.
+func HourOf(t time.Time) int64 { return t.Unix() / 3600 }
+
+// The ladder's inputs per cell. A check that compares a cell's (model file, backend, OS) accounts with each
+// other can lean on the cell only as far as it has independent accounts, so it would climb a ladder per cell:
+// each rung asks more of the cell's accounts, from a second account (rung 1) to established accounts, no
+// account with too large a share of the cell's work, and an audit budget. These constants only label the
+// numbers the report shows; nothing here, and nothing that reads them, enforces a rung.
+const (
+	// Rung1Accounts is the accounts a cell needs for the ladder's first rung.
+	Rung1Accounts = 2
+	// EstablishedAge is how long before the end of the span an account's first answer in it must lie for the
+	// account to count as established. A span shorter than EstablishedAge plus a day cannot tell (an account
+	// would need its first answer in the span's first moments), so Row.EstablishedKnown is false there.
+	EstablishedAge = 30 * 24 * time.Hour
+	// LongPromptTokens: an answer whose prompt held more tokens than this is a long one (Row.Long).
+	LongPromptTokens = 80_000
+)
+
+// Window is the span the answers were read over: [From, To]. A zero window leaves the ladder's time-based
+// inputs (established accounts, duty cycle) unknown.
+type Window struct{ From, To time.Time }
+
+// hours is the number of hours (HourOf) the window touches, its first and last in part: a duty cycle's
+// denominator, so that an account answering in every one of them has a duty cycle of 1. 0: no window.
+func (w Window) hours() int64 {
+	if w.From.IsZero() || w.To.IsZero() || w.To.Before(w.From) {
+		return 0
+	}
+	return HourOf(w.To) - HourOf(w.From) + 1
 }
 
 // ModelCheck is one node's model-check result (modelcheck.go): its verdict over its window and its checks.
@@ -286,6 +326,17 @@ type Row struct {
 
 	TPSN                 int     // answers with a measured speed
 	TPS50, TPS10, TPSMin float64 // output tok/s: median, 10th percentile, slowest
+
+	// The ladder's inputs (see Rung1Accounts), for reading only. Per account: the accounts counted in
+	// Accounts that have answers in the row; an account seen only in a model-check result has none.
+	TopShare         float64 // the largest single account's share of the row's answers (0-1; 0: no account)
+	Established      int     // accounts whose first answer in the window lies EstablishedAge or more before its end
+	EstablishedKnown bool    // false: no window, or one too short to tell (shorter than EstablishedAge plus a day)
+	DutyMedian       float64 // per account, the share of the window's hours with an answer; the median over the accounts
+	DutyKnown        bool    // false: no window, or no account with answers
+	Long             int     // answers whose prompt was over LongPromptTokens
+	Rung1            bool    // Rung1Accounts or more accounts with answers in the row (not Accounts, which also counts
+	// accounts seen only in a model-check result): the ladder's first rung, shown, not used
 }
 
 // Rules is the row's failed rules as "max-tokens 1, speed 2".
@@ -308,15 +359,17 @@ func (r Row) MCText() string {
 }
 
 // Aggregate groups the nodes' answers and model-check results by host class (by cell with cells). reports
-// holds what is known per node. Answers and checks count under the model they name (a node serving two
-// models is in two classes), else under its report's; a field nobody reported is unknown. A node's answers
-// under a model with no model-check result for that model count as unknown. A host, node or account counts
-// once in each class it has answers or checks in.
-func Aggregate(reports map[string]Report, answers []Answers, checks []ModelCheck, cells bool) []Row {
+// holds what is known per node, and w is the span the answers were read over (for the ladder's inputs). Answers
+// and checks count under the model they name (a node serving two models is in two classes), else under its
+// report's; a field nobody reported is unknown. A node's answers under a model with no model-check result for
+// that model count as unknown. A host, node or account counts once in each class it has answers or checks in;
+// an account's answers, first answer and hours are summed over its nodes in the class.
+func Aggregate(reports map[string]Report, answers []Answers, checks []ModelCheck, cells bool, w Window) []Row {
 	type acc struct {
 		row                         Row
 		hosts, nodes, accounts, gpu map[string]bool
 		kl, tps                     []float64
+		work                        map[string]*accountWork // the accounts with answers, by operator
 	}
 	by := map[Class]*acc{}
 	get := func(node, model, operator string) *acc {
@@ -332,7 +385,8 @@ func Aggregate(reports map[string]Report, answers []Answers, checks []ModelCheck
 		a := by[c]
 		if a == nil {
 			a = &acc{row: Row{Class: c, ByRule: map[string]int{}, MC: map[string]int{}},
-				hosts: map[string]bool{}, nodes: map[string]bool{}, accounts: map[string]bool{}, gpu: map[string]bool{}}
+				hosts: map[string]bool{}, nodes: map[string]bool{}, accounts: map[string]bool{}, gpu: map[string]bool{},
+				work: map[string]*accountWork{}}
 			by[c] = a
 		}
 		host := node
@@ -373,6 +427,21 @@ func Aggregate(reports map[string]Report, answers []Answers, checks []ModelCheck
 		}
 		a.row.Answers += an.Answers
 		a.row.Failed += an.Failed
+		a.row.Long += an.Long
+		if an.Operator != "" && hasAccount(an.Node) { // as Accounts counts them
+			u := a.work[an.Operator]
+			if u == nil {
+				u = &accountWork{hours: map[int64]bool{}}
+				a.work[an.Operator] = u
+			}
+			u.answers += an.Answers
+			if !an.First.IsZero() && (u.first.IsZero() || an.First.Before(u.first)) {
+				u.first = an.First
+			}
+			for _, h := range an.Hours {
+				u.hours[h] = true
+			}
+		}
 		for c, n := range an.ByRule {
 			a.row.ByRule[c] += n
 		}
@@ -398,6 +467,7 @@ func Aggregate(reports map[string]Report, answers []Answers, checks []ModelCheck
 			slices.Sort(a.tps)
 			r.TPSN, r.TPS50, r.TPS10, r.TPSMin = n, median(a.tps), a.tps[(n+9)/10-1], a.tps[0] // p10: nearest rank
 		}
+		ladder(&r, a.work, w)
 		out = append(out, r)
 	}
 	sort.Slice(out, func(i, j int) bool { // the busiest first
@@ -411,6 +481,60 @@ func Aggregate(reports map[string]Report, answers []Answers, checks []ModelCheck
 		return a.String() < b.String()
 	})
 	return out
+}
+
+// accountWork is one account's answers in a row: how many, its first and the hours they fell in.
+type accountWork struct {
+	answers int
+	first   time.Time
+	hours   map[int64]bool
+}
+
+// ladder fills r's ladder inputs from the answers of its accounts (work) over the window w.
+//
+// Established is deliberately simple: an account whose first answer in the window lies EstablishedAge or more
+// before the window's end has answered over that whole stretch, as far as the window can see; nothing asks
+// how much it answered in between (the duty cycle shows that). A window shorter than EstablishedAge plus a day
+// cannot tell, so it is not known there. The duty cycle is per account: of the hours the window touches, those
+// with at least one answer by any of its nodes in the row.
+func ladder(r *Row, work map[string]*accountWork, w Window) {
+	r.Rung1 = len(work) >= Rung1Accounts // accounts with answers, as every other input here
+	slots := w.hours()
+	// Known from the window alone: a row without an account's answers has none established (0, known).
+	r.EstablishedKnown = slots > 0 && w.To.Sub(w.From) >= EstablishedAge+24*time.Hour
+	if len(work) == 0 {
+		return
+	}
+	top := 0
+	for _, u := range work {
+		top = max(top, u.answers)
+	}
+	if r.Answers > 0 {
+		r.TopShare = float64(top) / float64(r.Answers)
+	}
+	if slots == 0 {
+		return
+	}
+	if r.EstablishedKnown {
+		for _, u := range work {
+			if !u.first.IsZero() && !u.first.After(w.To.Add(-EstablishedAge)) {
+				r.Established++
+			}
+		}
+	}
+	lo, hi := HourOf(w.From), HourOf(w.To)
+	duty := make([]float64, 0, len(work))
+	for _, u := range work {
+		n := 0
+		for h := range u.hours {
+			if h >= lo && h <= hi {
+				n++
+			}
+		}
+		duty = append(duty, float64(n)/float64(slots))
+	}
+	slices.Sort(duty)
+	r.DutyMedian, r.DutyKnown = median(duty), true
 }
 
 // median of sorted xs (not empty): the middle one, or the mean of the two middle ones.

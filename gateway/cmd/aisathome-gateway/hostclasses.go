@@ -73,7 +73,8 @@ func hostClasses(out io.Writer, cfg *gateway.Config, args []string, now time.Tim
 		return err
 	}
 	defer f.Close()
-	answers, err := gateway.ReadHostAnswers(f, now.Add(-time.Duration(h.days)*24*time.Hour))
+	window := hostclass.Window{From: now.Add(-time.Duration(h.days) * 24 * time.Hour), To: now}
+	answers, err := gateway.ReadHostAnswers(f, window.From, window.To)
 	if err != nil {
 		return err
 	}
@@ -137,7 +138,7 @@ func hostClasses(out io.Writer, cfg *gateway.Config, args []string, now time.Tim
 		r.Node = id
 		reports[id] = hf.Fill(r)
 	}
-	rows := hostclass.Aggregate(reports, answers, results, h.cells)
+	rows := hostclass.Aggregate(reports, answers, results, h.cells, window)
 
 	by := "host class"
 	if h.cells {
@@ -146,13 +147,18 @@ func hostClasses(out io.Writer, cfg *gateway.Config, args []string, now time.Tim
 	fmt.Fprintf(out, "Answer checks (last %d days, answers that could earn credit) and %s, by %s%s\n", h.days, mcNote, by, pilotNote)
 	fmt.Fprintln(out, "Classes are reported, never checked: what nodes announced, their connector passed and the host file says"+
 		hostFileNote(hf)+". For reading only: they choose no verifier, limit, route or credit.")
+	fmt.Fprintf(out, "Ladder inputs, observe only (nothing enforces a rung): LARGEST is the largest account's share of the answers; "+
+		"ESTABLISHED the accounts whose first answer in the span lies %d days or more back (n/a under %d days); "+
+		"DUTY p50 the median over the accounts of the share of the span's hours with an answer; "+
+		"LONG the answers to prompts over %d tokens; RUNG 1 ready at %d accounts with answers.\n",
+		int(hostclass.EstablishedAge.Hours()/24), int(hostclass.EstablishedAge.Hours()/24)+1, hostclass.LongPromptTokens, hostclass.Rung1Accounts)
 	fmt.Fprintln(out)
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	head := "KIND\tMODEL\tFILE\tBACKEND\tOS"
 	if !h.cells {
 		head += "\tVRAM\tGPU\tENGINE"
 	}
-	fmt.Fprintln(tw, head+"\tHOSTS\tNODES\tACCOUNTS\tANSWERS\tFAILED\tRULES\tMODEL CHECK pass/suspect/fail/unknown\tCHECKS\tKL max/median\tFLIPS\tTOK/S p50/p10/min (n)")
+	fmt.Fprintln(tw, head+"\tHOSTS\tNODES\tACCOUNTS\tANSWERS\tFAILED\tRULES\tMODEL CHECK pass/suspect/fail/unknown\tCHECKS\tKL max/median\tFLIPS\tTOK/S p50/p10/min (n)\tLARGEST\tESTABLISHED\tDUTY p50\tLONG\tRUNG 1")
 	for _, r := range rows {
 		cols := []string{r.Kind, r.Model, r.File, r.Backend, r.OS}
 		if !h.cells {
@@ -169,6 +175,7 @@ func hostClasses(out io.Writer, cfg *gateway.Config, args []string, now time.Tim
 			pctOf(r.Failed, r.Answers), dash(r.Rules()),
 			fmt.Sprintf("%d/%d/%d/%d", r.MC["pass"], r.MC["suspect"], r.MC["fail"], r.MC["unknown"]),
 			strconv.Itoa(r.MCChecks), kl, strconv.Itoa(r.Flips), tps)
+		cols = append(cols, ladderCols(r)...)
 		fmt.Fprintln(tw, strings.Join(cols, "\t"))
 	}
 	if err := tw.Flush(); err != nil {
@@ -180,6 +187,25 @@ func hostClasses(out io.Writer, cfg *gateway.Config, args []string, now time.Tim
 		}
 	}
 	return nil
+}
+
+// ladderCols are r's ladder inputs as the CLI shows them: the largest account's share (never which one),
+// the established accounts, the median duty cycle, the long prompts and whether rung 1 is ready.
+func ladderCols(r hostclass.Row) []string {
+	largest, est, duty, rung := "-", "n/a", "n/a", "no"
+	if r.TopShare > 0 {
+		largest = fmt.Sprintf("%.0f%%", 100*r.TopShare)
+	}
+	if r.EstablishedKnown {
+		est = strconv.Itoa(r.Established)
+	}
+	if r.DutyKnown {
+		duty = fmt.Sprintf("%.1f%%", 100*r.DutyMedian)
+	}
+	if r.Rung1 {
+		rung = "ready"
+	}
+	return []string{largest, est, duty, pctOf(r.Long, r.Answers), rung}
 }
 
 func hostFileNote(hf *hostclass.HostFile) string {

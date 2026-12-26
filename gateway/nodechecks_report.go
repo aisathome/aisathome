@@ -256,16 +256,20 @@ func (r NodeCheckRow) Rules() string { return r.rules() }
 
 // ---------------------------------------------------------------- by host class (hostclass)
 
-// ReadHostAnswers sums the usage log r per node and model from since on, for the host classes: answers
-// that could earn credit, failed checks by rule, and every ok answer's speed.
-func ReadHostAnswers(r io.Reader, since time.Time) ([]hostclass.Answers, error) {
+// ReadHostAnswers sums the usage log r per node and model from since to until (both included; records the
+// gateway appends while it reads, after until, do not count), for the host classes: answers
+// that could earn credit, failed checks by rule, every ok answer's speed, and for the ladder's inputs the
+// answers with a long prompt (recordTokens), the first answer's time and the hours answered in.
+func ReadHostAnswers(r io.Reader, since, until time.Time) ([]hostclass.Answers, error) {
 	type key struct{ node, model string }
 	by := map[key]*hostclass.Answers{}
+	hours := map[key]map[int64]bool{}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	for sc.Scan() {
 		var rec usageRecord
-		if json.Unmarshal(sc.Bytes(), &rec) != nil || rec.Node == "" || rec.Time.Before(since) || !credited(rec.Outcome) {
+		if json.Unmarshal(sc.Bytes(), &rec) != nil || rec.Node == "" || rec.Time.Before(since) || rec.Time.After(until) ||
+			!credited(rec.Outcome) {
 			continue
 		}
 		k := key{rec.Node, rec.Model}
@@ -273,11 +277,22 @@ func ReadHostAnswers(r io.Reader, since time.Time) ([]hostclass.Answers, error) 
 		if a == nil {
 			a = &hostclass.Answers{Node: rec.Node, Model: rec.Model, ByRule: map[string]int{}}
 			by[k] = a
+			hours[k] = map[int64]bool{}
 		}
 		if rec.Operator != "" {
 			a.Operator = rec.Operator
 		}
 		a.Answers++
+		if p, _ := recordTokens(rec); p > hostclass.LongPromptTokens {
+			a.Long++
+		}
+		if a.First.IsZero() || rec.Time.Before(a.First) {
+			a.First = rec.Time
+		}
+		if h := hostclass.HourOf(rec.Time); !hours[k][h] {
+			hours[k][h] = true
+			a.Hours = append(a.Hours, h)
+		}
 		if len(rec.Checks) > 0 {
 			a.Failed++
 			for _, c := range rec.Checks {

@@ -1250,12 +1250,27 @@ reference (recorded on one CUDA card) or trips the answer checks is read per **h
 (node, pilot, without an account), the model name and the file its tier pins (`node/setup/tiers.json`), the
 backend, the OS family, the card's memory band, the card and the engine build (else a BOINC app version, else
 the node software's version). The **cell** is the first five. Per class: hosts (a pilot's connector host, so
-one machine's pilots count once), nodes, accounts (of account nodes and pilots; a node without an account or a
-config token has none), answers that could earn credit, failed checks by rule, the nodes' model-check verdicts
+one machine's pilots count once), nodes, accounts (of account nodes and pilots, by an id in the form the gateway
+issues; a node without an account or a config token has none, whatever its name), answers that could earn credit, failed checks by rule, the nodes' model-check verdicts
 (pass, suspect, fail; unknown for a node with answers and no complete check), the checks in their windows with
 the largest and median KL of those that measured one (a check whose answers had no usable logprobs failed
 without a KL) and the confident flips, and the output tok/s of ok answers (median, 10th percentile, slowest).
 The page keeps a node's counts for its latest four models.
+
+Each row also shows the **ladder's inputs**, observe only. A check that compares a cell's accounts with each
+other can lean on the cell only as far as it has independent accounts, so it would climb a ladder per cell, each
+rung asking more of the cell's accounts; these are the numbers such a ladder reads. Nothing enforces a rung, and
+no route, credit or hold reads them. Per row, over the accounts with answers in it (an anonymous node or a config
+token is none, as for the account count): the largest single account's share of the row's answers (never which
+account it is); the **established** accounts, whose first answer in the span read lies 30 days or more before
+its end (not known over a span shorter than 31 days); the median over the accounts of the **duty cycle**, the
+share of the span's hours in which the account answered at least once (an account's nodes in the row together);
+the answers to prompts over 80,000 tokens (the gateway's count, else the node's); and whether **rung 1** is
+ready, at two accounts with answers (`hostclass.Rung1Accounts`). The operations page reads them since the
+gateway started, the duty cycle over at most the last 32 days (a bit per node, model and hour), and leaves the established
+accounts out: its counts per node can be dropped as pilots come and go, so an account could show as new.
+`accounts host-classes` reads them all from the usage log over its days (`accounts host-classes 31` or more for
+the established accounts).
 
 A class is **reported, never checked**, and is for reading only: it chooses no verifier, limit, route or
 credit, and nothing may be built on it that does. The gateway knows only what nodes announce: the model name
