@@ -64,7 +64,7 @@ func (a *Agent) watch(ctx context.Context, serve func(context.Context) error) er
 		}
 		a.mu.Lock()
 		dead := a.now().Sub(a.linkAt)
-		exempt := a.ps.Paused || a.away
+		exempt := a.pausedLocked() || a.away
 		a.mu.Unlock()
 		if exempt || dead < a.cfg.Watchdog {
 			continue

@@ -296,11 +296,26 @@ prompts from RAM or VRAM while they are being served.
 | Pause and free the GPU | the local UI's **Stop and free the GPU**, or `sudo systemctl stop aisathome-node aisathome-llama` (start again: `sudo systemctl start aisathome-llama aisathome-node`) |
 | Resume | `sudo systemctl start aisathome-llama aisathome-node` |
 | Logs | `journalctl -u aisathome-node -u aisathome-llama -f` |
-| Update | `sudo ./install.sh --keep-token` from the new bundle (below) |
+| Update | automatic (below); by hand: `sudo ./install.sh --keep-token` from the new bundle |
+| Automatic updates | `sudo aisathome-node updater status`, `off`, `on`, or `now` (install the latest at once) |
 | Roll back the last update | `sudo aisathome-node-rollback` (below) |
 | Remove | `sudo aisathome-node-uninstall` (keeps the model; `--purge` removes it too), or the local UI's **Uninstall** |
 
-**Update:** unpack the new release's bundle and run its `install.sh` (`--keep-token` in a
+**Automatic updates:** `aisathome-node-updater.service` (root: it runs a release's own
+`install.sh`) asks the node's gateway every 6 hours for the latest release. A newer one whose
+`MANIFEST` is signed by a release key, unexpired, and pins the same models as the installed release
+is installed at a random time within 4 hours (the bundle for the installed engine's cards, checked
+against the manifest): the agent stops taking requests and finishes the ones in flight (at most 15
+minutes; not the pause switch), the bundle's `install.sh --keep-token` runs as a transient unit
+(output in `/var/lib/aisathome-node-updater/install.log`), and the new agent runs the speed test and
+must connect within 30 minutes, or the updater runs `aisathome-node-rollback` and does not install
+that release on its own again (`updater now` tries it again). The updater then restarts from the
+release installed. It waits while `aisathome-node` is stopped, and stays off in containers.
+`sudo aisathome-node updater off` turns it off; the setting is in
+`/var/lib/aisathome-node-updater/auto-update.conf` (`min_tps=<n>` there raises the speed test's bar,
+to test a rollback). Its log: `journalctl -u aisathome-node-updater`.
+
+**Update by hand:** unpack the new release's bundle and run its `install.sh` (`--keep-token` in a
 script). It keeps the token, the node id, the gateway and the
 model (checked again, about a minute), replaces the binaries and units and restarts the
 node. Without systemd (a container), stop the two processes, swap the bundle directory for

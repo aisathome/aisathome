@@ -213,6 +213,30 @@
 		if (url) notes.href = url;
 	}
 
+	// Automatic updates (the updater's status file, node/updater): on or off, what it plans, the last
+	// update's outcome. Text only.
+	const str = (v) => (typeof v === 'string' ? v : '');
+	const when = (t) => {
+		const d = new Date(t);
+		return Number.isNaN(d.getTime()) ? '' : d.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+	};
+	function autoUpdate(u) {
+		const p = $('auto-update');
+		p.hidden = !u;
+		if (!u) return;
+		let t;
+		if (str(u.busy)) t = `Updating: ${str(u.busy)}.`;
+		else if (!u.enabled) t = `Automatic updates are off${str(u.off) ? `: ${str(u.off)}` : ''}.`;
+		else if (u.scheduled && str(u.scheduled.version)) t = `Automatic updates are on: ${str(u.scheduled.version)} installs by itself at about ${when(u.scheduled.at)}.`;
+		else if (str(u.waiting)) t = `Automatic updates are on; not installed by itself: ${str(u.waiting)}.`;
+		else t = 'Automatic updates are on.';
+		const l = u.last;
+		if (l && str(l.to)) {
+			t += l.ok ? ` Last update: ${str(l.to)}, ${when(l.at)}.` : ` The update to ${str(l.to)} failed: ${str(l.text)}.`;
+		}
+		p.textContent = t;
+	}
+
 	function showCommand(cmd, label) {
 		$('restart-cmd-label').textContent = label || 'Restart the engine yourself:';
 		$('restart-cmd-text').textContent = cmd;
@@ -228,7 +252,7 @@
 		$('slots-used').textContent = s.slots_in_use;
 		$('slots-total').textContent = s.slots_total;
 		$('slots-bar').style.width = s.slots_total > 0 ? `${(100 * s.slots_in_use) / s.slots_total}%` : '0';
-		$('slots-note').textContent = s.paused ? 'Paused: no new requests.' : '';
+		$('slots-note').textContent = s.paused ? 'Paused: no new requests.' : s.updating ? 'Paused for an update: no new requests.' : '';
 		$('models').replaceChildren(...(s.models || []).map((m) => {
 			const li = el('li');
 			li.append(el('span', 'name', m.name), document.createTextNode(
@@ -243,6 +267,7 @@
 		controls(s);
 		anon(s.anonymous, s);
 		release(s.release);
+		autoUpdate(s.updates);
 	}
 
 	async function refresh() {

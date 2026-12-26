@@ -95,9 +95,11 @@ func (c *Counters) add(u protocol.Usage) {
 
 // Status is a snapshot of the agent for the local UI.
 type Status struct {
-	State          string     `json:"state"`
-	Connected      bool       `json:"connected"`
-	Paused         bool       `json:"paused"`
+	State     string `json:"state"`
+	Connected bool   `json:"connected"`
+	Paused    bool   `json:"paused"`
+	// Updating: no new requests while the updater installs a release (Agent.SetUpdateHold).
+	Updating       bool       `json:"updating,omitempty"`
 	Engine         string     `json:"engine"`
 	NodeID         string     `json:"node_id"`
 	Gateway        string     `json:"gateway"`    // host of the gateway URL
@@ -317,6 +319,54 @@ func (a *Agent) Pause() { a.setPaused(true) }
 // Resume takes requests again.
 func (a *Agent) Resume() { a.setPaused(false) }
 
+// pausedLocked: no new requests, by the volunteer's switch or for an update.
+func (a *Agent) pausedLocked() bool { return a.ps.Paused || a.updateHold }
+
+// SetUpdateHold takes no new requests while on, for an update (package updater): the gateway is told at
+// once, as for a pause, and requests in flight finish. It is not the volunteer's pause switch: it is not
+// saved, and the switch is as it was when the hold ends.
+func (a *Agent) SetUpdateHold(on bool) {
+	a.mu.Lock()
+	if a.updateHold == on {
+		a.mu.Unlock()
+		return
+	}
+	a.updateHold = on
+	a.linkAt = a.now() // the watchdog counts from here
+	if on {
+		a.eventLocked("paused", "for an update")
+	} else {
+		a.eventLocked("resumed", "update hold ended")
+	}
+	push := a.push
+	a.mu.Unlock()
+	a.save() // the events
+	if push != nil {
+		go push()
+	}
+}
+
+// InFlight is the number of requests being served.
+func (a *Agent) InFlight() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.cancels)
+}
+
+// Connected reports whether the agent has a session with its gateway.
+func (a *Agent) Connected() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.connected
+}
+
+// EngineHealthy reports whether the engine answered its last health check.
+func (a *Agent) EngineHealthy() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.engine == EngineHealthy
+}
+
 func (a *Agent) setPaused(p bool) {
 	a.mu.Lock()
 	if a.ps.Paused == p {
@@ -440,6 +490,7 @@ func (a *Agent) Status() Status {
 	s := Status{
 		Connected:  a.connected,
 		Paused:     a.ps.Paused,
+		Updating:   a.updateHold,
 		Engine:     a.engine,
 		NodeID:     a.cfg.NodeID,
 		Gateway:    gatewayHost(a.cfg.GatewayURL),
@@ -477,7 +528,7 @@ func (a *Agent) Status() Status {
 		s.SlotsTotal += m.Slots
 	}
 	switch {
-	case a.ps.Paused:
+	case a.pausedLocked():
 		s.State = StatePaused
 	case !a.connected:
 		s.State = StateDisconnected

@@ -105,9 +105,13 @@ why, usually other GPU work or locked clocks.
 
 ## Update and uninstall
 
-- **Update:** download the newer installer ([check it](#check-the-download) if you like) and
-  run it over the old one. It keeps the settings and the token, the local password and the node's state.
-- **Uninstall:** Settings → Apps → **AIs@home node** → Uninstall. It removes the service and
+- **Update:** the node updates itself: a second service, **AIs@home node updater**, installs new
+  releases checked against the project's release key, at a random time within a few hours, and rolls
+  back one that does not work ([automatic updates](/node/update/#automatic-updates): how to see what it
+  did, turn it off or roll back yourself). By hand: download the newer installer
+  ([check it](#check-the-download) if you like) and run it over the old one. It keeps the settings and
+  the token, the local password and the node's state.
+- **Uninstall:** Settings → Apps → **AIs@home node** → Uninstall. It removes both services and
   the program and asks whether to delete the data folder (the model and settings).
 
 ## Tested so far

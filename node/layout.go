@@ -10,6 +10,10 @@ import "strings"
 // service on Windows.
 const ServiceName = "aisathome-node"
 
+// UpdaterServiceName is the Windows updater's service (aisathome-node updater run, as LocalSystem: the
+// node's own service has no right to run an installer).
+const UpdaterServiceName = "aisathome-node-updater"
+
 // Layout is the agent's default files. Empty fields have no default.
 type Layout struct {
 	Config       string // the config file (-config)

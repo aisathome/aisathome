@@ -65,8 +65,9 @@ draft (files, sizes, `BUILD-INFO`, generated notes). Tags with a `-` (for exampl
 **Sign the manifest, then publish.** The draft also carries `MANIFEST`, unsigned: the release's
 version, the SHA-256 and size of its `SHA256SUMS` and of each platform's installer, the model pins and
 an expiry 180 days on (`node/manifest`). The installer's `--node-release` installs only a release whose
-`MANIFEST` is signed by a release key, and later the one-line install and the node's updater do too: a
-published release without `MANIFEST.sig` cannot be installed that way. The maintainer signs it on the
+`MANIFEST` is signed by a release key, the node's updater too (and later the one-line install): a
+published release without `MANIFEST.sig` cannot be installed that way, and no node updates to it on its
+own. The maintainer signs it on the
 machine that holds the offline key (one manual run a release; no key is in CI or on a server). The
 maintainer's signing command does these steps; by hand they are:
 
@@ -89,6 +90,36 @@ proves nothing, it may have been replaced with the manifest), then
 `go run ./node/manifest/write-manifest -renew MANIFEST` (a new
 `expires`), sign it as above (remove the old `MANIFEST.sig` first: `ssh-keygen` does not overwrite it),
 and `gh release upload --clobber <tag> MANIFEST MANIFEST.sig`.
+
+**What the updater does with a published release** (`node/updater`): every standalone node (installed
+with the Linux or the Windows installer; not BOINC tasks or containers) sees the gateway's latest release
+within 6 hours and installs it at a random time within 4 hours after that, so within about 10 hours of
+publishing most nodes run it. A release that pins another model, or carries a `flag` line the installed
+updater does not know, is not installed on its own (the local page asks for an update by hand). A node
+whose new release fails its speed test or does not connect within 30 minutes rolls back and does not try
+that release again. **Stopping a bad release:** edit it on GitHub into a pre-release (the gateway serves
+only the latest stable release, within about 15 minutes): nodes that have not installed it yet do not; to
+replace it, publish a fix with a higher version.
+
+**The automatic update on both systems.** Before a release that changes the updater, the installers or
+how the node starts, and at least once after the updater first ships, check an automatic update and a
+rollback on a Linux node and a Windows node that run the release before (the updater's own "now" takes a
+tag, so two signed pre-releases do for a test before the stable release). On each, as root (Linux) or in
+an administrator's terminal (Windows, `& "$env:ProgramFiles\AIsAtHome\aisathome-node.exe"` for
+`aisathome-node`):
+
+1. The rollback: add `min_tps=1000` to the updater's settings (`/var/lib/aisathome-node-updater/auto-update.conf`;
+   `updates\auto-update.conf` in the program folder on Windows), then `aisathome-node updater now <tag>`.
+   Within about 30 minutes `aisathome-node updater status` must say the update failed (the speed test)
+   and was rolled back, `aisathome-node -version` print the release before, and the node be connected.
+2. The update: remove that line, `aisathome-node updater now <tag>` again. `updater status` must say the
+   last update worked, `-version` print the new release, and the node be connected, its token, node id
+   and settings kept.
+3. Restart the updater's service (`systemctl restart aisathome-node-updater`; the Services window on
+   Windows): it installs nothing again, and the local page shows "Automatic updates are on".
+
+The logs: `journalctl -u aisathome-node-updater` and `/var/lib/aisathome-node-updater/install.log`;
+`updates\updater.log` and `updates\update-setup.log` in the program folder on Windows.
 
 **Release notes:** on the release branch, `python3 scripts/changelog.py fold v0.7.0` (add
 `--dry-run` to see the result first) moves whatever is under Unreleased in `CHANGELOG.md` and

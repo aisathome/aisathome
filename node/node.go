@@ -47,9 +47,12 @@ type Config struct {
 	// TokenGateway is the gateway that issued Token, recorded wherever a token is written (token.env's
 	// AISATHOME_TOKEN_GATEWAY, or here beside an inline token). The agent refuses to start when it is
 	// missing or not GatewayURL: a token is never sent to another gateway than its issuer (package nodeconf).
-	TokenGateway string               `json:"token_gateway,omitempty"`
-	Upstream     string               `json:"upstream"` // local engine, e.g. http://127.0.0.1:8000
-	Models       []protocol.ModelInfo `json:"models"`
+	TokenGateway string `json:"token_gateway,omitempty"`
+	Upstream     string `json:"upstream"` // local engine, e.g. http://127.0.0.1:8000
+	// ExtraFeatures are sent in hello after protocol.Features(): what only this node does
+	// (protocol.FeatureAutoUpdate).
+	ExtraFeatures []string             `json:"-"`
+	Models        []protocol.ModelInfo `json:"models"`
 	// UpstreamKey is the engine's API key, sent as a bearer token on every request to it (the BOINC
 	// pilot starts llama-server with a key of its own for each run). "" = none. Never written out.
 	UpstreamKey string `json:"-"`
@@ -133,6 +136,8 @@ type Agent struct {
 	left        bool                // Leave was called: Run returns instead of reconnecting
 	held        bool                // the engine is stopped on request (StopEngine) until StartEngine or RestartEngine
 	engine      string
+	// updateHold: the updater asked for no new requests (SetUpdateHold); not saved, unlike ps.Paused.
+	updateHold  bool
 	started     time.Time
 	lastRestart time.Time
 	push        func() // sends a heartbeat now; nil while disconnected
@@ -434,7 +439,7 @@ func (a *Agent) session(ctx context.Context) error {
 	}
 
 	if err := send(protocol.Msg{Type: protocol.TypeHello, NodeID: a.cfg.NodeID, Protocol: protocol.LegacyVersion,
-		ProtocolVersion: protocol.Version, Agent: AgentVersion(), Models: a.cfg.Models, Features: protocol.Features()}); err != nil {
+		ProtocolVersion: protocol.Version, Agent: AgentVersion(), Models: a.cfg.Models, Features: append(protocol.Features(), a.cfg.ExtraFeatures...)}); err != nil {
 		return err
 	}
 	var welcome protocol.Msg
@@ -458,7 +463,7 @@ func (a *Agent) session(ctx context.Context) error {
 	defer stop()
 	heartbeat := func() error {
 		a.mu.Lock()
-		m := protocol.Msg{Type: protocol.TypeHeartbeat, Active: len(a.cancels), Paused: a.ps.Paused}
+		m := protocol.Msg{Type: protocol.TypeHeartbeat, Active: len(a.cancels), Paused: a.pausedLocked()}
 		a.mu.Unlock()
 		return send(m)
 	}
@@ -476,7 +481,7 @@ func (a *Agent) session(ctx context.Context) error {
 	a.leave = func() { stopCause(errEngineStopped) } // the session's end closes the connection
 	a.closer = func(reason string) { c.Close(websocket.StatusGoingAway, reason) }
 	a.eventLocked("connected", welcome.GatewayID)
-	paused := a.ps.Paused
+	paused := a.pausedLocked()
 	a.mu.Unlock()
 	a.kickSelf() // a node without an account: its panel follows the gateway's view of this connection at once
 	a.save()
@@ -542,7 +547,7 @@ func (a *Agent) session(ctx context.Context) error {
 		switch m.Type {
 		case protocol.TypeRequest:
 			a.mu.Lock()
-			if a.ps.Paused { // the gateway did not know yet (or predates "paused"): it retries elsewhere
+			if a.pausedLocked() { // the gateway did not know yet (or predates "paused"): it retries elsewhere
 				a.mu.Unlock()
 				go send(protocol.Msg{Type: protocol.TypeError, ReqID: m.ReqID, Error: ErrPausedMsg, Code: protocol.CodePaused})
 				continue
