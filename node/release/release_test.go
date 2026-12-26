@@ -275,3 +275,16 @@ func TestCache(t *testing.T) {
 		t.Fatalf("defaults: %v %v", d.ttl, d.retry)
 	}
 }
+
+func TestValidTag(t *testing.T) {
+	for _, s := range []string{"v1.2.3", "v0.13.0-rc.1", "v0.13.0-rc1"} {
+		if !ValidTag(s) {
+			t.Errorf("%q refused", s)
+		}
+	}
+	for _, s := range []string{"", "1.2.3", "v1.2", "v01.2.3", "v1.2.3-", "v1.2.3/../x", "latest"} {
+		if ValidTag(s) {
+			t.Errorf("%q accepted", s)
+		}
+	}
+}

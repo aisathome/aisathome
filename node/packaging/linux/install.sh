@@ -37,9 +37,10 @@
 # --anonymous does that without asking. A node token instead (advanced, and for scripts) is
 # read from stdin, never from argv: --token-stdin (pasted, hidden, at a terminal), or
 # cat token.txt | sudo ./install.sh ...
-# Updating: run the new bundle's install.sh. An installed token for the same gateway is kept
-# without asking (--keep-token: also from a script), and a generated node.json keeps the
-# installed node id and gateway URL unless --node-id or --gateway-url is given.
+# Updating: the node updates itself (aisathome-node-updater.service), or run the new bundle's
+# install.sh. An installed token for the same gateway is kept without asking (--keep-token: also
+# from a script), and a generated node.json keeps the installed node id and gateway URL unless
+# --node-id or --gateway-url is given.
 #
 # What it touches:
 #   /opt/aisathome-node/            binaries and llama.cpp shared libraries (root-owned): one folder per
@@ -48,6 +49,8 @@
 #   /var/lib/aisathome-node/models  the model (moved or downloaded; owned by aisathome)
 #   /etc/aisathome-node/            node.json (root:aisathome 0640), token.env (root 0600)
 #   /etc/systemd/system/aisathome-{llama,node}.service
+#   /etc/systemd/system/aisathome-node-updater.service, /var/lib/aisathome-node-updater/: the updater
+#                                   (automatic updates, on by default: sudo aisathome-node updater off|on)
 #   local UI: see the "Local node UI" section below (UI_PORT=<port>|off, default 7381)
 # Nothing listens on a public port: llama-server and the node's local UI bind 127.0.0.1, and
 # the node only dials out.
@@ -1781,10 +1784,37 @@ $sandbox
 WantedBy=multi-user.target
 UNIT
 
+# The updater (aisathome-node updater run; node/updater): root, as it runs a release's own install.sh. It
+# installs only a release whose MANIFEST is signed by a release key, at a random time within a few hours,
+# and rolls back one that does not work. `sudo aisathome-node updater off` turns it off (kept across
+# installs, in its own folder).
+cat > /etc/systemd/system/aisathome-node-updater.service <<UNIT
+[Unit]
+Description=AIs@home node updater (new releases, checked against the release key)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Only a release that has the updater runs it (after a rollback to an older one, the unit stays stopped until
+# a newer install starts it again; an older program would take "updater run" for the agent's own flags).
+ExecStart=/bin/sh -c '/opt/aisathome-node/bin/aisathome-node -features | grep -qx updater && exec /opt/aisathome-node/bin/aisathome-node updater run; echo "this release has no updater"; exit 75'
+# After an update it exits, and starts again from the release now installed.
+Restart=always
+RestartPreventExitStatus=75
+RestartSec=30
+Nice=10
+StateDirectory=aisathome-node-updater
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
 node_ui_install
 systemctl daemon-reload
 systemctl enable --now aisathome-node-watchdog.timer
 systemctl enable aisathome-node-sleep.service
+systemctl enable aisathome-node-updater.service
 started="$(date '+%Y-%m-%d %H:%M:%S')"
 # The agent stays stopped until the speed test is done, so no request reaches the node during
 # it (PartOf would otherwise restart a running agent along with llama-server).
@@ -1823,6 +1853,9 @@ if [[ -s /etc/aisathome-node/token.env ]]; then
   sleep 3
   systemctl --no-pager --lines=3 status aisathome-node | tail -3
   if systemctl is-active --quiet aisathome-node; then release_passed; fi
+  # The updater from this release; not when it runs this install (it restarts itself once it has checked
+  # the new release, AISATHOME_UPDATER).
+  [[ "${AISATHOME_UPDATER:-}" = 1 ]] || systemctl restart aisathome-node-updater.service
 else
   systemctl stop aisathome-llama  # no token: free the GPU until the node is linked
   [[ $at_boot = 0 ]] || echo "Start at boot: not turned on, as the node has no token yet. Once it is linked or registered: sudo systemctl enable aisathome-llama aisathome-node" >&2
