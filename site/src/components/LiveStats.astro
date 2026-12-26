@@ -1,30 +1,23 @@
 ---
 // Live network strip: fetches the gateway's public /v1/stats (same origin) and shows nodes
 // online, and requests and tokens processed since the network started. It stays hidden until real numbers arrive and
-// hides again on any failure: never dashes, zeros-by-default or error text. A page may put something of its own
-// beside the time of the numbers (slot "aside"; the home page's newest dev log post); it hides with the strip.
-interface Props { class?: string }
-const { class: cls } = Astro.props;
-const aside = Astro.slots.has('aside');
+// hides again on any failure: never dashes, zeros-by-default or error text. With `today` (the home page) it also shows
+// the tokens processed today (UTC), when the gateway sends them.
+interface Props { class?: string; today?: boolean }
+const { class: cls, today = false } = Astro.props;
 ---
 <section class:list={['live-stats not-content', cls]} data-live-stats hidden aria-label="The network right now">
 	<p class="live-head"><span class="live-dot" aria-hidden="true"></span><span>Live</span></p>
 	<dl class="live-list">
 		<div class="live-item"><dt>Nodes online</dt><dd data-stat="nodes"></dd></div>
 		<div class="live-item"><dt>Requests served</dt><dd data-stat="requests"></dd></div>
+		{today && <div class="live-item" data-stat-today hidden><dt>Tokens today</dt><dd data-stat="tokens_today"></dd></div>}
 		<div class="live-item">
 			<dt>Tokens processed</dt><dd data-stat="tokens"></dd>
 			<dd class="live-note" data-stat-note>on consumer GPUs with open models, not OpenAI, Anthropic or Google</dd>
 		</div>
 	</dl>
-	{aside ? (
-		<div class="live-side">
-			<slot name="aside" />
-			<p class="live-updated">Updated <time data-stat="updated"></time> UTC</p>
-		</div>
-	) : (
-		<p class="live-updated">Updated <time data-stat="updated"></time> UTC</p>
-	)}
+	<p class="live-updated">Updated <time data-stat="updated"></time> UTC</p>
 </section>
 
 <script>
@@ -47,9 +40,14 @@ const aside = Astro.slots.has('aside');
 				const at = new Date(d?.updated);
 				if (![nodes, req, tok].every(ok) || Number.isNaN(at.getTime())) return hide();
 				const hhmm = `${String(at.getUTCHours()).padStart(2, '0')}:${String(at.getUTCMinutes()).padStart(2, '0')}`;
-				const vals: Record<string, string> = { nodes: liveNumber(nodes), requests: liveNumber(req), tokens: liveNumber(tok), updated: hhmm };
+				// Today so far (UTC), prompt and answer together, as the total counts them; shown only where a page asks.
+				const day = [d?.today?.prompt_tokens, d?.today?.completion_tokens];
+				const dayTok = day.every(ok) ? day[0] + day[1] : null;
+				const vals: Record<string, string> = { nodes: liveNumber(nodes), requests: liveNumber(req), tokens: liveNumber(tok), updated: hhmm, tokens_today: dayTok === null ? '' : liveNumber(dayTok) };
 				boxes.forEach((b) => {
-					b.querySelectorAll<HTMLElement>('[data-stat]').forEach((el) => (el.textContent = vals[el.dataset.stat ?? '']));
+					b.querySelectorAll<HTMLElement>('[data-stat]').forEach((el) => (el.textContent = vals[el.dataset.stat ?? ''] ?? ''));
+					const t = b.querySelector<HTMLElement>('[data-stat-today]');
+					if (t) t.hidden = dayTok === null;
 					b.querySelector('time')!.dateTime = at.toISOString();
 					b.hidden = false;
 				});
@@ -63,7 +61,7 @@ const aside = Astro.slots.has('aside');
 </script>
 
 <style>
-	.live-stats[hidden] { display: none !important; }
+	.live-stats[hidden], .live-stats [hidden] { display: none !important; }
 	.live-list, .live-list dd { margin: 0; }
 	/* Items stay top-aligned when one carries a note, so the numbers share a line. */
 	.live-list { align-items: flex-start; }

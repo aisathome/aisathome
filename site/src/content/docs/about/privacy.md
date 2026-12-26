@@ -117,7 +117,7 @@ else.
 connected, what it served (as for any node), holds and model-check results. No name, email address or account. Your IP
 address is used in memory to limit registrations and nodes per address, and is not stored.
 
-**Your username, if you set one, is public**, together with your credit: on the [leaderboard](/network/) and in our
+**Your username, if you set one, is public**, together with your credit: on the [leaderboard](/leaderboard/) and in our
 statistics files in BOINC's format, which other sites can copy. It also names your nodes on the proof pages, where they
 say which GPU served each task. Without a username you appear in totals only, and your nodes are not named.
 

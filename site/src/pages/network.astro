@@ -1,10 +1,10 @@
 ---
-// The network page: the live strip, the daily history, the network's pressure and the credit leaderboard. All read
+// The network page: the live strip, the daily history, the network's pressure and the credit totals. All read
 // the gateway's public statistics (same origin: /v1/stats, /v1/stats/history, /v1/stats/pressure and /v1/stats/credit)
 // and stay hidden until real numbers arrive; on any failure they hide again: never dashes,
 // zeros-by-default or error text. A history chart needs at least two days with its numbers.
-// Names come only from volunteers who set a username (their consent to appear); they are
-// written with textContent, never as HTML.
+// Totals only: the volunteers by name are on /leaderboard/ (pages/leaderboard.astro). What the gateway sends as text
+// (a correction's reason) is written with textContent, never as HTML.
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import LiveStats from '../components/LiveStats.astro';
 ---
@@ -18,8 +18,8 @@ import LiveStats from '../components/LiveStats.astro';
 >
 	<p>
 		Volunteers’ GPUs earn <a href="/node/credit/">credit</a> for the answers they compute for
-		other people: recognition in BOINC’s unit, not money. Only volunteers who chose a username
-		are listed by name; everyone else counts in the totals.
+		other people: recognition in BOINC’s unit, not money. This page has the network’s totals; the
+		volunteers by name are on the <a href="/leaderboard/" data-network-leaderboard="lead">leaderboard</a>.
 	</p>
 
 	<LiveStats class="net-live" />
@@ -178,42 +178,32 @@ import LiveStats from '../components/LiveStats.astro';
 		<p class="history-note">Updated <time data-pressure-updated></time> UTC.</p>
 	</section>
 
-	<section class="board not-content" data-credit-board hidden aria-labelledby="board-title">
+	<section class="board not-content" data-credit-board hidden aria-labelledby="credit-title">
+		<h2 id="credit-title">Credit</h2>
 		<dl class="board-sums">
 			<div><dt>Credit in total</dt><dd data-sum="total"></dd></div>
 			<div><dt>Credit today (UTC)</dt><dd data-sum="today"></dd></div>
 			<div><dt>Volunteers with credit</dt><dd data-sum="volunteers"></dd></div>
 			<div><dt>Nodes with credit</dt><dd data-sum="nodes"></dd></div>
 		</dl>
-		<h2 id="board-title">Top volunteers</h2>
-		<div class="board-wrap">
-			<table>
-				<thead>
-					<tr>
-						<th scope="col">#</th>
-						<th scope="col">Volunteer</th>
-						<th scope="col" class="num">Credit</th>
-						<th scope="col" class="num">Today</th>
-						<th scope="col" class="num">Recent average a day</th>
-						<th scope="col" class="num">Nodes</th>
-					</tr>
-				</thead>
-				<tbody data-rows></tbody>
-			</table>
-		</div>
-		<p class="board-empty" data-empty hidden>No volunteer has chosen a username yet.</p>
 		<p class="board-note" data-anon hidden></p>
 		<p class="board-note" data-maint hidden></p>
 		<ul class="board-note" data-corrections hidden></ul>
 		<p class="board-note">Updated <time data-updated></time> UTC.</p>
 	</section>
 
+	{/* id="board-title": where the list of volunteers was; older links to it land here. */}
+	<p class="board-moved not-content" id="board-title" data-network-leaderboard="moved">
+		<strong>Looking for the top volunteers?</strong> They have their own page now:{' '}
+		<a href="/leaderboard/">the leaderboard <span aria-hidden="true">→</span></a>
+	</p>
+
 	<h2>Statistics files</h2>
 	<p>
 		The same credit is published in BOINC’s statistics format at
 		<a href="/stats/"><code>/stats/</code></a> (<code>tables.xml</code>, <code>user.gz</code>,
 		<code>host.gz</code>, <code>team.gz</code>), rebuilt at most once an hour, with named volunteers
-		only. There are no cross-project ids (CPIDs) yet, so Gridcoin cannot use it.
+		only.
 	</p>
 </StarlightPage>
 
@@ -619,28 +609,11 @@ import LiveStats from '../components/LiveStats.astro';
 				const d = await res.json();
 				const at = new Date(d?.updated);
 				const sums = { total: d?.total?.credit, today: d?.total?.today, volunteers: d?.volunteers?.count, nodes: d?.nodes?.with_credit };
-				if (!Object.values(sums).every(ok) || !Array.isArray(d?.top) || Number.isNaN(at.getTime())) return hide();
-				const rows = d.top.filter((r) => typeof r?.name === 'string' && [r.rank, r.total_credit, r.today, r.recent_average, r.nodes].every(ok));
+				if (!Object.values(sums).every(ok) || Number.isNaN(at.getTime())) return hide();
 				box.querySelectorAll('[data-sum]').forEach((el) => {
 					el.textContent = fmt(sums[el.dataset.sum]);
 					el.style.setProperty('--fit', `${Math.min(20, 180 / Math.max(1, el.textContent.length))}cqi`);
 				});
-				const body = box.querySelector('[data-rows]');
-				body.replaceChildren(
-					...rows.map((r) => {
-						const tr = document.createElement('tr');
-						[r.rank, r.name, fmt(r.total_credit), fmt(r.today), fmt(r.recent_average), r.nodes].forEach((v, i) => {
-							const td = document.createElement(i === 1 ? 'th' : 'td');
-							if (i === 1) td.scope = 'row';
-							if (i > 1) td.className = 'num';
-							td.textContent = String(v);
-							tr.append(td);
-						});
-						return tr;
-					}),
-				);
-				box.querySelector('table').hidden = rows.length === 0;
-				box.querySelector('[data-empty]').hidden = rows.length > 0;
 				const anon = box.querySelector('[data-anon]');
 				const a = d?.anonymous;
 				anon.hidden = !(ok(a?.count) && a.count > 0 && ok(a?.credit));
@@ -648,7 +621,7 @@ import LiveStats from '../components/LiveStats.astro';
 				const maint = box.querySelector('[data-maint]');
 				const m = d?.maintainer;
 				maint.hidden = !(ok(m?.credit) && m.credit > 0 && ok(m?.nodes));
-				if (!maint.hidden) maint.textContent = `The maintainer’s own nodes: ${fmt(m.credit)} credit (in the totals, not in the list).`;
+				if (!maint.hidden) maint.textContent = `The maintainer’s own nodes: ${fmt(m.credit)} credit (in the totals, not on the leaderboard).`;
 				const corr = box.querySelector('[data-corrections]');
 				const cs = (Array.isArray(d?.corrections) ? d.corrections : []).filter(
 					(c) => typeof c?.credit === 'number' && Number.isFinite(c.credit) && typeof c?.reason === 'string' && !Number.isNaN(new Date(c?.time).getTime()),
@@ -767,7 +740,7 @@ import LiveStats from '../components/LiveStats.astro';
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: 1rem;
-		margin: 0 0 2rem;
+		margin: 0 0 1rem;
 	}
 	@container (min-width: 46rem) { .board-sums { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 	.board-sums div {
@@ -789,16 +762,12 @@ import LiveStats from '../components/LiveStats.astro';
 	}
 	.board-sums dt { margin-top: 0.35rem; font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--sl-color-gray-3); }
 	.board h2 { font-family: var(--font-display); text-transform: uppercase; color: var(--sl-color-white); margin: 0 0 0.75rem; }
+	/* The daily and pressure tables scroll sideways inside this, never the page. */
 	.board-wrap { overflow-x: auto; }
-	.board table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
-	/* Rows are built by the script, so their cells need :global (no scoped attribute). */
-	.board :global(:is(th, td)) { padding: 0.5rem 0.75rem 0.5rem 0; border-bottom: 1px solid var(--sl-color-gray-5); text-align: left; vertical-align: baseline; }
-	.board thead th { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--sl-color-gray-3); }
-	.board :global(tbody th) { font-weight: 600; color: var(--sl-color-white); overflow-wrap: anywhere; }
-	.board :global(.num) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-	.board :global(:is(th, td):last-child) { padding-right: 0; }
-	.board-note, .board-empty { margin: 0.75rem 0 0; font-size: 0.9rem; color: var(--sl-color-gray-3); }
+	.board-note { margin: 0.75rem 0 0; font-size: 0.9rem; color: var(--sl-color-gray-3); }
 	ul.board-note { padding-left: 1.25rem; }
 	ul.board-note[hidden] { display: none; }
-	.board table[hidden] { display: none; }
+	.board-moved { margin-block: 2rem; padding: 1rem 1.25rem; border-left: 4px solid var(--sl-color-accent); border-radius: 0.4rem; background: var(--b-surface); scroll-margin-top: 5rem; }
+	.board-moved strong { color: var(--sl-color-white); }
+	.board-moved a { font-weight: 600; color: var(--sl-color-accent-high); text-underline-offset: 3px; }
 </style>

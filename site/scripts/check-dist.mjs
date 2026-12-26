@@ -1,6 +1,6 @@
 // Checks the built site (dist/) in CI: internal links resolve, nothing loads from a third
-// party, the live network strip and the leaderboard start hidden (they show themselves
-// only with real data), and every page shares the theme choice with the account pages (the
+// party, the live network strip, the credit totals and the leaderboard start hidden (they show themselves
+// only with real data, and no volunteer's name is in the build), and every page shares the theme choice with the account pages (the
 // theme script runs before Starlight's). Also the dev log: drafts and the feed (below), and the Discord link.
 // And the science data: public fields only, matching the page and the home page. And what search
 // engines read: robots.txt, the sitemap, llms.txt, titles, descriptions, the share image, the JSON-LD.
@@ -64,8 +64,36 @@ else if (!/\shidden(\s|>|=)/.test(strip[0])) errors.push('index.html: the live s
 
 const network = readFileSync(join(dist, 'network', 'index.html'), 'utf8');
 const board = network.match(/<section[^>]*data-credit-board[^>]*>/);
-if (!board) errors.push('network/index.html: no leaderboard');
-else if (!/\shidden(\s|>|=)/.test(board[0])) errors.push('network/index.html: the leaderboard is not hidden before data arrives');
+if (!board) errors.push('network/index.html: no credit totals');
+else if (!/\shidden(\s|>|=)/.test(board[0])) errors.push('network/index.html: the credit totals are not hidden before data arrives');
+// The list of volunteers is on /leaderboard/ (and its first rows on the home page), not on the network page, which
+// links to it. Both tables are hidden and empty in the build: names come from the gateway only, so a username that
+// is cleared leaves with its next answer. The page links BOINC's own lists and teams, and says how to appear.
+if (/data-leaderboard[\s=>]|data-rows[\s=>]/.test(network)) errors.push('network/index.html: the list of volunteers is back (it is on /leaderboard/)');
+if (!/<a href="\/leaderboard\/"/.test(network)) errors.push('network/index.html: no link to /leaderboard/');
+if (!/id="board-title"/.test(network)) errors.push('network/index.html: no #board-title (older links to the list land there)');
+if (/cross-project/i.test(network)) errors.push('network/index.html: the sentence on cross-project ids is back');
+const boardFile = join(dist, 'leaderboard', 'index.html');
+const boardPage = existsSync(boardFile) ? readFileSync(boardFile, 'utf8') : '';
+if (!boardPage) errors.push('leaderboard/index.html: missing');
+for (const [name, text] of [['leaderboard/index.html', boardPage], ['index.html', home]]) {
+	if (!text) continue;
+	const box = text.match(/<div[^>]*data-leaderboard[^>]*>/);
+	if (!box) errors.push(`${name}: no leaderboard`);
+	else if (!/\shidden(\s|>|=)/.test(box[0])) errors.push(`${name}: the leaderboard is not hidden before data arrives`);
+	if (!/<tbody data-rows[^>]*>\s*<\/tbody>/.test(text)) errors.push(`${name}: the leaderboard has rows in the build (names come from the gateway only)`);
+}
+if (boardPage) {
+	const boinc = 'https://boinc.aisathome.org/aisathome/';
+	for (const href of [`${boinc}top_users.php`, `${boinc}top_hosts.php`, `${boinc}team.php`, '/network/', '/node/credit/']) {
+		if (!boardPage.includes(`<a href="${href}"`)) errors.push(`leaderboard/index.html: no link to ${href}`);
+	}
+	if (!/<p data-leaderboard-how[^>]*>(?:(?!<\/p>).)*<a href="https:\/\/[^"]+\/account"/s.test(boardPage)) errors.push('leaderboard/index.html: the line on how to appear does not link the account page');
+	if ((boardPage.match(/not money/g) ?? []).length !== 1) errors.push('leaderboard/index.html: says "not money" other than once');
+	if (/<nav class="top-links"[^>]*>(?:(?!<\/nav>).)*<a href="\/leaderboard\/"/s.test(boardPage)) errors.push('leaderboard/index.html: Leaderboard is in the header’s links (nav.json is the gateway’s list too)');
+}
+if (!/<a href="\/leaderboard\/" data-home-leaderboard/.test(home)) errors.push('index.html: the top volunteers do not link the leaderboard');
+if (!/<p[^>]*data-home-new-post[^>]*>(?:(?!<\/p>).)*<time datetime="\d{4}-\d\d-\d\d"(?:(?!<\/p>).)*<a href="\/devlog\/[^"]+\/"/s.test(home)) errors.push('index.html: no line naming the newest dev log post with its date');
 if (!/<section[^>]*data-live-stats[^>]*\shidden/.test(network)) errors.push('network/index.html: the live strip is not hidden before data arrives');
 
 // The dev log: unpublished posts only in a build with DEVLOG_DRAFTS=1 (staging), and the feed
@@ -114,7 +142,7 @@ else {
 	}
 }
 const homeLinks = home.match(/<p[^>]*data-home-community[^>]*>.*?<\/p>/s)?.[0] ?? '';
-for (const href of [boards, '/community/']) {
+for (const href of [boards, '/community/', '/leaderboard/']) {
 	if (!homeLinks.includes(`href="${href}"`)) errors.push(`index.html: no link to ${href} in the home page's community links`);
 }
 for (const f of html) {

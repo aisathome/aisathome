@@ -120,6 +120,7 @@ export default defineConfig({
 						{ label: 'Update your node', slug: 'node/update' },
 						{ label: 'About the binaries', slug: 'node/binaries' },
 						{ label: 'Credit', slug: 'node/credit' },
+						{ label: 'Leaderboard', link: '/leaderboard/' },
 					],
 				},
 				{

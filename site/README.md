@@ -80,11 +80,20 @@ the overview and the home page's line too; both need `site/dist`).
 What the site's pages say is checked in a browser here, against `site/dist` built from the fixed records (as CI's
 browser job builds it): `e2e/browser/test_site_pages.py` (the dev log, the privacy notice, the node docs, the footer,
 the about page, the live strip, the menu, the credit tiles), `test_site_tauceti.py` (the Tau Ceti page) and
-`test_site_network.py` (the network page's history and pressure). A change of a page's wording or structure changes its
+`test_site_network.py` (the network page's history and pressure) and `test_site_leaderboard.py` (the leaderboard, the
+home page's network, top volunteers and community blocks). A change of a page's wording or structure changes its
 test in the same pull request:
 
     cd site && npm ci && P2M_RECORDS=tests/fixtures/prove2me-records-2026-11-18.json npm run build
     cd ../e2e/browser && uv run --with-requirements requirements.txt pytest -q
+
+Leaderboard (`/leaderboard/`, `src/pages/leaderboard.astro`): the volunteers with an aisathome.org username, ranked by
+credit, read live from the gateway's public `/v1/stats/credit` (`src/components/VolunteerBoard.astro`,
+`src/data/leaderboard.ts`); the home page shows the first five. The gateway sends a name only for an account with a
+username, and no name is written into the build, so a cleared username leaves with the gateway's next answer. The
+page links BOINC's own top lists and teams, which stay on the BOINC site. The network page keeps the credit totals. It
+is in the docs sidebar, not in the menu (`src/data/nav.json`); `npm run check` checks all of this, and
+`e2e/browser/test_site_leaderboard.py` the pages in a browser.
 
 Proved theorems (`/science/prove2me/theorems/`; one page per accepted leaf at `/science/prove2me/theorems/<leaf>/`, and
 `theorems.json` and `<leaf>.json`): every proof prove2me accepted, the denominator and three costs, computed from the same

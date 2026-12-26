@@ -1,0 +1,134 @@
+---
+// The leaderboard's table: volunteers with an aisathome.org username, ranked by credit, from the gateway's public
+// /v1/stats/credit (same origin; src/data/leaderboard.ts reads it). /leaderboard/ shows every row the gateway sends,
+// the home page the first five (`limit`). Like the live strip it stays hidden until real numbers arrive and hides
+// again on any failure: never dashes, zeros-by-default or error text.
+// No name is in the build: a username that its owner clears leaves the page with the gateway's next answer, which a
+// copy written into the HTML would not. Without JavaScript the page says where the same numbers are (the slot).
+// Names come from users: every cell is written with textContent, never as HTML.
+// SPDX-License-Identifier: Apache-2.0
+import { COLUMNS } from '../data/leaderboard';
+
+interface Props {
+	/** Show the first rows only. */
+	limit?: number;
+	/** The line on volunteers who are counted and not named. */
+	anonymous?: boolean;
+	class?: string;
+}
+const { limit, anonymous = false, class: cls } = Astro.props;
+---
+<div class:list={['vboard not-content', cls]} data-leaderboard data-limit={limit} hidden>
+	<slot name="head" />
+	<div class="vboard-wrap">
+		<table>
+			<thead>
+				<tr>{COLUMNS.map((c, i) => <th scope="col" class={i > 1 ? 'num' : undefined}>{c}</th>)}</tr>
+			</thead>
+			<tbody data-rows></tbody>
+		</table>
+	</div>
+	<p class="vboard-note" data-empty hidden>No volunteer has chosen a username yet.</p>
+	{anonymous && <p class="vboard-note" data-anon hidden></p>}
+	<slot />
+	<p class="vboard-note">Updated <time data-updated></time> UTC.</p>
+</div>
+<noscript><slot name="noscript" /></noscript>
+
+<script>
+	import { CREDIT_URL, anonymousLine, cells, hhmm, parseBoard } from '../data/leaderboard';
+
+	const boxes = [...document.querySelectorAll<HTMLElement>('[data-leaderboard]')];
+	// What a phone shows around a number, where the column headings are out of sight (the styles below).
+	const AROUND: [before: string, after: string][] = [['', ''], ['', ''], ['', ' nodes'], ['today ', ''], ['average ', ' a day'], ['', '']];
+	const hide = () => boxes.forEach((b) => (b.hidden = true));
+	const load = async () => {
+		try {
+			const ctl = new AbortController();
+			const timer = setTimeout(() => ctl.abort(), 8000);
+			const res = await fetch(CREDIT_URL, { signal: ctl.signal, headers: { accept: 'application/json' } });
+			clearTimeout(timer);
+			if (!res.ok) return hide();
+			const board = parseBoard(await res.json());
+			if (!board) return hide();
+			for (const box of boxes) {
+				const limit = Number(box.dataset.limit) || board.rows.length;
+				const rows = board.rows.slice(0, limit);
+				box.querySelector('[data-rows]')!.replaceChildren(
+					...rows.map((r) => {
+						const tr = document.createElement('tr');
+						cells(r).forEach((text, i) => {
+							const cell = document.createElement(i === 1 ? 'th' : 'td');
+							if (i === 1) (cell as HTMLTableCellElement).scope = 'row';
+							if (i > 1) cell.className = 'num';
+							if (i === 2 && r.nodes === 1) cell.dataset.after = ' node';
+							else if (AROUND[i]![1]) cell.dataset.after = AROUND[i]![1];
+							if (AROUND[i]![0]) cell.dataset.before = AROUND[i]![0];
+							cell.textContent = text;
+							tr.append(cell);
+						});
+						return tr;
+					}),
+				);
+				box.querySelector<HTMLElement>('table')!.hidden = rows.length === 0;
+				box.querySelector<HTMLElement>('[data-empty]')!.hidden = rows.length > 0;
+				const anon = box.querySelector<HTMLElement>('[data-anon]');
+				if (anon) {
+					const line = anonymousLine(board.anonymous);
+					anon.textContent = line ?? '';
+					anon.hidden = !line;
+				}
+				const t = box.querySelector<HTMLTimeElement>('[data-updated]')!;
+				t.textContent = hhmm(board.updated);
+				t.dateTime = board.updated.toISOString();
+				box.hidden = false;
+			}
+		} catch {
+			hide();
+		}
+	};
+	if (boxes.length && 'fetch' in window) {
+		load();
+		setInterval(() => document.visibilityState === 'visible' && load(), 60000);
+	}
+</script>
+
+<style is:global>
+	/* Global: the rows are built by the script. Every rule starts at .vboard. */
+	.vboard { container-type: inline-size; }
+	.vboard[hidden], .vboard table[hidden], .vboard [hidden] { display: none !important; }
+	.vboard-wrap { overflow-x: auto; }
+	.vboard table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+	.vboard :is(th, td) { padding: 0.55rem 0.75rem 0.55rem 0; border-bottom: 1px solid var(--sl-color-gray-5); text-align: left; vertical-align: baseline; }
+	.vboard thead th { font: 600 0.75rem/1.3 var(--sl-font); letter-spacing: 0.05em; text-transform: uppercase; color: var(--sl-color-gray-3); }
+	.vboard tbody th { font-weight: 600; color: var(--sl-color-white); overflow-wrap: anywhere; }
+	.vboard tbody td:first-child { color: var(--sl-color-gray-3); font-variant-numeric: tabular-nums; }
+	.vboard .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+	.vboard :is(th, td):last-child { padding-right: 0; }
+	.vboard tbody td:last-child { font-weight: 600; color: var(--sl-color-white); }
+	.vboard-note { margin: 0.75rem 0 0; font-size: 0.9rem; line-height: 1.5; color: var(--sl-color-gray-3); }
+	.vboard-note a { color: var(--sl-color-accent-high); text-underline-offset: 3px; }
+	/* Narrow (a phone, or the docs column beside its sidebar): a volunteer is two lines, the rank, name and total, then
+	   the nodes, today and the average in words; the headings are clipped out of sight, not removed. */
+	@container (max-width: 36rem) {
+		.vboard table, .vboard tbody { display: block; }
+		.vboard thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+		.vboard tbody tr {
+			display: grid;
+			grid-template-columns: 2rem auto auto 1fr auto;
+			gap: 0.15rem 0.75rem;
+			padding: 0.6rem 0;
+			border-bottom: 1px solid var(--sl-color-gray-5);
+		}
+		.vboard tbody :is(th, td) { display: block; padding: 0; border: 0; min-width: 0; }
+		.vboard tbody td:first-child { grid-area: 1 / 1; }
+		.vboard tbody th { grid-area: 1 / 2 / auto / 5; }
+		.vboard tbody td:last-child { grid-area: 1 / 5; }
+		.vboard tbody td:nth-child(n + 3):not(:last-child) { grid-row: 2; text-align: left; font-size: 0.8rem; color: var(--sl-color-gray-3); }
+		.vboard tbody td:nth-child(3) { grid-column: 2; }
+		.vboard tbody td:nth-child(4) { grid-column: 3; }
+		.vboard tbody td:nth-child(5) { grid-column: 4 / 6; }
+		.vboard tbody td[data-before]::before { content: attr(data-before); }
+		.vboard tbody td[data-after]::after { content: attr(data-after); }
+	}
+</style>
