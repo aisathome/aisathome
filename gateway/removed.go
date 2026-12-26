@@ -76,6 +76,6 @@ func (g *Gateway) warnRemoved(fields map[string]int) {
 			args = append(args, "effect", "their requests may now go to every node")
 		}
 		g.log.Warn("removed config field ignored: there are no trusted nodes any more, every node is untrusted "+
-			"(docs/gateway.md, \"Volunteer nodes\"); remove it from the config", args...)
+			"(docs/gateway/nodes.md, \"Volunteer nodes\"); remove it from the config", args...)
 	}
 }

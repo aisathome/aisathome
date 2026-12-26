@@ -138,7 +138,7 @@ A **connector** (the BOINC bridge is the first) brings machines to the network i
 **pilots**, each of which connects as a node with a pilot credential (above). It talks to the gateway over
 HTTPS on `/v1/connectors/<connector id>` with its own key (`Authorization: Bearer <key>`); a body is JSON of at
 most 4 KiB, and an answer other than 2xx is `{"error": {"message", "type"}}`. Go types in `connector.go`, the
-one definition the gateway and the bridge use; what each call does is in `docs/gateway.md`, "Connectors and
+one definition the gateway and the bridge use; what each call does is in `docs/gateway/connector-api.md`, "Connectors and
 pilots".
 
 | call | body | answer |

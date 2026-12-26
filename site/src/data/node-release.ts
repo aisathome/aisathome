@@ -2,7 +2,7 @@
 // src/components/NodeDownload.astro on /node/windows/), and the JSON-LD's softwareVersion (src/data/seo.ts).
 //
 // In the browser those blocks show the gateway's GET /v1/node/release instead (updateRelease below): the gateway reads
-// GitHub's latest release every 10 minutes (docs/gateway.md, "The latest node release"), so a new release shows within
+// GitHub's latest release every 10 minutes (docs/gateway/statistics.md, "The latest node release"), so a new release shows within
 // minutes with no change here. `nodeRelease` is the build's copy: the page without JavaScript, the JSON-LD, and the
 // blocks whenever the gateway does not answer or knows only an older release. Refresh it whenever convenient with the
 // values /v1/node/release answers (docs/RELEASING.md). Everything else in this file (the driver minimums, disk and

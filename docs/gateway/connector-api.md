@@ -1,0 +1,45 @@
+# The connector API
+
+Part of [Running a gateway](../gateway.md).
+
+All with `Authorization: Bearer <connector key>`, JSON bodies (`application/json`, unknown fields
+refused). The paths, bodies and answers are defined once in Go, in `protocol/connector.go`, which the
+gateway and the BOINC bridge both use ([PROTOCOL.md](../../protocol/PROTOCOL.md), "Connector API"):
+
+| Call | What |
+|---|---|
+| `GET /v1/connectors/{id}/demand` | How many pilots to create now (`pilots_wanted`), how many unsent ones to cancel (`cancel_unsent`), the `unsent_buffer`, and the numbers behind them (below); with `pilot_tiers`, the same per tier in `tiers` |
+| `POST /v1/connectors/{id}/pilots` `{"deadline": "<RFC 3339>", "tier": "<name>", "chat": false}` | Create a pilot: `{"pilot": {...}, "credential": "pc-…"}`, 201. The credential is shown only here; only its SHA-256 is stored. `tier` is one of `pilot_tiers` (none given: the largest, so a connector from before tiers keeps working; an unknown one, or any for a connector without tiers, 400); the record keeps it as `tier`. `"chat": true` makes a chat pilot, with the host it is for as `target_user` and `target_host` (409 when there is none; "Chat pilots" below), in that host's larger tier if it ran one; the connector makes it in the answer's `tier`. 409 at `max_pilots`, 429 over `mint_per_hour` |
+| `GET /v1/connectors/{id}/pilots?state=&limit=` | Its pilots, newest first (`limit` 1-500, default 100) |
+| `GET /v1/connectors/{id}/pilots/{pid}` | One pilot: `tier` (with `pilot_tiers`), state, deadline, user/host/team, `account` (`linked` or `unclaimed`, never which), times, `close_reason`, `end_reason`, `connections`, `served_seconds`, `requests` (answers that went to the client, whole or in part), `failed` (the others), `self_served`, `tokens`, `metered_credit`, `credit`, `withheld`, `agent`, and `reported_host` once its connector sent one (below; not in the list) |
+| `POST /v1/connectors/{id}/pilots/{pid}/bind` `{"user", "host", "team"}` | Who runs it: the connector's own ids (1-64 letters, digits, `.`, `_`, `:` or `-`; never an address). Binding again with the same ids changes nothing; other ids, or an ended pilot, get 409. Answer: `{"pilot": {...}}`; when the host (or, with `hold_users`, the user) is held, the pilot is ended at once (`state` `ended`, `end_reason` `host held: <rule>`, `withheld` set): the bind still succeeds, since BOINC has already sent the work unit |
+| `POST /v1/connectors/{id}/pilots/{pid}/reported-host` `{"plan_class", "app_version", "platform", "os", "os_version", "client_version", "gpus": [{"type", "model", "count", "vram_mib", "driver"}]}` | What the connector's records say about the machine that runs a bound pilot (an ended one too, if it was bound): its hardware class. Every field is optional (the BOINC bridge sends what BOINC has, once after the bind). **Reported by the connector, not checked**: the gateway keeps it cleaned on the record as `reported_host` (control and format characters dropped, each text cut to 128 bytes, at most 4 cards, a count or memory out of range left out; the body at most 16 KiB) and shows it, and nothing reads it to choose a pilot's verifiers, limits, routing or credit. The latest report stands; one that says nothing clears it. 204; a pilot never bound: 409; a gateway before it answers 404, and a connector goes on without it |
+| `POST /v1/connectors/{id}/pilots/{pid}/reported` `{"outcome": "success\|error\|cancelled\|expired"}` | Its work item is done (or was cancelled): the pilot ends (`end_reason` `reported: <outcome>`) and its connection, if any, is closed. Idempotent |
+| `POST /v1/connectors/{id}/users/{user}/operator-terms` `{"version", "accepted_at"}` | The connector's user accepted the operator terms (BOINC: the bridge, when BOINC records the user's ENROLL consent to `terms_of_use.txt`, which holds the operator terms). `version` the terms version accepted, `accepted_at` when (RFC 3339; stored as sent; at most a minute ahead of the gateway's clock, more is refused; a withdrawal is recorded after any acceptance it withdraws and never moves back, so a retried record never undoes it). An optional `country` is accepted and ignored. Recorded on the user's account, the linked one or a new unclaimed one; a record older than the account's acceptance or withdrawal changes nothing. Answer: `{"recorded", "current", "current_version", "account_kind"}`: `recorded` whether this call changed the record, `current` whether the account's acceptance is current now (its pilots serve chat only once it has also chosen science, chat and API, "What a pilot may serve"). The user's connected pilots follow within the call |
+| `GET /v1/connectors/{id}/pilots/{pid}/credit` | `{"pilot", "state", "final", "final_at", "credit", "withheld"}`: `credit` only once `final`; until then `final_at` says when (null while the pilot has not ended). The gateway adds the same final credit once to its own ledger, leaderboard and `/stats/` ([credit.md](../credit.md), "Pilots") |
+| `GET /v1/connectors/{id}/requests` | People's pending requests, oldest first (at most 50): `{"requests": [{"id", "kind", "created_at", …}]}`, see "Linked accounts" |
+| `POST /v1/connectors/{id}/requests/{rid}` | A request's result: `{"ok": true, "user", "key"}` (`create_link`: the user it made; `claim`: the user the account key belongs to; `key` its attach key, `<user>_<secret>`), `{"ok": true, "password"}` (`show_password`: the user's password, 8 to 128 printable ASCII characters; never stored or logged; a repeat is the same answer only within 15 minutes and before a restart, as only a digest of it is remembered), `{"ok": true}` (`set_email`) or `{"ok": false, "error": "<short reason>"}` (stored without anything that looks like an address or a key). The same answer again is accepted; another one after the first, also another key for the same user, is 409 |
+| `GET /v1/connectors/{id}/ban-notices` | Users of accounts the operator banned with a rule who have not been told yet: `{"notices": [{"user", "banned_at"}]}`; only bans of the last 7 days, and none while the connector's `ban_notices` is off ("Ban emails") |
+| `POST /v1/connectors/{id}/hosts` `{"window_minutes", "asked", "busy", "eligible_idle", "ineligible": {"<reason>": n}}` | Counts of the connector's machines that asked it for work in the last `window_minutes` (1 to 1440): running one of its pilots, idle that could run one, and the others by reason (at most 16, each 1-32 lower-case letters or `_`; the BOINC bridge's are `no_nvidia_gpu`, `integrated_gpu`, `gpu_memory`, `compute_capability`, `driver`, `platform`, `beta_only`); `asked` is their sum. Counts only, never a machine, user or address. 204; kept in memory, shown in `now.pilots.hosts` of `/v1/stats/pressure` for 15 minutes ("What limits science now") |
+| `POST /v1/connectors/{id}/ban-notices/{user}` `{"email", "banned_at"}` | The user's address at the connector (`""` if it has none; the field is required) for the ban the list gave (`banned_at` as listed: a post for an earlier ban never settles a later one). The notice settles once, and only while the user is still linked to the banned account: a real address gets the email now (`{"sent": true}`); a pseudonymous one (at `address_domain` or below it), none, a broken one, or a send that fails settles it unsent (`{"sent": false, "reason": "pseudonymous\|none\|invalid\|failed"}`). No pending notice (settled before, or none): 404. The address is never stored or logged |
+
+A pilot's **credential** is `pc-<12 hex>.<secret>`; its id is `p-` and the same 12 hex digits, and
+the node agent takes its node id from the credential as it does from an account's node token. It
+connects over the ordinary node WebSocket (`/v1/node/connect`, protocol 2) and works:
+
+- only after the bind (before it, the connection is refused with 409 "pilot not bound yet" and
+  the agent retries within seconds);
+- for **one connection at a time** (a second one is closed: "this pilot is already connected");
+- until the pilot ends or its deadline passes (then 401 "this pilot has ended");
+- while its account may run pilots and is still linked to its user (a banned account's pilots,
+  and those of a user unlinked or linked elsewhere, are refused and dropped).
+
+**States**: `created`, `bound`, `connected`, `disconnected` (it may come back), `ended`. A pilot
+ends when it closes with `pilot: time`, `pilot: idle` or `pilot: engine`, when the connector reports
+it, or when its deadline passes (`end_reason` `deadline`). `pilot: sigterm` (BOINC suspended the
+task) and a lost connection leave it `disconnected`; when the task resumes, the same credential
+continues **the same record**: `connections`, `served_seconds`, requests, tokens and credit add up
+over every run of the work unit. A gateway restart counts a connected pilot's serve time up to the
+last minute it was seen (`close_reason` `gateway restart`). The record keeps only the pilot's own
+close reasons (`pilot: time|idle|engine|sigterm`); any other text is stored as `closed`, and a
+dropped connection as `connection lost`.

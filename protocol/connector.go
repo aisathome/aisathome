@@ -380,7 +380,7 @@ const (
 )
 
 // Demand is the answer to GET ConnectorDemandPath: how many pilots the connector should create now, and which
-// unsent ones to cancel (docs/gateway.md, "Connectors and pilots"). The numbers but Pilots and Chat leave the
+// unsent ones to cancel (docs/gateway/connectors.md, "Connectors and pilots"). The numbers but Pilots and Chat leave the
 // chat pilots out.
 type Demand struct {
 	Connector    string         `json:"connector"`

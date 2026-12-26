@@ -9,7 +9,7 @@
 //
 // The bridge runs it on one result, once the gateway's credit for that pilot is final, more than 0
 // and not withheld, and the gateway's pilot was bound to the result's host and user
-// (boinc/README.md, "The bridge"):
+// (boinc/docs/bridge.md, "The bridge"):
 //
 //   pilot_grant_unreported --app pilot --result_id N --credit 123.25 --max_granted_credit 150000
 //

@@ -1,4 +1,4 @@
-// The gateway's connector API, as the bridge uses it (docs/gateway.md, "Connectors and pilots"): its paths,
+// The gateway's connector API, as the bridge uses it (docs/gateway/connectors.md, "Connectors and pilots"): its paths,
 // bodies and answers are protocol/connector.go's, the definition the gateway's handlers use too.
 //
 // SPDX-License-Identifier: Apache-2.0

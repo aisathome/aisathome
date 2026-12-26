@@ -169,7 +169,7 @@ func ParseConfig(raw []byte) (Config, error) {
 		errs = append(errs, err)
 	}
 	if len(unknown) > 0 {
-		errs = append(errs, fmt.Errorf("config keys the gateway does not know: %s (check the spelling, or remove them; docs/gateway.md names every key)",
+		errs = append(errs, fmt.Errorf("config keys the gateway does not know: %s (check the spelling, or remove them; the pages of docs/gateway/ name every key)",
 			strings.Join(unknown, ", ")))
 	}
 	if len(errs) > 0 {
