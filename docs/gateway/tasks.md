@@ -327,7 +327,7 @@ is refused the same way, so a heartbeat never replaces a newer one), in `state_d
 so a restart keeps them. The answer is `{"stored": true, "saved": true, "heartbeat": {...}}`;
 `"saved": false` means the file write failed (logged): the heartbeat counts until a restart. An
 unreadable file is moved aside to `heartbeats.json.unreadable` (logged as an error) and the gateway
-starts without it. The operations page (`/account/ops`)
+starts without it. The operations page (`/account/ops`, Science tab)
 shows them per project: name, when received, decision, reason, lead, and whether it is watched.
 
 A project's `heartbeats` (above) watches some of them. A watched heartbeat's rule fires when:

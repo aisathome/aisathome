@@ -466,7 +466,7 @@ func TestReplayOpsCard(t *testing.T) {
 	rp.statsLocked("qwen3.8-27b").ReferenceMs = 65000
 	rp.mu.Unlock()
 	g := withRoutingForTest(&Gateway{log: quietLog(), mc: &modelChecker{replay: rp}})
-	d := opsData{Replay: opsReplayCard(g, map[string]bool{"n-bad": true}, now)}
+	d := opsData{Tab: opsTabNodes, Replay: opsReplayCard(g, map[string]bool{"n-bad": true}, now)}
 	d.shell = shell{Title: "Operations"}
 	var b strings.Builder
 	if err := opsTmpl.Execute(&b, d); err != nil {

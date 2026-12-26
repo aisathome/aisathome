@@ -549,7 +549,7 @@ func TestNodeHelloRateLimit(t *testing.T) {
 	if strings.Contains(out, token) || strings.Contains(out, "secret") {
 		t.Errorf("the log shows the token:\n%s", out)
 	}
-	d := g.opsData("", time.Now())
+	d := g.opsData("", opsTabNodes, time.Now())
 	if d.HelloDenied != 4 || d.HelloLimit == "" {
 		t.Errorf("ops page: %d refused (%q), want 4", d.HelloDenied, d.HelloLimit)
 	}
@@ -607,7 +607,7 @@ func TestNodeHelloRateConfig(t *testing.T) {
 		if g.lim.hellos != nil || !g.lim.hellos.Allow("k", hellolimit.Who{}).OK {
 			t.Errorf("%+v: the limit is on", c)
 		}
-		if d := g.opsData("", time.Now()); d.HelloLimit != "" {
+		if d := g.opsData("", opsTabNodes, time.Now()); d.HelloLimit != "" {
 			t.Errorf("%+v: the ops page shows a limit", c)
 		}
 		g.Close()
