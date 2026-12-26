@@ -103,7 +103,7 @@ func TestMigratedAccountIsAsked(t *testing.T) {
 		})
 	}
 	page := r.page("gh:1")
-	if strings.Count(page, "We simplified this. Choose what your nodes serve.") != 1 || strings.Count(page, `id="serve"`) != 1 ||
+	if strings.Count(page, "data-serve-ask><strong>Choose what your nodes serve.</strong>") != 1 || strings.Contains(page, "We simplified this") || strings.Count(page, `id="serve"`) != 1 ||
 		strings.Index(page, `id="serve"`) > strings.Index(page, `id="nodes"`) || !strings.Contains(page, "data-serve-change open") {
 		t.Error("the question is not once, with the setting, at the top")
 	}
@@ -127,7 +127,7 @@ func TestMigratedAccountIsAsked(t *testing.T) {
 			t.Errorf("%s after choosing: ask %v, serves chat %v", id, a.ServeAsk, a.servesChat(OperatorTermsVersion))
 		}
 		page := r.page(id)
-		if strings.Contains(page, "We simplified this") || strings.Index(page, `id="serve"`) < strings.Index(page, `id="nodes"`) ||
+		if strings.Contains(page, "data-serve-ask") || strings.Contains(page, "<strong>Choose what your nodes serve.</strong>") || strings.Index(page, `id="serve"`) < strings.Index(page, `id="nodes"`) ||
 			strings.Contains(page, "data-serve-change open") {
 			t.Errorf("%s: still asked", id)
 		}

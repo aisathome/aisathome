@@ -1,9 +1,10 @@
 """The gateway's account page (gateway/account_http.go), in a browser: its three tabs, the table of nodes, the
-BOINC card that folds to one line, forms that come back to their tab and old #links.
+BOINC card that folds to one line, forms that come back to their tab and old #links; what each node works on and
+how fast, and the refresh of those columns.
 
 No GPU, GitHub or BOINC needed: e2e/cmd/account-harness serves the real gateway with made-up accounts (stand-ins
-for GitHub sign-in, the BOINC connector and the nodes' engines) and prints a session cookie for each. The page runs
-no script, so most of this runs with JavaScript off. The test builds the harness from this checkout with Go.
+for GitHub sign-in, the BOINC connector and the nodes' engines) and prints a session cookie for each. The page works
+without a script (its one script file only refreshes the table of nodes), so most of this runs with JavaScript off. The test builds the harness from this checkout with Go.
 
   cd e2e/browser && uv run --with-requirements requirements.txt pytest -q test_account_page.py
 
@@ -115,7 +116,7 @@ def test_three_tabs_without_a_script(account):
 def test_two_boinc_computers_on_one_screen(account):
     """A linked account with two BOINC computers reads its nodes without scrolling: the summary and the table are in
     the first screen, the BOINC card is one line, and a computer's tasks and the attach command open on a click."""
-    p = account("two", js=True)  # only for the checks' own evaluate: the page has no script here
+    p = account("two", js=True)  # only for the checks' own evaluate
     p.goto("/account")
     expect(p.locator("#summary")).to_contain_text("1 of 2 nodes are working")
     expect(p.locator("#summary dl")).to_contain_text("997,985")
@@ -186,7 +187,7 @@ def test_many_nodes_in_one_table(account):
     expect(first.get_by_role("button", name="Delete this node")).to_be_hidden()
     first.locator("details.node-details > summary").click()
     expect(first.locator("[data-node-details] code")).to_be_visible()
-    expect(first.locator("[data-node-work]")).to_contain_text("Working on now: nothing")
+    expect(first.locator("[data-node-work]")).to_contain_text("Working on now: API request; prove2me · t7-F01")
     first.locator("summary", has_text="Delete").click()
     expect(first.get_by_role("button", name="Delete this node")).to_be_visible()
 
@@ -274,7 +275,196 @@ def test_signed_out_and_waitlisted_have_no_tabs(account):
     expect(p.get_by_role("button", name="Sign out")).to_be_visible()
 
 
-STATES = [(None, ("",)), ("new", TABS), ("linked", ("",)), ("two", TABS), ("many", ("",)), ("waitlisted", ("",))]
+def row(p, key):
+    return p.locator(f'#nodes tr[data-live-row="{key}"]')
+
+
+SPEED = re.compile(r"^\d+\.\d tokens/s$")
+
+
+def test_working_on_now_and_speed(account):
+    """Each node's row says what it works on now and its average speed, an installer node and a BOINC computer
+    alike, without a script: a science task by name with a link to its place on the project's page, people's requests
+    as a count only, "Nothing" on an idle node and a dash on one that is not connected."""
+    p = account("many")
+    p.goto("/account")
+    expect(p.locator("#nodes tr.node-head th")).to_have_text(["Node", "Status", "Working on now", "Speed", "Credit today", "Credit total"])
+    nodes = p.locator("#nodes tr[data-node-id]")
+    busy = nodes.nth(0)  # the connected installer node: a science task and a person's request
+    expect(busy.locator("[data-live-work]")).to_have_text("prove2me · t7-F01 (Harness.sum_comm); 1 chat or API request")
+    expect(busy.locator("[data-live-work] a")).to_have_attribute("href", "/science/prove2me/#leaf-F01")
+    expect(busy.locator("[data-live-speed]")).to_have_text(SPEED)
+    expect(nodes.nth(1).locator("[data-live-work]")).to_have_text("—")  # offline
+    expect(nodes.nth(1).locator("[data-live-speed]")).to_have_text("—")
+    expect(row(p, "boinc:501").locator("[data-live-work]")).to_have_text("prove2me · t7-F01 (Harness.sum_comm)")
+    expect(row(p, "boinc:501").locator("[data-live-speed]")).to_have_text(SPEED)
+    expect(row(p, "boinc:504").locator(".badge")).to_have_text("working")  # connected, and nothing asks for its model
+    expect(row(p, "boinc:504").locator("[data-live-work]")).to_have_text("Nothing")
+    expect(row(p, "boinc:504").locator("[data-live-speed]")).to_have_text("—")
+    expect(row(p, "boinc:505").locator("[data-live-work]")).to_have_text("—")  # its last task ended
+    expect(p.locator("[data-nodes-speed]")).to_have_text(re.compile(r"^Together about \d+\.\d tokens/s: the working nodes' average speeds, added up\.$"))
+    hint = p.locator("#nodes p.hint").first
+    expect(hint).to_contain_text("an average, not a live meter")
+    expect(hint).to_contain_text("never what was asked or answered, nor who asked")
+    text = p.locator("#nodes").inner_text()
+    assert "question" not in text and "harness-runner" not in text, "the table shows a request's content or the project's runner"
+
+
+def test_use_tab_says_what_my_nodes_are(account):
+    """An account whose only node is a BOINC computer sees it working on Contribute; the Use tab says that BOINC
+    computers are not "my nodes" for routing, and warns before and after it picks "Only my nodes"."""
+    p = account("boinconly")
+    p.goto("/account")
+    expect(p.locator("#summary .sum-nodes")).to_have_text("Your node is working")
+    expect(row(p, "boinc:640").locator("[data-live-work]")).to_contain_text("prove2me · t7-F01")
+    p.goto("/account?tab=use")
+    routing = p.locator("#routing")
+    expect(routing.locator("[data-my-nodes]")).to_contain_text("BOINC computers do not count, yours neither")
+    warning = routing.locator("[data-only-warning]")
+    expect(warning).to_have_text("With Only my nodes, your requests would not be answered: none of your nodes counts as yours here.")
+    assert routing.get_by_role("radio", name="Only my nodes").get_attribute("aria-describedby") == warning.get_attribute("id")
+    expect(routing).not_to_contain_text("You have no nodes")
+    routing.get_by_role("radio", name="Only my nodes").check()
+    routing.get_by_role("button", name="Save").click()
+    expect(routing.get_by_role("radio", name="Only my nodes")).to_be_checked()
+    expect(warning.locator("strong")).to_have_text("None of your nodes counts as yours here, so your requests cannot be answered.")
+    routing.get_by_role("radio", name="My nodes first, then any").check()
+    routing.get_by_role("button", name="Save").click()
+    expect(warning).to_contain_text("would not be answered")
+
+    p = account("many")  # an installer node of its own: nothing to warn of
+    p.goto("/account?tab=use")
+    expect(p.locator("#routing [data-only-warning]")).to_have_count(0)
+    expect(p.locator("#routing [data-my-nodes]")).to_contain_text("(you have 3)")
+
+
+def hide(p, hidden):
+    p.evaluate("""h => { Object.defineProperty(document, "hidden", {configurable: true, get: () => h});
+                         document.dispatchEvent(new Event("visibilitychange")); }""", hidden)
+
+
+def test_the_table_refreshes_itself(account):
+    """With its script, the Contribute tab asks the gateway what the nodes do every 15 seconds, never sooner, and
+    rewrites the rows as text: nothing an answer carries becomes markup or a link off the site. It stops while the tab
+    is hidden, waits longer after an error and stops for good when signed out. The browser enforces the page's CSP
+    here, so the script and its request are the ones the CSP names."""
+    p = account("many", js=True)
+    blocked, asked = [], []
+    p.on("console", lambda m: blocked.append(m.text) if "Content Security Policy" in m.text else None)
+    p.on("request", lambda r: asked.append(r.url) if "/account/nodes/live" in r.url else None)
+    p.clock.install()
+    p.goto("/account")
+    state = p.locator("[data-live-state]")
+    expect(state).to_have_text("As of this page load.")
+    expect(p.locator("[data-live-how]")).to_contain_text("refresh every 15 seconds while this tab is in view")
+    before = p.locator("#nodes table.nodes").inner_text()
+    p.clock.fast_forward(14_000)
+    p.wait_for_timeout(300)
+    assert not asked, "the page asked before 15 seconds had passed"
+    # The first refresh, from the real gateway: the rows read as they did when the page was rendered.
+    p.clock.fast_forward(1_500)
+    expect(state).to_have_text(re.compile(r"^Updated .+\.$"))
+    assert len(asked) == 1 and p.locator("#nodes table.nodes").inner_text() == before
+    assert not blocked, f"the page's CSP blocked something: {blocked}"
+
+    # An answer with markup in every field stays text, and only a path on this site becomes a link.
+    evil = '<img src=x onerror="document.title=1">'
+    node = p.locator("#nodes tr[data-node-id]").first.get_attribute("data-live-row")
+    answer = {"summary": "1 of 10 nodes are working " + evil, "working": 1, "total": 10, "speed": "7.5 tokens/s",
+              "nodes": [{"key": node, "status": "busy " + evil, "badge": 'x" onmouseover="1', "note": evil, "connected": True,
+                         "science": [{"text": "alpha " + evil, "detail": evil, "href": "javascript:document.title=1"},
+                                     {"text": "beta", "href": "//evil.example/x"}, {"text": "gamma", "href": "/science/prove2me/#leaf-F01"}],
+                         "people": "2 chat or API requests " + evil, "speed": "7.5 tokens/s " + evil},
+                        {"key": "boinc:501", "status": "waiting", "badge": "offline", "connected": False}]}
+    p.route("**/account/nodes/live", lambda r: r.fulfill(json=answer))
+    p.clock.fast_forward(15_000)
+    first = row(p, node)
+    expect(first.locator("[data-live-work]")).to_have_text(f"alpha {evil} ({evil}); beta; gamma; 2 chat or API requests {evil}")
+    expect(first.locator("[data-live-work] a")).to_have_count(1)
+    expect(first.locator("[data-live-work] a")).to_have_attribute("href", "/science/prove2me/#leaf-F01")
+    expect(first.locator("[data-live-status] .badge")).to_have_text("busy " + evil)
+    assert first.locator("[data-live-status] .badge").get_attribute("class") == "badge"
+    expect(first.locator("[data-live-status] .sub")).to_have_text(evil)
+    expect(first.locator("[data-live-speed]")).to_have_text("7.5 tokens/s " + evil)
+    expect(row(p, "boinc:501").locator("[data-live-work]")).to_have_text("—")
+    expect(row(p, "boinc:501").locator(".badge")).to_have_text("waiting")
+    expect(p.locator("#summary .sum-nodes")).to_have_text("1 of 10 nodes are working " + evil)
+    assert p.locator("#summary .sum-nodes").get_attribute("data-nodes-working") == "1/10"
+    expect(p.locator("[data-speed-sum]")).to_have_text("7.5 tokens/s")
+    expect(state).to_contain_text("Your list of nodes has changed: reload the page to see it.")  # 8 rows were not in the answer
+    assert p.locator("main img").count() == 0 and p.title() == "Your account · AIs@home"
+    assert len(asked) == 2
+
+    # Hidden: nothing is asked. In view again: at once when the last answer is older than 15 seconds.
+    hide(p, True)
+    p.clock.fast_forward(60_000)
+    p.wait_for_timeout(300)
+    assert len(asked) == 2, "the page asked while it was hidden"
+    hide(p, False)
+    for _ in range(50):
+        if len(asked) == 3:
+            break
+        p.wait_for_timeout(100)
+    assert len(asked) == 3, "back in view, the page did not ask at once"
+
+    # An error: the wait doubles (30 seconds, then 60), and the page says so; a good answer brings 15 back.
+    p.unroute("**/account/nodes/live")
+    p.route("**/account/nodes/live", lambda r: r.fulfill(status=500, body="no"))
+    p.clock.fast_forward(15_000)
+    expect(state).to_have_text(re.compile(r"^Could not refresh \(showing .+\); trying again in 30 seconds\.$"))
+    assert len(asked) == 4
+    p.clock.fast_forward(29_000)
+    p.wait_for_timeout(300)
+    assert len(asked) == 4, "the page did not wait longer after an error"
+    p.clock.fast_forward(1_500)
+    expect(state).to_contain_text("trying again in 60 seconds")
+    assert len(asked) == 5
+
+    # Signed out: it says so and never asks again.
+    p.unroute("**/account/nodes/live")
+    p.route("**/account/nodes/live", lambda r: r.fulfill(status=401, json={"error": "not signed in"}))
+    p.clock.fast_forward(60_500)
+    expect(state).to_contain_text("Not refreshing any more")
+    p.clock.fast_forward(600_000)
+    p.wait_for_timeout(300)
+    assert len(asked) == 6
+    assert not blocked, f"the page's CSP blocked something: {blocked}"
+
+
+def test_only_the_table_s_tab_loads_a_script(account):
+    """The refresh is on the tab with the table and nowhere else: not on the other tabs, not without a node, and
+    not on a page that shows a secret once."""
+    def scripts(p):
+        return p.locator("script").count(), p.locator("script[src]").count()
+
+    p = account("many", js=True)
+    asked = []
+    p.on("request", lambda r: asked.append(r.url) if "/account/nodes/live" in r.url or r.url.endswith(".js") else None)
+    p.goto("/account")
+    assert scripts(p) == (2, 1) and len(asked) == 1  # the attach command's Copy script (in the page), and the refresh
+    asked.clear()
+    for tab in ("use", "account"):
+        p.goto(url(tab))
+        assert scripts(p) == (0, 0), f"the {tab} tab has a script"
+    p.goto("/account?tab=use")
+    p.get_by_role("button", name="Create a key").click()
+    expect(p.get_by_text("You will not see this again")).to_be_visible()
+    assert scripts(p) == (1, 0), "the page with a new key has more than its Copy script"
+    p.get_by_role("button", name="Done").click()
+    assert not asked, f"a page without the table loaded the refresh: {asked}"
+    p.goto("/account")
+    asked.clear()
+    p.locator("#nodes").get_by_role("button", name="Add a node").click()
+    expect(p.get_by_text("You will not see this again")).to_be_visible()
+    assert scripts(p) == (1, 0), "the page with a new node token has more than its Copy script"
+    assert not asked, f"the page with a new node token loaded the refresh: {asked}"
+    p = account("linked", js=True)  # no node yet: only the attach command's Copy script
+    p.goto("/account")
+    assert scripts(p) == (1, 0), "an account without a node loads the refresh"
+
+
+STATES = [(None, ("",)), ("new", TABS), ("linked", ("",)), ("two", TABS), ("many", ("",)), ("waitlisted", ("",)),
+          ("boinconly", ("", "use"))]
 
 
 def test_no_sideways_scroll_on_a_phone(account):

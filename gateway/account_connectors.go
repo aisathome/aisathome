@@ -76,6 +76,7 @@ type hostRow struct {
 	CreditTotal     string
 	CreditHold      string // the connector's credit hold in words
 	Tasks           []pilotRow
+	Live            liveRow // its status, and the work and speed of its connected tasks (nodeWorkView)
 }
 
 // What a connector host is doing, by its newest pilots.
@@ -378,6 +379,17 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 	defer func() { // the hosts of the pilots, and what the connectors' cards say of them
 		credit := g.credit.pilotHostsOf(a.ID)
 		d.Hosts = hostRows(credit, t, newest, live, ps, rows, holds, now)
+		for i := range d.Hosts {
+			// A computer's work and speed are those of its connected tasks: a task (pilot) is a node whose id
+			// is the pilot's, and nodeWorkView answers only for one connected under this account.
+			h := &d.Hosts[i]
+			h.Live = liveRow{Key: h.Connector + ":" + h.Host, Status: h.Status, Badge: h.Badge, Note: h.StatusNote}
+			if h.Status == hostWorking {
+				for _, pilot := range connectedPilotsOn(g, h.Connector, h.Host, "") {
+					h.Live.add(g.nodeWorkView(a.ID, pilot))
+				}
+			}
+		}
 		for i := range d.Connectors {
 			c := &d.Connectors[i]
 			ran := everRan[c.ID]

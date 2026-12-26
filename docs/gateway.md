@@ -1078,6 +1078,30 @@ first task, its card is one line ("BOINC is set up") with the attach command, pa
 behind a disclosure. A link to a part that moved to another tab (`/account#keys`, `#routing`,
 `#use`, `#username-card`, `#contact`) shows a note on the default tab that leads to it.
 
+"Your nodes" has two columns for what a node does now, for installer nodes and BOINC computers alike:
+**Working on now** (a science task by its project and task label, linked to the project's page; people's
+requests only as a count, "2 chat or API requests", never what was asked or answered, of which kind, or
+by whom; "Nothing" when idle, a dash when not connected) and **Speed** (the node's average output
+tokens per second over its last answers, at most 50, as the gateway timed them: an average, not a live
+meter; for a BOINC computer, of its running task). The summary line adds up the speeds of the nodes
+that are connected. `GET /account/nodes/live` answers the same for the signed-in account's own nodes,
+as JSON: `summary`, `working`, `total`, `speed`, and per row in `nodes` its `key` (the node id, or
+`<connector>:<host>`), `status`, `badge`, `note`, `connected`, `science` (`text`, `detail`, `href`),
+`people` (the count in words) and `speed`. It takes the session cookie and only a request from the
+page itself (401 signed out; 403 from another site, for a closed account, or for a waitlisted one
+without a computer), is never cached and has no CORS header; it takes no parameters, so there is no
+way to name another account's node. The Contribute tab with a table of nodes loads one script file of
+the gateway (`/account/assets/account-live.<hash>.js`) that asks it every 15 seconds while the tab is
+in view (4 requests a minute per open tab, each the reads of a page load without the page; it stops
+while hidden, doubles its wait after an error up to 5 minutes, and stops when signed out) and
+rewrites those cells as text. That tab's CSP names exactly that file and that request
+(`script-src <public_url>/account/assets/account-live.<hash>.js; connect-src
+<public_url>/account/nodes/live`); the Use and Account tabs load no script, and a page that shows a
+secret once (a new API key or node token, a BOINC password) never loads this one. Without the script
+the page is as it was loaded. The Use tab says what "my nodes" means for "Where your requests run":
+installer nodes added with a token or confirmed after a link, never BOINC computers, and it warns an
+account without such a node before it picks "Only my nodes".
+
 Operator commands (the gateway applies them within seconds):
 
 ```bash
@@ -1369,8 +1393,8 @@ are outside the rule.
   creating or linking a node under the line "your machines serve science, chat and API", chooses chat
   and records no acceptance.
 - **Migration** (accounts file `schema` 2): every account starts at science only, whatever its nodes,
-  pilots or terms did before, and the account page asks it to choose ("We simplified this. Choose what
-  your machines serve.", with the setting at the top) until it does (`serve_ask`); its acceptance of the
+  pilots or terms did before, and the account page asks it to choose ("Choose what your nodes serve.",
+  with the setting at the top) until it does (`serve_ask`); its acceptance of the
   terms is kept. An account with an API key whose box "Run requests through nodes operated by other
   people" was unticked gets "only my nodes", and the page says why until it saves that setting
   (`pref_from_keys`).
@@ -1965,6 +1989,7 @@ sign-in); the table shows them all. The sections above describe what each endpoi
 | POST | `/account/logout` | a form from this site's pages |
 | POST | `/account/nodes` | a form from this site's pages, signed in |
 | POST | `/account/nodes/confirm` | a form from this site's pages, signed in |
+| GET | `/account/nodes/live` | nothing before the handler (public, or the page checks the session itself) |
 | POST | `/account/nodes/pref` | a form from this site's pages, signed in |
 | POST | `/account/nodes/revoke` | a form from this site's pages, signed in |
 | GET | `/account/notice/chat` | nothing before the handler (public, or the page checks the session itself) |

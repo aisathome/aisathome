@@ -256,3 +256,41 @@ func TestConnectorRequestsMigration7(t *testing.T) {
 
 // pw is a shelf's password, without its login.
 func pw(pw, _ string) string { return pw }
+
+// The refresh script of the table of nodes loads only with a plain load of the page that has the table, and
+// never with a page that shows a secret once: a new key or node token, or a BOINC password on its card.
+func TestAccountLiveNeverWithASecret(t *testing.T) {
+	t.Parallel()
+	get, post := httptest.NewRequest("GET", "/account", nil), httptest.NewRequest("POST", "/account/nodes", nil)
+	base := func() pageData {
+		return pageData{SignedIn: true, Account: Account{Status: StatusActive}, Tab: tabContribute, NodeTotal: 1,
+			Connectors: []connectorCard{{ID: "boinc", Links: []linkRow{{User: "900", Key: "900_k", CanShowPassword: true}}}}}
+	}
+	for name, tc := range map[string]struct {
+		r      *http.Request
+		status int
+		mod    func(*pageData)
+		want   bool
+	}{
+		"the Contribute tab with a node":        {get, 200, func(*pageData) {}, true},
+		"a waitlisted account's BOINC computer": {get, 200, func(d *pageData) { d.Account.Status, d.Hosts, d.Tab = StatusWaitlisted, []hostRow{{}}, tabUse }, true},
+		"a BOINC password on the card":          {get, 200, func(d *pageData) { d.Connectors[0].Links[0].Password = "fake-password-1234" }, false},
+		"a new API key":                         {get, 200, func(d *pageData) { d.NewKey = "ak-fake" }, false},
+		"a new node token":                      {post, 200, func(d *pageData) { d.NewNode = "nt-fake" }, false},
+		"a new node token, as a GET":            {get, 200, func(d *pageData) { d.NewNode = "nt-fake" }, false},
+		"a form's answer":                       {post, 200, func(*pageData) {}, false},
+		"an error above the page":               {get, 400, func(d *pageData) { d.Error = "no" }, false},
+		"the Use tab":                           {get, 200, func(d *pageData) { d.Tab = tabUse }, false},
+		"the Account tab":                       {get, 200, func(d *pageData) { d.Tab = tabAccount }, false},
+		"no node":                               {get, 200, func(d *pageData) { d.NodeTotal = 0 }, false},
+		"a waitlisted account without one":      {get, 200, func(d *pageData) { d.Account.Status = StatusWaitlisted }, false},
+		"a closed account":                      {get, 200, func(d *pageData) { d.Account.Status = StatusBanned }, false},
+		"signed out":                            {get, 200, func(d *pageData) { d.SignedIn = false }, false},
+	} {
+		d := base()
+		tc.mod(&d)
+		if got := accountLive(tc.r, tc.status, &d); got != tc.want {
+			t.Errorf("%s: the script loads: %v, want %v", name, got, tc.want)
+		}
+	}
+}

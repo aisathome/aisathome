@@ -27,7 +27,8 @@ import (
 //   - google-signin-{light,dark}.svg: Google's pre-approved "Sign in with Google" buttons
 //     (Android + Web, square, with text), unaltered, from
 //     https://developers.google.com/static/identity/images/signin-assets.zip (2026-10-11);
-//   - favicon.svg: a copy of site/public/favicon.svg.
+//   - favicon.svg: a copy of site/public/favicon.svg;
+//   - account-live.js: the refresh of the account page's table of nodes (account_http.go, accountLive).
 //
 //go:embed assets
 var assetFS embed.FS
@@ -41,7 +42,8 @@ type asset struct {
 var assets, assetURLs = loadAssets()
 
 func loadAssets() (map[string]asset, map[string]string) {
-	types := map[string]string{".woff2": "font/woff2", ".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8"}
+	types := map[string]string{".woff2": "font/woff2", ".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8",
+		".js": "text/javascript; charset=utf-8"}
 	files, err := assetFS.ReadDir("assets")
 	if err != nil {
 		panic(err)
