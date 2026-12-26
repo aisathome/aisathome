@@ -168,6 +168,9 @@ pilot's answers never also count as a node's. Credit that was withheld adds noth
 - **Disk:** BOINC lets a task use up to about 17.5 GB, so leave that much free for it.
 - **A checked model file.** Before the engine starts, the pilot checks the file against its
   pinned SHA-256. Any other file ends the task.
+- **A new enough NVIDIA driver** for your card, before the model loads. On Windows, cards older
+  than the RTX 30 series need 551.78 or newer. Below it the task says which driver it found and
+  which it needs, and is postponed for 6 hours: update the driver and restart the computer.
 - **A speed test** before it first serves on a card: at least 12 tokens a second after a
   32,000-token prompt. A pass is remembered for 7 days. A card below that is not tested again for
   6 hours. On Linux, BOINC shows its task as postponed meanwhile, with the reason. We cancel a

@@ -101,6 +101,18 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
     '^TestLlamaServerSandboxed$' ./node/engine/` (or the test binary, `go test -c`, copied to the
     host). The card must be listed in the sandbox, and the serving engine must hold the model in
     GPU memory (`nvidia-smi`); `LLAMA_ARG_*` variables are cleared for it;
+- checks the NVIDIA driver against what its engine bundle needs (`BUILD-INFO`: `min_driver` for every
+  card, `min_driver_ptx` for cards the Windows bundle runs from PTX, `min_driver_cc12` for RTX 50
+  cards), before the model loads, because the plan class's driver minimum does not always hold (below,
+  under "NVIDIA cards older than the RTX 30 series"). The driver comes from `nvidia-smi`, one for the
+  machine; the card's compute capability from the engine's own listing, which sees only the card the
+  client assigned (`CUDA_VISIBLE_DEVICES`, in CUDA's order, not `nvidia-smi`'s), else from `nvidia-smi`
+  when every card of the machine has the same one, else only `min_driver` is checked. A driver below
+  the minimum, or a card the engine has no code for, ends the task with the reason `driver` without
+  connecting, and the volunteer's message names the driver found and the one needed; the task is
+  postponed for 6 hours where the client allows it, as a slow card's is. A driver it cannot read (no
+  `nvidia-smi`, output it cannot parse) and a bundle without `min_driver` are logged and change
+  nothing;
 - runs the installer's speed test before it connects, since no installer ran on the machine: at
   least 12 tokens/s after a 32,000-token prompt (`--min-tps`; 0 measures and never refuses).
   Below the floor it ends with the reason `slow` without connecting, and not as an error where the
@@ -350,7 +362,11 @@ boinc/app-version.sh --version 1.14 --app pilot_std --plan-class cuda_std_old \
   `min_driver_version` the plan class needs, read from the bundle. The bridge's host report holds a
   host to the plan classes that have an app version for its platform. No card has run this path.
   BOINC's scheduler skips a plan class's driver minimum for a host whose client reports no driver
-  version (0), so such a Windows host may still get a task; its engine then fails at its start.
+  version (0), so such a host may still get a task, on Linux as on Windows. The pilot then checks the
+  driver itself before the model loads (above): below the bundle's minimum for the card it ends with
+  the reason `driver` and a message that names the driver found and the one needed, and the task is
+  postponed, instead of an engine that fails at its start or its first kernel. No such card has run
+  this check.
 
   ```sh
   boinc/app-version.sh --platform windows_x86_64 --version 1.14 --app pilot_std --plan-class cuda_std_old_win \

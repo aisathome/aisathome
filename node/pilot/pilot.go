@@ -14,6 +14,10 @@
 //     hold its tier or is below the speed floor (checked before it connects, since no installer
 //     ran): exits 1 without connecting, with the reason "engine" or "slow". On Linux a "slow" task
 //     is postponed instead, until the card is tested again, and exits 0 (postpone.go);
+//   - when the NVIDIA driver is too old for the engine on the card (the bundle's BUILD-INFO says what it
+//     needs), or the engine has no code for the card: before the model loads, without connecting, with
+//     the reason "driver"; the task is postponed for six hours, and exits 0, or exits 1 where it cannot
+//     be (driver.go). A driver it cannot read does not stop it;
 //   - when the engine runs out of the card's memory before it served: at once, without connecting or
 //     starting the engine again, with the reason "gpu_memory"; the task is postponed for an hour, and
 //     exits 0, or exits 1 where it cannot be (gpumem.go);
@@ -187,6 +191,9 @@ type Deps struct {
 	// arguments); default: `llama-server --list-devices` in the engine's environment. It runs the
 	// engine, so only after the model file's check.
 	Devices func(ctx context.Context, cmd engine.Command) (Device, error)
+	// Driver reads the machine's NVIDIA driver for the engine's driver requirement (driver.go); default:
+	// setup.ReadDriver with nvidia-smi.
+	Driver func(ctx context.Context) (setup.Driver, error)
 	// SpeedTest measures the running engine at its base URL; default: setup.SpeedTest.
 	SpeedTest func(ctx context.Context, base string) (setup.Speed, error)
 	// ShortSpeedTest is the same after a short prompt, and WatchGPU watches the card's use until the
@@ -347,6 +354,9 @@ func newPilotRun(o Options, d Deps) *pilotRun {
 		d.Devices = func(ctx context.Context, cmd engine.Command) (Device, error) {
 			return listDevices(ctx, cmd, r.backend, d.pick, out)
 		}
+	}
+	if d.Driver == nil {
+		d.Driver = func(ctx context.Context) (setup.Driver, error) { return setup.ReadDriver(ctx, setup.ExecSMI{}) }
 	}
 	if d.SpeedTest == nil {
 		d.SpeedTest = func(ctx context.Context, base string) (setup.Speed, error) {
@@ -524,10 +534,13 @@ func (r *pilotRun) verifyModel(ctx context.Context) (Result, bool) {
 	return Result{}, false
 }
 
-// chooseTier lists the card, picks the tier and checks that the model file and the card are the
-// tier's. A card refused below the speed floor recently is refused again here.
+// chooseTier lists the card, checks the NVIDIA driver against the engine's requirement (driver.go), picks
+// the tier and checks that the model file and the card are the tier's. A card refused below the speed
+// floor recently is refused again here.
 func (r *pilotRun) chooseTier(ctx context.Context) (Result, bool) {
 	o, d, log := r.o, r.d, r.log
+	// Before the listing: a driver too old for CUDA to start fails it.
+	drv, req, checkDrv := r.readDriver(ctx)
 	// The card as the engine will see it: the same program, libraries and CUDA_VISIBLE_DEVICES.
 	devCmd := engine.Command{Path: r.exe, Env: []string{"GGML_NO_BACKTRACE=1"}, Dir: filepath.Dir(r.exe)}
 	if r.libDir != "" {
@@ -538,7 +551,17 @@ func (r *pilotRun) chooseTier(ctx context.Context) (Result, bool) {
 		if ctx.Err() != nil {
 			return r.stopped(), true
 		}
+		if checkDrv {
+			if f, refused := r.checkDriver(drv, req, Device{}, false); refused {
+				return r.driverRefused(f), true
+			}
+		}
 		return r.fail(err), true
+	}
+	if checkDrv {
+		if f, refused := r.checkDriver(drv, req, dev, true); refused {
+			return r.driverRefused(f), true
+		}
 	}
 	tier, how, err := pickTier(o.Tier, r.modelSize, dev)
 	if err != nil {

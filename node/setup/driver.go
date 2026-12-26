@@ -3,6 +3,8 @@ package setup
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -47,8 +49,10 @@ var (
 	reCap     = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
 )
 
-// ReqFromBuildInfo reads a Linux bundle's BUILD-INFO (key=value lines, as scripts/build-llama.sh
-// writes them): cuda_version, min_driver, min_driver_cc12 and compute_caps (native only, no PTX).
+// ReqFromBuildInfo reads a CUDA bundle's BUILD-INFO (key=value lines): cuda_version, min_driver,
+// min_driver_cc12 and compute_caps (native code), and where the build has PTX (the Windows bundle, as
+// fetch-llama writes it) ptx_from and min_driver_ptx; Linux's (scripts/build-llama.sh) has native code
+// only. The hint is Linux's: a Windows caller sets its own (WindowsCUDA124.Hint).
 func ReqFromBuildInfo(r io.Reader) (DriverReq, error) {
 	kv := map[string]string{}
 	sc := bufio.NewScanner(r)
@@ -63,10 +67,13 @@ func ReqFromBuildInfo(r io.Reader) (DriverReq, error) {
 	}
 	req := DriverReq{
 		CUDA: kv["cuda_version"], MinDriver: kv["min_driver"], MinDriverCC12: kv["min_driver_cc12"],
-		Native: strings.Fields(kv["compute_caps"]),
-		Hint:   "Update the driver (Ubuntu: sudo ubuntu-drivers install), then reboot.",
+		Native: strings.Fields(kv["compute_caps"]), PTXFrom: kv["ptx_from"], MinDriverPTX: kv["min_driver_ptx"],
+		Hint: "Update the driver (Ubuntu: sudo ubuntu-drivers install), then reboot.",
 	}
-	ok := reVersion.MatchString(req.MinDriver) && reVersion.MatchString(req.MinDriverCC12) && len(req.Native) > 0
+	ok := reVersion.MatchString(req.MinDriver) && (req.MinDriverCC12 == "" || reVersion.MatchString(req.MinDriverCC12)) && len(req.Native) > 0
+	if req.PTXFrom != "" {
+		ok = ok && reCap.MatchString(req.PTXFrom) && reVersion.MatchString(req.MinDriverPTX)
+	}
 	for _, c := range req.Native {
 		ok = ok && reCap.MatchString(c)
 	}
@@ -76,33 +83,128 @@ func ReqFromBuildInfo(r io.Reader) (DriverReq, error) {
 	return req, nil
 }
 
-// CheckDriver refuses a card the build cannot run on, or a driver too old for it, with the
-// minimum in the message.
+// DriverTooOld is CheckDriver's refusal of a driver older than the build needs for the card: Have is the
+// machine's, Need the minimum.
+type DriverTooOld struct {
+	Have, Need string
+	msg        string
+}
+
+func (e *DriverTooOld) Error() string { return e.msg }
+
+// CapUnsupported is CheckDriver's refusal of a card the build has no code for (Cap, its compute
+// capability).
+type CapUnsupported struct {
+	Cap string
+	msg string
+}
+
+func (e *CapUnsupported) Error() string { return e.msg }
+
+// CheckDriver refuses a card the build cannot run on (*CapUnsupported), or a driver too old for it
+// (*DriverTooOld), with the minimum in the message: the highest that applies to the card (every card's,
+// PTX's, RTX 50's), so that a driver updated to it runs the build.
 func CheckDriver(g GPU, req DriverReq) error {
 	if !reVersion.MatchString(g.Driver) || !reCap.MatchString(g.Cap) {
 		return fmt.Errorf("cannot read the driver version and compute capability from nvidia-smi: %q, %q", g.Driver, g.Cap)
 	}
-	if !VersionAtLeast(g.Driver, req.MinDriver) {
-		return fmt.Errorf("NVIDIA driver %s is too old for the node's llama-server (CUDA %s): it needs %s or newer. %s",
-			g.Driver, req.CUDA, req.MinDriver, req.Hint)
-	}
 	native := slices.Contains(req.Native, g.Cap)
-	if !native {
-		if req.PTXFrom == "" || !VersionAtLeast(g.Cap, req.PTXFrom) {
-			//lint:ignore ST1005 this refusal is the sentence the local setup page shows as it is, not text wrapped in another error.
-			return fmt.Errorf("GPU %d (%s) has compute capability %s; the node's llama-server supports %s. This card cannot run it.",
-				g.Index, g.Name, g.Cap, supported(req))
-		}
-		if !VersionAtLeast(g.Driver, req.MinDriverPTX) {
-			return fmt.Errorf("GPU %d (%s) needs NVIDIA driver %s or newer for the node's llama-server (CUDA %s); this machine has %s. %s",
-				g.Index, g.Name, req.MinDriverPTX, req.CUDA, g.Driver, req.Hint)
-		}
+	if !native && (req.PTXFrom == "" || !VersionAtLeast(g.Cap, req.PTXFrom)) {
+		return &CapUnsupported{Cap: g.Cap,
+			msg: fmt.Sprintf("GPU %d (%s) has compute capability %s; the node's llama-server supports %s. This card cannot run it.",
+				g.Index, g.Name, g.Cap, supported(req))}
 	}
-	if major, _, _ := strings.Cut(g.Cap, "."); req.MinDriverCC12 != "" && atoi(major) >= 12 && !VersionAtLeast(g.Driver, req.MinDriverCC12) {
-		return fmt.Errorf("GPU %d (%s) needs NVIDIA driver %s or newer; this machine has %s. %s",
-			g.Index, g.Name, req.MinDriverCC12, g.Driver, req.Hint)
+	need, ptx, cc12 := req.MinDriver, false, false
+	if !native && !VersionAtLeast(need, req.MinDriverPTX) {
+		need, ptx = req.MinDriverPTX, true
+	}
+	if major, _, _ := strings.Cut(g.Cap, "."); req.MinDriverCC12 != "" && atoi(major) >= 12 && !VersionAtLeast(need, req.MinDriverCC12) {
+		need, cc12 = req.MinDriverCC12, true
+	}
+	switch {
+	case VersionAtLeast(g.Driver, need):
+		return nil
+	case cc12:
+		return &DriverTooOld{Have: g.Driver, Need: need,
+			msg: fmt.Sprintf("GPU %d (%s) needs NVIDIA driver %s or newer; this machine has %s. %s",
+				g.Index, g.Name, need, g.Driver, req.Hint)}
+	case ptx:
+		return &DriverTooOld{Have: g.Driver, Need: need,
+			msg: fmt.Sprintf("GPU %d (%s) needs NVIDIA driver %s or newer for the node's llama-server (CUDA %s); this machine has %s. %s",
+				g.Index, g.Name, need, req.CUDA, g.Driver, req.Hint)}
+	}
+	return CheckDriverVersion(g.Driver, req)
+}
+
+// CheckDriverVersion refuses a driver below the build's minimum for every card (*DriverTooOld): the
+// check that needs no card, for when its compute capability is not known.
+func CheckDriverVersion(driver string, req DriverReq) error {
+	if !VersionAtLeast(driver, req.MinDriver) {
+		return &DriverTooOld{Have: driver, Need: req.MinDriver,
+			msg: fmt.Sprintf("NVIDIA driver %s is too old for the node's llama-server (CUDA %s): it needs %s or newer. %s",
+				driver, req.CUDA, req.MinDriver, req.Hint)}
 	}
 	return nil
+}
+
+// Driver is the machine's NVIDIA driver, as nvidia-smi reports it, and its cards' compute capabilities
+// and names in nvidia-smi's order (none of either when the driver is too old to report them).
+type Driver struct {
+	Version string
+	Caps    []string
+	Names   []string
+}
+
+// ReadDriver reads the driver from nvidia-smi: its version, with each card's compute capability and
+// name; a driver too old to know compute_cap (before 510) gives its version alone. One machine has one
+// driver: rows with different versions, or a version that is not one, are an error, as are no
+// nvidia-smi (ErrNoSMI) and its failure.
+func ReadDriver(ctx context.Context, smi SMI) (Driver, error) {
+	out, err := smi.Query(ctx, "--query-gpu=driver_version,compute_cap,name", "--format=csv,noheader")
+	if errors.Is(err, ErrNoSMI) {
+		return Driver{}, err
+	}
+	full := err == nil
+	if !full {
+		if out, err = smi.Query(ctx, "--query-gpu=driver_version", "--format=csv,noheader"); err != nil {
+			return Driver{}, fmt.Errorf("nvidia-smi failed: %v", err)
+		}
+	}
+	recs, err := readCSV(out)
+	if err != nil {
+		return Driver{}, fmt.Errorf("cannot read nvidia-smi's output: %v", err)
+	}
+	var d Driver
+	for _, f := range recs {
+		if len(f) == 1 && f[0] == "" {
+			continue
+		}
+		if full && len(f) != 3 || !full && len(f) != 1 || !reVersion.MatchString(f[0]) || d.Version != "" && f[0] != d.Version {
+			return Driver{}, fmt.Errorf("cannot read the driver version from nvidia-smi: %q", strings.Join(f, ", "))
+		}
+		d.Version = f[0]
+		if full {
+			d.Caps, d.Names = append(d.Caps, f[1]), append(d.Names, f[2])
+		}
+	}
+	if d.Version == "" {
+		return Driver{}, errors.New("nvidia-smi lists no GPU")
+	}
+	return d, nil
+}
+
+// SameCap is the compute capability every card of the machine has, or "" when they differ or one is
+// unknown (or none is listed).
+func (d Driver) SameCap() string {
+	if len(d.Caps) == 0 || !reCap.MatchString(d.Caps[0]) {
+		return ""
+	}
+	for _, c := range d.Caps[1:] {
+		if c != d.Caps[0] {
+			return ""
+		}
+	}
+	return d.Caps[0]
 }
 
 func supported(req DriverReq) string {

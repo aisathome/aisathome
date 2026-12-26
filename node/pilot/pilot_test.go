@@ -411,6 +411,10 @@ func newRig(t *testing.T) *rig {
 		Devices: func(context.Context, engine.Command) (Device, error) {
 			return r.dev, nil
 		},
+		// Never the machine's own nvidia-smi; the rig's engine has no BUILD-INFO, so nothing asks.
+		Driver: func(context.Context) (setup.Driver, error) {
+			return setup.Driver{}, errors.New("no nvidia-smi in the tests")
+		},
 		SpeedTest: func(ctx context.Context, base string) (setup.Speed, error) {
 			r.speedRuns.Add(1)
 			if r.speedHook != nil {
