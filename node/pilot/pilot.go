@@ -99,7 +99,7 @@ const ExitNoGPU = 3
 // Options is one pilot's command line.
 type Options struct {
 	Gateway string // ws(s)://host/v1/node/connect
-	// CredentialFile holds the pilot credential (never the command line: see boinc/README.md). It
+	// CredentialFile holds the pilot credential (never the command line: see boinc/docs/pilot.md). It
 	// may be BOINC's soft-link file for the credential, or a symlink; the pilot follows the link
 	// itself, and only into ProjectDir.
 	CredentialFile string

@@ -28,7 +28,7 @@ import (
 )
 
 // The pilot as BOINC's wrapper runs it, from boinc/job.xml and the work unit's command line in
-// boinc/README.md: in a slot folder whose files are BOINC soft links into the project folder,
+// boinc/docs/files.md: in a slot folder whose files are BOINC soft links into the project folder,
 // with only job.xml's environment, and with the engine unpacked from the bundle (a llama-server
 // script that runs this test binary as a fake). The slot also holds init_data.xml with the
 // volunteer's account key. The pilot connects, serves a request that never ends, and on SIGTERM

@@ -95,7 +95,7 @@ func ownIntegrity() (uint32, error) {
 // A sandboxed engine runs at low integrity: it can write only in its scratch folder, starts no
 // program, cannot read the files in Sandbox.Hide, and still listens on 127.0.0.1 for the agent.
 // It can read the rest of the folder it was not given (low integrity does not stop reads;
-// boinc/README.md says so).
+// boinc/docs/windows.md says so).
 func TestSandboxWindows(t *testing.T) {
 	outside, scratch := t.TempDir(), filepath.Join(t.TempDir(), "engine-tmp")
 	if err := os.Mkdir(scratch, 0o700); err != nil {
