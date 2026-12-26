@@ -12,7 +12,7 @@ export { pageLeaf };
 
 export interface BuildTheorems {
 	history: History;
-	/** The records the build read (each proof page's tasks: prove2me-proof.ts). */
+	/** The records the build read (each leaf page's attempts: prove2me-attempts.ts). */
 	records: Records;
 	view: TheoremsView;
 	from: RecordsFrom;

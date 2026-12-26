@@ -351,7 +351,7 @@ if (existsSync(join(theoremsDir, 'index.html'))) {
 		const lic = existsSync(join(dist, f)) ? JSON.parse(readFileSync(join(dist, f), 'utf8')).license : undefined;
 		if (lic?.spdx !== 'Apache-2.0' || lic?.url !== 'https://www.apache.org/licenses/LICENSE-2.0') errors.push(`${f}: no Apache-2.0 license field`);
 	}
-	// a leaf without an accepted proof has a page too (2026-11-29, components/LeafPage.astro): no JSON-LD, and in the
+	// a leaf without an accepted proof has a page too (components/LeafPage.astro, marked data-lf-status): no JSON-LD, and in the
 	// sitemap exactly when it does not say noindex (prove2me-leaf.ts leafIndexable)
 	const sitemap = all.filter((f) => /sitemap-\d+\.xml$/.test(f)).map((f) => readFileSync(f, 'utf8')).join('');
 	for (const leaf of readdirSync(theoremsDir).filter((f) => existsSync(join(theoremsDir, f, 'index.html')))) {

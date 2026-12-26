@@ -1,26 +1,28 @@
-// A proved theorem's tasks (prove2me-proof.ts) on fixed data: the records of 2026-11-27 (tests/fixtures) and the build's history. The
-// leaf's tasks are the trial list's (the prove2me page's), counted here from the raw records; who served each task comes
-// from the gateway's `served_by` only, by public name or the kind of GPU, a dash when it is not recorded.
+// Who served a leaf's tasks (prove2me-proof.ts) on fixed data: the records of 2026-11-27 (tests/fixtures) and the build's
+// history. The tasks are those of the leaf's run as its page lists them (prove2me-leaf.ts), counted here from the raw
+// records; who served each task comes from the gateway's `served_by` only, by public name or the kind of GPU, a dash
+// when it is not recorded, and the build's HTML never holds a name.
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import raw from '../src/data/science/prove2me.json';
 import nov27 from './fixtures/prove2me-records-2026-11-27.json';
-import type { Prove2me } from '../src/data/prove2me';
-import { builtDetail, historyOf, type Records } from '../src/data/prove2me-records';
+import type { Records } from '../src/data/prove2me-records';
 import { recordsOf, withoutServed } from '../src/data/prove2me-build';
 import { parseTasks, servedOf, type ServedRow } from '../src/data/prove2me-current';
-import { servedLabel, taskTableHTML } from '../src/data/prove2me-live';
-import { proofLeaf, proofTasksHTML, servedSummary } from '../src/data/prove2me-proof';
+import { servedCellHTML, servedLabel } from '../src/data/prove2me-live';
+import { servedSummary, servedSummaryHTML } from '../src/data/prove2me-proof';
+import { computeFrom } from '../src/data/prove2me-page';
+import { attemptsHTML, attemptsView } from '../src/data/prove2me-attempts';
 
-const p2m = raw as unknown as Prove2me;
-const h = historyOf(p2m);
 const live = () => recordsOf(nov27)!;
 type RawTask = { id: string; role: string | null; steps: number | null; labels: Record<string, string> };
 const rawTasks = (nov27 as unknown as { tasks: { tasks: RawTask[] } }).tasks.tasks;
 const LEAF = 'p2m-057d7f';
 const TRIAL = 15;
 const mine = rawTasks.filter((t) => t.labels.trial === `t${TRIAL}` && t.labels.leaf === LEAF);
+
+/** The leaf's run in its trial, with its tasks, as its page has it from `rec`. */
+const runOf = (rec: Records) => computeFrom(rec, 'file').leaves.get(LEAF)!.runs.find((r) => r.campaign === `t${TRIAL}`)!;
 
 /** The records with served_by set on tasks by id. */
 function withServed(by: Record<string, unknown>): Records {
@@ -55,30 +57,7 @@ test('a GPU in words: its owner’s public name, else only the kind of GPU', () 
 	assert.equal(servedLabel(row({ class: 'trusted' })), 'a GPU of the maintainer');
 });
 
-test('a proof’s tasks are the trial list’s: every task of the leaf in its trial, the table open with who served each', () => {
-	const l = proofLeaf(h, live(), [], { leaf: LEAF, trial: TRIAL });
-	assert.ok(l);
-	assert.deepEqual(l.detail.rows.map((r) => r.id).sort(), mine.map((t) => t.id).sort());
-	const html = proofTasksHTML(l);
-	const rows = [...html.matchAll(/<tr data-task="([^"]+)"/g)].map((m) => m[1]).filter((id) => id !== 'all');
-	assert.deepEqual(rows.sort(), mine.map((t) => t.id).sort());
-	assert.match(html, /<details class="p2m-tasks" data-leaf-tasks="[^"]+" open>/);
-	assert.match(html, /<th scope="col">Served by<\/th>/);
-	assert.match(html, /data-leaf-plan=/); // its outlines and holes, as on the prove2me page
-	// the records predate served_by: a dash for every task, never a guess, and the line says why
-	assert.equal([...html.matchAll(/class="served none"/g)].length, rows.length);
-	assert.doesNotMatch(html, /class="served" /);
-	assert.match(html, /data-th-served="none">No record of which GPU served these tasks/);
-	// each hole's place for its Lean statement: there, and empty
-	const holes = mine.filter((t) => t.role === 'hole').length;
-	assert.ok(holes > 0);
-	assert.equal([...html.matchAll(/<span class="sub" data-hole-statement hidden><\/span>/g)].length, holes);
-	// the prove2me page's own table is as it was: closed, no column, no statement place
-	const plain = taskTableHTML(l.alias, l.detail, 'Every task');
-	assert.doesNotMatch(plain, /Served by|data-hole-statement| open>/);
-});
-
-test('who served: named by username only, otherwise the kind of GPU; summed over the leaf; escaped', () => {
+test('who served: named by username only, otherwise the kind of GPU; summed over the tasks listed; escaped', () => {
 	const [a, b, c] = mine.filter((t) => t.role !== 'assembly');
 	const asm = mine.find((t) => t.role === 'assembly')!;
 	const rec = withServed({
@@ -86,8 +65,9 @@ test('who served: named by username only, otherwise the kind of GPU; summed over
 		[b.id]: [{ name: "O'Neil", class: 'volunteer', nodes: 2, requests: 5 }],
 		[c.id]: [{ name: null, class: 'volunteer', nodes: 1, requests: 4 }],
 	});
-	const l = proofLeaf(h, rec, [], { leaf: LEAF, trial: TRIAL })!;
-	const s = servedSummary(l);
+	const rows = runOf(rec).detail!.rows;
+	assert.deepEqual(rows.map((r) => r.id).sort(), mine.map((t) => t.id).sort());
+	const s = servedSummary(rows);
 	assert.deepEqual(s.rows, [
 		{ name: "O'Neil", class: 'volunteer', nodes: 2, requests: 25 },
 		{ name: null, class: 'volunteer', nodes: 1, requests: 4 },
@@ -96,40 +76,39 @@ test('who served: named by username only, otherwise the kind of GPU; summed over
 	assert.equal(s.calls, 31);
 	const ran = mine.filter((t) => t.role !== 'assembly' && (t.steps ?? 0) > 0 && ![a.id, b.id, c.id].includes(t.id)).length;
 	assert.equal(s.unknown, ran);
-	const html = proofTasksHTML(l);
 	// over several tasks one GPU and two look alike: the summary counts no GPUs
-	assert.match(html, /Served by <strong data-named>O&#39;Neil<\/strong> \(25 calls\), <strong>volunteers’ GPUs<\/strong> \(4\) and <strong>volunteers’ GPUs through BOINC<\/strong> \(2\)/);
-	const cell = (id: string) => new RegExp(`<tr data-task="${id}"[^>]*>.*?</tr>`).exec(html)![0];
-	assert.match(cell(a.id), /<td data-label="Served by" class="served" data-served="22" title="O&#39;Neil: 20 model calls; a volunteer’s GPU through BOINC: 2 model calls"><span class="srv" data-named>O&#39;Neil <span class="calls">\(20\)<\/span><\/span><span class="srv">a volunteer’s GPU through BOINC <span class="calls">\(2\)<\/span><\/span><\/td>/);
-	assert.match(cell(b.id), /<span class="srv" data-named>O&#39;Neil \(2 GPUs\)<\/span><\/td>/);
+	const line = servedSummaryHTML(rows);
+	assert.match(line, /^<p class="th-served" data-th-served="31">Served by <strong data-named>O&#39;Neil<\/strong> \(25 calls\), <strong>volunteers’ GPUs<\/strong> \(4\) and <strong>volunteers’ GPUs through BOINC<\/strong> \(2\)/);
+	const cell = (id: string) => servedCellHTML(rows.find((r) => r.id === id)!);
+	assert.match(cell(a.id), /^<td data-label="Served by" class="served" data-served="22" title="O&#39;Neil: 20 model calls; a volunteer’s GPU through BOINC: 2 model calls"><span class="srv" data-named>O&#39;Neil <span class="calls">\(20\)<\/span><\/span><span class="srv">a volunteer’s GPU through BOINC <span class="calls">\(2\)<\/span><\/span><\/td>$/);
+	assert.match(cell(b.id), /<span class="srv" data-named>O&#39;Neil \(2 GPUs\)<\/span><\/td>$/);
 	assert.match(cell(asm.id), /class="served none" data-served="" title="The assembly runs no model">–/);
 	// nothing but the public fields reaches the page
-	assert.doesNotMatch(html, /acct-|"nodes"|undefined|null/);
+	assert.doesNotMatch(line + rows.map((r) => servedCellHTML(r)).join(''), /acct-|"nodes"|undefined|null/);
 });
 
-test('a proof of a trial the gateway has no list of: the build’s tasks (trial 5), none before (trial 3), none for a reuse', () => {
-	const f01 = h.submissions.find((s) => s.trial === 5 && s.verdict === 'accepted')!;
-	const built = [builtDetail(p2m, h, 5)!];
-	const l = proofLeaf(h, live(), built, { leaf: f01.leaf, trial: 5 });
-	assert.ok(l, 'trial 5 from the build');
-	assert.ok(l.detail.rows.length > 0 && l.detail.rows.every((r) => !r.served));
-	assert.match(proofTasksHTML(l), /No record of which GPU served these tasks/);
-	const o04 = h.submissions.find((s) => s.trial === 3 && s.verdict === 'accepted')!;
-	assert.equal(proofLeaf(h, live(), [builtDetail(p2m, h, 3)].filter((d) => !!d), { leaf: o04.leaf, trial: 3 }), null);
-	assert.equal(proofTasksHTML(null), '');
+test('records from before served_by: a dash for every task, never a guess, and the line says so', () => {
+	const rows = runOf(live()).detail!.rows;
+	assert.ok(rows.length > 0 && rows.every((r) => !r.served));
+	assert.equal(servedSummaryHTML(rows), '<p class="th-served" data-th-served="none">No record of which GPU served these tasks.</p>');
+	assert.equal(servedSummaryHTML([{ role: 'asm', steps: null }]), '<p class="th-served" data-th-served="none">No model calls recorded.</p>');
+	for (const r of rows) assert.match(servedCellHTML(r), /class="served none" data-served=""/);
 });
 
-test('the build never names anyone: its records lose served_by, its copy says the GPUs show live', () => {
+test('the build never names anyone: its records lose served_by, and the section it draws waits for the browser', () => {
 	const [a] = mine.filter((t) => t.role === 'outline');
 	const rec = withServed({ [a.id]: [{ name: 'ada', class: 'volunteer', nodes: 1, requests: 3 }] });
 	assert.ok(rec.tasks.tasks.some((t) => t.served_by));
 	const built = withoutServed(rec);
 	assert.ok(built.tasks.tasks.every((t) => !('served_by' in t)));
 	assert.ok(rec.tasks.tasks.some((t) => t.served_by), 'the records it was given are left as they were');
-	const html = proofTasksHTML(proofLeaf(h, built, [], { leaf: LEAF, trial: TRIAL }), false);
-	assert.doesNotMatch(html, /ada/);
-	assert.match(html, /data-th-served="later">Which GPU served each task shows here once the page has read the gateway’s records\./);
-	assert.match(html, /class="served none" data-served="" title="Shown once the page has read the gateway’s records">–/);
+	// the section's HTML holds no name even from records that have them: the browser's script puts them in
+	for (const from of [built, rec]) {
+		const html = attemptsHTML(attemptsView([runOf(from)], { kind: 'proof', trial: TRIAL }), () => null);
+		assert.doesNotMatch(html, /ada/);
+		assert.equal([...html.matchAll(/data-th-served="later">Which GPU served each task shows here once the page has read the gateway’s records\./g)].length, 1);
+		assert.equal([...html.matchAll(/class="served none" data-served="" title="Shown once the page has read the gateway’s records">–/g)].length, mine.filter((t) => t.role !== 'assembly').length);
+	}
 	// the fixed records hold none either
 	assert.ok((nov27 as unknown as { tasks: { tasks: object[] } }).tasks.tasks.every((t) => !('served_by' in t)));
 });

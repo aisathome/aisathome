@@ -1553,7 +1553,7 @@ def test_the_page_fits_a_phone_in_both_themes(site_pages, dist_url, theme):
     page.evaluate("t => { document.documentElement.dataset.theme = t }", theme)
     page.locator("details[data-leaf-tasks]").evaluate_all("ds => ds.forEach((d) => (d.open = true))")
     assert page.evaluate("document.documentElement.scrollWidth") <= 390, f"{leaf} scrolls sideways"
-    for sel in ("[data-lf-status]", "[data-lf-run] .lf-line", "[data-lf-run] .p2m-holes li", "details[data-leaf-tasks] tbody tr"):
+    for sel in ("[data-lf-status]", "[data-th-facts]", "[data-at-run] .at-head", "[data-at-run] .at-line", "[data-at-run] .p2m-holes li", "details[data-leaf-tasks] tbody tr", "[data-th-pager] a"):
         for el in page.locator(f"{sel} >> visible=true").all():
             box = el.bounding_box()
             assert box and box["x"] >= 0 and box["x"] + box["width"] <= 390, f"{leaf} {sel} on a phone: {box}"
@@ -1789,9 +1789,9 @@ def test_the_theorems_page_says_what_the_count_is(site_pages, dist_url):
 
 
 def test_a_proof_page_says_what_it_took(site_pages, dist_url):
-    """Every accepted proof in the list links a page of its own; the newest renders: its title, "Accepted by
-    prove2me", its leaf, the output tokens in its call to action the same as its facts', its statement on prove2me, its own
-    share card (built), and its tasks under "The tasks" with a "Served by" column."""
+    """Every accepted proof in the list links a page of its own; the newest renders: its title, "Proved and
+    accepted by prove2me", its leaf, the output tokens in its call to action the same as its facts', its statement on prove2me, its own
+    share card (built), and its tasks under "Every attempt on this leaf" with a "Served by" column."""
     page = _page(site_pages)
     page.goto(dist_url + THEOREMS)
     links = page.locator("[data-th-rows] tr[data-kind=proof] th a").evaluate_all("as => as.map(a => a.getAttribute('href'))")
@@ -1801,7 +1801,8 @@ def test_a_proof_page_says_what_it_took(site_pages, dist_url):
     proof = _page(site_pages)
     proof.goto(dist_url + href)
     expect(proof.locator("h1")).not_to_be_empty()
-    expect(proof.locator(".th-kicker")).to_contain_text("Accepted by prove2me")
+    expect(proof.locator(".th-kicker [data-lf-state]")).to_have_text(re.compile("^Proved and accepted by prove2me$", re.I))
+    expect(proof.locator("[data-lf-status]")).to_have_count(0)     # that marks a leaf without an accepted proof
     expect(proof.locator("[data-th-facts] [data-fact=leaf]")).to_contain_text(leaf)
     facts = proof.locator("[data-th-facts]")
     output = facts.locator("[data-fact=output] dd").inner_text()
@@ -1815,7 +1816,8 @@ def test_a_proof_page_says_what_it_took(site_pages, dist_url):
     og = proof.locator("meta[property='og:image']").get_attribute("content")
     assert og.endswith(f"{href}og.png"), og
     assert (DIST_DIR / href.strip("/") / "og.png").exists(), f"{href}og.png is not built"
-    expect(proof.locator("h2#tasks")).to_have_text("The tasks")
+    expect(proof.locator("h2#tasks")).to_have_count(0)
+    expect(proof.locator("h2#attempts")).to_have_text("Every attempt on this leaf")
     expect(proof.locator("[data-th-tasks] thead th").last).to_have_text("Served by")
 
 
