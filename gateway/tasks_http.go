@@ -64,7 +64,7 @@ type scienceAPI struct {
 
 // scienceHost is what scienceAPI asks of the rest of the gateway (Gateway implements it).
 type scienceHost interface {
-	// projectFor checks that the request's key is project id's, writing 401 or 403 (projstatus.go).
+	// projectFor checks that the request's key is project id's, writing 401 or 403 (project.go).
 	projectFor(w http.ResponseWriter, r *http.Request, id string) bool
 	// session is the signed-in account of the request, if any (account_http.go).
 	session(r *http.Request) (string, bool)

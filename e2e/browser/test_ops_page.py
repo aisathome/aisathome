@@ -2,9 +2,8 @@
 first one, the held node first on Nodes and checks, old #links, the reload on the open tab, and the form that clears
 a hold coming back to the tab it is on. Only an admin gets any tab.
 
-No GPU or runner needed: e2e/cmd/account-harness serves the real gateway with a made-up admin, a node of its own
-that a guard holds (with what matched) and a runner's status with a quiet attempt. The page runs no script, so this
-runs with JavaScript off. The test builds the harness from this checkout with Go.
+No GPU or runner needed: e2e/cmd/account-harness serves the real gateway with a made-up admin and a node of its own
+that a guard holds (with what matched). The page runs no script, so this runs with JavaScript off. The test builds the harness from this checkout with Go.
 
   cd e2e/browser && uv run --with-requirements requirements.txt pytest -q test_ops_page.py
 
@@ -22,10 +21,7 @@ from playwright.sync_api import expect
 from test_account_page import PHONE, WIDE, account, harness  # noqa: F401 (the harness and its signed-in pages)
 
 TABS = {"now": "Now", "nodes": "Nodes and checks", "science": "Science", "growth": "Growth"}
-# The harness's attempt without a step for 22 minutes. The harness posts the runner's status again every 20 seconds
-# with its times counted back from then, so nothing here depends on how long the harness has run; the hold's age does
-# grow, and no test pins it.
-QUIET = "EX-018.a-A"
+# The hold's age grows while the harness runs, and no test pins it.
 
 
 def url(tab: str) -> str:
@@ -34,26 +30,22 @@ def url(tab: str) -> str:
 
 @pytest.mark.parametrize("size", [WIDE, PHONE], ids=["wide", "phone"])
 def test_what_needs_the_operator_comes_first(account, harness, size):  # noqa: F811
-    """The held node and the quiet attempt are the first two things below the tabs, in view without scrolling, each
-    with its reason, since when and its action; then the summary and what runs."""
+    """The held node is the first thing below the tabs, in view without scrolling, with its reason, since when and its
+    action; then the summary."""
     p = account("admin", size=size)
     assert p.goto("/account/ops").status == 200
-    expect(p.get_by_role("heading", name="Needs you (2)")).to_be_visible()
+    expect(p.get_by_role("heading", name="Needs you (1)")).to_be_visible()
     cards = p.locator("#warnings li.need")
-    expect(cards).to_have_count(2)
-    held, quiet = cards.nth(0), cards.nth(1)
+    expect(cards).to_have_count(1)
+    held = cards.nth(0)
     assert held.get_attribute("data-rule") == "node-held" and held.get_attribute("data-subject") == harness["held"]
-    assert quiet.get_attribute("data-rule") == "stalled" and quiet.get_attribute("data-subject") == QUIET
     expect(held).to_contain_text("is held: a guard stopped one of its answers, netcat sending a file to a host and port (rule file-upload).")
     expect(held).to_contain_text(re.compile(r"Held since \d\d-\d\d \d\d:\d\d UTC, [\d.]+ (min|h) ago\. It serves nothing until the hold is cleared\."))
     expect(held.get_by_role("link", name="See the evidence")).to_have_attribute("href", "/account/ops?tab=nodes#holds")
     expect(held.get_by_role("button", name=f"Clear the file-upload hold of {harness['held']}")).to_be_visible()
-    expect(quiet).to_contain_text(re.compile(rf"{re.escape(QUIET)}: no step for \d+ min"))
-    expect(quiet.get_by_role("link", name="See the attempt")).to_have_attribute("href", "#attempts")
-    for card in (held, quiet):
-        expect(card).to_be_in_viewport(ratio=1)
+    expect(held).to_be_in_viewport(ratio=1)
     # Nothing but the page's head and the tabs is above them, and the rest follows in order.
-    tops = [p.locator(s).first.bounding_box()["y"] for s in ("h1", "nav.tabs", "#warnings li.need", "#summary", "#attempts")]
+    tops = [p.locator(s).first.bounding_box()["y"] for s in ("h1", "nav.tabs", "#warnings li.need", "#summary")]
     assert tops == sorted(tops), tops
     above = p.evaluate("""() => { const first = document.querySelector('#warnings li.need').getBoundingClientRect().top;
         return [...document.querySelectorAll('main .card')].filter(c => c.offsetParent && c.getBoundingClientRect().top < first).length }""")
@@ -61,11 +53,12 @@ def test_what_needs_the_operator_comes_first(account, harness, size):  # noqa: F
     # The summary links into the other tabs.
     tiles = p.locator("#summary .tiles a")
     assert [t.get_attribute("href") for t in tiles.all()] == [
-        "/account/ops?tab=science", "/account/ops?tab=science#tasks", "/account/ops?tab=nodes#nodes", "/account/ops?tab=nodes#rules",
-        "/account/ops?tab=growth"]
-    expect(tiles.nth(0)).to_contain_text("2 running, 1 queued")
-    expect(tiles.nth(2)).to_contain_text("8 online, 1 held")
-    expect(p.locator(f'#attempts tr.warn[data-attempt="{QUIET}"]')).to_be_visible()
+        "/account/ops?tab=science#tasks", "/account/ops?tab=nodes#nodes", "/account/ops?tab=nodes#rules", "/account/ops?tab=growth"]
+    expect(tiles.nth(1)).to_contain_text("8 online, 1 held")
+    # Nothing of a runner's status report is on the page, and no link leads to one of its cards.
+    for gone in ("#runner", "#attempts", "#queue", "#candidates", "#finished", "a[href$='#runner']", "a[href$='#attempts']",
+                 "a[href$='#queue']", "a[href$='#candidates']", "a[href$='#finished']"):
+        assert p.locator(gone).count() == 0, gone
 
 
 def test_four_tabs_without_a_script(account, harness):  # noqa: F811
@@ -87,11 +80,11 @@ def test_four_tabs_without_a_script(account, harness):  # noqa: F811
         assert p.locator('meta[http-equiv="refresh"]').get_attribute("content") == "60"  # no address: the open tab
         counts = {a.get_attribute("data-tab"): a.locator("[data-count]").inner_text() if a.locator("[data-count]").count() else ""
                   for a in nav.get_by_role("link").all()}
-        assert counts == {"now": "2", "nodes": "1", "science": "1", "growth": ""}, counts
+        assert counts == {"now": "1", "nodes": "1", "science": "", "growth": ""}, counts
         seen[tab] = set(p.locator("main [id]").evaluate_all("els => els.filter(e => e.offsetParent).map(e => e.id)"))
-    assert {"warnings", "summary", "attempts"} <= seen["now"] and not seen["now"] & {"holds", "nodes", "queue", "funnel", "rules"}
+    assert {"warnings", "summary"} <= seen["now"] and not seen["now"] & {"holds", "nodes", "tasks", "funnel", "rules"}
     assert {"flag-summary", "holds", "nodes", "rules", "checks", "host-classes"} <= seen["nodes"]
-    assert {"runner", "attempts", "queue", "tasks", "candidates", "finished"} <= seen["science"]
+    assert "tasks" in seen["science"] and not seen["science"] & {"runner", "attempts", "queue", "candidates", "finished"}
     assert "funnel" in seen["growth"]
     for tab in ("nodes", "science", "growth"):
         assert "warnings" not in seen[tab] and "summary" not in seen[tab], tab
@@ -99,8 +92,7 @@ def test_four_tabs_without_a_script(account, harness):  # noqa: F811
     p.goto("/account/ops")
     p.get_by_role("navigation", name="Operations sections").get_by_role("link", name=re.compile("^Science")).click()
     expect(p).to_have_url(re.compile(r"/account/ops\?tab=science$"))
-    expect(p.locator("#queue")).to_contain_text("EX-023.a-A")
-    expect(p.locator("#runner")).to_contain_text("$1.84")
+    expect(p.get_by_role("heading", name="Task queue")).to_be_visible()
     p.goto("/account/ops?tab=nope")
     expect(p.locator(".tabs [aria-current]")).to_have_attribute("data-tab", "now")
 
@@ -130,8 +122,7 @@ def test_held_node_first_on_nodes_and_checks(account, harness):  # noqa: F811
 
 
 OLD = {"holds": "nodes", "host-holds": "nodes", "nodes": "nodes", "rules": "nodes", "model-check": "nodes", "capacity-probe": "nodes",
-       "replay-check": "nodes", "checks": "nodes", "host-classes": "nodes", "heartbeats": "science", "queue": "science", "tasks": "science",
-       "candidates": "science", "finished": "science", "funnel": "growth"}
+       "replay-check": "nodes", "checks": "nodes", "host-classes": "nodes", "heartbeats": "science", "tasks": "science", "funnel": "growth"}
 
 
 @pytest.mark.parametrize("old, tab", OLD.items())
@@ -147,11 +138,11 @@ def test_old_links_to_cards_that_moved(account, old, tab):  # noqa: F811
     expect(p).to_have_url(re.compile(rf"/account/ops\?tab={tab}#{old}$"))
     expect(p.locator(".tabs [aria-current]")).to_have_attribute("data-tab", tab)
     expect(p.locator("p.moved")).to_have_count(0)
-    if old in ("holds", "nodes", "rules", "checks", "host-classes", "queue", "tasks", "candidates", "finished", "funnel"):
+    if old in ("holds", "nodes", "rules", "checks", "host-classes", "tasks", "funnel"):
         expect(p.locator(f"div.card#{old}")).to_be_in_viewport()  # the others need what the harness has not got
 
 
-@pytest.mark.parametrize("old", ["warnings", "attempts"])
+@pytest.mark.parametrize("old", ["warnings", "summary"])
 def test_old_links_to_cards_on_the_first_tab(account, old):  # noqa: F811
     p = account("admin")
     p.goto("/account/ops#" + old)
@@ -161,15 +152,15 @@ def test_old_links_to_cards_on_the_first_tab(account, old):  # noqa: F811
 
 @pytest.mark.parametrize("state", [None, "new"], ids=["signed out", "not an admin"])
 def test_every_tab_refuses_everyone_else(account, harness, state):  # noqa: F811
-    """403 on each tab, with no tabs, no reload and nothing of the nodes or attempts."""
+    """403 on each tab, with no tabs, no reload and nothing of the nodes."""
     p = account(state)
     for path in [url(t) for t in TABS] + ["/account/ops?tab=nope", "/account/ops?rates=100", "/account/ops#holds"]:
         resp = p.goto(path)
         assert resp.status == 403, path
         expect(p.get_by_role("alert")).to_contain_text("admins")
         html = p.content()
-        assert harness["held"] not in html and QUIET not in html and "EX-0" not in html, path
-        for gone in (".tabs", "#warnings", "#holds", "#nodes", "#attempts", "#funnel", "form[action='/account/ops/clear']",
+        assert harness["held"] not in html, path
+        for gone in (".tabs", "#warnings", "#holds", "#nodes", "#summary", "#funnel", "form[action='/account/ops/clear']",
                      'meta[http-equiv="refresh"]', "p.moved"):
             assert p.locator(gone).count() == 0, f"{path} shows {gone}"
 
@@ -205,8 +196,8 @@ def test_pictures(account):  # noqa: F811
 
 def test_clearing_a_hold_comes_back_to_its_tab(account, harness):  # noqa: F811
     """Last, as it changes the harness: a hold that is not the page's is refused with the error on the form's tab; the
-    button on Nodes and checks clears the hold and lands on that tab, where the node serves again; Now then has only
-    the quiet attempt left."""
+    button on Nodes and checks clears the hold and lands on that tab, where the node serves again; Now then has
+    nothing left."""
     held = harness["held"]
     p = account("admin", js=True)
     p.goto("/account/ops?tab=nodes")
@@ -233,5 +224,5 @@ def test_clearing_a_hold_comes_back_to_its_tab(account, harness):  # noqa: F811
     expect(p.locator(f'#nodes tr[data-node="{held}"] .badge.held')).to_have_count(0)
     expect(p.locator('.tabs [data-tab="nodes"] [data-count]')).to_have_count(0)
     p.goto("/account/ops")
-    expect(p.get_by_role("heading", name="Needs you (1)")).to_be_visible()
-    expect(p.locator("#warnings li.need")).to_have_attribute("data-rule", "stalled")
+    expect(p.locator("#warnings")).to_contain_text("Nothing needs you")
+    expect(p.locator("#warnings li.need")).to_have_count(0)

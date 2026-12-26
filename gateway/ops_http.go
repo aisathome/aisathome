@@ -1,9 +1,8 @@
-// The operations page /account/ops, for admin accounts only (accounts.admins): every
-// task and attempt of a science project's runner from its latest status (projstatus.go), with
-// the gateway's own view (nodes online, their versions, which node served an attempt's last
-// step) and the health warnings (health.go) at the top. Admin-only because it shows operator
-// data: node ids, runner details, costs and internal task names. No script: the page reloads
-// itself every minute (meta refresh) and follows the site's theme.
+// The operations page /account/ops, for admin accounts only (accounts.admins): the gateway's own
+// view (nodes online, their versions, holds, checks, a science project's task queue and
+// heartbeats) with the health warnings (health.go) at the top. Admin-only because it shows
+// operator data: node ids and internal task names. No script: the page reloads itself every
+// minute (meta refresh) and follows the site's theme.
 //
 // Four tabs, rendered by the server (?tab=, as the account page's): Now (the default: what needs
 // the operator, a summary, what runs), Nodes and checks, Science and Growth. Only the open tab is
@@ -15,13 +14,11 @@ package gateway
 import (
 	"fmt"
 	"html/template"
-	"math"
 	"net/http"
 	"net/url"
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/aisathome/aisathome/gateway/internal/capprobe"
@@ -31,74 +28,11 @@ import (
 	"github.com/aisathome/aisathome/node/modelcheck"
 )
 
-// recentUse remembers the last science requests (time, node, token counts), so the page can
-// name the node that served an attempt's last step: the runner knows the step's token counts,
-// the gateway knows the node (as the runner's step timing matches them).
-type recentUse struct {
-	mu   sync.Mutex
-	ring [512]recentRec
-	next int
-}
-
-type recentRec struct {
-	t                  time.Time
-	project, node      string
-	prompt, completion int
-}
-
-func (u *recentUse) add(r usageRecord) {
-	if r.Project == "" {
-		return
-	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.ring[u.next%len(u.ring)] = recentRec{r.Time, r.Project, r.Node, r.Usage.PromptTokens, r.Usage.CompletionTokens}
-	u.next++
-}
-
-// node returns the node of project's request with these token counts that ended nearest to
-// ended (within 3 minutes), or "".
-func (u *recentUse) node(project string, st *statusStep) string {
-	if st == nil || st.Prompt <= 0 {
-		return ""
-	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	best, bestDT := "", 3*time.Minute
-	for _, r := range u.ring {
-		if r.project != project || r.prompt != st.Prompt || abs(r.completion-st.Completion) > 2 {
-			continue
-		}
-		dt := r.t.Sub(st.Ended)
-		if dt < 0 {
-			dt = -dt
-		}
-		if dt <= bestDT {
-			best, bestDT = r.node, dt
-		}
-	}
-	return best
-}
-
-func abs(x int) int {
-	if x < 0 {
-		return -x
-	}
-	return x
-}
-
-// opsAttempt is one row of the attempts table.
-type opsAttempt struct {
-	statusAttempt
-	Node, LastAgo, ETA, PerStep, Hit, Used string
-	Warn                                   bool
-}
-
 type opsNode struct {
-	ID, Version, Operator, Since, Contract, Load string
-	Protocol, Science                            int
-	Paused, Held                                 bool
-	report                                       hostclass.Report // what it reported, for the host classes
+	ID, Version, Operator, Since, Load string
+	Protocol, Science                  int
+	Paused, Held                       bool
+	report                             hostclass.Report // what it reported, for the host classes
 }
 
 // opsHold is one row of the held nodes card.
@@ -128,16 +62,7 @@ type opsData struct {
 	ScienceURL  string
 	GrowthURL   string
 	Project     string
-	Received    string // when the status came, "" = never
-	Generated   string
 	Warnings    []healthWarning
-	Running     []opsAttempt // running and interrupted
-	Queue       []opsAttempt
-	Finished    []opsAttempt
-	Status      *runnerStatus
-	CIReasons   string
-	CISince     string
-	Candidates  []opsCandidate
 	Nodes       []opsNode
 	Online      int           // of Nodes, not held
 	Serve       serveCapacity // of the nodes online, how many may serve each kind of request (servecap.go)
@@ -145,8 +70,6 @@ type opsData struct {
 	HelloDenied int64         // node connections refused by it since the start
 	Holds       []opsHold     // every hold on record, connected or not
 	HostHolds   []opsHostHold // connector hosts and users held after a pilot's hold (hostholds.go)
-	Cost        string
-	CostNote    string
 	Now         string
 	Tasks       []opsTask // the gateway's task queue: open, then recent finished
 	TaskCounts  string
@@ -354,10 +277,6 @@ func (g *Gateway) opsTasks(d *opsData, project string, now time.Time) {
 	}
 }
 
-type opsCandidate struct {
-	Attempt, Since, Waiting, Outcome string
-}
-
 // opsProjects are the projects the page can show, in the config's order: ?project=<id>, else the
 // first configured one. Not sorted: the operator's order of the config decides the default.
 func (g *Gateway) opsProjects() []string {
@@ -382,49 +301,7 @@ func ago(d time.Duration) string {
 	return fmt.Sprintf("%d days ago", int(d.Hours()/24))
 }
 
-// kTokens writes a token count in thousands: "330k"; below a thousand, the number.
-func kTokens(n int) string {
-	if n < 1000 {
-		return fmt.Sprint(n)
-	}
-	return fmt.Sprintf("%dk", (n+500)/1000)
-}
-
-// etaMaxMin: an end further off than this (30 days) is not estimated.
-const etaMaxMin = 30 * 24 * 60
-
-// eta is when a running attempt is expected to end: at its pace, by the step cap, the time budget or
-// the token budget, whichever comes first (in wall-clock time from the awake pace).
-func eta(a statusAttempt, now time.Time) string {
-	if a.State != "running" || a.Steps <= 0 || a.AwakeMin <= 0 {
-		return ""
-	}
-	awakePer := a.AwakeMin / float64(a.Steps)
-	left, why := math.Inf(1), ""
-	if a.StepCap > 0 {
-		left, why = float64(max(a.StepCap-a.Steps, 0))*awakePer, "steps"
-	}
-	if a.BudgetMin > 0 && a.UsedMin > 0 {
-		// budget minutes still left, in awake minutes at the attempt's ratio so far
-		b := math.Max(a.BudgetMin-a.UsedMin, 0) * a.AwakeMin / a.UsedMin
-		if b < left {
-			left, why = b, "time"
-		}
-	}
-	if a.BudgetTokens > 0 && a.UsedTokens > 0 {
-		// budget tokens still left, in awake minutes at the attempt's ratio so far
-		b := float64(max(a.BudgetTokens-a.UsedTokens, 0)) * a.AwakeMin / float64(a.UsedTokens)
-		if b < left {
-			left, why = b, "tokens"
-		}
-	}
-	if math.IsInf(left, 1) || left > etaMaxMin {
-		return "" // no cap in sight: nothing useful to say (and no time.Duration that holds it)
-	}
-	return fmt.Sprintf("%s UTC (%s)", now.Add(time.Duration(left*float64(time.Minute))).UTC().Format("15:04"), why)
-}
-
-func (g *Gateway) opsNodes(contracts map[string]*time.Time) []opsNode {
+func (g *Gateway) opsNodes() []opsNode {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	var out []opsNode
@@ -446,20 +323,10 @@ func (g *Gateway) opsNodes(contracts map[string]*time.Time) []opsNode {
 		if len(n.models) > 0 {
 			row.report.Model = n.models[0].Name // until it answers or is checked under one
 		}
-		if c := contracts[n.id]; c != nil {
-			row.Contract = c.UTC().Format("2006-01-02 15:04")
-		}
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
-}
-
-func pct(x *float64) string {
-	if x == nil {
-		return ""
-	}
-	return fmt.Sprintf("%.0f%%", 100**x)
 }
 
 func (g *Gateway) opsData(project, tab string, now time.Time) opsData {
@@ -469,67 +336,8 @@ func (g *Gateway) opsData(project, tab string, now time.Time) opsData {
 	}
 	d.NowURL, d.NodesURL = opsURL(opsTabNow, d.PQ), opsURL(opsTabNodes, d.PQ)
 	d.ScienceURL, d.GrowthURL = opsURL(opsTabScience, d.PQ), opsURL(opsTabGrowth, d.PQ)
-	s := g.pstatus.get(project)
 	d.Warnings = g.healthOf(project, now)
-	warned := map[string]bool{}
-	for _, w := range d.Warnings {
-		if w.Attempt != "" {
-			warned[w.Attempt] = true
-		}
-	}
-	contracts := map[string]*time.Time{}
-	if s != nil && s.Status != nil {
-		st := s.Status
-		d.Status = st
-		d.Received = s.ReceivedAt.UTC().Format("15:04") + " UTC, " + ago(now.Sub(s.ReceivedAt))
-		d.Generated = st.GeneratedAt.UTC().Format("15:04:05")
-		for _, a := range st.Attempts {
-			row := opsAttempt{statusAttempt: a, Warn: warned[a.Attempt], ETA: eta(a, now), Hit: pct(a.CacheHit),
-				Node: g.recent.node(project, a.LastStep)}
-			if a.LastActivity != nil {
-				row.LastAgo = ago(now.Sub(*a.LastActivity))
-			}
-			if a.Steps > 0 && a.UsedMin > 0 {
-				row.PerStep = fmt.Sprintf("%.2f", a.UsedMin/float64(a.Steps))
-			}
-			if a.UsedMin > 0 || a.BudgetMin > 0 {
-				row.Used = fmt.Sprintf("%.0f", a.UsedMin)
-				if a.BudgetMin > 0 {
-					row.Used += fmt.Sprintf(" of %.0f", a.BudgetMin)
-				}
-				if a.BudgetKind == "model" {
-					row.Used += " (model)"
-				}
-			}
-			if a.BudgetTokens > 0 {
-				row.Used += fmt.Sprintf(" · %s of %s tokens", kTokens(a.UsedTokens), kTokens(a.BudgetTokens))
-			}
-			switch a.State {
-			case "running", "interrupted":
-				d.Running = append(d.Running, row)
-			case "queued":
-				d.Queue = append(d.Queue, row)
-			default:
-				d.Finished = append(d.Finished, row)
-			}
-		}
-		if st.CI != nil {
-			d.CIReasons = strings.Join(st.CI.Reasons, "; ")
-			if st.CI.Since != nil {
-				d.CISince = st.CI.Since.UTC().Format("01-02 15:04") + " UTC (" + ago(now.Sub(*st.CI.Since)) + ")"
-			}
-		}
-		for _, c := range st.Candidates {
-			d.Candidates = append(d.Candidates, opsCandidate{c.Attempt, c.Since.UTC().Format("01-02 15:04"), ago(now.Sub(c.Since)), c.Outcome})
-		}
-		for _, n := range st.Nodes {
-			contracts[n.Node] = n.ContractEnds
-		}
-		if st.CostToday != nil {
-			d.Cost, d.CostNote = fmt.Sprintf("$%.2f", st.CostToday.USD), st.CostToday.Note
-		}
-	}
-	d.Nodes = g.opsNodes(contracts)
+	d.Nodes = g.opsNodes()
 	d.Serve, _, _ = g.serveCapacity(now)
 	if g.lim.hellos != nil {
 		d.HelloLimit = fmt.Sprintf("%d a minute per token, burst %d", g.cfg.NodeHellosPerMinute, g.cfg.NodeHelloBurst)
@@ -602,9 +410,9 @@ func (g *Gateway) opsData(project, tab string, now time.Time) opsData {
 
 // The page's tabs: /account/ops, /account/ops?tab=nodes, ?tab=science and ?tab=growth.
 const (
-	opsTabNow     = "now"     // the default: what needs the operator, a summary, what runs now
+	opsTabNow     = "now"     // the default: what needs the operator, a summary
 	opsTabNodes   = "nodes"   // holds, failed checks, the nodes online, every check and rule
-	opsTabScience = "science" // the runner, attempts, the queues, candidates, heartbeats
+	opsTabScience = "science" // the task queue, heartbeats
 	opsTabGrowth  = "growth"  // the funnel from a visit to a node connecting
 )
 
@@ -761,7 +569,7 @@ type opsNeed struct {
 	Tab      string // the tab its subject is on: that tab's label counts it
 	Label    string // the badge: what kind of thing it is
 	Bad      bool   // something is held (else: a warning)
-	Subject  string // the node, host or attempt it is about, "" when about none
+	Subject  string // the node or host it is about, "" when about none
 	Name     string // the subject as shown before the text ("": the text names it)
 	Text     string // the reason, in plain words
 	Detail   string // since when, and what follows from it
@@ -831,20 +639,12 @@ func opsNeeds(d *opsData) []opsNeed {
 		out = append(out, n)
 	}
 	for _, w := range d.Warnings {
-		n := opsNeed{Rule: w.Rule, Tab: opsTabScience, Label: "Warning", Subject: w.Attempt, Text: w.Text,
-			Link: d.ScienceURL + "#runner", LinkText: "See the runner"}
+		n := opsNeed{Rule: w.Rule, Tab: opsTabNodes, Label: "Warning", Text: w.Text, Link: d.NodesURL + "#nodes", LinkText: "See the nodes"}
 		switch w.Rule {
 		case ruleNodeHeld:
 			continue // its card is above, with the node
-		case ruleStalled, ruleSlow, ruleBudget:
-			n.Label = map[string]string{ruleStalled: "Quiet attempt", ruleSlow: "Slow attempt", ruleBudget: "Budget"}[w.Rule]
-			n.Link, n.LinkText = "#attempts", "See the attempt"
-		case ruleCandidate:
-			n.Link, n.LinkText = d.ScienceURL+"#candidates", "See the candidates"
 		case ruleHeartbeat:
-			n.Link, n.LinkText = d.ScienceURL+"#heartbeats", "See the heartbeats"
-		case ruleContract, ruleNoNodes, ruleNoChat:
-			n.Tab, n.Link, n.LinkText = opsTabNodes, d.NodesURL+"#nodes", "See the nodes"
+			n.Tab, n.Link, n.LinkText = opsTabScience, d.ScienceURL+"#heartbeats", "See the heartbeats"
 		}
 		out = append(out, n)
 	}
@@ -1011,7 +811,6 @@ const opsHead template.HTML = `<style>
 .ops table td,.ops table th{font-size:.9rem}
 .warn-list{margin:0;padding-left:1.2rem}.warn-list li{margin:.3rem 0}
 tr.warn td:first-child{box-shadow:inset 3px 0 var(--warn);padding-left:.6rem}
-.kvs{display:flex;flex-wrap:wrap;gap:.25rem 1.5rem;margin:.5rem 0}
 .ev{min-width:0;max-width:32rem;text-align:left}
 code.frag{display:block;white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:.2rem}
 .ops .page-head p{max-width:none}.ops .tabs{gap:1.5rem}
@@ -1052,10 +851,8 @@ var opsTmpl = newPage("ops", template.FuncMap{
 	"nodepages": func() string { return strings.Join(funnelNodePages, ", ") },
 	"badge": func(state string) string {
 		switch state {
-		case "running", "leased":
+		case "leased":
 			return "busy"
-		case "interrupted":
-			return "paused"
 		case "failed":
 			return "held"
 		case "done":
@@ -1069,7 +866,7 @@ var opsTmpl = newPage("ops", template.FuncMap{
 {{else if .Forbidden}}<h1>Operations</h1>
 <div class="card err" role="alert"><p>This page is for the project's admins only.</p></div>
 {{else}}<div class="ops">
-<div class="page-head"><h1>Operations</h1><p class="mut small">Project <strong>{{.Project}}</strong>{{if .Received}} · runner status received {{.Received}} (made {{.Generated}} UTC){{end}} · page at {{.Now}} UTC, reloads every minute.</p></div>
+<div class="page-head"><h1>Operations</h1><p class="mut small">Project <strong>{{.Project}}</strong> · page at {{.Now}} UTC, reloads every minute.</p></div>
 {{if .Error}}<div class="card err" role="alert" id="ops-error"><p>{{.Error}}</p></div>{{end}}
 <nav class="tabs" aria-label="Operations sections">{{range .Tabs}}<a href="{{.URL}}" data-tab="{{.Name}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}{{if .Count}} <span class="count" data-count>{{.Count}}</span><span class="sr-only"> need attention</span>{{end}}</a>
 {{end}}</nav>
@@ -1096,11 +893,10 @@ var opsTmpl = newPage("ops", template.FuncMap{
 <ul>{{range .Reasons}}<li>{{.Text}} <a href="#{{.Card}}">{{.CardName}}</a></li>{{end}}</ul></li>{{end}}</ul></div>{{end}}
 <div class="card" id="nodes"><h2>Nodes online ({{.Online}}){{if gt (len .Nodes) .Online}} · {{sub (len .Nodes) .Online}} held{{end}}</h2>
 {{if .Nodes}}<p class="small" id="serve">May serve: <strong data-serve-chat>{{.Serve.Chat}}</strong> people's chats and API requests, <span data-serve-tools>{{.Serve.Tools}}</span> agents (tools), <span data-serve-science>{{.Serve.Science}}</span> science.</p>{{end}}
-{{if .Nodes}}<div class="table-wrap"><table><tr><th>Node</th><th>Version</th><th>Protocol</th><th class="num">Busy</th><th class="num">Science</th><th>Connected</th><th>Contract ends</th></tr>
+{{if .Nodes}}<div class="table-wrap"><table><tr><th>Node</th><th>Version</th><th>Protocol</th><th class="num">Busy</th><th class="num">Science</th><th>Connected</th></tr>
 {{range .Nodes}}<tr data-node="{{.ID}}"><td data-label="Node"><code>{{.ID}}</code>{{if .Paused}} <span class="badge paused">paused</span>{{end}}{{if .Held}} <span class="badge held">held</span>{{end}}</td>
 <td data-label="Version">{{if .Version}}<code>{{.Version}}</code>{{else}}<span class="mut">unknown</span>{{end}}</td><td data-label="Protocol">{{.Protocol}}</td>
-<td data-label="Busy" class="num">{{.Load}}</td><td data-label="Science" class="num">{{.Science}}</td><td data-label="Connected">{{.Since}} UTC</td>
-<td data-label="Contract ends">{{if .Contract}}{{.Contract}} UTC{{else}}<span class="mut">–</span>{{end}}</td></tr>{{end}}</table></div>
+<td data-label="Busy" class="num">{{.Load}}</td><td data-label="Science" class="num">{{.Science}}</td><td data-label="Connected">{{.Since}} UTC</td></tr>{{end}}</table></div>
 {{else}}<p class="mut">No node is online.</p>{{end}}
 {{with .HelloLimit}}<p class="mut small" id="hello-limit">Connections refused for too many attempts on one token since the gateway started: <strong data-hello-refused>{{$.HelloDenied}}</strong> (limit {{.}}).</p>{{end}}</div>
 {{template "rules" .}}
@@ -1130,22 +926,7 @@ var opsTmpl = newPage("ops", template.FuncMap{
 {{else}}<p class="mut">No answers or model checks yet.</p>{{end}}</div>
 </section>
 {{else if eq .Tab "science"}}<section aria-labelledby="science-title"><h2 id="science-title" class="sr-only">Science</h2>
-{{with .Status}}
-<div class="card" id="runner"><div class="card-head"><h2>Runner</h2>{{if .Runner.Paused}}<span class="badge paused">paused</span>{{end}}</div>
-<div class="kvs"><span>Queue service: <strong>{{.Runner.Service}}</strong></span><span>Free disk: <strong>{{printf "%.0f" .Runner.FreeGB}} GB</strong></span>
-{{if .Runner.Instance}}<span>Instance: {{.Runner.Instance}}</span>{{end}}
-{{with $.Cost}}<span>Cost today: <strong>{{.}}</strong>{{with $.CostNote}} <span class="mut small">({{.}})</span>{{end}}</span>{{end}}</div>
-<div class="kvs"><span>CI back-off: <strong>{{if and .CI .CI.Pause}}on{{else}}off{{end}}</strong>{{if and .CI .CI.Pause}}{{with $.CISince}}, since {{.}}{{end}}{{end}}</span>
-{{with $.CIReasons}}<span class="mut small">{{.}}</span>{{end}}</div></div>
-{{else}}<div class="card" id="runner"><h2>Runner</h2><p class="mut">No status from the runner yet: it posts one every minute (research tools/status_report.py).</p></div>{{end}}
-{{template "attempts" .}}
-<div class="card" id="queue"><h2>Queue</h2>
-{{if .Queue}}<ol>{{range .Queue}}<li><code>{{.Attempt}}</code>{{if .TaskType}} <span class="mut small">{{.TaskType}}{{with .Size}} {{.}}{{end}}</span>{{end}}{{with .AddedAt}} <span class="mut small">queued {{.UTC.Format "01-02 15:04"}} UTC</span>{{end}}</li>{{end}}</ol>
-{{else}}<p class="mut">The queue is empty.</p>{{end}}</div>
-{{if .Finished}}<div class="card" id="finished"><h2>Finished</h2><div class="table-wrap"><table><tr><th>Attempt</th><th>State</th><th class="num">Steps</th><th class="num">Minutes</th><th>Outcome</th></tr>
-{{range .Finished}}<tr data-attempt="{{.Attempt}}"><td data-label="Attempt"><code>{{.Attempt}}</code>{{if .TaskType}} <span class="mut small">{{.TaskType}}</span>{{end}}</td><td data-label="State"><span class="badge {{badge .State}}">{{.State}}</span></td>
-<td data-label="Steps" class="num">{{.Steps}}{{if .StepCap}} of {{.StepCap}}{{end}}</td><td data-label="Minutes" class="num">{{.Used}}</td><td data-label="Outcome">{{.Outcome}}</td></tr>{{end}}</table></div></div>{{end}}
-<div class="card" id="tasks"><h2>Task queue (gateway)</h2>
+<div class="card" id="tasks"><h2>Task queue</h2>
 <p class="mut small">{{if .TaskCounts}}{{.TaskCounts}}{{else}}No tasks.{{end}}{{if .TaskExport}} · {{.TaskExport}} finished not exported (optional){{end}}</p>
 {{if .Tasks}}<div class="table-wrap"><table><tr><th>Task</th><th>Kind</th><th>State</th><th>Tries</th><th>Worker</th><th>Outcome</th><th>Closed by</th><th>Updated</th></tr>
 {{range .Tasks}}<tr data-task="{{.ID}}"><td data-label="Task"><code>{{.ID}}</code></td><td data-label="Kind">{{.Kind}}{{with .Role}} <span class="mut small">{{.}}</span>{{end}}</td>
@@ -1153,10 +934,6 @@ var opsTmpl = newPage("ops", template.FuncMap{
 <td data-label="Tries">{{.Tries}}</td><td data-label="Worker">{{with .Worker}}<code>{{.}}</code>{{end}}{{with .Lease}} <span class="mut small">{{.}}</span>{{end}}</td>
 <td data-label="Outcome">{{.Outcome}}</td><td data-label="Closed by">{{with .ClosedBy}}<code>{{.}}</code>{{end}}</td><td data-label="Updated">{{.Updated}}</td></tr>{{end}}</table></div>
 {{end}}</div>
-<div class="card" id="candidates"><h2>Candidates waiting</h2>
-{{if .Candidates}}<div class="table-wrap"><table><tr><th>Attempt</th><th>Since</th><th>Waiting</th><th>Outcome</th></tr>
-{{range .Candidates}}<tr><td data-label="Attempt"><code>{{.Attempt}}</code></td><td data-label="Since">{{.Since}} UTC</td><td data-label="Waiting">{{.Waiting}}</td><td data-label="Outcome">{{.Outcome}}</td></tr>{{end}}</table></div>
-{{else}}<p class="mut">No PR candidate is waiting for the owner.</p>{{end}}</div>
 {{if .Heartbeats}}<div class="card" id="heartbeats"><h2>Heartbeats</h2>
 <p class="mut small">The latest heartbeat of each of the project's scheduled jobs. A watched one (the project's <code>heartbeats</code>) raises a warning, and mails its address, while it is late or reports a low lead with no campaign created since.</p>
 <div class="table-wrap"><table><tr><th>Name</th><th>Received</th><th>Decision</th><th>Reason</th><th class="num">Lead</th><th>Watched</th></tr>
@@ -1189,17 +966,12 @@ Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release 
 <p class="card moved" id="checks" role="status">The answer checks are on the <a href="{{.NodesURL}}#checks">Nodes and checks tab</a>.</p>
 <p class="card moved" id="host-classes" role="status">The host classes are on the <a href="{{.NodesURL}}#host-classes">Nodes and checks tab</a>.</p>
 <p class="card moved" id="heartbeats" role="status">The heartbeats are on the <a href="{{.ScienceURL}}#heartbeats">Science tab</a>.</p>
-<p class="card moved" id="queue" role="status">The runner's queue is on the <a href="{{.ScienceURL}}#queue">Science tab</a>.</p>
-<p class="card moved" id="tasks" role="status">The gateway's task queue is on the <a href="{{.ScienceURL}}#tasks">Science tab</a>.</p>
-<p class="card moved" id="candidates" role="status">The candidates waiting are on the <a href="{{.ScienceURL}}#candidates">Science tab</a>.</p>
-<p class="card moved" id="finished" role="status">The finished attempts are on the <a href="{{.ScienceURL}}#finished">Science tab</a>.</p>
+<p class="card moved" id="tasks" role="status">The task queue is on the <a href="{{.ScienceURL}}#tasks">Science tab</a>.</p>
 <p class="card moved" id="funnel" role="status">The funnel is on the <a href="{{.GrowthURL}}#funnel">Growth tab</a>.</p>
 <div class="card" id="summary"><h2>Everything else</h2>
 <ul class="tiles">
-<li><a href="{{.ScienceURL}}" data-tile="runner">{{with .Status}}<span class="badge {{if .Runner.Paused}}paused{{else}}online{{end}}">Runner {{if .Runner.Paused}}paused{{else}}{{.Runner.Service}}{{end}}</span>{{else}}<span class="badge offline">No runner status</span>{{end}}
-<strong>{{len .Running}} running, {{len .Queue}} queued</strong>{{with .Status}}<span class="mut small">Free disk {{printf "%.0f" .Runner.FreeGB}} GB · CI back-off {{if and .CI .CI.Pause}}on{{else}}off{{end}}</span>{{end}}</a></li>
 <li><a href="{{.ScienceURL}}#tasks" data-tile="tasks"><span class="badge offline">Task queue</span>
-<strong>{{if .TaskCounts}}{{.TaskCounts}}{{else}}No tasks{{end}}</strong><span class="mut small">{{len .Candidates}} candidates waiting for the owner</span></a></li>
+<strong>{{if .TaskCounts}}{{.TaskCounts}}{{else}}No tasks{{end}}</strong><span class="mut small">The project's tasks and heartbeats</span></a></li>
 <li><a href="{{.NodesURL}}#nodes" data-tile="nodes"><span class="badge {{if .Online}}online{{else}}held{{end}}">Nodes</span>
 <strong>{{.Online}} online{{if gt (len .Nodes) .Online}}, {{sub (len .Nodes) .Online}} held{{end}}</strong><span class="mut small">May serve: {{.Serve.Chat}} chats, {{.Serve.Tools}} agents, {{.Serve.Science}} science</span></a></li>
 <li><a href="{{.NodesURL}}#rules" data-tile="checks"><span class="badge {{if or .Holds .Flags}}paused{{else}}online{{end}}">Checks</span>
@@ -1207,8 +979,6 @@ Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release 
 <li><a href="{{.GrowthURL}}" data-tile="growth"><span class="badge offline">Growth</span>
 <strong>The funnel</strong><span class="mut small">From a visit to a node connecting, per day</span></a></li>
 </ul></div>
-{{template "attempts" .}}
-<p class="small"><a href="{{.ScienceURL}}#queue">The queue, finished attempts and the task queue are on the Science tab.</a></p>
 {{end}}
 {{if gt (len .ProjectList) 1}}<p class="small">Projects: {{range .ProjectList}}<a href="/account/ops?{{if ne $.Tab "now"}}tab={{$.Tab}}&amp;{{end}}project={{.}}">{{.}}</a> {{end}}</p>{{end}}
 </div>{{end}}
@@ -1219,15 +989,6 @@ Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release 
 <td data-label="By link" class="num" data-links>{{.Links}}{{if .OwnLinks}} <span class="mut small">({{.OwnLinks}} own)</span>{{end}}</td><td data-label="No account linked" class="num" data-anon-linked>{{.AnonLinked}}</td>
 <td data-label="First connect" class="num" data-first>{{.FirstConnect}}{{if .OwnFirst}} <span class="mut small">({{.OwnFirst}} own)</span>{{end}}</td>
 {{else}}<td data-label="No account" class="num mut">–</td><td data-label="To an account" class="num mut">–</td><td data-label="By link" class="num mut">–</td><td data-label="No account linked" class="num mut">–</td><td data-label="First connect" class="num mut">–</td>{{end}}</tr>{{end}}
-{{define "attempts"}}<div class="card" id="attempts"><h2>Attempts running</h2>
-{{if .Running}}<div class="table-wrap"><table><tr><th>Attempt</th><th>State</th><th class="num">Steps</th><th class="num">Minutes</th><th class="num">Min/step</th><th class="num">Cache hit</th><th>Node</th><th class="num">Interr.</th><th>Last activity</th><th>ETA</th></tr>
-{{range .Running}}<tr{{if .Warn}} class="warn"{{end}} data-attempt="{{.Attempt}}"><td data-label="Attempt"><code>{{.Attempt}}</code>{{if .TaskType}} <span class="mut small">{{.TaskType}}{{with .Size}} {{.}}{{end}}</span>{{end}}{{if .Round}} <span class="mut small">follow-up {{.Round}}</span>{{end}}</td>
-<td data-label="State"><span class="badge {{badge .State}}">{{.State}}</span></td>
-<td data-label="Steps" class="num">{{.Steps}}{{if .StepCap}} of {{.StepCap}}{{end}}</td>
-<td data-label="Minutes" class="num">{{.Used}}</td><td data-label="Min/step" class="num">{{.PerStep}}</td><td data-label="Cache hit" class="num">{{.Hit}}</td>
-<td data-label="Node">{{if .Node}}<code>{{.Node}}</code>{{else}}<span class="mut">–</span>{{end}}</td><td data-label="Interruptions" class="num">{{.Interruptions}}</td>
-<td data-label="Last activity">{{.LastAgo}}</td><td data-label="ETA">{{.ETA}}</td></tr>{{end}}</table></div>
-{{else}}<p class="mut">Nothing is running.</p>{{end}}</div>{{end}}
 {{define "replay"}}`+opsReplayTmpl+`{{end}}
 {{define "capacity"}}`+capprobe.CardTemplate+`{{end}}
 {{define "rules"}}`+opsRulesTmpl+`{{end}}`)

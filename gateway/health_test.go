@@ -3,8 +3,11 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"net/mail"
 	"slices"
 	"strings"
@@ -15,188 +18,83 @@ import (
 	"github.com/aisathome/aisathome/gateway/internal/heartbeat"
 )
 
+const (
+	testProjectKey  = "ak-lab-test-key-0123456789abcd"
+	otherProjectKey = "ak-other-project-key-987654321"
+)
+
+// statusGateway: lab and other, in dir; cfg may set more (its StateDir and Projects are replaced).
+func statusGateway(t *testing.T, dir string, cfg ...Config) *Gateway {
+	t.Helper()
+	var c Config
+	if len(cfg) > 0 {
+		c = cfg[0]
+	}
+	c.StateDir, c.Projects = dir, []Project{
+		{ID: "lab", KeySHA256: []string{keyHash(testProjectKey)}, Kinds: []string{"p2m-v7"}},
+		{ID: "other", KeySHA256: []string{keyHash(otherProjectKey)}},
+	}
+	return newTestGateway(t, c)
+}
+
+func statusJSON(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
 func rules(ws []healthWarning) []string {
-	var out []string
-	for _, w := range ws {
-		out = append(out, w.Rule)
+	out := make([]string, len(ws))
+	for i, w := range ws {
+		out[i] = w.Rule
 	}
 	return out
 }
 
-func stored(st *runnerStatus, received time.Time) *storedStatus {
-	return &storedStatus{Project: "lab", ReceivedAt: received, Status: st}
-}
-
-func tp(s string) *time.Time {
-	t, err := time.Parse(time.RFC3339, s)
-	if err != nil {
-		panic(err)
-	}
-	return &t
-}
-
-// Recorded case: trial 2's T2-NEW-1.a-A (from the project's internal records),
-// replayed by the runner's reporter (tools/status_report.py --replay ... --at ...):
-//   - 18:10 UTC, step 10: 2.38 min per step against the NEW median 0.344 (8 attempts): slow;
-//     23.8 of 120 budget minutes: no budget warning yet;
-//   - 19:31, step 26: 104.8 of 120 minutes (87%) with 26 of 80 steps: budget, and still slow;
-//   - 19:44:30: no session event since 19:33:55 (the runner was down): stalled.
-func TestHealthT2New1Recorded(t *testing.T) {
+// A project's own key reads the active warnings: no key gets 401, another project's key 403. Nothing
+// can be posted there: the gateway takes no status report.
+func TestStatusGetWarnings(t *testing.T) {
 	t.Parallel()
+	g := statusGateway(t, t.TempDir())
+	defer g.Close()
+	get := func(method, key string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/v1/projects/lab/status", strings.NewReader("{}"))
+		if key != "" {
+			r.Header.Set("Authorization", "Bearer "+key)
+		}
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		g.Handler().ServeHTTP(w, r)
+		return w
+	}
 	for _, c := range []struct {
-		file      string
-		want, not []string
+		name, key string
+		want      int
 	}{
-		{"status-t2-new-1-1810.json", []string{ruleSlow}, []string{ruleBudget, ruleStalled}},
-		{"status-t2-new-1-1931.json", []string{ruleSlow, ruleBudget}, []string{ruleStalled}},
-		{"status-t2-new-1-1944.json", []string{ruleStalled, ruleBudget}, nil},
+		{"no key", "", http.StatusUnauthorized},
+		{"wrong key", "ak-not-a-project-key-at-all-000", http.StatusUnauthorized},
+		{"other project's key", otherProjectKey, http.StatusForbidden},
 	} {
-		st := loadStatusFixture(t, c.file)
-		got := rules(health(stored(st, st.GeneratedAt), 1, st.GeneratedAt))
-		for _, r := range c.want {
-			if !slices.Contains(got, r) {
-				t.Errorf("%s: %s did not fire: %v", c.file, r, got)
-			}
-		}
-		for _, r := range c.not {
-			if slices.Contains(got, r) {
-				t.Errorf("%s: %s fired: %v", c.file, r, got)
-			}
+		if w := get("GET", c.key); w.Code != c.want {
+			t.Errorf("%s: HTTP %d, want %d: %s", c.name, w.Code, c.want, w.Body)
 		}
 	}
-}
-
-// Each rule fires on a simulated case and stays quiet just inside its threshold; a warning
-// clears when its cause is gone.
-func TestHealthRules(t *testing.T) {
-	t.Parallel()
-	now := *tp("2026-10-24T20:40:00Z")
-	base := func() *runnerStatus {
-		return &runnerStatus{Schema: 1, GeneratedAt: now, Runner: statusRunner{Service: "active"},
-			Baselines: map[string]statusBaseline{"NS": {MinPerStep: 0.5, Attempts: 3}}}
+	w := get("GET", testProjectKey)
+	var got struct {
+		Project  string          `json:"project"`
+		Warnings []healthWarning `json:"warnings"`
 	}
-	run := func(a statusAttempt) statusAttempt {
-		a.State, a.Attempt, a.TaskType = "running", "T2-NS-2.a-A", "NS"
-		return a
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK || got.Project != "lab" {
+		t.Fatalf("GET: HTTP %d %s (%v)", w.Code, w.Body, err)
 	}
-	cases := []struct {
-		name  string
-		rule  string
-		fires func(*runnerStatus)
-		quiet func(*runnerStatus)
-		nodes int
-	}{
-		{name: "stalled", rule: ruleStalled,
-			fires: func(s *runnerStatus) {
-				s.Attempts = []statusAttempt{run(statusAttempt{LastActivity: tp("2026-10-24T20:30:00Z")})}
-			},
-			quiet: func(s *runnerStatus) {
-				s.Attempts = []statusAttempt{run(statusAttempt{LastActivity: tp("2026-10-24T20:31:00Z")})}
-			}},
-		{name: "stalled: an interrupted attempt is not", rule: ruleStalled,
-			fires: func(s *runnerStatus) {
-				s.Attempts = []statusAttempt{run(statusAttempt{LastActivity: tp("2026-10-24T19:00:00Z")})}
-			},
-			quiet: func(s *runnerStatus) {
-				a := run(statusAttempt{LastActivity: tp("2026-10-24T19:00:00Z")})
-				a.State = "interrupted"
-				s.Attempts = []statusAttempt{a}
-			}},
-		{name: "slow", rule: ruleSlow,
-			fires: func(s *runnerStatus) { s.Attempts = []statusAttempt{run(statusAttempt{Steps: 10, AwakeMin: 10.1})} },
-			quiet: func(s *runnerStatus) { s.Attempts = []statusAttempt{run(statusAttempt{Steps: 10, AwakeMin: 10})} }},
-		{name: "slow needs a few steps", rule: ruleSlow,
-			fires: func(s *runnerStatus) { s.Attempts = []statusAttempt{run(statusAttempt{Steps: 5, AwakeMin: 20})} },
-			quiet: func(s *runnerStatus) { s.Attempts = []statusAttempt{run(statusAttempt{Steps: 4, AwakeMin: 20})} }},
-		{name: "budget", rule: ruleBudget,
-			fires: func(s *runnerStatus) {
-				s.Attempts = []statusAttempt{run(statusAttempt{Steps: 39, StepCap: 80, UsedMin: 48, BudgetMin: 60, AwakeMin: 1})}
-			},
-			quiet: func(s *runnerStatus) {
-				s.Attempts = []statusAttempt{run(statusAttempt{Steps: 40, StepCap: 80, UsedMin: 48, BudgetMin: 60, AwakeMin: 1})}
-			}},
-		{name: "token budget", rule: ruleBudget,
-			fires: func(s *runnerStatus) {
-				s.Attempts = []statusAttempt{run(statusAttempt{Steps: 39, StepCap: 80, UsedMin: 60, BudgetMin: 220, UsedTokens: 264000, BudgetTokens: 330000, AwakeMin: 1})}
-			},
-			quiet: func(s *runnerStatus) {
-				s.Attempts = []statusAttempt{run(statusAttempt{Steps: 39, StepCap: 80, UsedMin: 60, BudgetMin: 220, UsedTokens: 263999, BudgetTokens: 330000, AwakeMin: 1})}
-			}},
-		// Recorded times: three queue-service stops on 2026-10-24 (raw/2026-10-24/runner/service.jsonl).
-		{name: "interruptions", rule: ruleInterrupted,
-			fires: func(s *runnerStatus) {
-				s.Interruptions = []statusInterruption{
-					{At: *tp("2026-10-24T20:23:42Z"), Attempt: "T2-NS-2.a-A", By: "service stop"},
-					{At: *tp("2026-10-24T20:23:43Z"), Attempt: "T2-GEN-1.a-A", By: "service stop"},
-					{At: *tp("2026-10-24T20:30:32Z"), Attempt: "T2-NS-2.a-A", By: "service stop"},
-					{At: *tp("2026-10-24T20:36:08Z"), Attempt: "T2-NS-2.a-A", By: "service stop"}}
-			},
-			quiet: func(s *runnerStatus) { // one stop (two attempts at once) and one older than 2 h
-				s.Interruptions = []statusInterruption{
-					{At: *tp("2026-10-24T18:30:00Z"), By: "reboot"},
-					{At: *tp("2026-10-24T20:23:42Z"), Attempt: "T2-NS-2.a-A", By: "service stop"},
-					{At: *tp("2026-10-24T20:23:43Z"), Attempt: "T2-GEN-1.a-A", By: "service stop"}}
-			}},
-		{name: "CI back-off", rule: ruleCIBackoff,
-			fires: func(s *runnerStatus) {
-				s.CI = &statusCI{Pause: true, Reasons: []string{"pr-build queue: 312 runs queued (last 6 h)"}, Since: tp("2026-10-24T17:39:00Z"), CheckedAt: now}
-			},
-			quiet: func(s *runnerStatus) {
-				s.CI = &statusCI{Pause: true, Since: tp("2026-10-24T17:41:00Z"), CheckedAt: now}
-			}},
-		{name: "CI back-off cleared", rule: ruleCIBackoff,
-			fires: func(s *runnerStatus) {
-				s.CI = &statusCI{Pause: true, Since: tp("2026-10-24T10:00:00Z"), CheckedAt: now}
-			},
-			quiet: func(s *runnerStatus) {
-				s.CI = &statusCI{Pause: false, Since: tp("2026-10-24T10:00:00Z"), CheckedAt: now}
-			}},
-		{name: "contract", rule: ruleContract,
-			fires: func(s *runnerStatus) {
-				s.Nodes = []statusNode{{Node: "n-55045025", ContractEnds: tp("2026-10-26T20:00:00Z")}}
-			},
-			quiet: func(s *runnerStatus) {
-				s.Nodes = []statusNode{{Node: "n-55045025", ContractEnds: tp("2027-01-01T13:17:00Z")}}
-			}},
-		{name: "contract ended", rule: ruleContract,
-			fires: func(s *runnerStatus) {
-				s.Nodes = []statusNode{{Node: "n-f09b774b", ContractEnds: tp("2026-10-24T20:12:00Z")}}
-			},
-			quiet: func(s *runnerStatus) { s.Nodes = []statusNode{{Node: "n-f09b774b"}} }},
-		{name: "candidate waiting", rule: ruleCandidate,
-			fires: func(s *runnerStatus) {
-				s.Candidates = []statusCandidate{{Attempt: "G1a.a-F3c", Since: *tp("2026-10-23T20:30:00Z")}}
-			},
-			quiet: func(s *runnerStatus) {
-				s.Candidates = []statusCandidate{{Attempt: "G1a.a-F3c", Since: *tp("2026-10-23T20:50:00Z")}}
-			}},
+	// No node is connected, and that is all there is to warn about: no runner status is expected.
+	if rs := rules(got.Warnings); !slices.Equal(rs, []string{ruleNoNodes}) {
+		t.Errorf("warnings %v, want only %s", rs, ruleNoNodes)
 	}
-	for _, c := range cases {
-		nodes := 1
-		s := base()
-		c.fires(s)
-		if got := rules(health(stored(s, now), nodes, now)); !slices.Contains(got, c.rule) {
-			t.Errorf("%s: %s did not fire: %v", c.name, c.rule, got)
-		}
-		s = base()
-		c.quiet(s)
-		if got := rules(health(stored(s, now), nodes, now)); slices.Contains(got, c.rule) {
-			t.Errorf("%s: %s fired on the quiet case: %v", c.name, c.rule, got)
-		}
-	}
-	// From the gateway's own data: no node online.
-	if got := rules(health(stored(base(), now), 0, now)); !slices.Contains(got, ruleNoNodes) {
-		t.Errorf("no nodes: %v", got)
-	}
-	if got := health(stored(base(), now), 1, now); len(got) != 0 {
-		t.Errorf("a healthy status warns: %v", got)
-	}
-	// No status yet, and a status that stopped coming.
-	if got := rules(health(nil, 1, now)); !slices.Equal(got, []string{ruleStatusAbsent}) {
-		t.Errorf("no status: %v", got)
-	}
-	if got := rules(health(stored(base(), now.Add(-11*time.Minute)), 1, now)); !slices.Contains(got, ruleStatusStale) {
-		t.Errorf("stale status: %v", got)
+	if w := get("POST", testProjectKey); w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST: HTTP %d, want 405: %s", w.Code, w.Body)
 	}
 }
 
@@ -300,6 +198,24 @@ func TestHeartbeatHealthRule(t *testing.T) {
 	}
 	if ws := beatRules(r.g, start.Add(2*time.Hour)); len(ws) != 1 || !strings.Contains(ws[0], "none received since the gateway started") {
 		t.Fatalf("stale from the start: %v", ws)
+	}
+	// The warning's card on the operations page links to the heartbeats card, and the Science tab has
+	// that card for a watched heartbeat, also before any was received.
+	link := ""
+	for _, n := range r.g.opsData("lab", opsTabNow, start.Add(2*time.Hour)).Needs {
+		if n.Rule == ruleHeartbeat {
+			link = n.Link
+		}
+	}
+	sci := r.g.opsData("lab", opsTabScience, start.Add(2*time.Hour))
+	sci.shell = shell{Title: "Operations"}
+	var page strings.Builder
+	if err := opsTmpl.Execute(&page, sci); err != nil {
+		t.Fatal(err)
+	}
+	if link != "/account/ops?project=lab&tab=science#heartbeats" || !strings.Contains(page.String(), `<div class="card" id="heartbeats">`) ||
+		!strings.Contains(page.String(), `data-heartbeat="planner"`) {
+		t.Fatalf("the heartbeat warning links to %q; the Science tab has the card: %v", link, strings.Contains(page.String(), `id="heartbeats"`))
 	}
 	// A campaign older than the heartbeat does not count.
 	if _, _, err := r.g.sci.putCampaign(&Campaign{Project: "lab", ID: "t1", Status: CampaignRunning}, nil, time.Now().Add(-time.Hour), nil); err != nil {

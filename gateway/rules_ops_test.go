@@ -297,8 +297,8 @@ func TestOpsNeedsAndFlags(t *testing.T) {
 			{Key: "c", Node: "n-capgone", Result: capprobe.Fail, Final: true}}},
 		Checks: []opsCheck{{Node: "n-fast", Answers: 410, Failed: 2, Rules: "speed 2"}, {Node: "n-ok", Answers: 9}, {Node: "n-left", Answers: 5, Failed: 5, Rules: "speed 5"}},
 		Warnings: []healthWarning{{Rule: ruleNodeHeld, Text: "A guard holds a node since 03-10 09:14 UTC (rule file-upload)."},
-			{Rule: ruleStalled, Attempt: "T1.a-A", Text: "T1.a-A: no step for 22 min (last activity 10:36 UTC)."},
-			{Rule: ruleContract, Text: "Node n-ok: its contract ends in 3 h."}, {Rule: ruleHeartbeat, Text: "Heartbeat planner is late."}},
+			{Rule: ruleNoChat, Text: "3 node(s) online, 3 may serve science, none may serve people's chats or API requests."},
+			{Rule: ruleHeartbeat, Text: "Heartbeat planner is late."}},
 	}
 	connected := map[string]bool{"n-fail": true, "n-suspect": true, "n-held": true, "n-ok": true, "n-cap": true, "n-open": true, "n-fast": true}
 	d.Flags, d.Observed = opsFlags(&d, connected)
@@ -319,10 +319,10 @@ func TestOpsNeedsAndFlags(t *testing.T) {
 		needs = append(needs, n.Rule+"/"+n.Subject+"/"+n.Tab)
 	}
 	if got, want := strings.Join(needs, " "), "node-held/n-held/nodes node-held/n-mc/nodes node-held/n-rp/nodes host-held/boinc/host/377/nodes node-flagged/n-back/nodes node-flagged/n-cap/nodes "+
-		"node-flagged/n-fail/nodes node-flagged/n-suspect/nodes stalled/T1.a-A/science contract//nodes heartbeat//science"; got != want {
+		"node-flagged/n-fail/nodes node-flagged/n-suspect/nodes no-chat-nodes//nodes heartbeat//science"; got != want {
 		t.Fatalf("needs %q, want %q", got, want)
 	}
-	if c := fmt.Sprint(d.Tabs[0].Count, d.Tabs[1].Count, d.Tabs[2].Count, d.Tabs[3].Count); c != "11 9 2 0" {
+	if c := fmt.Sprint(d.Tabs[0].Count, d.Tabs[1].Count, d.Tabs[2].Count, d.Tabs[3].Count); c != "10 9 1 0" {
 		t.Fatalf("the tabs count %s", c)
 	}
 	render := func(d opsData) string {
@@ -334,7 +334,7 @@ func TestOpsNeedsAndFlags(t *testing.T) {
 		return b.String()
 	}
 	now := render(d)
-	for _, want := range []string{"Needs you (11)", `<strong><code>n-held</code></strong> is held: a guard stopped one of its answers, netcat sending a file to a host and port (rule file-upload).`,
+	for _, want := range []string{"Needs you (10)", `<strong><code>n-held</code></strong> is held: a guard stopped one of its answers, netcat sending a file to a host and port (rule file-upload).`,
 		"Held since 03-10 09:14 UTC, 2.0 h ago. It serves nothing until the hold is cleared. It is not connected now.",
 		`<span class="badge held">Held computer</span>`, `<strong><code>boinc host 377</code></strong> is held with the pilot that ran on it (rule file-upload).`,
 		`href="/account/ops?tab=nodes#host-holds">See the held hosts</a>`,
@@ -346,14 +346,14 @@ func TestOpsNeedsAndFlags(t *testing.T) {
 		`<strong><code>n-rp</code></strong> is held: it failed the replay checks (rule replay-check).`, `href="/account/ops?tab=nodes#replay-check">See the replay checks</a>`,
 		"Held since 03-10 11:00 UTC, 14 min ago. It serves nothing until the hold is cleared. The hold is not in the accounts file yet, so the page cannot clear it: " +
 			"the gateway retries the write, and the button shows once it is recorded.", `<span class="mut small" data-note>not recorded yet</span>`,
-		`<span class="badge paused">Quiet attempt</span>`, `data-rule="stalled" data-subject="T1.a-A"`, `href="#attempts">See the attempt</a>`,
+		`data-rule="no-chat-nodes">` + "\n" + `<span class="badge paused">Warning</span>`, `href="/account/ops?tab=nodes#nodes">See the nodes</a>`,
 		`href="/account/ops?tab=science#heartbeats">See the heartbeats</a>`, `href="/account/ops?tab=nodes#flagged">See its checks</a>`,
-		`data-tab="science">Science <span class="count" data-count>2</span><span class="sr-only"> need attention</span>`, `data-tab="growth">Growth</a>`} {
+		`data-tab="science">Science <span class="count" data-count>1</span><span class="sr-only"> need attention</span>`, `data-tab="growth">Growth</a>`} {
 		if !strings.Contains(now, want) {
 			t.Errorf("the Now tab lacks %q", want)
 		}
 	}
-	if strings.Count(now, `<li class="card need`) != 11 || strings.Count(now, `action="/account/ops/clear"`) != 2 || strings.Contains(now, "n-fast") || strings.Contains(now, "n-cleared") ||
+	if strings.Count(now, `<li class="card need`) != 10 || strings.Count(now, `action="/account/ops/clear"`) != 2 || strings.Contains(now, "n-fast") || strings.Contains(now, "n-cleared") ||
 		strings.Count(now, `<span class="badge held">Held node</span>`) != 3 || strings.Contains(now, "holds it") ||
 		strings.Count(now, "a guard stopped one of its answers") != 1 || strings.Count(now, "See the evidence") != 1 || strings.Count(now, "data-note") != 1 || strings.Contains(now, "n-gone") ||
 		strings.Contains(now, "n-left") || strings.Contains(now, "n-open") || strings.Contains(now, "A guard holds a node") {
@@ -361,8 +361,22 @@ func TestOpsNeedsAndFlags(t *testing.T) {
 	}
 	// What needs the operator is the first thing below the tabs: the held node, then the rest.
 	if at := strings.Index(now, `<li class="card need`); !strings.HasPrefix(now[at:], `<li class="card need bad" data-rule="node-held" data-subject="n-held">`) ||
-		at > strings.Index(now, `id="summary"`) || strings.Index(now, `id="summary"`) > strings.Index(now, `id="attempts"`) {
-		t.Error("the Now tab's order is not: needs you, everything else, attempts running")
+		at > strings.Index(now, `id="summary"`) {
+		t.Error("the Now tab's order is not: needs you, everything else")
+	}
+	// The page has no runner, attempts, queue or candidates card, and nothing links to one.
+	for _, tab := range []string{opsTabNow, opsTabNodes, opsTabScience, opsTabGrowth} {
+		d.Tab = tab
+		page := render(d)
+		for _, gone := range []string{`id="runner"`, `id="attempts"`, `id="queue"`, `id="candidates"`, `id="finished"`, "#runner", "#attempts", "#queue",
+			"#candidates", "#finished", "Contract ends", "runner status"} {
+			if strings.Contains(page, gone) {
+				t.Errorf("the %s tab still has %q", tab, gone)
+			}
+		}
+	}
+	if sci := render(d2(d, opsTabScience)); !strings.Contains(sci, `<div class="card" id="tasks"><h2>Task queue</h2>`) {
+		t.Error("the Science tab lacks the task queue")
 	}
 	d.Tab = opsTabNodes
 	d.Tabs = opsTabs(&d)
@@ -433,4 +447,10 @@ func TestOpsNeedsAndFlags(t *testing.T) {
 			t.Errorf("opsTabOf(%q) = %q, want %q", name, got, want)
 		}
 	}
+}
+
+// d2 is d on another tab.
+func d2(d opsData, tab string) opsData {
+	d.Tab = tab
+	return d
 }
