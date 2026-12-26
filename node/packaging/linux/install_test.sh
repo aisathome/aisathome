@@ -948,8 +948,9 @@ fake_install() {
   local sd="$u/root/etc/systemd/system"
   mkdir -p "$sd/aisathome-node.service.d" "$sd/aisathome-llama.service.d" "$sd/other.service.d" \
     "$u/root/opt/aisathome-node/bin" "$u/root/etc/aisathome-node" "$u/root/var/lib/aisathome-node/models" \
-    "$u/root/usr/local/bin" "$u/root/usr/local/libexec" "$u/root/usr/local/sbin"
-  for f in aisathome-node.service aisathome-llama.service aisathome-gpu-init.service aisathome-node-sleep.service \
+    "$u/root/usr/local/bin" "$u/root/usr/local/libexec" "$u/root/usr/local/sbin" "$u/root/var/lib/aisathome-node-updater"
+  : > "$u/root/var/lib/aisathome-node-updater/state.json"
+  for f in aisathome-node-updater.service aisathome-node.service aisathome-llama.service aisathome-gpu-init.service aisathome-node-sleep.service \
            aisathome-node-watchdog.service aisathome-node-watchdog.timer aisathome-node-restart.path \
            aisathome-node-restart.service aisathome-node-control.path aisathome-node-control.service aisathome-node.service.d/local-ui.conf \
            aisathome-llama.service.d/override.conf other.service.d/keep.conf; do : > "$sd/$f"; done
@@ -961,6 +962,8 @@ fake_install
 uninstall
 ok "uninstall"; has "uninstall" "kept /var/lib/aisathome-node"; lacks "uninstall" "userdel"
 has "uninstall" "systemctl disable --now aisathome-node-watchdog.timer aisathome-node aisathome-llama"
+has "uninstall" "systemctl disable --now aisathome-node-updater.service"
+[[ ! -e "$u/root/var/lib/aisathome-node-updater" ]] || fail "uninstall: left the updater's folder"
 left="$(cd "$u/root" && find etc opt usr -name '*aisathome*')"
 [[ -z "$left" ]] || fail "uninstall: left behind: $left"
 [[ -e "$u/root/etc/systemd/system/other.service.d/keep.conf" ]] || fail "uninstall: removed another unit's drop-in"
@@ -1292,6 +1295,17 @@ for want in "Before=sleep.target" "WantedBy=sleep.target" \
             "Before=nvidia-suspend.service nvidia-hibernate.service nvidia-suspend-then-hibernate.service"; do
   [[ "$unit" == *"$want"* ]] || fail "sleep unit: missing $want"
 done
+# The updater's unit: root (it runs a release's install.sh), restarted after an update; an install that the
+# updater itself runs does not restart it (it checks the new release first, then restarts itself).
+unit="$(sed -n '/^cat > \/etc\/systemd\/system\/aisathome-node-updater.service <<UNIT$/,/^UNIT$/p' "$installer")"
+for want in "aisathome-node -features | grep -qx updater && exec /opt/aisathome-node/bin/aisathome-node updater run" "RestartPreventExitStatus=75" "Restart=always" "StateDirectory=aisathome-node-updater" \
+            "StateDirectoryMode=0700" "WantedBy=multi-user.target"; do
+  [[ "$unit" == *"$want"* ]] || fail "updater unit: missing $want"
+done
+[[ "$unit" != *"User="* ]] || fail "updater unit: not root"
+grep -qF '[[ "${AISATHOME_UPDATER:-}" = 1 ]] || systemctl restart aisathome-node-updater.service' "$installer" ||
+  fail "install.sh restarts the updater also when the updater runs it"
+grep -qF 'systemctl enable aisathome-node-updater.service' "$installer" || fail "install.sh does not enable the updater"
 
 # Without --dry-run and without root, nothing is installed.
 if [[ $EUID -ne 0 ]]; then

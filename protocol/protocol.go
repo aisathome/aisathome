@@ -104,6 +104,9 @@ type Msg struct {
 const (
 	// FeatureErrorCodes: this side sends (node) or reads (gateway) Msg.Code and Msg.Status.
 	FeatureErrorCodes = "error_codes"
+	// FeatureAutoUpdate (node only): the node updates itself to new releases (node/updater); a gateway
+	// may count such nodes. Sent only by a node whose updater is on.
+	FeatureAutoUpdate = "auto_update"
 )
 
 // Features returns the features this build supports, for hello and welcome.

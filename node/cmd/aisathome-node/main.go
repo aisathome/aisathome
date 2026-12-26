@@ -8,6 +8,8 @@
 // `aisathome-node pilot` runs the agent as a BOINC task (package pilot; boinc/ has the job file).
 // `aisathome-node link` links the node to an account without pasting a token (package accountlink).
 // `aisathome-node config preflight` is the Linux installer's check of node.json and the token.
+// `aisathome-node updater` is the standalone node's automatic updater (package updater): its service runs
+// `updater run`; `updater on|off|status` are for the volunteer.
 //
 // SPDX-License-Identifier: Apache-2.0
 package main
@@ -18,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -31,6 +34,8 @@ import (
 	"github.com/aisathome/aisathome/node/release"
 	"github.com/aisathome/aisathome/node/setup"
 	"github.com/aisathome/aisathome/node/setupflow"
+	"github.com/aisathome/aisathome/node/updater"
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // maxLogBytes caps the service's log file; one older file is kept beside it.
@@ -65,6 +70,9 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "rollback" {
 		os.Exit(runRollback(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "updater" {
+		os.Exit(runUpdater(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "service" {
 		os.Exit(runServiceCommand(os.Args[2:], os.Stdout, os.Stderr))
@@ -168,14 +176,14 @@ func (r *runner) node(ctx context.Context, ui *localui.Server) (int, error) {
 		return 1, errConfig{err}
 	}
 	r.gateway.Store(cfg.GatewayURL)
-	agentDir := ""
+	exeDir := ""
 	if cfg.Engine != nil {
-		if agentDir, err = ownDir(); err != nil {
+		if exeDir, err = ownDir(); err != nil {
 			log.Error("cannot find the agent's own program", "err", err)
 			return 1, nil
 		}
 	}
-	es, err := engineSettings(&cfg, r.layout, agentDir)
+	es, err := engineSettings(&cfg, r.layout, exeDir)
 	if err != nil {
 		log.Error("config", "err", err)
 		return 1, errConfig{err}
@@ -186,7 +194,20 @@ func (r *runner) node(ctx context.Context, ui *localui.Server) (int, error) {
 		sup = newEngine(es, r.engineOut, log, func(err error, in time.Duration) { agent.EngineExited(err, in) })
 		cfg.EngineControl = sup
 	}
+	agentDir := ""
+	if cfg.StateFile != "" {
+		agentDir = filepath.Dir(cfg.StateFile)
+		if updaterOn(agentDir) {
+			cfg.ExtraFeatures = append(cfg.ExtraFeatures, protocol.FeatureAutoUpdate)
+		}
+	}
 	agent = node.New(cfg, log)
+	if agentDir != "" {
+		// The updater's requests (hold, speed test) to this agent, when one runs (standalone installs).
+		side := &updater.AgentSide{Dir: agentDir, Version: node.Version, Agent: agent, Speed: speedTest(cfg),
+			MinTPS: setup.MinDecodeTPS, Log: log.With("part", "update")}
+		go side.Run(ctx)
+	}
 	if sup != nil {
 		log.Info("running the engine", "program", es.Exe, "model", es.Model, "preset", cfg.Preset)
 		// The engine stops with the agent: on ctx's end, or when the agent fails.
@@ -200,7 +221,8 @@ func (r *runner) node(ctx context.Context, ui *localui.Server) (int, error) {
 	if ui != nil {
 		ui.SetAgent(agent)
 	} else if r.uiPort != 0 {
-		ui := localui.New(agent, localui.Options{Port: r.uiPort, PasswordFile: passwordFile(os.Getenv, r.layout), Log: log, Releases: r.uiReleases()})
+		ui := localui.New(agent, localui.Options{Port: r.uiPort, PasswordFile: passwordFile(os.Getenv, r.layout), Log: log, Releases: r.uiReleases(),
+			UpdatesDir: agentDir})
 		go func() {
 			// The node keeps serving without its UI (e.g. the port is taken).
 			if err := ui.ListenAndServe(ctx); err != nil {
@@ -247,7 +269,12 @@ func (r *runner) withSetup(ctx context.Context) int {
 		Log: log.With("part", "setup"),
 	}, mode)
 	pw := passwordFile(os.Getenv, r.layout)
-	ui := localui.New(r.waiting(), localui.Options{Port: r.uiPort, PasswordFile: pw, Log: log, Setup: flow, Pipe: r.pipe, Releases: r.uiReleases()})
+	updates := ""
+	if r.layout.StateFile != "" {
+		updates = filepath.Dir(r.layout.StateFile)
+	}
+	ui := localui.New(r.waiting(), localui.Options{Port: r.uiPort, PasswordFile: pw, Log: log, Setup: flow, Pipe: r.pipe, Releases: r.uiReleases(),
+		UpdatesDir: updates})
 	// The UI ends with this function, also when the node fails and the agent must exit for the
 	// service's recovery to restart it.
 	uictx, stopUI := context.WithCancel(ctx)
@@ -298,6 +325,16 @@ func (r *runner) withSetup(ctx context.Context) int {
 			cancel()
 			return (<-res)[0].(int)
 		}
+	}
+}
+
+// speedTest is the update's speed test on the agent's engine (setup.SpeedTest, as the setup's): the
+// decode speed after a long prompt.
+func speedTest(cfg node.Config) func(context.Context) (float64, error) {
+	return func(ctx context.Context) (float64, error) {
+		e := setup.HTTPEngine{BaseURL: cfg.Upstream, Key: cfg.UpstreamKey, Client: &http.Client{Transport: cfg.UpstreamTransport}}
+		s, err := setup.SpeedTest(ctx, e, setup.SpeedPromptTokens, setup.SpeedPredict)
+		return s.TPS, err
 	}
 }
 

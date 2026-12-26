@@ -25,6 +25,7 @@ $ErrorActionPreference = 'Stop'
 $Setup = (Resolve-Path $Setup).Path
 if ($SetupNext) { $SetupNext = (Resolve-Path $SetupNext).Path }
 $name = 'aisathome-node'
+$updaterName = 'aisathome-node-updater'
 $app = Join-Path $env:ProgramFiles 'AIsAtHome'
 $exe = Join-Path $app 'aisathome-node.exe'
 $data = Join-Path $env:ProgramData 'AIsAtHome'
@@ -150,6 +151,19 @@ function Check-Installed {
   if ($flag -notmatch 'TRUE') { Fail "restart also on the agent's own failures not set: $flag" }
   $user = (Get-Process -Id $svc.ProcessId -IncludeUserName).UserName
   if ($user -ne $account) { Fail "the agent runs as $user, want $account" }
+  # The updater: its own service, as LocalSystem (it runs installers), from the same program; its folder
+  # in the program folder for SYSTEM and administrators only.
+  $upd = Get-CimInstance Win32_Service -Filter "Name='$updaterName'"
+  if (-not $upd) { Fail 'no updater service after install' }
+  if ($upd.StartName -ne 'LocalSystem') { Fail "updater account $($upd.StartName), want LocalSystem" }
+  if ($upd.PathName -ne "`"$exe`" updater run") { Fail "updater path $($upd.PathName), want `"$exe`" updater run" }
+  if ($upd.StartMode -ne 'Auto') { Fail "updater start mode $($upd.StartMode), want Auto" }
+  if ($upd.State -ne 'Running') { Fail "updater state $($upd.State), want Running" }
+  $updDir = Join-Path $app 'updates'
+  $acl = Get-Acl $updDir
+  if (-not $acl.AreAccessRulesProtected) { Fail "$updDir inherits from the program folder" }
+  $ids = Identities $updDir
+  if (-not (Same $ids @('NT AUTHORITY\SYSTEM', 'BUILTIN\Administrators'))) { Fail "$updDir allows $($ids -join ', ')" }
 
   $st = Wait-Status
   if ($st.node_id -ne 'ci-installer' -or $st.connected -or -not $st.controls.enabled) {
@@ -188,6 +202,7 @@ function Check-Installed {
 }
 
 if (Get-Service $name -ErrorAction SilentlyContinue) { throw "service $name exists before the test" }
+if (Get-Service $updaterName -ErrorAction SilentlyContinue) { throw "service $updaterName exists before the test" }
 if (Test-Path $app) { throw "$app exists before the test" }
 if (Test-Path $data) { Remove-Item -Recurse -Force $data }
 
@@ -290,6 +305,7 @@ Uninstall @()
 Check-TrayGone $trayProc 'the uninstall'
 if ((Get-ItemProperty $runKey -ErrorAction SilentlyContinue).$runValue) { Fail 'the tray autostart entry is still there' }
 if (Get-Service $name -ErrorAction SilentlyContinue) { Fail 'the service is still there after uninstall' }
+if (Get-Service $updaterName -ErrorAction SilentlyContinue) { Fail 'the updater service is still there after uninstall' }
 if (Get-Process -Name $name -ErrorAction SilentlyContinue) { Fail 'an agent still runs after uninstall' }
 if (Test-Path $app) { Fail "$app is still there: $(Get-ChildItem -Recurse -Name $app)" }
 if (Test-Path $shortcut) { Fail 'the Start menu entry is still there' }

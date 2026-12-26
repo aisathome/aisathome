@@ -35,6 +35,7 @@ import (
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/node/release"
 	"github.com/aisathome/aisathome/node/setupflow"
+	"github.com/aisathome/aisathome/node/updater"
 )
 
 // DefaultPort is the local UI's port unless configured otherwise.
@@ -103,6 +104,9 @@ type Options struct {
 	Pipe string
 	// Releases: the latest release, for the "a new release is out" notice; nil = no notice.
 	Releases Releases
+	// UpdatesDir is the agent's data folder, where the updater (node/updater) writes its status: shown on
+	// the page as "Automatic updates". "" = none (BOINC pilot).
+	UpdatesDir string
 }
 
 // Server is the local UI.
@@ -301,6 +305,8 @@ type StatusResponse struct {
 	AccountURL string           `json:"account_url"`
 	Setup      *setupflow.State `json:"setup,omitempty"` // the setup's state, on a node with a setup page
 	Release    *ReleaseNotice   `json:"release,omitempty"`
+	// Updates is the updater's status (automatic updates), when an updater runs on this computer.
+	Updates *updater.Status `json:"updates,omitempty"`
 }
 
 // ReleaseNotice is the latest node release against this agent's version, for the page's notice; nil while
@@ -379,6 +385,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		c.SignedIn = s.auth.valid(r)
 	}
 	resp := StatusResponse{Status: st, Controls: c, AccountURL: AccountURL, Release: s.releaseNotice(st)}
+	if s.opt.UpdatesDir != "" {
+		if u, err := updater.ReadStatus(s.opt.UpdatesDir); err == nil {
+			resp.Updates = &u
+		}
+	}
 	if r.URL.Query().Get("gpu") != "0" { // the tray polls without it: no nvidia-smi run for it
 		resp.GPU = s.gpu.get(r.Context())
 	}
