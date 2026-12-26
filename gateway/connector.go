@@ -143,7 +143,7 @@ type PilotTier struct {
 const maxPilotTiers = 8
 
 // ConnectorAccounts is what the account page offers for a connector's users. Nothing in it is
-// specific to BOINC: the BOINC project's values are in docs/gateway.md.
+// specific to BOINC: the BOINC project's values are in boinc/docs/bridge.md.
 type ConnectorAccounts struct {
 	// Name is the connector as people know it ("BOINC"): "Run on BOINC".
 	Name string `json:"name"`

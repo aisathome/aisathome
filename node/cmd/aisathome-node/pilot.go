@@ -26,7 +26,7 @@ import (
 // that. The work unit's part comes from the project's server, which signs nothing, so after the
 // mark the pilot takes only workUnitFlags: the tier (one of the signed tier table's, whose pinned
 // SHA-256 the model file must then have) and the prompt cache's size (a volunteer's setting,
-// documented in boinc/README.md, capped by the work unit's declared memory bound). Everything that
+// documented in boinc/docs/files.md, capped by the work unit's declared memory bound). Everything that
 // names a file, a program or a host (the gateway, the model, the engine, its bundle and folder, the
 // credential and the project folder it may link into, the summary, the checkpoint and log files,
 // the client's folder) and the other limits come from job.xml alone; any other argument after the

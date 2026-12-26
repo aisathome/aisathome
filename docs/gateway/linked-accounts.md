@@ -69,7 +69,7 @@ With `accounts` set on a connector, an active account's page offers, per connect
   request for that connector, and the account page shows it once, with the login (the address the request named) and where to sign in to change the password or the address. Never written to
   the database or a log. At most 3 a day per account. Only the account page's own GET takes it (a
   HEAD, a form's answer or a new key's page do not). The bridge derives the password from its
-  `password_secret_file` (boinc/README.md), or without one from the connector key, and the address
+  `password_secret_file` (boinc/docs/bridge.md), or without one from the connector key, and the address
   depends on `session_secret`: after rotating whichever the password came from, or `session_secret`,
   passwords of users made before can no longer be shown ("not available"). Links from before this have no `create_request` and no button.
 

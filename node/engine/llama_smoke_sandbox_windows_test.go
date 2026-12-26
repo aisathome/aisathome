@@ -68,7 +68,7 @@ func listenUnix(path string) string {
 // a process of that account can neither connect to the socket nor bind its path nor make a socket
 // beside it, while one of this account can connect.
 //
-// On a Windows GPU host (the check before a Windows app version ships, boinc/README.md), with
+// On a Windows GPU host (the check before a Windows app version ships, boinc/docs/windows.md), with
 // AISATHOME_EXPECT_GPU=1 and CUDA_VISIBLE_DEVICES=0, the engine must list the card in the sandbox,
 // load the model onto it and answer: CUDA starts at low integrity on that driver.
 func sandboxedSmoke(t *testing.T, exe, model string) {

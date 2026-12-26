@@ -124,7 +124,7 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
 - **Final after a hold.** A pilot's credit becomes final a day after its last disconnect, once
   it has ended (`GET /v1/connectors/{id}/pilots/{pid}/credit` says `final` and `final_at`; the
   connector passes the final number on). Until then it can still be withheld. A connector's
-  `credit_hold_minutes` changes the day ([gateway.md](gateway.md)); the project's own BOINC
+  `credit_hold_minutes` changes the day ([gateway/connectors.md](gateway/connectors.md)); the project's own BOINC
   connector uses 6 hours. A shorter hold must stay long enough for a guard hold or a model check
   that lands after a pilot ends.
 - **Withheld.** If a guard holds the pilot, its credit is withheld (`withheld: "guard: <rule>"`)

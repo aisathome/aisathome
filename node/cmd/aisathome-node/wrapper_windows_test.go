@@ -156,7 +156,7 @@ func TestWindowsWrapper(t *testing.T) {
 
 	// The wrapper ends a task with TerminateProcess: at its time limit the task gets no console
 	// event or signal (on Linux it gets SIGTERM and 10 s), which is why the pilot on Windows cannot
-	// drain (boinc/README.md).
+	// drain (boinc/docs/windows.md).
 	t.Run("time limit", func(t *testing.T) {
 		slot, _ := wrapperLayout(t, `<job_desc><task><application>aisathome-node</application>`+
 			`<command_line>sleep</command_line><time_limit>3</time_limit></task></job_desc>`)
