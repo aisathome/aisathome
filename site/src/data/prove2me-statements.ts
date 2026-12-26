@@ -1,5 +1,5 @@
 // The statements of the proved theorems, as prove2me states them: the Lean statement, the plain-language statement, the
-// source paper's title and arXiv id, and prove2me's tags, for each proof's page (components/TheoremProofPage.astro)
+// source paper's title and arXiv id, and prove2me's tags, for each proof's page (components/LeafPage.astro)
 // and its JSON-LD (theorems-jsonld.ts). The gateway's records do not carry them, so they come from a snapshot of
 // prove2me's public theorem pages (science/prove2me-statements.json, scripts/prove2me_statements.py), which keeps only
 // theorems under prove2me's Apache-2.0 terms and names no person. A theorem the snapshot lacks, or whose prove2me page

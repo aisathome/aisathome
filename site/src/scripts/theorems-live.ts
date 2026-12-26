@@ -3,10 +3,9 @@
 // (prove2me-theorems.ts). When the gateway does not answer, the page keeps what it shows.
 // SPDX-License-Identifier: Apache-2.0
 import { setHTML, trusted } from '../data/html';
-import { servedCell } from '../data/prove2me-live';
 import { mountAcceptedChart } from '../data/prove2me-chart';
 import { fetchRecords, getJSON, type History, type Records } from '../data/prove2me-records';
-import { proofLeaf, proofTasksHTML } from '../data/prove2me-proof';
+import { fillServed } from './attempts-served';
 import { showBuiltDays } from '../data/prove2me-view';
 import {
 	costsHTML, ctaHTML, headlineHTML, listCountText, reuseText, selectionText, theoremFactsHTML, theoremKpisHTML, theoremRowsHTML, theoremsView, trialBarRowsHTML,
@@ -17,42 +16,12 @@ import {
  * this page's leaf. */
 type Known = { history: History; pages: string[]; model?: string; leaf?: string };
 
-/** A proof page's tasks from the records (prove2me-proof.ts), the reader's open or closed table kept: the trial that
- * proved it as the records say now (a proof since recorded as a reuse has no run: its tasks go). The build's copy stays
- * when the records have no list of the trial (trials 1 to 5 are the build's). */
-function drawTasks(live: Records, v: TheoremsView, known: Known) {
-	const box = document.querySelector<HTMLElement>('[data-th-tasks]');
-	if (!box || !known.leaf) return;
-	const t = v.theorems.find((x) => x.leaf === known.leaf);
-	if (t?.kind === 'reuse') {
-		box.replaceChildren();
-		box.dataset.source = 'live';
-		return;
-	}
-	if (!t) return;
-	const l = proofLeaf(known.history, live, [], { leaf: t.leaf, trial: t.trial });
-	if (!l) return;
-	const open = box.querySelector<HTMLDetailsElement>('details[data-leaf-tasks]')?.open;
-	setHTML(box, trusted(proofTasksHTML(l))); // every value escaped (prove2me-live.ts, prove2me-outlines.ts)
-	box.dataset.source = 'live';
-	const table = box.querySelector<HTMLDetailsElement>('details[data-leaf-tasks]');
-	if (table && open !== undefined) table.open = open;
-}
-
-/** "Every attempt on this leaf" (prove2me-attempts.ts) is the build's: the browser adds who served each task, which the
- * build's HTML never holds, from the records' task of the same id; a task the records do not list says so. */
+/** "Every attempt on this leaf" on a proof page (prove2me-attempts.ts) is the build's: a proved leaf's attempts do not
+ * change. The browser adds who served each task, which the build's HTML never holds (attempts-served.ts). */
 function drawAttemptsServed(live: Records) {
 	const box = document.querySelector<HTMLElement>('[data-th-attempts]');
 	if (!box) return;
-	const served = new Map(live.tasks.tasks.map((t) => [t.id, t.served_by]));
-	const tpl = document.createElement('template');
-	box.querySelectorAll<HTMLElement>('tr[data-task]').forEach((tr) => {
-		const cell = tr.querySelector('td.served');
-		if (!cell) return;
-		setHTML(tpl, servedCell({ served: served.get(tr.dataset.task ?? '') ?? undefined, role: tr.dataset.role ?? '', steps: Number(tr.dataset.steps) || null }));
-		const next = tpl.content.firstElementChild;
-		if (next) cell.replaceWith(next);
-	});
+	fillServed(box, live);
 	box.dataset.source = 'live';
 }
 
@@ -146,7 +115,6 @@ export function liveTheorems() {
 			const v = theoremsView(k.history, live);
 			draw(v, k);
 			charts(v);
-			drawTasks(live, v, k);
 			drawAttemptsServed(live);
 		} catch {
 			// keep what the page shows

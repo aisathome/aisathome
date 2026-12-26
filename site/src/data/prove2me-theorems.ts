@@ -451,11 +451,12 @@ export function ctaCost(t: Pick<TheoremRow, 'kind' | 'output' | 'exact'>): strin
 }
 
 /** The call to action (the block's children): an opening line, the proof's own number on a proof page, the link and
- * who can join today (CONTRIBUTE). */
-export function ctaHTML(t?: Pick<TheoremRow, 'kind' | 'output' | 'exact'>): string {
-	const cost = t ? ctaCost(t) : null;
+ * who can join today (CONTRIBUTE). `open`: on the page of a leaf without an accepted proof, the call is to help prove
+ * this one (unless a run `proved` it already), with what its attempts took so far. */
+export function ctaHTML(t?: Pick<TheoremRow, 'kind' | 'output' | 'exact'>, open?: { output: number; proved?: boolean }): string {
+	const cost = open ? (open.output > 0 ? `Its attempts so far took ${tokCount(open.output)} output tokens.` : null) : t ? ctaCost(t) : null;
 	return (
-		`<p class="th-cta-head">Your GPU could help prove the next lemma.</p>` +
+		`<p class="th-cta-head">${open && !open.proved ? 'Your GPU could help prove this one.' : 'Your GPU could help prove the next lemma.'}</p>` +
 		(cost ? `<p class="th-cta-hours" data-th-cta-cost>${esc(cost)}</p>` : '') +
 		`<p class="th-cta-go"><a href="${esc(CONTRIBUTE.url)}" data-th-contribute>${esc(CONTRIBUTE.label)}</a> <span class="th-cta-req">${esc(CONTRIBUTE.requirement)}</span></p>`
 	);

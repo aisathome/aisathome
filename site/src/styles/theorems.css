@@ -96,8 +96,8 @@ main .th-note { font-size: 0.85rem; }
 .th-bars-table thead th { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--sl-color-gray-3); }
 @media (max-width: 40rem) { .th-hero-n { font-size: 3.5rem; } }
 
-/* A proof page's tasks (prove2me-proof.ts): the prove2me page's outline list and task table (its p2m- classes, drawn by
-   the same renderers), styled here under .th-tasks, and the "Served by" column. */
+/* A leaf page's tasks (prove2me-attempts.ts): the prove2me page's outline list (its p2m- classes, drawn by the same
+   renderer) and a task table in its style, under .th-tasks, with the "Served by" column. */
 .th-tasks { margin: 1rem 0; font-size: 0.9rem; }
 .th-tasks .th-served { margin: 0 0 0.6rem; color: var(--sl-color-gray-2); }
 .th-tasks .th-served strong { color: var(--sl-color-white); }
@@ -153,37 +153,42 @@ main .th-note { font-size: 0.85rem; }
 	.th-tasks .p2m-tasks tfoot td:empty { display: none; }
 }
 
-/* "Every attempt on this leaf" (prove2me-attempts.ts): the task table above (.th-tasks .p2m-tasks), a group of rows per
-   attempt under a head row that names the trial and how the attempt ended; the proving attempt's head is marked. */
+/* "Every attempt on this leaf" (prove2me-attempts.ts), on both kinds of leaf page: a part per attempt, its head naming
+   the trial and how the attempt ended, its outlines with every hole (.th-tasks .p2m-plan above) and its tasks (the
+   task table above, .th-tasks .p2m-tasks); the proving attempt is marked. */
 .th-attempts .at-sum { margin: 0 0 0.6rem; font-size: 1rem; color: var(--sl-color-gray-2); }
 .th-attempts .at-sum strong { color: var(--sl-color-white); }
-.th-attempts .p2m-tasks { margin-top: 0; }
-.th-attempts .at-head :is(th, td) { padding-top: 0.55rem; padding-bottom: 0.55rem; border-top: 2px solid var(--sl-color-gray-5); background: var(--b-surface); font-weight: 700; color: var(--sl-color-white); }
-.th-attempts .p2m-tasks tbody .at-head th { padding-left: 0.6rem; border-left: 3px solid var(--sl-color-gray-4); font-weight: 400; }
+.th-attempts .at-run { margin: 1rem 0 0; padding: 0.6rem 0 0.2rem 0.8rem; border-left: 3px solid var(--sl-color-gray-4); }
+.th-attempts .at-run:is([data-at-proving], [data-state='running']) { border-left-color: var(--sl-color-accent); }
+.th-attempts .at-head { margin: 0; font-family: var(--font-sans); letter-spacing: 0; font-size: 1rem; font-weight: 400; line-height: 1.4; color: var(--sl-color-gray-2); }
+.th-attempts .at-name { margin-right: 0.4rem; font-weight: 700; color: var(--sl-color-white); }
+.th-attempts .at-where a { color: var(--sl-color-accent-high); }
+.th-attempts .at-line { margin: 0.1rem 0 0.5rem; font-size: 0.85rem; color: var(--sl-color-gray-2); }
+.th-attempts .at-end { font-weight: 600; }
+.th-attempts .at-end:is(.lf-proved, .lf-reused, .lf-running) { color: var(--sl-color-accent-high); }
+.th-attempts .at-end:is(.lf-not_proved, .lf-stopped, .lf-queued) { color: var(--sl-color-white); }
+.th-attempts .at-tok::before { content: '· '; color: var(--sl-color-gray-3); }
+.th-attempts .at-tok { font-variant-numeric: tabular-nums; }
+.th-attempts .at-prompt, .th-attempts .at-none { color: var(--sl-color-gray-3); }
+.th-attempts .at-none { margin: 0; font-size: 0.85rem; }
+.th-attempts .p2m-plan { margin-top: 0; }
+.th-attempts .p2m-outline[data-outline-state='in_progress'] .p2m-ostate, .th-attempts .p2m-outline[data-outline-state='writing'] .p2m-ostate { font-weight: 600; color: var(--sl-color-accent-high); }
+.th-attempts .p2m-holes li:is([data-hole-state='running'], [data-hole-state='working']) .p2m-htext { color: var(--sl-color-accent-high); }
+.th-attempts .p2m-holes li[data-hole-state='queued'] .p2m-htext { color: var(--sl-color-gray-3); }
 /* six columns in the text's width: a task's name and who served it may wrap */
 .th-attempts .p2m-tasks tbody th, .th-attempts .p2m-tasks .served .srv { white-space: normal; }
-.th-attempts .p2m-tasks tbody tr:not(.at-head) th { min-width: 6.5rem; }
-.th-attempts tbody[data-at-proving] .at-head th { border-left-color: var(--sl-color-accent); }
-.th-attempts .at-name { margin-right: 0.4rem; font-weight: 700; }
-.th-attempts .at-where { color: var(--sl-color-gray-2); }
-.th-attempts .at-where a { color: var(--sl-color-accent-high); }
-.th-attempts .at-end { display: block; margin-top: 0.1rem; font-size: 0.8rem; font-weight: 600; }
-.th-attempts .at-end.lf-proved, .th-attempts .at-end.lf-reused { color: var(--sl-color-accent-high); }
-.th-attempts .at-end:is(.lf-not_proved, .lf-stopped, .lf-running, .lf-queued) { color: var(--sl-color-gray-2); }
-.th-attempts tbody tr:not(.at-head) > :first-child { padding-left: 0.6rem; }
+.th-attempts .p2m-tasks tbody th { min-width: 6.5rem; }
 .th-attempts .when { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--sl-color-gray-2); }
-.th-attempts .at-whole td { color: var(--sl-color-gray-3); }
-.th-attempts .th-note { margin: 0.6rem 0 0; }
+.th-attempts .th-note { margin: 0.9rem 0 0; }
 @media (max-width: 40rem) {
-	.th-attempts .p2m-tasks tbody .at-head { padding: 0.5rem 0.6rem; background: var(--b-surface); border-left: 3px solid var(--sl-color-gray-4); }
-	.th-attempts .p2m-tasks tbody[data-at-proving] .at-head { border-left-color: var(--sl-color-accent); }
-	.th-attempts .at-head :is(th, td) { border: 0; background: none; }
-	.th-attempts .p2m-tasks tbody .at-head th { padding-left: 0; border: 0; }
-	.th-attempts .at-head td:empty { display: none; }
-	.th-attempts tbody tr:not(.at-head) > :first-child { padding-left: 0; }
-	.th-attempts .p2m-tasks tbody tr.at-whole { display: block; }
+	.th-attempts .at-run { padding-left: 0.6rem; }
 	.th-attempts .p2m-tasks tbody .when { order: -1; grid-column: 1 / -1; font-size: 0.75rem; }
 }
+
+/* The status line at the head of a leaf's page (prove2me-attempts.ts leafStatusHTML): its state, then what goes with it. */
+.th-kicker .lf-state { font-weight: 700; }
+.th-kicker a { color: inherit; text-decoration: underline; }
+.th-kicker :is(.lf-not_proved, .lf-stopped) { color: var(--sl-color-gray-2); }
 
 /* Until the page's first read of the gateway has run (data-p2m-read on the root), the build's "As of the site's build"
    line gives way to "As of the last build, … · updating…" (one line for one line). Without scripting the build's line. */
@@ -192,7 +197,7 @@ main .th-note { font-size: 0.85rem; }
 	:root:not([data-p2m-read]) .th-pending { display: block; }
 	:root:not([data-p2m-read]) [data-th-updated][data-source='build'] { display: none; }
 }
-/* a proof's page: breadcrumbs, the statement as prove2me states it, the newer and older proofs (TheoremProofPage.astro) */
+/* a leaf's page: breadcrumbs, the statement as prove2me states it, the links onward (LeafPage.astro) */
 .th-crumbs ol { display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; margin: 0 0 0.75rem; padding: 0; list-style: none; font-size: 0.85rem; color: var(--sl-color-gray-3); }
 .th-crumbs li + li::before { content: '›'; margin-right: 0.5rem; color: var(--sl-color-gray-4); }
 .th-crumbs a { color: var(--sl-color-accent-high); }
@@ -204,5 +209,5 @@ main .th-note { font-size: 0.85rem; }
 .th-statement .th-tags, .th-statement .th-note { margin-top: 0.5rem; font-size: 0.85rem; color: var(--sl-color-gray-3); }
 .th-pager { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.75rem; margin: 1.25rem 0; }
 .th-pager a { flex: 1 1 15rem; padding: 0.6rem 0.9rem; border: 1px solid var(--sl-color-gray-5); border-radius: 0.4rem; color: var(--sl-color-white); text-decoration: none; }
-.th-pager a[rel='next'] { text-align: right; }
+.th-pager a:is([rel='next'], .th-pager-end) { text-align: right; }
 .th-pager a span { display: block; font-size: 0.8rem; color: var(--sl-color-accent-high); }

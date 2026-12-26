@@ -1,11 +1,10 @@
 ---
-// A leaf's page (/science/prove2me/theorems/<leaf>/): a leaf prove2me accepted a proof of has its proof page
-// (components/TheoremProofPage.astro, with its share card and JSON); since 2026-11-29 every other leaf tried or queued
-// has a page too (components/LeafPage.astro, prove2me-leaf.ts): its status and its runs, kept out of search engines'
-// indexes and the sitemap until it is proved. The URL stays when a leaf's proof is accepted.
+// A leaf's page (/science/prove2me/theorems/<leaf>/): every leaf prove2me accepted a proof of, and every other leaf
+// tried or queued, on one layout (components/LeafPage.astro). An accepted leaf's is its proof page, with its share
+// card and JSON; another's is kept out of search engines' indexes and the sitemap until it is proved. The URL stays
+// when a leaf's proof is accepted: the next build makes the same address its proof page.
 // SPDX-License-Identifier: Apache-2.0
 import type { GetStaticPaths } from 'astro';
-import TheoremProofPage from '../../../../components/TheoremProofPage.astro';
 import LeafPage from '../../../../components/LeafPage.astro';
 import { buildTheorems } from '../../../../data/prove2me-theorems-build';
 import { prove2mePage } from '../../../../data/prove2me-page';
@@ -26,4 +25,4 @@ export const getStaticPaths = (async () => {
 const { t, leaf } = Astro.props as { t?: TheoremRow; leaf?: string };
 ---
 
-{t ? <TheoremProofPage t={t} /> : <LeafPage leaf={leaf!} />}
+<LeafPage t={t} leaf={t?.leaf ?? leaf!} />
