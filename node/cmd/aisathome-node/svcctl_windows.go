@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/aisathome/aisathome/node"
+	"github.com/aisathome/aisathome/node/rollback"
 )
 
 // serviceAccount is the virtual account the service runs as: it has no password, no rights to
@@ -103,6 +104,9 @@ func serviceInstall(o installOptions, out io.Writer) error {
 		return err
 	}
 	uiUser := uiUserFromToken(self)
+	if uiUser == "" && os.Getenv(updaterEnv) == "1" {
+		uiUser = keepUIGrant // the updater runs Setup as LocalSystem: the person's grant stays
+	}
 	if o.UIUser != "" {
 		if uiUser, err = resolveUIUser(o.UIUser); err != nil {
 			return err
@@ -113,8 +117,97 @@ func serviceInstall(o installOptions, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(out, "data folder %s: administrators and %s only\n", filepath.Dir(layout.Config), serviceAccount)
+	// The updater runs this program as LocalSystem: only from a folder that only administrators can change
+	// (Program Files; not a folder chosen elsewhere that users may write to).
+	var us *mgr.Service
+	if err := updaterTrusted(exe); err != nil {
+		fmt.Fprintf(out, "no automatic updates: %v\n", err)
+		if err := removeService(m, node.UpdaterServiceName, out); err != nil {
+			return err
+		}
+	} else {
+		if err := prepareUpdaterDir(filepath.Join(filepath.Dir(exe), updaterFolder)); err != nil {
+			return err
+		}
+		if us, err = installUpdaterService(m, exe, out); err != nil {
+			return err
+		}
+		defer us.Close()
+	}
 	if o.Start {
+		// The updater first: if the node's service does not start, the updater is what rolls the update back.
+		if us != nil {
+			if err := startService(us, out); err != nil {
+				return err
+			}
+		}
 		return startService(s, out)
+	}
+	return nil
+}
+
+// updaterTrusted: the program and its folder may be changed by administrators only (rollback.AdminOnly).
+func updaterTrusted(exe string) error {
+	if err := rollback.AdminOnly(filepath.Dir(exe)); err != nil {
+		return err
+	}
+	return rollback.AdminOnly(exe)
+}
+
+// updaterConfig is the updater's service: LocalSystem (it runs the release's installer), started after
+// the boot rush, `aisathome-node updater run`.
+func updaterConfig() mgr.Config {
+	return mgr.Config{
+		ServiceType:      windows.SERVICE_WIN32_OWN_PROCESS,
+		StartType:        mgr.StartAutomatic,
+		DelayedAutoStart: true,
+		ErrorControl:     mgr.ErrorNormal,
+		DisplayName:      "AIs@home node updater",
+		Description: "Installs new AIs@home node releases, checked against the project's release key, and rolls back one " +
+			"that does not work. Off: aisathome-node updater off (as administrator).",
+	}
+}
+
+// installUpdaterService creates or updates the updater's service for exe and returns it, open.
+func installUpdaterService(m *mgr.Mgr, exe string, out io.Writer) (*mgr.Service, error) {
+	cfg := updaterConfig()
+	s, err := m.OpenService(node.UpdaterServiceName)
+	switch {
+	case err == nil:
+		cfg.BinaryPathName = syscall.EscapeArg(exe) + " updater run"
+		if err := s.UpdateConfig(cfg); err != nil {
+			s.Close()
+			return nil, fmt.Errorf("updating the updater's service: %w", err)
+		}
+		fmt.Fprintf(out, "updated service %s\n", node.UpdaterServiceName)
+	case errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST):
+		if s, err = m.CreateService(node.UpdaterServiceName, exe, cfg, "updater", "run"); err != nil {
+			return nil, fmt.Errorf("creating the updater's service: %w", err)
+		}
+		fmt.Fprintf(out, "created service %s\n", node.UpdaterServiceName)
+	default:
+		return nil, fmt.Errorf("opening the updater's service: %w", err)
+	}
+	if err := s.SetRecoveryActions(recoveryActions, 24*60*60); err != nil {
+		s.Close()
+		return nil, fmt.Errorf("setting the updater's restart on failure: %w", err)
+	}
+	return s, nil
+}
+
+// updaterFolderSDDL: the updater's folder (its state, downloads and log) for SYSTEM and administrators
+// only, inheritance cut: it runs installers from there as LocalSystem.
+const updaterFolderSDDL = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+
+// prepareUpdaterDir creates the updater's folder in the program folder and gives it to SYSTEM and the
+// administrators alone.
+func prepareUpdaterDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("the updater's folder: %w", err)
+	}
+	if err := applySDDL(dir, updaterFolderSDDL, windows.OWNER_SECURITY_INFORMATION|
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION); err != nil {
+		return fmt.Errorf("the updater's folder %s: %w", dir, err)
 	}
 	return nil
 }
@@ -125,9 +218,17 @@ func serviceUninstall(out io.Writer) error {
 		return err
 	}
 	defer m.Disconnect()
-	s, err := m.OpenService(node.ServiceName)
+	if err := removeService(m, node.UpdaterServiceName, out); err != nil {
+		return err
+	}
+	return removeService(m, node.ServiceName, out)
+}
+
+// removeService stops and removes the service name.
+func removeService(m *mgr.Mgr, name string, out io.Writer) error {
+	s, err := m.OpenService(name)
 	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
-		fmt.Fprintln(out, "service", node.ServiceName, "is not installed")
+		fmt.Fprintln(out, "service", name, "is not installed")
 		return nil
 	}
 	if err != nil {
@@ -147,35 +248,60 @@ func serviceUninstall(out io.Writer) error {
 	}
 	// Windows removes it once every handle to it is closed (the Services window holds one).
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
-		s, err := m.OpenService(node.ServiceName)
+		s, err := m.OpenService(name)
 		if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
-			fmt.Fprintln(out, "removed service", node.ServiceName)
+			fmt.Fprintln(out, "removed service", name)
 			return nil
 		}
 		if err == nil {
 			s.Close()
 		}
 	}
-	fmt.Fprintln(out, "service", node.ServiceName, "is stopped and marked for removal; Windows removes it when the Services window is closed")
+	fmt.Fprintln(out, "service", name, "is stopped and marked for removal; Windows removes it when the Services window is closed")
 	return nil
 }
 
+// stopUpdaterService stops (and disables) the updater's service, if there is one.
+func stopUpdaterService(out io.Writer) error {
+	m, err := connectSCM()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(node.UpdaterServiceName)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("opening the updater's service: %w", err)
+	}
+	defer s.Close()
+	return stopService(s, out)
+}
+
+// serviceStop stops the updater's service and the node's (an install replaces both programs' file).
 func serviceStop(out io.Writer) error {
 	m, err := connectSCM()
 	if err != nil {
 		return err
 	}
 	defer m.Disconnect()
-	s, err := m.OpenService(node.ServiceName)
-	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
-		fmt.Fprintln(out, "service", node.ServiceName, "is not installed")
-		return nil
+	for _, name := range []string{node.UpdaterServiceName, node.ServiceName} {
+		s, err := m.OpenService(name)
+		if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+			fmt.Fprintln(out, "service", name, "is not installed")
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("opening the service %s: %w", name, err)
+		}
+		err = stopService(s, out)
+		s.Close()
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
 	}
-	if err != nil {
-		return fmt.Errorf("opening the service: %w", err)
-	}
-	defer s.Close()
-	return stopService(s, out)
+	return nil
 }
 
 // serviceRestart stops the service if it runs and starts it again (`aisathome-node link`: the node
@@ -252,7 +378,7 @@ func stopService(s *mgr.Service, out io.Writer) error {
 	if err := waitProcessExit(pid, 10*time.Second); err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "stopped service", node.ServiceName)
+	fmt.Fprintln(out, "stopped service", s.Name)
 	return nil
 }
 
@@ -288,7 +414,7 @@ func startService(s *mgr.Service, out io.Writer) error {
 		}
 		switch st.State {
 		case svc.Running:
-			fmt.Fprintln(out, "started service", node.ServiceName)
+			fmt.Fprintln(out, "started service", s.Name)
 			return nil
 		case svc.Stopped:
 			return fmt.Errorf("the service stopped right after starting (exit code %d, service code %d); its log is in %s",
@@ -317,6 +443,9 @@ func tokenUser() (string, error) {
 	}
 	return u.User.Sid.String(), nil
 }
+
+// keepUIGrant, as prepareDataDir's uiUser: keep the password file's current grant (an existing password).
+const keepUIGrant = "keep"
 
 // resolveUIUser turns -ui-user (an account name or a SID) into a SID.
 func resolveUIUser(flag string) (string, error) {
@@ -375,7 +504,12 @@ func resetFile(path string, trusted []string) error {
 // ensurePassword keeps a usable password file (an update keeps the password) or writes a new
 // one, then gives uiUser read access to it.
 func ensurePassword(path string, trusted []string, uiUser string) error {
+	keep := uiUser == keepUIGrant
+	if keep {
+		uiUser = ""
+	}
 	err := checkOwned(path, trusted, false)
+	kept := false
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
@@ -389,7 +523,14 @@ func ensurePassword(path string, trusted []string, uiUser string) error {
 			if err := os.Remove(path); err != nil {
 				return err
 			}
+		} else {
+			kept = true
 		}
+	}
+	// An install the updater ran keeps the grant an earlier install gave (-ui-user, or the person who
+	// installed); another with no user to grant takes it away.
+	if kept && keep {
+		return nil
 	}
 	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 		pw, err := newPassword()

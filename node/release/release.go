@@ -151,6 +151,12 @@ func ParseGateway(body []byte) (Release, error) {
 	return rel, nil
 }
 
+// anyTag is a release tag, a pre-release's too: v1.2.3 or v1.2.3-rc.1.
+var anyTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$`)
+
+// ValidTag reports whether s is a release tag (a pre-release's too).
+func ValidTag(s string) bool { return len(s) <= 64 && anyTag.MatchString(s) }
+
 // version is a parsed "v1.2.3" or "1.2.3-rc.1" (build metadata after "+" ignored).
 type version struct {
 	core [3]uint64

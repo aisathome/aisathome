@@ -1,11 +1,48 @@
 ---
 title: Update your node
-description: Install a new release on a running AIs@home node, keeping its settings; a node from before v0.6.0 is linked again.
+description: Nodes installed with the installer update themselves and roll back a release that does not work; how to turn that off, update by hand or roll back yourself.
 ---
 
 New releases are listed on [GitHub](https://github.com/aisathome/aisathome/releases); each
 one says what changed and whether nodes need it. The node's [local page](/node/operate/#local-ui)
 also says when a newer release is out, with how to update.
+
+## Automatic updates
+
+A node installed with the Linux installer or the Windows installer updates itself, from the first
+release that brings automatic updates on. Its updater (a service of its own: `aisathome-node-updater`)
+asks the node's gateway every few hours which release is the latest, and installs a newer one only
+when the release's `MANIFEST` is signed by the project's release key (kept offline, never on a server
+or in the build), has not expired and is newer than the installed release. Then:
+
+1. It waits a random time, up to four hours, so that the network's nodes do not all update at once.
+2. It downloads the release's installer (Windows) or bundle (Linux, the one for your card) and checks
+   it against the signed manifest.
+3. It pauses the node for new requests and waits until the ones it is serving have finished (at most
+   15 minutes).
+4. It runs the new release's own installer, which keeps the node's token, settings, model and
+   counters, as an update by hand does.
+5. The new release runs the speed test and must connect to the gateway within 30 minutes. If it
+   does not, the updater **rolls back** to the release before and does not install that release by
+   itself again; the local page and `aisathome-node updater status` say why.
+
+It does not install a release that changes the model (a large download) or that needs a step it does
+not know: the local page says so, and you update by hand (below). A node you stopped is not updated
+until it runs again. Nodes in containers and BOINC tasks are not updated this way, nor a Windows node
+installed outside Program Files. On Linux the update writes a new node.json, as an update by hand without
+options does: if you installed with a node.json of your own (`--node-config`), turn automatic updates off.
+
+| | Linux | Windows (an administrator's terminal) |
+|---|---|---|
+| What it did and plans | `sudo aisathome-node updater status` | `& "$env:ProgramFiles\AIsAtHome\aisathome-node.exe" updater status` |
+| Turn it off (or `on` again) | `sudo aisathome-node updater off` | `& "$env:ProgramFiles\AIsAtHome\aisathome-node.exe" updater off` |
+| Update now, without the wait | `sudo aisathome-node updater now` | `& "$env:ProgramFiles\AIsAtHome\aisathome-node.exe" updater now` |
+| Roll back the last update | `sudo aisathome-node-rollback` | `& "$env:ProgramFiles\AIsAtHome\aisathome-node.exe" rollback` |
+
+The setting is kept across updates. A rollback installs the release before the current one again;
+run it again to go forward. The updater's log: `journalctl -u aisathome-node-updater` and
+`/var/lib/aisathome-node-updater/install.log` on Linux, `updates\updater.log` in the program folder on
+Windows.
 
 **Updating a 24 GB Linux node to v0.7.0 turns MTP on**, also on a node where an earlier installer
 stored `off`: installers before v0.7.0 stored `off` for every node that made no choice, so the new
@@ -25,7 +62,7 @@ the agent no longer uses it. A node installed before v0.6.0 is therefore **linke
 update to v0.6.0: it gets a new node token and a new node id on your account. Later updates keep
 the token.
 
-## With the installer (systemd)
+## By hand, with the installer (systemd)
 
 The one-line install updates a node that is there already:
 
@@ -86,7 +123,8 @@ holds counts as free), replaces the binaries and the services, then restarts the
 runs the speed test before it connects again. The node is offline for a
 few minutes while the model loads again and the speed test runs, and an answer it is writing at that moment is cut
 off. To avoid that, **Pause** it in the [local UI](/node/operate/#local-ui) first, wait until
-no request is in flight, update, then **Resume**: a pause lasts across restarts.
+no request is in flight, update, then **Resume**: a pause lasts across restarts. (The automatic
+updater does this itself.)
 
 Two things are not kept. If you wrote other settings into `node.json` yourself, pass
 `--node-config` again. If you installed with settings in the environment (such as
@@ -100,7 +138,7 @@ release notes say so, and run the installer as you did at first, for example wit
 `--node-release latest`: a node installed before v0.6.0 is linked again (above); a later one keeps
 its token with `--keep-token`.
 
-## On Windows
+## By hand, on Windows
 
 Download the newer installer from [Install on Windows](/node/windows/) (you can
 [check it](/node/windows/#check-the-download) there) and run it over the installed one. It

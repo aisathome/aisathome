@@ -78,6 +78,10 @@ Source: "{#EngineDir}\*"; DestDir: "{app}\engine"; Flags: ignoreversion recurses
 [UninstallDelete]
 ; The kept installers (KeepInstaller): copies made by Setup, so not in its uninstall log.
 Type: filesandordirs; Name: "{app}\installers"
+; The updater's folder (`service install` makes it: state, downloads, log) and the files it shares with the
+; agent in the data folder (node/updater); the data folder's other files stay unless /PURGEDATA.
+Type: filesandordirs; Name: "{app}\updates"
+Type: files; Name: "{commonappdata}\AIsAtHome\update-*.json"
 
 [InstallDelete]
 ; Before the tray (v0.4.x): the Start-menu entry was an Internet shortcut.

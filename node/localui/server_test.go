@@ -24,6 +24,7 @@ import (
 	"github.com/aisathome/aisathome/node"
 	"github.com/aisathome/aisathome/node/engine"
 	"github.com/aisathome/aisathome/node/release"
+	"github.com/aisathome/aisathome/node/updater"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -730,5 +731,24 @@ func TestPageReleaseNotice(t *testing.T) {
 		if !strings.Contains(string(js), want) {
 			t.Errorf("app.js lacks %s", want)
 		}
+	}
+}
+
+// The updater's status reaches the page when an updater writes one; none without its file.
+func TestUpdatesStatus(t *testing.T) {
+	e := newEnv(t)
+	dir := t.TempDir()
+	e.ui.opt.UpdatesDir = dir
+	updates := func() *updater.Status {
+		var st StatusResponse
+		json.Unmarshal([]byte(body(e.req(t, "GET", "/api/status?gpu=0", "", nil))), &st)
+		return st.Updates
+	}
+	if u := updates(); u != nil {
+		t.Fatalf("no status file: %+v", u)
+	}
+	os.WriteFile(filepath.Join(dir, updater.StatusFile), []byte(`{"enabled":true,"installed":"v1.0.0","waiting":"v1.1.0 changes the model (tier big): update by hand"}`), 0o644)
+	if u := updates(); u == nil || !u.Enabled || u.Installed != "v1.0.0" || !strings.Contains(u.Waiting, "changes the model") {
+		t.Fatalf("status %+v", u)
 	}
 }
