@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/aisathome/aisathome/internal/testkit"
 )
 
 type fakeAgent struct {
@@ -87,15 +89,11 @@ func TestAgentSideSpeedTestOnceForItsVersion(t *testing.T) {
 	a.healthy = true
 	s.tick(ctx)
 	<-done
-	for i := 0; i < 50; i++ {
+	testkit.Eventually(t, "the speed test's result", func() bool {
 		s.mu.Lock()
-		ok := s.speed != nil
-		s.mu.Unlock()
-		if ok {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
+		defer s.mu.Unlock()
+		return s.speed != nil
+	})
 	s.tick(ctx)
 	s.tick(ctx)
 	r := readReport(t, dir)
@@ -126,12 +124,12 @@ func TestAgentSideSpeedVerdicts(t *testing.T) {
 		writeJSON(filepath.Join(dir, VerifyFile), v, 0o644)
 		s.tick(context.Background())
 		var res *SpeedResult
-		for i := 0; i < 200 && res == nil; i++ {
-			time.Sleep(time.Millisecond)
+		testkit.Eventually(t, "the speed test's result", func() bool {
 			s.mu.Lock()
+			defer s.mu.Unlock()
 			res = s.speed
-			s.mu.Unlock()
-		}
+			return res != nil
+		})
 		if res == nil || res.OK != c.ok || res.Error != c.want {
 			t.Errorf("tps %v err %v: %+v", c.tps, c.err, res)
 		}

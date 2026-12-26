@@ -42,7 +42,7 @@ func updaterLocations() (updaterPaths, error) {
 
 func updaterMayChange() error {
 	if os.Geteuid() != 0 {
-		return errors.New("run it as root: sudo aisathome-node updater ...")
+		return errors.New("run it as root (sudo)")
 	}
 	return nil
 }
@@ -202,7 +202,7 @@ func (p *linuxPlatform) detached(prog string, args ...string) error {
 	log := filepath.Join(p.state, installLog)
 	a := []string{"--unit", "aisathome-node-update-" + strconv.FormatInt(time.Now().Unix(), 10), "--collect", "--wait", "--quiet",
 		"--service-type=exec", "-p", "StandardOutput=append:" + log, "-p", "StandardError=append:" + log,
-		"--setenv=AISATHOME_UPDATER=1", prog}
+		"--setenv=" + updaterEnv + "=1", prog}
 	return p.runCmd("systemd-run", append(a, args...)...)
 }
 

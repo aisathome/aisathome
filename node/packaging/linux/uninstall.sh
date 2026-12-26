@@ -8,8 +8,10 @@ set -euo pipefail
 r="${AISATHOME_UNINSTALL_ROOT:-}"
 [[ -n "$r" || $EUID -eq 0 ]] || { echo "run with sudo" >&2; exit 1; }
 sd="$r/etc/systemd/system"
-# The updater first: it must not install a release while the node goes.
+# The updater first: it must not install a release while the node goes, nor the installer it may have
+# started (a transient unit of its own, aisathome-node-update-<time>) go on.
 systemctl disable --now aisathome-node-updater.service 2>/dev/null || true
+systemctl stop 'aisathome-node-update-*.service' 2>/dev/null || true
 systemctl disable aisathome-node-sleep.service 2>/dev/null || true
 systemctl disable --now aisathome-node-watchdog.timer aisathome-node aisathome-llama aisathome-gpu-init 2>/dev/null || true
 # Local node UI (install.sh, "Local node UI"). The control service may be what runs this script (the UI's

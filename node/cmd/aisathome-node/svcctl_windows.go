@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/aisathome/aisathome/node"
+	"github.com/aisathome/aisathome/node/rollback"
 )
 
 // serviceAccount is the virtual account the service runs as: it has no password, no rights to
@@ -103,6 +104,9 @@ func serviceInstall(o installOptions, out io.Writer) error {
 		return err
 	}
 	uiUser := uiUserFromToken(self)
+	if uiUser == "" && os.Getenv(updaterEnv) == "1" {
+		uiUser = keepUIGrant // the updater runs Setup as LocalSystem: the person's grant stays
+	}
 	if o.UIUser != "" {
 		if uiUser, err = resolveUIUser(o.UIUser); err != nil {
 			return err
@@ -113,21 +117,41 @@ func serviceInstall(o installOptions, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(out, "data folder %s: administrators and %s only\n", filepath.Dir(layout.Config), serviceAccount)
-	if err := prepareUpdaterDir(filepath.Join(filepath.Dir(exe), updaterFolder)); err != nil {
-		return err
-	}
-	us, err := installUpdaterService(m, exe, out)
-	if err != nil {
-		return err
-	}
-	defer us.Close()
-	if o.Start {
-		if err := startService(s, out); err != nil {
+	// The updater runs this program as LocalSystem: only from a folder that only administrators can change
+	// (Program Files; not a folder chosen elsewhere that users may write to).
+	var us *mgr.Service
+	if err := updaterTrusted(exe); err != nil {
+		fmt.Fprintf(out, "no automatic updates: %v\n", err)
+		if err := removeService(m, node.UpdaterServiceName, out); err != nil {
 			return err
 		}
-		return startService(us, out)
+	} else {
+		if err := prepareUpdaterDir(filepath.Join(filepath.Dir(exe), updaterFolder)); err != nil {
+			return err
+		}
+		if us, err = installUpdaterService(m, exe, out); err != nil {
+			return err
+		}
+		defer us.Close()
+	}
+	if o.Start {
+		// The updater first: if the node's service does not start, the updater is what rolls the update back.
+		if us != nil {
+			if err := startService(us, out); err != nil {
+				return err
+			}
+		}
+		return startService(s, out)
 	}
 	return nil
+}
+
+// updaterTrusted: the program and its folder may be changed by administrators only (rollback.AdminOnly).
+func updaterTrusted(exe string) error {
+	if err := rollback.AdminOnly(filepath.Dir(exe)); err != nil {
+		return err
+	}
+	return rollback.AdminOnly(exe)
 }
 
 // updaterConfig is the updater's service: LocalSystem (it runs the release's installer), started after
@@ -420,6 +444,9 @@ func tokenUser() (string, error) {
 	return u.User.Sid.String(), nil
 }
 
+// keepUIGrant, as prepareDataDir's uiUser: keep the password file's current grant (an existing password).
+const keepUIGrant = "keep"
+
 // resolveUIUser turns -ui-user (an account name or a SID) into a SID.
 func resolveUIUser(flag string) (string, error) {
 	switch {
@@ -477,7 +504,12 @@ func resetFile(path string, trusted []string) error {
 // ensurePassword keeps a usable password file (an update keeps the password) or writes a new
 // one, then gives uiUser read access to it.
 func ensurePassword(path string, trusted []string, uiUser string) error {
+	keep := uiUser == keepUIGrant
+	if keep {
+		uiUser = ""
+	}
 	err := checkOwned(path, trusted, false)
+	kept := false
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
@@ -491,7 +523,14 @@ func ensurePassword(path string, trusted []string, uiUser string) error {
 			if err := os.Remove(path); err != nil {
 				return err
 			}
+		} else {
+			kept = true
 		}
+	}
+	// An install the updater ran keeps the grant an earlier install gave (-ui-user, or the person who
+	// installed); another with no user to grant takes it away.
+	if kept && keep {
+		return nil
 	}
 	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 		pw, err := newPassword()

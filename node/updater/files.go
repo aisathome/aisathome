@@ -98,12 +98,19 @@ type Result struct {
 const maxShared = 64 << 10
 
 // readJSON reads a small JSON file into v; os.ErrNotExist when it is missing.
+// The agent's folder is the agent's to write: only a regular file is read, opened without waiting (a named
+// pipe there must not hold the updater past its deadlines).
 func readJSON(path string, v any) error {
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|openNoWait, 0)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	if fi, err := f.Stat(); err != nil {
+		return err
+	} else if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s: not a regular file", filepath.Base(path))
+	}
 	b, err := io.ReadAll(io.LimitReader(f, maxShared+1))
 	if err != nil {
 		return err

@@ -28,7 +28,9 @@ or in the build), has not expired and is newer than the installed release. Then:
 
 It does not install a release that changes the model (a large download) or that needs a step it does
 not know: the local page says so, and you update by hand (below). A node you stopped is not updated
-until it runs again. Nodes in containers and BOINC tasks are not updated this way.
+until it runs again. Nodes in containers and BOINC tasks are not updated this way, nor a Windows node
+installed outside Program Files. On Linux the update writes a new node.json, as an update by hand without
+options does: if you installed with a node.json of your own (`--node-config`), turn automatic updates off.
 
 | | Linux | Windows (an administrator's terminal) |
 |---|---|---|

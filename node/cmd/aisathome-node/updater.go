@@ -42,6 +42,10 @@ type updaterPaths struct {
 // node's setup and installers rewrite: a choice to turn updates off survives them.
 const settingFile = "auto-update.conf"
 
+// updaterEnv=1 marks an installer the updater started (Linux install.sh: no restart of the updater from
+// inside it; Windows: Setup keeps the tray user's password grant).
+const updaterEnv = "AISATHOME_UPDATER"
+
 // nowFile asks the updater for the update now (aisathome-node updater now); it removes it.
 const nowFile = "update-now"
 
