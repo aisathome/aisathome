@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -499,3 +500,65 @@ func TestInstallerFailedAfterInstalling(t *testing.T) {
 		t.Fatalf("last %+v", s.Last)
 	}
 }
+
+// seq answers Latest with its versions in turn, the last one from then on.
+type seq struct {
+	mu sync.Mutex
+	vs []string
+}
+
+func (s *seq) Latest(context.Context) (release.Release, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.vs[0]
+	if len(s.vs) > 1 {
+		s.vs = s.vs[1:]
+	}
+	if v == "" {
+		return release.Release{}, release.ErrUnknown
+	}
+	return release.Release{Version: v}, nil
+}
+
+// A release the maintainer withdrew while the node waited or drained is not installed.
+func TestWithdrawnMeanwhileIsNotInstalled(t *testing.T) {
+	h := newHarness(t, newRel(to, []byte("setup"), nil))
+	h.u.o.Rand = func(time.Duration) time.Duration { return 0 }
+	h.u.o.Source = &seq{vs: []string{to, from}}
+	h.agentSays(AgentReport{Version: from, Holding: true})
+	h.u.Step(context.Background())
+	if len(h.p.applied) != 0 {
+		t.Fatalf("applied %v", h.p.applied)
+	}
+	if _, err := os.Stat(filepath.Join(h.agent, HoldFile)); !os.IsNotExist(err) {
+		t.Fatalf("the hold stays: %v", err)
+	}
+}
+
+// Without a record of the update, the installer does not run: the next updater could not check it.
+func TestUnrecordedUpdateDoesNotRun(t *testing.T) {
+	if os.Getuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("a read-only folder: not for root, and not by mode bits on Windows")
+	}
+	h := newHarness(t, newRel(to, []byte("setup"), nil))
+	h.u.o.Rand = func(time.Duration) time.Duration { return 0 }
+	h.agentSays(AgentReport{Version: from, Holding: true})
+	h.p.onApply = func(*platform, string) error { t.Fatal("the installer ran"); return nil }
+	// The state folder turns read-only once the download is there (the drain is the last step before).
+	orig := h.u.o.Source
+	h.u.o.Source = sourceFunc(func(ctx context.Context) (release.Release, error) {
+		if _, err := os.Stat(filepath.Join(h.state, "download")); err == nil {
+			os.Chmod(h.state, 0o500)
+			t.Cleanup(func() { os.Chmod(h.state, 0o700) })
+		}
+		return orig.Latest(ctx)
+	})
+	h.u.Step(context.Background())
+	if len(h.p.applied) != 0 {
+		t.Fatalf("applied %v", h.p.applied)
+	}
+}
+
+type sourceFunc func(context.Context) (release.Release, error)
+
+func (f sourceFunc) Latest(ctx context.Context) (release.Release, error) { return f(ctx) }

@@ -313,7 +313,9 @@ that release on its own again (`updater now` tries it again). The updater then r
 release installed. It waits while `aisathome-node` is stopped, and stays off in containers.
 `sudo aisathome-node updater off` turns it off; the setting is in
 `/var/lib/aisathome-node-updater/auto-update.conf` (`min_tps=<n>` there raises the speed test's bar,
-to test a rollback). Its log: `journalctl -u aisathome-node-updater`.
+to test a rollback). Its log: `journalctl -u aisathome-node-updater`. Like an update by hand without
+options, it writes a new node.json (keeping the node id, gateway and engine address): a node.json of your
+own from `--node-config` is replaced, so turn automatic updates off for such a node.
 
 **Update by hand:** unpack the new release's bundle and run its `install.sh` (`--keep-token` in a
 script). It keeps the token, the node id, the gateway and the
