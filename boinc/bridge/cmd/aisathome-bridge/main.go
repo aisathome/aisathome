@@ -1,4 +1,4 @@
-// Command aisathome-bridge joins a BOINC project to an AIs@home gateway (boinc/README.md, "The
+// Command aisathome-bridge joins a BOINC project to an AIs@home gateway (boinc/docs/bridge.md, "The
 // bridge"). It runs on the BOINC project's host, as the project's user, next to the stock server.
 //
 //	aisathome-bridge -config bridge.json           # run until SIGTERM

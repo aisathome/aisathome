@@ -134,7 +134,7 @@ thing.
 
 A project exists in the gateway only as configuration: an id, the SHA-256 of its keys, a daily
 token budget, a cap on its share of the nodes, the task **kinds** it may create, and whether
-its queue is public (see "Workload classes and science projects" in [gateway.md](gateway.md)).
+its queue is public (see "Workload classes and science projects" in [gateway/tasks.md](gateway/tasks.md)).
 
 The flow:
 
