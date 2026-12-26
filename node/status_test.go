@@ -354,3 +354,39 @@ func TestAgentVersionFollowsBuildVersion(t *testing.T) {
 		}
 	}
 }
+
+// An update hold refuses requests like a pause, tells the gateway at once, is not saved and leaves the
+// volunteer's switch as it was.
+func TestUpdateHold(t *testing.T) {
+	var hits atomic.Int32
+	gw, conns := fakeGateway(t)
+	state := filepath.Join(t.TempDir(), "state.json")
+	a := New(testConfig(gw, testEngine(t, &hits).URL, state), quietLog())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go a.Run(ctx)
+	c := <-conns
+	a.SetUpdateHold(true)
+	if hb := nextOf(t, c, protocol.TypeHeartbeat); !hb.Paused {
+		t.Fatalf("hold: heartbeat %+v", hb)
+	}
+	sendTo(t, c, protocol.Msg{Type: protocol.TypeRequest, ReqID: "r1", Body: json.RawMessage(`{"model":"m","messages":[]}`)})
+	if e := nextOf(t, c, protocol.TypeError); e.ReqID != "r1" || e.Code != protocol.CodePaused {
+		t.Fatalf("held node answered %+v", e)
+	}
+	if st := a.Status(); !st.Updating || st.Paused || st.State != StatePaused || a.Paused() {
+		t.Fatalf("status %+v", st)
+	}
+	// A restart while holding starts unpaused: the hold is not saved.
+	if b := New(testConfig(gw, "http://127.0.0.1:1", state), quietLog()); b.Paused() || b.Status().Updating {
+		t.Fatal("the hold was saved")
+	}
+	a.SetUpdateHold(false)
+	if hb := nextOf(t, c, protocol.TypeHeartbeat); hb.Paused {
+		t.Fatalf("hold ended: heartbeat %+v", hb)
+	}
+	sendTo(t, c, protocol.Msg{Type: protocol.TypeRequest, ReqID: "r2", Body: json.RawMessage(`{"model":"m","messages":[]}`)})
+	if d := nextOf(t, c, protocol.TypeDone); d.ReqID != "r2" || hits.Load() != 1 {
+		t.Fatalf("after the hold: %+v, hits %d", d, hits.Load())
+	}
+}

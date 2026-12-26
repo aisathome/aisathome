@@ -41,6 +41,12 @@ func runRollback(args []string, stdout, stderr io.Writer) int {
 		}
 		return 1
 	}
+	// The updater's service runs this program's file too: stopped first, as an installer from before the updater
+	// stops only the node's service (one that has it starts it again after the install).
+	if err := stopUpdaterService(stdout); err != nil {
+		fmt.Fprintln(stderr, "aisathome-node rollback:", err)
+		return 1
+	}
 	// In the installers' folder, which only administrators may write: never a path the service could redirect.
 	logFile := filepath.Join(dir, rollback.LogName)
 	// Started, not waited for: the installer replaces this program's own file, which Windows keeps locked while

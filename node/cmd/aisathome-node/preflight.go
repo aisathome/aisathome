@@ -26,7 +26,7 @@ import (
 
 // Features is what `aisathome-node -features` prints, one per line: what an installer may ask of this
 // binary. An older binary refuses the flag (exit 2) and runs nothing, so the installer can ask safely.
-var Features = []string{"config-preflight"}
+var Features = []string{"config-preflight", "updater"}
 
 const preflightUsage = `usage: aisathome-node config preflight [flags]
 
