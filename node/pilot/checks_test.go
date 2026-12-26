@@ -1054,6 +1054,13 @@ func TestDriverCheck(t *testing.T) {
 				if s := r.summary(); canPostpone && !strings.Contains(s.Error, "The task is postponed") {
 					t.Errorf("summary %+v", s)
 				}
+				if canPostpone { // the client's postponement: the delay in seconds, then the reason
+					b, err := os.ReadFile(filepath.Join(r.slot, temporaryExitFile))
+					delay, reason, _ := strings.Cut(string(b), "\n")
+					if n, aerr := strconv.Atoi(delay); err != nil || aerr != nil || n < 21590 || n > 21660 || !strings.Contains(reason, "; tried again after ") {
+						t.Errorf("postponement %q (%v)", b, err)
+					}
+				}
 			}
 			if want := int32(1); c.info == "" {
 				if asked.Load() != 0 {
@@ -1063,5 +1070,19 @@ func TestDriverCheck(t *testing.T) {
 				t.Errorf("nvidia-smi asked %d times", asked.Load())
 			}
 		})
+	}
+}
+
+// Reading the driver is given up after its wait, even when the query never returns.
+func TestBoundedDriver(t *testing.T) {
+	stuck := make(chan struct{})
+	defer close(stuck)
+	read := boundedDriver(func(context.Context) (setup.Driver, error) { <-stuck; return setup.Driver{}, nil }, 50*time.Millisecond)
+	if _, err := read(context.Background()); err == nil || !strings.Contains(err.Error(), "did not answer") {
+		t.Errorf("stuck query: %v", err)
+	}
+	ok := boundedDriver(func(context.Context) (setup.Driver, error) { return setup.Driver{Version: "551.78"}, nil }, time.Minute)
+	if d, err := ok(context.Background()); err != nil || d.Version != "551.78" {
+		t.Errorf("%+v %v", d, err)
 	}
 }

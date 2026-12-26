@@ -191,7 +191,7 @@ func listDevices(ctx context.Context, cmd engine.Command, b setup.Backend, pick 
 	var stdout, stderr syncBuffer // a process that cannot be stopped may still write after Run
 	errOut := io.Writer(&stderr)
 	if out != nil {
-		errOut = io.MultiWriter(out, &stderr)
+		errOut = io.MultiWriter(&stderr, out) // the buffer first: a failing engine.log stops MultiWriter
 	}
 	err := engine.Run(ctx, c, &stdout, errOut)
 	listed := stdout.Bytes()
