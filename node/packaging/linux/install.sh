@@ -1318,7 +1318,9 @@ release_passed() { : > "$opt/current/.passed"; }
 
 # preflight_ok: the node binary has config preflight. An older one refuses -features (exit 2) and runs
 # nothing, so asking is safe.
-preflight_ok() { "$node_bin" -features 2>/dev/null | grep -qx config-preflight; }
+# grep reads the whole list (no -q): stopping at the match could end the writer with SIGPIPE, a failure
+# under pipefail.
+preflight_ok() { "$node_bin" -features 2>/dev/null | grep -x config-preflight >/dev/null; }
 preflight_too_old() {
   die "$node_bin has no 'config preflight' (it is older than this installer): use the bundle's own aisathome-node, --node-release with a release from v0.7.0 on, or a --node-bin built from the same source as this install.sh" 2
 }
