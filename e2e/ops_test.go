@@ -1,6 +1,5 @@
-// The operations page: a fake runner posts its status with the project key; admins
-// see it at /account/ops with the gateway's own data and the health warnings; everyone else
-// gets 403, on every tab. The page has four tabs (?tab=): Now, with what needs the operator
+// The operations page: admins see the gateway's own data and the health warnings at
+// /account/ops; everyone else gets 403, on every tab. The page has four tabs (?tab=): Now, with what needs the operator
 // first, Nodes and checks, Science and Growth.
 //
 // SPDX-License-Identifier: Apache-2.0
@@ -19,62 +18,38 @@ import (
 	"github.com/aisathome/aisathome/gateway"
 )
 
-func TestOpsPageShowsAFakeRunnersStatus(t *testing.T) {
+func TestOpsPageTabs(t *testing.T) {
 	t.Parallel()
 	a := newAcctRigWith(t, 100, nil, withProjects)
 	admin, _ := a.signIn(t, 1) // gh:1 is in accounts.admins
 	user, _ := a.signIn(t, 2)
 
-	// One science request, so the gateway can name the node of the attempt's last step.
+	// One science request, so the checks and rules have an answer to count.
 	resp := a.do(t, "POST", "/v1/chat/completions", projectKey, chatBody)
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
-	rec := waitUsage(t, a.rig, 1)[0]
-	u := rec["usage"].(map[string]any)
-	now := time.Now().UTC()
-	status := map[string]any{
-		"schema": 1, "generated_at": now.Format(time.RFC3339),
-		"runner": map[string]any{"paused": false, "service": "active", "free_gb": 18.2, "instance": "m7i.large spot eu-north-1c"},
-		"attempts": []any{
-			map[string]any{"attempt": "T2-NEW-9.a-A", "task_type": "NEW", "size": "hard", "state": "running", "steps": 12, "step_cap": 80,
-				"used_min": 50, "budget_min": 60, "budget_kind": "model", "awake_min": 61, "cache_hit": 0.91, "interruptions": 1,
-				"started_at": now.Add(-time.Hour).Format(time.RFC3339), "last_activity": now.Add(-time.Minute).Format(time.RFC3339),
-				"last_step": map[string]any{"prompt_tokens": u["prompt_tokens"], "completion_tokens": u["completion_tokens"], "ended_at": rec["time"]}},
-			map[string]any{"attempt": "T2-DOC-9.a-A", "state": "queued", "steps": 0, "used_min": 0, "awake_min": 0, "interruptions": 0,
-				"added_at": now.Add(-2 * time.Hour).Format(time.RFC3339)},
-		},
-		"candidates":    []any{map[string]any{"attempt": "T2-NS-9.a-A", "since": now.Add(-30 * time.Hour).Format(time.RFC3339), "outcome": "passes every local CI check"}},
-		"interruptions": []any{},
-		"ci":            map[string]any{"pause": true, "reasons": []any{"pr-build queue: median wait 95 min"}, "since": now.Add(-4 * time.Hour).Format(time.RFC3339), "checked_at": now.Format(time.RFC3339)},
-		"baselines":     map[string]any{"NEW": map[string]any{"min_per_step": 0.344, "attempts": 8}},
-		"nodes":         []any{map[string]any{"node": "node-0", "contract_ends": now.Add(30 * time.Hour).Format(time.RFC3339), "usd_per_hour": 0.217}},
-		"cost_today":    map[string]any{"usd": 3.21, "note": "estimate from configured rates"},
-	}
-	body, _ := json.Marshal(status)
-	// Another project's key cannot post for sciproj; sciproj's can.
-	if resp := a.do(t, "POST", "/v1/projects/sciproj/status", unlimitedKey, string(body)); resp.StatusCode != 403 {
-		t.Fatalf("other project's key: HTTP %d", resp.StatusCode)
-	}
-	if resp := a.do(t, "POST", "/v1/projects/sciproj/status", "user-key", string(body)); resp.StatusCode != 401 {
-		t.Fatalf("a user's key: HTTP %d", resp.StatusCode)
-	}
-	if resp := a.do(t, "POST", "/v1/projects/sciproj/status", projectKey, string(body)); resp.StatusCode != 200 {
-		b, _ := io.ReadAll(resp.Body)
-		t.Fatalf("project key: HTTP %d %s", resp.StatusCode, b)
+	waitUsage(t, a.rig, 1)
+
+	// The gateway takes no status report from a project's runner: the path only answers GET.
+	for _, key := range []string{projectKey, unlimitedKey, "user-key"} {
+		resp := a.do(t, "POST", "/v1/projects/sciproj/status", key, `{"schema":1}`)
+		resp.Body.Close()
+		if resp.StatusCode != 405 {
+			t.Fatalf("POST a status with %s: HTTP %d, want 405", key, resp.StatusCode)
+		}
 	}
 
-	// Every tab refuses everyone but an admin, with nothing of the status and no tabs.
+	// Every tab refuses everyone but an admin, with nothing of the page and no tabs.
 	for name, s := range map[string]string{"signed out": "", "not an admin": user} {
 		for _, path := range opsTabPaths {
 			resp, page := a.get(t, path, s)
-			if resp.StatusCode != 403 || strings.Contains(page, "T2-NEW-9") || strings.Contains(page, "node-0") ||
+			if resp.StatusCode != 403 || strings.Contains(page, "node-0") ||
 				strings.Contains(page, `class="tabs"`) || strings.Contains(page, "data-tab=") || strings.Contains(page, `http-equiv="refresh"`) {
-				t.Fatalf("%s, %s: HTTP %d, page shows the status: %v", name, path, resp.StatusCode, strings.Contains(page, "T2-NEW-9"))
+				t.Fatalf("%s, %s: HTTP %d, or the page shows operator data", name, path, resp.StatusCode)
 			}
 		}
 	}
-	// The account page links to the operations page for admins only
-	// (2026-10-24: it was hard to find).
+	// The account page links to the operations page for admins only.
 	if _, acc := a.get(t, "/account", admin); !strings.Contains(acc, `href="/account/ops"`) {
 		t.Errorf("the admin's account page has no link to /account/ops")
 	}
@@ -91,38 +66,31 @@ func TestOpsPageShowsAFakeRunnersStatus(t *testing.T) {
 	warnAt := strings.Index(page, `id="warnings"`)
 	for _, want := range []string{
 		`<meta http-equiv="refresh" content="60">`,
-		`data-rule="budget"`, `data-rule="slow"`, `data-rule="ci-backoff"`, `data-rule="contract"`, `data-rule="candidate-waiting"`,
-		`data-attempt="T2-NEW-9.a-A"`, "12 of 80", "50 of 60 (model)", "4.17", "91%", // min/step = 50/12
-		"<code>node-0</code></td><td data-label=\"Interruptions\"", // the node of the last step
-		"T2-NS-9.a-A", "pr-build queue: median wait 95 min",
-		// The Now tab: what needs the operator, a summary that links into the other tabs, what runs.
-		"Needs you (5)", `data-tab="now" aria-current="true">Now <span class="count" data-count>5</span>`,
-		`data-tab="science">Science <span class="count" data-count>4</span>`, `data-tab="nodes">Nodes and checks <span class="count" data-count>1</span>`,
+		// The Now tab: what needs the operator (nothing: a node is online and no runner status is
+		// expected), then a summary that links into the other tabs.
+		"Nothing needs you", `data-tab="now" aria-current="true">Now</a>`, `data-tab="science">Science</a>`, `data-tab="nodes">Nodes and checks</a>`,
 		`href="/account/ops?tab=growth" data-tab="growth">Growth</a>`,
-		`data-rule="budget" data-subject="T2-NEW-9.a-A"`, `href="#attempts">See the attempt</a>`,
-		`href="/account/ops?tab=science#candidates">See the candidates</a>`, `href="/account/ops?tab=nodes#nodes">See the nodes</a>`,
-		`data-tile="runner"`, "1 running, 1 queued", `data-tile="nodes"`, "1 online", `data-tile="tasks"`, `data-tile="checks"`, `data-tile="growth"`,
+		`data-tile="nodes"`, "1 online", `href="/account/ops?tab=science#tasks" data-tile="tasks"`, `data-tile="checks"`, `data-tile="growth"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
-	if warnAt < 0 || warnAt > strings.Index(page, `id="attempts"`) || warnAt > strings.Index(page, `id="summary"`) {
+	if warnAt < 0 || warnAt > strings.Index(page, `id="summary"`) {
 		t.Error("what needs the operator is not at the top")
 	}
 	if nav := strings.Index(page, `<nav class="tabs"`); nav < 0 || nav > warnAt {
 		t.Error("the tabs are not above the page's content")
 	}
 	// Only the open tab is rendered: the other tabs' cards are not on Now, and each is on its own.
-	for _, not := range []string{"$3.21", "Nodes online (1)", `data-node="node-0"`, `<div class="card" id="queue"`, `<div class="card" id="rules"`, `id="funnel-summary"`} {
+	for _, not := range []string{"Nodes online (1)", `data-node="node-0"`, `<div class="card" id="tasks"`, `<div class="card" id="rules"`, `id="funnel-summary"`} {
 		if strings.Contains(page, not) {
 			t.Errorf("the Now tab shows %q", not)
 		}
 	}
+	tabs := map[string]string{"/account/ops": page}
 	for path, wants := range map[string][]string{
-		"/account/ops?tab=science": {`data-tab="science" aria-current="true"`, `id="runner"`, "$3.21", "m7i.large spot eu-north-1c", "pr-build queue: median wait 95 min",
-			`data-attempt="T2-NEW-9.a-A"`, `<div class="card" id="queue"`, "T2-DOC-9.a-A", `id="candidates"`, "T2-NS-9.a-A", `id="tasks"`,
-			`<meta http-equiv="refresh" content="60">`},
+		"/account/ops?tab=science": {`data-tab="science" aria-current="true"`, `<div class="card" id="tasks"><h2>Task queue</h2>`, `<meta http-equiv="refresh" content="60">`},
 		"/account/ops?tab=nodes": {`data-tab="nodes" aria-current="true"`, `id="flag-summary"`, "Nodes online (1)", `data-node="node-0"`, `id="rules"`, `id="checks"`,
 			`id="host-classes"`, `<meta http-equiv="refresh" content="60">`},
 		"/account/ops?tab=growth": {`data-tab="growth" aria-current="true"`, `id="funnel"`, `<meta http-equiv="refresh" content="60">`},
@@ -131,6 +99,7 @@ func TestOpsPageShowsAFakeRunnersStatus(t *testing.T) {
 		if resp.StatusCode != 200 {
 			t.Fatalf("%s: HTTP %d", path, resp.StatusCode)
 		}
+		tabs[path] = tab
 		for _, want := range append(wants, `data-tab="now"`) {
 			if !strings.Contains(tab, want) {
 				t.Errorf("%s lacks %q", path, want)
@@ -140,15 +109,39 @@ func TestOpsPageShowsAFakeRunnersStatus(t *testing.T) {
 			t.Errorf("%s shows the Now tab's content, or not one open tab", path)
 		}
 	}
+	// No tab has a card fed by a runner's status report, and no link on the page leads to one: every
+	// link to a card of the page names a card that tab has. Only the notes for old links (shown when an
+	// old address names them) may name a card that is rendered only when it has rows.
+	frag := regexp.MustCompile(`href="(/account/ops(?:\?tab=(\w+))?)?#([\w-]+)"`)
+	moved := regexp.MustCompile(`<p class="card moved"[^\n]*\n`)
+	for path, tab := range tabs {
+		for _, gone := range []string{`id="runner"`, `id="attempts"`, `id="queue"`, `id="candidates"`, `id="finished"`, "Contract ends", "runner status"} {
+			if strings.Contains(tab, gone) {
+				t.Errorf("%s still has %q", path, gone)
+			}
+		}
+		for _, m := range frag.FindAllStringSubmatch(moved.ReplaceAllString(tab, ""), -1) {
+			target := tab // a bare fragment: this tab
+			if m[1] != "" {
+				target = tabs["/account/ops"]
+				if m[2] != "" {
+					target = tabs["/account/ops?tab="+m[2]]
+				}
+			}
+			if !strings.Contains(target, `id="`+m[3]+`"`) {
+				t.Errorf("%s links to %s, and that tab has no card %q", path, m[0], m[3])
+			}
+		}
+	}
 	// An unknown tab is the default one.
-	if _, other := a.get(t, "/account/ops?tab=nope", admin); !strings.Contains(other, `data-tab="now" aria-current="true"`) || !strings.Contains(other, "Needs you (5)") {
+	if _, other := a.get(t, "/account/ops?tab=nope", admin); !strings.Contains(other, `data-tab="now" aria-current="true"`) || !strings.Contains(other, "Nothing needs you") {
 		t.Error("an unknown tab does not show the Now tab")
 	}
-	// An old link to a card that moved (/account/ops#queue) shows a note with the new place: the note
+	// An old link to a card that moved (/account/ops#tasks) shows a note with the new place: the note
 	// is the fragment's target on the default tab, shown by CSS alone (the page runs no script).
 	for id, to := range map[string]string{"holds": "nodes", "host-holds": "nodes", "nodes": "nodes", "rules": "nodes", "model-check": "nodes",
-		"capacity-probe": "nodes", "replay-check": "nodes", "checks": "nodes", "host-classes": "nodes", "heartbeats": "science", "queue": "science",
-		"tasks": "science", "candidates": "science", "finished": "science", "funnel": "growth"} {
+		"capacity-probe": "nodes", "replay-check": "nodes", "checks": "nodes", "host-classes": "nodes", "heartbeats": "science",
+		"tasks": "science", "funnel": "growth"} {
 		if !regexp.MustCompile(`<p class="card moved" id="` + id + `" role="status">[^<]*<a href="/account/ops\?tab=` + to + `#` + id + `">`).MatchString(page) {
 			t.Errorf("no note on the Now tab for the old link #%s", id)
 		}
@@ -161,15 +154,17 @@ func TestOpsPageShowsAFakeRunnersStatus(t *testing.T) {
 	if _, rates := a.get(t, "/account/ops?rates=100", admin); !strings.Contains(rates, `data-tab="nodes" aria-current="true"`) || !strings.Contains(rates, `data-whatif="100"`) {
 		t.Error("?rates= does not show the what-if on the Nodes and checks tab")
 	}
-	// The warnings, for the runner's summary.
+	// The project's key reads the active warnings: none here.
 	resp = a.do(t, "GET", "/v1/projects/sciproj/status", projectKey, "")
 	var got struct {
-		Warnings []struct{ Rule string } `json:"warnings"`
+		Project  string
+		Warnings json.RawMessage `json:"warnings"`
 	}
-	json.NewDecoder(resp.Body).Decode(&got)
+	err := json.NewDecoder(resp.Body).Decode(&got)
 	resp.Body.Close()
-	if len(got.Warnings) < 5 {
-		t.Fatalf("GET warnings: %+v", got)
+	// An array also when there is nothing to warn about: [], never null or absent.
+	if err != nil || resp.StatusCode != 200 || got.Project != "sciproj" || string(got.Warnings) != "[]" {
+		t.Fatalf("GET warnings: HTTP %d project %q warnings %s (%v), want an empty array", resp.StatusCode, got.Project, got.Warnings, err)
 	}
 }
 
@@ -208,7 +203,7 @@ func TestOpsPageShowsHolds(t *testing.T) {
 	// The Now tab opens with a card per hold, naming the node, the rule and since when, with the link
 	// to what matched and the button that clears it; then the warning that no node is left.
 	_, now := a.get(t, "/account/ops", admin)
-	for _, want := range []string{"Needs you (4)", `data-rule="no-status"`, `data-rule="node-held" data-subject="node-0"`, `data-rule="node-held" data-subject="n-0ff11ce0"`,
+	for _, want := range []string{"Needs you (3)", `data-rule="node-held" data-subject="node-0"`, `data-rule="node-held" data-subject="n-0ff11ce0"`,
 		"is held: a guard stopped one of its answers (rule file-upload).", "Held since 10-31 22:13 UTC",
 		"It is not connected now.", `href="/account/ops?tab=nodes#holds">See the evidence</a>`, `name="tab" value="now"`,
 		`aria-label="Clear the file-upload hold of node-0"`, `data-rule="no-nodes"`} { // the only node is held
@@ -241,8 +236,8 @@ func TestOpsPageShowsHolds(t *testing.T) {
 		_, page = a.get(t, "/account/ops?tab=nodes", admin)
 		return !strings.Contains(page, `id="holds"`) && strings.Contains(page, "Nodes online (1)") && strings.Contains(page, "No node is held")
 	})
-	// Only the warning that the runner has sent no status is left; the Nodes and checks tab has no count.
-	if _, now = a.get(t, "/account/ops", admin); strings.Contains(now, "node-held") || !strings.Contains(now, "Needs you (1)") ||
+	// Nothing is left that needs the operator; the Nodes and checks tab has no count.
+	if _, now = a.get(t, "/account/ops", admin); strings.Contains(now, "node-held") || !strings.Contains(now, "Nothing needs you") ||
 		strings.Contains(now, `class="card need bad"`) || !strings.Contains(now, `data-tab="nodes">Nodes and checks</a>`) {
 		t.Fatalf("the Now tab after the clears: %s", now)
 	}

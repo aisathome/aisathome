@@ -48,14 +48,12 @@ type Gateway struct {
 	press    *pressure        // hourly and daily network pressure (pressure.go)
 	fails    *failures.Counts // how attempts ended, per node and model and day (failures.go)
 	avoid    *avoids          // nodes that failed a requester's request, tried last for it a while (redo.go)
-	pstatus  *projectStatuses // runners' latest status, for the operations page (projstatus.go)
 	pubq     publicQueues     // built public views of task queues (queue_public.go)
 	served   servedIndex      // which nodes served each task, from the usage log (tasks_served.go)
 	speeds   nodeSpeeds       // nodes' recent answer speeds, for their operators (nodework.go)
 	tasks    *taskq.Store     // projects' task queues (internal/taskq)
 	sci      *scienceDB       // campaigns and external results (science_db.go, campaigns.go)
 	sciAPI   *scienceAPI      // the task, campaign and result endpoints (tasks_http.go); nil until New wires it
-	recent   recentUse        // the last science requests, to name an attempt's node (ops_http.go)
 	sitestat siteStatsCache   // the site statistics file, for the funnel card (funnel.go)
 	buffered atomic.Int64     // bytes held for non-streaming answers, across all requests
 	qbytes   atomic.Int64     // bytes of node messages queued for their requests, across all nodes (pendingReq)
@@ -228,8 +226,7 @@ func New(cfg Config, log *slog.Logger) (*Gateway, error) {
 	g := &Gateway{cfg: cfg, log: log, routingState: routingState{node: map[string]*nodeConn{}, tokens: copyTokens(cfg.NodeTokens),
 		known: map[string]time.Time{}, waiting: map[*route]struct{}{}, science: map[*sciRun]struct{}{}, flaps: map[string]*flapState{}, wake: make(chan struct{})},
 		hist: newHistory(), press: newPressure(), fails: failures.New(), avoid: newAvoids(), bodyBy: map[string]int64{}, counting: make(chan struct{}, countSlots), lim: newLimiter(), start: time.Now(),
-		budget: newBudgets(), stop: make(chan struct{}), pcache: newPrefixCache(), binds: newSessionBinds(), discards: newDiscardTracker(), credit: newCreditLedger(), knownSrc: known, installs: installs,
-		pstatus: newProjectStatuses(cfg.StateDir, log)}
+		budget: newBudgets(), stop: make(chan struct{}), pcache: newPrefixCache(), binds: newSessionBinds(), discards: newDiscardTracker(), credit: newCreditLedger(), knownSrc: known, installs: installs}
 	g.lim.hellos = hellolimit.New(hellolimit.Options{PerMinute: float64(cfg.NodeHellosPerMinute), Burst: cfg.NodeHelloBurst})
 	g.tasks = taskq.New(cfg.StateDir, log, taskq.Options{Now: cfg.TasksNow, ValidProject: projectID.MatchString,
 		CompactAge:     g.taskCompactAge,

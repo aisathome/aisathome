@@ -67,7 +67,6 @@ func (g *Gateway) Handler() http.Handler {
 	rt.Handle("GET /v1/stats/credit", routes.Open, g.handleCreditStats)
 	rt.Handle("GET /v1/stats/history", routes.Open, g.handleHistory)
 	rt.Handle("GET /v1/stats/pressure", routes.Open, g.handlePressure)
-	rt.Handle("POST /v1/projects/{id}/status", routes.ProjectKey, g.handleStatusPost)
 	rt.Handle("GET /v1/projects/{id}/status", routes.ProjectKey, g.handleStatusGet)
 	rt.Handle("POST /v1/projects/{id}/runner-metrics", routes.ProjectKey, g.handleRunnerMetrics)
 	rt.Handle("GET /v1/projects/{id}/queue", routes.Open, g.handlePublicQueue)

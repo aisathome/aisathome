@@ -437,7 +437,6 @@ func (rl *relay) commit(rec *usageRecord) {
 	g.use.record(*rec)
 	g.stats.add(*rec) // clamped numbers: a node cannot inflate the public statistics either
 	g.hist.add(*rec)
-	g.recent.add(*rec)
 	if rec.Outcome == "ok" {
 		g.speeds.add(n.id, rec.Usage.CompletionTokens, rec.Usage.DurationMs)
 	}

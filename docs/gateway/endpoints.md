@@ -99,7 +99,6 @@ sign-in); the table shows them all. The sections above describe what each endpoi
 | PATCH | `/v1/projects/{id}/results/{result}` | the project's key, checked by the handler |
 | POST | `/v1/projects/{id}/runner-metrics` | the project's key, checked by the handler |
 | GET | `/v1/projects/{id}/status` | the project's key, checked by the handler |
-| POST | `/v1/projects/{id}/status` | the project's key, checked by the handler |
 | GET | `/v1/projects/{id}/tasks` | the project's key, checked by the handler |
 | POST | `/v1/projects/{id}/tasks` | the project's key, checked by the handler |
 | POST | `/v1/projects/{id}/tasks/claim` | the project's key, checked by the handler |

@@ -18,6 +18,7 @@ package gateway
 import (
 	"fmt"
 	"math"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -246,6 +247,21 @@ func (g *Gateway) project(key string) *Project {
 		return nil
 	}
 	return t.byHash[keyHash(key)]
+}
+
+// projectFor checks that the request's key belongs to project id: 401 without a project key,
+// 403 for another project's key.
+func (g *Gateway) projectFor(w http.ResponseWriter, r *http.Request, id string) bool {
+	p := g.project(bearer(r))
+	if p == nil {
+		apiError(w, http.StatusUnauthorized, "a project key is needed")
+		return false
+	}
+	if p.ID != id {
+		apiError(w, http.StatusForbidden, "this key reports only for its own project")
+		return false
+	}
+	return true
 }
 
 // info is the KeyInfo a project's requests are held to. User names it in the usage log.
