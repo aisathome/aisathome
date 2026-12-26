@@ -49,7 +49,7 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
     at most one token per chunk written to the client.
 - **No credit** for self-served answers (an account's own node), failed or blocked answers.
   They are metered in full (`tokens`) for the usage log and statistics.
-- **No credit for answers that fail a check** (with `verify.mode` `enforce`; `docs/gateway.md` "Answer
+- **No credit for answers that fail a check** (with `verify.mode` `enforce`; `docs/gateway/node-checks.md` "Answer
   checks and node signals"): an answer faster than any GPU writes, with reasoning past its budget,
   or with output past `max_tokens` earns nothing; the usage record keeps the failed rules (`checks`)
   and the credit it would have earned (`voided`). In the default mode, `observe`, the checks are
@@ -78,7 +78,7 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   Final BOINC pilot credit is included (Pilots, below).
   The reverse proxy must route `/stats/*` to the gateway (like `/account*` and `/v1/*`).
 
-**Pilots** (connector pilots such as BOINC work units, `docs/gateway.md` "Connectors and pilots"):
+**Pilots** (connector pilots such as BOINC work units, `docs/gateway/connectors.md` "Connectors and pilots"):
 
 - **Same formula, its own record first.** Each answer a pilot serves is metered exactly as above
   (counted by the gateway, cache decided by it, nothing for self-served, failed, blocked or
@@ -106,7 +106,7 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   leaderboard shows it within a minute or two, `/stats/` at its next hourly rebuild. The same consent applies as for nodes: on the leaderboard and in `/stats/` only with
   a username. The site counts the gateway's final number; BOINC grants it for a result that came
   back, and, with the bridge's `grant_unreported`, for one its host never reported (it timed out or
-  the client detached: `boinc/README.md`, "The bridge"); a task that failed on the host after serving
+  the client detached: `boinc/docs/bridge.md`, "The bridge"); a task that failed on the host after serving
   gets nothing there.
 - **BOINC hosts.** Each connector host (BOINC host id) an account's pilots ran on is one host of the
   account in the ledger (`pilot_hosts` in `credit.json`, keyed `<connector>:<host id>:<account>`)
@@ -133,7 +133,7 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   probe prompts earn nothing. Such a hold also holds the BOINC host the pilot ran on for the
   connector's `hold_hours` (default 72): a pilot that BOINC sends that host meanwhile, and the
   host's other running pilots, are ended with their credit withheld (`withheld: "host held: <rule>"`;
-  [gateway.md](gateway.md), "Held hosts").
+  [gateway/connectors.md](gateway/connectors.md), "Held hosts").
 - **Withheld is invalid in BOINC.** For withheld credit the bridge writes `withheld <reason>` into
   the credit file instead of a number, and the validator marks the result **invalid**, with nothing
   granted and no canonical result, instead of valid with 0 credit. An invalid result counts against
@@ -143,7 +143,7 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   quota hard only for results that fail on the host; an invalid one counts less, so the gateway's
   hold on the host is what stops its next pilots.) A pilot that earned nothing without being withheld
   (idle) stays valid with 0. The 150,000 cap per result and the grant-once claim apply as before
-  ([boinc/README.md](../boinc/README.md), "The validator").
+  ([boinc/docs/validator.md](../boinc/docs/validator.md), "The validator").
 - **Idle earns nothing**: credit comes only from metered answers.
 - **Replay checks** ([modelcheck.md](modelcheck.md), "Replay checks") go to the operator's own trusted
   nodes and earn nothing. The checked node's original answer earns its credit as usual; withholding

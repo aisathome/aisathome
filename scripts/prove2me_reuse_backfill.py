@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Backfill the gateway's `reuse` record on prove2me's results recorded before the field existed.
 
-A result's `reuse` (docs/gateway.md, "Campaigns and external results") says an accepted submission
+A result's `reuse` (docs/gateway/campaigns.md, "Campaigns and external results") says an accepted submission
 closed its leaf by reusing a theorem another prove2me user had proved, not with a proof by the model.
 New results carry it from the writer; the three accepted reuses below were recorded before it, one of
 them (N18, p2m-faf1e3) even as `kind: proof`. This sets each one's `reuse`, and the labels the writer

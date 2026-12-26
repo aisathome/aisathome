@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// TestDocsCurrent: the endpoint table in docs/gateway.md is what routedoc writes now.
+// TestDocsCurrent: the endpoint table in docs/gateway/endpoints.md is what routedoc writes now.
 func TestDocsCurrent(t *testing.T) {
 	raw, err := os.ReadFile(doc)
 	if err != nil {
@@ -18,7 +18,7 @@ func TestDocsCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want != string(raw) {
-		t.Fatal("docs/gateway.md's endpoint table is out of date: run go generate ./gateway/internal/routedoc")
+		t.Fatal("docs/gateway/endpoints.md's endpoint table is out of date: run go generate ./gateway/internal/routedoc")
 	}
 	_, rest, _ := strings.Cut(want, begin)
 	table, _, _ := strings.Cut(rest, end)

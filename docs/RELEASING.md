@@ -112,7 +112,7 @@ An `install.sh` change that breaks the one-liner (a flag, a question, the bundle
 here, before anyone runs it.
 
 **After publishing:** nothing to do for the site. The gateway reads the latest release from GitHub
-every 10 minutes and serves it at `/v1/node/release` (`node_release_url`, [gateway.md](gateway.md),
+every 10 minutes and serves it at `/v1/node/release` (`node_release_url`, [gateway/statistics.md](gateway/statistics.md),
 "The latest node release"); the Windows download on the home page, `/node/` and `/node/windows/`
 shows it in the browser: the version, the installer's size, and the button linked to that release's
 own file. Check that it does, within
