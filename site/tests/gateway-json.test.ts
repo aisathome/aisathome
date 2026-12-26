@@ -111,7 +111,8 @@ test('GET /v1/tasks: every key the gateway sends is read or ignored, every key t
 
 // ---- the other endpoints. Not here, golden files only until their pages read them through a parser: GET /v1/stats's
 // total and today (inline in src/components/LiveStats.astro and src/pages/science/prove2me.astro), GET
-// /v1/stats/history and GET /v1/stats/credit (inline in src/pages/network.astro).
+// /v1/stats/history and GET /v1/stats/credit's totals (inline in src/pages/network.astro). The credit answer's list of
+// volunteers goes through leaderboard.ts (tests/leaderboard.test.ts).
 
 const stats = {
 	'...': 'total and today: read inline by LiveStats.astro and science/prove2me.astro, golden file only',

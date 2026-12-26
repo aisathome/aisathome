@@ -1,0 +1,65 @@
+---
+// /leaderboard/: the volunteers with an aisathome.org username, ranked by credit (components/VolunteerBoard.astro, from
+// the gateway's public /v1/stats/credit), how to appear on it, and where BOINC's own lists and teams are. The
+// network's totals stay on /network/. Only named accounts are listed: the gateway sends no other name, and BOINC
+// names of people who did not link an account are on the BOINC site only. SPDX-License-Identifier: Apache-2.0
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import VolunteerBoard from '../components/VolunteerBoard.astro';
+import { links } from '../data/home';
+---
+
+<StarlightPage
+	frontmatter={{
+		title: 'Leaderboard',
+		tableOfContents: false,
+		head: [{ tag: 'title', content: 'AIs@home leaderboard: the volunteers whose GPUs earned the most credit' }],
+		description: 'The volunteers whose GPUs did the most work for AIs@home, ranked by credit in BOINC’s unit, live.',
+	}}
+>
+	<p data-leaderboard-lead>
+		Who lends the GPUs. <a href="/node/credit/">Credit</a> counts the answers a node computed: it is recognition in
+		BOINC’s unit, not money. A node is any computer whose GPU serves the network, through BOINC or the installer.
+	</p>
+
+	<VolunteerBoard anonymous class="lb-board">
+		<Fragment slot="noscript">
+			<p data-leaderboard-noscript>
+				The list is read live from the network and needs JavaScript. The same credit is in the{' '}
+				<a href="/stats/">statistics files</a>, in BOINC’s format.
+			</p>
+		</Fragment>
+	</VolunteerBoard>
+
+	<p data-leaderboard-how>
+		The list has volunteers with an aisathome.org username, and nobody else. To appear,{' '}
+		<a href={links.account}>link your BOINC account</a> or run a node under an account, and give the account a
+		username. Without one, your credit counts in <a href={links.network}>the network’s totals</a> only.
+	</p>
+
+	<div class="lb-cards not-content">
+		<section data-leaderboard-boinc aria-labelledby="lb-boinc">
+			<h2 id="lb-boinc">Everyone on BOINC</h2>
+			<p>
+				The BOINC project keeps its own lists of every volunteer and computer there, linked or not, under their
+				BOINC names. They leave out nodes that run the installer.
+			</p>
+			<p><a href={links.boincTopUsers}>Top participants</a> and <a href={links.boincTopHosts}>top computers</a></p>
+		</section>
+		<section data-leaderboard-teams aria-labelledby="lb-teams">
+			<h2 id="lb-teams">Teams</h2>
+			<p>Teams are a BOINC feature: find, join or start one on the BOINC project.</p>
+			<p><a href={links.boincTeams}>BOINC teams</a></p>
+		</section>
+	</div>
+</StarlightPage>
+
+<style is:global>
+	/* Global: the page's HTML is the slot of StarlightPage. */
+	.lb-board { margin-block: 1.5rem; }
+	.lb-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: 1rem; margin-top: 2rem; }
+	.lb-cards section { padding: 1.1rem 1.25rem 1.25rem; border-top: 4px solid var(--sl-color-accent); border-radius: 0.4rem; background: var(--b-surface); }
+	.lb-cards h2 { margin: 0 0 0.5rem; font: 800 1.4rem/1.1 var(--font-display); text-transform: uppercase; color: var(--sl-color-white); }
+	.lb-cards p { margin: 0; font-size: 0.95rem; line-height: 1.55; color: var(--sl-color-gray-2); }
+	.lb-cards p + p { margin-top: 0.6rem; }
+	.lb-cards a { font-weight: 600; color: var(--sl-color-accent-high); text-underline-offset: 3px; }
+</style>

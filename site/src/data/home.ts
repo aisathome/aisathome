@@ -1,17 +1,19 @@
 // Copy for the home page (src/pages/index.astro). The node block's command, version, sizes and
 // driver minimums come from node-release.ts, so a release changes them in one place.
-import { chatURL } from './site';
+import { accountURL, chatURL } from './site';
 
 // The BOINC project, as BOINC Manager's "Add project" takes it. Its message boards stay on the BOINC site.
 const boincProject = 'https://boinc.aisathome.org/aisathome/';
 
 export const links = {
 	chat: chatURL,
+	account: accountURL,
 	node: '/node/',
 	nodeAnchor: '#run-a-node',
 	nodeOperate: '/node/operate/',
 	boinc: '/node/boinc/',
 	network: '/network/',
+	leaderboard: '/leaderboard/',
 	privacy: '/about/privacy/',
 	terms: '/about/terms/',
 	docs: '/docs/',
@@ -19,6 +21,10 @@ export const links = {
 	community: '/community/',
 	boincProject,
 	boards: `${boincProject}forum_index.php`,
+	// BOINC's own lists: every volunteer and computer of the BOINC project, by BOINC name, and its teams.
+	boincTopUsers: `${boincProject}top_users.php`,
+	boincTopHosts: `${boincProject}top_hosts.php`,
+	boincTeams: `${boincProject}team.php`,
 	github: 'https://github.com/aisathome/aisathome',
 	issues: 'https://github.com/aisathome/aisathome/issues',
 	discussions: 'https://github.com/aisathome/aisathome/discussions',

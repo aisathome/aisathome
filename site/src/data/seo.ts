@@ -301,7 +301,8 @@ ${link('Tau Ceti', '/science/tauceti/', 'pull requests the model opened on a lib
 
 ## Project
 
-${link('Network', '/network/', 'nodes online and credit earned by volunteers, live')}
+${link('Network', '/network/', 'nodes online, the work done day by day and the credit earned in total, live')}
+${link('Leaderboard', '/leaderboard/', 'the volunteers with a username, ranked by credit in BOINC’s unit (recognition, not money), live')}
 ${link('Dev log', '/devlog/', 'dated notes from building AIs@home: what we tried, what it cost, what we learned')}
 ${link('Mission', '/about/', 'why AIs@home exists and who runs it')}
 ${link('Community', '/community/', 'where to ask, talk and report: the message boards, Discord, GitHub, Reddit and email, and which to use for what')}

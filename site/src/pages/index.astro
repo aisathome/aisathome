@@ -1,12 +1,14 @@
 ---
 // The home page ("volunteer science" design, 2026-10-10; node first, 2026-11-25): bold condensed
-// headlines, a warm accent and a drawn network of home GPUs. Order: what it is (hero), what the GPUs do
-// (science, with the prove2me chart), the network live, run a node, the dev log (what is new), use it, what happens
-// to a question. Science comes before the ask: what the network does, then how small it is, then join it.
+// headlines, a warm accent and a drawn network of home GPUs. Order: the newest dev log post in a line, what it is
+// (hero), what the GPUs do (science, with the prove2me chart), the network now, the top volunteers, run a node, the dev
+// log (what is new), use it, what happens to a question, the community. Science comes before the ask: what the network
+// does, then how small it is and who carries it, then join it.
 // Its theme tokens live in styles/global.css and brand.css for the whole site.
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { Icon } from '@astrojs/starlight/components';
 import LiveStats from '../components/LiveStats.astro';
+import VolunteerBoard from '../components/VolunteerBoard.astro';
 import { cards, guarantees, hero, links, nodeBlock, steps } from '../data/home';
 import NodeStart from '../components/NodeStart.astro';
 import NodePageShot from '../components/NodePageShot.astro';
@@ -63,6 +65,12 @@ const icons: Record<string, string> = {
 	}}
 >
 	<div class="home vb not-content">
+		{latest[0] && (
+			<p class="newline" data-home-new-post {...(!latest[0].data.publish ? { 'data-devlog-draft': '' } : {})}>
+				<span class="newline-label">New in the dev log · <time datetime={isoDate(latest[0].data.date)}>{shortDate(latest[0].data.date)}</time>:</span>{' '}
+				<a href={postURL(latest[0])}>{latest[0].data.title} <span aria-hidden="true">→</span></a>
+			</p>
+		)}
 		<section class="hero grid items-center gap-8 lg:grid-cols-[1.15fr_1fr] lg:gap-12">
 			<div>
 				<p class="pill">{hero.pill}</p>
@@ -126,14 +134,28 @@ const icons: Record<string, string> = {
 			</div>
 		</section>
 
-		<LiveStats class="live">
-			{latest[0] && (
-				<a slot="aside" class="live-log" href={postURL(latest[0])} data-home-live-post>
-					<span class="live-log-label">New in the dev log · <time datetime={isoDate(latest[0].data.date)}>{shortDate(latest[0].data.date)}</time></span>
-					<span class="live-log-title">{latest[0].data.title} <span aria-hidden="true">→</span></span>
-				</a>
-			)}
-		</LiveStats>
+		{/* The heading hides with the strip (no numbers, no section); see the styles. */}
+		<section class="now" aria-labelledby="b-now" data-home-network>
+			<div class="head">
+				<h2 id="b-now">The network now</h2>
+				<a href={links.network}>The whole network, day by day <span aria-hidden="true">→</span></a>
+			</div>
+			<LiveStats class="live" today />
+		</section>
+
+		<section class="top" aria-labelledby="b-top" data-home-top>
+			<VolunteerBoard limit={5}>
+				<div class="head" slot="head">
+					<h2 id="b-top">Top volunteers</h2>
+					<a href={links.leaderboard} data-home-leaderboard>The whole leaderboard <span aria-hidden="true">→</span></a>
+				</div>
+				<p class="vboard-note">
+					Volunteers with an aisathome.org username, by credit: recognition in BOINC’s unit, not money. Run BOINC only?{' '}
+					<a href={links.account}>Link your account</a> to appear here, or see <a href={links.boincTopUsers}>BOINC’s own top list</a> for
+					everyone there.
+				</p>
+			</VolunteerBoard>
+		</section>
 
 		<section class="node" id="run-a-node" aria-labelledby="b-node" data-home-node>
 			<p class="kicker">{nodeBlock.kicker}</p>
@@ -198,11 +220,6 @@ const icons: Record<string, string> = {
 				<p class="log-c-links">
 					<a class="log-c-all" href="/devlog/">All dev log posts <span aria-hidden="true">→</span></a>
 				</p>
-				<p class="log-c-links" data-home-community>
-					<a class="log-c-all" href={links.boards}>Message boards <span aria-hidden="true">→</span></a>
-					<a class="log-c-all" href={discordPath} data-home-discord><Icon name="discord" size="1.15em" /> Discord <span aria-hidden="true">→</span></a>
-					<a class="log-c-all" href={links.community}>All community places <span aria-hidden="true">→</span></a>
-				</p>
 			</section>
 		)}
 
@@ -235,6 +252,17 @@ const icons: Record<string, string> = {
 					))
 				}
 			</ol>
+		</section>
+
+		<section class="block com" aria-labelledby="b-com" data-home-community-block>
+			<h2 id="b-com">Community</h2>
+			<p class="com-text">One maintainer runs AIs@home, with volunteers who lend their GPUs. Questions, bug reports and odd results are welcome.</p>
+			<p class="log-c-links" data-home-community>
+				<a class="log-c-all" href={links.boards}>Message boards <span aria-hidden="true">→</span></a>
+				<a class="log-c-all" href={discordPath} data-home-discord><Icon name="discord" size="1.15em" /> Discord <span aria-hidden="true">→</span></a>
+				<a class="log-c-all" href={links.leaderboard}>Leaderboard <span aria-hidden="true">→</span></a>
+				<a class="log-c-all" href={links.community}>All community places <span aria-hidden="true">→</span></a>
+			</p>
 		</section>
 
 	</div>
@@ -351,7 +379,6 @@ const icons: Record<string, string> = {
 	.sci-count { font: 900 1.6rem/1 var(--font-display); color: var(--sl-color-white); }
 
 	/* Dev log (last) */
-	.log-c { padding-bottom: clamp(2rem, 5vw, 3.5rem); }
 	.log-c h2 { margin: 0 0 1.25rem; font-size: clamp(1.8rem, 3.5vw, 2.4rem); font-weight: 850; }
 	.log-c li {
 		display: grid;
@@ -416,26 +443,31 @@ const icons: Record<string, string> = {
 	}
 	.vb :global(.live dt) { margin-top: 0.3rem; font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
 	.vb :global(.live .live-updated) { font-size: 0.85rem; color: var(--sl-color-gray-3); align-self: end; }
-	/* The newest dev log post in the strip's free space, the time of the numbers below it. */
-	.vb :global(.live .live-side) {
-		display: flex;
-		flex-direction: column;
-		justify-content: space-between;
-		gap: 1rem;
-		align-self: stretch;
-		max-width: 19rem;
-		padding-left: 2rem;
-		border-left: 1px solid var(--sl-color-hairline-light);
-	}
-	.live-log { display: flex; flex-direction: column; gap: 0.35rem; text-decoration: none; }
-	.live-log-label { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--sl-color-accent-high); }
-	.live-log-title { font: 700 1.2rem/1.15 var(--font-display); letter-spacing: 0.01em; color: var(--sl-color-white); }
-	.live-log:hover .live-log-title { color: var(--sl-color-accent-high); text-decoration: underline; text-underline-offset: 3px; }
 	@media (max-width: 50rem) {
 		.vb :global(.live) { grid-template-columns: 1fr; }
-		.vb :global(.live .live-side) { max-width: none; padding: 1rem 0 0; border-left: 0; border-top: 1px solid var(--sl-color-hairline-light); }
-		.vb :global(.live .live-side .live-updated) { align-self: start; }
 	}
+
+	/* The newest dev log post, in a line above the hero. */
+	.newline { padding-top: clamp(1rem, 3vw, 1.75rem); font-size: 0.92rem; line-height: 1.4; }
+	.newline-label { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--sl-color-accent-high); }
+	.newline a { font-weight: 600; color: var(--sl-color-white); text-underline-offset: 3px; }
+	.newline a:hover { color: var(--sl-color-accent-high); }
+	.newline + .hero { padding-top: clamp(1.25rem, 3vw, 2.5rem); }
+
+	/* The network now and the top volunteers: a heading with its link beside it, then the live numbers. Each shows
+	   itself only with real numbers (LiveStats.astro, VolunteerBoard.astro). */
+	.now, .top { margin-top: clamp(2.5rem, 6vw, 4rem); }
+	.now:has(> :global([data-live-stats][hidden])) { display: none; }
+	.head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.25rem 1.5rem; margin-bottom: 1rem; }
+	.head h2 { margin: 0; font-size: clamp(1.8rem, 3.5vw, 2.4rem); font-weight: 850; }
+	.head a { font-weight: 600; color: var(--sl-color-gray-2); white-space: nowrap; }
+	.now :global(.live) { margin-top: 0; }
+	.top:has(> :global(.vboard[hidden])) { display: none; }
+	.top :global(.vboard-note) { margin-top: 0.75rem !important; }
+	.top :global(.vboard-note a) { white-space: nowrap; }
+	.com { padding-bottom: clamp(2rem, 5vw, 3.5rem); }
+	.com h2 { margin-bottom: 1rem; }
+	.com-text { max-width: 44rem; font-size: 1.05rem; line-height: 1.6; }
 
 	/* Sections */
 	.block { padding-top: clamp(3.5rem, 8vw, 6rem); }

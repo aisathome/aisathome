@@ -252,7 +252,7 @@ export function llmsProblems(text, origin) {
 		if (!items.length || !items.every((l) => /^- \[[^\]]+\]\(https:\/\/[^)\s]+\): \S/.test(l))) p.push(`section "${s.split('\n')[0]}" is not a list of "- [title](url): about"`);
 	}
 	const links = [...text.matchAll(/\]\((https:\/\/[^)\s]+)\)/g)].map((m) => m[1]);
-	for (const path of ['/node/', '/node/windows/', '/node/operate/', '/science/', '/science/prove2me/', '/use/api/', '/network/', '/devlog/', '/community/', '/about/privacy/', '/about/terms/']) {
+	for (const path of ['/node/', '/node/windows/', '/node/operate/', '/science/', '/science/prove2me/', '/use/api/', '/network/', '/leaderboard/', '/devlog/', '/community/', '/about/privacy/', '/about/terms/']) {
 		if (!links.includes(origin + path)) p.push(`no link to ${path}`);
 	}
 	if (!links.includes('https://github.com/aisathome')) p.push('no link to GitHub');
