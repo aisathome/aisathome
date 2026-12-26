@@ -315,7 +315,7 @@ func TestOpsPageShowsAnswerChecks(t *testing.T) {
 		c.Verify = gateway.VerifyConfig{Mode: gateway.VerifyEnforce, SpeedBurst: 1, SpeedRate: 0.001}
 	})
 	admin, _ := a.signIn(t, 1)
-	_, page := a.get(t, "/account/ops", admin)
+	_, page := a.get(t, "/account/ops?tab=nodes", admin)
 	if !strings.Contains(page, `id="checks"`) || !strings.Contains(page, "No answers since the gateway started.") ||
 		!strings.Contains(page, `<strong data-mode>enforce</strong>`) {
 		t.Fatalf("before any answer: %s", page)
@@ -324,7 +324,7 @@ func TestOpsPageShowsAnswerChecks(t *testing.T) {
 		t.Fatalf("HTTP %d", code)
 	}
 	waitFor(t, func() bool {
-		_, page = a.get(t, "/account/ops", admin)
+		_, page = a.get(t, "/account/ops?tab=nodes", admin)
 		return strings.Contains(page, `data-check="node-0"`)
 	})
 	for _, want := range []string{`<tr data-check="node-0" class="warn">`, `data-failed>1<`, `data-rules>speed 1<`} {

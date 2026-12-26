@@ -399,7 +399,7 @@ func TestModelCheckOnTheOpsPage(t *testing.T) {
 	waitChecks(t, a.rig, 2, "node-0", "node-1")
 	admin, _ := a.signIn(t, 1)
 	user, _ := a.signIn(t, 2)
-	_, page := a.get(t, "/account/ops", admin)
+	_, page := a.get(t, "/account/ops?tab=nodes", admin)
 	for _, want := range []string{`id="model-check"`, `data-mode>observe-only<`, `data-mc-node="node-0"`, `data-mc-node="node-1"`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("ops page lacks %s:\n%s", want, page)
@@ -419,7 +419,7 @@ func TestModelCheckOnTheOpsPage(t *testing.T) {
 	if strings.Contains(page, "secret topic") {
 		t.Error("the ops page shows a secret prompt")
 	}
-	if resp, _ := a.get(t, "/account/ops", user); resp.StatusCode != http.StatusForbidden {
+	if resp, _ := a.get(t, "/account/ops?tab=nodes", user); resp.StatusCode != http.StatusForbidden {
 		t.Errorf("a user got the ops page: %d", resp.StatusCode)
 	}
 }

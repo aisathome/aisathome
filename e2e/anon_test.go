@@ -415,7 +415,7 @@ func TestAnonLinkToAccount(t *testing.T) {
 	// operator's node above is the other node added to an account); and
 	// the site's visitors and install starts from the statistics file. Numbers only.
 	admin, _ := a.signIn(t, 1)
-	_, ops := a.get(t, "/account/ops", admin)
+	_, ops := a.get(t, "/account/ops?tab=growth", admin)
 	i := strings.Index(ops, `data-funnel="`+today+`"`)
 	if i < 0 {
 		t.Fatalf("no funnel row for today: %s", ops)

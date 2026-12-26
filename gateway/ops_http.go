@@ -5,6 +5,10 @@
 // data: node ids, runner details, costs and internal task names. No script: the page reloads
 // itself every minute (meta refresh) and follows the site's theme.
 //
+// Four tabs, rendered by the server (?tab=, as the account page's): Now (the default: what needs
+// the operator, a summary, what runs), Nodes and checks, Science and Growth. Only the open tab is
+// rendered, and the cards that only another tab shows are not built.
+//
 // SPDX-License-Identifier: Apache-2.0
 package gateway
 
@@ -13,6 +17,7 @@ import (
 	"html/template"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -112,6 +117,15 @@ type opsHostHold struct {
 
 type opsData struct {
 	shell
+	Tab         string    // the open tab (opsTabOf)
+	Tabs        []opsTab  // the tabs' links, each with what needs attention on it
+	Needs       []opsNeed // "Needs you" on the Now tab: holds, failed checks, warnings
+	Flags       []opsFlag // nodes with a failed check that no guard holds, by node
+	PQ          string    // the project, when it is not the default one: links and forms carry it
+	NowURL      string    // the tabs' addresses, for links between them
+	NodesURL    string
+	ScienceURL  string
+	GrowthURL   string
 	Project     string
 	Received    string // when the status came, "" = never
 	Generated   string
@@ -445,8 +459,13 @@ func pct(x *float64) string {
 	return fmt.Sprintf("%.0f%%", 100**x)
 }
 
-func (g *Gateway) opsData(project string, now time.Time) opsData {
-	d := opsData{Project: project, Now: now.UTC().Format("2006-01-02 15:04"), ProjectList: g.opsProjects()}
+func (g *Gateway) opsData(project, tab string, now time.Time) opsData {
+	d := opsData{Project: project, Tab: opsTabOf(tab), Now: now.UTC().Format("2006-01-02 15:04"), ProjectList: g.opsProjects()}
+	if len(d.ProjectList) > 0 && project != d.ProjectList[0] {
+		d.PQ = project
+	}
+	d.NowURL, d.NodesURL = opsURL(opsTabNow, d.PQ), opsURL(opsTabNodes, d.PQ)
+	d.ScienceURL, d.GrowthURL = opsURL(opsTabScience, d.PQ), opsURL(opsTabGrowth, d.PQ)
 	s := g.pstatus.get(project)
 	d.Warnings = g.healthOf(project, now)
 	warned := map[string]bool{}
@@ -544,23 +563,267 @@ func (g *Gateway) opsData(project string, now time.Time) opsData {
 		st := g.mc.snapshot()
 		mcState = &st
 	}
-	d.HostClasses = hostClassRows(d.Nodes, checks, mcState, g.sci, hostclass.Window{From: g.start, To: now})
+	if d.Tab == opsTabNodes {
+		d.HostClasses = hostClassRows(d.Nodes, checks, mcState, g.sci, hostclass.Window{From: g.start, To: now})
+		d.Rules = opsRulesCard(g.rules, g.cfg.Verify, g.tok != nil, g.mc, d.Nodes, nil, now)
+	}
 	d.Rung1 = hostclass.Rung1Accounts
 	for _, c := range checks {
 		d.Checks = append(d.Checks, opsCheck{Node: c.Node, Answers: c.Answers, Failed: c.Failed, Rules: c.rules(),
 			Voided: fmt.Sprintf("%.1f", c.Voided), Length: share(c.Length, c.Answers), BadCalls: share(c.BadCalls, c.ToolCalls),
 			Discarded: share(c.Discarded, c.Answers), Degenerate: share(c.Degenerate, c.Answers)})
 	}
-	g.opsTasks(&d, project, now)
-	d.Heartbeats = g.sciAPI.opsHeartbeats(project, now)
-	d.Rules = opsRulesCard(g.rules, g.cfg.Verify, g.tok != nil, g.mc, d.Nodes, nil, now)
+	if d.Tab == opsTabNow || d.Tab == opsTabScience {
+		g.opsTasks(&d, project, now)
+	}
+	if d.Tab == opsTabScience {
+		d.Heartbeats = g.sciAPI.opsHeartbeats(project, now)
+	}
 	d.ModelCheck = g.opsModelCheck(connected, now)
 	if g.mc != nil && g.mc.capCfg != nil {
 		d.Capacity = capprobe.NewCard(g.mc.snapshot().Capacity, g.mc.capMode(), func(id string) bool { return connected[id] }, ago, now)
 	}
 	d.Replay = opsReplayCard(g, connected, now)
-	d.Funnel = g.opsFunnel(now)
+	if d.Tab == opsTabGrowth {
+		d.Funnel = g.opsFunnel(now)
+	}
+	d.Flags = opsFlags(&d, connected)
+	d.Needs = opsNeeds(&d)
+	d.Tabs = opsTabs(&d)
 	return d
+}
+
+// The page's tabs: /account/ops, /account/ops?tab=nodes, ?tab=science and ?tab=growth.
+const (
+	opsTabNow     = "now"     // the default: what needs the operator, a summary, what runs now
+	opsTabNodes   = "nodes"   // holds, failed checks, the nodes online, every check and rule
+	opsTabScience = "science" // the runner, attempts, the queues, candidates, heartbeats
+	opsTabGrowth  = "growth"  // the funnel from a visit to a node connecting
+)
+
+// opsTabOf is the tab that name asks for; an unknown name is the default.
+func opsTabOf(name string) string {
+	switch name {
+	case opsTabNodes, opsTabScience, opsTabGrowth:
+		return name
+	}
+	return opsTabNow
+}
+
+// opsURL is the address of tab, for project when it is not the default one ("").
+func opsURL(tab, project string) string {
+	q := url.Values{}
+	if tab != opsTabNow {
+		q.Set("tab", tab)
+	}
+	if project != "" {
+		q.Set("project", project)
+	}
+	if len(q) == 0 {
+		return "/account/ops"
+	}
+	return "/account/ops?" + q.Encode()
+}
+
+// opsTab is one tab's link. Count is what needs attention on it: the label shows it when above 0.
+type opsTab struct {
+	Name, Label, URL string
+	Count            int
+	Current          bool
+}
+
+// opsTabs are the tabs' links: Now counts every card of "Needs you", the others those about them.
+func opsTabs(d *opsData) []opsTab {
+	tabs := []opsTab{{Name: opsTabNow, Label: "Now", URL: d.NowURL, Count: len(d.Needs)},
+		{Name: opsTabNodes, Label: "Nodes and checks", URL: d.NodesURL},
+		{Name: opsTabScience, Label: "Science", URL: d.ScienceURL},
+		{Name: opsTabGrowth, Label: "Growth", URL: d.GrowthURL}}
+	for i := range tabs {
+		tabs[i].Current = tabs[i].Name == d.Tab
+		for _, n := range d.Needs {
+			if i > 0 && n.Tab == tabs[i].Name {
+				tabs[i].Count++
+			}
+		}
+	}
+	return tabs
+}
+
+// opsFlag is a node with a failed check that no guard holds: connected now, or held by the check
+// itself. A node that left with a failed check stays in the check's own card only.
+type opsFlag struct {
+	Node    string
+	Held    bool // the model check holds it (withholding)
+	Reasons []opsFlagReason
+}
+
+// opsFlagReason is one failed check in plain words, and the card (its id) with the numbers.
+type opsFlagReason struct {
+	Text, Card, CardName string
+}
+
+// opsFlags reads the nodes with a failed check from the cards the page has: the model check, the
+// replay checks, the capacity probe and the answer checks. It judges nothing itself: a result
+// shown here is the one its card shows.
+func opsFlags(d *opsData, connected map[string]bool) []opsFlag {
+	guard := map[string]bool{} // held by a guard: listed with the held nodes
+	for _, h := range d.Holds {
+		guard[h.Node] = true
+	}
+	byNode := map[string]*opsFlag{}
+	add := func(node string, held bool, r opsFlagReason) {
+		if guard[node] {
+			return
+		}
+		f := byNode[node]
+		if f == nil {
+			f = &opsFlag{Node: node}
+			byNode[node] = f
+		}
+		f.Held = f.Held || held
+		f.Reasons = append(f.Reasons, r)
+	}
+	mcRows := func(rows []opsMCRow, card, name, fail, suspect string) {
+		for _, r := range rows {
+			if !r.Connected && !r.Held {
+				continue
+			}
+			text := ""
+			switch r.Result {
+			case MCFail:
+				text = fail
+			case MCSuspect:
+				text = suspect
+			default:
+				continue
+			}
+			if r.Reasons != "" {
+				text += " (" + r.Reasons + ")"
+			}
+			add(r.Node, r.Held, opsFlagReason{text + ". Last: " + r.Last + ".", card, name})
+		}
+	}
+	if d.ModelCheck != nil {
+		mcRows(d.ModelCheck.Rows, "model-check", "Model check", "It fails the model check: its answers do not match the reference model's",
+			"One model check failed; a second failed check fails the node")
+	}
+	if d.Replay != nil {
+		mcRows(d.Replay.Rows, "replay-check", "Replay checks", "It fails the replay checks: its science answers do not match the reference's",
+			"One group of replays failed; a second failed group fails the node")
+	}
+	if d.Capacity != nil {
+		for _, r := range d.Capacity.Rows {
+			if r.Result == capprobe.Fail && r.Final && r.Connected {
+				text := "It failed the capacity probe: it did not take a prompt that fills its tier's context"
+				if r.Reason != "" {
+					text += " (" + r.Reason + ")"
+				}
+				add(r.Node, false, opsFlagReason{text + ".", "capacity-probe", "Capacity probe"})
+			}
+		}
+	}
+	for _, c := range d.Checks {
+		if c.Failed == 0 || !connected[c.Node] {
+			continue
+		}
+		text := fmt.Sprintf("%d of its %d answers failed an answer check since the gateway started (%s). ", c.Failed, c.Answers, c.Rules)
+		if d.CheckMode == VerifyEnforce {
+			text += "The checks enforce: those answers earned nothing."
+		} else {
+			text += "The checks only observe: it keeps serving and keeps its credit."
+		}
+		add(c.Node, false, opsFlagReason{text, "checks", "Answer checks"})
+	}
+	out := make([]opsFlag, 0, len(byNode))
+	for _, f := range byNode {
+		out = append(out, *f)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Held != out[j].Held {
+			return out[i].Held
+		}
+		return out[i].Node < out[j].Node
+	})
+	return out
+}
+
+// opsNeed is one card of "Needs you" on the Now tab.
+type opsNeed struct {
+	Rule     string // node-held, host-held, node-flagged, or a health warning's rule
+	Tab      string // the tab its subject is on: that tab's label counts it
+	Label    string // the badge: what kind of thing it is
+	Bad      bool   // something is held (else: a warning)
+	Subject  string // the node, host or attempt it is about, "" when about none
+	Name     string // the subject as shown before the text ("": the text names it)
+	Text     string // the reason, in plain words
+	Detail   string // since when, and what follows from it
+	Link     string // where the page has more on it
+	LinkText string
+	Hold     *opsHold // a held node: for its clear form
+}
+
+// opsNeeds lists what needs the operator, most serious first: a card per held node, per held
+// connector host or user, per node with a failed check, and per health warning (the warning of a
+// hold is its card). Nothing is detected here: all of it is on the page's cards already.
+func opsNeeds(d *opsData) []opsNeed {
+	var out []opsNeed
+	for i := range d.Holds {
+		h := &d.Holds[i]
+		n := opsNeed{Rule: ruleNodeHeld, Tab: opsTabNodes, Label: "Held node", Bad: true, Subject: h.Node, Name: h.Node, Hold: h,
+			Text:   "is held: a guard stopped one of its answers (rule " + h.Rule + ").",
+			Detail: "Held since " + h.Since + " UTC, " + h.Ago + ". It serves nothing until the hold is cleared.",
+			Link:   d.NodesURL + "#holds", LinkText: "See the evidence"}
+		if h.Reason != "" {
+			n.Text = "is held: a guard stopped one of its answers, " + h.Reason + " (rule " + h.Rule + ")."
+		}
+		if !h.Connected {
+			n.Detail += " It is not connected now."
+		}
+		out = append(out, n)
+	}
+	for _, h := range d.HostHolds {
+		id := h.Connector + "/" + h.Kind + "/" + h.ID
+		n := opsNeed{Rule: "host-held", Tab: opsTabNodes, Label: "Held computer", Bad: true, Subject: id, Name: h.Connector + " " + h.Kind + " " + h.ID,
+			Text:   "is held with the pilot that ran on it (rule " + h.Rule + ").",
+			Detail: "Held since " + h.Since + " UTC, until " + h.Until + ". A pilot bound to it ends at once, its credit withheld; clearing the pilot's hold lifts this too.",
+			Link:   d.NodesURL + "#host-holds", LinkText: "See the held hosts"}
+		if h.Kind != "host" {
+			n.Label = "Held " + h.Kind
+		}
+		out = append(out, n)
+	}
+	for _, f := range d.Flags {
+		n := opsNeed{Rule: "node-flagged", Tab: opsTabNodes, Label: "Failed check", Bad: f.Held, Subject: f.Node, Name: f.Node,
+			Text: f.Reasons[0].Text, Link: d.NodesURL + "#flagged", LinkText: "See its checks"}
+		if more := len(f.Reasons) - 1; more > 0 {
+			n.Detail = fmt.Sprintf("And %d more failed: see its checks. ", more)
+		}
+		if f.Held {
+			n.Label, n.Detail = "Held node", n.Detail+"The model check holds it: it serves nothing."
+		} else {
+			n.Detail += "It still serves."
+		}
+		out = append(out, n)
+	}
+	for _, w := range d.Warnings {
+		n := opsNeed{Rule: w.Rule, Tab: opsTabScience, Label: "Warning", Subject: w.Attempt, Text: w.Text,
+			Link: d.ScienceURL + "#runner", LinkText: "See the runner"}
+		switch w.Rule {
+		case ruleNodeHeld:
+			continue // its card is above, with the node
+		case ruleStalled, ruleSlow, ruleBudget:
+			n.Label = map[string]string{ruleStalled: "Quiet attempt", ruleSlow: "Slow attempt", ruleBudget: "Budget"}[w.Rule]
+			n.Link, n.LinkText = "#attempts", "See the attempt"
+		case ruleCandidate:
+			n.Link, n.LinkText = d.ScienceURL+"#candidates", "See the candidates"
+		case ruleHeartbeat:
+			n.Link, n.LinkText = d.ScienceURL+"#heartbeats", "See the heartbeats"
+		case ruleContract, ruleNoNodes, ruleNoChat:
+			n.Tab, n.Link, n.LinkText = opsTabNodes, d.NodesURL+"#nodes", "See the nodes"
+		}
+		out = append(out, n)
+	}
+	return out
 }
 
 // opsModelCheck builds the model check card: failing nodes first, then by node id.
@@ -634,7 +897,13 @@ func (g *Gateway) opsPage(w http.ResponseWriter, r *http.Request, status int, fa
 	case !g.opsAdmin(id):
 		d.Forbidden, status = true, http.StatusForbidden
 	default:
-		project := r.URL.Query().Get("project")
+		// A page load names its tab and project in the address; a form's answer (an error above the
+		// page) shows the tab and project the form was on.
+		q := r.URL.Query().Get
+		if r.Method == http.MethodPost {
+			q = r.FormValue
+		}
+		project := q("project")
 		ids := g.opsProjects()
 		if !slices.Contains(ids, project) {
 			project = ""
@@ -643,8 +912,12 @@ func (g *Gateway) opsPage(w http.ResponseWriter, r *http.Request, status int, fa
 			}
 		}
 		now := time.Now()
-		d = g.opsData(project, now)
-		if q := r.URL.Query().Get("rates"); q != "" {
+		tab, rates := q("tab"), r.URL.Query().Get("rates")
+		if tab == "" && rates != "" {
+			tab = opsTabNodes // ?rates= sets the what-if of a card on that tab
+		}
+		d = g.opsData(project, tab, now)
+		if q := rates; q != "" && d.Tab == opsTabNodes {
 			if rates, err := ParseRulesRates(q); err == nil {
 				d.Rules = opsRulesCard(g.rules, g.cfg.Verify, g.tok != nil, g.mc, d.Nodes, rates, now)
 			}
@@ -654,8 +927,11 @@ func (g *Gateway) opsPage(w http.ResponseWriter, r *http.Request, status int, fa
 	d.shell = shell{Title: "Operations", ChatURL: g.acfg.ChatURL, Theme: themeOf(r), Back: "/account/ops", Head: opsRefresh + opsHead}
 	if d.SignedOut || d.Forbidden {
 		d.shell.Head = ""
-	} else if failed != "" {
-		d.shell.Head = opsHead
+	} else {
+		d.shell.Back = opsURL(d.Tab, d.PQ) // the theme control comes back to the open tab
+		if failed != "" {
+			d.shell.Head = opsHead
+		}
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
@@ -691,11 +967,17 @@ func (g *Gateway) handleOpsClear(w http.ResponseWriter, r *http.Request) {
 	}
 	g.log.Info("node hold cleared on the ops page", "node", p.Node, "rule", p.Rule, "held_at", p.At, "by", g.pseudonym(id))
 	g.sweepNodes() // it serves now, not at the next sweep
-	http.Redirect(w, r, g.acfg.PublicURL+"/account/ops", http.StatusSeeOther)
+	// Back to the tab the form is on (Now or Nodes and checks), and its project.
+	project := r.FormValue("project")
+	if ids := g.opsProjects(); len(ids) == 0 || project == ids[0] || !slices.Contains(ids, project) {
+		project = ""
+	}
+	http.Redirect(w, r, g.acfg.PublicURL+opsURL(opsTabOf(r.FormValue("tab")), project), http.StatusSeeOther)
 }
 
-// opsRefresh reloads the page every minute (no script); opsHead adds its styles: on a phone each
-// table row becomes a block of label/value lines (data-label).
+// opsRefresh reloads the page every minute (no script), on the open tab; opsHead adds its styles: a
+// tab's count, the cards of "Needs you" (.need: badge, text, actions), the summary's tiles, and on a
+// phone each table row becomes a block of label/value lines (data-label).
 const opsRefresh template.HTML = `<meta http-equiv="refresh" content="60">
 `
 
@@ -707,7 +989,19 @@ tr.warn td:first-child{box-shadow:inset 3px 0 var(--warn);padding-left:.6rem}
 .kvs{display:flex;flex-wrap:wrap;gap:.25rem 1.5rem;margin:.5rem 0}
 .ev{min-width:0;max-width:32rem;text-align:left}
 code.frag{display:block;white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:.2rem}
+.ops .page-head p{max-width:none}.ops .tabs{gap:1.5rem}
+.tabs .count{display:inline-block;min-width:1.5em;padding:0 .4em;border-radius:999px;background:var(--bad);color:var(--bg);font:700 .8rem/1.5 var(--sans);letter-spacing:0;text-align:center;vertical-align:.2em}
+.needs,.tiles,.flags{list-style:none;margin:0;padding:0}
+#warnings>h2{margin-top:0}
+.need{display:grid;grid-template-columns:8.5rem 1fr auto;gap:.5rem 1rem;align-items:start;margin:.6rem 0;border-left:5px solid var(--warn)}
+.need.bad{border-left-color:var(--bad)}.need>.badge{justify-self:start}
+.need p{margin:0;overflow-wrap:anywhere}.need-acts{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}.need-acts .btn{text-decoration:none}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:.75rem}
+.tiles a{display:flex;flex-direction:column;gap:.3rem;align-items:flex-start;height:100%;padding:.75rem .9rem;border:1px solid var(--line-hi);border-radius:.4rem;color:var(--fg);text-decoration:none}
+.tiles a:hover{border-color:var(--acc)}
+.flags>li{padding:.6rem 0;border-top:1px solid var(--line)}.flags p{margin:0}.flags ul{margin:.25rem 0 0;padding-left:1.2rem}
 @media (max-width:40rem){
+.need{grid-template-columns:1fr}.ops .tabs{gap:.75rem}.ops .tabs a{font-size:.95rem}
 .ops table,.ops tbody,.ops tr,.ops td{display:block;width:100%}
 .ops tr:first-child:has(th){display:none}
 .ops tr{border-bottom:1px solid var(--line-hi);padding:.4rem 0}
@@ -750,62 +1044,27 @@ var opsTmpl = newPage("ops", template.FuncMap{
 {{else if .Forbidden}}<h1>Operations</h1>
 <div class="card err" role="alert"><p>This page is for the project's admins only.</p></div>
 {{else}}<div class="ops">
-<h1>Operations</h1>
+<div class="page-head"><h1>Operations</h1><p class="mut small">Project <strong>{{.Project}}</strong>{{if .Received}} · runner status received {{.Received}} (made {{.Generated}} UTC){{end}} · page at {{.Now}} UTC, reloads every minute.</p></div>
 {{if .Error}}<div class="card err" role="alert" id="ops-error"><p>{{.Error}}</p></div>{{end}}
-<p class="mut small">Project <strong>{{.Project}}</strong>{{if .Received}} · runner status received {{.Received}} (made {{.Generated}} UTC){{end}} · page at {{.Now}} UTC, reloads every minute.</p>
-{{if .Warnings}}<div class="card err" role="alert" id="warnings"><h2>Warnings</h2><ul class="warn-list">{{range .Warnings}}<li data-rule="{{.Rule}}">{{.Text}}</li>{{end}}</ul></div>
-{{else}}<div class="card ok" id="warnings"><p>No warnings.</p></div>{{end}}
+<nav class="tabs" aria-label="Operations sections">{{range .Tabs}}<a href="{{.URL}}" data-tab="{{.Name}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}{{if .Count}} <span class="count" data-count>{{.Count}}</span><span class="sr-only"> need attention</span>{{end}}</a>
+{{end}}</nav>
+{{if eq .Tab "nodes"}}<section aria-labelledby="nodes-title"><h2 id="nodes-title" class="sr-only">Nodes and checks</h2>
+<p class="card {{if or .Holds .HostHolds .Flags}}err{{else}}ok{{end}}" id="flag-summary">{{if or .Holds .HostHolds .Flags}}<strong>{{len .Holds}}</strong> held by a guard, <strong>{{len .HostHolds}}</strong> connector hosts or users held, <strong>{{len .Flags}}</strong> with a failed check, of {{len .Nodes}} connected. They come first; then the nodes online and every check and rule.{{else}}No node is held and none has a failed check, of {{len .Nodes}} connected.{{end}}</p>
 {{if .Holds}}<div class="card" id="holds"><h2>Held nodes ({{len .Holds}})</h2>
 <p class="mut small">A guard (or, when it withholds, the model check) stopped them: they serve nothing until cleared, here after reading the rule and what it matched, or with <code>aisathome-gateway accounts node-clear &lt;node&gt;</code>. What matched is a piece of the node's answer, secrets redacted, kept 14 days (<code>accounts guard-log</code> lists recent stops and flags).</p>
 <div class="table-wrap"><table><tr><th>Node</th><th>Rule</th><th>What matched</th><th>Held since</th><th></th></tr>
 {{range .Holds}}<tr data-hold="{{.Node}}"><td data-label="Node"><code>{{.Node}}</code>{{if not .Connected}} <span class="badge offline">offline</span>{{end}}</td><td data-label="Rule">{{.Rule}}{{if .Reason}}<br><span class="mut small" data-reason>{{.Reason}}</span>{{end}}</td>
 <td data-label="What matched"><div class="ev">{{with .Evidence}}{{with .Fragment}}<code class="frag" data-fragment>{{.}}</code>{{end}}<span class="mut small">{{.Where}}{{with .Host}} · host <code data-host>{{.}}</code>{{end}}</span>{{else}}<span class="mut small">not kept (older than 14 days, or held before evidence was kept)</span>{{end}}{{with .Req}}<br><span class="mut small">request <code data-req>{{.}}</code></span>{{end}}</div></td>
 <td data-label="Held since">{{.Since}} UTC, {{.Ago}}</td>
-<td data-label="Clear">{{if .Recorded}}<form method="post" action="/account/ops/clear"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="at" value="{{.At}}"><button class="btn ghost" aria-label="Clear the {{.Rule}} hold of {{.Node}}">Clear hold</button></form>{{else}}<span class="mut small">not recorded yet</span>{{end}}</td></tr>{{end}}</table></div></div>{{end}}
+<td data-label="Clear">{{if .Recorded}}<form method="post" action="/account/ops/clear"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="at" value="{{.At}}"><input type="hidden" name="tab" value="nodes">{{with $.PQ}}<input type="hidden" name="project" value="{{.}}">{{end}}<button class="btn ghost" aria-label="Clear the {{.Rule}} hold of {{.Node}}">Clear hold</button></form>{{else}}<span class="mut small">not recorded yet</span>{{end}}</td></tr>{{end}}</table></div></div>{{end}}
 {{if .HostHolds}}<div class="card" id="host-holds"><h2>Held connector hosts ({{len .HostHolds}})</h2>
 <p class="mut small">A held pilot holds the machine it ran on (and, with the connector's <code>hold_users</code>, its user): a pilot bound to it ends at once, its credit withheld. Clearing the pilot's hold above lifts these too, or <code>aisathome-gateway accounts host-clear &lt;connector&gt; host|user &lt;id&gt;</code>.</p>
 <div class="table-wrap"><table><tr><th>Connector</th><th>Host or user</th><th>Rule</th><th>Pilot</th><th>Held since</th><th>Until</th></tr>
 {{range .HostHolds}}<tr data-host-hold="{{.Connector}}/{{.Kind}}/{{.ID}}"><td data-label="Connector">{{.Connector}}</td><td data-label="Host or user">{{.Kind}} <code>{{.ID}}</code></td><td data-label="Rule">{{.Rule}}</td><td data-label="Pilot"><code>{{.Pilot}}</code></td><td data-label="Held since">{{.Since}} UTC</td><td data-label="Until">{{.Until}}</td></tr>{{end}}</table></div></div>{{end}}
-{{with .Status}}
-<div class="card"><div class="card-head"><h2>Runner</h2>{{if .Runner.Paused}}<span class="badge paused">paused</span>{{end}}</div>
-<div class="kvs"><span>Queue service: <strong>{{.Runner.Service}}</strong></span><span>Free disk: <strong>{{printf "%.0f" .Runner.FreeGB}} GB</strong></span>
-{{if .Runner.Instance}}<span>Instance: {{.Runner.Instance}}</span>{{end}}
-{{with $.Cost}}<span>Cost today: <strong>{{.}}</strong>{{with $.CostNote}} <span class="mut small">({{.}})</span>{{end}}</span>{{end}}</div>
-<div class="kvs"><span>CI back-off: <strong>{{if and .CI .CI.Pause}}on{{else}}off{{end}}</strong>{{if and .CI .CI.Pause}}{{with $.CISince}}, since {{.}}{{end}}{{end}}</span>
-{{with $.CIReasons}}<span class="mut small">{{.}}</span>{{end}}</div></div>
-{{end}}
-{{if .Heartbeats}}<div class="card" id="heartbeats"><h2>Heartbeats</h2>
-<p class="mut small">The latest heartbeat of each of the project's scheduled jobs. A watched one (the project's <code>heartbeats</code>) raises a warning, and mails its address, while it is late or reports a low lead with no campaign created since.</p>
-<div class="table-wrap"><table><tr><th>Name</th><th>Received</th><th>Decision</th><th>Reason</th><th class="num">Lead</th><th>Watched</th></tr>
-{{range .Heartbeats}}<tr{{if .Warn}} class="warn"{{end}} data-heartbeat="{{.Name}}"><td data-label="Name"><code>{{.Name}}</code></td><td data-label="Received">{{.Age}}</td><td data-label="Decision">{{.Decision}}</td>
-<td data-label="Reason">{{.Reason}}</td><td data-label="Lead" class="num">{{.LeadH}}</td><td data-label="Watched">{{if .Watch}}{{.Watch}}{{else}}<span class="mut">no</span>{{end}}</td></tr>{{end}}</table></div></div>{{end}}
-<div class="card" id="attempts"><h2>Attempts running</h2>
-{{if .Running}}<div class="table-wrap"><table><tr><th>Attempt</th><th>State</th><th class="num">Steps</th><th class="num">Minutes</th><th class="num">Min/step</th><th class="num">Cache hit</th><th>Node</th><th class="num">Interr.</th><th>Last activity</th><th>ETA</th></tr>
-{{range .Running}}<tr{{if .Warn}} class="warn"{{end}} data-attempt="{{.Attempt}}"><td data-label="Attempt"><code>{{.Attempt}}</code>{{if .TaskType}} <span class="mut small">{{.TaskType}}{{with .Size}} {{.}}{{end}}</span>{{end}}{{if .Round}} <span class="mut small">follow-up {{.Round}}</span>{{end}}</td>
-<td data-label="State"><span class="badge {{badge .State}}">{{.State}}</span></td>
-<td data-label="Steps" class="num">{{.Steps}}{{if .StepCap}} of {{.StepCap}}{{end}}</td>
-<td data-label="Minutes" class="num">{{.Used}}</td><td data-label="Min/step" class="num">{{.PerStep}}</td><td data-label="Cache hit" class="num">{{.Hit}}</td>
-<td data-label="Node">{{if .Node}}<code>{{.Node}}</code>{{else}}<span class="mut">–</span>{{end}}</td><td data-label="Interruptions" class="num">{{.Interruptions}}</td>
-<td data-label="Last activity">{{.LastAgo}}</td><td data-label="ETA">{{.ETA}}</td></tr>{{end}}</table></div>
-{{else}}<p class="mut">Nothing is running.</p>{{end}}</div>
-<div class="card" id="queue"><h2>Queue</h2>
-{{if .Queue}}<ol>{{range .Queue}}<li><code>{{.Attempt}}</code>{{if .TaskType}} <span class="mut small">{{.TaskType}}{{with .Size}} {{.}}{{end}}</span>{{end}}{{with .AddedAt}} <span class="mut small">queued {{.UTC.Format "01-02 15:04"}} UTC</span>{{end}}</li>{{end}}</ol>
-{{else}}<p class="mut">The queue is empty.</p>{{end}}</div>
-<div class="card" id="tasks"><h2>Task queue (gateway)</h2>
-<p class="mut small">{{if .TaskCounts}}{{.TaskCounts}}{{else}}No tasks.{{end}}{{if .TaskExport}} · {{.TaskExport}} finished not exported (optional){{end}}</p>
-{{if .Tasks}}<div class="table-wrap"><table><tr><th>Task</th><th>Kind</th><th>State</th><th>Tries</th><th>Worker</th><th>Outcome</th><th>Closed by</th><th>Updated</th></tr>
-{{range .Tasks}}<tr data-task="{{.ID}}"><td data-label="Task"><code>{{.ID}}</code></td><td data-label="Kind">{{.Kind}}{{with .Role}} <span class="mut small">{{.}}</span>{{end}}</td>
-<td data-label="State"><span class="badge {{badge .State}}">{{.State}}</span>{{if .Exported}} <span class="mut small">exported</span>{{end}}</td>
-<td data-label="Tries">{{.Tries}}</td><td data-label="Worker">{{with .Worker}}<code>{{.}}</code>{{end}}{{with .Lease}} <span class="mut small">{{.}}</span>{{end}}</td>
-<td data-label="Outcome">{{.Outcome}}</td><td data-label="Closed by">{{with .ClosedBy}}<code>{{.}}</code>{{end}}</td><td data-label="Updated">{{.Updated}}</td></tr>{{end}}</table></div>
-{{end}}</div>
-<div class="card" id="candidates"><h2>Candidates waiting</h2>
-{{if .Candidates}}<div class="table-wrap"><table><tr><th>Attempt</th><th>Since</th><th>Waiting</th><th>Outcome</th></tr>
-{{range .Candidates}}<tr><td data-label="Attempt"><code>{{.Attempt}}</code></td><td data-label="Since">{{.Since}} UTC</td><td data-label="Waiting">{{.Waiting}}</td><td data-label="Outcome">{{.Outcome}}</td></tr>{{end}}</table></div>
-{{else}}<p class="mut">No PR candidate is waiting for the owner.</p>{{end}}</div>
-{{if .Finished}}<div class="card" id="finished"><h2>Finished</h2><div class="table-wrap"><table><tr><th>Attempt</th><th>State</th><th class="num">Steps</th><th class="num">Minutes</th><th>Outcome</th></tr>
-{{range .Finished}}<tr data-attempt="{{.Attempt}}"><td data-label="Attempt"><code>{{.Attempt}}</code>{{if .TaskType}} <span class="mut small">{{.TaskType}}</span>{{end}}</td><td data-label="State"><span class="badge {{badge .State}}">{{.State}}</span></td>
-<td data-label="Steps" class="num">{{.Steps}}{{if .StepCap}} of {{.StepCap}}{{end}}</td><td data-label="Minutes" class="num">{{.Used}}</td><td data-label="Outcome">{{.Outcome}}</td></tr>{{end}}</table></div></div>{{end}}
+{{if .Flags}}<div class="card" id="flagged"><h2>Failed checks ({{len .Flags}})</h2>
+<p class="mut small">Nodes that no guard holds, connected now or held by the model check, with a failed check in the cards below. A node that left with a failed check stays in its check's card only. Nothing is judged here: each line is a result from the card it links to.</p>
+<ul class="flags">{{range .Flags}}<li data-flag="{{.Node}}"><p><code>{{.Node}}</code> {{if .Held}}<span class="badge held">held</span>{{else}}<span class="badge paused">still serving</span>{{end}}</p>
+<ul>{{range .Reasons}}<li>{{.Text}} <a href="#{{.Card}}">{{.CardName}}</a></li>{{end}}</ul></li>{{end}}</ul></div>{{end}}
 <div class="card" id="nodes"><h2>Nodes online ({{.Online}}){{if gt (len .Nodes) .Online}} · {{sub (len .Nodes) .Online}} held{{end}}</h2>
 {{if .Nodes}}<p class="small" id="serve">May serve: <strong data-serve-chat>{{.Serve.Chat}}</strong> people's chats and API requests, <span data-serve-tools>{{.Serve.Tools}}</span> agents (tools), <span data-serve-science>{{.Serve.Science}}</span> science.</p>{{end}}
 {{if .Nodes}}<div class="table-wrap"><table><tr><th>Node</th><th>Version</th><th>Protocol</th><th class="num">Busy</th><th class="num">Science</th><th>Connected</th><th>Contract ends</th></tr>
@@ -814,13 +1073,6 @@ var opsTmpl = newPage("ops", template.FuncMap{
 <td data-label="Busy" class="num">{{.Load}}</td><td data-label="Science" class="num">{{.Science}}</td><td data-label="Connected">{{.Since}} UTC</td>
 <td data-label="Contract ends">{{if .Contract}}{{.Contract}} UTC{{else}}<span class="mut">–</span>{{end}}</td></tr>{{end}}</table></div>
 {{else}}<p class="mut">No node is online.</p>{{end}}</div>
-{{with .Funnel}}<div class="card" id="funnel"><h2>Funnel</h2>
-<p class="small" id="funnel-summary">{{.Summary}}</p>
-<div class="table-wrap"><table><tr><th>Day (UTC)</th><th class="num">Visitors</th><th class="num">Node pages</th><th class="num">Install starts</th><th class="num">curl/wget</th><th class="num">No account</th><th class="num">To an account</th><th class="num">By link</th><th class="num">No account linked</th><th class="num">First connect</th></tr>
-{{range .Rows}}{{template "funnel-row" .}}{{end}}{{with .Total}}{{template "funnel-row" .}}{{end}}</table></div>
-<p class="mut small">Totals only. Visitors, node page views ({{nodepages}}) and install starts (distinct clients fetching <code>/node.sh</code>; curl/wget: their fetches of all fetches) come from the site statistics; a visitor on two days counts twice. {{.SiteNote}}
-No account: nodes registered without an account; to an account: nodes added to an account (account page or link), by link: of those, by an approved link; no account linked: nodes without an account linked to one; first connect: distinct nodes connected for the first time{{with .Since}} (gateway counts since {{.}}; – before){{end}}. "own": the admin accounts' nodes, the project's own; nodes without an account cannot be told apart, and nodes on the config's tokens are not counted.
-Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release page</a>.</p></div>{{end}}
 {{template "rules" .}}
 {{with .ModelCheck}}<div class="card" id="model-check"><div class="card-head"><h2>Model check</h2><span class="badge {{if eq .Mode "withholding"}}held{{else}}paused{{end}}" data-mode>{{.Mode}}</span></div>
 <p class="mut small">Secret probe prompts compared with the reference's logprobs; observing since {{.Since}}. A node fails with two failed checks, or too many confident flips, among its last checks. Limits: {{.Limits}}. <code>aisathome-gateway accounts model-check [node]</code> lists the checks.</p>
@@ -846,8 +1098,89 @@ Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release 
 <td data-label="Rules" data-rules>{{.Rules}}</td><td data-label="Model check" data-mc>{{.MC}}</td><td data-label="Checks" class="num">{{.MCChecks}}</td><td data-label="KL" class="num" data-kl>{{.KL}}</td><td data-label="Flips" class="num">{{.Flips}}</td><td data-label="Tok/s" class="num" data-tps>{{.TPS}}</td>
 <td data-label="Ladder" data-ladder>{{if .Rung1}}rung 1 ready{{else}}rung 1 not yet{{end}}<br><span class="mut small">duty median {{.Duty}} · long prompts {{.Long}}</span></td></tr>{{end}}</table></div>
 {{else}}<p class="mut">No answers or model checks yet.</p>{{end}}</div>
-{{if not .Status}}<p class="mut">No status from the runner yet: it posts one every minute (research tools/status_report.py).</p>{{end}}
-{{if gt (len .ProjectList) 1}}<p class="small">Projects: {{range .ProjectList}}<a href="/account/ops?project={{.}}">{{.}}</a> {{end}}</p>{{end}}
+</section>
+{{else if eq .Tab "science"}}<section aria-labelledby="science-title"><h2 id="science-title" class="sr-only">Science</h2>
+{{with .Status}}
+<div class="card" id="runner"><div class="card-head"><h2>Runner</h2>{{if .Runner.Paused}}<span class="badge paused">paused</span>{{end}}</div>
+<div class="kvs"><span>Queue service: <strong>{{.Runner.Service}}</strong></span><span>Free disk: <strong>{{printf "%.0f" .Runner.FreeGB}} GB</strong></span>
+{{if .Runner.Instance}}<span>Instance: {{.Runner.Instance}}</span>{{end}}
+{{with $.Cost}}<span>Cost today: <strong>{{.}}</strong>{{with $.CostNote}} <span class="mut small">({{.}})</span>{{end}}</span>{{end}}</div>
+<div class="kvs"><span>CI back-off: <strong>{{if and .CI .CI.Pause}}on{{else}}off{{end}}</strong>{{if and .CI .CI.Pause}}{{with $.CISince}}, since {{.}}{{end}}{{end}}</span>
+{{with $.CIReasons}}<span class="mut small">{{.}}</span>{{end}}</div></div>
+{{else}}<div class="card" id="runner"><h2>Runner</h2><p class="mut">No status from the runner yet: it posts one every minute (research tools/status_report.py).</p></div>{{end}}
+{{template "attempts" .}}
+<div class="card" id="queue"><h2>Queue</h2>
+{{if .Queue}}<ol>{{range .Queue}}<li><code>{{.Attempt}}</code>{{if .TaskType}} <span class="mut small">{{.TaskType}}{{with .Size}} {{.}}{{end}}</span>{{end}}{{with .AddedAt}} <span class="mut small">queued {{.UTC.Format "01-02 15:04"}} UTC</span>{{end}}</li>{{end}}</ol>
+{{else}}<p class="mut">The queue is empty.</p>{{end}}</div>
+{{if .Finished}}<div class="card" id="finished"><h2>Finished</h2><div class="table-wrap"><table><tr><th>Attempt</th><th>State</th><th class="num">Steps</th><th class="num">Minutes</th><th>Outcome</th></tr>
+{{range .Finished}}<tr data-attempt="{{.Attempt}}"><td data-label="Attempt"><code>{{.Attempt}}</code>{{if .TaskType}} <span class="mut small">{{.TaskType}}</span>{{end}}</td><td data-label="State"><span class="badge {{badge .State}}">{{.State}}</span></td>
+<td data-label="Steps" class="num">{{.Steps}}{{if .StepCap}} of {{.StepCap}}{{end}}</td><td data-label="Minutes" class="num">{{.Used}}</td><td data-label="Outcome">{{.Outcome}}</td></tr>{{end}}</table></div></div>{{end}}
+<div class="card" id="tasks"><h2>Task queue (gateway)</h2>
+<p class="mut small">{{if .TaskCounts}}{{.TaskCounts}}{{else}}No tasks.{{end}}{{if .TaskExport}} · {{.TaskExport}} finished not exported (optional){{end}}</p>
+{{if .Tasks}}<div class="table-wrap"><table><tr><th>Task</th><th>Kind</th><th>State</th><th>Tries</th><th>Worker</th><th>Outcome</th><th>Closed by</th><th>Updated</th></tr>
+{{range .Tasks}}<tr data-task="{{.ID}}"><td data-label="Task"><code>{{.ID}}</code></td><td data-label="Kind">{{.Kind}}{{with .Role}} <span class="mut small">{{.}}</span>{{end}}</td>
+<td data-label="State"><span class="badge {{badge .State}}">{{.State}}</span>{{if .Exported}} <span class="mut small">exported</span>{{end}}</td>
+<td data-label="Tries">{{.Tries}}</td><td data-label="Worker">{{with .Worker}}<code>{{.}}</code>{{end}}{{with .Lease}} <span class="mut small">{{.}}</span>{{end}}</td>
+<td data-label="Outcome">{{.Outcome}}</td><td data-label="Closed by">{{with .ClosedBy}}<code>{{.}}</code>{{end}}</td><td data-label="Updated">{{.Updated}}</td></tr>{{end}}</table></div>
+{{end}}</div>
+<div class="card" id="candidates"><h2>Candidates waiting</h2>
+{{if .Candidates}}<div class="table-wrap"><table><tr><th>Attempt</th><th>Since</th><th>Waiting</th><th>Outcome</th></tr>
+{{range .Candidates}}<tr><td data-label="Attempt"><code>{{.Attempt}}</code></td><td data-label="Since">{{.Since}} UTC</td><td data-label="Waiting">{{.Waiting}}</td><td data-label="Outcome">{{.Outcome}}</td></tr>{{end}}</table></div>
+{{else}}<p class="mut">No PR candidate is waiting for the owner.</p>{{end}}</div>
+{{if .Heartbeats}}<div class="card" id="heartbeats"><h2>Heartbeats</h2>
+<p class="mut small">The latest heartbeat of each of the project's scheduled jobs. A watched one (the project's <code>heartbeats</code>) raises a warning, and mails its address, while it is late or reports a low lead with no campaign created since.</p>
+<div class="table-wrap"><table><tr><th>Name</th><th>Received</th><th>Decision</th><th>Reason</th><th class="num">Lead</th><th>Watched</th></tr>
+{{range .Heartbeats}}<tr{{if .Warn}} class="warn"{{end}} data-heartbeat="{{.Name}}"><td data-label="Name"><code>{{.Name}}</code></td><td data-label="Received">{{.Age}}</td><td data-label="Decision">{{.Decision}}</td>
+<td data-label="Reason">{{.Reason}}</td><td data-label="Lead" class="num">{{.LeadH}}</td><td data-label="Watched">{{if .Watch}}{{.Watch}}{{else}}<span class="mut">no</span>{{end}}</td></tr>{{end}}</table></div></div>{{end}}
+</section>
+{{else if eq .Tab "growth"}}<section aria-labelledby="growth-title"><h2 id="growth-title" class="sr-only">Growth</h2>
+{{with .Funnel}}<div class="card" id="funnel"><h2>Funnel</h2>
+<p class="small" id="funnel-summary">{{.Summary}}</p>
+<div class="table-wrap"><table><tr><th>Day (UTC)</th><th class="num">Visitors</th><th class="num">Node pages</th><th class="num">Install starts</th><th class="num">curl/wget</th><th class="num">No account</th><th class="num">To an account</th><th class="num">By link</th><th class="num">No account linked</th><th class="num">First connect</th></tr>
+{{range .Rows}}{{template "funnel-row" .}}{{end}}{{with .Total}}{{template "funnel-row" .}}{{end}}</table></div>
+<p class="mut small">Totals only. Visitors, node page views ({{nodepages}}) and install starts (distinct clients fetching <code>/node.sh</code>; curl/wget: their fetches of all fetches) come from the site statistics; a visitor on two days counts twice. {{.SiteNote}}
+No account: nodes registered without an account; to an account: nodes added to an account (account page or link), by link: of those, by an approved link; no account linked: nodes without an account linked to one; first connect: distinct nodes connected for the first time{{with .Since}} (gateway counts since {{.}}; – before){{end}}. "own": the admin accounts' nodes, the project's own; nodes without an account cannot be told apart, and nodes on the config's tokens are not counted.
+Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release page</a>.</p></div>{{end}}
+<p class="mut small">The funnel is all this page has on growth: sign-ups, usage and credit are not on it.</p></section>
+{{else}}<section id="warnings" aria-labelledby="needs-title">
+{{if .Needs}}<h2 id="needs-title">Needs you ({{len .Needs}})</h2>
+<ul class="needs">{{range .Needs}}<li class="card need{{if .Bad}} bad{{end}}" data-rule="{{.Rule}}"{{with .Subject}} data-subject="{{.}}"{{end}}>
+<span class="badge {{if .Bad}}held{{else}}paused{{end}}">{{.Label}}</span>
+<div class="need-text"><p>{{with .Name}}<strong><code>{{.}}</code></strong> {{end}}{{.Text}}</p>{{with .Detail}}<p class="mut small">{{.}}</p>{{end}}</div>
+<div class="need-acts"><a class="btn ghost sm" href="{{.Link}}">{{.LinkText}}</a>{{with .Hold}}{{if .Recorded}}<form method="post" action="/account/ops/clear"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="at" value="{{.At}}"><input type="hidden" name="tab" value="now">{{with $.PQ}}<input type="hidden" name="project" value="{{.}}">{{end}}<button class="btn sm" aria-label="Clear the {{.Rule}} hold of {{.Node}}">Clear hold</button></form>{{end}}{{end}}</div></li>{{end}}</ul>
+{{else}}<h2 id="needs-title" class="sr-only">Needs you</h2><p class="card ok">Nothing needs you: no node is held or has a failed check, and there is no warning.</p>{{end}}</section>
+<p class="card moved" id="holds" role="status">Held nodes, with what matched and the button that clears a hold, are on the <a href="{{.NodesURL}}#holds">Nodes and checks tab</a>.</p>
+<p class="card moved" id="host-holds" role="status">Held connector hosts are on the <a href="{{.NodesURL}}#host-holds">Nodes and checks tab</a>.</p>
+<p class="card moved" id="nodes" role="status">The nodes online are on the <a href="{{.NodesURL}}#nodes">Nodes and checks tab</a>.</p>
+<p class="card moved" id="rules" role="status">Checks and rules are on the <a href="{{.NodesURL}}#rules">Nodes and checks tab</a>.</p>
+<p class="card moved" id="model-check" role="status">The model check is on the <a href="{{.NodesURL}}#model-check">Nodes and checks tab</a>.</p>
+<p class="card moved" id="capacity-probe" role="status">The capacity probe is on the <a href="{{.NodesURL}}#capacity-probe">Nodes and checks tab</a>.</p>
+<p class="card moved" id="replay-check" role="status">The replay checks are on the <a href="{{.NodesURL}}#replay-check">Nodes and checks tab</a>.</p>
+<p class="card moved" id="checks" role="status">The answer checks are on the <a href="{{.NodesURL}}#checks">Nodes and checks tab</a>.</p>
+<p class="card moved" id="host-classes" role="status">The host classes are on the <a href="{{.NodesURL}}#host-classes">Nodes and checks tab</a>.</p>
+<p class="card moved" id="heartbeats" role="status">The heartbeats are on the <a href="{{.ScienceURL}}#heartbeats">Science tab</a>.</p>
+<p class="card moved" id="queue" role="status">The runner's queue is on the <a href="{{.ScienceURL}}#queue">Science tab</a>.</p>
+<p class="card moved" id="tasks" role="status">The gateway's task queue is on the <a href="{{.ScienceURL}}#tasks">Science tab</a>.</p>
+<p class="card moved" id="candidates" role="status">The candidates waiting are on the <a href="{{.ScienceURL}}#candidates">Science tab</a>.</p>
+<p class="card moved" id="finished" role="status">The finished attempts are on the <a href="{{.ScienceURL}}#finished">Science tab</a>.</p>
+<p class="card moved" id="funnel" role="status">The funnel is on the <a href="{{.GrowthURL}}#funnel">Growth tab</a>.</p>
+<div class="card" id="summary"><h2>Everything else</h2>
+<ul class="tiles">
+<li><a href="{{.ScienceURL}}" data-tile="runner">{{with .Status}}<span class="badge {{if .Runner.Paused}}paused{{else}}online{{end}}">Runner {{if .Runner.Paused}}paused{{else}}{{.Runner.Service}}{{end}}</span>{{else}}<span class="badge offline">No runner status</span>{{end}}
+<strong>{{len .Running}} running, {{len .Queue}} queued</strong>{{with .Status}}<span class="mut small">Free disk {{printf "%.0f" .Runner.FreeGB}} GB · CI back-off {{if and .CI .CI.Pause}}on{{else}}off{{end}}</span>{{end}}</a></li>
+<li><a href="{{.ScienceURL}}#tasks" data-tile="tasks"><span class="badge offline">Task queue</span>
+<strong>{{if .TaskCounts}}{{.TaskCounts}}{{else}}No tasks{{end}}</strong><span class="mut small">{{len .Candidates}} candidates waiting for the owner</span></a></li>
+<li><a href="{{.NodesURL}}#nodes" data-tile="nodes"><span class="badge {{if .Online}}online{{else}}held{{end}}">Nodes</span>
+<strong>{{.Online}} online{{if gt (len .Nodes) .Online}}, {{sub (len .Nodes) .Online}} held{{end}}</strong><span class="mut small">May serve: {{.Serve.Chat}} chats, {{.Serve.Tools}} agents, {{.Serve.Science}} science</span></a></li>
+<li><a href="{{.NodesURL}}#rules" data-tile="checks"><span class="badge {{if or .Holds .Flags}}paused{{else}}online{{end}}">Checks</span>
+<strong>{{len .Holds}} held, {{len .Flags}} with a failed check</strong><span class="mut small">Answer checks in mode {{.CheckMode}}{{with .ModelCheck}} · model check {{.Mode}}{{end}}</span></a></li>
+<li><a href="{{.GrowthURL}}" data-tile="growth"><span class="badge offline">Growth</span>
+<strong>The funnel</strong><span class="mut small">From a visit to a node connecting, per day</span></a></li>
+</ul></div>
+{{template "attempts" .}}
+<p class="small"><a href="{{.ScienceURL}}#queue">The queue, finished attempts and the task queue are on the Science tab.</a></p>
+{{end}}
+{{if gt (len .ProjectList) 1}}<p class="small">Projects: {{range .ProjectList}}<a href="/account/ops?{{if ne $.Tab "now"}}tab={{$.Tab}}&amp;{{end}}project={{.}}">{{.}}</a> {{end}}</p>{{end}}
 </div>{{end}}
 {{template "bottom" .}}
 {{define "funnel-row"}}<tr data-funnel="{{.Day}}"><td data-label="Day">{{if eq .Day "total"}}<strong>total</strong>{{else}}{{.Day}}{{end}}</td><td data-label="Visitors" class="num">{{.Visitors}}</td><td data-label="Node pages" class="num">{{.NodeViews}}</td>
@@ -856,6 +1189,15 @@ Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release 
 <td data-label="By link" class="num" data-links>{{.Links}}{{if .OwnLinks}} <span class="mut small">({{.OwnLinks}} own)</span>{{end}}</td><td data-label="No account linked" class="num" data-anon-linked>{{.AnonLinked}}</td>
 <td data-label="First connect" class="num" data-first>{{.FirstConnect}}{{if .OwnFirst}} <span class="mut small">({{.OwnFirst}} own)</span>{{end}}</td>
 {{else}}<td data-label="No account" class="num mut">–</td><td data-label="To an account" class="num mut">–</td><td data-label="By link" class="num mut">–</td><td data-label="No account linked" class="num mut">–</td><td data-label="First connect" class="num mut">–</td>{{end}}</tr>{{end}}
+{{define "attempts"}}<div class="card" id="attempts"><h2>Attempts running</h2>
+{{if .Running}}<div class="table-wrap"><table><tr><th>Attempt</th><th>State</th><th class="num">Steps</th><th class="num">Minutes</th><th class="num">Min/step</th><th class="num">Cache hit</th><th>Node</th><th class="num">Interr.</th><th>Last activity</th><th>ETA</th></tr>
+{{range .Running}}<tr{{if .Warn}} class="warn"{{end}} data-attempt="{{.Attempt}}"><td data-label="Attempt"><code>{{.Attempt}}</code>{{if .TaskType}} <span class="mut small">{{.TaskType}}{{with .Size}} {{.}}{{end}}</span>{{end}}{{if .Round}} <span class="mut small">follow-up {{.Round}}</span>{{end}}</td>
+<td data-label="State"><span class="badge {{badge .State}}">{{.State}}</span></td>
+<td data-label="Steps" class="num">{{.Steps}}{{if .StepCap}} of {{.StepCap}}{{end}}</td>
+<td data-label="Minutes" class="num">{{.Used}}</td><td data-label="Min/step" class="num">{{.PerStep}}</td><td data-label="Cache hit" class="num">{{.Hit}}</td>
+<td data-label="Node">{{if .Node}}<code>{{.Node}}</code>{{else}}<span class="mut">–</span>{{end}}</td><td data-label="Interruptions" class="num">{{.Interruptions}}</td>
+<td data-label="Last activity">{{.LastAgo}}</td><td data-label="ETA">{{.ETA}}</td></tr>{{end}}</table></div>
+{{else}}<p class="mut">Nothing is running.</p>{{end}}</div>{{end}}
 {{define "replay"}}`+opsReplayTmpl+`{{end}}
 {{define "capacity"}}`+capprobe.CardTemplate+`{{end}}
 {{define "rules"}}`+opsRulesTmpl+`{{end}}`)
