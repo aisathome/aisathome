@@ -44,11 +44,33 @@ type Device struct {
 	FreeMiB  int
 	Cards    int // with Vulkan, the identical AMD cards it was picked from, when there are several; else 0
 	Card     int // its place among them, from 0
+	// Cap is the card's compute capability ("7.5") with CUDA, from the engine's own log of the listing
+	// (cudaDeviceLine); "" when it did not say.
+	Cap string
 }
 
 // deviceLine is one line of llama.cpp's --list-devices ("  %s: %s (%zu MiB, %zu MiB free)",
 // common/arg.cpp; the same in the node's bundles).
 var deviceLine = regexp.MustCompile(`^\s+(\S+): (.+) \((\d+) MiB, (\d+) MiB free\)\s*$`)
+
+// cudaDeviceLine is the line ggml's CUDA backend logs for each device it finds, on stderr, before the
+// listing ("  Device 0: NVIDIA TITAN RTX, compute capability 7.5, VMM: yes, VRAM: 24217 MiB";
+// ggml-cuda.cu, ggml_cuda_init): its number is the one in the listing's name (CUDA0).
+var cudaDeviceLine = regexp.MustCompile(`\bDevice (\d+): .*, compute capability (\d+\.\d+), VMM: `)
+
+// cudaCap is the compute capability ggml's log gives for the device named name (CUDA<n>), or "".
+func cudaCap(log []byte, name string) string {
+	n, ok := strings.CutPrefix(name, "CUDA")
+	if !ok {
+		return ""
+	}
+	for _, m := range cudaDeviceLine.FindAllSubmatch(log, -1) {
+		if string(m[1]) == n {
+			return string(m[2])
+		}
+	}
+	return ""
+}
 
 // parseDevices returns the card to use from --list-devices' output: with CUDA the first device
 // listed (CUDA_VISIBLE_DEVICES leaves only the assigned card), with Vulkan pickVulkan's.
@@ -166,13 +188,20 @@ func listDevices(ctx context.Context, cmd engine.Command, b setup.Backend, pick 
 	if b == setup.Vulkan {
 		c.Env = append(slices.Clip(c.Env), envListVerbosity) // on stderr: what is parsed stays as it was
 	}
-	var stdout syncBuffer // a process that cannot be stopped may still write after Run
-	err := engine.Run(ctx, c, &stdout, out)
+	var stdout, stderr syncBuffer // a process that cannot be stopped may still write after Run
+	errOut := io.Writer(&stderr)
+	if out != nil {
+		errOut = io.MultiWriter(out, &stderr)
+	}
+	err := engine.Run(ctx, c, &stdout, errOut)
 	listed := stdout.Bytes()
 	if out != nil {
 		out.Write(listed)
 	}
 	if d, perr := pick(listedDevices(listed)); perr == nil {
+		if b == setup.CUDA {
+			d.Cap = cudaCap(stderr.Bytes(), d.Name)
+		}
 		return d, nil
 	} else if err == nil {
 		return Device{}, perr

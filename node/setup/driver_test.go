@@ -2,6 +2,8 @@
 package setup
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -41,10 +43,12 @@ func TestCheckDriverWindows(t *testing.T) {
 		{"TITAN RTX", "551.61", "7.5", "GPU 0 (TITAN RTX) needs NVIDIA driver 551.78 or newer for the node's llama-server (CUDA 12.4); this machine has 551.61. Update it from nvidia.com/drivers"},
 		{"Tesla V100-SXM2-32GB", "527.41", "7.0", "needs NVIDIA driver 551.78 or newer"},
 		{"A100-SXM4-40GB", "537.13", "8.0", "needs NVIDIA driver 551.78 or newer"},
-		{"TITAN RTX", "522.25", "7.5", "is too old for the node's llama-server (CUDA 12.4): it needs 527.41 or newer"},
+		// Below every card's minimum too: the PTX one, which the card needs, not the lower one.
+		{"TITAN RTX", "522.25", "7.5", "GPU 0 (TITAN RTX) needs NVIDIA driver 551.78 or newer for the node's llama-server (CUDA 12.4); this machine has 522.25"},
+		{"RTX 5070 Ti", "522.25", "12.0", "needs NVIDIA driver 570.65 or newer; this machine has 522.25"},
 		{"RTX 5070 Ti", "566.36", "12.0", "needs NVIDIA driver 570.65 or newer; this machine has 566.36"},
 		{"RTX 5070 Ti", "576.88", "12.0", ""},
-		{"GTX 780", "474.30", "3.5", "too old"},
+		{"GTX 780", "474.30", "3.5", "has compute capability 3.5"},
 		{"GTX 780", "566.36", "3.5", "has compute capability 3.5; the node's llama-server supports compute capability 5.0 and newer"},
 		{"RTX 4090", "[N/A]", "8.9", "cannot read the driver version"},
 	} {
@@ -79,5 +83,75 @@ func TestReqFromBuildInfo(t *testing.T) {
 	}
 	if _, err := ReqFromBuildInfo(strings.NewReader("cuda_version=12.8\n")); err == nil {
 		t.Error("incomplete BUILD-INFO: no error")
+	}
+	// No RTX 50 minimum: the rest is still checked.
+	if req, err := ReqFromBuildInfo(strings.NewReader("cuda_version=12.8\ncompute_caps=7.0 7.5 8.0\nmin_driver=525.60.13\n")); err != nil || req.MinDriverCC12 != "" {
+		t.Errorf("without min_driver_cc12: %+v %v", req, err)
+	} else if err := CheckDriver(GPU{Name: "TITAN RTX", Driver: "520.61.05", Cap: "7.5"}, req); err == nil {
+		t.Error("without min_driver_cc12: a driver below min_driver passes")
+	}
+
+	// The Windows bundle's (fetch-llama): PTX from 5.0, with its own driver minimum.
+	win := "backend=cuda\ncuda_version=12.4\nmin_driver=527.41\nmin_driver_ptx=551.78\nmin_driver_cc12=570.65\ncompute_caps=8.6 8.9\nptx_from=5.0\n"
+	req, err = ReqFromBuildInfo(strings.NewReader(win))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.PTXFrom != "5.0" || req.MinDriverPTX != "551.78" || req.MinDriver != "527.41" || strings.Join(req.Native, " ") != "8.6 8.9" {
+		t.Fatalf("Windows BUILD-INFO: got %+v", req)
+	}
+	if _, err := ReqFromBuildInfo(strings.NewReader(strings.Replace(win, "min_driver_ptx=551.78\n", "", 1))); err == nil {
+		t.Error("PTX without its driver minimum: no error")
+	}
+}
+
+// CheckDriver's refusals carry the driver found and the one needed, or the card's compute capability.
+func TestCheckDriverTyped(t *testing.T) {
+	var old *DriverTooOld
+	for _, c := range []struct{ drv, cap, need string }{
+		{"538.78", "7.5", "551.78"}, {"522.25", "8.6", "527.41"}, {"566.36", "12.0", "570.65"}, {"522.25", "7.5", "551.78"}, {"540.00", "12.0", "570.65"},
+	} {
+		if err := CheckDriver(GPU{Name: "x", Driver: c.drv, Cap: c.cap}, WindowsCUDA124); !errors.As(err, &old) || old.Have != c.drv || old.Need != c.need {
+			t.Errorf("%s on %s: %v (%+v)", c.cap, c.drv, err, old)
+		}
+	}
+	var unsupported *CapUnsupported
+	if err := CheckDriver(GPU{Name: "GTX 780", Driver: "566.36", Cap: "3.5"}, WindowsCUDA124); !errors.As(err, &unsupported) || unsupported.Cap != "3.5" {
+		t.Errorf("GTX 780: %v", err)
+	}
+	if err := CheckDriverVersion("527.40", WindowsCUDA124); !errors.As(err, &old) || old.Need != "527.41" {
+		t.Errorf("CheckDriverVersion below: %v", err)
+	}
+	if err := CheckDriverVersion("538.78", WindowsCUDA124); err != nil {
+		t.Errorf("CheckDriverVersion: %v", err)
+	}
+}
+
+func TestReadDriver(t *testing.T) {
+	ctx := context.Background()
+	q := "--query-gpu=driver_version,compute_cap,name"
+	d, err := ReadDriver(ctx, fakeSMI{q: {out: "538.78, 8.6, NVIDIA GeForce RTX 3090\r\n538.78, 7.5, NVIDIA TITAN RTX\r\n"}})
+	if err != nil || d.Version != "538.78" || strings.Join(d.Caps, " ") != "8.6 7.5" || d.Names[1] != "NVIDIA TITAN RTX" || d.SameCap() != "" {
+		t.Errorf("two cards: %+v %v", d, err)
+	}
+	if d, _ := ReadDriver(ctx, fakeSMI{q: {out: "538.78, 7.5, A\n538.78, 7.5, B\n"}}); d.SameCap() != "7.5" {
+		t.Errorf("alike cards: %+v", d)
+	}
+	// A driver too old to know compute_cap still gives its version.
+	old := fakeSMI{q: {err: errors.New(`Field "compute_cap" is not a valid field to query.`)}, "--query-gpu=driver_version": {out: "472.12\n"}}
+	if d, err := ReadDriver(ctx, old); err != nil || d.Version != "472.12" || len(d.Caps) != 0 || d.SameCap() != "" {
+		t.Errorf("old driver: %+v %v", d, err)
+	}
+	for name, smi := range map[string]fakeSMI{
+		"no nvidia-smi":  {q: {err: ErrNoSMI}},
+		"failed":         {q: {err: errors.New("Failed to initialize NVML")}, "--query-gpu=driver_version": {err: errors.New("x")}},
+		"two versions":   {q: {out: "538.78, 8.6, A\n551.86, 8.6, B\n"}},
+		"not a version":  {q: {out: "[N/A], 8.6, A\n"}},
+		"too few fields": {q: {out: "538.78\n"}},
+		"no GPU":         {q: {out: "\n"}},
+	} {
+		if d, err := ReadDriver(ctx, smi); err == nil {
+			t.Errorf("%s: %+v, want an error", name, d)
+		}
 	}
 }

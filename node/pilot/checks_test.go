@@ -209,7 +209,7 @@ func refused(t *testing.T, r *rig, reason, says string) {
 	t.Helper()
 	res := wait(t, r.run(context.Background()), 15*time.Second)
 	code := 1
-	if (reason == ReasonSlow || reason == ReasonGPUMemory) && canPostpone {
+	if (reason == ReasonSlow || reason == ReasonGPUMemory || reason == ReasonDriver) && canPostpone {
 		code = 0 // the task is postponed (TestSlowPostpones, TestOutOfMemoryPostpones)
 	}
 	if res.Reason != reason || res.Code != code {
@@ -662,6 +662,19 @@ printf 'Available devices:\n  CUDA0: NVIDIA GeForce RTX 4080 (16375 MiB, 15800 M
 		t.Errorf("engine log %q", out.String())
 	}
 	out.Reset()
+	// ggml's line for the device gives its compute capability; another device's does not.
+	withCap := script("cap", `echo "ggml_cuda_init: found 1 CUDA devices (Total VRAM: 24217 MiB):" >&2
+echo "  Device 0: NVIDIA TITAN RTX, compute capability 7.5, VMM: yes, VRAM: 24217 MiB" >&2
+echo "  Device 1: NVIDIA GeForce RTX 3090, compute capability 8.6, VMM: yes, VRAM: 24135 MiB" >&2
+printf 'Available devices:\n  CUDA0: NVIDIA TITAN RTX (24217 MiB, 23900 MiB free)\n'
+`)
+	if d, err := listDevices(context.Background(), withCap, setup.CUDA, nil, nil); err != nil || d.Cap != "7.5" || d.Desc != "NVIDIA TITAN RTX" {
+		t.Errorf("with ggml's device line: %+v %v", d, err)
+	}
+	if c := cudaCap([]byte("  Device 1: X, compute capability 8.6, VMM: yes\n"), "CUDA0"); c != "" {
+		t.Errorf("another device's line: %q", c)
+	}
+	out.Reset()
 	bad := script("bad", `echo "/home/alice/boinc/projects/x/llama-server: error while loading shared libraries" >&2; exit 127
 `)
 	_, err := listDevices(context.Background(), bad, setup.CUDA, nil, &out)
@@ -966,5 +979,89 @@ func TestAttrMiB(t *testing.T) {
 		if mib, ok := attrMiB(a, c.name); mib != c.mib || ok != c.ok {
 			t.Errorf("%s: %d %v", c.name, mib, ok)
 		}
+	}
+}
+
+// The engine bundles' BUILD-INFO, as fetch-llama (Windows: native code and PTX) and scripts/build-llama.sh
+// (Linux: native code only) write them.
+const (
+	windowsBuildInfo  = "backend=cuda\ncuda_version=12.4\nmin_driver=527.41\nmin_driver_ptx=551.78\nmin_driver_cc12=570.65\ncompute_caps=8.6 8.9\nptx_from=5.0\n"
+	linuxOldBuildInfo = "backend=cuda\ncuda_version=12.8\ncompute_caps=7.0 7.5 8.0\nmin_driver=525.60.13\nmin_driver_cc12=570.26\n"
+)
+
+// The NVIDIA driver against the engine bundle's requirement (driver.go): a driver below it refuses before
+// the engine starts, naming the driver found and the one needed, and postpones the task; a driver that
+// cannot be read, or a bundle that names no requirement, goes on as before. On a machine with several
+// cards the assigned card's compute capability is the engine listing's.
+func TestDriverCheck(t *testing.T) {
+	titan := Device{Name: "CUDA0", Desc: "NVIDIA TITAN RTX", TotalMiB: 24217, FreeMiB: 23900}
+	for _, c := range []struct {
+		name   string
+		info   string // the bundle's BUILD-INFO; "" = none
+		drv    setup.Driver
+		drvErr error
+		cap    string // the engine listing's compute capability for the card
+		listed bool   // false: the engine lists no GPU (CUDA did not start)
+		says   string // the refusal; "" = it serves
+	}{
+		{"PTX card below the PTX floor", windowsBuildInfo, setup.Driver{Version: "538.78", Caps: []string{"7.5"}, Names: []string{"NVIDIA TITAN RTX"}}, nil, "7.5", true,
+			"AIs@home could not use this GPU (NVIDIA TITAN RTX): its NVIDIA driver 538.78 is too old, and AIs@home needs 551.78 or newer for this card."},
+		{"PTX card at the floor", windowsBuildInfo, setup.Driver{Version: "551.78", Caps: []string{"7.5"}}, nil, "7.5", true, ""},
+		{"native card on the same driver", windowsBuildInfo, setup.Driver{Version: "538.78", Caps: []string{"8.6"}}, nil, "8.6", true, ""},
+		{"driver unknown", windowsBuildInfo, setup.Driver{}, errors.New("nvidia-smi not found"), "7.5", true, ""},
+		{"no requirement in the bundle", "", setup.Driver{Version: "450.80.02", Caps: []string{"7.5"}}, nil, "7.5", true, ""},
+		// Two cards: the assigned one is the engine's (CUDA order), whatever nvidia-smi's order.
+		{"two cards, the PTX one assigned", windowsBuildInfo, setup.Driver{Version: "538.78", Caps: []string{"8.6", "7.5"}, Names: []string{"NVIDIA GeForce RTX 3090", "NVIDIA TITAN RTX"}}, nil, "7.5", true,
+			"needs 551.78 or newer"},
+		{"two cards, the native one assigned", windowsBuildInfo, setup.Driver{Version: "538.78", Caps: []string{"7.5", "8.6"}}, nil, "8.6", true, ""},
+		// Without the engine's word, nvidia-smi's only when every card has it; else the floor for every card.
+		{"cap from nvidia-smi, cards alike", windowsBuildInfo, setup.Driver{Version: "538.78", Caps: []string{"7.5", "7.5"}}, nil, "", true, "needs 551.78 or newer"},
+		{"cap unknown, cards differ", windowsBuildInfo, setup.Driver{Version: "538.78", Caps: []string{"8.6", "7.5"}}, nil, "", true, ""},
+		{"cap unknown, below every card's floor", windowsBuildInfo, setup.Driver{Version: "522.25", Caps: []string{"8.6", "7.5"}}, nil, "", true, "its NVIDIA driver 522.25 is too old, and AIs@home needs 527.41 or newer"},
+		// CUDA does not start under a driver below the floor for every card: the driver is named, not the listing.
+		{"too old to list", linuxOldBuildInfo, setup.Driver{Version: "470.256.02", Names: []string{"Tesla V100-SXM2-32GB"}}, nil, "", false,
+			"AIs@home could not use this GPU (Tesla V100-SXM2-32GB): its NVIDIA driver 470.256.02 is too old, and AIs@home needs 525.60.13 or newer for this card."},
+		{"no code for the card", linuxOldBuildInfo, setup.Driver{Version: "570.172.08", Caps: []string{"6.1"}}, nil, "6.1", true,
+			"it has compute capability 6.1, and the engine this task brought supports 7.0, 7.5 and 8.0 only."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.o.IdleExit = 200 * time.Millisecond
+			if c.info != "" {
+				os.WriteFile(filepath.Join(r.slot, "BUILD-INFO"), []byte(c.info), 0o644)
+			}
+			r.dev = titan
+			r.dev.Cap = c.cap
+			var asked atomic.Int32
+			r.d.Driver = func(context.Context) (setup.Driver, error) { asked.Add(1); return c.drv, c.drvErr }
+			if !c.listed {
+				r.d.Devices = func(context.Context, engine.Command) (Device, error) { return Device{}, errNoGPU }
+			}
+			if c.says == "" {
+				if res := wait(t, r.run(context.Background()), 15*time.Second); res.Reason != ReasonIdle {
+					t.Fatalf("result %+v, want it to serve; log:\n%s", res, r.logs())
+				}
+				select {
+				case <-r.gw.ready:
+				default:
+					t.Errorf("the pilot never connected; log:\n%s", r.logs())
+				}
+			} else {
+				refused(t, r, ReasonDriver, c.says)
+				if r.eng.port != 0 || r.speedRuns.Load() != 0 {
+					t.Errorf("the engine started (port %d) or the speed test ran (%d)", r.eng.port, r.speedRuns.Load())
+				}
+				if s := r.summary(); canPostpone && !strings.Contains(s.Error, "The task is postponed") {
+					t.Errorf("summary %+v", s)
+				}
+			}
+			if want := int32(1); c.info == "" {
+				if asked.Load() != 0 {
+					t.Error("nvidia-smi was asked for a bundle with no requirement")
+				}
+			} else if asked.Load() != want {
+				t.Errorf("nvidia-smi asked %d times", asked.Load())
+			}
+		})
 	}
 }
