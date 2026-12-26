@@ -1,12 +1,16 @@
 // Command account-harness serves the gateway's account page with made-up accounts, for the browser test
 // in e2e/browser (test_account_page.py). The gateway, its page and its forms are the real code; GitHub
 // sign-in, the BOINC connector and the engines behind the nodes are stand-ins, and the credit is a
-// ledger file written here. The accounts, by the state the test opens:
+// ledger file written here. The connected nodes work: a made-up science project's requests are in flight on
+// them (and one request of a person on the installer node), after a first round that gave them a speed; one
+// BOINC computer of "many" (504) serves a model nobody asks for and stays idle. The accounts, by the state the
+// test opens:
 //
 //	new         signed in, nothing yet: no node, no BOINC account
 //	linked      linked to a BOINC user, no BOINC task yet
 //	two         a username, a contact address, two API keys, and two BOINC computers with tasks and credit
 //	many        three installer nodes (one connected) and six BOINC computers
+//	boinconly   a BOINC computer and no installer node
 //	waitlisted  on the waitlist
 //
 //	account-harness -dir <empty folder>
@@ -46,7 +50,12 @@ import (
 const connectorKey = "harness-connector-key-0123456789abcdef"
 
 // The accounts: the state's name and its GitHub id (the account is "gh:<id>").
-var states = map[string]int{"new": 10, "linked": 11, "two": 12, "many": 13, "waitlisted": 14}
+var states = map[string]int{"new": 10, "linked": 11, "two": 12, "many": 13, "waitlisted": 14, "boinconly": 15}
+
+const (
+	projectKey = "harness-project-key-0123456789abcdefghij"
+	task       = "t7-F01" // the science task the nodes work on
+)
 
 type harness struct {
 	base   string
@@ -69,11 +78,7 @@ func main() {
 	h := &harness{base: "http://" + ln.Addr().String(), ctx: ctx, log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
 	gh := fakeGitHub()
 	defer gh.Close()
-	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/health" { // llama-server's /health; nothing is asked of these nodes
-			http.Error(w, "the harness has no engine", http.StatusNotImplemented)
-		}
-	}))
+	engine := httptest.NewServer(http.HandlerFunc(serveEngine))
 	defer engine.Close()
 	h.engine = engine.URL
 
@@ -93,6 +98,8 @@ func main() {
 		_, err := h.store.AddKey(two, 3, now, nil)
 		must(err)
 	}
+	manyKey, err := h.store.AddKey(many, 3, now, nil)
+	must(err)
 	var nodes [][2]string // an installer node's id and token
 	for _, name := range []string{"basement-server", "workstation", ""} {
 		token, id, err := h.store.AddNode(many, name, now.Add(-9*24*time.Hour), nil)
@@ -107,6 +114,9 @@ func main() {
 			GitHubClientID: "gh-id", GitHubClientSecret: "gh-secret", ChatURL: h.base + "/chat",
 			Limits:        gateway.UserLimits{TokensPerDay: 5_000_000},
 			GitHubAuthURL: gh.URL + "/authorize", GitHubTokenURL: gh.URL + "/token", GitHubUserURL: gh.URL + "/user"},
+		Projects: []gateway.Project{{ID: "prove2me", KeySHA256: []string{sha(projectKey)}, AgentOK: true, PublicQueue: true,
+			Page: "/science/prove2me/", PageAnchor: "leaf"}},
+		QueueTimeoutSec: 20,
 		Connectors: []gateway.Connector{{ID: "boinc", KeySHA256: []string{sha(connectorKey)}, MaxPilots: 50, CreditHoldMinutes: 360,
 			Accounts: &gateway.ConnectorAccounts{Name: "BOINC", AttachURL: "https://boinc.example.org/proj/",
 				AttachCommand: "boinccmd --project_attach {url} {key}", AddressDomain: "nomail.example.org"}}},
@@ -120,7 +130,7 @@ func main() {
 		sessions[name] = h.signIn(id)
 	}
 	// The linked accounts claim their BOINC user with its account key, and the connector answers.
-	for name, user := range map[string]string{"linked": "211", "two": "218", "many": "305"} {
+	for name, user := range map[string]string{"linked": "211", "two": "218", "many": "305", "boinconly": "330"} {
 		h.form(sessions[name], "/account/connectors/boinc/claim", url.Values{"key": {strings.Repeat("0f", 16)}})
 		var l struct {
 			Requests []struct{ ID string } `json:"requests"`
@@ -134,22 +144,24 @@ func main() {
 	// Their BOINC tasks (pilots): ended ones first, so that the connected ones are the newest of their computers.
 	rtx4090 := protocol.ReportedHost{PlanClass: "cuda_std", GPUs: []protocol.ReportedGPU{{Type: "nvidia", Model: "NVIDIA GeForce RTX 4090", Count: 1, VRAMMiB: 24564}}}
 	rtx4080 := protocol.ReportedHost{PlanClass: "cuda_std", GPUs: []protocol.ReportedGPU{{Type: "nvidia", Model: "NVIDIA GeForce RTX 4080", Count: 1, VRAMMiB: 16376}}}
-	h.task("218", "412", rtx4090, false)
-	h.task("218", "415", rtx4080, false)
-	h.task("218", "412", rtx4090, false)
-	h.task("218", "412", rtx4090, true)
+	h.task("218", "412", rtx4090, "")
+	h.task("218", "415", rtx4080, "")
+	h.task("218", "412", rtx4090, "")
+	h.task("218", "412", rtx4090, "deep")
+	h.task("330", "640", rtx4080, "deep")
 	for i, host := range []string{"501", "502", "503", "504", "505", "506"} {
 		card := rtx4080
 		if i%2 == 0 {
 			card = rtx4090
 		}
-		h.task("305", host, card, i < 4)
+		h.task("305", host, card, []string{"deep", "deep", "deep", "idle", "", ""}[i])
 	}
 	// One of the installer nodes is connected.
 	go node.New(node.Config{NodeID: nodes[0][0], Token: nodes[0][1], GatewayURL: "ws" + strings.TrimPrefix(h.base, "http") + "/v1/node/connect",
 		Upstream: h.engine, HealthInterval: 100 * time.Millisecond,
-		Models: []protocol.ModelInfo{{Name: "qwen3.8-27b-q4", Roles: []string{"deep"}, Slots: 1, Ctx: 32768}}}, h.log).Run(ctx)
-	h.wait("the nodes to connect", func() bool { return g.NodeCount() == 6 })
+		Models: []protocol.ModelInfo{{Name: "qwen3.8-27b-q4", Roles: []string{"deep"}, Slots: 2, Ctx: 32768}}}, h.log).Run(ctx)
+	h.wait("the nodes to connect", func() bool { return g.NodeCount() == 7 })
+	h.work(sessions, manyKey)
 
 	must(json.NewEncoder(os.Stdout).Encode(map[string]any{"base": h.base, "sessions": sessions}))
 	<-ctx.Done()
@@ -294,19 +306,118 @@ func (h *harness) wait(what string, cond func() bool) {
 	}
 }
 
-// task makes a BOINC task (a pilot) of user on computer host, which the connector reports as card. running:
-// a node agent serves with its credential until the harness stops; otherwise it ends as reported back.
-func (h *harness) task(user, host string, card protocol.ReportedHost, running bool) {
+// serveEngine is the nodes' stand-in engine: a streamed answer of 30 tokens in about a second, or, for a request
+// that says "long", one that goes on (a token every 2 seconds) until the harness stops.
+func serveEngine(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/health" { // llama-server's /health
+		return
+	}
+	body, _ := io.ReadAll(r.Body)
+	n, delay := 30, 35*time.Millisecond
+	if bytes.Contains(body, []byte("long")) {
+		n, delay = 1800, 2*time.Second
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	for i := range n {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(delay):
+		}
+		fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"t%d \"},\"finish_reason\":null}]}\n\n", i)
+		w.(http.Flusher).Flush()
+	}
+	fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":%d}}\n\ndata: [DONE]\n\n", n)
+}
+
+// ask sends one streamed chat request with key and returns when it has ended.
+func (h *harness) ask(key, content string, headers map[string]string) {
+	raw, _ := json.Marshal(map[string]any{"model": "deep", "stream": true, "messages": []any{map[string]any{"role": "user", "content": content}}})
+	req, _ := http.NewRequestWithContext(h.ctx, "POST", h.base+"/v1/chat/completions", bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return // the harness is stopping
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+}
+
+// work puts the nodes to work: the science project's running task, then two rounds of requests that fill
+// every slot of the nodes that serve "deep" (a person's request with the installer node's own account's key,
+// which goes to that node first, and six of the project's): a short round, so that each node has a speed,
+// and one that stays in flight.
+func (h *harness) work(sessions map[string]string, manyKey string) {
+	science := func(method, path string, body any) {
+		raw, _ := json.Marshal(body)
+		req, _ := http.NewRequest(method, h.base+"/v1/projects/prove2me/tasks"+path, bytes.NewReader(raw))
+		req.Header.Set("Authorization", "Bearer "+projectKey)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		must(err)
+		defer resp.Body.Close()
+		if resp.StatusCode/100 != 2 {
+			raw, _ := io.ReadAll(resp.Body)
+			log.Fatalf("%s tasks%s: HTTP %d: %s", method, path, resp.StatusCode, raw)
+		}
+	}
+	science("POST", "", map[string]any{"id": task, "kind": "other", "title": "prove2me t7 F01 (open)", "created_by": "harness",
+		"spec": map[string]any{"trial": "t7", "leaf": "F01", "group": "open", "theorem": "Harness.sum_comm", "selection": "2026-01-01",
+			"v5": map[string]any{"role": "skeleton", "gen": 1, "task": task}}})
+	science("POST", "/claim", map[string]any{"worker": "harness-runner", "task": task, "lease_seconds": 3600})
+	// live is what an account's nodes do now, as its page's refresh reads it.
+	live := func(state string) string {
+		req, _ := http.NewRequest("GET", h.base+"/account/nodes/live", nil)
+		req.Header.Set("Cookie", sessions[state])
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		resp, err := http.DefaultClient.Do(req)
+		must(err)
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return string(raw)
+	}
+	round := func(content string, wait bool) {
+		done := make(chan struct{}, 7)
+		send := func(key string, headers map[string]string) {
+			go func() { h.ask(key, content, headers); done <- struct{}{} }()
+		}
+		send(manyKey, nil)
+		h.wait("the person's request to reach the installer node", func() bool { return strings.Contains(live("many"), `"people"`) })
+		for range 6 {
+			send(projectKey, map[string]string{"X-Aisathome-Task": task})
+		}
+		h.wait("every node to be at work", func() bool {
+			return strings.Count(live("many"), `"science"`) == 4 && strings.Contains(live("two"), `"science"`) && strings.Contains(live("boinconly"), `"science"`)
+		})
+		for i := 0; wait && i < 7; i++ {
+			<-done
+		}
+	}
+	round("a short question", true)
+	round("a long question", false)
+}
+
+// task makes a BOINC task (a pilot) of user on computer host, which the connector reports as card. serves:
+// the role a node agent serves with its credential until the harness stops ("deep" is what requests ask for,
+// anything else leaves it idle); "": it ends as reported back.
+func (h *harness) task(user, host string, card protocol.ReportedHost, serves string) {
 	var made protocol.NewPilot
 	h.connector("POST", "/pilots", map[string]any{"deadline": time.Now().Add(4 * time.Hour)}, &made)
 	id := made.Pilot.ID
 	h.connector("POST", "/pilots/"+id+"/bind", map[string]any{"user": user, "host": host}, nil)
 	h.connector("POST", "/pilots/"+id+"/reported-host", card, nil)
-	if !running {
+	if serves == "" {
 		h.connector("POST", "/pilots/"+id+"/reported", map[string]any{"outcome": protocol.OutcomeSuccess}, nil)
 		return
 	}
+	model := protocol.ModelInfo{Name: "qwen3.8-27b-q4", Roles: []string{serves}, Slots: 1, Ctx: 32768}
+	if serves != "deep" {
+		model.Name = "another-model"
+	}
 	go node.New(node.Config{Token: made.Credential, GatewayURL: "ws" + strings.TrimPrefix(h.base, "http") + "/v1/node/connect",
-		Upstream: h.engine, HealthInterval: 100 * time.Millisecond,
-		Models: []protocol.ModelInfo{{Name: "qwen3.8-27b-q4", Roles: []string{"deep"}, Slots: 1, Ctx: 32768}}}, h.log).Run(h.ctx)
+		Upstream: h.engine, HealthInterval: 100 * time.Millisecond, Models: []protocol.ModelInfo{model}}, h.log).Run(h.ctx)
 }

@@ -46,6 +46,8 @@ const (
 	tabUse        = "use"        // usage, the chat, where requests run, API keys
 	tabAccount    = "account"    // username, email notices, sign-in and linked accounts, sign out
 
+	accountLivePath = "/account/nodes/live" // what the account's nodes do now (assets/account-live.js asks it)
+
 	accountContact     = "/account?tab=account#contact"
 	accountContactNone = "/account?tab=account&contact=none#contact"
 )
@@ -99,6 +101,29 @@ func (g *Gateway) accountRoutes(rt *routes.Table) {
 	rt.Handle("POST /account/keys/revoke", routes.AccountForm, g.handleKeyRevoke)
 	rt.Handle("POST /account/nodes", routes.AccountForm, g.handleNodeCreate)
 	rt.Handle("POST /account/nodes/revoke", routes.AccountForm, g.handleNodeRevoke)
+	// What the signed-in account's own nodes do now, for the refresh of the page's table (account-live.js):
+	// its rows' status, work and speed as the page itself shows them (liveView), and nothing else. A read
+	// with the session cookie, so only from this site's own pages; never cached, and no CORS header, so no
+	// other origin can read it. The path is accountLivePath, spelled out.
+	rt.Handle("GET /account/nodes/live", routes.Open, func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Type", "application/json")
+		h.Set("Cache-Control", "no-store")
+		h.Set("X-Content-Type-Options", "nosniff")
+		var d pageData
+		if id, ok := g.session(r); ok {
+			d = g.accountData(id)
+		}
+		status, body := http.StatusOK, any(d.live())
+		switch {
+		case !d.SignedIn:
+			status, body = http.StatusUnauthorized, map[string]string{"error": "not signed in"}
+		case !g.sameOrigin(r) || !d.showsNodes():
+			status, body = http.StatusForbidden, map[string]string{"error": "not available"}
+		}
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(body)
+	})
 	rt.Handle("POST /account/nodes/pref", routes.AccountForm, g.handleNodePref)
 	rt.Handle("POST /account/nodes/confirm", routes.AccountForm, g.handleNodeConfirm, routes.RedirectTo(g.acfg.PublicURL+"/account#nodes"))
 	rt.Handle("POST /account/username", routes.AccountForm, g.handleUsername)
@@ -519,12 +544,17 @@ func (g *Gateway) accountData(id string) pageData {
 	for _, n := range a.Nodes {
 		c := g.credit.node(n.ID)
 		version, proto := g.nodeVersion(id, n.ID)
-		work, speed := g.nodeWorkView(id, n.ID)
-		d.Nodes = append(d.Nodes, nodeRow{ID: n.ID, Name: n.Name, Created: n.Created, Status: g.nodeStatus(id, n.ID),
+		work := g.nodeWorkView(id, n.ID)
+		row := nodeRow{ID: n.ID, Name: n.Name, Created: n.Created, Status: g.nodeStatus(id, n.ID),
 			Version: version, Protocol: proto, CreditToday: fmtCredit(c.TodayAt(now)), CreditTotal: fmtCredit(c.total()),
-			Work: work, Speed: speed, Chat: g.chatView(id, n.ID), Unconfirmed: n.unconfirmed(), Confirmed: n.Confirmed})
+			Work: work.Work, Speed: work.speedText(), Chat: g.chatView(id, n.ID), Unconfirmed: n.unconfirmed(), Confirmed: n.Confirmed}
+		row.Live = liveRow{Key: n.ID, Status: row.Status, Badge: row.Status}
+		row.Live.add(work)
+		d.Nodes = append(d.Nodes, row)
 		if n.unconfirmed() {
 			d.Unconfirmed++
+		} else {
+			d.OwnNodes++
 		}
 		if s := d.Nodes[len(d.Nodes)-1].Status; s == nodeOnline || s == nodeBusy || s == nodeProbation {
 			d.NodeWorking++
@@ -558,6 +588,7 @@ func (g *Gateway) accountData(id string) pageData {
 		}
 	}
 	d.NodeTotal = len(d.Nodes) + len(d.Hosts)
+	d.sumSpeed()
 	return d
 }
 
@@ -712,6 +743,9 @@ type pageData struct {
 	// Nodes; NodeTotal counts both, NodeWorking those that serve now.
 	Hosts                  []hostRow
 	NodeTotal, NodeWorking int
+	NodeSpeed              string // the connected nodes' speeds added up (sumSpeed), "" when none has one
+	OwnNodes               int    // installer nodes that are the account's own for routing (route.own)
+	Live                   bool   // the page loads the script that refreshes the table (accountLive)
 	Unconfirmed            int    // linked nodes waiting for "This is my machine"
 	NewNode                string // a new node token, shown once
 	NewNodeID              string
@@ -760,6 +794,29 @@ type nodeRow struct {
 	// Confirmed: when they did.
 	Unconfirmed bool
 	Confirmed   *time.Time
+	Live        liveRow // its status, work and speed as the table's columns and the refresh show them
+}
+
+// showsNodes reports whether the account's page has the table of nodes at all: an active account's
+// Contribute tab, and a waitlisted account's page once it has a BOINC computer.
+func (d *pageData) showsNodes() bool {
+	return d.SignedIn && (d.Account.Status == StatusActive || (d.Account.Status == StatusWaitlisted && len(d.Hosts) > 0))
+}
+
+// accountLive reports whether this answer loads the refresh script: only a plain load of the page with
+// the table of nodes on it, and never one that shows a secret once (a new key or node token, which
+// replace the page, or a BOINC password on its card).
+func accountLive(r *http.Request, status int, d *pageData) bool {
+	if r.Method != http.MethodGet || status != http.StatusOK || d.NewKey != "" || d.NewNode != "" || d.Error != "" ||
+		d.NodeTotal == 0 || !d.showsNodes() || (d.Account.Status == StatusActive && d.Tab != tabContribute) {
+		return false
+	}
+	for _, c := range d.Connectors {
+		if slices.ContainsFunc(c.Links, func(l linkRow) bool { return l.Password != "" }) {
+			return false
+		}
+	}
+	return true
 }
 
 // createToken ties a "create a key" form to the account's KeySeq (see AccountStore.AddKey).
@@ -827,11 +884,24 @@ func (g *Gateway) accountPage(w http.ResponseWriter, r *http.Request, status int
 			d.Copy = d.Copy || (l.Key != "" && (!tabbed || d.Tab == tabContribute))
 		}
 	}
+	d.Head = accountStyle
 	switch {
 	case d.NewKey != "" || d.NewNode != "":
-		csp += secretScriptSrc // the Copy button
+		csp += "; script-src " + secretScriptSrc // the Copy button
 	case d.Copy && d.SignedIn:
-		csp += copyScriptSrc // the attach command's Copy button; every other account page runs no script
+		csp += "; script-src " + copyScriptSrc // the attach command's Copy button
+	}
+	// The table's refresh: one file of this gateway, named in full (its content hash is in its name), so
+	// the page can load that file and no other script from this or any origin. Every other account page
+	// runs no script but the two Copy buttons' above.
+	if d.Live = accountLive(r, status, &d); d.Live {
+		src := g.acfg.PublicURL + assetURL("account-live.js")
+		if d.Head += accountLiveTag; d.Copy {
+			csp += " " + src
+		} else {
+			csp += "; script-src " + src
+		}
+		csp += "; connect-src " + g.acfg.PublicURL + accountLivePath // its one request
 	}
 	w.Header().Set("Content-Security-Policy", csp)
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -859,8 +929,9 @@ func (g *Gateway) formTargets() string {
 }
 
 var accountTmpl = newPage("account", template.FuncMap{
-	"day": func(t time.Time) string { return t.Format("2006-01-02") },
-	"num": fmtCount,
+	"day":     func(t time.Time) string { return t.Format("2006-01-02") },
+	"num":     fmtCount,
+	"summary": liveSummary,
 	"secretView": func(title, secret string) map[string]string {
 		return map[string]string{"Title": title, "Secret": secret}
 	},
@@ -943,10 +1014,13 @@ below and see your BOINC computers. The chat, the API and keys open when your ac
 <form class="form" method="post" action="/account/nodes/pref"><input type="hidden" name="form" value="where"><fieldset class="field"><legend class="sr-only">Where your chats and API requests run</legend>
 <label class="check"><input type="radio" name="pref" value="any"{{if eq .Account.NodePref "any"}} checked{{end}}><span>Any node</span></label>
 <label class="check"><input type="radio" name="pref" value=""{{if eq .Account.NodePref ""}} checked{{end}}><span>My nodes first, then any</span></label>
-<label class="check"><input type="radio" name="pref" value="only"{{if eq .Account.NodePref "only"}} checked{{end}}><span>Only my nodes</span></label></fieldset>
+<label class="check"><input type="radio" name="pref" value="only"{{if eq .Account.NodePref "only"}} checked{{end}}{{if not .OwnNodes}} aria-describedby="only-warning"{{end}}><span>Only my nodes</span></label>
+{{if not .OwnNodes}}<p class="hint" id="only-warning" data-only-warning>{{if eq .Account.NodePref "only"}}<strong>{{if .NodeTotal}}None of your nodes counts as yours here, so your requests cannot be answered.{{else}}You have no nodes, so your requests cannot be answered.{{end}}</strong>
+{{else}}With Only my nodes, your requests would not be answered: {{if .NodeTotal}}none of your nodes counts as yours here{{else}}you have no nodes{{end}}.{{end}}</p>{{end}}</fieldset>
 <div class="actions"><button class="btn ghost">Save</button></div></form>
-<p class="hint">For your chats and all your API keys, with or without tools.{{if and (eq .Account.NodePref "only") (not .Nodes)}}
-<strong>You have no nodes, so your requests cannot be answered.</strong>{{end}} Anything that looks like personal data goes only to your own nodes.</p></div>
+<p class="hint">For your chats and all your API keys, with or without tools. Anything that looks like personal data goes only to your own nodes.</p>
+<p class="hint" data-my-nodes>“My nodes” are the installer nodes on the <a href="/account#nodes">Contribute tab</a> that you added with a token, or linked with a code and confirmed as your machine{{if .OwnNodes}} (you have {{.OwnNodes}}){{end}}; a request waits for one that is online.
+BOINC computers do not count{{if .Hosts}}, yours neither{{end}}: BOINC says whose computer a task runs on, and the gateway cannot check that, so they get your requests only as any other volunteer's node would.</p></div>
 <div class="card" id="keys"><h3>API keys</h3>
 {{if .Account.Keys}}<div class="table-wrap"><table>{{range .Account.Keys}}<tr><td><code>{{.Prefix}}…</code></td><td class="mut">{{day .Created}}</td>
 <td class="end"><form method="post" action="/account/keys/revoke"><input type="hidden" name="prefix" value="{{.Prefix}}">
@@ -978,7 +1052,8 @@ are not checked, so approve every command an agent runs.</p></div></section>
 <p class="card moved" id="username-card" role="status">Your username is on the <a href="/account?tab=account#username-card">Account tab</a>.</p>
 <p class="card moved" id="contact" role="status">Email notices are on the <a href="/account?tab=account#contact">Account tab</a>.</p>
 {{template "terms-banner" .}}{{if .ServeAsk}}{{template "serve" .}}{{end}}
-{{if or .NodeTotal .CreditTotal}}<div class="card sum" id="summary">{{if .NodeTotal}}<p class="sum-nodes" data-nodes-working="{{.NodeWorking}}/{{.NodeTotal}}">{{if eq .NodeTotal 1}}Your node is {{if .NodeWorking}}working{{else}}not working now{{end}}{{else}}{{.NodeWorking}} of {{.NodeTotal}} nodes are working{{end}}</p>{{end}}
+{{if or .NodeTotal .CreditTotal}}<div class="card sum" id="summary">{{if .NodeTotal}}<div><p class="sum-nodes" data-nodes-working="{{.NodeWorking}}/{{.NodeTotal}}">{{summary .NodeWorking .NodeTotal}}</p>
+<p class="sum-speed" data-nodes-speed{{if not .NodeSpeed}} hidden{{end}}>Together about <strong data-speed-sum>{{.NodeSpeed}}</strong>: the working nodes' average speeds, added up.</p></div>{{end}}
 {{if .CreditTotal}}<dl class="stats"><div><dt>Credit today</dt><dd>{{.CreditToday}}</dd></div><div><dt>Credit in total</dt><dd>{{.CreditTotal}}</dd></div>
 <div><dt>Recent average a day</dt><dd>{{.CreditRAC}}</dd></div></dl>{{end}}</div>{{end}}
 {{template "nodes" .}}
@@ -1008,10 +1083,10 @@ See <a href="/about/privacy/">Privacy</a>.</p></div>{{end}}
 {{if .Unconfirmed}}<p class="card confirm" id="nodes-unconfirmed" role="status"><strong>{{if eq .Unconfirmed 1}}A node you linked with a code waits{{else}}{{.Unconfirmed}} nodes you linked with a code wait{{end}} for you to confirm that {{if eq .Unconfirmed 1}}it is your machine{{else}}they are your machines{{end}}</strong>
 (below). Until then {{if eq .Unconfirmed 1}}it gets{{else}}they get{{end}} none of your personal data.</p>{{end}}
 {{template "held-hosts" .}}
-{{if .NodeTotal}}<div class="table-wrap"><table class="nodes"><tr class="node-head"><th>Node</th><th>Status</th><th class="num">Credit today</th><th class="num">Credit total</th></tr>
-{{range .Nodes}}<tr class="node-main" data-node-id="{{.ID}}"><td>{{if .Name}}{{.Name}}{{else}}Node{{end}}<span class="sub">Installer{{if .Version}}, version <code>{{.Version}}</code>{{else if .Protocol}}, version unknown{{end}}</span></td>
-<td><span class="badge {{.Status}}">{{.Status}}</span></td><td class="num" data-label="Today">{{.CreditToday}}</td><td class="num" data-label="Total">{{.CreditTotal}}</td></tr>
-<tr class="node-now" data-node-now="{{.ID}}"><td colspan="4">{{if .Unconfirmed}}<span class="confirm" data-node-confirm><strong>Linked with a code: is this your machine?</strong> Until you confirm it,
+{{if .NodeTotal}}<div class="table-wrap"><table class="nodes"><tr class="node-head"><th>Node</th><th>Status</th><th>Working on now</th><th>Speed</th><th class="num">Credit today</th><th class="num">Credit total</th></tr>
+{{range .Nodes}}<tr class="node-main" data-node-id="{{.ID}}" data-live-row="{{.ID}}"><td>{{if .Name}}{{.Name}}{{else}}Node{{end}}<span class="sub">Installer{{if .Version}}, version <code>{{.Version}}</code>{{else if .Protocol}}, version unknown{{end}}</span></td>
+{{template "live" .Live}}<td class="num" data-label="Today">{{.CreditToday}}</td><td class="num" data-label="Total">{{.CreditTotal}}</td></tr>
+<tr class="node-now" data-node-now="{{.ID}}"><td colspan="6">{{if .Unconfirmed}}<span class="confirm" data-node-confirm><strong>Linked with a code: is this your machine?</strong> Until you confirm it,
 it is not one of your own nodes: it gets none of your personal data, and your own requests reach it only as they would a stranger's node.
 <form method="post" action="/account/nodes/confirm"><input type="hidden" name="id" value="{{.ID}}"><button class="btn secondary sm">This is my machine</button></form>
 If you did not set it up yourself, delete it.</span>{{end}}
@@ -1021,13 +1096,15 @@ If you did not set it up yourself, delete it.</span>{{end}}
 {{if .Protocol}}<span data-node-work><span class="mut">Working on now:</span> {{if .Work}}{{range $i, $w := .Work}}{{if $i}}; {{end}}{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Detail}} <span class="mut">({{.}})</span>{{end}}{{end}}{{else}}nothing{{end}}</span>{{end}}
 <details class="confirm-delete"><summary class="btn danger sm">Delete</summary><form method="post" action="/account/nodes/revoke"><input type="hidden" name="id" value="{{.ID}}">
 <span class="small">Its token stops working at once.</span> <button class="btn danger sm">Delete this node</button></form></details></details></td></tr>{{end}}
-{{range .Hosts}}<tr class="node-main" data-host="{{.Connector}}:{{.Host}}"><td>{{.Name}}<span class="sub">{{.Attached}}</span></td>
-<td><span class="badge {{.Badge}}">{{.Status}}</span>{{with .StatusNote}}<span class="sub">{{.}}</span>{{end}}</td><td class="num" data-label="Today">{{.CreditToday}}</td><td class="num" data-label="Total">{{.CreditTotal}}</td></tr>
-<tr class="node-now" data-host-now="{{.Connector}}:{{.Host}}"><td colspan="4"><details class="node-details"><summary>Details<span class="sr-only"> of {{.Name}}</span></summary>
+{{range .Hosts}}<tr class="node-main" data-host="{{.Connector}}:{{.Host}}" data-live-row="{{.Connector}}:{{.Host}}"><td>{{.Name}}<span class="sub">{{.Attached}}</span></td>
+{{template "live" .Live}}<td class="num" data-label="Today">{{.CreditToday}}</td><td class="num" data-label="Total">{{.CreditTotal}}</td></tr>
+<tr class="node-now" data-host-now="{{.Connector}}:{{.Host}}"><td colspan="6"><details class="node-details"><summary>Details<span class="sr-only"> of {{.Name}}</span></summary>
 {{if .Tasks}}<div class="table-wrap" data-tasks><table><tr><th>{{.Via}} task</th><th>State</th><th>Started (UTC)</th><th class="num">Served</th><th class="num">Answers</th><th class="num">Credit</th></tr>
 {{range .Tasks}}{{template "pilot-row" .}}{{end}}</table></div>{{else}}<span class="mut small">None of your latest {{.Via}} tasks ran on it.</span>{{end}}
 <span class="mut small" data-pilot-credit-hint>A {{.Via}} task runs your GPU as a node until it ends. Its credit is final {{.CreditHold}} after that: {{.Via}} grants it then, and it counts in your credit here and, if you set a username, on the leaderboard.</span></details></td></tr>{{end}}</table></div>
-<p class="hint">As of this page load. The credit of a BOINC computer counts its tasks once their credit is final. Requests from people show as chat or API requests only, never what they asked.</p>
+<p class="hint"><span data-live-state role="status">As of this page load.</span>{{if .Live}} <span data-live-how>Status, work and speed refresh every 15 seconds while this tab is in view; credit and Details at a reload.</span>{{end}}
+Speed is a node's average output tokens per second over its last answers (at most 50; for a BOINC computer, those of its running task), as the gateway timed them: an average, not a live meter.
+Requests from people show only as a count of chat or API requests: never what was asked or answered, nor who asked. The credit of a BOINC computer counts its tasks once their credit is final.</p>
 {{if not .ProbationEnd.IsZero}}<p class="hint">Probation (chats only, no agents) until {{day .ProbationEnd}}.</p>{{end}}
 {{else}}<p class="mut">No nodes yet.</p>{{end}}
 {{if eq .Account.Status "active"}}{{if .NodesClosed}}<p class="mut">New nodes are not being accepted right now.</p>
@@ -1037,6 +1114,9 @@ If you did not set it up yourself, delete it.</span>{{end}}
 <div class="field"><label for="nodename">Name for a new installer node (optional, only you see it)</label>
 <div class="row"><input id="nodename" name="name" maxlength="40"><button class="btn secondary">Add a node</button></div></div>
 {{template "terms-on-create" .}}</form>{{end}}{{end}}</div>{{end}}
+{{define "live"}}<td data-live-status><span class="badge {{.Badge}}">{{.Status}}</span>{{with .Note}}<span class="sub">{{.}}</span>{{end}}</td>
+<td class="live-work" data-live-work data-label="Working on now">{{if not .Connected}}—{{else if or .Science .People}}{{range $i, $w := .Science}}{{if $i}}; {{end}}{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Detail}} <span class="mut">({{.}})</span>{{end}}{{end}}{{if and .Science .People}}; {{end}}{{.People}}{{else}}Nothing{{end}}</td>
+<td class="live-speed" data-live-speed data-label="Speed">{{if and .Connected .Speed}}{{.Speed}}{{else}}—{{end}}</td>{{end}}
 {{define "pilots-will-serve"}}<p class="hint" data-pilots-will-serve>Your {{.Name}} tasks will serve {{if not .PilotsChat}}science only for now, whatever you choose
 under What your nodes serve.{{else if .Chat}}science, chat and API, as you chose for your nodes; you can change it at any time.{{else}}science
 only, as your nodes do; you can change it at any time.{{end}}</p>{{end}}
@@ -1148,7 +1228,7 @@ const secretScript = `(function(){var b=document.getElementById("copy"),k=docume
 // secretScriptSrc allows secretScript, and no other script, on the page that shows a secret.
 var secretScriptSrc = func() string {
 	sum := sha256.Sum256([]byte(secretScript))
-	return "; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 }()
 
 // copyScript runs the Copy buttons of the attach commands ([data-copy] names the element to copy). Only a
@@ -1163,8 +1243,23 @@ const copyScript = `(function(){document.querySelectorAll("[data-copy]").forEach
 
 var copyScriptSrc = func() string {
 	sum := sha256.Sum256([]byte(copyScript))
-	return "; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 }()
+
+// accountStyle is the account page's own addition to the shared style (page.go): the two live columns of
+// table.nodes (td.live-work, td.live-speed) and the summary's speed line. On a narrow screen the two are
+// lines of their own under the node's figures, with their labels.
+const accountStyle = template.HTML(`<style>table.nodes th:first-child{width:24%}table.nodes th:nth-child(3){width:29%}table.nodes td.live-work{overflow-wrap:anywhere}table.nodes td.live-speed{white-space:nowrap}
+.sum-speed{margin:.3rem 0 0;font-size:.9rem;color:var(--mut)}
+@media (max-width:36rem){table.nodes tr.node-main>td.live-work,table.nodes tr.node-main>td.live-speed{grid-column:1/-1;order:2;font-size:.9rem}
+table.nodes tr.node-main>td.live-work::before,table.nodes tr.node-main>td.live-speed::before{content:attr(data-label) ": ";color:var(--mut)}}
+</style>
+`)
+
+// accountLiveTag loads the refresh of the table of nodes (assets/account-live.js). The file is served
+// by this gateway under a name with its content hash; the page's CSP names exactly that URL.
+var accountLiveTag = template.HTML(`<script src="` + assetURL("account-live.js") + `" defer></script>
+`)
 
 // fmtCount writes a count for people, with thousands separators: 5,000,000.
 func fmtCount(n any) string {
