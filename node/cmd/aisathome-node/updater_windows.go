@@ -76,6 +76,9 @@ func runUpdaterService(p updaterPaths, stderr io.Writer) int {
 		if err := rollback.AdminOnly(p.State); err != nil {
 			return 1 // not the folder the installer made: nothing runs from it
 		}
+		if exe, err := os.Executable(); err != nil || updaterTrusted(exe) != nil {
+			return 1 // a program others could have replaced does not run as LocalSystem
+		}
 		w, err := openLog(filepath.Join(p.State, "updater.log"), maxLogBytes)
 		if err != nil {
 			return 1
@@ -157,6 +160,8 @@ func (p *windowsPlatform) runSetup(ctx context.Context, setup, logName string) e
 	}
 	cmd := exec.Command(setup, rollback.SilentArgs(filepath.Join(p.state, logName))...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP}
+	// Setup's "service install" (as LocalSystem here) keeps the tray user's grant: updaterEnv.
+	cmd.Env = append(os.Environ(), updaterEnv+"=1")
 	if err := cmd.Start(); err != nil {
 		return err
 	}

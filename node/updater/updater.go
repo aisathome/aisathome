@@ -337,7 +337,7 @@ func (u *Updater) check(ctx context.Context, st *state) (time.Duration, bool) {
 		u.saveAndPublish(st, "")
 		return min(st.ApplyAt.Sub(now), u.o.CheckEvery), false
 	}
-	if err := u.apply(ctx, st, installed, m, asset); err != nil {
+	if err := u.apply(ctx, st, installed, m, asset, urgent && tag != ""); err != nil {
 		// Nothing was installed (a download or the hold failed): try again at the next check.
 		u.o.Log.Warn("update not applied", "release", m.Version, "err", err)
 		st.Waiting = fmt.Sprintf("%s: %v (tried again later)", m.Version, err)
@@ -433,7 +433,8 @@ func parseSums(b []byte) (map[string]string, error) {
 }
 
 // apply is steps 3 to 5, then 6. An error means nothing was installed.
-func (u *Updater) apply(ctx context.Context, st *state, installed string, m manifest.Manifest, asset manifest.File) error {
+// pinned: a person named this release (updater now <tag>).
+func (u *Updater) apply(ctx context.Context, st *state, installed string, m manifest.Manifest, asset manifest.File, pinned bool) error {
 	u.publish(st, true, "", "downloading "+m.Version)
 	file, err := u.download(ctx, m.Version, asset)
 	if err != nil {
@@ -452,9 +453,20 @@ func (u *Updater) apply(ctx context.Context, st *state, installed string, m mani
 	if err := writeJSON(filepath.Join(u.o.AgentDir, VerifyFile), Verify{Version: m.Version, Requested: u.o.Now(), MinTPS: u.o.MinTPS}, 0o644); err != nil {
 		return fmt.Errorf("cannot ask the new agent for its speed test: %w", err)
 	}
+	// Withdrawn meanwhile (the maintainer turned it into a pre-release)? Not for a tag a person named.
+	if !pinned {
+		if rel, err := u.o.Source.Latest(ctx); err != nil || rel.Version != m.Version {
+			return fmt.Errorf("the gateway no longer offers %s as the latest release", m.Version)
+		}
+	}
 	st.Pending = &pending{From: installed, To: m.Version, Phase: phaseApplying, Started: u.o.Now()}
 	st.Target = ""
-	u.saveAndPublish(st, "installing "+m.Version)
+	// Without the record, the next updater (the installer replaces this one) could not check or roll back.
+	if err := u.save(st); err != nil {
+		st.Pending = nil
+		return fmt.Errorf("cannot record the update: %w", err)
+	}
+	u.publish(st, true, "", "installing "+m.Version)
 	u.o.Log.Info("installing", "release", m.Version, "file", filepath.Base(file))
 	err = u.o.Platform.Apply(ctx, file, m)
 	if ctx.Err() != nil {
@@ -602,6 +614,9 @@ func (u *Updater) finish(ctx context.Context, st *state) {
 		u.saveAndPublish(st, "rolling back from "+p.To)
 		if err := u.o.Platform.Rollback(ctx); err != nil {
 			u.o.Log.Warn("rollback failed", "err", err)
+		}
+		if ctx.Err() != nil {
+			return // stopped by the rollback's installer (Windows): the next updater records the outcome
 		}
 		u.finishRollback(st, done)
 	case p.Phase == phaseApplying && installed == p.From:

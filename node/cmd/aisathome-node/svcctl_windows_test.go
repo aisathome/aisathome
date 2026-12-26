@@ -113,6 +113,16 @@ func TestPrepareDataDir(t *testing.T) {
 	if p := sddlOf(t, l.PasswordFile); strings.Contains(p, ";;;"+user+")") {
 		t.Errorf("password file %s: no UI user given, yet %s keeps read access", p, user)
 	}
+	// An update the updater ran (LocalSystem, keepUIGrant) keeps a grant an earlier install gave.
+	if err := prepareDataDir(l, trusted(t), testServiceSID, user); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareDataDir(l, trusted(t), testServiceSID, keepUIGrant); err != nil {
+		t.Fatal(err)
+	}
+	if p := sddlOf(t, l.PasswordFile); !strings.Contains(p, user) {
+		t.Errorf("password file %s: the updater's install dropped %s", p, user)
+	}
 }
 
 // A too-short password file is replaced; a folder owned by an ordinary account is refused.
