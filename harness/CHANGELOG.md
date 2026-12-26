@@ -7,6 +7,19 @@ releases are `v<version>` in the repository's own CHANGELOG.md). The format foll
 
 ## [Unreleased]
 
+## [0.5.1] - unreleased
+
+The slot gate's poll asks for the tasks it reads, not every task of the project. 0.5.0 is the package at commit
+c98fc45; this change came after it under the same number, so it gets a number of its own.
+
+### Changed
+
+- **The slot gate asks for the queued and leased tasks only.** `SlotGate` and `spare_capacity` listed every task
+  of the project at each poll, the finished ones too, which they never read: a list that grows with every task
+  the project ever had, fetched by every waiting worker once a poll. They now ask the gateway for
+  `state=queued,leased` (`slotgate.LIVE_STATES`). The gate's answers are the same, also against a gateway that
+  ignored the filter. A client of one's own whose `list()` takes no `state` is still asked for the whole list.
+
 ## [0.5.0] - unreleased
 
 The claim order by campaign priority, with its client calls and command line, two fixes to the session loop, and
@@ -43,14 +56,6 @@ From here a check in CI (`scripts/harness_version.py`) fails when the package di
   gate's pick sorts the same way (`slotgate.claim_key`). A gateway from before priorities lists none, so the
   order is the old one. `QueueClient` gets `priorities`, `campaign_priority`, `set_campaign_priority`,
   `clear_campaign_priority` and `set_order`, and `python -m aisathome_harness.queuectl` is their command line.
-
-### Changed
-
-- **The slot gate asks for the queued and leased tasks only.** `SlotGate` and `spare_capacity` listed every task
-  of the project at each poll, the finished ones too, which they never read: a list that grows with every task
-  the project ever had, fetched by every waiting worker once a poll. They now ask the gateway for
-  `state=queued,leased` (`slotgate.LIVE_STATES`). The gate's answers are the same, also against a gateway that
-  ignored the filter. A client of one's own whose `list()` takes no `state` is still asked for the whole list.
 
 ## [0.4.2] - unreleased
 
