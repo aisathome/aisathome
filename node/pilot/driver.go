@@ -36,6 +36,34 @@ const ReasonDriver = "driver"
 // itself, but the check costs a second: the first start after the volunteer updates it passes.
 const driverRetryAfter = 6 * time.Hour
 
+// driverWait bounds reading the driver: nvidia-smi's two queries (setup.ExecSMI, 15 s each) and a margin.
+const driverWait = 40 * time.Second
+
+// boundedDriver is read, given up after wait even when read does not return: an nvidia-smi stuck in the
+// driver (an uninterruptible call) outlives its kill, and waiting for it would hang the pilot before the
+// card is listed. The query then runs on unwatched; the pilot goes on without the check.
+func boundedDriver(read func(context.Context) (setup.Driver, error), wait time.Duration) func(context.Context) (setup.Driver, error) {
+	return func(ctx context.Context) (setup.Driver, error) {
+		ctx, cancel := context.WithTimeout(ctx, wait)
+		defer cancel()
+		type result struct {
+			d   setup.Driver
+			err error
+		}
+		done := make(chan result, 1)
+		go func() {
+			d, err := read(ctx)
+			done <- result{d, err}
+		}()
+		select {
+		case r := <-done:
+			return r.d, r.err
+		case <-ctx.Done():
+			return setup.Driver{}, fmt.Errorf("nvidia-smi did not answer within %s", wait)
+		}
+	}
+}
+
 // driverReq is the engine's driver requirement from its bundle's BUILD-INFO, with this platform's hint;
 // false when it names none (a Vulkan bundle, a llama-server given by hand) or cannot be read (logged).
 func (r *pilotRun) driverReq() (setup.DriverReq, bool) {
@@ -44,6 +72,7 @@ func (r *pilotRun) driverReq() (setup.DriverReq, bool) {
 	}
 	info := setup.ReadBuildInfo(r.exe)
 	if !strings.Contains(info, "min_driver=") {
+		r.log.Info("the engine names no NVIDIA driver requirement (no min_driver in a BUILD-INFO beside it); not checked")
 		return setup.DriverReq{}, false
 	}
 	req, err := setup.ReqFromBuildInfo(strings.NewReader(info))

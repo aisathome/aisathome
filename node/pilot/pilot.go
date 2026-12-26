@@ -356,7 +356,7 @@ func newPilotRun(o Options, d Deps) *pilotRun {
 		}
 	}
 	if d.Driver == nil {
-		d.Driver = func(ctx context.Context) (setup.Driver, error) { return setup.ReadDriver(ctx, setup.ExecSMI{}) }
+		d.Driver = boundedDriver(func(ctx context.Context) (setup.Driver, error) { return setup.ReadDriver(ctx, setup.ExecSMI{}) }, driverWait)
 	}
 	if d.SpeedTest == nil {
 		d.SpeedTest = func(ctx context.Context, base string) (setup.Speed, error) {
@@ -560,6 +560,9 @@ func (r *pilotRun) chooseTier(ctx context.Context) (Result, bool) {
 	}
 	if checkDrv {
 		if f, refused := r.checkDriver(drv, req, dev, true); refused {
+			if ctx.Err() != nil { // SIGTERM meanwhile: the client is stopping the task, not to postpone it
+				return r.stopped(), true
+			}
 			return r.driverRefused(f), true
 		}
 	}
