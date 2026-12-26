@@ -126,6 +126,8 @@ type opsData struct {
 	Nodes       []opsNode
 	Online      int           // of Nodes, not held
 	Serve       serveCapacity // of the nodes online, how many may serve each kind of request (servecap.go)
+	HelloLimit  string        // the node hello limit (node_hellos_per_minute, node_hello_burst); "" when off
+	HelloDenied int64         // node connections refused by it since the start
 	Holds       []opsHold     // every hold on record, connected or not
 	HostHolds   []opsHostHold // connector hosts and users held after a pilot's hold (hostholds.go)
 	Cost        string
@@ -509,6 +511,10 @@ func (g *Gateway) opsData(project string, now time.Time) opsData {
 	}
 	d.Nodes = g.opsNodes(contracts)
 	d.Serve, _, _ = g.serveCapacity(now)
+	if g.lim.hellos != nil {
+		d.HelloLimit = fmt.Sprintf("%d a minute per token, burst %d", g.cfg.NodeHellosPerMinute, g.cfg.NodeHelloBurst)
+		d.HelloDenied = g.lim.hellos.Refused()
+	}
 	connected := map[string]bool{}
 	for _, n := range d.Nodes {
 		connected[n.ID] = true
@@ -813,7 +819,8 @@ var opsTmpl = newPage("ops", template.FuncMap{
 <td data-label="Version">{{if .Version}}<code>{{.Version}}</code>{{else}}<span class="mut">unknown</span>{{end}}</td><td data-label="Protocol">{{.Protocol}}</td>
 <td data-label="Busy" class="num">{{.Load}}</td><td data-label="Science" class="num">{{.Science}}</td><td data-label="Connected">{{.Since}} UTC</td>
 <td data-label="Contract ends">{{if .Contract}}{{.Contract}} UTC{{else}}<span class="mut">–</span>{{end}}</td></tr>{{end}}</table></div>
-{{else}}<p class="mut">No node is online.</p>{{end}}</div>
+{{else}}<p class="mut">No node is online.</p>{{end}}
+{{with .HelloLimit}}<p class="mut small" id="hello-limit">Connections refused for too many attempts on one token since the gateway started: <strong data-hello-refused>{{$.HelloDenied}}</strong> (limit {{.}}).</p>{{end}}</div>
 {{with .Funnel}}<div class="card" id="funnel"><h2>Funnel</h2>
 <p class="small" id="funnel-summary">{{.Summary}}</p>
 <div class="table-wrap"><table><tr><th>Day (UTC)</th><th class="num">Visitors</th><th class="num">Node pages</th><th class="num">Install starts</th><th class="num">curl/wget</th><th class="num">No account</th><th class="num">To an account</th><th class="num">By link</th><th class="num">No account linked</th><th class="num">First connect</th></tr>

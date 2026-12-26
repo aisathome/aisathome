@@ -141,6 +141,25 @@ func TestGatewayRejectionReasonIsShown(t *testing.T) {
 	}
 }
 
+// A 429 before the upgrade (the gateway's limit on how often a token connects) is no rejection, unlike
+// the 401 above: the agent shows nothing on its setup page and tries again with its backoff.
+func TestGatewayRateLimitIsNoRejection(t *testing.T) {
+	var limited atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		limited.Add(1)
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "too many connection attempts for this node token; try again later", http.StatusTooManyRequests)
+	}))
+	t.Cleanup(s.Close)
+	var hits atomic.Int32
+	a := New(testConfig("ws"+strings.TrimPrefix(s.URL, "http"), testEngine(t, &hits).URL, ""), quietLog())
+	runAgent(t, a)
+	waitFor(t, func() bool { return limited.Load() >= 2 }, "a retry after 429")
+	if st := a.Status(); st.Rejected != "" || st.Refused != "" {
+		t.Fatalf("a 429 counted as a rejection: rejected %q, refused %q", st.Rejected, st.Refused)
+	}
+}
+
 // An engine the agent runs that is not running (waiting to restart: its port is held by
 // another program, whose /health answers 200) must not count as healthy: the node would send
 // volunteers' requests to that program (found in review).

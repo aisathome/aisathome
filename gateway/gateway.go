@@ -20,6 +20,7 @@ import (
 	"github.com/aisathome/aisathome/gateway/internal/failures"
 	"github.com/aisathome/aisathome/gateway/internal/guard"
 	"github.com/aisathome/aisathome/gateway/internal/heartbeat"
+	"github.com/aisathome/aisathome/gateway/internal/hellolimit"
 	"github.com/aisathome/aisathome/gateway/internal/rulestats"
 	"github.com/aisathome/aisathome/gateway/internal/taskq"
 	"github.com/aisathome/aisathome/gateway/internal/tokenizer"
@@ -150,6 +151,30 @@ func New(cfg Config, log *slog.Logger) (*Gateway, error) {
 	if cfg.MaxNodesPerToken == 0 {
 		cfg.MaxNodesPerToken = 8
 	}
+	// The hello limit's defaults: 8 per connection a token may hold, for the rate (a minute) and the
+	// burst. The node agent reconnects after 1, 2, 4, 8 s and then every 15 s at most (±20% jitter),
+	// so a node whose sessions keep failing connects at most about 8 times in its first minute and 5
+	// a minute after. With max_nodes_per_token nodes on one token all restarting at once, or all
+	// failing in a loop, that is 8 per node in the first minute and 5 per node a minute after: the burst
+	// takes the first minute even before any refill, and the rate stays above the steady loop. A
+	// restarted engine, a pilot back after a network blip, or a gateway restart is one connection
+	// per node. A tight loop, by contrast, is cut from many a second to about one a second.
+	// A max_nodes_per_token below 0 counts as the default 8 here, so every config that started before
+	// still starts.
+	perToken := cfg.MaxNodesPerToken
+	if perToken <= 0 {
+		perToken = 8
+	}
+	if cfg.NodeHellosPerMinute == 0 {
+		cfg.NodeHellosPerMinute = 8 * perToken
+	}
+	if cfg.NodeHelloBurst == 0 {
+		cfg.NodeHelloBurst = 8 * perToken
+	}
+	if cfg.NodeHellosPerMinute < -1 || cfg.NodeHelloBurst < -1 {
+		return nil, fmt.Errorf("node_hellos_per_minute %d and node_hello_burst %d: above 0, or -1 to turn the limit off",
+			cfg.NodeHellosPerMinute, cfg.NodeHelloBurst)
+	}
 	if cfg.DefaultMaxTokens == 0 {
 		cfg.DefaultMaxTokens = 16384
 	}
@@ -205,6 +230,7 @@ func New(cfg Config, log *slog.Logger) (*Gateway, error) {
 		hist: newHistory(), press: newPressure(), fails: failures.New(), avoid: newAvoids(), bodyBy: map[string]int64{}, counting: make(chan struct{}, countSlots), lim: newLimiter(), start: time.Now(),
 		budget: newBudgets(), stop: make(chan struct{}), pcache: newPrefixCache(), binds: newSessionBinds(), discards: newDiscardTracker(), credit: newCreditLedger(), knownSrc: known, installs: installs,
 		pstatus: newProjectStatuses(cfg.StateDir, log)}
+	g.lim.hellos = hellolimit.New(hellolimit.Options{PerMinute: float64(cfg.NodeHellosPerMinute), Burst: cfg.NodeHelloBurst})
 	g.tasks = taskq.New(cfg.StateDir, log, taskq.Options{Now: cfg.TasksNow, ValidProject: projectID.MatchString,
 		CompactAge:     g.taskCompactAge,
 		CampaignLabels: func(project string) []string { return campaignLabels(g.projects.Load(), project) },

@@ -11,12 +11,14 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/aisathome/aisathome/gateway/internal/guard"
+	"github.com/aisathome/aisathome/gateway/internal/hellolimit"
 	"github.com/aisathome/aisathome/protocol"
 	"github.com/coder/websocket"
 )
@@ -370,8 +372,18 @@ type nodeHandshake struct {
 // messages until it ends.
 func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 	h := &nodeHandshake{g: g}
+	// A token whose bucket is already empty is refused before authentication, which for a pilot's
+	// credential reads the science database: a refused loop costs a hash and a map lookup.
+	hash := keyHash(bearer(r))
+	if d := g.lim.hellos.Check(hash); !d.OK {
+		h.helloRefused(w, hash, d)
+		return
+	}
 	if status, why, ok := h.authenticate(r); !ok {
 		http.Error(w, why, status)
+		return
+	}
+	if !h.helloRateOK(w) {
 		return
 	}
 	c, err := websocket.Accept(w, r, nil)
@@ -415,7 +427,7 @@ func (g *Gateway) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 // to answer with; the connection is not upgraded.
 func (h *nodeHandshake) authenticate(r *http.Request) (status int, why string, ok bool) {
 	g := h.g
-	h.token = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	h.token = bearer(r)
 	if protocol.KindOf(h.token) == protocol.KindPilotCredential { // a pilot's credential (pilot_nodes.go)
 		if h.pl, status, why = g.authPilot(h.token); h.pl == nil {
 			return status, why, false
@@ -428,6 +440,34 @@ func (h *nodeHandshake) authenticate(r *http.Request) (status int, why string, o
 	}
 	h.ip = g.clientIP(r)
 	return 0, "", true
+}
+
+// helloRateOK takes one of the authenticated token's connection attempts (Config.NodeHellosPerMinute
+// and NodeHelloBurst); over the limit it refuses the connection (helloRefused). The bucket is keyed by
+// the token's hash and remembers the node id (a pilot's id) and operator, for the log.
+func (h *nodeHandshake) helloRateOK(w http.ResponseWriter) bool {
+	hash := keyHash(h.token)
+	d := h.g.lim.hellos.Allow(hash, hellolimit.Who{Node: h.tok.NodeID, Operator: h.tok.Operator})
+	if d.OK {
+		return true
+	}
+	h.helloRefused(w, hash, d)
+	return false
+}
+
+// helloRefused answers a connection over its token's limit with 429 and Retry-After, before the
+// connection is upgraded: the node agent treats a failed dial as any lost connection and tries again
+// with its backoff (1 s doubling to 15 s), and only 401 and 403 mark its setup as rejected. It logs at
+// most once a minute per token, by its node id and operator and a short prefix of hash: never the token.
+func (h *nodeHandshake) helloRefused(w http.ResponseWriter, hash string, d hellolimit.Decision) {
+	g := h.g
+	if d.Log {
+		g.log.Info("node connection refused: too many attempts for its token", "node", d.Who.Node, "operator", d.Who.Operator,
+			"token_id", hash[:12], "refused", d.Refused, "per_minute", g.cfg.NodeHellosPerMinute, "burst", g.cfg.NodeHelloBurst,
+			"retry_after", d.RetryAfter)
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(int(d.RetryAfter/time.Second)))
+	http.Error(w, "too many connection attempts for this node token; try again later", http.StatusTooManyRequests)
 }
 
 // readHello reads the connection's first frame, which must be a well-formed hello.
