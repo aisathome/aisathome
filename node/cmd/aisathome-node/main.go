@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -87,11 +88,11 @@ func main() {
 		return
 	}
 	if *showFeatures {
-		for _, f := range Features {
-			fmt.Println(f)
-		}
+		// One write: a reader that stops at its match (grep -q) must not cut the list short.
+		fmt.Print(strings.Join(Features, "\n") + "\n")
 		return
 	}
+
 	asService, err := runningAsService()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cannot tell whether this runs as a service:", err)
