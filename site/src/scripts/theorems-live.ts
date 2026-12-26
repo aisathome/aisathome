@@ -3,6 +3,7 @@
 // (prove2me-theorems.ts). When the gateway does not answer, the page keeps what it shows.
 // SPDX-License-Identifier: Apache-2.0
 import { setHTML, trusted } from '../data/html';
+import { servedCell } from '../data/prove2me-live';
 import { mountAcceptedChart } from '../data/prove2me-chart';
 import { fetchRecords, getJSON, type History, type Records } from '../data/prove2me-records';
 import { proofLeaf, proofTasksHTML } from '../data/prove2me-proof';
@@ -36,6 +37,23 @@ function drawTasks(live: Records, v: TheoremsView, known: Known) {
 	box.dataset.source = 'live';
 	const table = box.querySelector<HTMLDetailsElement>('details[data-leaf-tasks]');
 	if (table && open !== undefined) table.open = open;
+}
+
+/** "Every attempt on this leaf" (prove2me-attempts.ts) is the build's: the browser adds who served each task, which the
+ * build's HTML never holds, from the records' task of the same id; a task the records do not list says so. */
+function drawAttemptsServed(live: Records) {
+	const box = document.querySelector<HTMLElement>('[data-th-attempts]');
+	if (!box) return;
+	const served = new Map(live.tasks.tasks.map((t) => [t.id, t.served_by]));
+	const tpl = document.createElement('template');
+	box.querySelectorAll<HTMLElement>('tr[data-task]').forEach((tr) => {
+		const cell = tr.querySelector('td.served');
+		if (!cell) return;
+		setHTML(tpl, servedCell({ served: served.get(tr.dataset.task ?? '') ?? undefined, role: tr.dataset.role ?? '', steps: Number(tr.dataset.steps) || null }));
+		const next = tpl.content.firstElementChild;
+		if (next) cell.replaceWith(next);
+	});
+	box.dataset.source = 'live';
 }
 
 /** The per-trial chart, drawn at its real width; `update` with a newer view. */
@@ -129,6 +147,7 @@ export function liveTheorems() {
 			draw(v, k);
 			charts(v);
 			drawTasks(live, v, k);
+			drawAttemptsServed(live);
 		} catch {
 			// keep what the page shows
 		}

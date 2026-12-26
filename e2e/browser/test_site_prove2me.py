@@ -1908,3 +1908,66 @@ def test_a_reused_leaf_has_no_tasks_section(pages, site, records):
     page.goto(f"{site}{THEOREMS}p2m-f181df/")
     expect(page.locator("h2#tasks")).to_have_count(0)
     expect(page.locator("[data-th-tasks]")).to_have_count(0)
+
+
+@pytest.mark.parametrize("width", (1400, 390))
+def test_a_proof_page_lists_every_attempt_on_the_leaf(pages, site, records, width):
+    """A proved theorem's page ends with "Every attempt on this leaf": a group per trial that tried the leaf, oldest
+    first, its head naming the trial and how the attempt ended, and under it the attempt's tasks in the order they
+    finished. It is the build's (the same without JavaScript); the browser only adds who served each task, by public
+    username or the kind of GPU, since the build's HTML never names anyone. A phone shows it without the page
+    scrolling sideways."""
+    mine = [t for t in records["tasks"]["tasks"] if t["labels"].get("trial") == "t8" and t["labels"].get("leaf") == PROOF_LEAF]
+    still = pages(js=False)
+    still.set_viewport_size({"width": width, "height": 844})
+    still.goto(f"{site}{THEOREMS}{PROOF_LEAF}/")
+    expect(still.locator("h2#attempts")).to_have_text("Every attempt on this leaf")
+    box = still.locator("[data-th-attempts][data-source=build]")
+    expect(box.locator("[data-at-sum]")).to_have_text(re.compile(r"^Proved on the 1st attempt\. There were no earlier attempts\. [\d,.]+( M)? output tokens in all\.$"))
+    group = box.locator("tbody[data-at-run]")
+    expect(group).to_have_count(1)
+    expect(group).to_have_attribute("data-at-run", "t8")
+    expect(box.locator("tbody[data-at-proving] .at-head .at-name")).to_have_text("Attempt 1")
+    expect(box.locator(".at-head .at-where a")).to_have_attribute("href", "/science/prove2me/#trial-8")
+    expect(box.locator(".at-head .at-end")).to_contain_text("accepted by prove2me")
+    ids = box.locator("tr[data-task]").evaluate_all("rs => rs.map(r => r.dataset.task)")
+    assert ids == [t["id"] for t in sorted(mine, key=lambda t: t["finished_at"] or "~")], ids
+    expect(box.locator("td.served.none[data-served='']")).to_have_count(len(mine))
+    expect(box.locator("[data-at-note]")).to_contain_text("An attempt is all the work on a leaf in one trial.")
+
+    # a leaf tried before it was proved (trial 3, a comparison run in trial 4, proved in trial 5): the runs of trials 3
+    # and 4 are recorded as a whole, and the comparison run has no number
+    still.goto(f"{site}{THEOREMS}p2m-a146ce/")
+    box = still.locator("[data-th-attempts]")
+    expect(box.locator("[data-at-sum]")).to_contain_text("Proved on the 2nd attempt. 1 earlier attempt ended without a proof.")
+    assert box.locator("tbody[data-at-run]").evaluate_all("gs => gs.map(g => [g.dataset.atRun, g.dataset.atKind, g.dataset.atN ?? ''])") == [
+        ["t3", "attempt", "1"], ["t4", "comparison", ""], ["t5", "attempt", "2"]]
+    expect(box.locator("tr[data-at-whole]")).to_have_count(2)
+    expect(box.locator("tbody[data-at-run=t3] tr[data-task]")).to_have_count(0)
+    expect(box.locator("tbody[data-at-run=t5] tr[data-task]")).not_to_have_count(0)
+    expect(box.locator("[data-at-other]")).to_contain_text("1 comparison run")
+    # a leaf closed by reuse without a run: a sentence, no table
+    still.goto(f"{site}{THEOREMS}p2m-b1d59e/")
+    box = still.locator("[data-th-attempts]")
+    expect(box.locator("[data-at-sum]")).to_have_text("Closed by reuse, without a run. A theorem already proved on prove2me closes this leaf, so there is no attempt to list.")
+    expect(box.locator("table")).to_have_count(0)
+
+    outline = next(t for t in mine if t["role"] == "outline")
+    hole = next(t for t in mine if t["role"] == "hole")
+    asm = next(t for t in mine if t["role"] == "assembly")
+    tasks = _served(records, {outline["id"]: [{"name": "ada", "class": "volunteer", "nodes": 1, "requests": 40}],
+                              hole["id"]: [{"name": "<b>bad</b>", "class": "volunteer", "nodes": 1, "requests": 9}]})
+    page = _page(pages, width=width, live=(404, tasks), records={"campaigns": records["campaigns"], "results": records["results"]})
+    page.goto(f"{site}{THEOREMS}{PROOF_LEAF}/")
+    box = page.locator("[data-th-attempts][data-source=live]")
+    cell = box.locator(f"tr[data-task='{outline['id']}'] td.served")
+    expect(cell.locator(".srv[data-named]")).to_have_text("ada")
+    expect(cell).to_have_attribute("title", "ada: 40 model calls")
+    # a name that is not what the gateway sends is not shown; the assembly ran no model
+    expect(box.locator(f"tr[data-task='{hole['id']}'] td.served.none")).to_have_attribute("title", "Not recorded for this task")
+    expect(box.locator(f"tr[data-task='{asm['id']}'] td.served.none")).to_have_attribute("title", "The assembly runs no model")
+    assert "<b>" not in box.inner_html() and "bad" not in box.inner_text()
+    # the rows are the build's: the same tasks in the same order
+    assert box.locator("tr[data-task]").evaluate_all("rs => rs.map(r => r.dataset.task)") == ids
+    expect(box.locator("td.served")).to_have_count(len(mine))
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
