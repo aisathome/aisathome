@@ -14,6 +14,9 @@ users, keys or billing.
 - Header: `Authorization: Bearer <node token>`: a token from the gateway's account page
   (`nt-<node id>.<secret>`; `node_id` in hello must be that id) or one issued by the gateway
   operator.
+- A gateway may limit how often one token connects: over its limit it answers HTTP **429** with
+  `Retry-After` (seconds) instead of upgrading. A node treats that as a lost connection and tries
+  again with backoff (the reference node: 1 s doubling to 15 s, without reading `Retry-After`).
 - Every frame is one UTF-8 JSON object with a `type` field. Unknown fields must be ignored.
 
 ### Credentials
