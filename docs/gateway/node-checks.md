@@ -122,7 +122,7 @@ count), with the number of answers that had such a median; `OUT p50` is the node
 (the lower middle). A node that pads every answer to `max_tokens` stands out by a factor; a node alone
 on its traffic has no comparison.
 
-The operations page (`/account/ops`, card "Answer checks") shows per node since the gateway started:
+The operations page (`/account/ops`, Nodes and checks tab, card "Answer checks") shows per node since the gateway started:
 answers, failed checks by rule, credit voided, answers at `max_tokens`, bad tool calls, discarded and
 degenerate answers. `accounts node-checks [days] [node]` gives the same from the usage log over days
 (default 7), with credit and output tok/s (median, 99th percentile, max), `COPIED/RUN` (the share of

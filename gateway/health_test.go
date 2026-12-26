@@ -277,7 +277,7 @@ func TestHeartbeatPost(t *testing.T) {
 		t.Fatalf("stored %+v", bs)
 	}
 	// Shown on the operations page: the watched one first, then the other.
-	d := r.g.opsData("lab", time.Now())
+	d := r.g.opsData("lab", opsTabScience, time.Now())
 	if len(d.Heartbeats) != 2 || d.Heartbeats[0].Name != "planner" || d.Heartbeats[0].LeadH != "9.0 h" || d.Heartbeats[0].Decision != "wait" ||
 		!strings.Contains(d.Heartbeats[0].Watch, "lead at least 6.0 h") || d.Heartbeats[1].Name != "other-job" || d.Heartbeats[1].Watch != "" {
 		t.Fatalf("ops rows %+v", d.Heartbeats)

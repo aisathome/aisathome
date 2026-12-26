@@ -431,7 +431,7 @@ func TestCapacityProbeAtConnect(t *testing.T) {
 	}
 	// The operations page shows the card.
 	var page strings.Builder
-	d := g.opsData("", time.Now())
+	d := g.opsData("", opsTabNodes, time.Now())
 	d.shell = shell{Title: "Operations"}
 	if err := opsTmpl.Execute(&page, d); err != nil {
 		t.Fatal(err)
