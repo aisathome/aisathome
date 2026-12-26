@@ -103,11 +103,11 @@ func TestMigratedAccountIsAsked(t *testing.T) {
 		})
 	}
 	page := r.page("gh:1")
-	if strings.Count(page, "We simplified this. Choose what your machines serve.") != 1 || strings.Count(page, `id="serve"`) != 1 ||
-		strings.Index(page, `id="serve"`) > strings.Index(page, "you-title") {
+	if strings.Count(page, "We simplified this. Choose what your nodes serve.") != 1 || strings.Count(page, `id="serve"`) != 1 ||
+		strings.Index(page, `id="serve"`) > strings.Index(page, `id="nodes"`) || !strings.Contains(page, "data-serve-change open") {
 		t.Error("the question is not once, with the setting, at the top")
 	}
-	if !strings.Contains(page, "Set to Only my nodes because one of your API keys didn't allow other people's nodes. Change it here.") {
+	if !strings.Contains(r.tab("gh:1", "use"), "Set to Only my nodes because one of your API keys didn't allow other people's nodes. Change it here.") {
 		t.Error("no note on where requests run")
 	}
 	if !strings.Contains(page, "Your machines serve science only until you choose") {
@@ -127,12 +127,13 @@ func TestMigratedAccountIsAsked(t *testing.T) {
 			t.Errorf("%s after choosing: ask %v, serves chat %v", id, a.ServeAsk, a.servesChat(OperatorTermsVersion))
 		}
 		page := r.page(id)
-		if strings.Contains(page, "We simplified this") || strings.Index(page, `id="serve"`) < strings.Index(page, "you-title") {
+		if strings.Contains(page, "We simplified this") || strings.Index(page, `id="serve"`) < strings.Index(page, `id="nodes"`) ||
+			strings.Contains(page, "data-serve-change open") {
 			t.Errorf("%s: still asked", id)
 		}
 	}
 	r.form("gh:1", "/account/nodes/pref", url.Values{"form": {"where"}, "pref": {NodePrefOnly}})
-	if strings.Contains(r.page("gh:1"), "Set to Only my nodes because") || !strings.Contains(r.page("gh:2"), "Set to Only my nodes because") {
+	if strings.Contains(r.tab("gh:1", "use"), "Set to Only my nodes because") || !strings.Contains(r.tab("gh:2", "use"), "Set to Only my nodes because") {
 		t.Error("the note did not end with a save of the setting, or ended without one")
 	}
 }
@@ -361,7 +362,7 @@ func TestLinkedCardUpdatesTheKey(t *testing.T) {
 	})
 	// This connector's pilots serve science only (pilots_chat_enabled off): the forms do not promise chat
 	// (review of #221); with it on they follow the account's choice.
-	if n := strings.Count(r.page("gh:1"), "Your pilots will serve science only for now, whatever you choose"); n != 2 {
+	if n := strings.Count(r.page("gh:1"), "Your BOINC tasks will serve science only for now, whatever you choose"); n != 2 {
 		t.Errorf("pilots_chat_enabled off: the Run and Claim forms say what pilots will serve %d times, want 2", n)
 	}
 	on := newLinkRig(t, func(c *Config) { c.Connectors[0].PilotsChatEnabled = true })
@@ -371,7 +372,7 @@ func TestLinkedCardUpdatesTheKey(t *testing.T) {
 		a.Serve, a.OperatorTerms = ServeChat, &Acceptance{Version: OperatorTermsVersion, At: on.clock(), Via: ViaNodeCreated}
 		return nil
 	})
-	if n := strings.Count(on.page("gh:1"), "Your pilots will serve science, chat and API, as you chose"); n != 2 {
+	if n := strings.Count(on.page("gh:1"), "Your BOINC tasks will serve science, chat and API, as you chose"); n != 2 {
 		t.Errorf("pilots_chat_enabled on: the Run and Claim forms say what pilots will serve %d times, want 2", n)
 	}
 	r.claim("gh:1", "5")
@@ -697,7 +698,7 @@ func TestPilotCreditHintStatesTheConnectorsHold(t *testing.T) {
 		}
 		pid, _ := r.create()
 		r.bind(pid, "5")
-		if page := r.page("gh:1"); !strings.Contains(page, "data-pilot-credit-hint>A pilot's credit is final "+want+" after it ends.") {
+		if page := r.page("gh:1"); !strings.Contains(page, "Its credit is final "+want+" after that: BOINC grants it then") {
 			t.Errorf("credit_hold_minutes %d: the hint does not say %q", minutes, want)
 		}
 	}
@@ -720,7 +721,7 @@ func TestPilotsWithoutACardShow(t *testing.T) {
 	pid, _ := r.create()
 	r.bind(pid, "5")
 	page := r.page("gh:1")
-	if !strings.Contains(page, `id="other-pilots"`) || !strings.Contains(page, `data-pilot-id="`+pid+`"`) {
+	if !strings.Contains(page, `data-host="boinc:h5"`) || !strings.Contains(page, `data-pilot-id="`+pid+`"`) {
 		t.Fatal("the operator-linked pilot is not on the account page")
 	}
 	if strings.Contains(page, `id="connector-boinc"`) {
@@ -785,5 +786,186 @@ func TestRulesOffFormsAfterRulesOn(t *testing.T) {
 	}
 	if a, _, _ := r.g.accounts.Get("gh:1"); a.Serve == ServeChat || a.OperatorTerms != nil || len(a.Nodes) != 1 {
 		t.Fatalf("rules-off forms with the rules on: serve %q, terms %+v, %d nodes", a.Serve, a.OperatorTerms, len(a.Nodes))
+	}
+}
+
+// The account page has three tabs, rendered by the server: Contribute (the default, and what an unknown
+// name shows), Use and Account. Each part is on one tab only; a form's answer comes back to the form's
+// tab, also when it is refused; and an old link to a part that moved (/account#keys lands on Contribute)
+// finds a note there that says where it went.
+func TestAccountTabs(t *testing.T) {
+	t.Parallel()
+	r := newLinkRig(t, nil)
+	r.addAccount("gh:1", StatusActive)
+	parts := map[string][]string{
+		"":        {`id="nodes"`, `id="serve"`, `id="connector-boinc"`},
+		"use":     {`<div class="card" id="use">`, `<div class="card" id="routing">`, `<div class="card" id="keys">`, `id="user-rule"`},
+		"account": {`<div class="card" id="username-card">`, `<div class="card" id="contact">`, `id="sign-in"`, `action="/account/logout"`},
+	}
+	current := map[string]string{"": `aria-current="true">Contribute<`, "use": `aria-current="true">Use<`, "account": `aria-current="true">Account<`}
+	for tab := range parts {
+		page := r.tab("gh:1", tab)
+		for other, ids := range parts {
+			for _, id := range ids {
+				if strings.Contains(page, id) != (other == tab) {
+					t.Errorf("tab %q: has %s: %v", tab, id, other != tab)
+				}
+			}
+		}
+		if strings.Count(page, `aria-current="true"`) != 1 || !strings.Contains(page, current[tab]) {
+			t.Errorf("tab %q does not mark itself, alone, as the one shown", tab)
+		}
+	}
+	if page := r.tab("gh:1", "nonsense"); !strings.Contains(page, current[""]) || !strings.Contains(page, `id="nodes"`) {
+		t.Error("an unknown tab does not show the default")
+	}
+	// The parts that moved off the default tab leave a note there, shown only as the target of an old link.
+	page := r.page("gh:1")
+	for id, href := range map[string]string{"use": "/account?tab=use#use", "keys": "/account?tab=use#keys", "routing": "/account?tab=use#routing",
+		"username-card": "/account?tab=account#username-card", "contact": "/account?tab=account#contact"} {
+		if !strings.Contains(page, `<p class="card moved" id="`+id+`" role="status">`) || !strings.Contains(page, `<a href="`+href+`">`) {
+			t.Errorf("no note on the default tab for the old link #%s", id)
+		}
+	}
+	if !strings.Contains(pageStyle, ".card.moved{display:none") || !strings.Contains(pageStyle, ".card.moved:target{display:block}") {
+		t.Error("the notes for old links do not show only as a link's target")
+	}
+	// A form comes back to its tab.
+	key, err := r.g.accounts.AddKey("gh:1", 3, r.clock(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []struct {
+		path string
+		form url.Values
+		want string
+	}{
+		{"/account/username", url.Values{"username": {"ada"}}, "/account?tab=account#username-card"},
+		{"/account/nodes/pref", url.Values{"form": {"where"}, "pref": {NodePrefOnly}}, "/account?tab=use#routing"},
+		{"/account/keys/revoke", url.Values{"prefix": {key[:11]}}, "/account?tab=use#keys"},
+		{"/account/contact/off", nil, "/account?tab=account#contact"},
+		{"/account/operator", url.Values{"serve": {"science"}}, "/account#serve"},
+	} {
+		if w := r.form("gh:1", f.path, f.form); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "https://site.test"+f.want {
+			t.Errorf("POST %s: HTTP %d to %q, want %q", f.path, w.Code, w.Header().Get("Location"), f.want)
+		}
+	}
+	for path, tab := range map[string]string{"/account/username": "account", "/account/keys/revoke": "use", "/account/nodes/revoke": ""} {
+		w := r.form("gh:1", path, url.Values{"username": {"see https://example.org"}, "prefix": {"none"}, "id": {"none"}})
+		if body := w.Body.String(); w.Code != http.StatusBadRequest || !strings.Contains(body, current[tab]) || !strings.Contains(body, `class="card err"`) {
+			t.Errorf("POST %s refused: HTTP %d, not on tab %q with the error", path, w.Code, tab)
+		}
+	}
+	// The theme control and a dismissed notice return to the tab shown.
+	if !strings.Contains(r.tab("gh:1", "use"), `name="back" value="/account?tab=use"`) || !strings.Contains(page, `name="back" value="/account"`) {
+		t.Error("the theme control does not return to the tab shown")
+	}
+}
+
+// The page lists the account's newest accountPilotsShown tasks only, but which computers it has, which of
+// them work and whether a first task has run are read from all of its pilots: a computer still serving
+// stays listed and counted, a computer without final credit stays listed, and the card stays one line,
+// after more than that many newer tasks on another computer.
+func TestComputersDoNotDependOnTheTaskHistory(t *testing.T) {
+	t.Parallel()
+	r := newLinkRig(t, func(c *Config) { c.Connectors[0].MintPerHour = 0 })
+	r.addAccount("gh:1", StatusActive)
+	r.claim("gh:1", "5")
+	r.yes(r.onlyPending()["id"].(string))
+	old, _ := r.create()
+	r.bindOn(old, "5", "398")
+	r.endPilotIdle(old) // ended, with no credit in the ledger
+	serving, _ := r.create()
+	r.bindOn(serving, "5", "412")
+	if ok, err := r.g.sci.pilotConnected(serving, "", r.clock()); !ok || err != nil {
+		t.Fatalf("connect: %v %v", ok, err)
+	}
+	for i := 0; i < accountPilotsShown+1; i++ {
+		id, _ := r.create()
+		r.bindOn(id, "5", "415")
+		r.endPilotIdle(id)
+	}
+	page := r.page("gh:1")
+	if strings.Contains(page, `data-pilot-id="`+serving+`"`) || strings.Contains(page, `data-pilot-id="`+old+`"`) {
+		t.Fatal("the test's older tasks are still among the tasks listed")
+	}
+	for _, want := range []string{`data-host="boinc:412"`, `data-host="boinc:398"`, `data-host="boinc:415"`, `data-nodes-working="1/3"`,
+		`<span class="badge online">working</span>`, "data-connector-set-up>BOINC is set up."} {
+		if !strings.Contains(page, want) {
+			t.Errorf("after %d newer tasks on another computer the page lacks %q", accountPilotsShown+1, want)
+		}
+	}
+	if strings.Contains(page, "data-no-tasks") {
+		t.Error("the card says no task has run")
+	}
+	if at := func(s string) int { return strings.Index(page, s) }; !(at(`data-host="boinc:415"`) < at(`data-host="boinc:412"`) &&
+		at(`data-host="boinc:412"`) < at(`data-host="boinc:398"`)) {
+		t.Error("the computers are not in the order of their newest task")
+	}
+}
+
+// One table for every node: installer nodes and the BOINC computers the account's tasks ran on, a row
+// each with its credit, and its tasks under Details. Once the account is linked and a first task has run,
+// the BOINC card is one line, with the attach command behind "Add a computer"; before that it shows the
+// steps. A summary line counts the nodes.
+func TestNodesTableAndSetUpCard(t *testing.T) {
+	t.Parallel()
+	r := newLinkRig(t, func(c *Config) { c.Connectors[0].CreditHoldMinutes = 360 })
+	r.addAccount("gh:1", StatusActive)
+	r.claim("gh:1", "5")
+	r.yes(r.onlyPending()["id"].(string))
+	page := r.page("gh:1")
+	if strings.Contains(page, "data-connector-set-up") || strings.Contains(page, "data-connector-manage") ||
+		!strings.Contains(page, "data-attach-command>boinccmd") || !strings.Contains(page, "data-no-tasks") ||
+		strings.Contains(page, "data-host=") || strings.Contains(page, `id="summary"`) {
+		t.Error("linked, no task yet: the card is not the setup steps, or the page lists a computer")
+	}
+	if _, _, err := r.g.accounts.AddNode("gh:1", "basement", r.clock(), nil); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := r.create()
+	r.bindOn(a, "5", "412")
+	b, _ := r.create()
+	r.bindOn(b, "5", "415")
+	now := time.Now()
+	r.g.credit.grantPilot("pc-000000000001", "boinc:412:gh:1", "gh:1", 1200, now, now, now, now)
+	r.g.credit.grantPilot("pc-000000000002", "boinc:398:gh:1", "gh:1", 300, now, now, now.Add(-time.Hour), now) // no task lately
+	page = r.page("gh:1")
+	for _, want := range []string{`data-nodes-working="0/4"`, "0 of 4 nodes are working", `<dt>Credit in total</dt><dd>1,500</dd>`,
+		`data-host="boinc:412"`, `data-host="boinc:415"`, `data-host="boinc:398"`, "BOINC, computer 412", "No task lately",
+		`data-pilot-id="` + a + `"`, `data-pilot-id="` + b + `"`, "Its credit is final 6 hours after that",
+		`data-connector-set-up>BOINC is set up. Linked to BOINC user <strong>5</strong> (claimed).`,
+		`<details class="manage" data-connector-manage><summary>`, "<strong>1,500</strong> credit here"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("two computers: page lacks %q", want)
+		}
+	}
+	at := func(s string) int { return strings.Index(page, s) }
+	if !(at(`id="summary"`) < at(`id="nodes"`) && at(`id="nodes"`) < at(`id="serve"`) && at(`id="serve"`) < at(`id="connector-boinc"`)) {
+		t.Error("the nodes are not above the settings and the BOINC card")
+	}
+	if !(at("data-connector-manage") < at("data-attach-command") && at(`data-host="boinc:415"`) < at(`data-host="boinc:398"`) &&
+		at(`data-host="boinc:412"`) < at(`data-host="boinc:398"`)) {
+		t.Error("the attach command is not behind the card's disclosure, or a computer without a recent task is not last")
+	}
+	if n := strings.Count(page, `<tr class="node-main"`); n != 4 || strings.Count(page, "data-attach-command") != 1 {
+		t.Errorf("%d rows of nodes, want 4 (one installer node, three computers)", n)
+	}
+	for _, old := range []string{"Your pilots", `id="pilots"`, `id="other-pilots"`, "<th>Pilot</th>"} {
+		if strings.Contains(page, old) {
+			t.Errorf("the page still has %q", old)
+		}
+	}
+	// A refused form of the card shows its steps open again; the other tabs carry no attach command.
+	if w := r.form("gh:1", "/account/connectors/boinc/claim", url.Values{"key": {"not a key"}}); !strings.Contains(w.Body.String(), "data-connector-manage open") {
+		t.Error("a refused claim leaves the card's forms closed")
+	}
+	for _, tab := range []string{"use", "account"} {
+		if p := r.tab("gh:1", tab); strings.Contains(p, weakKey("5")) || strings.Contains(p, "<script") {
+			t.Errorf("tab %q carries the attach key or a script", tab)
+		}
+	}
+	if p := r.tab("gh:1", "account"); !strings.Contains(p, `data-linked-user="5"`) || !strings.Contains(p, "<strong>GitHub</strong>") {
+		t.Error("the Account tab does not list the sign-in and the linked BOINC user")
 	}
 }

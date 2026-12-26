@@ -169,12 +169,14 @@ func TestScienceDBReportedHostMigration(t *testing.T) {
 
 // What the connector reports is display only: no code of the gateway's but the record (pilots.go), the call
 // that keeps it (connector.go), its migration (science_db.go) and the host classes' reader
-// (nodechecks_report.go) names it, so nothing can pick verifiers,
+// (nodechecks_report.go) and the account page's table of nodes (account_connectors.go) names it, so nothing can pick verifiers,
 // limits, routing or credit by it. A display that adds a reader (an operator view) adds its file here.
 func TestReportedHostReadOnlyForDisplay(t *testing.T) {
 	t.Parallel()
 	// The host classes' reader (nodechecks_report.go: pilotReport) shows it too: the classes are for reading only.
-	allowed := map[string]bool{"pilots.go": true, "connector.go": true, "science_db.go": true, "nodechecks_report.go": true}
+	// The account page (account_connectors.go: hostName) names a host by its card, to the account whose host it is.
+	allowed := map[string]bool{"pilots.go": true, "connector.go": true, "science_db.go": true, "nodechecks_report.go": true,
+		"account_connectors.go": true}
 	err := filepath.WalkDir(".", func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err

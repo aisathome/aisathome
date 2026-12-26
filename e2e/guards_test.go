@@ -528,7 +528,7 @@ func TestNoPerKeyConsentBox(t *testing.T) {
 	t.Parallel()
 	a := nodeRig(t, nil)
 	s, _ := a.signIn(t, 1)
-	_, page := a.get(t, "/account", s)
+	_, page := a.get(t, useTab, s)
 	if strings.Contains(page, `name="agents"`) || strings.Contains(page, "tools: your own nodes only") {
 		t.Fatalf("the per-key box is still there: %s", page)
 	}

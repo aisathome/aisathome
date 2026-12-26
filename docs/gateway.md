@@ -1066,6 +1066,18 @@ Routing and protections:
 The account page shows each node as online, busy, offline, probation, paused (by the
 volunteer in the local node UI) or held (by a guard), with a generic reason only.
 
+The page has three tabs, each a page of its own that works without a script: **Contribute**
+(`/account`, the default and what an unknown `tab` shows: a summary line, "Your nodes", "What your
+nodes serve" and the BOINC card), **Use** (`/account?tab=use`: today's tokens, the chat, "Where your
+requests run", API keys) and **Account** (`/account?tab=account`: username, email notices, sign-in
+and linked accounts, sign out). Only the open tab is rendered, and a form's answer lands on its own
+tab. "Your nodes" is one table for installer nodes and for the computers attached through a
+connector such as BOINC, one row per node, with what else the page knows about it (node id, work and
+speed; a computer's recent BOINC tasks) under its Details. Once a linked connector account has run a
+first task, its card is one line ("BOINC is set up") with the attach command, password and key
+behind a disclosure. A link to a part that moved to another tab (`/account#keys`, `#routing`,
+`#use`, `#username-card`, `#contact`) shows a note on the default tab that leads to it.
+
 Operator commands (the gateway applies them within seconds):
 
 ```bash
@@ -1326,7 +1338,7 @@ are outside the rule.
 - **Versions.** The current version is `2026-11-19`. A new version needs a new acceptance. A version
   starting with `draft-` is accepted by nobody: while one is current, no node but the requester's
   own serves people's requests.
-- **What your machines serve** (2026-12-06): one setting per account for its nodes and its pilots
+- **What your nodes serve** (2026-12-06): one setting per account for its nodes and its pilots
   alike (`serve` in the accounts file), "Science only" or "Science, chat and API". Its machines
   serve people's requests only with "Science, chat and API" **and** the current terms accepted
   (`servesChat`, the one rule every view and routing reads). Choosing chat and API on the account page
@@ -1489,7 +1501,7 @@ aisathome-gateway accounts unlink gh:12345 boinc 678
 aisathome-gateway accounts chat-on-pilots gh:12345 on   # this account's machines: science, chat and API
 ```
 
-Pilots serve what the account chose under "What your machines serve" (chat rules, above), the same
+Pilots serve what the account chose under "What your nodes serve" (chat rules, above), the same
 setting as its nodes. An account's own API key reads and sets it too: `GET` and `PATCH
 /v1/account/settings` with `{"serve": "science" | "chat"}`; the answer has `serve` (the choice) and
 `serves_chat` (whether its machines serve people's requests now: not without the current terms). The
@@ -1554,7 +1566,7 @@ With `accounts` set on a connector, an active account's page offers, per connect
 - The linked users with their **attach command** (`attach_command` with the stored key) and a Copy
   button, for a pseudonymous user made here the login, and, in the same card, the account's **pilots** (the newest 20:
   state, host, start, serve time, answers, credit and whether it is final). What pilots serve is the
-  account's one setting, "What your machines serve". "Run on BOINC" and "Already have a BOINC account?
+  account's one setting, "What your nodes serve". "Run on BOINC" and "Already have a BOINC account?
   Claim it" show only while the account has no linked user of that connector; after that the same
   form is "Update the key".
 - **Show my BOINC password**, for a user made here without a chosen password (the link records the

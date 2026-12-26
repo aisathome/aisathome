@@ -1,6 +1,7 @@
 // The account page's side of connectors (connector_requests.go): "Run on BOINC", "Claim a BOINC
-// account", the attach steps of a linked user and the list of the account's pilots (what pilots serve
-// is the account's one setting, account_settings.go). Forms like the rest of the page: no script.
+// account", the attach steps of a linked user and the account's connector hosts (BOINC computers) with
+// their pilots, which the page calls BOINC tasks (what they serve is the account's one setting,
+// account_settings.go). Forms like the rest of the page: no script.
 //
 // SPDX-License-Identifier: Apache-2.0
 package gateway
@@ -48,6 +49,167 @@ type connectorCard struct {
 	CheckFailed bool // the mail with Checking's code could not be sent
 	Taken       bool
 	PilotsChat  bool // the connector lets its pilots serve chat at all yet (pilots_chat_enabled)
+	// SetUp: the account is linked and a first task has run, so the card is one line with the attach
+	// steps behind "Add a computer"; Open: a form of the card was just refused, so they show open.
+	SetUp, Open bool
+	HostsCredit string // the final credit of the account's hosts of this connector, "" before any
+}
+
+// ManageOpen reports whether a set-up card shows its attach steps open: something in them needs the
+// person now (a request waiting or failed, a refused form, a password shown once).
+func (c connectorCard) ManageOpen() bool {
+	return c.Open || c.ClaimOpen || c.Pending != nil || c.Failed != nil ||
+		slices.ContainsFunc(c.Links, func(l linkRow) bool { return l.Password != "" })
+}
+
+// hostRow is one connector host (a BOINC computer) in the account page's table of nodes: its status from
+// all of the account's pilots, its tasks among the ones the page lists (the account's newest,
+// accountPilotsShown) and its credit in the ledger, which is final credit only.
+type hostRow struct {
+	Connector, Host string
+	Via             string // the connector's name ("BOINC"), or its id without a card
+	Name            string // its card as the connector reported it, or "Computer 412"
+	Attached        string // "BOINC, computer 412"
+	Status, Badge   string // hostWorking, ... and the badge's class
+	StatusNote      string
+	CreditToday     string
+	CreditTotal     string
+	CreditHold      string // the connector's credit hold in words
+	Tasks           []pilotRow
+}
+
+// What a connector host is doing, by its newest pilots.
+const (
+	hostWorking  = "working"  // a pilot of it is connected
+	hostStarting = "starting" // its newest pilot has not connected yet
+	hostPaused   = "paused"   // its newest pilot disconnected and may come back (a suspended task)
+	hostWaiting  = "waiting"  // its newest pilot ended: it waits for its next task
+	hostHeld     = "held"     // the gateway holds it (hostholds.go)
+)
+
+var hostBadges = map[string]string{hostWorking: nodeOnline, hostStarting: nodeBusy, hostPaused: nodePaused,
+	hostWaiting: nodeOffline, hostHeld: nodeOnHold}
+
+// hostName is a host by the card its tasks run on, as its connector reported the machine ("NVIDIA GeForce RTX
+// 4090, 24 GB"; reportedCard), or "" when it named none. Reported, not checked, and shown only to the account
+// whose host it is.
+func hostName(h *protocol.ReportedHost) string {
+	if h == nil {
+		return ""
+	}
+	c, ok := reportedCard(h)
+	if !ok || c.Model == "" {
+		return ""
+	}
+	if c.VRAMMiB >= 1024 {
+		return fmt.Sprintf("%s, %d GB", c.Model, (c.VRAMMiB+512)/1024)
+	}
+	return c.Model
+}
+
+// hostRows is the account page's row for each connector host of an account: the hosts its pilots ran on
+// (newest: the newest pilot of each, newest first; live: its pilots that have not ended), then the hosts
+// only the ledger knows (credit: creditLedger.pilotHostsOf), by their latest credit. shown and rows are
+// the pilots the page lists (the newest accountPilotsShown) and their rows: a host's tasks, which decide
+// neither whether it is listed nor its status.
+func hostRows(credit map[string]*creditEntry, t *connectorTable, newest, live, shown []*Pilot, rows []pilotRow, holds []HostHold, now time.Time) []hostRow {
+	via := func(connector string) (name, hold string) {
+		name, hold = connector, holdWords(time.Duration(defaultCreditHoldMinutes)*time.Minute)
+		if c := t.byID[connector]; c != nil {
+			hold = holdWords(c.creditHold())
+			if c.Accounts != nil {
+				name = c.Accounts.Name
+			}
+		}
+		return name, hold
+	}
+	var out []hostRow
+	at := map[string]int{}
+	add := func(connector, host string) *hostRow {
+		key := connector + ":" + host
+		i, ok := at[key]
+		if !ok {
+			i, at[key] = len(out), len(out)
+			h := hostRow{Connector: connector, Host: host, Status: hostWaiting}
+			h.Via, h.CreditHold = via(connector)
+			h.Name, h.Attached = "Computer "+host, h.Via+", computer "+host
+			e := credit[key]
+			h.CreditToday, h.CreditTotal = fmtCredit(e.TodayAt(now)), fmtCredit(e.total())
+			out = append(out, h)
+		}
+		return &out[i]
+	}
+	named := func(h *hostRow, p *Pilot) {
+		if name := hostName(p.ReportedHost); name != "" && h.Name == "Computer "+p.Host {
+			h.Name = name
+		}
+	}
+	user := map[string]string{} // the connector user of each host's newest pilot
+	for _, p := range newest {
+		if _, seen := at[p.Connector+":"+p.Host]; seen || p.Host == "" {
+			continue
+		}
+		h := add(p.Connector, p.Host)
+		named(h, p)
+		user[p.Connector+":"+p.Host] = p.User
+		switch p.State {
+		case PilotConnected:
+			h.Status = hostWorking
+		case PilotDisconnected:
+			h.Status = hostPaused
+		case PilotEnded:
+			if p.Ended != nil {
+				h.StatusNote = "Last task ended " + p.Ended.UTC().Format("2006-01-02 15:04") + " UTC"
+			}
+		default:
+			h.Status = hostStarting
+		}
+	}
+	for _, p := range live {
+		if p.Host == "" {
+			continue
+		}
+		h := add(p.Connector, p.Host)
+		named(h, p)
+		if p.State == PilotConnected { // serving now, whatever a newer pilot of the host says
+			h.Status, h.StatusNote = hostWorking, ""
+		}
+	}
+	for i, p := range shown {
+		if p.Host == "" { // not bound to a machine yet
+			continue
+		}
+		h := add(p.Connector, p.Host)
+		named(h, p)
+		h.Tasks = append(h.Tasks, rows[i])
+	}
+	var rest []string
+	for key := range credit {
+		if _, ok := at[key]; !ok {
+			rest = append(rest, key)
+		}
+	}
+	sort.Slice(rest, func(i, j int) bool {
+		if a, b := credit[rest[i]].Last, credit[rest[j]].Last; !a.Equal(b) {
+			return a.After(b)
+		}
+		return rest[i] < rest[j]
+	})
+	for _, key := range rest {
+		connector, host, _ := strings.Cut(key, ":")
+		add(connector, host).StatusNote = "No task lately"
+	}
+	for i := range out {
+		h := &out[i]
+		for _, hold := range holds {
+			if hold.Connector == h.Connector && ((hold.Kind == HoldUser && hold.ID == user[h.Connector+":"+h.Host]) ||
+				(hold.Kind != HoldUser && hold.ID == h.Host)) {
+				h.Status, h.StatusNote = hostHeld, ""
+			}
+		}
+		h.Badge = hostBadges[h.Status]
+	}
+	return out
 }
 
 type linkRow struct {
@@ -196,13 +358,40 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 		}
 		d.Connectors = append(d.Connectors, card)
 	}
+	var holds []HostHold
 	if g.accounts != nil {
-		d.HeldHosts = heldHostRows(g.accounts.HostHolds(now), a, t)
+		holds = g.accounts.HostHolds(now)
+		d.HeldHosts = heldHostRows(holds, a, t)
 	}
-	ps, err := g.sci.accountPilots(a.ID, accountPilotsShown)
+	sci := g.sci
+	ps, err := sci.accountPilots(a.ID, accountPilotsShown)
 	if err != nil {
 		return
 	}
+	// Which computers there are, which of them work and whether a first task has run are read from all of
+	// the account's pilots: the newest accountPilotsShown above are only the tasks the page lists.
+	newest, live, everRan, err := sci.accountHosts(a.ID)
+	if err != nil {
+		return
+	}
+	rows := make([]pilotRow, 0, len(ps))
+	defer func() { // the hosts of the pilots, and what the connectors' cards say of them
+		credit := g.credit.pilotHostsOf(a.ID)
+		d.Hosts = hostRows(credit, t, newest, live, ps, rows, holds, now)
+		for i := range d.Connectors {
+			c := &d.Connectors[i]
+			ran := everRan[c.ID]
+			var sum float64
+			for key, e := range credit {
+				if connector, _, _ := strings.Cut(key, ":"); connector == c.ID {
+					ran, sum = true, sum+e.total()
+				}
+			}
+			if c.SetUp = len(c.Links) > 0 && ran; sum > 0 {
+				c.HostsCredit = fmtCredit(sum)
+			}
+		}
+	}()
 	for _, p := range ps {
 		row := pilotRow{ID: p.ID, Connector: p.Connector, State: p.State, Host: p.Host, Started: p.Created,
 			Served: fmtServed(p.ServedSec), Requests: p.Requests}
@@ -220,6 +409,7 @@ func (g *Gateway) connectorData(d *pageData, a Account) {
 			credit = 0
 		}
 		row.Credit, row.Withheld = fmtCredit(credit), p.Withheld != ""
+		rows = append(rows, row)
 		if c := t.byID[p.Connector]; c != nil && c.Accounts != nil {
 			d.Pilots = append(d.Pilots, row) // in its connector's card
 		} else {
@@ -262,8 +452,9 @@ func (g *Gateway) connectorForm(w http.ResponseWriter, r *http.Request) (string,
 func (g *Gateway) formError(w http.ResponseWriter, r *http.Request, id string, err error) {
 	d := g.accountData(id)
 	d.Error = err.Error()
-	if strings.HasSuffix(r.URL.Path, "/claim") { // the claim form shows open again, to fix the key
-		for i := range d.Connectors {
+	for i := range d.Connectors {
+		d.Connectors[i].Open = true                  // the form that was refused is in sight again
+		if strings.HasSuffix(r.URL.Path, "/claim") { // the claim form shows open again, to fix the key
 			d.Connectors[i].ClaimOpen = true
 		}
 	}
@@ -287,6 +478,11 @@ func ownAddress(s string, c *connector) (string, error) {
 		return "", errors.New("that is one of our made-up addresses, which receive no mail: type your own")
 	}
 	return strings.ToLower(s), nil
+}
+
+// signInName is signInWay as the account page's list of sign-in and linked accounts says it.
+func signInName(id string) string {
+	return map[string]string{"email": "Email", "google": "Google", "github": "GitHub"}[signInWay(id)]
 }
 
 // signInWay names how account id signs in, for the "Run on" form's words.
@@ -410,7 +606,7 @@ func knownWays(a Account) string {
 	if strings.HasPrefix(a.ID, "em:") {
 		return "use the address you sign in with"
 	}
-	return "turn on your email address under You (it comes verified from your sign-in), then use it"
+	return "turn on email notices on the Account tab (the address comes verified from your sign-in), then use it"
 }
 
 // takePasswords puts a password the connector answered (show_password) on the account page's card, and

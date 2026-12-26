@@ -194,7 +194,7 @@ type Account struct {
 	// address. At most one account holds a given connector and user.
 	Links []AccountLink `json:"links,omitempty"`
 	// Serve is what the account's machines serve, its nodes and its connector pilots alike (the account
-	// page's "What your machines serve", chatrules.go): ServeChat (science, chat and API, once the current
+	// page's "What your nodes serve", chatrules.go): ServeChat (science, chat and API, once the current
 	// operator terms are accepted), ServeScience, or "" (not chosen yet: science only; creating or linking a
 	// node under the line that says so chooses ServeChat). servesChat is the one rule that reads it.
 	Serve string `json:"serve,omitempty"`

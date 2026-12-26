@@ -193,6 +193,10 @@ const githubMark = `<svg viewBox="0 0 16 16" width="20" height="20" aria-hidden=
 //	layout     .wrap (centred column)  .card (panel)  .card.accent (orange top rule)
 //	           .card.err / .card.ok (notices)  .card-head (h2 + badge or button on one line)
 //	           .card.notice (the operator's notice, with its Dismiss button)
+//	           .page-head (h1 + a link on one line)  .tabs (the account page's tabs: links, the shown one aria-current)
+//	           .card.sum (the line above the nodes: how many work, and dl.stats, the credit figures)
+//	           .card.moved (says where a part of the page went; shows only as the target of an old #link)
+//	           .bar (how much of a limit is used: its <i> is as wide as the share)
 //	text       h1, h2 (display face, upper case)  .mut (muted)  .small  .back (back link)
 //	           code, .key (an API key or token shown once: selectable block)
 //	buttons    .btn (primary)  .btn.secondary (outline)  .btn.ghost (quiet)  .btn.danger
@@ -201,7 +205,9 @@ const githubMark = `<svg viewBox="0 0 16 16" width="20" height="20" aria-hidden=
 //	forms      form.form (block form)  .field (label + control + .hint)  .row (controls inline)
 //	           .check (checkbox or radio + label)  fieldset/legend  .hint
 //	tables     table (full width)  th  .num (right-aligned figures)  .end (right-aligned cell)
-//	           .table-wrap (scrolls sideways on narrow screens)
+//	           .table-wrap (scrolls sideways on narrow screens)  td .sub (a second, quieter line in a cell)
+//	           table.nodes: tr.node-main + tr.node-now (a node's row and, under it, its details: details.node-details);
+//	           on a narrow screen each node is a block: its name, then status and the figures with their labels
 //	data       dl.kv (label/value pairs)
 //	status     .badge + .online | .busy | .offline | .probation | .paused | .held | .banned | .on | .off (dot + text, so the
 //	           state never depends on colour alone)
@@ -279,8 +285,28 @@ th:last-child,td:last-child{padding-right:0}tr:last-child td{border-bottom:0}
 .num{text-align:right;font-variant-numeric:tabular-nums}.end{text-align:right}
 .table-wrap{overflow-x:auto}td code{white-space:nowrap}
 tr.node-main td{border-bottom:0;padding-bottom:.15rem}tr.node-now td{padding-top:0;font-size:.9rem;white-space:normal;overflow-wrap:anywhere}
-tr.node-now td>span{display:block;position:sticky;left:0;max-width:calc(100vw - 5rem)}
+tr.node-now td>span,details.node-details{display:block;position:sticky;left:0;max-width:calc(100vw - 5rem)}
+details.node-details>span{display:block;margin:.3rem 0}.card details.node-details>summary{display:inline-block;margin:0 0 .15rem}
+details.node-details>.table-wrap{margin:.4rem 0}details.node-details[open]{padding-bottom:.5rem}
 tr.node-now td>span.confirm,.card.confirm{border-left:4px solid var(--warn);padding-left:.7rem;margin:.4rem 0}
+td .sub{display:block;font-size:.85rem;color:var(--mut)}
+table.nodes th:first-child{width:46%}
+@media (max-width:36rem){table.nodes,table.nodes tbody,tr.node-now,tr.node-now>td{display:block}table.nodes tr.node-head{display:none}
+table.nodes tr.node-main{display:grid;grid-template-columns:1fr auto auto;gap:.2rem 1.25rem;align-items:end;padding-top:.7rem}
+table.nodes tr.node-main>td{padding:0}table.nodes tr.node-main>td:first-child{grid-column:1/-1}
+table.nodes tr.node-main>td.num::before{content:attr(data-label);display:block;font-size:.7rem;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--mut)}
+tr.node-now>td{padding-bottom:.6rem}tr.node-now td>span,details.node-details{max-width:none}}
+.page-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:.25rem 1rem;margin:0 0 1rem}.page-head>*{margin:0}
+.tabs{display:flex;gap:1.75rem;margin:0 0 1.5rem;border-bottom:1px solid var(--line-hi);overflow-x:auto}
+.tabs a{margin-bottom:-1px;padding:.45rem 0;border-bottom:3px solid transparent;color:var(--fg);text-decoration:none;white-space:nowrap;
+font:800 1.3rem/1.2 var(--display);letter-spacing:.03em;text-transform:uppercase}
+.tabs a:hover{color:var(--acc)}.tabs a[aria-current]{color:var(--head);border-bottom-color:var(--acc)}
+.card.sum{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem 2rem}.card.sum>*{margin:0}
+.sum-nodes{color:var(--head);font:800 1.5rem/1.1 var(--display);letter-spacing:.01em;text-transform:uppercase}
+dl.stats{display:flex;flex-wrap:wrap;gap:.5rem 1.75rem}dl.stats dt{font-size:.78rem;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--mut)}
+dl.stats dd{margin:0;color:var(--head);font:800 1.5rem/1.1 var(--display);font-variant-numeric:tabular-nums}
+.card.moved{display:none;border-left:5px solid var(--info)}.card.moved:target{display:block}
+.bar{height:.5rem;margin:.75rem 0;border-radius:999px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
 @media (max-width:30rem){.card{padding:1rem}}
 dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:.35rem 1.25rem;margin:1rem 0}dl.kv dt{color:var(--mut)}dl.kv dd{margin:0}
 .badge{display:inline-flex;align-items:center;gap:.4em;padding:.05em .6em;border:1px solid currentColor;border-radius:999px;font-size:.75rem;font-weight:700;

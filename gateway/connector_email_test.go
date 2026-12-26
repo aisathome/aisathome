@@ -52,11 +52,11 @@ func TestRunAddressPrefilledAndKnown(t *testing.T) {
 	r.addAccount("gh:1", StatusActive)
 	page := r.page("gh:1")
 	if !strings.Contains(page, `id="run-email-boinc" type="email" name="email" value="" required`) || !strings.Contains(page, runNote) ||
-		!strings.Contains(page, "turn on your email address under You first") || strings.Contains(page, `value="pseudonymous"`) {
+		!strings.Contains(page, `turn on email notices on the <a href="/account?tab=account#contact">Account tab</a> first`) || strings.Contains(page, `value="pseudonymous"`) {
 		t.Error("without a known address: the form is not empty, lacks the note, or still offers a made-up address")
 	}
 	if w := r.form("gh:1", "/account/connectors/boinc/run", url.Values{"email": {"ada@example.org"}}); w.Code != 400 ||
-		!strings.Contains(w.Body.String(), "we can only give BOINC an address we know is yours: turn on your email address under You") {
+		!strings.Contains(w.Body.String(), "we can only give BOINC an address we know is yours: turn on email notices on the Account tab") {
 		t.Errorf("an unknown address without mail: HTTP %d", w.Code)
 	}
 	if l := r.pending(); len(l) != 0 {

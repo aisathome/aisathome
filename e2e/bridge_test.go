@@ -509,7 +509,7 @@ func TestBridgeEndToEnd(t *testing.T) {
 	if want >= 1000 {
 		t.Fatalf("credit %v: the check below formats under 1,000 only", want)
 	}
-	if _, page := a.get(t, "/account", s); !strings.Contains(page, "<strong>"+strconv.FormatFloat(want, 'f', 1, 64)+"</strong> in total") ||
+	if _, page := a.get(t, "/account", s); !strings.Contains(page, "<dt>Credit in total</dt><dd>"+strconv.FormatFloat(want, 'f', 1, 64)+"</dd>") ||
 		!strings.Contains(page, "data-pilot-credit-hint") {
 		t.Errorf("the account page lacks the pilot's %v in the account's total", want)
 	}

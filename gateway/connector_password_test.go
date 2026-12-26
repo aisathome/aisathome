@@ -87,6 +87,9 @@ func TestShowBOINCPassword(t *testing.T) {
 	if w := r.form("gh:42", "/account/username", url.Values{"username": {"see https://evil.example"}}); strings.Contains(w.Body.String(), pw) {
 		t.Error("a form's answer showed the password")
 	}
+	if p := r.tab("gh:42", "use") + r.tab("gh:42", "account"); strings.Contains(p, pw) { // nor a tab without the BOINC card
+		t.Error("a tab without the card showed the password")
+	}
 	page = r.page("gh:42")
 	for _, want := range []string{`data-password>` + pw + `</code>`, addr, `Sign in at <a href="https://boinc.test/proj/">`,
 		"change your password or email in your BOINC account settings"} {

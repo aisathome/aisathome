@@ -212,7 +212,7 @@ func (g *Gateway) approveLink(w http.ResponseWriter, r *http.Request, account st
 		recorded, aerr := g.accounts.chooseOnLink(account, approved, accept)
 		if aerr != nil { // the node is linked, and serves science only until the account accepts on its page
 			g.log.Warn("node linked; its operator terms not recorded", "node", nodeID, "err", aerr)
-			termsErr = "Your choice of science, chat and API was not saved: your machines serve what they served before. Choose under What your machines serve on your account page."
+			termsErr = "Your choice of science, chat and API was not saved: your machines serve what they served before. Choose under What your nodes serve on your account page."
 		} else if recorded {
 			g.sweepNodes() // the account's nodes may answer chats now
 		}
@@ -280,7 +280,7 @@ credit, so nothing it did before moves to your account: its credit starts now.</
 <a href="/account#nodes">Your nodes</a>, where you can delete it at any time.</li>
 <li>What it serves counts for your account. It becomes one of <em>your own</em> nodes, which may get your own chats with personal data,
 only once you confirm on your account page that it is your machine ("This is my machine"). Until then it gets none of your personal data.</li>
-<li>Like your other nodes and pilots, it serves what you chose under "What your machines serve" on your account page.</li>
+<li>Like your other nodes and pilots, it serves what you chose under "What your nodes serve" on your account page.</li>
 <li><strong>Only approve a code that a machine you run shows you.</strong> If someone sent you this code or link, deny it: approving
 would link their machine to your account.</li></ul></div>
 {{if $.Blocked}}<div class="card" id="link-blocked"><p>{{$.Blocked}}</p>
