@@ -219,7 +219,7 @@ func TestTaskQueueLeasesExport(t *testing.T) {
 
 	admin, _ := a.signIn(t, 1)
 	user, _ := a.signIn(t, 2)
-	resp, page := a.get(t, "/account/ops", admin)
+	resp, page := a.get(t, "/account/ops?tab=science", admin)
 	if resp.StatusCode != 200 {
 		t.Fatalf("ops: HTTP %d", resp.StatusCode)
 	}
@@ -232,7 +232,7 @@ func TestTaskQueueLeasesExport(t *testing.T) {
 	if strings.Contains(page, "ledger_attempt") || strings.Contains(page, lease) {
 		t.Error("the ops page shows a score or a lease id")
 	}
-	if _, page := a.get(t, "/account/ops", user); strings.Contains(page, "T5-B") {
+	if _, page := a.get(t, "/account/ops?tab=science", user); strings.Contains(page, "T5-B") {
 		t.Error("a normal account sees the queue")
 	}
 }

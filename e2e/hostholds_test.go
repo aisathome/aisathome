@@ -182,7 +182,7 @@ func TestModelCheckHoldsTheBOINCHostEndToEnd(t *testing.T) {
 		t.Errorf("the account page does not say that host 11 is held, in plain words")
 	}
 	admin, _ := a.signIn(t, 1)
-	if _, ops := a.get(t, "/account/ops", admin); !strings.Contains(ops, `data-host-hold="boinc/host/11"`) {
+	if _, ops := a.get(t, "/account/ops?tab=nodes", admin); !strings.Contains(ops, `data-host-hold="boinc/host/11"`) {
 		t.Errorf("the ops page does not list the held host")
 	}
 
@@ -192,7 +192,7 @@ func TestModelCheckHoldsTheBOINCHostEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the gateway to read the cleared hold", func() bool {
-		_, ops := a.get(t, "/account/ops", admin)
+		_, ops := a.get(t, "/account/ops?tab=nodes", admin)
 		return !strings.Contains(ops, `data-host-hold="boinc/host/11"`)
 	})
 	third, cred3 := nextPilot()

@@ -190,7 +190,7 @@ func TestOpsFunnelCard(t *testing.T) {
 	}
 
 	var b strings.Builder
-	d := g.opsData("", now)
+	d := g.opsData("", opsTabGrowth, now)
 	d.shell = shell{Title: "Operations"}
 	if err := opsTmpl.Execute(&b, d); err != nil {
 		t.Fatal(err)

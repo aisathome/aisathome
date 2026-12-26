@@ -616,7 +616,7 @@ is refused the same way, so a heartbeat never replaces a newer one), in `state_d
 so a restart keeps them. The answer is `{"stored": true, "saved": true, "heartbeat": {...}}`;
 `"saved": false` means the file write failed (logged): the heartbeat counts until a restart. An
 unreadable file is moved aside to `heartbeats.json.unreadable` (logged as an error) and the gateway
-starts without it. The operations page (`/account/ops`)
+starts without it. The operations page (`/account/ops`, Science tab)
 shows them per project: name, when received, decision, reason, lead, and whether it is watched.
 
 A project's `heartbeats` (above) watches some of them. A watched heartbeat's rule fires when:
@@ -1102,7 +1102,7 @@ aisathome-gateway accounts ban gh:12345 "the terms of use, 4.2: keeping prompts"
 
 **Evidence.** Every stop, hold and flag keeps what matched: a fragment of the **node's answer** (the tool call's decoded arguments with its name, the answer's text, or the stream chunk; never the request), at most 300 bytes around the match, with secrets in the formats the request redaction knows replaced by their kind (`ghp_[redacted]`, also one that only starts or ends inside the fragment), line breaks as spaces and control or format characters (escape sequences, bidirectional overrides, invalid UTF-8) as `\u` escapes; where it matched (`tool call <name>`, `answer text`, `stream`), the host of the address it names, the request id, the node and the time. A hold keeps it in its record in the accounts file (in `state_dir/unrecorded-holds.json` while that write fails); the last 200 events of every kind (`held`, `stopped` for an official installer, `flagged`) are kept in `state_dir/guard-log.json` (in memory without a `state_dir`). Both are **kept 14 days** (GDPR, data minimisation: long enough to look at a hold after a weekend): older log events are dropped on reading and saving, and a hold's evidence is removed from the accounts file (the hold stays until cleared) and never shown after that; a guard log that does not parse is deleted, not set aside. Admins only: the ops page's "Held nodes" card, `accounts nodes` and `accounts guard-log [node]` (as of the gateway's last save, every 5 s; needs `-config` with the `state_dir`, not the accounts file). The fragment can repeat what the node copied from the conversation into its answer.
 
-A hold shows on `/account/ops` (card "Held nodes": node, rule and reason, what matched, since when, connected or not) and in `accounts nodes`, and raises a `node-held` health warning with its rule and time until it is cleared. An admin can clear it on the page too ("Clear hold": the same change as `node-clear`, a same-origin form post, and only the hold the page showed, so a newer one stays); the gateway logs that clear with node, rule and the admin's pseudonym. A guard's hold is written to the accounts file. If that write fails, the node stays held
+A hold shows on `/account/ops` (first on the Now tab, under "Needs you", and on the Nodes and checks tab in the card "Held nodes": node, rule and reason, what matched, since when, connected or not) and in `accounts nodes`, and raises a `node-held` health warning with its rule and time until it is cleared. An admin can clear it on the page too ("Clear hold": the same change as `node-clear`, a same-origin form post, and only the hold the page showed, so a newer one stays); the gateway logs that clear with node, rule and the admin's pseudonym. A guard's hold is written to the accounts file. If that write fails, the node stays held
 and the gateway retries every few seconds, logging `HOLD NOT RECORDED` each minute
 until it succeeds; `node-clear` works once the hold is in the file. Until then the hold is kept
 in `state_dir/unrecorded-holds.json` (with its evidence for at most the same 14 days, and the
@@ -1236,7 +1236,7 @@ count), with the number of answers that had such a median; `OUT p50` is the node
 (the lower middle). A node that pads every answer to `max_tokens` stands out by a factor; a node alone
 on its traffic has no comparison.
 
-The operations page (`/account/ops`, card "Answer checks") shows per node since the gateway started:
+The operations page (`/account/ops`, Nodes and checks tab, card "Answer checks") shows per node since the gateway started:
 answers, failed checks by rule, credit voided, answers at `max_tokens`, bad tool calls, discarded and
 degenerate answers. `accounts node-checks [days] [node]` gives the same from the usage log over days
 (default 7), with credit and output tok/s (median, 99th percentile, max), `COPIED/RUN` (the share of

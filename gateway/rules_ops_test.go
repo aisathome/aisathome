@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/gateway/internal/capprobe"
 	"github.com/aisathome/aisathome/gateway/internal/rulestats"
 	"github.com/aisathome/aisathome/node/modelcheck"
 	"github.com/aisathome/aisathome/protocol"
@@ -221,7 +222,7 @@ func TestOpsRulesCardEmptyAndModelCheck(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 3, 10, 12, 30, 0, 0, time.UTC)
 	render := func(g *Gateway, nodes []opsNode) string {
-		d := opsData{Rules: opsRulesCard(g.rules, g.cfg.Verify, g.tok != nil, g.mc, nodes, nil, now)}
+		d := opsData{Tab: opsTabNodes, Rules: opsRulesCard(g.rules, g.cfg.Verify, g.tok != nil, g.mc, nodes, nil, now)}
 		d.shell = shell{Title: "Operations"}
 		var b strings.Builder
 		if err := opsTmpl.Execute(&b, d); err != nil {
@@ -259,5 +260,143 @@ func TestOpsRulesCardEmptyAndModelCheck(t *testing.T) {
 	}
 	if strings.Contains(page, "does not run") {
 		t.Error("with a tokenizer every rule runs")
+	}
+}
+
+// "Needs you" on the operations page's Now tab, and the failed checks on Nodes and checks, are read from
+// what the cards already hold: a guard's hold, a held connector host, a connected node (or one the check
+// holds) with a failed model check, replay group, capacity probe or answer check, and the health warnings.
+// A node that left with a failed check, a passing one and an open probe are not listed; a hold's own
+// warning is its card. The tabs' labels count what is theirs.
+func TestOpsNeedsAndFlags(t *testing.T) {
+	t.Parallel()
+	d := opsData{Tab: opsTabNow, CheckMode: VerifyObserve, NodesURL: opsURL(opsTabNodes, ""), ScienceURL: opsURL(opsTabScience, ""),
+		GrowthURL: opsURL(opsTabGrowth, ""), NowURL: opsURL(opsTabNow, ""),
+		Holds: []opsHold{{Node: "n-held", Rule: "file-upload", Reason: "netcat sending a file to a host and port", Since: "03-10 09:14", Ago: "2.0 h ago",
+			At: "2026-03-10T09:14:00Z", Recorded: true}},
+		HostHolds: []opsHostHold{{Connector: "boinc", Kind: "host", ID: "377", Rule: "file-upload", Pilot: "p-1", Since: "03-10 09:14", Until: "03-11 09:14 UTC"}},
+		ModelCheck: &opsModelCheck{Rows: []opsMCRow{
+			{Node: "n-fail", Result: MCFail, Reasons: "KL 0.3100", Last: "fail, 5 min ago", Connected: true},
+			{Node: "n-withheld", Result: MCFail, Last: "fail, 1.0 h ago", Held: true},
+			{Node: "n-suspect", Result: MCSuspect, Last: "fail, 2 min ago", Connected: true},
+			{Node: "n-gone", Result: MCFail, Last: "fail, 3 days ago"},
+			{Node: "n-held", Result: MCFail, Last: "fail, 3 h ago", Connected: true},
+			{Node: "n-ok", Result: MCPass, Last: "pass, 1 min ago", Connected: true}}},
+		Replay: &opsReplay{Rows: []opsMCRow{{Node: "n-fail", Result: MCFail, Last: "fail, 9 min ago", Connected: true}}},
+		Capacity: &capprobe.Card{Rows: []capprobe.CardRow{
+			{Key: "a", Node: "n-cap", Result: capprobe.Fail, Final: true, Connected: true, Reason: "needle missing"},
+			{Key: "b", Node: "n-open", Result: capprobe.Fail, Connected: true},
+			{Key: "c", Node: "n-capgone", Result: capprobe.Fail, Final: true}}},
+		Checks: []opsCheck{{Node: "n-fast", Answers: 410, Failed: 2, Rules: "speed 2"}, {Node: "n-ok", Answers: 9}, {Node: "n-left", Answers: 5, Failed: 5, Rules: "speed 5"}},
+		Warnings: []healthWarning{{Rule: ruleNodeHeld, Text: "A guard holds a node since 03-10 09:14 UTC (rule file-upload)."},
+			{Rule: ruleStalled, Attempt: "T1.a-A", Text: "T1.a-A: no step for 22 min (last activity 10:36 UTC)."},
+			{Rule: ruleContract, Text: "Node n-ok: its contract ends in 3 h."}, {Rule: ruleHeartbeat, Text: "Heartbeat planner is late."}},
+	}
+	connected := map[string]bool{"n-fail": true, "n-suspect": true, "n-held": true, "n-ok": true, "n-cap": true, "n-open": true, "n-fast": true}
+	d.Flags = opsFlags(&d, connected)
+	d.Needs = opsNeeds(&d)
+	d.Tabs = opsTabs(&d)
+	var flagged []string
+	for _, f := range d.Flags {
+		flagged = append(flagged, fmt.Sprintf("%s:%d:%v", f.Node, len(f.Reasons), f.Held))
+	}
+	if got, want := strings.Join(flagged, " "), "n-withheld:1:true n-cap:1:false n-fail:2:false n-fast:1:false n-suspect:1:false"; got != want {
+		t.Fatalf("flags %q, want %q", got, want)
+	}
+	var needs []string
+	for _, n := range d.Needs {
+		needs = append(needs, n.Rule+"/"+n.Subject+"/"+n.Tab)
+	}
+	if got, want := strings.Join(needs, " "), "node-held/n-held/nodes host-held/boinc/host/377/nodes node-flagged/n-withheld/nodes node-flagged/n-cap/nodes "+
+		"node-flagged/n-fail/nodes node-flagged/n-fast/nodes node-flagged/n-suspect/nodes stalled/T1.a-A/science contract//nodes heartbeat//science"; got != want {
+		t.Fatalf("needs %q, want %q", got, want)
+	}
+	if c := fmt.Sprint(d.Tabs[0].Count, d.Tabs[1].Count, d.Tabs[2].Count, d.Tabs[3].Count); c != "10 8 2 0" {
+		t.Fatalf("the tabs count %s", c)
+	}
+	render := func(d opsData) string {
+		d.shell = shell{Title: "Operations"}
+		var b strings.Builder
+		if err := opsTmpl.Execute(&b, d); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	now := render(d)
+	for _, want := range []string{"Needs you (10)", `<strong><code>n-held</code></strong> is held: a guard stopped one of its answers, netcat sending a file to a host and port (rule file-upload).`,
+		"Held since 03-10 09:14 UTC, 2.0 h ago. It serves nothing until the hold is cleared. It is not connected now.",
+		`<span class="badge held">Held computer</span>`, `<strong><code>boinc host 377</code></strong> is held with the pilot that ran on it (rule file-upload).`,
+		`href="/account/ops?tab=nodes#host-holds">See the held hosts</a>`,
+		"It fails the model check: its answers do not match the reference model&#39;s (KL 0.3100). Last: fail, 5 min ago.", "And 1 more failed: see its checks. It still serves.",
+		"The model check holds it: it serves nothing.", "One model check failed; a second failed check fails the node. Last: fail, 2 min ago.",
+		"It failed the capacity probe: it did not take a prompt that fills its tier&#39;s context (needle missing).",
+		"2 of its 410 answers failed an answer check since the gateway started (speed 2). The checks only observe: it keeps serving and keeps its credit.",
+		`<span class="badge paused">Quiet attempt</span>`, `data-rule="stalled" data-subject="T1.a-A"`, `href="#attempts">See the attempt</a>`,
+		`href="/account/ops?tab=science#heartbeats">See the heartbeats</a>`, `href="/account/ops?tab=nodes#flagged">See its checks</a>`,
+		`data-tab="science">Science <span class="count" data-count>2</span><span class="sr-only"> need attention</span>`, `data-tab="growth">Growth</a>`} {
+		if !strings.Contains(now, want) {
+			t.Errorf("the Now tab lacks %q", want)
+		}
+	}
+	if strings.Count(now, `<li class="card need`) != 10 || strings.Count(now, `action="/account/ops/clear"`) != 1 || strings.Contains(now, "n-gone") ||
+		strings.Contains(now, "n-left") || strings.Contains(now, "n-open") || strings.Contains(now, "A guard holds a node") {
+		t.Errorf("the Now tab's cards: %s", now[strings.Index(now, `id="warnings"`):strings.Index(now, `id="summary"`)])
+	}
+	// What needs the operator is the first thing below the tabs: the held node, then the rest.
+	if at := strings.Index(now, `<li class="card need`); !strings.HasPrefix(now[at:], `<li class="card need bad" data-rule="node-held" data-subject="n-held">`) ||
+		at > strings.Index(now, `id="summary"`) || strings.Index(now, `id="summary"`) > strings.Index(now, `id="attempts"`) {
+		t.Error("the Now tab's order is not: needs you, everything else, attempts running")
+	}
+	d.Tab = opsTabNodes
+	d.Tabs = opsTabs(&d)
+	nodes := render(d)
+	for _, want := range []string{`id="flag-summary"><strong>1</strong> held by a guard, <strong>1</strong> connector hosts or users held, <strong>5</strong> with a failed check`,
+		"Failed checks (5)", `data-flag="n-fail"`, `<a href="#model-check">Model check</a>`, `<a href="#replay-check">Replay checks</a>`, `<a href="#capacity-probe">Capacity probe</a>`,
+		`<a href="#checks">Answer checks</a>`, `<span class="badge paused">still serving</span>`, `name="tab" value="nodes"`} {
+		if !strings.Contains(nodes, want) {
+			t.Errorf("the Nodes and checks tab lacks %q", want)
+		}
+	}
+	// Held and flagged nodes first, each group with its count, then the nodes online and the checks.
+	order := []string{`id="flag-summary"`, `id="holds"`, `id="host-holds"`, `id="flagged"`, `id="nodes"`, `id="model-check"`, `id="capacity-probe"`, `id="replay-check"`, `id="checks"`, `id="host-classes"`}
+	for i := 1; i < len(order); i++ {
+		if a, b := strings.Index(nodes, order[i-1]), strings.Index(nodes, order[i]); a < 0 || b < a {
+			t.Errorf("on Nodes and checks, %s does not come before %s", order[i-1], order[i])
+		}
+	}
+	if strings.Contains(nodes, `data-flag="n-held"`) || strings.Contains(nodes, `id="warnings"`) {
+		t.Error("a node a guard holds is listed with the failed checks too, or the tab shows the Now tab's cards")
+	}
+
+	// Enforce mode says what the failed answers cost; nothing to report is one line, and no tab has a count.
+	e := opsData{CheckMode: VerifyEnforce, Checks: d.Checks}
+	if f := opsFlags(&e, connected); len(f) != 1 || !strings.Contains(f[0].Reasons[0].Text, "The checks enforce: those answers earned nothing.") {
+		t.Errorf("enforce mode: %+v", f)
+	}
+	quiet := opsData{Tab: opsTabNow, Checks: []opsCheck{{Node: "n-ok", Answers: 9}}, ModelCheck: &opsModelCheck{Rows: d.ModelCheck.Rows[5:]}}
+	quiet.Flags = opsFlags(&quiet, connected)
+	quiet.Needs = opsNeeds(&quiet)
+	quiet.Tabs = opsTabs(&quiet)
+	if page := render(quiet); !strings.Contains(page, `<p class="card ok">Nothing needs you: no node is held or has a failed check, and there is no warning.</p>`) ||
+		strings.Contains(page, "data-count") || strings.Contains(page, `<li class="card need`) || strings.Contains(page, "Needs you (") {
+		t.Errorf("a page with nothing to report: %s", page)
+	}
+	quiet.Tab = opsTabNodes
+	if page := render(quiet); !strings.Contains(page, `<p class="card ok" id="flag-summary">No node is held and none has a failed check, of 0 connected.</p>`) ||
+		strings.Contains(page, `id="flagged"`) || strings.Contains(page, `id="holds"`) {
+		t.Errorf("Nodes and checks with nothing flagged: %s", page)
+	}
+
+	// The tabs' addresses: the default tab and the default project are left out.
+	for want, got := range map[string]string{"/account/ops": opsURL(opsTabNow, ""), "/account/ops?tab=nodes": opsURL(opsTabNodes, ""),
+		"/account/ops?project=lab+2": opsURL(opsTabNow, "lab 2"), "/account/ops?project=b&tab=growth": opsURL(opsTabGrowth, "b")} {
+		if got != want {
+			t.Errorf("opsURL %q, want %q", got, want)
+		}
+	}
+	for name, want := range map[string]string{"": opsTabNow, "now": opsTabNow, "Nodes": opsTabNow, "nodes": opsTabNodes, "science": opsTabScience, "growth": opsTabGrowth, "x": opsTabNow} {
+		if got := opsTabOf(name); got != want {
+			t.Errorf("opsTabOf(%q) = %q, want %q", name, got, want)
+		}
 	}
 }
