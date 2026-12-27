@@ -17,8 +17,9 @@
 //     beyond it already earned nothing (credit_http.go caps it), now the whole answer is in question.
 //
 // The counts are the gateway's own (its tokenizer), with a small allowance for counting the text
-// again rather than the engine's tokens. Without a tokenizer only the speed rule runs, on the node's
-// clamped count.
+// again rather than the engine's tokens. Without a tokenizer, and for a model counted by its nodes
+// (models.go), only the speed rule runs, on the node's clamped count (clamped to max_tokens, so the
+// max-tokens rule cannot fail it).
 //
 // mode: "observe" (the default) records a failed answer's rules in its usage record ("checks"),
 // logs it and counts it per node, and changes no credit. "enforce" also voids that answer's credit:
@@ -173,9 +174,9 @@ func (g *Gateway) checkAnswer(rec *usageRecord, body map[string]any, maxTokens i
 	if msg == "" {
 		msg = v.NodeBudgetMessage
 	}
-	if g.tok != nil {
+	if g.models.gatewayCounts(g.tok, rec.Model) {
 		f.budgetMsg = g.tok.Count(msg) + 2 // and the </think> after it
-	} else {
+	} else { // the node's count (no tokenizer, or a model its nodes count): no reasoning count to check
 		f.reasoning = -1
 	}
 	rec.Checks = v.failedChecks(f)

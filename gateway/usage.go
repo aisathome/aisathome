@@ -56,10 +56,13 @@ type usageRecord struct {
 	Project string `json:"project,omitempty"`
 	Guard   string `json:"guard,omitempty"` // a guard's rule: the answer was stopped, or (text) flagged
 	// Counted says who counted Tokens: "gateway" (its tokenizer) or "node" (reported counts,
-	// clamped). Cached tokens are always the gateway's decision. Credit is what the node earned.
-	Counted string        `json:"counted,omitempty"`
-	Tokens  *creditTokens `json:"tokens,omitempty"`
-	Credit  float64       `json:"credit,omitempty"`
+	// clamped: no tokenizer, or a model counted by its nodes, models.go). Cached tokens are always the
+	// gateway's decision. Credit is what the node earned, after CreditFactor, the model's credit
+	// factor (absent when 1).
+	Counted      string        `json:"counted,omitempty"`
+	Tokens       *creditTokens `json:"tokens,omitempty"`
+	Credit       float64       `json:"credit,omitempty"`
+	CreditFactor float64       `json:"credit_factor,omitempty"`
 	// Task is the task a project's request named (X-Aisathome-Task, nodework.go requestTask).
 	Task string `json:"task,omitempty"`
 	// Checks are the answer checks it failed (verify.go); Voided the credit it would have earned,

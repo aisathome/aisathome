@@ -85,6 +85,7 @@ type Gateway struct {
 	mc            *modelChecker   // the model check of nodes (modelcheck.go); nil when off
 	unrec         unrecordedHolds // guard holds the accounts file has not recorded yet
 	tok           *Tokenizer      // the gateway's own token counts; nil = the node's (credit.go)
+	models        modelPolicies   // per-model counting and credit factor (models.go)
 	counting      chan struct{}   // prompts being counted before routing (countPrompt)
 	pcache        *prefixCache    // what each node served whom lately, for cached prompt tokens
 	binds         *sessionBinds   // which model answered each conversation: a session stays on it (session.go)
@@ -194,6 +195,10 @@ func New(cfg Config, log *slog.Logger) (*Gateway, error) {
 		return nil, err
 	}
 	cfg.Verify = verify
+	models, err := newModelPolicies(cfg.Models)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.FirstChunkTimeoutSec == 0 {
 		cfg.FirstChunkTimeoutSec = 330
 	}
@@ -226,7 +231,7 @@ func New(cfg Config, log *slog.Logger) (*Gateway, error) {
 	g := &Gateway{cfg: cfg, log: log, routingState: routingState{node: map[string]*nodeConn{}, tokens: copyTokens(cfg.NodeTokens),
 		known: map[string]time.Time{}, waiting: map[*route]struct{}{}, science: map[*sciRun]struct{}{}, flaps: map[string]*flapState{}, wake: make(chan struct{})},
 		hist: newHistory(), press: newPressure(), fails: failures.New(), avoid: newAvoids(), bodyBy: map[string]int64{}, counting: make(chan struct{}, countSlots), lim: newLimiter(), start: time.Now(),
-		budget: newBudgets(), stop: make(chan struct{}), pcache: newPrefixCache(), binds: newSessionBinds(), discards: newDiscardTracker(), credit: newCreditLedger(), knownSrc: known, installs: installs}
+		budget: newBudgets(), stop: make(chan struct{}), pcache: newPrefixCache(), binds: newSessionBinds(), discards: newDiscardTracker(), credit: newCreditLedger(), knownSrc: known, installs: installs, models: models}
 	g.lim.hellos = hellolimit.New(hellolimit.Options{PerMinute: float64(cfg.NodeHellosPerMinute), Burst: cfg.NodeHelloBurst})
 	g.tasks = taskq.New(cfg.StateDir, log, taskq.Options{Now: cfg.TasksNow, ValidProject: projectID.MatchString,
 		CompactAge:     g.taskCompactAge,
