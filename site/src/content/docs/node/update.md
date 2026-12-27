@@ -26,8 +26,12 @@ or in the build), has not expired and is newer than the installed release. Then:
    does not, the updater **rolls back** to the release before and does not install that release by
    itself again; the local page and `aisathome-node updater status` say why.
 
-It does not install a release that changes the model (a large download) or that needs a step it does
-not know: the local page says so, and you update by hand (below). A node you stopped is not updated
+It does not install a release that changes the model your node serves (a large download) or that needs
+a step it does not know: the local page says so, and you update by hand (below). One exception: when a
+release changes the network's default model, a node that serves the default (you never chose a model
+family) moves to the new one by itself if its card has a tier of the new model and the disk has room for
+its files; it then allows up to three hours for the download before it rolls back. If not, it waits for an
+update by hand. A node you stopped is not updated
 until it runs again. Nodes in containers and BOINC tasks are not updated this way, nor a Windows node
 installed outside Program Files. On Linux the update writes a new node.json, as an update by hand without
 options does: if you installed with a node.json of your own (`--node-config`), turn automatic updates off.

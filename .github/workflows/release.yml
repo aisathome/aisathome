@@ -1,7 +1,7 @@
 # On a v* tag: run the CI checks, build static binaries, llama-server with CUDA (twice: for the
 # RTX 30, 40 and 50 series, and for the older generations), the prebuilt node bundle and the one
 # for the older generations, the Windows engine bundle (the BOINC pilot's) and the Windows installer
-# (also under a name without the version, for a stable download link), plus SHA256SUMS and the
+# (also under a name without the version, for a stable download link), plus tiers.json, SHA256SUMS and the
 # unsigned MANIFEST, and attach them to a draft GitHub Release (a maintainer signs the MANIFEST and
 # publishes the release after review). A manual run
 # (workflow_dispatch) on a branch is the dry run: it builds everything without publishing and
@@ -241,7 +241,10 @@ jobs:
           # The same installer under a name without the version: releases/latest/download/
           # AIsAtHome-node-setup.exe (the site's download button) then always gets the newest.
           cp "dist/AIsAtHome-node-setup-$version.exe" dist/AIsAtHome-node-setup.exe
-          (cd dist && sha256sum aisathome-* AIsAtHome-* > SHA256SUMS)
+          # The release's tier table: an updater compares its own model family's pins with it (and
+          # sees a move of the default family); SHA256SUMS lists it, so the signed MANIFEST covers it.
+          cp node/setup/tiers.json dist/tiers.json
+          (cd dist && sha256sum aisathome-* AIsAtHome-* tiers.json > SHA256SUMS)
           # The release's MANIFEST (node/manifest), unsigned: the maintainer signs it with the offline
           # key before publishing (docs/RELEASING.md). A dry run writes one too, under a version that
           # only stands in, so the step is tested before a tag needs it.

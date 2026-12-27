@@ -84,8 +84,11 @@ type Options struct {
 	// Enabled says whether the updater may install anything, and if not why (the setting, a container).
 	Enabled func() (bool, string)
 	// Pins are this release's model pins by tier (setup.Tiers): a release that pins others is a
-	// manual update.
+	// manual update. For a release without a tier table (TierTableFile); Models decides for the others.
 	Pins map[string]string
+	// Models, when set, decides with the release's tier table: the node's own family's models, or a
+	// move of the default family that this node can take (Models.Fits).
+	Models *Models
 	// MinTPS is passed to the new agent's speed test (Verify.MinTPS); 0 = the agent's own bar.
 	MinTPS float64
 	// Urgent reports, once, that a person asked for the update now (aisathome-node updater now): no random
@@ -101,6 +104,7 @@ type Options struct {
 	Spread     time.Duration // the random wait before an install (default 4 h)
 	HoldWait   time.Duration // the most to wait for requests in flight (default 15 min)
 	HealthWait time.Duration // for the new release's speed test and connection (default 30 min)
+	MoveWait   time.Duration // HealthWait for an update to another model family (default 3 h)
 
 	Now  func() time.Time
 	Rand func(time.Duration) time.Duration // uniform in [0, d)
@@ -114,6 +118,8 @@ const (
 	DefaultSpread     = 4 * time.Hour
 	DefaultHoldWait   = 15 * time.Minute
 	DefaultHealthWait = 30 * time.Minute
+	// DefaultMoveWait: the new family's files may still be downloading when the new agent starts.
+	DefaultMoveWait = 3 * time.Hour
 	// noAgentWait: with no answer from the agent this long after the hold, it is not running (or is too
 	// old to know the hold): nothing to wait for.
 	noAgentWait = 2 * time.Minute
@@ -141,6 +147,7 @@ func New(o Options) *Updater {
 	def(&o.Spread, DefaultSpread)
 	def(&o.HoldWait, DefaultHoldWait)
 	def(&o.HealthWait, DefaultHealthWait)
+	def(&o.MoveWait, DefaultMoveWait)
 	def(&o.Poll, 5*time.Second)
 	if o.Now == nil {
 		o.Now = time.Now
@@ -187,6 +194,16 @@ type pending struct {
 	Reason      string    `json:"reason,omitempty"` // why it is rolled back
 	// InstallerErr: the installer ended with this error (seen by the updater that ran it).
 	InstallerErr string `json:"installer_err,omitempty"`
+	// Move: the release moves the node to another model family (MoveWait, not HealthWait).
+	Move bool `json:"move,omitempty"`
+}
+
+// healthWait is how long the health check of p may take.
+func (u *Updater) healthWait(p *pending) time.Duration {
+	if p != nil && p.Move {
+		return max(u.o.HealthWait, u.o.MoveWait)
+	}
+	return u.o.HealthWait
 }
 
 const (
@@ -309,7 +326,7 @@ func (u *Updater) check(ctx context.Context, st *state) (time.Duration, bool) {
 		u.saveAndPublish(st, "")
 		return u.o.CheckEvery, false
 	}
-	m, sums, err := u.manifest(ctx, rel.Version, installed)
+	m, sums, move, err := u.manifest(ctx, rel.Version, installed)
 	if err != nil && ctx.Err() != nil {
 		// Stopped while fetching: not a reason to show, the next run checks again. The state is
 		// saved all the same (an asked-for retry has cleared Failed above).
@@ -344,7 +361,7 @@ func (u *Updater) check(ctx context.Context, st *state) (time.Duration, bool) {
 		u.saveAndPublish(st, "")
 		return min(st.ApplyAt.Sub(now), u.o.CheckEvery), false
 	}
-	if err := u.apply(ctx, st, installed, m, asset, urgent && tag != ""); err != nil {
+	if err := u.apply(ctx, st, installed, m, asset, urgent && tag != "", move); err != nil {
 		// Nothing was installed (a download or the hold failed): try again at the next check.
 		u.release()
 		if ctx.Err() != nil {
@@ -369,8 +386,9 @@ func (u *Updater) saveAndPublish(st *state, busy string) {
 }
 
 // manifest fetches and checks a release's MANIFEST (signed, unexpired, newer, flags and models known)
-// and SHA256SUMS (the one the manifest names); sums are SHA256SUMS by file name.
-func (u *Updater) manifest(ctx context.Context, tag, installed string) (manifest.Manifest, map[string]string, error) {
+// and SHA256SUMS (the one the manifest names); sums are SHA256SUMS by file name. move: the release
+// moves this node to another model family (models).
+func (u *Updater) manifest(ctx context.Context, tag, installed string) (manifest.Manifest, map[string]string, bool, error) {
 	var msg, sig, sumsB bytes.Buffer
 	for _, f := range []struct {
 		name  string
@@ -378,34 +396,63 @@ func (u *Updater) manifest(ctx context.Context, tag, installed string) (manifest
 		limit int64
 	}{{"MANIFEST", &msg, 64 << 10}, {"MANIFEST.sig", &sig, 16 << 10}, {"SHA256SUMS", &sumsB, 1 << 20}} {
 		if err := u.o.Fetch(ctx, u.o.BaseURL+"/"+tag+"/"+f.name, f.w, f.limit); err != nil {
-			return manifest.Manifest{}, nil, fmt.Errorf("%s: cannot fetch %s: %w", tag, f.name, err)
+			return manifest.Manifest{}, nil, false, fmt.Errorf("%s: cannot fetch %s: %w", tag, f.name, err)
 		}
 	}
 	m, err := u.o.Open(msg.Bytes(), sig.Bytes())
 	if err != nil {
-		return manifest.Manifest{}, nil, fmt.Errorf("%s: %w", tag, err)
+		return manifest.Manifest{}, nil, false, fmt.Errorf("%s: %w", tag, err)
 	}
 	if m.Version != tag {
-		return manifest.Manifest{}, nil, fmt.Errorf("%s: its MANIFEST is for %s", tag, m.Version)
+		return manifest.Manifest{}, nil, false, fmt.Errorf("%s: its MANIFEST is for %s", tag, m.Version)
 	}
 	if err := m.Check(installed, u.o.Now()); err != nil {
-		return manifest.Manifest{}, nil, fmt.Errorf("%s: %w", tag, err)
+		return manifest.Manifest{}, nil, false, fmt.Errorf("%s: %w", tag, err)
 	}
 	if f := m.UnknownFlags(); len(f) > 0 {
-		return manifest.Manifest{}, nil, fmt.Errorf("%s needs an update by hand (%s)", tag, strings.Join(f, ", "))
-	}
-	if why := u.modelChange(m); why != "" {
-		return manifest.Manifest{}, nil, fmt.Errorf("%s changes the model (%s): update by hand", tag, why)
+		return manifest.Manifest{}, nil, false, fmt.Errorf("%s needs an update by hand (%s)", tag, strings.Join(f, ", "))
 	}
 	sum := sha256.Sum256(sumsB.Bytes())
 	if hex.EncodeToString(sum[:]) != m.SHA256SUMS.SHA256 || int64(sumsB.Len()) != m.SHA256SUMS.Size {
-		return manifest.Manifest{}, nil, fmt.Errorf("%s: SHA256SUMS is not the one its MANIFEST names", tag)
+		return manifest.Manifest{}, nil, false, fmt.Errorf("%s: SHA256SUMS is not the one its MANIFEST names", tag)
 	}
 	sums, err := parseSums(sumsB.Bytes())
 	if err != nil {
-		return manifest.Manifest{}, nil, fmt.Errorf("%s: SHA256SUMS: %w", tag, err)
+		return manifest.Manifest{}, nil, false, fmt.Errorf("%s: SHA256SUMS: %w", tag, err)
 	}
-	return m, sums, nil
+	move, err := u.models(ctx, tag, m, sums)
+	if err != nil {
+		return manifest.Manifest{}, nil, false, err
+	}
+	return m, sums, move, nil
+}
+
+// models is the model step: with the release's tier table (Models and a TierTableFile in SHA256SUMS)
+// the node's own family, or a move of the default family; else the MANIFEST's pins (Pins).
+func (u *Updater) models(ctx context.Context, tag string, m manifest.Manifest, sums map[string]string) (bool, error) {
+	want, listed := sums[TierTableFile]
+	if u.o.Models == nil || !listed {
+		if why := u.modelChange(m); why != "" {
+			return false, fmt.Errorf("%s changes the model (%s): update by hand", tag, why)
+		}
+		return false, nil
+	}
+	var b bytes.Buffer
+	if err := u.o.Fetch(ctx, u.o.BaseURL+"/"+tag+"/"+TierTableFile, &b, tierTableLimit); err != nil {
+		return false, fmt.Errorf("%s: cannot fetch %s: %w", tag, TierTableFile, err)
+	}
+	if got := sha256.Sum256(b.Bytes()); !strings.EqualFold(hex.EncodeToString(got[:]), want) {
+		return false, fmt.Errorf("%s: %s is not the one its SHA256SUMS lists", tag, TierTableFile)
+	}
+	t, err := ParseTierTable(b.Bytes())
+	if err != nil {
+		return false, fmt.Errorf("%s: %w: update by hand", tag, err)
+	}
+	move, err := u.o.Models.decide(t)
+	if err != nil {
+		return false, fmt.Errorf("%s %w: update by hand", tag, err)
+	}
+	return move, nil
 }
 
 // modelChange says how the release's model pins differ from this release's ("" = the same).
@@ -447,7 +494,8 @@ func parseSums(b []byte) (map[string]string, error) {
 
 // apply is steps 3 to 5, then 6. An error means nothing was installed.
 // pinned: a person named this release (updater now <tag>).
-func (u *Updater) apply(ctx context.Context, st *state, installed string, m manifest.Manifest, asset manifest.File, pinned bool) error {
+// move: the release moves the node to another model family.
+func (u *Updater) apply(ctx context.Context, st *state, installed string, m manifest.Manifest, asset manifest.File, pinned, move bool) error {
 	u.publish(st, true, "", "downloading "+m.Version)
 	file, err := u.download(ctx, m.Version, asset)
 	if err != nil {
@@ -455,7 +503,8 @@ func (u *Updater) apply(ctx context.Context, st *state, installed string, m mani
 	}
 	u.publish(st, true, "", "waiting for requests in flight to finish before installing "+m.Version)
 	now := u.o.Now()
-	hold := Hold{To: m.Version, Until: now.Add(u.o.HoldWait + u.o.HealthWait + time.Hour)}
+	p := &pending{From: installed, To: m.Version, Phase: phaseApplying, Move: move}
+	hold := Hold{To: m.Version, Until: now.Add(u.o.HoldWait + u.healthWait(p) + time.Hour)}
 	if err := writeJSON(filepath.Join(u.o.AgentDir, HoldFile), hold, 0o644); err != nil {
 		return fmt.Errorf("cannot ask the agent to hold: %w", err)
 	}
@@ -472,7 +521,8 @@ func (u *Updater) apply(ctx context.Context, st *state, installed string, m mani
 			return fmt.Errorf("the gateway no longer offers %s as the latest release", m.Version)
 		}
 	}
-	st.Pending = &pending{From: installed, To: m.Version, Phase: phaseApplying, Started: u.o.Now()}
+	p.Started = u.o.Now()
+	st.Pending = p
 	st.Target = ""
 	// Without the record, the next updater (the installer replaces this one) could not check or roll back.
 	if err := u.save(st); err != nil {
@@ -672,8 +722,8 @@ func (u *Updater) health(ctx context.Context, p *pending) string {
 				last = "the new agent did not finish its speed test"
 			}
 		}
-		if u.o.Now().Sub(p.HealthSince) >= u.o.HealthWait {
-			return last + " within " + u.o.HealthWait.String()
+		if wait := u.healthWait(p); u.o.Now().Sub(p.HealthSince) >= wait {
+			return last + " within " + wait.String()
 		}
 		if !sleep(ctx, u.o.Poll) {
 			return "stopped"

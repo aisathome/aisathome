@@ -105,6 +105,14 @@ that release again. **Stopping a bad release:** edit it on GitHub into a pre-rel
 only the latest stable release, within about 15 minutes): nodes that have not installed it yet do not; to
 replace it, publish a fix with a higher version.
 
+**Model families and the updater.** The release carries `tiers.json` (`node/setup/tiers.json`, listed
+in `SHA256SUMS`, so the signature covers it). An updater compares the node's own family's model files
+with it ([node-model-families.md](node-model-families.md)): a release that changes them waits for an
+update by hand, one that changes another family's files installs on its own. A release that changes
+`default_family` moves every node without a family setting to the new family, on its own when the node's
+card and disk fit a tier of it. Nodes on a release before `tiers.json` judge by the `MANIFEST`'s `model`
+lines (the default family's pins) only.
+
 **The automatic update on both systems.** Before a release that changes the updater, the installers or
 how the node starts, and at least once after the updater first ships, check an automatic update and a
 rollback on a Linux node and a Windows node that run the release before (the updater's own "now" takes a

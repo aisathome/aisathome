@@ -120,6 +120,20 @@ func FamilyTiers(f Family) []Tier {
 	return ts
 }
 
+// DefaultFamily is tiers.json's default_family: the family of a node whose setting names none.
+var DefaultFamily = func() Family {
+	var f struct {
+		DefaultFamily Family `json:"default_family"`
+	}
+	if err := json.Unmarshal(tiersJSON, &f); err != nil || f.DefaultFamily == "" {
+		panic("tiers.json: no default_family")
+	}
+	return f.DefaultFamily
+}()
+
+// TiersJSON is tiers.json as embedded (the release publishes the same file, for the updater).
+func TiersJSON() []byte { return slices.Clone(tiersJSON) }
+
 // tiersJSON is tiers.json, the tier table as data.
 //
 //go:embed tiers.json
@@ -133,6 +147,10 @@ const TiersSchema = 1
 type tierFile struct {
 	Schema int    `json:"schema"`
 	About  string `json:"about"`
+	// DefaultFamily is the family a node serves when its setting names none (the release's updater
+	// reads it from the release's tiers.json: a change is a move of every such node). It must equal
+	// FamilyQwen, the node's own fallback, until the code follows it (TestDefaultFamily).
+	DefaultFamily Family `json:"default_family"`
 	// Families: what each family needs of the engine. A tier without "family" is qwen's.
 	Families map[Family]struct {
 		MinLlamaBuild int `json:"min_llama_build"`
@@ -193,6 +211,9 @@ func parseTiers(b []byte) ([]Tier, map[Family]FamilyReq, []Family, error) {
 		}
 	}
 	slices.Sort(names[1:])
+	if _, ok := fams[f.DefaultFamily]; f.DefaultFamily != "" && !ok {
+		return nil, nil, nil, fmt.Errorf("tiers.json: default_family %q is not in families", f.DefaultFamily)
+	}
 	var ts []Tier
 	for _, t := range f.Tiers {
 		tr := Tier{

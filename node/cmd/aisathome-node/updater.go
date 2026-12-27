@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -213,6 +214,84 @@ func gatewayOf(path string) string {
 // nodeStopped: the updater's reason to wait while the node does not run (an install starts it).
 const nodeStopped = "the node is stopped; updates wait until it runs again"
 
+// modelFamilyOf is node.json's engine.model_family ("" = the default family; unreadable: "").
+func modelFamilyOf(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var c struct {
+		Engine struct {
+			ModelFamily string `json:"model_family"`
+		} `json:"engine"`
+	}
+	if json.Unmarshal(b, &c) != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(c.Engine.ModelFamily))
+}
+
+// updaterModels is the updater's model policy: this release's tier table, the node's family setting,
+// and whether this machine can take a tier of another family (when the default family moves).
+func updaterModels(p updaterPaths) *updater.Models {
+	local, err := updater.ParseTierTable(setup.TiersJSON())
+	if err != nil {
+		return nil // never: the embedded table is checked at start; Pins then decide alone
+	}
+	return &updater.Models{Local: local, Family: modelFamilyOf(p.Config), Fits: func(tiers []updater.TableTier) error {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		gpus, err := setup.ReadGPUs(ctx, setup.ExecSMI{})
+		if err != nil {
+			return fmt.Errorf("cannot read the card: %w", err)
+		}
+		c, err := setup.ChooseCard(gpus, nil)
+		if err != nil {
+			return err
+		}
+		dir := filepath.Join(p.Agent, "models")
+		if _, err := os.Stat(dir); err != nil {
+			dir = p.Agent
+		}
+		return tierFits(tiers, c.TotalMiB, func() (uint64, error) { return setup.DiskFree(dir) })
+	}}
+}
+
+// downloadReserve is the disk space a model download keeps free (setup.DownloadOptions.Reserve).
+const downloadReserve = 2 << 30
+
+// tierFits says whether a card with totalMiB reaches one of tiers (the largest it reaches is the one an
+// install takes) and the disk holds that tier's files beside the installed ones: nil, or why not.
+func tierFits(tiers []updater.TableTier, totalMiB int, free func() (uint64, error)) error {
+	var pick *updater.TableTier
+	for i := range tiers {
+		if tiers[i].MinTotalMiB <= totalMiB && (pick == nil || tiers[i].MinTotalMiB > pick.MinTotalMiB) {
+			pick = &tiers[i]
+		}
+	}
+	if pick == nil {
+		least := 0
+		for _, t := range tiers {
+			if least == 0 || t.MinTotalMiB < least {
+				least = t.MinTotalMiB
+			}
+		}
+		return fmt.Errorf("the card has %d MiB, the smallest tier needs %d", totalMiB, least)
+	}
+	var need int64 = downloadReserve
+	for _, f := range pick.Files {
+		need += f.Size
+	}
+	have, err := free()
+	if err != nil {
+		return fmt.Errorf("cannot read the free disk space: %w", err)
+	}
+	if have < uint64(need) {
+		return fmt.Errorf("tier %s needs %.1f GB of free disk, %.1f GB free", pick.Name, float64(need)/1e9, float64(have)/1e9)
+	}
+	return nil
+}
+
 // tierPins are this release's model pins by tier (the updater installs on its own only a release that
 // pins the same models).
 func tierPins() map[string]string {
@@ -232,6 +311,7 @@ func newUpdater(p updaterPaths, plat updater.Platform, enabled func() (bool, str
 		StateDir: p.State,
 		AgentDir: p.Agent,
 		Pins:     tierPins(),
+		Models:   updaterModels(p),
 		Log:      log,
 		MinTPS:   minTPS(p.State),
 		Urgent: func() (bool, string) {
