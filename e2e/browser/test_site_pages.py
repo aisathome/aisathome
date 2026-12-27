@@ -323,7 +323,7 @@ DOCS_GROUPS = {
 def test_docs_overview_groups_the_pages_by_what_you_want_to_do(site_pages, dist_url):
     """/docs/ has one block per thing a visitor wants to do (use it, science, run a node, about); each block has a
     heading, a line on what it is for and its pages, every link followed by what the page holds; every page of the
-    site linked there exists. On a phone the blocks are one column and nothing scrolls sideways."""
+    site linked there exists. A block ends under its last link, also the short one beside a longer one. On a phone the blocks are one column and nothing scrolls sideways."""
     page = site_pages()
     page.goto(dist_url + "/docs/")
     expect(page.locator("h1")).to_have_text("Docs")
@@ -344,6 +344,10 @@ def test_docs_overview_groups_the_pages_by_what_you_want_to_do(site_pages, dist_
                 assert page.request.get(dist_url + href, max_redirects=0).status == 200, href
     use, science = (page.locator(f"[data-docs-group='{k}']").bounding_box() for k in ("use", "science"))
     assert abs(use["y"] - science["y"]) < 2 and science["x"] > use["x"] + use["width"], "the two short blocks are not side by side"
+    for g in groups.all():
+        box, last = g.bounding_box(), g.locator("li").last.bounding_box()
+        slack = box["y"] + box["height"] - (last["y"] + last["height"])
+        assert slack < 40, f"{g.get_attribute('data-docs-group')}: {slack:.0f} px of empty space under its links"
 
     phone = site_pages(width=390, height=844)
     phone.goto(dist_url + "/docs/")

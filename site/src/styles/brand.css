@@ -22,9 +22,13 @@
 }
 /* Headings in the docs use the display face too, a little larger than Starlight's default. */
 .sl-markdown-content :is(h1, h2, h3), h1#_top { font-family: var(--font-display); letter-spacing: 0.01em; }
-/* /docs/ (src/content/docs/docs.mdx): one block per thing a visitor wants to do, two to a row where there is room;
-   a .wide block takes the row and sets its links in two columns. */
-.doc-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: 1rem; margin-top: 1.5rem; }
+/* A sub-heading right under a section heading (a group of questions, say) gets room of its own: more than the gap
+   between two paragraphs, less than the gap above a heading that follows text. */
+.sl-markdown-content .sl-heading-wrapper.level-h2 + .sl-heading-wrapper.level-h3 { margin-top: 1em; }
+/* /docs/ (src/content/docs/docs.mdx): one block per thing a visitor wants to do, two to a row where there is room,
+   each as tall as its own links (a short block beside a long one is not stretched); a .wide block takes the row and
+   sets its links in two columns. */
+.doc-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); align-items: start; gap: 1rem; margin-top: 1.5rem; }
 .doc-groups section { min-width: 0; padding: 1.1rem 1.25rem 1.25rem; border-top: 4px solid var(--sl-color-accent); border-radius: 0.4rem; background: var(--b-surface); }
 .doc-groups .wide { grid-column: 1 / -1; }
 .doc-groups h2 { margin: 0 0 0.3rem; font: 800 1.6rem/1.1 var(--font-display); text-transform: uppercase; color: var(--sl-color-white); }
