@@ -444,9 +444,13 @@ nodes serving the same model, then compares the answers (`gateway/replay.go`).
   an answer ("A quorum of volunteers' nodes" below). The emergency own-only switch stops replays as it
   stops science on strangers' nodes, checked for each replay as its slot is taken. A reference must
   serve the same model name, which means the same tier: a reference never crosses tiers, and a model
-  without enough references is never replayed. A replay takes only a free slot that no waiting request
-  could use. It yields to any request that then waits, has a 2-minute deadline, and is dropped when no
-  reference of the model is free within 10 minutes.
+  without enough references is never replayed. A replay takes a free slot that no waiting request
+  could use, and then yields to any request that waits for it. When too few references are free (on a
+  busy network, the usual case), the rest wait for the next slot their node frees, ahead of the requests
+  waiting for a node, 5 minutes at most, and keep that slot when a request then waits (a person's
+  request still takes it), as a model-check probe that stays does. One check waits on a node at a time.
+  A reference that gets no slot in time counts as unanswered. Each replay has a 2-minute deadline, and
+  a kept request is dropped when not even enough nodes of the model are there within 10 minutes.
   The replay is the kept request, greedy (temperature 0, no other sampler settings), with `max_tokens`
   32 and `n_probs` 20, streamed. Its repetition, presence and frequency penalties stay as the request had
   them, since they change which token wins even when greedy. The conversation, tools, system prompt and
@@ -470,7 +474,8 @@ nodes serving the same model, then compares the answers (`gateway/replay.go`).
   `aisathome-gateway accounts replay-check [node]`. Per model, both show the cost and what the replays
   find:
   - requests kept, and those not kept (over the context cap, memory full, no usable probabilities);
-  - replays sent, compared, unanswered, and dropped for lack of a free reference;
+  - replays sent, compared, unanswered (a reference that did not answer, or got no slot in time), and
+    kept requests dropped unreplayed;
   - positions compared and the per-replay KL (median, 90%, 99%, largest);
   - flips and failed groups;
   - the time reference nodes spent, and the credit their replays earned (before a pilot's caps).
@@ -519,8 +524,8 @@ The reference is a **quorum** of other nodes: `"source": "quorum"`, with `quorum
   IPv6 /48) than the checked node and each other, and only a node the replayed request itself could
   have gone to (its route: a node without an account only once admitted, a node in probation only as
   the project allows for requests with tools, the operator's and the requester's limits), checked again
-  as each replay goes out. Each replay takes only a free slot, as above;
-  the `quorum_k` replays go out at once.
+  as each replay goes out, and again when a waiting reference gets its slot. Each replay takes a slot
+  as above; the `quorum_k` replays go out together, each when its slot comes.
 - **Judgement.** Every answer is compared with every other: the served answer by the sampled rule, two
   replays (both greedy) by the margin rule, both ways, since the KL and the margin are directional and
   the order the references were drawn in must not matter. A pair agrees with no confident flip and a
