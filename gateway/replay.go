@@ -23,9 +23,12 @@
 // connector host's (ReplayHost: BOINC's host id from the bind): a host with a long clean record is not
 // checked as new with every pilot, and a host one of whose pilots failed stays checked more often across
 // its pilots, for replayKeepNodes; the replay of a node falls due at exponential intervals with that
-// mean and takes one of its recent qualifying requests at random. A replay takes only a free slot of
-// a reference node that no waiting request could use (reserveCheckSlot), yields to any request that
-// then waits for it, and is dropped when no reference node of the model is free within replayKeep.
+// mean and takes one of its recent qualifying requests at random. A replay takes a free slot of a
+// reference node that no waiting request could use (reserveCheckSlot), and yields to any request that
+// then waits for it. When too few are free (on a busy network, the usual case), the rest wait for the
+// next slot their node frees, replayWaitMax at most, ahead of waiting requests, and keep it (waitSlot,
+// as a model-check probe that stays). It is dropped when not even that many nodes are there within
+// replayKeep.
 //
 // A replay to a volunteer's node (the quorum source, the only one) is paid as an ordinary answer is: replayRun meters it
 // with the relay's own path (meterRecord: the gateway's count of the prompt and the output, its cache
@@ -129,6 +132,9 @@ const (
 	replayMaxBytes = 64 << 20
 	// replayKeep: a kept request not replayed this long after its answer is dropped.
 	replayKeep = 10 * time.Minute
+	// replayWaitMax: how long a reference that had no free slot waits for its node's next one
+	// (waitSlot): about one long agent turn.
+	replayWaitMax = 5 * time.Minute
 	// replayDeadline bounds one replay on a reference node.
 	replayDeadline = 2 * time.Minute
 	// replayRecent: the latest single replays kept per node (for the operator).
@@ -232,7 +238,17 @@ type ReplayState struct {
 	Nodes          map[string]*ReplayNode  `json:"nodes"`
 	Hosts          map[string]*ReplayHost  `json:"hosts,omitempty"` // by "<connector>/<host>"
 	Models         map[string]*ReplayStats `json:"models"`
+	// Bind: the version of the check that the node's probabilities spell its text (bind) whose failures
+	// the records hold. Older ones are dropped at load (dropOldBind).
+	Bind int `json:"bind,omitempty"`
 }
+
+// replaySpellReason ends a group's reason when some of its answers failed bind.
+const replaySpellReason = "do not spell the text the client got"
+
+// replayBind is bind's version. 1: an answer that reasons past the window and then calls a tool is
+// bound; before, every such answer was filed as a mismatch.
+const replayBind = 1
 
 // ReadReplayState reads the result file the running gateway saves in stateDir.
 func ReadReplayState(stateDir string) (*ReplayState, error) {
@@ -528,6 +544,12 @@ func newReplayChecker(cfg ReplayConfig, th modelcheck.Thresholds, mcCover float6
 	if rp.st.ObservingSince.IsZero() {
 		rp.st.ObservingSince = t.UTC()
 	}
+	if rp.st.Bind < replayBind {
+		if n := rp.st.dropOldBind(); n > 0 {
+			log.Info("replay checks: failures of an older bind check dropped", "groups", n)
+		}
+		rp.st.Bind = replayBind
+	}
 	if rp.st.Thresholds != rp.th {
 		// The limits changed (max_check_kl recalibrated): the window's groups are judged again by them,
 		// so that a failure under the old limit does not hold a node now.
@@ -540,6 +562,67 @@ func newReplayChecker(cfg ReplayConfig, th modelcheck.Thresholds, mcCover float6
 	rp.st.Thresholds, rp.st.Withhold, rp.st.Source = rp.th, cfg.Withhold, rp.def.name()
 	rp.dirty = true
 	return rp, nil
+}
+
+// dropOldBind drops what an older bind check filed: the mismatches in each node's open group and latest
+// replays, and the judged groups that failed for them, with their count in Fail. A node held for them is
+// not cleared here (the hold is the operator's). It returns how many judged groups it dropped.
+func (s *ReplayState) dropOldBind() int {
+	dropped := 0
+	mismatch := func(o ReplayOne) bool { return o.Mismatch }
+	// A group failed by bind alone: a mismatch, and otherwise only the confident flips each mismatch
+	// counts. One that also failed for its KL or for missing probabilities stays.
+	byBind := func(c ModelCheckResult) bool {
+		spell := false
+		for _, r := range c.Reasons {
+			switch {
+			case strings.Contains(r, replaySpellReason):
+				spell = true
+			case !strings.Contains(r, "confident flips"):
+				return false
+			}
+		}
+		return spell
+	}
+	for _, x := range s.Nodes {
+		x.Group = slices.DeleteFunc(x.Group, mismatch)
+		x.Recent = slices.DeleteFunc(x.Recent, mismatch)
+		n := len(x.Checks)
+		x.Checks = slices.DeleteFunc(x.Checks, byBind)
+		n -= len(x.Checks)
+		x.Fail = max(0, x.Fail-n)
+		if st := s.Models[x.Model]; st != nil {
+			st.FailedGroup = max(0, st.FailedGroup-n)
+		}
+		dropped += n
+	}
+	if dropped > 0 {
+		// A host's last failure may be one of these: it is set again at the next tick for a pilot that
+		// still fails (the model check's or a replay group's).
+		for _, h := range s.Hosts {
+			h.LastFail = time.Time{}
+		}
+	}
+	return dropped
+}
+
+// replayRouteNow is rt with its project's rules as the config has them now (projects): nil when the
+// project is gone, or when the request has tools and the project no longer lets agents reach volunteers'
+// nodes. A route without a project is rt itself.
+func replayRouteNow(projects *projectTable, rt *route) *route {
+	if rt == nil || rt.project == "" {
+		return rt
+	}
+	if projects == nil || projects.byID[rt.project] == nil {
+		return nil
+	}
+	p := projects.byID[rt.project]
+	if rt.tools && !p.AgentOK {
+		return nil
+	}
+	x := *rt
+	x.consent = p.AgentOK // a project's key gets volunteer_agents from agent_ok
+	return x.forProject(p)
 }
 
 // sourceFor is the source of model's replays.
@@ -895,6 +978,7 @@ func replayTick(g *Gateway) {
 	rp.mu.Unlock()
 
 	ownOnly := func() bool { return g.accounts != nil && g.ownOnlyNow.Load() }
+	waitOn := map[*nodeConn]bool{} // the nodes a replay of this tick waits on: one check waits on a node
 	for _, j := range jobs {
 		if ownOnly() {
 			return // the emergency switch: no stranger's node serves science, no replay goes anywhere either
@@ -921,11 +1005,25 @@ func replayTick(g *Gateway) {
 				chosen = append(chosen, c)
 			}
 		}
+		// Too few free now (on a busy network, the usual case): the rest wait for the next slot their
+		// node frees (waitSlot in replayRun), ahead of the requests that wait for a node.
+		for _, c := range cands {
+			if len(chosen) == j.src.need() {
+				break
+			}
+			if !waitOn[c.n] && !slices.ContainsFunc(chosen, func(x replayCand) bool { return x.n == c.n }) &&
+				j.src.eligible(j.cand, chosen, c) && g.mayCheck(c.n, time.Now()) && c.n.slotWaitable() {
+				c.wait = true
+				chosen = append(chosen, c)
+			}
+		}
 		if len(chosen) < j.src.need() || ownOnly() { // the switch, checked again with the slots taken
 			for _, c := range chosen {
-				releaseCheckSlot(g, c.n)
+				if !c.wait {
+					releaseCheckSlot(g, c.n)
+				}
 			}
-			continue // none free now: tried again next tick, until replayKeep
+			continue // too few nodes even to wait for: tried again next tick, until replayKeep
 		}
 		id := j.c.n.id
 		rp.mu.Lock()
@@ -939,7 +1037,14 @@ func replayTick(g *Gateway) {
 		}
 		rp.busyLocked(id)
 		rp.due[id] = now.Add(rp.expDelayLocked(rp.meanLocked(rp.st.Nodes[id], mcBad[id], rp.hostOf[id], now)))
-		rp.statsLocked(j.c.model).Sent += len(chosen)
+		waiters := 0
+		for _, c := range chosen {
+			if c.wait {
+				waitOn[c.n] = true
+				waiters++
+			}
+		}
+		rp.statsLocked(j.c.model).Sent += len(chosen) - waiters // a waiting one counts once its slot came (replayRun)
 		rp.dirty = true
 		rp.mu.Unlock()
 		g.bg.Add(1)
@@ -981,10 +1086,11 @@ func pilotHost(g *Gateway, pilot string) (string, bool) {
 	return p.Connector + "/" + p.Host, true
 }
 
-// releaseCheckSlot frees a slot reserveCheckSlot took and that no request used.
+// releaseCheckSlot frees a slot reserveCheckSlot or waitSlot took and that no request used: to a check
+// waiting for it, if one does.
 func releaseCheckSlot(g *Gateway, n *nodeConn) {
 	n.mu.Lock()
-	n.inflight--
+	n.freeSlotLocked()
 	n.mu.Unlock()
 	g.signal()
 }
@@ -1025,8 +1131,10 @@ func replayRun(g *Gateway, rp *replayChecker, c *replayCapture, src replaySource
 		mt := newMeter(nb, cp, g.tok) // the replay as the node gets it, metered as any request is
 		var sent delivered            // what reached the gateway, the replay's client
 		relayed := 0
+		// A replay that waited for its slot keeps it when a request then waits (stay): else on a busy
+		// network it would give the slot straight back. One that found it free yields, as before.
 		run := sendCheck(g, ch.n, body, checkOpts{tools: tools, bound: 2*replayTokens + 64,
-			deadline: replayDeadline, chunk: func(data []byte) {
+			deadline: replayDeadline, stay: ch.wait, chunk: func(data []byte) {
 				sink.chunk(data)
 				mt.Chunk(data)
 				sent.Chunk(data)
@@ -1054,16 +1162,38 @@ func replayRun(g *Gateway, rp *replayChecker, c *replayCapture, src replaySource
 		a.toks, a.ok, _ = sink.answer(run)
 		return a
 	}
+	// allowed: whether the replay may go to n now, by the request's route with its project's rules as the
+	// config has them now (a reload may have changed them, also while a reference waited for its slot).
+	allowed := func(n *nodeConn) bool {
+		rt := replayRouteNow(g.projects.Load(), c.rt)
+		return rt != nil && !ownOnly() && g.routeAllows(rt, n)
+	}
 	answers := make([]answer, len(chosen))
 	var wg sync.WaitGroup
 	for i, ch := range chosen {
-		if err != nil || ownOnly() || !g.routeAllows(c.rt, ch.n) {
-			releaseCheckSlot(g, ch.n) // the body is always valid JSON (the node got it); the switch, or the node may no longer get the request
+		if err != nil || !allowed(ch.n) {
+			if !ch.wait {
+				releaseCheckSlot(g, ch.n) // the body is always valid JSON (the node got it); the switch, or the node may no longer get the request
+			}
 			continue
 		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			if ch.wait {
+				// The node's next slot, then the rules again: it may have been held, closed to requests
+				// or left meanwhile, or the switch turned. No slot in time: unanswered.
+				if !waitSlot(ch.n, c.model, replayWaitMax, g.stop) {
+					return
+				}
+				if !g.mayCheck(ch.n, time.Now()) || !allowed(ch.n) {
+					releaseCheckSlot(g, ch.n)
+					return
+				}
+				rp.mu.Lock()
+				rp.statsLocked(c.model).Sent++
+				rp.mu.Unlock()
+			}
 			answers[i] = ask(ch)
 		}()
 	}
@@ -1229,7 +1359,7 @@ func replayGroup(group []ReplayOne, th modelcheck.Thresholds, now time.Time) Mod
 	}
 	if mismatched > 0 {
 		c.Verdict = modelcheck.Fail
-		c.Reasons = append(c.Reasons, fmt.Sprintf("%d of %d answers' probabilities do not spell the text the client got", mismatched, len(group)))
+		c.Reasons = append(c.Reasons, fmt.Sprintf("%d of %d answers' probabilities %s", mismatched, len(group), replaySpellReason))
 	}
 	if noProbs > 0 {
 		c.Verdict = modelcheck.Fail
@@ -1252,7 +1382,7 @@ func replayGroup(group []ReplayOne, th modelcheck.Thresholds, now time.Time) Mod
 func rejudge(c ModelCheckResult, th modelcheck.Thresholds) ModelCheckResult {
 	var keep []string
 	for _, r := range c.Reasons {
-		if strings.Contains(r, "do not spell") || strings.Contains(r, "without the probabilities") {
+		if strings.Contains(r, replaySpellReason) || strings.Contains(r, "without the probabilities") {
 			keep = append(keep, r)
 		}
 	}

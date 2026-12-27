@@ -1403,42 +1403,11 @@ func (mc *modelChecker) waitsOn(key string, n *nodeConn) bool {
 	return w != nil && w.node == n
 }
 
-// stayClaim takes a slot of n for the probe c (stayDue): a free one at once, also when a request waits
-// that could use it, else the next one a request of n frees (endRequestLocked), waiting mcStayDeadline at
-// most, or until n leaves or stop is closed. It returns c, or nil when no slot came: the key's running is
+// stayClaim takes a slot of n for the probe c (stayDue) with waitSlot, waiting mcStayDeadline at most,
+// or until n leaves or stop is closed. It returns c, or nil when no slot came: the key's running is
 // cleared, and its probe is tried again soon (as one that found no slot in mcTick).
 func (mc *modelChecker) stayClaim(n *nodeConn, c *mcClaim, stop <-chan struct{}) *mcClaim {
-	n.mu.Lock() // not under mc.mu
-	got := !n.paused && n.inflight < n.slots(c.model)
-	var want chan struct{}
-	if got {
-		n.inflight++ // sendCheck frees it, or probeFirst when it sends nothing
-	} else if n.stayWant == nil {
-		want = make(chan struct{})
-		n.stayWant, n.stayModel = want, c.model
-	}
-	n.mu.Unlock()
-	if want != nil {
-		t := time.NewTimer(mcStayDeadline)
-		select {
-		case <-want:
-			got = true
-		case <-t.C:
-		case <-n.closed:
-		case <-stop:
-		}
-		t.Stop()
-		if !got {
-			n.mu.Lock()
-			if n.stayWant == want {
-				n.stayWant = nil
-			} else { // handed over meanwhile: the slot is the probe's
-				got = true
-			}
-			n.mu.Unlock()
-		}
-	}
-	if got {
+	if waitSlot(n, c.model, mcStayDeadline, stop) {
 		return c
 	}
 	mc.mu.Lock()
@@ -1447,6 +1416,62 @@ func (mc *modelChecker) stayClaim(n *nodeConn, c *mcClaim, stop <-chan struct{})
 	mc.next[c.key] = mc.now().Add(30*time.Second + time.Duration(mc.rng.Int64N(int64(60*time.Second))))
 	mc.retry[c.key] = true
 	return nil
+}
+
+// waitSlot takes a slot of n for a check request on model (a probe that stays, a replay that waits): a
+// free one at once, also when a request waits that could use it, else the next one a request of n frees
+// (endRequestLocked), waiting d at most, or until n leaves or stop is closed. One check waits on a node at
+// a time: false at once when another does. The caller frees the slot (sendCheck, releaseCheckSlot).
+func waitSlot(n *nodeConn, model string, d time.Duration, stop <-chan struct{}) bool {
+	n.mu.Lock() // not under mc.mu or rp.mu
+	got := !n.paused && n.inflight < n.slots(model)
+	var want chan struct{}
+	if got {
+		n.inflight++
+	} else if n.stayWant == nil {
+		want = make(chan struct{})
+		n.stayWant, n.stayModel = want, model
+	}
+	n.mu.Unlock()
+	if want == nil {
+		return got
+	}
+	t := time.NewTimer(d)
+	select {
+	case <-want:
+		got = true
+	case <-t.C:
+	case <-n.closed:
+	case <-stop:
+	}
+	t.Stop()
+	if !got {
+		n.mu.Lock()
+		if n.stayWant == want {
+			n.stayWant = nil
+		} else { // handed over meanwhile: the slot is the caller's
+			got = true
+		}
+		n.mu.Unlock()
+	}
+	return got
+}
+
+// mayCheck reports whether n may get a check request now, for a slot waitSlot takes: it is the node
+// registered under its id, not held, not registering, and not a pilot past its deadline (as
+// reserveCheckSlot asks, but a waiting request does not count: the slot is taken over it).
+func (rs *routingState) mayCheck(n *nodeConn, now time.Time) bool {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return rs.node[n.id] == n && !n.routing.held && !n.routing.registering && (n.pilot == "" || now.Before(n.deadline))
+}
+
+// slotWaitable reports whether a check may wait for n's next slot (waitSlot): n is not paused and no
+// other check waits on it.
+func (n *nodeConn) slotWaitable() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return !n.paused && n.stayWant == nil
 }
 
 // stayable is how many requests that are no probes n has finished (stayDue), and whether a probe may
@@ -1464,7 +1489,19 @@ func (n *nodeConn) stayable() (done uint64, ok bool) {
 // holds n.mu.
 func (n *nodeConn) endRequestLocked(taken bool) {
 	n.realDone++
-	if n.stayWant != nil && !taken && !n.paused && n.inflight <= n.slots(n.stayModel) {
+	if taken {
+		n.inflight--
+		return
+	}
+	n.freeSlotLocked()
+}
+
+// freeSlotLocked frees a slot of n: to a check that waits for one (waitSlot) when the slot is one its
+// model may have (fewer in flight than the model's slots, as pick would take it), else for any. A
+// request's end (endRequestLocked) and a check's (sendCheck, releaseCheckSlot) both pass it on. Caller
+// holds n.mu.
+func (n *nodeConn) freeSlotLocked() {
+	if n.stayWant != nil && !n.paused && n.inflight <= n.slots(n.stayModel) {
 		close(n.stayWant)
 		n.stayWant = nil
 		return
@@ -2221,7 +2258,7 @@ func sendCheck(g *Gateway, n *nodeConn, raw []byte, o checkOpts) (run checkRun) 
 	free := sync.OnceFunc(func() {
 		n.mu.Lock()
 		delete(n.work, reqID)
-		n.inflight--
+		n.freeSlotLocked() // to a check waiting for it, if one does
 		n.mu.Unlock()
 		g.dropScience(sr)
 		g.signal()

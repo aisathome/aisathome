@@ -34,6 +34,7 @@ type replayCand struct {
 	owner string // its account, or its config token's operator
 	user  string // its connector user (a pilot's BOINC user), "" for a node
 	net   string // its address's /24 (IPv4) or /48 (IPv6), "" when unknown
+	wait  bool   // chosen with no slot free: the replay waits for its next one (waitSlot)
 }
 
 // candOf describes n for the sources.

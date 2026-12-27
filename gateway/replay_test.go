@@ -4,6 +4,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/node/modelcheck"
 	"github.com/aisathome/aisathome/protocol"
 )
@@ -1031,5 +1033,174 @@ func TestReplayQuorumCredit(t *testing.T) {
 	// A replay record is check work: it counts in none of the answer checks' statistics.
 	if rec := recs["n-b"]; func() bool { _, ok := rulesAnswer(&rec); return ok }() {
 		t.Error("a replay counted as an answer by the rules")
+	}
+}
+
+// A check waits for a busy node's next slot (waitSlot): a request that ends hands its slot to the check,
+// not to the requests waiting for a node; one check waits on a node at a time; a wait that runs out takes
+// nothing and leaves the node free for the next.
+func TestReplayWaitSlot(t *testing.T) {
+	t.Parallel()
+	g := withRoutingForTest(&Gateway{log: quietLog()})
+	n := &nodeConn{id: "n-ref", closed: make(chan struct{}), models: []protocol.ModelInfo{{Name: "m", Slots: 1}}}
+	g.addNodeForTest(n)
+	g.waiting[&route{}] = struct{}{} // a request waits for a node
+	n.mu.Lock()
+	n.inflight = 1 // its one slot busy
+	n.mu.Unlock()
+	if !g.mayCheck(n, time.Now()) || !n.slotWaitable() {
+		t.Fatal("a busy node may not be waited for")
+	}
+	got := make(chan bool)
+	go func() { got <- waitSlot(n, "m", time.Minute, nil) }()
+	testkit.Eventually(t, "the check to wait", func() bool {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		return n.stayWant != nil
+	})
+	if n.slotWaitable() || waitSlot(n, "m", time.Minute, nil) {
+		t.Fatal("a second check waits on the same node")
+	}
+	n.mu.Lock()
+	n.endRequestLocked(false) // the request ends
+	n.mu.Unlock()
+	if !<-got {
+		t.Fatal("the freed slot did not go to the waiting check")
+	}
+	n.mu.Lock()
+	inflight := n.inflight
+	n.mu.Unlock()
+	if inflight != 1 {
+		t.Fatalf("inflight %d: the slot is the check's", inflight)
+	}
+	// A check that ends (here one that sent nothing) passes its slot on to a check that waits, too.
+	go func() { got <- waitSlot(n, "m", time.Minute, nil) }()
+	testkit.Eventually(t, "a second check to wait", func() bool {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		return n.stayWant != nil
+	})
+	releaseCheckSlot(g, n)
+	if !<-got {
+		t.Fatal("a check's freed slot did not go to the waiting check")
+	}
+	if waitSlot(n, "m", 10*time.Millisecond, nil) {
+		t.Fatal("a wait that ran out took a slot")
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.stayWant != nil || n.inflight != 1 {
+		t.Fatalf("a wait that ran out left its mark: want %v, inflight %d", n.stayWant != nil, n.inflight)
+	}
+}
+
+// On a busy network no reference has a free slot: the replay goes out all the same, each reference
+// waiting for its node's next slot; when none comes (here the nodes leave), they count as unanswered.
+func TestReplayWaitsForBusyReferences(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	rp := testReplay(t, ReplayConfig{}, "", &now)
+	g := withRoutingForTest(&Gateway{log: quietLog(), pcache: newPrefixCache(), stop: make(chan struct{}), mc: &modelChecker{replay: rp, st: ModelCheckState{Nodes: map[string]*ModelCheckNode{}}}})
+	var refs []*nodeConn
+	for i, ip := range []string{"192.0.2.1", "198.51.100.1"} {
+		ref := &nodeConn{id: fmt.Sprintf("n-ref%d", i), account: fmt.Sprintf("gh:%d", i+2), ip: ip, closed: make(chan struct{}),
+			models: []protocol.ModelInfo{{Name: "m", Slots: 1}}, inflight: 1}
+		g.addNodeForTest(ref)
+		refs = append(refs, ref)
+	}
+	g.waiting[&route{}] = struct{}{} // and requests wait for them
+	n := &nodeConn{id: "n-1", account: "gh:1", ip: "203.0.113.5"}
+	c := keptCap(n, []byte("{}"), 5)
+	c.rt = &route{want: "m", class: ClassScience, exclude: map[string]bool{}}
+	rp.offer(c)
+	rp.mu.Lock()
+	rp.due[n.id] = now.Add(-time.Second)
+	rp.mu.Unlock()
+	replayTick(g)
+	if k, _ := rp.keptNow(); k != 0 {
+		t.Fatalf("the replay did not go out to busy references: %d kept", k)
+	}
+	testkit.Eventually(t, "both references to wait for a slot", func() bool {
+		for _, ref := range refs {
+			ref.mu.Lock()
+			w := ref.stayWant != nil
+			ref.mu.Unlock()
+			if !w {
+				return false
+			}
+		}
+		return true
+	})
+	for _, ref := range refs {
+		close(ref.closed) // they leave before a slot comes
+	}
+	g.bg.Wait()
+	if st := rp.snapshot().Models["m"]; st.Unanswered != 2 || st.Sent != 0 {
+		t.Fatalf("references that never got a slot: unanswered and not sent: %+v", st)
+	}
+	for _, ref := range refs {
+		if ref.inflight != 1 {
+			t.Errorf("%s: inflight %d, a slot taken or freed that was not the replay's", ref.id, ref.inflight)
+		}
+	}
+}
+
+// Failures an older bind check filed are dropped at load: the mismatches and the groups that failed for
+// them, with their count; the rest of the record stays.
+func TestReplayDropsOldBindFailures(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	at := time.Now().UTC().Add(-time.Hour)
+	spell := "3 of 4 answers' probabilities " + replaySpellReason
+	st := ReplayState{ObservingSince: at, LastSaved: time.Now().UTC(), Nodes: map[string]*ReplayNode{"n-1": {
+		Node: "n-1", Model: "m", Pass: 1, Fail: 2,
+		Group:  []ReplayOne{{At: at, Req: "a", Mismatch: true, Flip: true, Diverge: -1}, {At: at, Req: "b", Reference: "n-2", Positions: 32, Diverge: -1}},
+		Recent: []ReplayOne{{At: at, Req: "c", Mismatch: true, Flip: true, Diverge: -1}},
+		Checks: []ModelCheckResult{
+			{At: at, Verdict: modelcheck.Pass},
+			{At: at, Verdict: modelcheck.Fail, Flips: 3, Reasons: []string{spell, "3 confident flips are more than the limit 2"}},
+			{At: at, Verdict: modelcheck.Fail, Reasons: []string{"4 answers came without the probabilities they asked for"}},
+			{At: at, Verdict: modelcheck.Fail, KL: 0.02, Reasons: []string{spell, "KL divergence 0.0200 in a group of 4 replays is above the limit 0.0085"}},
+		}}}, Models: map[string]*ReplayStats{"m": {FailedGroup: 3}}, Hosts: map[string]*ReplayHost{"boinc/9": {FirstSeen: at, LastSeen: at, LastFail: at}}}
+	b, _ := json.Marshal(st)
+	if err := os.WriteFile(filepath.Join(dir, ReplayCheckFile), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	rp := testReplay(t, ReplayConfig{}, dir, &now)
+	got := rp.snapshot()
+	x := got.Nodes["n-1"]
+	if got.Bind != replayBind || x.Fail != 1 || x.Pass != 1 || len(x.Checks) != 3 || len(x.Group) != 1 || x.Group[0].Req != "b" || len(x.Recent) != 0 {
+		t.Fatalf("after load: bind %d, %+v", got.Bind, x)
+	}
+	if got.Models["m"].FailedGroup != 2 || !got.Hosts["boinc/9"].LastFail.IsZero() {
+		t.Errorf("model's failed groups %d, host's last failure %v", got.Models["m"].FailedGroup, got.Hosts["boinc/9"].LastFail)
+	}
+	if x.Checks[2].KL != 0.02 {
+		t.Errorf("a group that also failed its KL was dropped: %+v", x.Checks)
+	}
+	if x.Checks[1].Reasons[0] != "4 answers came without the probabilities they asked for" {
+		t.Errorf("a failure for another reason was dropped: %+v", x.Checks)
+	}
+}
+
+// A replay goes out by its project's rules as the config has them when it is sent: a project removed,
+// or one that no longer lets agents reach volunteers' nodes, stops a replay of a request with tools.
+func TestReplayRouteNow(t *testing.T) {
+	t.Parallel()
+	rt := (&route{want: "m", tools: true, consent: true, exclude: map[string]bool{}}).forProject(&Project{ID: "lab", AgentOK: true})
+	on := &projectTable{byID: map[string]*Project{"lab": {ID: "lab", AgentOK: true, MaxNodeShare: 0.5}}}
+	if x := replayRouteNow(on, rt); x == nil || !x.consent || x.share != 0.5 || x == rt {
+		t.Fatalf("a project that still allows agents: %+v", x)
+	}
+	if replayRouteNow(&projectTable{byID: map[string]*Project{"lab": {ID: "lab"}}}, rt) != nil {
+		t.Error("a replay with tools after agent_ok was turned off")
+	}
+	if replayRouteNow(&projectTable{byID: map[string]*Project{}}, rt) != nil {
+		t.Error("a replay of a project that is gone")
+	}
+	plain := &route{want: "m", exclude: map[string]bool{}}
+	if replayRouteNow(nil, plain) != plain {
+		t.Error("a route without a project changed")
 	}
 }
