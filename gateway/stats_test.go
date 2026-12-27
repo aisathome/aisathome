@@ -32,6 +32,8 @@ func TestStatsModelSlots(t *testing.T) {
 	two := s.node("two", "vol", 0) // two models sharing the node's slots
 	two.models = []protocol.ModelInfo{{Name: "x", Roles: []string{"deep"}, Slots: 3}, {Name: "y", Roles: []string{"agent-muse"}, Slots: 1}}
 	two.inflight = 2
+	big := s.node("big", "vol", 0) // two models with the same role: the larger count, not their sum
+	big.models = []protocol.ModelInfo{{Name: "p", Roles: []string{"deep"}, Slots: 1}, {Name: "q", Roles: []string{"deep"}, Slots: 2}}
 	h := s.node("held", "vol", 0)
 	h.models = []protocol.ModelInfo{{Name: "muse-1", Roles: []string{"agent-muse"}, Slots: 4}}
 	h.routing.held = true
@@ -45,10 +47,10 @@ func TestStatsModelSlots(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.Nodes["slots"] != 10 || st.Nodes["busy"] != 8 {
+	if st.Nodes["slots"] != 12 || st.Nodes["busy"] != 8 {
 		t.Fatalf("nodes %v", st.Nodes)
 	}
-	want := map[string]roleSlots{"agent": {6, 6}, "deep": {9, 8}, "agent-muse": {2, 1}}
+	want := map[string]roleSlots{"agent": {6, 6}, "deep": {11, 8}, "agent-muse": {2, 1}}
 	if !maps.Equal(st.ModelSlots, want) {
 		t.Fatalf("model_slots %v, want %v", st.ModelSlots, want)
 	}
