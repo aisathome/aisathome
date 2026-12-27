@@ -422,14 +422,31 @@ def test_the_table_refreshes_itself(account):
     expect(state).to_contain_text("trying again in 60 seconds")
     assert len(asked) == 5
 
+    # A good answer after the errors: the page is back at 15 seconds, not at the longer wait.
+    p.unroute("**/account/nodes/live")
+    p.route("**/account/nodes/live", lambda r: r.fulfill(json=answer))
+    p.clock.fast_forward(60_500)
+    expect(state).not_to_contain_text("Could not refresh")
+    assert len(asked) == 6
+    p.clock.fast_forward(14_000)
+    p.wait_for_timeout(300)
+    assert len(asked) == 6, "the page asked before 15 seconds had passed after it recovered"
+    p.clock.fast_forward(1_500)
+    for _ in range(50):
+        if len(asked) == 7:
+            break
+        p.wait_for_timeout(100)
+    assert len(asked) == 7, "after a good answer the page did not return to 15 seconds"
+    p.wait_for_timeout(300)  # that answer is in before the next one is set up
+
     # Signed out: it says so and never asks again.
     p.unroute("**/account/nodes/live")
     p.route("**/account/nodes/live", lambda r: r.fulfill(status=401, json={"error": "not signed in"}))
-    p.clock.fast_forward(60_500)
+    p.clock.fast_forward(15_500)
     expect(state).to_contain_text("Not refreshing any more")
     p.clock.fast_forward(600_000)
     p.wait_for_timeout(300)
-    assert len(asked) == 6
+    assert len(asked) == 8
     assert not blocked, f"the page's CSP blocked something: {blocked}"
 
 

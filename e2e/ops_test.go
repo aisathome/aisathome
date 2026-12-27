@@ -76,6 +76,10 @@ func TestOpsPageTabs(t *testing.T) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
+	// The tile counts nodes allowed to serve each kind of request, and says so: not people or requests.
+	if !regexp.MustCompile(`<span class="mut small">Nodes allowed: chat \d+ · agents \d+ · science \d+</span>`).MatchString(page) || strings.Contains(page, "May serve") {
+		t.Error("the nodes tile does not say how many nodes are allowed to serve each kind of request")
+	}
 	if warnAt < 0 || warnAt > strings.Index(page, `id="summary"`) {
 		t.Error("what needs the operator is not at the top")
 	}
@@ -108,6 +112,13 @@ func TestOpsPageTabs(t *testing.T) {
 		if strings.Contains(tab, `id="warnings"`) || strings.Contains(tab, "card moved") || strings.Count(tab, "aria-current=\"true\">") != 1 {
 			t.Errorf("%s shows the Now tab's content, or not one open tab", path)
 		}
+	}
+	// The full line: the three counts are nodes allowed to serve, each number with its kind, and it
+	// says that a busy node still counts.
+	if !regexp.MustCompile(`<p class="small" id="serve">Nodes allowed to serve: chats and API requests <strong data-serve-chat>\d+</strong> · ` +
+		`agents \(tools\) <span data-serve-tools>\d+</span> · science <span data-serve-science>\d+</span>\. ` +
+		`<span class="mut">Allowed, not free: a busy node still counts\.</span></p>`).MatchString(tabs["/account/ops?tab=nodes"]) {
+		t.Error("the Nodes tab does not say how many nodes are allowed to serve each kind of request")
 	}
 	// No tab has a card fed by a runner's status report, and no link on the page leads to one: every
 	// link to a card of the page names a card that tab has. Only the notes for old links (shown when an

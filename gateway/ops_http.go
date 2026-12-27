@@ -904,7 +904,7 @@ var opsTmpl = newPage("ops", template.FuncMap{
 <ul class="flags">{{range .Observed}}<li data-observed="{{.Node}}"><p><code>{{.Node}}</code> <span class="badge offline">since the start</span></p>
 <ul>{{range .Reasons}}<li>{{.Text}} <a href="#{{.Card}}">{{.CardName}}</a></li>{{end}}</ul></li>{{end}}</ul></div>{{end}}
 <div class="card" id="nodes"><h2>Nodes online ({{.Online}}){{if gt (len .Nodes) .Online}} · {{sub (len .Nodes) .Online}} held{{end}}</h2>
-{{if .Nodes}}<p class="small" id="serve">May serve: <strong data-serve-chat>{{.Serve.Chat}}</strong> people's chats and API requests, <span data-serve-tools>{{.Serve.Tools}}</span> agents (tools), <span data-serve-science>{{.Serve.Science}}</span> science.</p>{{end}}
+{{if .Nodes}}<p class="small" id="serve">Nodes allowed to serve: chats and API requests <strong data-serve-chat>{{.Serve.Chat}}</strong> · agents (tools) <span data-serve-tools>{{.Serve.Tools}}</span> · science <span data-serve-science>{{.Serve.Science}}</span>. <span class="mut">Allowed, not free: a busy node still counts.</span></p>{{end}}
 {{if .Nodes}}<div class="table-wrap"><table><tr><th>Node</th><th>Version</th><th>Protocol</th><th class="num">Busy</th><th class="num">Science</th><th>Connected</th></tr>
 {{range .Nodes}}<tr data-node="{{.ID}}"><td data-label="Node"><code>{{.ID}}</code>{{if .Paused}} <span class="badge paused">paused</span>{{end}}{{if .Held}} <span class="badge held">held</span>{{end}}</td>
 <td data-label="Version">{{if .Version}}<code>{{.Version}}</code>{{else}}<span class="mut">unknown</span>{{end}}</td><td data-label="Protocol">{{.Protocol}}</td>
@@ -994,7 +994,7 @@ Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release 
 <li><a href="{{.ScienceURL}}#tasks" data-tile="tasks"><span class="badge offline">Task queue</span>
 <strong>{{if .TaskCounts}}{{.TaskCounts}}{{else}}No tasks{{end}}</strong><span class="mut small">The project's tasks and heartbeats</span></a></li>
 <li><a href="{{.NodesURL}}#nodes" data-tile="nodes"><span class="badge {{if .Online}}online{{else}}held{{end}}">Nodes</span>
-<strong>{{.Online}} online{{if gt (len .Nodes) .Online}}, {{sub (len .Nodes) .Online}} held{{end}}</strong><span class="mut small">May serve: {{.Serve.Chat}} chats, {{.Serve.Tools}} agents, {{.Serve.Science}} science</span></a></li>
+<strong>{{.Online}} online{{if gt (len .Nodes) .Online}}, {{sub (len .Nodes) .Online}} held{{end}}</strong><span class="mut small">Nodes allowed: chat {{.Serve.Chat}} · agents {{.Serve.Tools}} · science {{.Serve.Science}}</span></a></li>
 <li><a href="{{.NodesURL}}#rules" data-tile="checks"><span class="badge {{if or .Holds .Flags}}paused{{else}}online{{end}}">Checks</span>
 <strong>{{len .Holds}} held, {{len .Flags}} with a failed check</strong><span class="mut small">Answer checks in mode {{.CheckMode}}{{with .ModelCheck}} · model check {{.Mode}}{{end}}</span></a></li>
 <li><a href="{{.GrowthURL}}" data-tile="growth"><span class="badge offline">Growth</span>
