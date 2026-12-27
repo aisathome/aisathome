@@ -1,0 +1,22 @@
+<?php
+// SPDX-License-Identifier: Apache-2.0
+// Replaces BOINC's stock html/user/rss_main.php, which reads the News forum (there is none: the news is
+// aisathome.org's dev log). Serves news.xml, which news.py writes from the dev log's feed on a timer.
+// BOINC clients read it as a notices feed too (gui_urls.xml). Without the file yet: an empty feed.
+
+$news = dirname(__FILE__)."/../../news/news.xml";
+header("Content-Type: application/xml; charset=utf-8");
+if (is_readable($news)) {
+    header("Last-Modified: ".gmdate("D, d M Y H:i:s", filemtime($news))." GMT");
+    readfile($news);
+} else {
+    echo '<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+<channel>
+  <title>AIs@home news</title>
+  <link>{{ master_url }}</link>
+  <description>The AIs@home dev log ({{ boinc_news_feed }})</description>
+</channel>
+</rss>
+';
+}

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# The BOINC server files' tests' direct dependencies. requirements.txt pins them and everything they pull in,
+# by version and SHA-256 (pip --require-hashes); regenerate it after a change here with
+#   uv pip compile --universal --python-version 3.12 --generate-hashes --no-header requirements.in -o requirements.txt
+# and put requirements.txt's two header lines back.
+pytest==9.0.3
+jinja2==3.1.6

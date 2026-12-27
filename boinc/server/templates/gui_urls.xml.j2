@@ -1,0 +1,55 @@
+{#- SPDX-License-Identifier: LGPL-3.0-or-later
+    A modified copy of BOINC's tools/gui_urls.xml (server release 1.6.3; BOINC is Copyright University of California, LGPL-3.0-or-later): the scheduler pastes it into every reply as the project's links and notices feeds, so
+    no XML comment here. Changed: no "Message boards" link while the forums are closed, an "About"
+    link, and a second notices feed, rss_main.php, which carries the aisathome.org dev log (the
+    project's news). notices.php stays for the stock per-user notices. A third feed,
+    host_notices_aihome.php (boinc/server/files), is per computer: it says why the computer gets no AIs@home tasks
+    when the database shows the reason (its system, its GPU, its processor, its free disk), and is empty otherwise. Its
+    poll_interval of 3600: a client fetches a new feed at once (client/cs_notice.cpp, next_poll_time 0), so the
+    interval only sets how soon a changed card or plan class shows (an upgraded card's notice goes within the hour);
+    each fetch is two row lookups (a third when the disk is short), about one request a minute for 60 hosts. #}
+<gui_urls>
+{% if boinc_forums_enabled %}
+    <gui_url>
+        <name>Message boards</name>
+        <description>Correspond with other users on the <project_name/> message boards</description>
+        <url><master_url/>forum_index.php</url>
+    </gui_url>
+{% endif %}
+    <gui_url>
+        <name>About AIs@home</name>
+        <description>Requirements, what your GPU does, credit and FAQ</description>
+        <url><master_url/>about.php</url>
+    </gui_url>
+    <gui_url>
+        <name>Your account</name>
+        <description>View your account information</description>
+        <url><master_url/>home.php</url>
+    </gui_url>
+    <gui_url>
+        <name>Your tasks</name>
+        <description>View the last week or so of computational work</description>
+        <url><master_url/>results.php?userid=<userid/></url>
+    </gui_url>
+    <ifteam>
+        <gui_url>
+            <name>Your team</name>
+            <description>View information about your team: <team_name/></description>
+            <url><master_url/>team_display.php?teamid=<teamid/></url>
+        </gui_url>
+    </ifteam>
+</gui_urls>
+<rss_feeds>
+    <rss_feed>
+        <url><master_url/>notices.php?userid=<userid/>&auth=<rss_auth/></url>
+        <poll_interval>86400</poll_interval>
+    </rss_feed>
+    <rss_feed>
+        <url><master_url/>rss_main.php</url>
+        <poll_interval>21600</poll_interval>
+    </rss_feed>
+    <rss_feed>
+        <url><master_url/>host_notices_aihome.php?hostid=<hostid/>&auth=<rss_auth/></url>
+        <poll_interval>3600</poll_interval>
+    </rss_feed>
+</rss_feeds>

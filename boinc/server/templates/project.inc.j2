@@ -1,0 +1,629 @@
+<?php
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Edits on the host are overwritten. A modified copy of BOINC's html/project.sample/project.inc (server release
+// {{ boinc_server_release }}; BOINC is Copyright University of California, LGPL-3.0-or-later). May hold the invitation code
+// (boinc_invite_required), so the rendered file is not world-readable.
+
+require_once("../inc/util.inc");
+
+//-------------- Project name and owner
+
+define("PROJECT", "AIs@home");
+define("COPYRIGHT_HOLDER", "AIs@home");
+
+//-------------- URLs and directories
+
+$master_url = project_config_val("master_url");
+define("URL_BASE", $master_url);
+$master_domain = parse_url($master_url, PHP_URL_HOST) ?: $master_url;
+define("IMAGE_PATH", "../user_profile/images/");
+define("IMAGE_URL", "user_profile/images/");
+define("PROFILE_PATH", "../user_profile/");
+define("PROFILE_URL", "user_profile/");
+define("LANGUAGE_FILE", "languages.txt");
+
+//-------------- Contact (the project's address, never a person's)
+
+define("SYS_ADMIN_EMAIL", "{{ boinc_contact_email }}");
+define("UOTD_ADMIN_EMAIL", "{{ boinc_contact_email }}");
+define("POST_REPORT_EMAILS", "{{ boinc_contact_email }}");
+
+//-------------- Outgoing mail (password resets, post reports, notify.php digests)
+{% if boinc_mail_enabled | bool %}
+// BOINC's send_email() (html/inc/email.inc) uses this function when it exists: PHPMailer (the deploy installs a
+// pinned copy in html/inc/PHPMailer) over an SMTP relay, STARTTLS on port 587, the gateway's sender.
+// The SMTP login is never in this file: the deploy writes it to {{ boinc_smtp_credentials }} (outside the web
+// root; readable by the web server for the web pages and by the project's user for the cron tasks such as
+// notify.php). The container's environment would not do: cron jobs do not
+// inherit it.
+define("EMAIL_FROM", "{{ boinc_mail_from }}");
+define("EMAIL_FROM_NAME", "{{ boinc_mail_from_name }}");
+
+// Limits on outgoing mail: at most {{ boinc_mail_per_address_hour }} mails an hour to one address
+// (boinc_mail_per_address_hour), and from the web pages at most {{ boinc_mail_web_per_hour }} mails an hour in all
+// (boinc_mail_web_per_hour). Why: mail_passwd.php mails a reset link to any account's address on request, without a
+// login, and validate_email_addr.php mails its link on every visit by a logged-in account, which can have any address
+// typed at sign-up. Without a cap, a script could fill someone's inbox with our mail, and many accounts with bad
+// addresses could bounce enough of it to spend the sender's reputation. The cost: a person who asks more
+// than {{ boinc_mail_per_address_hour }} times in an hour waits for the hour to pass, and when the web cap is reached
+// nobody gets a validation or reset mail until the hour passes (error_log says which limit refused it). The cron tasks
+// (the project's user, CLI) count only per address. Counted in a temporary directory per process user, by
+// the address's hash, so no address is on disk; a container restart forgets the counts.
+function aihome_rate_take($name, $limit) {
+    $dir = sys_get_temp_dir()."/aihome-mail-rate-".(function_exists("posix_geteuid") ? posix_geteuid() : "x");
+    if (!is_dir($dir) && !@mkdir($dir, 0700)) {
+        error_log("aihome_rate_take(): can't make $dir; mail not limited");
+        return true;
+    }
+    $fh = @fopen("$dir/$name", "c+");
+    if (!$fh) {
+        error_log("aihome_rate_take(): can't open a counter in $dir; mail not limited");
+        return true;
+    }
+    $now = time();
+    flock($fh, LOCK_EX);
+    $times = array_filter(array_map("intval", explode(" ", trim((string) stream_get_contents($fh)))),
+        function ($t) use ($now) { return $t > $now - 3600; });
+    $ok = count($times) < $limit;
+    if ($ok) {
+        $times[] = $now;
+    }
+    ftruncate($fh, 0);
+    rewind($fh);
+    fwrite($fh, implode(" ", $times));
+    flock($fh, LOCK_UN);
+    fclose($fh);
+    return $ok;
+}
+
+// "" when the mail may go, else which limit refused it (for the error log).
+function aihome_mail_refused($addr) {
+    if (!aihome_rate_take(hash("sha256", strtolower(trim($addr))), {{ boinc_mail_per_address_hour | int }})) {
+        return "more than {{ boinc_mail_per_address_hour | int }} mails an hour to one address";
+    }
+    if (PHP_SAPI !== "cli" && !aihome_rate_take("all-web", {{ boinc_mail_web_per_hour | int }})) {
+        return "more than {{ boinc_mail_web_per_hour | int }} mails an hour from the web pages";
+    }
+    return "";
+}
+
+function make_php_mailer() {
+    // Mail to the pseudonymous {{ boinc_mail_drop_domain }} addresses ("Run on BOINC" accounts) is dropped here, as
+    // sent: nobody reads them, and the domain takes no mail, so the relay would bounce it and the bounce would count
+    // against the account's sending reputation.
+    $mail = new class extends PHPMailer\PHPMailer\PHPMailer {
+        public function send() {
+            $to = $this->getToAddresses(true);
+            $real = array_filter($to, function ($a) {
+                return !preg_match('/@{{ boinc_mail_drop_domain | regex_escape }}$/i', $a[0]);
+            });
+            if ($to && !$real && !$this->getCcAddresses(true) && !$this->getBccAddresses(true)) {
+                return true;
+            }
+            foreach ($real as $a) {
+                $why = aihome_mail_refused($a[0]);
+                if ($why !== "") {
+                    error_log("make_php_mailer(): $why; not sent");
+                    return false;
+                }
+            }
+            return parent::send();
+        }
+    };
+    $login = json_decode((string) @file_get_contents("{{ boinc_smtp_credentials }}"), true);
+    if (!is_array($login) || empty($login["user"]) || empty($login["password"])) {
+        error_log("make_php_mailer(): no SMTP login in {{ boinc_smtp_credentials }}; the mail will fail");
+        $login = ["user" => "", "password" => ""];
+    }
+    $mail->isSMTP();
+    $mail->Host = "{{ boinc_smtp_host }}";
+    $mail->Port = {{ boinc_smtp_port | int }};
+    $mail->SMTPSecure = PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
+    $mail->SMTPAuth = true;
+    $mail->Username = $login["user"];
+    $mail->Password = $login["password"];
+    $mail->Timeout = 20;
+    $mail->CharSet = PHPMailer\PHPMailer\PHPMailer::CHARSET_UTF8;
+    // From and the envelope sender: the only address the SMTP login may send from.
+    $mail->setFrom(EMAIL_FROM, EMAIL_FROM_NAME);
+    $mail->addReplyTo("{{ boinc_contact_email }}", "{{ boinc_mail_from_name }}");
+    return $mail;
+}
+{% else %}
+// Off (boinc_mail_enabled): no make_php_mailer(), so send_email() calls PHP's mail(), and the apache image has
+// no sendmail: nothing is sent.
+{% endif %}
+
+//-------------- Sign-up (boinc_invite_required).
+{% if boinc_invite_required %}
+// Invitation-only: an invitation code for every new account (web and RPC), as Kessler@home's beta did. BOINC Manager
+// cannot make an account then (get_project_config.php sends account_creation_disabled). The bridge creates
+// accounts through the RPC with it.
+
+define("INVITE_CODES", '{{ boinc_invite_regex }}');
+define("INVITE_CODES_RPC", '{{ boinc_invite_regex }}');
+{% else %}
+// Open: no INVITE_CODES and no INVITE_CODES_RPC, so BOINC Manager creates accounts itself, with the terms of use
+// (account_creation_rpc_require_consent in config.xml). The bridge's code is ignored.
+{% endif %}
+
+// The terms of use and their box in signup.php's form (every Join link goes there). Called from signup.php's
+// show_join_form() by a one-line patch (applied by the deploy); the same panel and box as BOINC's create_account_form()
+// (html/inc/account.inc, server 1.6.3), which validate_post_make_user() requires while ENROLL is on.
+function aihome_join_terms() {
+    list($checkct, $ctid) = check_consent_type(CONSENT_TYPE_ENROLL);
+    if (!($checkct and check_termsofuse())) {
+        return;
+    }
+    $terms_of_use = trim(file_get_contents(TERMSOFUSE_FILE));
+    if (!$terms_of_use) {
+        return;
+    }
+    // In a box of fixed height that scrolls (aihome.css's .aihome-terms), which the keyboard reaches and scrolls
+    // (tabindex, and a name for screen readers). The checkbox stays outside it, below the panel.
+    panel(tra('Terms of Use'), function() use($terms_of_use) {
+        echo '<div class="aihome-terms" tabindex="0" role="region" aria-label="'
+            .htmlspecialchars(tra('Terms of Use'), ENT_QUOTES).'">'.nl2br($terms_of_use)."</div>\n";
+    });
+    form_checkboxes(tra("Do you agree to the terms of use above?"),
+        array(array("agree_to_terms_of_use", "", false)), 'tabindex="0"');
+}
+
+// The account RPC (create_account.php) takes consent_flag=0 as "anonymous account, consent not required" and creates
+// the account, so a caller could skip the terms. Called right after it reads consent_flag and source (a one-line
+// patch applied by the deploy), before any account is made or looked up: anything but 1 is refused with BOINC's own
+// error. A missing consent_flag is left to BOINC (account_creation_rpc_require_consent refuses a new account; an
+// existing address with its password still gets its key).
+function aihome_rpc_consent($consent_flag) {
+    if ($consent_flag !== null && $consent_flag !== "1") {
+        xml_error(ERR_ACCT_REQUIRE_CONSENT, "This project requires you to consent to its terms of use.");
+    }
+}
+
+// Whether this request came from inside the compose network, not through the reverse proxy: the bridges call
+// http://apache/{{ boinc_project }}/ directly. A request through the reverse proxy
+// carries X-Forwarded-For, which the proxy sets to the client's address, and Apache's mod_remoteip puts that in
+// REMOTE_ADDR, so it is never in the compose subnet.
+function aihome_from_compose_network() {
+    $ip = ip2long($_SERVER["REMOTE_ADDR"] ?? "");
+    list($net, $bits) = explode("/", "{{ boinc_compose_subnet }}");
+    $net = ip2long($net);
+    if ($ip === false || $net === false) {
+        return false;
+    }
+    $mask = ((int)$bits === 0) ? 0 : ((0xFFFFFFFF << (32 - (int)$bits)) & 0xFFFFFFFF);
+    return ($ip & $mask) === ($net & $mask);
+}
+
+// "Volunteer <number>" is what the account RPC names its accounts (below), so nobody may take such a name on the web:
+// sign-up (validate_post_make_user() in html/inc/user_util.inc) and renaming (edit_user_info_action.php) call this
+// instead of is_valid_user_name() (two one-line patches applied by the deploy).
+function aihome_valid_web_name($name, &$reason) {
+    if (!is_valid_user_name($name, $reason)) {
+        return false;
+    }
+    if (preg_match('/^\s*volunteer[\s_.-]*\d+\s*$/i', $name)) {
+        $reason = "names like \"Volunteer 12\" are kept for accounts made in BOINC Manager; please choose another";
+        return false;
+    }
+    return true;
+}
+
+// A new account made by the account RPC (create_account.php, right after make_user(); a one-line patch applied by
+// the deploy) gets the screen name "Volunteer <id>": BOINC Manager sends the computer's user name, on Windows
+// often the person's full name, and the name is public (statistics files, boards, top lists). The same for account
+// managers. The person changes it under Your account, Account information. Not the bridge's accounts (source
+// "aisathome.org", the bridge's consent source, boinc/bridge/rpc.go, from inside the compose network): their
+// name is the one the person chose on aisathome.org. Sign-ups on this site (signup.php, create_account_form.php) never
+// pass here and keep the name typed.
+//
+// The bridge's new accounts also count as having a validated address (VALIDATE_EMAIL_TO_POST, below):
+// "Run on BOINC" gives BOINC only an address aisathome.org checked is the person's (their sign-in address or a mailed
+// code; gateway/account_connectors.go, verifiedAddress), so a second check by BOINC's mail would only ask
+// again.
+function aihome_rpc_screen_name($user, $source) {
+    if ($source === "aisathome.org" && aihome_from_compose_network()) {
+        if ($user->update("email_validated=1")) {
+            $user->email_validated = 1;
+        }
+        return;
+    }
+    $name = "Volunteer ".intval($user->id);
+    if ($user->update("name='".BoincDb::escape_string($name)."'")) {
+        $user->name = $name;
+    }
+}
+
+//-------------- PHP errors: no display_errors() here (the sample calls it). Apache's site config switches display off
+// for good (php_admin_flag); the image's PHP would otherwise show them.
+
+//-------------- CSS styling
+
+define('DARK_MODE', true);
+// aisathome.org's accent on links and buttons, after the stock styles (aihome.css);
+// the stock custom.css and custom_dark.css stay untouched.
+// Its address changes with its content: a browser that kept the old file would show new markup without its style.
+define('STYLESHEET', 'aihome.css?v={{ boinc_css_version }}');
+
+//-------------- Web features
+
+define('UNIQUE_USER_NAME', true);
+define("FORUM_QA_MERGED_MODE", true);
+define("DISABLE_PROFILES", true);      // until reCAPTCHA and moderation
+define("USE_STOPFORUMSPAM", true);
+define("RPC_DEBUG", false);
+// The terms of use (terms_of_use.txt at the project root): sign-up shows them with BOINC's own box and records
+// consent (the ENROLL consent type, consent_types_aihome.php).
+define("TERMSOFUSE_FILE", "../../terms_of_use.txt");
+// Written down, not left to the default: since BOINC cf4cb2cb6 (in 1.6.3) apps.php, the top lists,
+// user, host and result pages need a login (against bots). Open since the public announcement (a visitor
+// deciding whether to join can see the apps, the top lists and the boards, as on other BOINC projects);
+// robots.txt still keeps crawlers off the per-account, per-host and per-result pages.
+// A later upstream default cannot flip it silently.
+define('REQUIRE_LOGIN', false);
+// Message boards: both written down at their 1.6.3 defaults, for the same reason.
+// Readable by everyone since the public announcement; posting still needs an account with a
+// validated email address. Starting a thread outside the help-desk board needs some credit (inc/forum.inc's default).
+define('REQUIRE_LOGIN_FORUM', false);
+define('NEED_CREDIT_TO_POST_EXCEPT_HELP', true);
+// Against spam once sign-up is open: a team
+// needs some credit to be created (create_team.php, team_create_form.php, team_create_action.php), and a post or
+// reply holds at most 3 links (inc/forum.inc, POST_MAX_LINKS; 0, the default, is no limit).
+define('TEAM_CREATE_NEED_CREDIT', true);
+define('POST_MAX_LINKS', 3);
+// A confirmed email address before anyone can write to others (against spam): BOINC's
+// VALIDATE_EMAIL_TO_POST gates new threads and replies on every board, the help desk included (forum_post.php,
+// forum_reply.php), post reports (forum_report_post.php), private messages (pm.php, new and send) and profiles
+// (create_profile.php; off here anyway). Friend requests carry a message and mail it to the other person
+// (friend.php, send_friend_request_email()) without that check: a one-line patch in friend.php (applied by the deploy)
+// calls aihome_check_validated_email() there too. check_validated_email() (html/inc/util.inc) shows "please validate
+// your email address" with a link to validate_email_addr.php, which mails a link (make_php_mailer(), above); opening
+// it sets email_validated. SHOW_NONVALIDATED_EMAIL_ADDR adds "(must be validated)" with that link to the account
+// page. Changing the address (edit_email_action.php) clears it again. Accounts the bridge makes are validated at
+// creation (aihome_rpc_screen_name(), above), and the bridge's old pseudonymous accounts once by the deploy
+// (email_validated_aihome.php): their address takes no mail.
+define('VALIDATE_EMAIL_TO_POST', true);
+define('SHOW_NONVALIDATED_EMAIL_ADDR', true);
+function aihome_check_validated_email($user) {
+    if (VALIDATE_EMAIL_TO_POST) {
+        check_validated_email($user);
+    }
+}
+
+// validate_email_addr.php's link check, before its own hash_equals() (a one-line patch applied by the deploy). Stock
+// BOINC 1.6.3 compares the link's x= with the account's login_token, which is "" until a token is first made
+// (make_login_token()), so "x=" alone validated any such account. Refused here: an empty x or token, and a token last
+// handed out before the address last changed (a link mailed to an earlier address must not validate the new one).
+// The same second counts as after: a change and a new link a moment later must work. Left as BOINC does it:
+// make_login_token() hands out the same token for a day, so once a new link goes to the new address, an older link
+// with that token works again (it went to the account's own earlier address).
+function aihome_validate_link_ok($user, $x) {
+    return (string) $x !== "" && (string) $user->login_token !== ""
+        && (int) $user->login_token_time >= (int) $user->email_addr_change_time;
+}
+
+// Nobody but the bridge may give one of the pseudonymous {{ boinc_mail_drop_domain }} addresses: they take no mail,
+// so such an account could never confirm its address, and the deploy's one-time marking (email_validated_aihome.php)
+// must not be reachable by typing one. BOINC refuses addresses ending in a banned domain at web sign-up (make_user()),
+// in the account RPC (create_account.php) and in a change of address (edit_email_action.php; am_set_info.php is off
+// in 1.6.3). The bridge calls from inside the compose network (aihome_from_compose_network(), above).
+if (!aihome_from_compose_network()) {
+    $banned_email_domains = ["@{{ boinc_mail_drop_domain }}"];
+}
+
+//-------------- Staging's apps and their daemons stay off the public lists
+// Stock apps.php and server_status.php list every app that is not deprecated and every daemon in config.xml, and
+// BOINC gives project.inc no hook for either. The staging bridge needs its apps live (a deprecated app gets no work)
+// and its assimilators running, so nothing changes there: the two HTML pages pass through this filter, which drops
+// the table rows that name a staging app, "(staging ...)" in a title or a name ending in _staging
+// (project.xml.j2). Counts and totals still include staging's work.
+// Not filtered: the XML answers (?xml=1, ?counts=1; told by what was printed, not by the query), which programs
+// read, and a staging app's own page (apps.php?app_id=N; no public page links it).
+// The page is served as BOINC made it, never blank or cut, when anything is not as expected: no HTML page, no
+// staging row, a regexp error, an exception, or a result that lost anything but whole rows (a read-only check of
+// the live pages then says that staging is listed).
+function aihome_staging_rows($out) {
+    if (stripos(substr($out, 0, 512), '<!DOCTYPE html') === false || stripos($out, 'staging') === false) {
+        return $out;
+    }
+    $inside = '(?:(?!</?tr\b).)*?';   // no start or end of another row: one row, never several
+    $new = preg_replace("~<tr\\b[^>]*>$inside(?:\\(staging\\b|\\w_staging\\b)$inside</tr>\\s*~s", '', $out);
+    if (!is_string($new) || $new === '') {
+        return $out;
+    }
+    $rows = substr_count($out, '<tr') - substr_count($new, '<tr');
+    foreach (['</tr>' => $rows, '<table' => 0, '</table>' => 0, '</body>' => 0, '</html>' => 0] as $tag => $gone) {
+        if (substr_count($out, $tag) - substr_count($new, $tag) !== $gone) {
+            return $out;
+        }
+    }
+    return $new;
+}
+function aihome_hide_staging($out) {
+    try {
+        $new = aihome_staging_rows($out);
+        return is_string($new) && $new !== '' ? $new : $out;
+    } catch (\Throwable $e) {
+        return $out;
+    }
+}
+if (PHP_SAPI !== 'cli' && in_array(basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')), ['apps.php', 'server_status.php'], true)) {
+    ob_start('aihome_hide_staging');
+}
+
+//-------------- Project-specific preferences: none. Every per-person setting lives on
+// {{ site_url }}.
+
+define('COLOR_PREFS', false);
+define('GFX_CPU_PREFS', false);
+define('APP_SELECT_PREFS', false);
+define('NON_GRAPHICAL_PREF', false);
+define('MAX_JOBS_PREF', false);
+define('MAX_CPUS_PREF', false);
+
+// The last line of the front page's "Want to help more?" for a logged-in user (index.php calls it when it is there).
+function project_help_more() {
+    echo '<li> See what your GPU works on, and the network live, at <a href="{{ site_url }}/">aisathome.org</a>.';
+}
+
+//-------------- Header and footer
+
+// A banner with aisathome.org's mark, name and line (its own words, site/src/pages/index.astro),
+// our navbar full width below it, and the page in a centred column (div.aihome-main,
+// closed in project_footer()). The look is in aihome.css.
+// Our navbar: the stock sample_navbar() (inc/bootstrap.inc, server release
+// {{ boinc_server_release }}) without the items that lead nowhere here, which the stock function cannot hide. Left out:
+// Profiles and User of the day (DISABLE_PROFILES: "Profiles are disabled"), the forum Preferences page, Certificate
+// (nothing to certify yet) and Help (the stock welcome.php is written for CPU projects: our FAQ instead). Pages that
+// need a login (Account and Preferences) show only to a logged-in user, so a visitor
+// meets no login wall in the menu; the pages themselves stay where they are. Added: aisathome.org, Requirements, FAQ, Privacy,
+// Contact and aisathome.org's community page (the Community menu's last item), and Credit once that page is approved
+// (boinc_credit_page_approved). Same markup as the stock navbar
+// (aihome.css styles it). aisathome.org is also the menu's first item, a plain link: stock navbar_item(), right after
+// navbar_start(), which leaves the item list open (inc/bootstrap.inc).
+function aihome_navbar($prefix, $user) {
+    navbar_start('<a class="navbar-brand" href="'.master_url().'">'.PROJECT.'</a>', false, true);
+    navbar_item("aisathome.org", "{{ site_url }}/");
+
+    $x = [];
+    if ($user) {
+        $x[] = [tra("Account"), $prefix.HOME_PAGE];
+        $x[] = [tra("Preferences"), $prefix."prefs.php?subset=project"];
+    }
+    $x[] = ["aisathome.org", "{{ site_url }}/"];
+    $x[] = [tra("About %1", PROJECT), $prefix."about.php"];
+    $x[] = ["Requirements", $prefix."about.php#requirements"];
+    $x[] = ["FAQ", $prefix."about.php#faq"];
+{% if boinc_credit_page_approved %}
+    $x[] = ["Credit", $prefix."credit.php"];
+{% endif %}
+    $x[] = [tra("Rules and policies"), $prefix."info.php"];
+    $x[] = ["Privacy", "{{ site_url }}/about/privacy/"];
+    $x[] = ["Contact", "mailto:{{ boinc_contact_email }}"];
+    navbar_menu(tra("Project"), $x);
+
+    $x = [];
+    if ($user) {
+        $x[] = [tra("Preferences"), $prefix."prefs.php?subset=global"];
+    }
+    $x[] = [tra("Server status"), $prefix."server_status.php"];
+    $x[] = [tra("Credit statistics"), $prefix."stats.php"];
+    $x[] = [tra("Applications"), $prefix."apps.php"];
+    $x[] = [tra("GPU models"), $prefix."gpu_list.php"];
+    $x[] = [tra("CPU models"), $prefix."cpu_list.php"];
+    $x[] = [tra("Computer types"), $prefix."host_stats.php"];
+    navbar_menu(tra("Computing"), $x);
+
+    $x = [];
+{% if boinc_forums_enabled %}
+    $x[] = [tra("Message boards"), $prefix."forum_index.php"];
+{% endif %}
+    $x[] = [tra("Teams"), $prefix."team.php"];
+    $x[] = [tra("User search"), $prefix."user_search.php"];
+    $x[] = ["Discord, Reddit, GitHub", "{{ site_url }}/community/"];
+    navbar_menu(tra("Community"), $x);
+
+    navbar_menu(tra("Site"), [
+        [tra("Site search"), $prefix."site_search.php"],
+        [tra("Languages"), $prefix."language_select.php"],
+    ]);
+
+    navbar_right($user);
+    navbar_end();
+}
+
+function project_banner($title, $prefix, $is_main) {
+    // aisathome.org's pages, one line above the banner on every page: boinc_site_links. Labels
+    // and paths are HTML-escaped (so no quote ends the PHP string or the attribute) and lose any backslash.
+    echo '<nav class="aihome-strip" aria-label="aisathome.org"><div>'
+{% for link in boinc_site_links %}
+        .'<a href="{{ site_url }}{{ link.path | replace("\\", "") | e }}">{{ link.label | replace("\\", "") | e }}</a>'
+{% endfor %}
+        ."</div></nav>\n";
+    echo '<header class="aihome-banner"><div class="aihome-banner__inner">'
+        .'<a class="aihome-banner__brand" href="'.master_url().'">'
+        .'<svg class="aihome-banner__mark" viewBox="0 0 32 32" width="44" height="44" aria-hidden="true">'
+        .'<rect width="32" height="32" rx="7" fill="currentColor"/>'
+        .'<text x="16" y="22" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,monospace"'
+        .' font-size="17" font-weight="700" fill="#fff8f0">@</text></svg>'
+        .'<span class="aihome-banner__name">AIs@home</span></a>'
+        .'<p class="aihome-banner__line">Open AI models on <em>volunteers&rsquo;</em> GPUs</p>'
+        ."</div></header>\n";
+    aihome_navbar(secure_url_base(), get_logged_in_user(false));
+    echo '<div class="aihome-main">';
+    if ($title) {
+        // The page's one <h1>; the front page has no title here, its first panel's
+        // heading is its <h1> (index.php).
+        echo "<h1 class=\"aihome-title\">$title</h1>\n";
+    }
+}
+
+//-------------- Titles, descriptions and link previews
+
+// BOINC's page_head() (html/inc/util.inc, server {{ boinc_server_release }}) offers project.inc no hook that sees the
+// page's title: GLOBAL_HEAD_EXTRA is a constant printed before it, and the only other way is to replace page_head()
+// whole. A one-line patch (applied by the deploy) has its <title> line call aihome_head_meta() instead, with the title it
+// was going to print. Every title ends in "| AIs@home BOINC" unless it already names "AIs@home BOINC" (the front
+// page's and about.php's do). The pages in aihome_seo_pages() also get a description, a canonical URL (no query
+// string: index.php?lang=de is index.php) and Open Graph and Twitter tags, with aisathome.org's preview image. Only
+// pages in the project's own directory: the ops pages have an index.php too. The sitemap (sitemap.xml.j2) lists the
+// same pages.
+function aihome_seo_pages() {
+    // script => [path under the master URL, description (at most 155 characters)]
+    return [
+        "index.php" => ["", "Run Qwen3.8 27B, an open-weight LLM, on your GPU (16 GB or more, Linux or "
+            ."Windows) with BOINC. Today it attempts Lean 4 proofs for prove2me."],
+        "about.php" => ["about.php", "What an AIs@home pilot runs on your GPU, what you need (16 GB or more, "
+            ."Linux or Windows), how to join with BOINC Manager, credit and the FAQ."],
+{% if boinc_credit_page_approved %}
+        "credit.php" => ["credit.php", "How credit is computed on the AIs@home BOINC project: per token counted by the "
+            ."gateway, when it is final, the caps and what a busy GPU earns."],
+{% endif %}
+        "info.php" => ["info.php", "Rules and policies of the AIs@home BOINC project: authorized computers only, what "
+            ."runs on your machine, privacy, the statistics files and the terms of use."],
+        "server_status.php" => ["server_status.php", "Server status of the AIs@home BOINC project: whether its daemons "
+            ."run, the tasks waiting and in progress, users, computers and task runtimes."],
+        "stats.php" => ["stats.php", "Credit statistics of the AIs@home BOINC project: leader boards, operating systems "
+            ."and BOINC versions, and the BOINC statistics sites with more detail."],
+    ];
+}
+
+function aihome_head_meta($t) {
+    if ($t === "" || $t === PROJECT) {
+        $t = "AIs@home BOINC project";
+    } else if (strpos($t, "AIs@home BOINC") === false) {
+        $t .= " | AIs@home BOINC";
+    }
+    $out = "<title>$t</title>\n";
+    $base = (string) parse_url(URL_BASE, PHP_URL_PATH);
+    $script = (string) ($_SERVER["SCRIPT_NAME"] ?? "");
+    $pages = aihome_seo_pages();
+    $name = $base !== "" && strpos($script, $base) === 0 ? substr($script, strlen($base)) : null;
+    if ($name === "") {
+        $name = "index.php";
+    }
+    if ($name === null || !isset($pages[$name])) {
+        return $out;
+    }
+    $e = function ($s) {
+        return htmlspecialchars($s, ENT_QUOTES, "UTF-8", false);
+    };
+    $url = $e(URL_BASE.$pages[$name][0]);
+    $desc = $e($pages[$name][1]);
+    $title = $e(strip_tags($t));
+    $image = "{{ site_url }}/og.png";
+    $alt = "AIs@home: open-weight AI on volunteers&rsquo; GPUs. Non-commercial, open source.";
+    return $out
+        ."<meta name=\"description\" content=\"$desc\">\n"
+        ."<link rel=\"canonical\" href=\"$url\">\n"
+        ."<meta property=\"og:type\" content=\"website\">\n"
+        ."<meta property=\"og:site_name\" content=\"AIs@home\">\n"
+        ."<meta property=\"og:locale\" content=\"en\">\n"
+        ."<meta property=\"og:url\" content=\"$url\">\n"
+        ."<meta property=\"og:title\" content=\"$title\">\n"
+        ."<meta property=\"og:description\" content=\"$desc\">\n"
+        ."<meta property=\"og:image\" content=\"$image\">\n"
+        ."<meta property=\"og:image:width\" content=\"1200\">\n"
+        ."<meta property=\"og:image:height\" content=\"630\">\n"
+        ."<meta property=\"og:image:alt\" content=\"$alt\">\n"
+        ."<meta name=\"twitter:card\" content=\"summary_large_image\">\n"
+        ."<meta name=\"twitter:image:alt\" content=\"$alt\">\n";
+}
+
+function project_footer($show_return, $show_date, $prefix) {
+    echo "</div>\n";   // div.aihome-main
+    // aisathome.org, the message boards, its community page, leaderboard and dev log, the contact address, then
+    // BOINC's badge.
+    echo '<footer class="aihome-footer">'
+        .'<a href="{{ site_url }}">{{ site_url | regex_replace("^https://", "") }}</a>'
+{% if boinc_forums_enabled %}
+        .' &middot; <a href="'.secure_url_base().'forum_index.php">Message boards</a>'
+{% endif %}
+        .' &middot; <a href="{{ site_url }}/community/">Community</a>'
+        .' &middot; <a href="{{ site_url }}/leaderboard/">Leaderboard</a>'
+        .' &middot; <a href="{{ site_url }}/devlog/">Dev log</a>'
+        .' &middot; <a href="mailto:{{ boinc_contact_email }}">{{ boinc_contact_email }}</a>'
+        .sprintf(' &middot; <a href="%s"><img src=%s/%s alt="%s"></a>',
+            'https://boinc.berkeley.edu', secure_url_base(), 'img/pb_boinc.gif', 'Powered by BOINC');
+    if ($show_date) {
+        echo sprintf('<br><small>%s %s</small>', tra('Generated'), time_str(time()));
+    }
+    echo "</footer>\n";
+}
+
+//-------------- Ops pages: the reverse proxy restricts who reaches them, and Apache asks for the ops
+// password (html/ops/.htaccess). No auth_ops() here: BOINC's default refuses the ops pages when
+// .htaccess is missing (html/inc/util_ops.inc).
+
+//-------------- Customizable functions (the sample's, unchanged in substance)
+
+function show_profile_heading1() {
+    return tra("Your personal background.");
+}
+function show_profile_question1() {
+    return tra("Tell us about yourself.");
+}
+function show_profile_heading2() {
+    return tra("Your opinions about %1", PROJECT);
+}
+function show_profile_question2() {
+    return tra("Tell us your thoughts about %1", PROJECT);
+}
+function project_workunit($wu){
+}
+function project_user_summary($user){
+}
+function project_user_page_private($user){
+}
+// Added to the stock rules on every posting page (inc/forum.inc post_rules(); each item opens with <li>). The last
+// two are the project's conduct rule: criticism gets an answer, and disputes with other projects
+// or with statistics sites and BOINC are not carried out here, by the project either.
+function project_forum_post_rules() {
+    return "
+        <li>Report a post that breaks these rules with the report button below it. Every report is read.
+        <li>Posts are removed only for spam, abuse or personal data, never for criticism of AIs@home.
+        <li>Keep disagreements with other projects, statistics sites or BOINC itself off these boards; the project does
+        the same.
+    ";
+}
+function project_delete_account($user) {
+    die("To delete your account, write to {{ boinc_contact_email }}.");
+}
+
+// info.php ("Rules and policies"): our text instead of the stock one, whose claims do not hold
+// here (newsletters, "high security", signing on a computer not connected to the Internet, CPU
+// only). Returning false hides the stock text (info.php). The terms of use are shown here from TERMSOFUSE_FILE
+// (info.php runs in html/user, as sign-up does); the privacy paragraph is the approved text.
+function project_rules_policies() {
+    echo '
+<h3>Status</h3>
+<p>The AIs@home BOINC project is {% if boinc_invite_required %}an invitation-only alpha{% else %}in alpha{% endif %}. Its terms of use for volunteers are
+<a href="#terms-of-use">below</a>; you accept them when you create an account or attach a computer.</p>
+
+<h3>Run AIs@home only on authorized computers</h3>
+<p>Run AIs@home only on computers that you own, or for which you have the owner\'s permission.</p>
+
+<h3>What runs on your computer</h3>
+<p>A task loads an open AI model on your GPU and serves requests from the AIs@home network:
+see <a href="about.php#what-it-does">What your GPU does</a>, which also lists what we can see
+about your machine.</p>
+
+<h3>Privacy</h3>
+<p>AIs@home\'s privacy notice covers this BOINC site: what we store (your account, your computers
+and their IP addresses, your tasks and credit), the email the project sends you, and your rights.
+Read it at <a href="{{ site_url }}/about/privacy/">{{ site_url }}/about/privacy/</a>.</p>
+<p>Our statistics files list <b>every</b> account, not only those who opt in: its screen
+name, credit, team and a cross-project id (CPID) made from its email address, and every computer
+with its credit, processor, operating system and other details the BOINC client reports (which
+account owns a computer only if your preferences show your computers). Statistics sites and
+Gridcoin copy them. To keep them from linking you across projects, use a made-up screen name and
+an address under nomail.aisathome.org. Questions and requests about your data:
+<a href="mailto:{{ boinc_contact_email }}">{{ boinc_contact_email }}</a>.</p>
+';
+    if (defined("TERMSOFUSE_FILE") && file_exists(TERMSOFUSE_FILE)) {
+        echo "\n<h3 id=\"terms-of-use\">Terms of use</h3>\n<p>".nl2br(htmlspecialchars(trim(file_get_contents(TERMSOFUSE_FILE))))."</p>\n";
+    }
+    return false;
+}
+
+?>

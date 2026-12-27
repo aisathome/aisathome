@@ -1,0 +1,347 @@
+/* SPDX-License-Identifier: Apache-2.0
+   Loaded after BOINC's stock styles through project.inc's STYLESHEET hook. aisathome.org's brand
+   (site/src/styles/brand.css and global.css): its accent and warm surfaces, Public Sans for text,
+   Big Shoulders Display for the name. A banner above the stock navbar, the page in a centred column, a restrained heading scale.
+   The stock custom.css and custom_dark.css stay untouched. Fonts: OFL-1.1 (the .OFL.txt files in
+   fonts/), from @fontsource-variable 5.3.0. */
+
+@font-face {
+    font-family: 'Public Sans Variable';
+    font-style: normal;
+    font-display: swap;
+    font-weight: 100 900;
+    src: url(fonts/public-sans-latin-wght-normal.woff2) format('woff2-variations');
+}
+@font-face {
+    font-family: 'Big Shoulders Display Variable';
+    font-style: normal;
+    font-display: swap;
+    font-weight: 100 900;
+    src: url(fonts/big-shoulders-display-latin-wght-normal.woff2) format('woff2-variations');
+}
+
+:root {
+    --aihome-font: 'Public Sans Variable', ui-sans-serif, system-ui, sans-serif;
+    --aihome-display: 'Big Shoulders Display Variable', 'Arial Narrow', sans-serif;
+    --aihome-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --aihome-accent: #b4460c;
+    --aihome-accent-hover: #8a3407;
+    --aihome-on-accent: #ffffff;
+    --aihome-bg: #fdf8f1;
+    --aihome-text: #2a211b;
+    --aihome-muted: #6b5d52;
+    --aihome-surface: #ffffff;
+    --aihome-band: #f8e6d2;
+    --aihome-line: #e8dccd;
+    --aihome-code-bg: #f3e9dc;
+    --aihome-chart: #1baf7a;
+    /* The banner and navbar are dark in both modes, like aisathome.org's main look. */
+    --aihome-banner: #22180f;
+    --aihome-nav: #2d2118;
+    --aihome-nav-text: #f3e6d8;
+    --aihome-banner-accent: #ff9842;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --aihome-accent: #ff9842;
+        --aihome-accent-hover: #ffc896;
+        --aihome-on-accent: #1f1a16;
+        --aihome-bg: #17130f;
+        --aihome-text: #efe6dc;
+        --aihome-muted: #b3a597;
+        --aihome-surface: #1f1a16;
+        --aihome-band: #2a1e14;
+        --aihome-line: #3a2e24;
+        --aihome-code-bg: #2a221b;
+        --aihome-chart: #199e70;
+    }
+}
+
+/* ---- Page */
+body {
+    background-color: var(--aihome-bg);
+    color: var(--aihome-text);
+    font-family: var(--aihome-font);
+    font-size: 16px;
+    line-height: 1.6;
+}
+body > .container-fluid {
+    padding-left: 0;
+    padding-right: 0;
+}
+.aihome-main {
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 28px 16px 8px;
+}
+h1, h2, h3, h4, .h1, .h2, .h3, .h4 {
+    font-family: var(--aihome-font);
+    color: var(--aihome-text);
+    font-weight: 700;
+    line-height: 1.25;
+}
+.aihome-title {
+    font-size: 28px;
+    margin: 0 0 18px;
+}
+
+/* ---- Titles: aisathome.org's headline face on the page's title (project_banner()) and on panel headings, and
+   nothing else about them. It is the banner's font file under a second name, drawn 21% larger (size-adjust), because
+   the face is narrow and would read smaller than the text face it replaces; font-size, weight, line height and
+   spacing stay as they are. Without the file a title is in the text font at the same size, as before; a browser
+   without size-adjust shows the headline face a little smaller. */
+@font-face {
+    font-family: 'Big Shoulders Display Title';
+    font-style: normal;
+    font-display: swap;
+    font-weight: 100 900;
+    size-adjust: 121%;
+    src: url(fonts/big-shoulders-display-latin-wght-normal.woff2) format('woff2-variations');
+}
+.aihome-title, .panel-title { font-family: 'Big Shoulders Display Title', var(--aihome-font); }
+
+/* ---- Sign-up (aihome_join_terms() in project.inc): the terms of use in a box that scrolls, so the form and its
+   checkbox stay near. The box takes keyboard focus (tabindex) and then scrolls with the arrow keys. */
+.aihome-terms {
+    max-height: 320px;
+    overflow-y: scroll;
+    border: 1px solid var(--aihome-line);
+    border-radius: 6px;
+    padding: 12px 16px;
+}
+.aihome-terms:focus-visible { outline: 2px solid var(--aihome-accent); outline-offset: 2px; }
+p, li { overflow-wrap: break-word; }
+
+/* ---- Links and buttons */
+table a:not(.btn), .table a:not(.btn), a:not(.btn),
+table a:visited:not(.btn), .table a:visited:not(.btn), a:visited:not(.btn),
+table a:hover:not(.btn), .table a:hover:not(.btn), a:hover:not(.btn) {
+    color: var(--aihome-accent);
+}
+a:hover:not(.btn) { color: var(--aihome-accent-hover); }
+.btn-success, .btn-primary,
+.btn-success:focus, .btn-primary:focus {
+    background-color: var(--aihome-accent);
+    border-color: var(--aihome-accent);
+    color: var(--aihome-on-accent);
+    font-weight: 600;
+    border-radius: 6px;
+}
+.btn-success:hover, .btn-primary:hover,
+.btn-success:active, .btn-primary:active {
+    background-color: var(--aihome-accent-hover);
+    border-color: var(--aihome-accent-hover);
+    color: var(--aihome-on-accent);
+}
+
+/* ---- Banner (project_banner() in project.inc) */
+.aihome-banner {
+    background-color: var(--aihome-banner);
+    background-image:
+        radial-gradient(ellipse 60% 120% at 88% 0%, rgba(255, 152, 66, 0.28), rgba(255, 152, 66, 0) 70%),
+        radial-gradient(ellipse 40% 90% at 70% 100%, rgba(194, 65, 12, 0.22), rgba(194, 65, 12, 0) 70%);
+    color: #fff8f0;
+}
+.aihome-banner__inner {
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 34px 16px 30px;
+}
+a.aihome-banner__brand, a.aihome-banner__brand:visited, a.aihome-banner__brand:hover {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+    color: #fff8f0;
+    text-decoration: none;
+}
+.aihome-banner__mark { color: #c2410c; flex: none; }
+.aihome-banner__name {
+    font-family: var(--aihome-display);
+    font-weight: 800;
+    font-size: 56px;
+    line-height: 1;
+    letter-spacing: 0.01em;
+}
+.aihome-banner__line {
+    margin: 12px 0 0;
+    font-size: 19px;
+    color: #e9d6c3;
+}
+.aihome-banner__line em { color: var(--aihome-banner-accent); font-style: italic; }
+
+/* ---- Link strip (project_banner()): aisathome.org's pages on one line above the banner, in the banner's own
+   colours (dark in both modes); it wraps on a narrow screen. */
+.aihome-strip { background-color: var(--aihome-banner); font-size: 14px; }
+.aihome-strip > div {
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 6px 16px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 20px;
+}
+.aihome-strip a, .aihome-strip a:visited { color: var(--aihome-nav-text); }
+.aihome-strip a:hover, .aihome-strip a:focus { color: var(--aihome-banner-accent); }
+
+/* ---- Navbar: the stock one, inverse, full width, items aligned with the column */
+.navbar.navbar-inverse {
+    background-color: var(--aihome-nav);
+    border: 0;
+    border-radius: 0;
+    margin-bottom: 0;
+}
+.navbar.navbar-inverse > .container-fluid {
+    max-width: 1140px;
+    margin: 0 auto;
+}
+.navbar-inverse .navbar-brand { display: none; }
+/* Line the first and last menu items up with the banner and the column (BS3 paddings). */
+@media (min-width: 768px) {
+    .navbar.navbar-inverse > .container-fluid > .navbar-collapse { padding-left: 1px; padding-right: 1px; }
+    .navbar-inverse .navbar-nav:first-child { margin-left: -15px; }
+}
+.navbar-inverse .navbar-nav > li > a,
+.navbar-inverse .navbar-nav > li > a:visited {
+    color: var(--aihome-nav-text);
+    font-weight: 500;
+}
+.navbar-inverse .navbar-nav > li > a:hover,
+.navbar-inverse .navbar-nav > li > a:focus,
+.navbar-inverse .navbar-nav > .open > a,
+.navbar-inverse .navbar-nav > .open > a:hover,
+.navbar-inverse .navbar-nav > .open > a:focus {
+    color: #ffffff;
+    background-color: rgba(255, 152, 66, 0.18);
+    text-decoration: none;
+}
+.navbar-inverse .navbar-toggle { border-color: #6b5444; }
+.navbar-inverse .navbar-toggle:hover, .navbar-inverse .navbar-toggle:focus { background-color: #3d2d21; }
+.navbar-inverse .navbar-collapse { border-color: #3d2d21; }
+.dropdown-menu { font-size: 15px; border-radius: 6px; }
+
+/* ---- Front page panels (stock grid and panel()) */
+.aihome-main > .container-fluid { padding-left: 0; padding-right: 0; }
+.panel {
+    background-color: var(--aihome-surface);
+    border: 1px solid var(--aihome-line);
+    border-radius: 10px;
+    box-shadow: none;
+}
+.panel-primary > .panel-heading, .panel-default > .panel-heading {
+    background-color: var(--aihome-band);
+    border-color: var(--aihome-line);
+    color: var(--aihome-text);
+    border-radius: 9px 9px 0 0;
+}
+.panel-title {
+    font-size: 19px;
+    font-weight: 700;
+}
+.panel-body { padding: 18px 20px; }
+.aihome-news .lead { font-size: 17px; font-weight: 600; }
+.aihome-news hr { border-color: var(--aihome-line); margin: 14px 0; }
+
+/* The science panel (science.py): the count and its chart, in the green of aisathome.org's charts */
+.aihome-count { font-size: 17px; }
+.aihome-count strong {
+    font-family: var(--aihome-display);
+    font-size: 52px;
+    line-height: 1;
+    margin-right: 4px;
+    vertical-align: -4px;
+    color: var(--aihome-accent);
+}
+.aihome-chart-title { margin: 14px 0 4px; color: var(--aihome-muted); }
+.aihome-chart { display: block; width: 100%; height: auto; margin: 0 0 12px; }
+.aihome-chart text { fill: var(--aihome-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.aihome-chart .total { fill: var(--aihome-text); font-size: 13px; font-weight: 700; }
+.aihome-chart .grid { stroke: var(--aihome-line); stroke-width: 1; }
+.aihome-chart .line { fill: none; stroke: var(--aihome-chart); stroke-width: 2; stroke-linejoin: round; }
+.aihome-chart .wash { fill: var(--aihome-chart); fill-opacity: 0.1; }
+.aihome-chart .end { fill: var(--aihome-chart); stroke: var(--aihome-surface); stroke-width: 2; }
+.aihome-chart .days rect:hover { fill: var(--aihome-text); fill-opacity: 0.12; }
+
+/* ---- Tables and code */
+.table > thead > tr > th, .table > tbody > tr > th,
+.table > tbody > tr > td, .table > thead > tr > td {
+    border-color: var(--aihome-line);
+    vertical-align: top;
+}
+.table > tbody > tr:first-child > th { border-top: 0; border-bottom: 2px solid var(--aihome-line); }
+.table th { font-weight: 600; }
+.panel-body .table { background-color: transparent; }
+code {
+    color: inherit;
+    background-color: var(--aihome-code-bg);
+    border-radius: 4px;
+    padding: 0.1em 0.35em;
+    font-family: var(--aihome-mono);
+    font-size: 0.86em;
+    overflow-wrap: anywhere;
+}
+pre {
+    color: var(--aihome-text);
+    background-color: var(--aihome-code-bg);
+    border: 0;
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-family: var(--aihome-mono);
+    font-size: 13px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+hr { border-color: var(--aihome-line); }
+
+/* ---- about.php */
+.aihome-about { max-width: 46em; }
+.aihome-about .lead { font-size: 19px; line-height: 1.55; font-weight: 400; }
+.aihome-about h2 {
+    font-size: 23px;
+    margin: 2.2em 0 0.7em;
+    padding-bottom: 0.3em;
+    border-bottom: 1px solid var(--aihome-line);
+}
+.aihome-about h3 { font-size: 18px; margin: 1.8em 0 0.5em; }
+.aihome-about table { margin: 0.4em 0 1.2em; font-size: 15px; }
+.aihome-faq dt { font-weight: 700; margin-top: 1.1em; }
+.aihome-faq dd { margin: 0.2em 0 0; }
+.aihome-toc {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    list-style: none;
+    padding: 0;
+    margin: 22px 0 8px;
+}
+.aihome-toc a, .aihome-toc a:visited {
+    display: inline-block;
+    padding: 5px 12px;
+    border: 1px solid var(--aihome-line);
+    border-radius: 999px;
+    background: var(--aihome-surface);
+    font-size: 15px;
+    font-weight: 500;
+}
+.aihome-toc a:hover { text-decoration: none; border-color: var(--aihome-accent); }
+
+/* ---- Footer (project_footer()) */
+.aihome-footer {
+    max-width: 1140px;
+    margin: 48px auto 0;
+    padding: 20px 16px 28px;
+    border-top: 1px solid var(--aihome-line);
+    text-align: center;
+    color: var(--aihome-muted);
+    font-size: 14px;
+}
+.aihome-footer img { vertical-align: middle; }
+
+/* ---- Phones */
+@media (max-width: 600px) {
+    .aihome-banner__inner { padding: 22px 16px 20px; }
+    .aihome-banner__name { font-size: 42px; }
+    .aihome-banner__mark { width: 36px; height: 36px; }
+    .aihome-banner__line { font-size: 17px; }
+    .aihome-title { font-size: 25px; }
+    .aihome-main { padding-top: 20px; }
+}

@@ -1,0 +1,369 @@
+<?php
+// SPDX-License-Identifier: Apache-2.0
+// "About AIs@home" (the stock navbar's first item): requirements, how to join, what your GPU does, credit, FAQ,
+// accounts. The stock page_head() and page_tail() give it BOINC's navbar, footer and dark mode. Only what is true
+// today; the details live on {{ site_url }}, which this page links, so the two sites do not drift. Requirements
+// follow the plan classes on the server (boinc/server/files/plan_class_spec.xml) and node/setup/tiers.json.
+// Parts that change with a deploy switch: the boards
+// (boinc_forums_enabled), the prod bridge (boinc_bridge_prod_enabled: credit, joining through aisathome.org) and
+// chat on pilots (boinc_pilot_chat_optin).
+
+require_once("../inc/util.inc");
+
+check_get_args(array());
+
+// The page's <h1> and, as it names "AIs@home BOINC", its whole browser title (project.inc, aihome_head_meta()).
+page_head("About the AIs@home BOINC project");
+?>
+<div class="aihome-about">
+
+<p class="lead">AIs@home runs open-weight AI models on GPUs that volunteers contribute, so that AI
+does not have to go through a handful of big companies.</p>
+
+<p>On this BOINC project your client runs a <b>pilot</b> (a BOINC task): a task of up to 4 hours that
+loads an open model (Qwen3.8 27B) on your GPU and serves it to the AIs@home network. Today
+the work is science: an AI model attempting proofs of research theorems on
+<a href="{{ site_url }}/science/prove2me/">prove2me</a>, where every proof is checked by machine
+(Lean).</p>
+
+<ul class="aihome-toc">
+<li><a href="#what-it-does">What your GPU does</a></li>
+<li><a href="#requirements">Requirements</a></li>
+<li><a href="#join">How to join</a></li>
+<li><a href="#credit">Credit</a></li>
+<li><a href="#faq">FAQ</a></li>
+<li><a href="#accounts">Accounts</a></li>
+</ul>
+
+<h2 id="what-it-does">What your GPU does</h2>
+
+<p><b>One task is one pilot.</b> It starts the model (Qwen3.8 27B, an open-weight model under
+Apache-2.0) on your GPU, connects to the AIs@home gateway and answers the requests the gateway
+sends it. It ends:</p>
+<ul>
+<li>after 4 hours (it finishes the requests in flight first);</li>
+<li>after 30 minutes with no request;</li>
+<li>within seconds when BOINC suspends it or you quit BOINC: a suspended pilot frees the GPU at
+once (1.3 s in our test).</li>
+</ul>
+
+<p><b>Science today: prove2me.</b> prove2me states theorems from research papers in Lean 4 and
+splits them into small pieces ("leaves"). Our agent asks the model on your GPU for proof steps;
+Lean, on our servers, checks every proof, and only proofs that pass are submitted. Every submission and
+prove2me's verdict on it:
+<a href="{{ site_url }}/science/prove2me/">{{ site_url | regex_replace("^https://", "") }}/science/prove2me</a>.</p>
+
+<p><b>Nothing but the model runs on your machine.</b> Lean, the agent and its tools run on our
+servers; your computer only computes the model's answers.</p>
+
+{% if boinc_pilot_chat_optin %}
+<p><b>Science only, unless you choose more.</b> A pilot serves science by default. On your aisathome.org
+account page you can also let your pilots answer chat and API requests from AIs@home's users. That is
+<b>hardened, not confidential</b>: the person whose GPU answers can technically read the conversation.</p>
+{% else %}
+<p><b>Science only.</b> Pilots serve science only: chat and API requests from AIs@home's users do not go
+to BOINC pilots. If that changes, it will be your choice on your aisathome.org account page, and only
+after our measures against keeping data, a privacy notice and terms of use for volunteers are in place.
+It will be <b>hardened, not confidential</b>: the person whose GPU answers can technically read the
+conversation.</p>
+{% endif %}
+
+<p><b>What we can see about your machine:</b> what BOINC reports to every project (CPU, GPU,
+memory, operating system, BOINC version), your IP address on our BOINC server, the name and email
+address of your account, and from the gateway how many requests and tokens your pilot served and
+why it ended.</p>
+
+<h2 id="requirements">What you need</h2>
+
+<p><b>An NVIDIA or AMD card, on Linux or Windows (64-bit).</b> AMD support is new, see below. Intel and Apple GPUs
+and macOS: not yet.</p>
+
+<p><b>GPU</b> (one task per GPU)</p>
+<table class="table table-condensed">
+<tr><th>Card</th><th>What it runs</th></tr>
+<tr><td>NVIDIA, <b>24 GB or more</b>, RTX 30, 40 or 50 series class, for example RTX 3090, 4090 or
+5090</td><td>all work: the model at 4 bits with long context, including long proof sessions</td></tr>
+<tr><td>NVIDIA, <b>16 GB</b>, RTX 30, 40 or 50 series class, for example RTX 4080 or
+5070 Ti</td><td>the same model at 3 bits with shorter context (about 80,000 tokens), and the work that
+fits it. The slowest card that passes the speed test below is the RTX 5060 Ti 16 GB: about 14 tokens a second, just
+above the floor</td></tr>
+<tr><td>AMD (Radeon), <b>16 GB or more</b></td><td>the same work as an NVIDIA card with that much memory (24 GB or
+more: all work; under 24 GB: the model at 3 bits), through Vulkan, since app version 1.13. This is new: one card has passed
+the speed test below so far, a Radeon Pro VII on Linux. No AMD card has been confirmed on Windows yet</td></tr>
+<tr><td>Cards under 16 GB, RTX 20 series and older, data-centre cards (A100, H100), integrated graphics, Intel,
+Apple</td><td>not supported by this build</td></tr>
+</table>
+
+<p>Before it serves, a pilot tests the card once: it needs at least 12 tokens a second after a long
+(32,000-token) prompt. A pass is kept for 7 days. A card below that is not tested again for 6 hours: on Linux, BOINC
+shows the task as postponed, with the reason; on Windows the task ends with an error.</p>
+
+<p><b>Driver:</b> NVIDIA 525.60.13 or newer on Linux, 527.41 or newer on Windows, for RTX 30 and 40 (CUDA 12);
+for RTX 50, 570.26 or newer on Linux and 570.65 or newer on Windows. AMD: no minimum version is checked; the app uses
+Vulkan, so the card needs a current driver with Vulkan support. BOINC itself finds an AMD card through OpenCL, so the
+driver's OpenCL part must be installed too: BOINC's event log names the card when it starts.</p>
+
+<p><b>System:</b> 64-bit Linux (x86_64) with glibc 2.34 or newer: Ubuntu 22.04, Debian 12 or newer,
+or a current Fedora or Arch; or 64-bit Windows 10 or 11. Nothing else to install: the app brings what it needs.</p>
+
+<p><b>Processor:</b> with an NVIDIA card, one with AVX2: Intel Core from the 4th generation (2013) on, AMD Ryzen. Many
+Pentium, Celeron and Atom chips and older Xeons lack it. Without it BOINC sends the computer no NVIDIA tasks. AMD cards
+do not need it.</p>
+
+<p><b>BOINC:</b> version 7.20 or newer. Older clients read every NVIDIA card as 4 GB and get no work
+from us; the project tells them they are too old. Ubuntu 22.04's own package is 7.18: install a
+current release from <a href="https://boinc.berkeley.edu/download.php">boinc.berkeley.edu</a> instead.
+Ubuntu 24.04 and Debian 12 ship a new enough version.</p>
+
+<p><b>Disk and download:</b> the first task on a machine downloads the app (about 0.5 GB, about 1 GB more
+once unpacked) and the model: about 14.3 GB for the 24 GB tier, about 13.1 GB for the 16 GB tier. BOINC keeps
+them for later tasks.
+{#- Which sentences: the patched scheduler (boinc_sched_install) counts the model a host already
+    holds; the stock one asks for the full 17.5 GB on top of it for every task. #}
+{% if boinc_sched_install | bool %} For its first task, BOINC must be allowed 17.5 GB more disk than it uses already; each
+later task needs about 4.5 GB more, as the model is already there. In all, allow BOINC about 20 GB for this
+project, on top of what other projects use (BOINC Manager: Options, Computing preferences, Disk and memory).
+A 24 GB card can also get 16 GB tier tasks; the first of those downloads that tier's model and needs
+17.5 GB more again, so a card that gets both tiers needs about 35 GB in all.
+{%- else %} For every task, BOINC must be allowed 17.5 GB more disk than it uses already, also when the model
+is already there. In all, allow BOINC about 33 GB for this project, on top of what other projects use (BOINC
+Manager: Options, Computing preferences, Disk and memory). A 24 GB card can also get 16 GB tier tasks; the first
+of those downloads that tier's model too, so a card that gets both tiers needs about 47 GB in all.
+{%- endif %}</p>
+
+<p><b>Memory:</b> up to 4 GB of RAM; we measured about 1.1 GB on one host.</p>
+
+<p><b>Network:</b> the task connects outward to our gateway and stays connected while it serves.
+It needs no open ports.</p>
+
+<h3 id="gpu-in-use">BOINC pauses GPU work while you use the computer (by default)</h3>
+
+<p>BOINC's default settings stop GPU tasks while you use the computer, and suspend all work when
+other programs use more than 25% of the CPU. A new install with these defaults will run AIs@home
+only while the computer is idle.</p>
+
+<p>To change it:</p>
+<ul>
+<li><b>BOINC Manager:</b> Options &rarr; Computing preferences &rarr; untick "Suspend GPU computing
+when computer is in use", and set "Suspend when non-BOINC CPU usage is above" to 0 (off) or a
+higher value.</li>
+<li><b>Without a desktop (Linux):</b> put this in <code>global_prefs_override.xml</code> in BOINC's
+data directory (<code>/var/lib/boinc-client/</code> with the Debian and Ubuntu package), then run
+<code>boinccmd --read_global_prefs_override</code>:
+<pre>&lt;global_preferences&gt;
+  &lt;run_gpu_if_user_active&gt;1&lt;/run_gpu_if_user_active&gt;
+  &lt;suspend_cpu_usage&gt;0&lt;/suspend_cpu_usage&gt;
+&lt;/global_preferences&gt;</pre></li>
+</ul>
+
+<p>While the model serves, it uses the GPU fully; games and other GPU programs will be slow.</p>
+
+<h3>Other BOINC projects on the same GPU</h3>
+
+<p>A pilot keeps the GPU while it has work. When it has had no request for a while it lets BOINC
+switch to your other projects at the next switch interval (60 minutes by default), and it ends
+after 30 minutes without a request.</p>
+
+<h2 id="join">How to join</h2>
+
+<p>{% if boinc_invite_required %}The project is invitation-only for now.{% else %}Anyone can join.{% endif %}{% if boinc_bridge_prod_enabled %} There are two ways in; both end
+with an account on this BOINC project and the same credit.{% endif %} Set BOINC's computing preferences
+first (<a href="#gpu-in-use">above</a>), or it will run tasks only while the computer is idle.</p>
+
+{% if boinc_bridge_prod_enabled %}
+<p><b>Starting on aisathome.org</b>{% if boinc_invite_required %} (no invitation code needed){% endif %}:</p>
+<ol>
+<li>Sign in on <a href="{{ site_url }}/account">{{ site_url | regex_replace("^https://", "") }}/account</a>.</li>
+<li>On your account page choose <b>Run on BOINC</b>. Pick a display name (BOINC shows it publicly), give
+your email address (we check it is yours; it keeps your cross-project statistics, below), and choose a
+password if you want to use BOINC Manager or log in here.</li>
+<li>Attach: run the one line the page shows (<code>boinccmd --project_attach &hellip;</code>), or in BOINC
+Manager choose <b>Add project</b>, enter <code>{{ master_url }}</code> and log in with the login and password
+the page shows.</li>
+</ol>
+
+<p><b>Starting on BOINC</b>{% if boinc_invite_required %} (with your invitation code){% endif %}:</p>
+{% endif %}
+<ol>
+{% if boinc_invite_required %}
+<li>Create an account on this site: <a href="signup.php">Join</a>, with your email address, a password
+and the invitation code. BOINC Manager cannot create the account for you here, because of the code.</li>
+<li>In BOINC Manager choose <b>Add project</b> (in the Tools menu of the advanced view), enter
+<code>{{ master_url }}</code>, say that you already have an account, and log in with the same email address
+and password.</li>
+{% else %}
+<li>In BOINC Manager choose <b>Add project</b> (in the Tools menu of the advanced view) and enter
+<code>{{ master_url }}</code>. Read the terms of use and agree, choose <b>No, new user</b>, and give your
+email address and a password. Your screen name here starts as "Volunteer" and a number, not your computer's
+user name; change it under Your account &rarr; Account information. Accounts made through an account manager
+(such as BAM!) start the same way.</li>
+<li>Or create the account on this site first (<a href="signup.php">Join</a>: screen name, email address,
+password, the terms), then in BOINC Manager say that you already have an account and log in with the same
+email address and password.</li>
+{% endif %}
+<li>Without a desktop: create the account on this site (<a href="signup.php">Join</a>), then
+<code>boinccmd --lookup_account {{ master_url }} &lt;email&gt; &lt;password&gt;</code>
+prints your account key; then <code>boinccmd --project_attach {{ master_url }} &lt;account key&gt;</code>.
+(<code>boinccmd --create_account</code> sends no consent to the terms, so the project refuses it.)</li>
+{% if boinc_bridge_prod_enabled %}
+<li>To see your pilots and what they served on aisathome.org, claim the account there: on your
+<a href="{{ site_url }}/account">aisathome.org account page</a> choose <b>Claim a BOINC account</b> and paste
+your account key (here: Your account &rarr; Account keys, the first key on that page). Your credit counts
+whether you claim or not.</li>
+{% endif %}
+</ol>
+
+<p><b>Use the same email address as on your other BOINC projects so your credit combines across projects
+(cross-project ID).</b></p>
+
+<h2 id="credit">Credit</h2>
+
+{% if boinc_bridge_prod_enabled %}
+<p><b>Granted 6 hours after a task ends.</b> Until then a finished task shows as pending ("waiting for
+validation"); it is not lost. The hold leaves time to withhold the credit of a pilot that broke the
+rules.</p>
+{% else %}
+<p><b>Not granted yet.</b> The validator that grants credit on this BOINC project is still being
+built, so finished tasks stay "waiting for validation". They are not lost.</p>
+{% endif %}
+
+<p>Credit counts the tokens your pilot computes for others, counted by our gateway, not by your
+machine. It is anchored to BOINC's cobblestone: one output token of a 27-billion-parameter model is
+about 54 billion operations. The rates are those of AIs@home's nodes
+(<a href="{{ site_url }}/node/credit/">credit rules</a>):</p>
+
+<table class="table table-condensed" style="width:auto">
+<tr><th>Per token</th><th style="text-align:right">Credit</th></tr>
+<tr><td>output (generated)</td><td style="text-align:right">0.125</td></tr>
+<tr><td>new prompt token</td><td style="text-align:right">0.0125</td></tr>
+<tr><td>cached prompt token</td><td style="text-align:right">0.00125</td></tr>
+</table>
+
+<ul>
+<li><b>No credit</b> for idle time, for answers to your own account, for failed or blocked answers,
+or for output that never reached the person who asked.</li>
+<li><b>What a pilot earns depends on traffic.</b> Two identical cards can earn different amounts on
+the same day: requests go to free pilots at random, by capacity.</li>
+</ul>
+
+<p>Credit is recognition, not money. There is no token.</p>
+{% if boinc_credit_page_approved %}
+
+<p>The caps, the measured credit per GPU-hour and how it compares with other projects:
+<a href="credit.php">Credit</a>.</p>
+{% endif %}
+
+<h2 id="faq">FAQ</h2>
+<dl class="aihome-faq">
+
+<dt>Is this project AI?</dt>
+<dd>Yes, in two ways. The work itself is an open AI model (Qwen3.8 27B) running on volunteers' GPUs.
+And most of the project's code is written with AI coding assistants (Codex and Claude Code),
+directed and reviewed by the one volunteer maintainer; changes to the gateway and node get an
+independent automated review and end-to-end tests before they go live.</dd>
+
+<dt>Is it safe to run?</dt>
+<dd><ul>
+<li>The app is signed by the project, and BOINC checks every signature before it runs anything.
+The signing key is not on the project server.</li>
+<li>Your machine runs only the model server and our small node agent (open source). It needs no
+open ports, runs no commands from the network and never reads your BOINC account key. Lean and the
+agents run on our servers.</li>
+<li>The model uses the GPU fully while it serves; watch temperatures as with any GPU project.</li>
+<li>The code: <a href="https://github.com/aisathome/aisathome">github.com/aisathome/aisathome</a>
+(Apache-2.0).</li>
+</ul>
+We do not write "safe": no download is risk-free.</dd>
+
+<dt>Can people read my data, or can I read theirs?</dt>
+{% if boinc_pilot_chat_optin %}
+<dd>We see only what is listed under <a href="#what-it-does">What your GPU does</a>. Your pilot answers
+other people's chats only if you switch that on, and then it is hardened, not confidential.</dd>
+{% else %}
+<dd>We see only what is listed under <a href="#what-it-does">What your GPU does</a>. Your pilot does
+not answer other people's chats; if that ever becomes an option, it will be hardened, not
+confidential.</dd>
+{% endif %}
+
+<dt>Why does my task stay "waiting for validation"?</dt>
+{% if boinc_bridge_prod_enabled %}
+<dd>Credit is granted 6 hours after the task ends (see <a href="#credit">Credit</a>).</dd>
+{% else %}
+<dd>The validator that grants credit is not built yet (see <a href="#credit">Credit</a>).</dd>
+{% endif %}
+
+<dt>Why does BOINC Manager show about 60 GB of "swap" for the task?</dt>
+<dd>That is the model server's virtual memory size, not swap: the model file is mapped into memory.
+Real memory use was about 1.1 GB in our test.</dd>
+
+<dt>Why does my task stop when I use the computer?</dt>
+<dd>BOINC's default settings; see <a href="#requirements">Requirements</a>.</dd>
+
+<dt>Why do I get no tasks ("got 0 new tasks")?</dt>
+<dd>Check your BOINC version first (Help, About): before 7.20, BOINC reads an NVIDIA card's memory
+as 4 GB, so no card qualifies (see <a href="#requirements">What you need</a>). Otherwise: your card
+is below 16 GB or of a generation this build does not support, BOINC's GPU work is paused, BOINC may not use enough disk ({% if boinc_sched_install | bool %}17.5 GB more than it uses for the
+first task, about 4.5 GB for later ones{% else %}17.5 GB more than it uses, for every task{% endif %}: see
+<a href="#requirements">What you need</a>), or there is no work
+right now. Pilots are made when the network needs more GPUs, so it can take a while. When the reason is your GPU,
+your operating system or too little free disk for a first task, BOINC Manager's Notices tab and the computer's page
+here say so.</dd>
+
+<dt>Why does my first task look stuck?</dt>
+<dd>It is downloading the app and the model (up to about 15 GB, see <a href="#requirements">What you need</a>).
+That first download takes 5 to 30 minutes, depending on your connection. Later tasks start in about a
+minute.</dd>
+
+<dt>Why did my task end after 30 minutes?</dt>
+<dd>No request came in for 30 minutes, so the pilot gave the GPU back. That is normal while the network
+is small.</dd>
+
+<dt>Gridcoin?</dt>
+<dd>Not yet. A project needs months of steady credit and a vote of the Gridcoin network to be
+whitelisted; we will say so in the news if we ask. There is no AIs@home token and there never will
+be.</dd>
+
+{% if boinc_invite_required %}
+<dt>Why invitation-only?</dt>
+<dd>The project is new and run by one volunteer. We start with a few hosts and open up when the setup
+has held for a while.</dd>
+{% endif %}
+
+<dt>Where do I report problems?</dt>
+{% if boinc_forums_enabled %}
+<dd>On the <a href="forum_index.php">message boards</a>, in "Problems and questions" (log in first), so that the
+answer helps the next person too. Before your first post or message, confirm your email address once: the board
+asks for it and mails you a link{% if boinc_bridge_prod_enabled %} (accounts made through aisathome.org are usually
+confirmed already; if the board asks, use the link){% endif %}. For your account or anything private:
+<a href="mailto:{{ boinc_contact_email }}">{{ boinc_contact_email }}</a>. Bugs in the code:
+<a href="https://github.com/aisathome/aisathome/issues">GitHub Issues</a>.</dd>
+{% else %}
+<dd><a href="mailto:{{ boinc_contact_email }}">{{ boinc_contact_email }}</a>, or
+<a href="https://github.com/aisathome/aisathome/issues">GitHub Issues</a>. The forums open later.</dd>
+{% endif %}
+</dl>
+
+<h2 id="accounts">Accounts</h2>
+
+{% if boinc_bridge_prod_enabled %}
+<p>Your BOINC account here and your account on aisathome.org are linked when you join through
+aisathome.org or claim your BOINC account there (<a href="#join">How to join</a>). aisathome.org then
+lists your pilots, what they served and their credit; that is where your settings live. This site has
+no settings of its own beyond BOINC's.</p>
+{% else %}
+<p>Your BOINC account here is separate from aisathome.org for now. Linking the two, so that your
+settings live on aisathome.org, comes with the invited alpha.</p>
+{% endif %}
+
+<p><b>Teams</b> work as on any BOINC project.</p>
+
+<p><b>Deleting your account:</b> write to
+<a href="mailto:{{ boinc_contact_email }}">{{ boinc_contact_email }}</a>.</p>
+
+<p>What we store and for how long: AIs@home's
+<a href="{{ site_url }}/about/privacy/">privacy notice</a>, which covers this BOINC site too.</p>
+
+</div>
+<?php
+page_tail();
+?>

@@ -21,4 +21,6 @@ The reference is in one page per part; new text goes in the page it belongs to.
 - [Tiers and chat pilots (the bridge)](docs/bridge-tiers.md)
 - [The validator (`validator/`)](docs/validator.md)
   - [Results never reported, or failed (`pilot_grant_unreported`)](docs/validator.md#results-never-reported-or-failed-pilot_grant_unreported)
+- [The project's server files (`server/`)](server/README.md): pages, PHP hooks, plan classes, the
+  scheduler patch
 - [Open](docs/open.md)

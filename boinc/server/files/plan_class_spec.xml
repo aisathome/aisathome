@@ -1,0 +1,177 @@
+<!--
+  SPDX-License-Identifier: Apache-2.0
+  Plan classes for the pilot apps, installed as the project's plan_class_spec.xml. Fields as parsed by BOINC's
+  sched/plan_class_spec.cpp (checked at BOINC commit 22bbebe08): compute capability is major*100+minor
+  (sm_86 = 806), the driver version is NVIDIA's major*100+minor (525.60 = 52560), the CUDA version is
+  major*1000+minor*10 (12.0 = 12000).
+
+  The values follow the node's prebuilt Linux bundle (scripts/build-llama.sh): CUDA 12,
+  kernels for sm_86, sm_89 and sm_120a only, no PTX, so a card of another compute capability cannot run it;
+  driver >= 525.60.13 (>= 570.26 for Blackwell). Change both together.
+  cuda_big_old and cuda_std_old are the same two tiers for compute capability 7.0 to 8.0 (Tesla V100 and TITAN V 7.0;
+  TITAN RTX, Quadro RTX and RTX 20 7.5; A100 and A30 8.0), which the second Linux bundle has kernels for
+  (aisathome-node-bundle-linux-amd64-cuda-old.tar.xz, sm_70, sm_75 and sm_80; boinc/README.md, "NVIDIA cards
+  older than the RTX 30 series"; boinc/app-version.sh pairs that bundle with these two names and refuses any other).
+  Same CUDA 12 build and no PTX, so the same driver and CUDA minimums as cuda_big and cuda_std. The ranges must not
+  overlap: BOINC gives a host the app version of any plan class it passes, and the other bundle dies at its first
+  kernel. Linux app versions only: a Windows one needs a higher driver minimum (551.61, upstream's PTX build) and a
+  plan class has one minimum for both platforms, so it gets classes of its own or raises this one (not tried). Until
+  an app version of these classes is released nothing is sent to such a host; cc 9.0, 10.x and below 7.0 stay out.
+  The bridge's host report (boinc/bridge/hosts.go namedCC) and the no-tasks notice (gpu_notice_aihome.inc)
+  read these bounds: a card they know by name to be 7.0, 7.5 or 8.0 fits only a class that sets both and includes it.
+  min_gpu_ram_mb compares the card's total memory in MiB (BOINC's MEGA is 1024*1024, lib/util.h):
+  The big classes' 23000 is the node's big tier (node/setup/tiers.json min_total_mib; a lower value, 22000, let
+  in cards the node then refused): 24 GB cards pass (a 4090 reports about
+  24,080 MiB), 16 GB cards stay out (the big tier needs about 21 GB). gpu_ram_used_mb stays 22000, what the
+  big tier uses.
+
+  Two apps, two tiers: cuda_big and cuda_big_bw are the
+  app `pilot` (24 GB and more, the UD-IQ4_XS file); cuda_std and cuda_std_bw are the app `pilot_std`
+  (16 GB cards, the UD-Q3_K_XL file). 15500 is the node's standard tier (node/setup/tiers.json
+  min_total_mib; boinc/server/tests checks it against that file): an RTX 4080 reports
+  16,375 MiB, a 5070 Ti a little less; 12 GB cards stay out. Plan classes have no maximum memory
+  (sched/plan_class_spec.cpp), so a 24 GB card may also run `pilot_std`; the bridge creates its work
+  units only for work a 16 GB pilot can serve. The *_bw classes are Blackwell (RTX 50, sm_120a in the
+  bundle).
+
+  amd_big and amd_std are the same two tiers for AMD cards, whose app versions carry the Vulkan engine (boinc/README.md,
+  "AMD cards"). Released app versions name them since 1.13. The name must contain "amd": the
+  scheduler takes an app version's GPU type from it (sched_util_basic.cpp plan_class_to_proc_type).
+  No driver minimum: without CAL the client reports no AMD driver version (plan_class_spec.cpp).
+  min_gpu_peak_flops keeps integrated graphics out, which report the machine's RAM (about 37 GB on some
+  hosts). By lib/coproc.cpp COPROC_ATI::set_peak_flops a Radeon 890M is about 5.9e12 and the slowest 16 GB card, an
+  RX 7600 XT, about 1.1e13 with AMD's OpenCL (3.7e12 and 7.0e12 with another OpenCL). Computed from the
+  published clocks, not read from a host yet. A Strix Halo (Radeon 8060S, about 1.5e13) passes; the pilot refuses it.
+
+  cpu_feature avx2, fma, f16c and bmi2 on the six cuda classes: the Linux CUDA engine is our own build
+  (scripts/build-llama.sh, GGML_NATIVE=OFF, whose baseline is AVX2 with FMA, F16C and BMI2; real CPUs with AVX2 have
+  the other three, a virtual machine may hide one), and on a CPU without AVX2 it dies listing the GPUs ("signal: illegal
+  instruction", exit 195, seen on a Xeon E5 v2 host), as the node installer says (install.sh refuses such CPUs).
+  The scheduler matches the host's reported CPU features (sched/plan_class_spec.cpp; Linux clients send
+  /proc/cpuinfo's flags, Windows clients all four from CPUID, client/hostinfo_win.cpp), each as a word. A plan class covers both
+  platforms, so Windows NVIDIA hosts without AVX2 are kept out too, although upstream's Windows CUDA build carries CPU
+  variants and would run there; so do the Vulkan builds, which is why the amd classes have no cpu_feature. Lift it
+  when the Linux bundle is built with CPU variants (GGML_BACKEND_DL, GGML_CPU_ALL_VARIANTS).
+-->
+<plan_classes>
+    <plan_class>
+        <name>cuda_big</name>
+        <gpu_type>nvidia</gpu_type>
+        <cuda/>
+        <cpu_feature>avx2</cpu_feature>
+        <cpu_feature>fma</cpu_feature>
+        <cpu_feature>f16c</cpu_feature>
+        <cpu_feature>bmi2</cpu_feature>
+        <min_nvidia_compcap>806</min_nvidia_compcap>
+        <max_nvidia_compcap>809</max_nvidia_compcap>
+        <min_cuda_version>12000</min_cuda_version>
+        <min_driver_version>52560</min_driver_version>
+        <min_gpu_ram_mb>23000</min_gpu_ram_mb>
+        <gpu_ram_used_mb>22000</gpu_ram_used_mb>
+        <ngpus>1</ngpus>
+        <cpu_frac>0.1</cpu_frac>
+    </plan_class>
+    <plan_class>
+        <name>cuda_big_bw</name>
+        <gpu_type>nvidia</gpu_type>
+        <cuda/>
+        <cpu_feature>avx2</cpu_feature>
+        <cpu_feature>fma</cpu_feature>
+        <cpu_feature>f16c</cpu_feature>
+        <cpu_feature>bmi2</cpu_feature>
+        <min_nvidia_compcap>1200</min_nvidia_compcap>
+        <max_nvidia_compcap>1209</max_nvidia_compcap>
+        <min_cuda_version>12080</min_cuda_version>
+        <min_driver_version>57026</min_driver_version>
+        <min_gpu_ram_mb>23000</min_gpu_ram_mb>
+        <gpu_ram_used_mb>22000</gpu_ram_used_mb>
+        <ngpus>1</ngpus>
+        <cpu_frac>0.1</cpu_frac>
+    </plan_class>
+    <plan_class>
+        <name>cuda_std</name>
+        <gpu_type>nvidia</gpu_type>
+        <cuda/>
+        <cpu_feature>avx2</cpu_feature>
+        <cpu_feature>fma</cpu_feature>
+        <cpu_feature>f16c</cpu_feature>
+        <cpu_feature>bmi2</cpu_feature>
+        <min_nvidia_compcap>806</min_nvidia_compcap>
+        <max_nvidia_compcap>809</max_nvidia_compcap>
+        <min_cuda_version>12000</min_cuda_version>
+        <min_driver_version>52560</min_driver_version>
+        <min_gpu_ram_mb>15500</min_gpu_ram_mb>
+        <gpu_ram_used_mb>15500</gpu_ram_used_mb>
+        <ngpus>1</ngpus>
+        <cpu_frac>0.1</cpu_frac>
+    </plan_class>
+    <plan_class>
+        <name>cuda_std_bw</name>
+        <gpu_type>nvidia</gpu_type>
+        <cuda/>
+        <cpu_feature>avx2</cpu_feature>
+        <cpu_feature>fma</cpu_feature>
+        <cpu_feature>f16c</cpu_feature>
+        <cpu_feature>bmi2</cpu_feature>
+        <min_nvidia_compcap>1200</min_nvidia_compcap>
+        <max_nvidia_compcap>1209</max_nvidia_compcap>
+        <min_cuda_version>12080</min_cuda_version>
+        <min_driver_version>57026</min_driver_version>
+        <min_gpu_ram_mb>15500</min_gpu_ram_mb>
+        <gpu_ram_used_mb>15500</gpu_ram_used_mb>
+        <ngpus>1</ngpus>
+        <cpu_frac>0.1</cpu_frac>
+    </plan_class>
+    <plan_class>
+        <name>cuda_big_old</name>
+        <gpu_type>nvidia</gpu_type>
+        <cuda/>
+        <cpu_feature>avx2</cpu_feature>
+        <cpu_feature>fma</cpu_feature>
+        <cpu_feature>f16c</cpu_feature>
+        <cpu_feature>bmi2</cpu_feature>
+        <min_nvidia_compcap>700</min_nvidia_compcap>
+        <max_nvidia_compcap>800</max_nvidia_compcap>
+        <min_cuda_version>12000</min_cuda_version>
+        <min_driver_version>52560</min_driver_version>
+        <min_gpu_ram_mb>23000</min_gpu_ram_mb>
+        <gpu_ram_used_mb>22000</gpu_ram_used_mb>
+        <ngpus>1</ngpus>
+        <cpu_frac>0.1</cpu_frac>
+    </plan_class>
+    <plan_class>
+        <name>cuda_std_old</name>
+        <gpu_type>nvidia</gpu_type>
+        <cuda/>
+        <cpu_feature>avx2</cpu_feature>
+        <cpu_feature>fma</cpu_feature>
+        <cpu_feature>f16c</cpu_feature>
+        <cpu_feature>bmi2</cpu_feature>
+        <min_nvidia_compcap>700</min_nvidia_compcap>
+        <max_nvidia_compcap>800</max_nvidia_compcap>
+        <min_cuda_version>12000</min_cuda_version>
+        <min_driver_version>52560</min_driver_version>
+        <min_gpu_ram_mb>15500</min_gpu_ram_mb>
+        <gpu_ram_used_mb>15500</gpu_ram_used_mb>
+        <ngpus>1</ngpus>
+        <cpu_frac>0.1</cpu_frac>
+    </plan_class>
+    <plan_class>
+        <name>amd_big</name>
+        <gpu_type>amd</gpu_type>
+        <min_gpu_ram_mb>23000</min_gpu_ram_mb>
+        <gpu_ram_used_mb>22000</gpu_ram_used_mb>
+        <min_gpu_peak_flops>6.5e12</min_gpu_peak_flops>
+        <ngpus>1</ngpus>
+        <cpu_frac>0.1</cpu_frac>
+    </plan_class>
+    <plan_class>
+        <name>amd_std</name>
+        <gpu_type>amd</gpu_type>
+        <min_gpu_ram_mb>15500</min_gpu_ram_mb>
+        <gpu_ram_used_mb>15500</gpu_ram_used_mb>
+        <min_gpu_peak_flops>6.5e12</min_gpu_peak_flops>
+        <ngpus>1</ngpus>
+        <cpu_frac>0.1</cpu_frac>
+    </plan_class>
+</plan_classes>
