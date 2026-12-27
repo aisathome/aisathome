@@ -129,7 +129,8 @@ way, and a headroom of those that can still come.
 ```
 pilot_slots = Σ over the connectors whose pilots may serve a project with open tasks:
               coming + min(room, max(0, headroom − unsent)) (a pilot is one slot)
-              coming   = its pilots created (unsent) or bound and not connected yet (not unconnected)
+              coming   = its pilots created (unsent), bound and not connected yet (not unconnected),
+                         or disconnected and not ended (they may connect again)
               unsent   = of those, the created ones no machine has taken
               room     = min(max_pilots − its pilots not ended, mint_per_hour − those created in the
                          last hour, spend cap − its pilots not ended)
@@ -152,7 +153,7 @@ some tier clears its `min_node_ctx`.
 
 A runner pool sized as ceil(reach / workers per runner) starts workers that wait at their slot gates,
 the pilots' demand asks for pilots for them, and the pilots that connect become slots online. Counting
-all of `room` (as `pilot_slots` did before, and `pilot_slots_max` still does) sized the pool for every
+all of `room` (as `pilot_slots` did before, and `pilot_slots_max` does) sized the pool for every
 pilot the limits allow as soon as tasks were open, whoever took pilots: with 8 slots online, 3 pilots
 on their way and room for 14 more, a pool ran for 25 sessions on 8 GPUs, while a volunteer's machine
 takes a pilot every 10 to 30 minutes. So `room` counts only up to a headroom, and the unsent pilots
@@ -160,8 +161,13 @@ are inside it. For one connector with room left:
 
 ```
 its slots online + its pilot_slots = its pilots online + those bound, not connected yet
-                                     + max(headroom, unsent)
+                                     + those disconnected + max(headroom, unsent)
 ```
+
+That is the pilots the demand counts as its supply (`outstanding`), with the headroom in the place of
+the unsent ones. A disconnected pilot is no slot online, but the demand counts it until it ends, so it
+counts here too: otherwise a pool would have no more workers than the connector has pilots once a
+headroom's worth of them had disconnected, and none would be wanted to replace them.
 
 - Creating a pilot moves nothing: it adds one to `coming` and takes one off the headroom. The
   headroom is at least `unsent_buffer`, the most the bridge keeps unsent, so a bridge filling its

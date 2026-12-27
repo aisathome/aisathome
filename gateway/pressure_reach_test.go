@@ -507,3 +507,37 @@ func TestReachTheCaseSeen(t *testing.T) {
 		t.Fatalf("%d runners for a reach of %d", runners, s.Reach)
 	}
 }
+
+// Pilots that disconnect and have not ended are no slots online, but the pilots' demand counts them as its
+// supply. reach counts them too: with a headroom's worth of them disconnected and none online, a pool sized
+// by the headroom alone would have 7 workers for 7 pilots, and no pilot would be wanted while tasks wait.
+func TestReachLoopPilotsDisconnected(t *testing.T) {
+	t.Parallel()
+	l := newLoopRig(t, 25)
+	l.asks()
+	for l.taken < 8 {
+		l.size()
+		l.minute()
+		l.take(2)
+	}
+	ps, err := l.g.sci.pilots("boinc", PilotConnected, 50)
+	if err != nil || len(ps) != 8 {
+		t.Fatalf("%d pilots connected: %v", len(ps), err)
+	}
+	for _, p := range ps {
+		if err := l.g.sci.pilotDisconnected(p.ID, "pilot: sigterm", l.clock().Add(-time.Minute), l.clock()); err != nil {
+			t.Fatal(err)
+		}
+		l.g.editRoutingForTest(func(r *routingView) { delete(r.node, p.ID) })
+	}
+	l.workers = 0 // the pool as reach sizes it now
+	l.size()
+	d := l.minute() // fails if the demand cancels unsent pilots
+	if s := l.now(); s.Slots != 0 || s.PilotSlots != 8+7 || s.Reach != 15 || l.workers != 21 {
+		t.Fatalf("8 pilots disconnected: %d workers, %+v", l.workers, s)
+	}
+	target, out := int(d["target"].(float64)), int(d["pilots"].(map[string]any)["outstanding"].(float64))
+	if wanted := int(d["pilots_wanted"].(float64)); out != 8 || target != 21 || wanted != defaultUnsentBuffer {
+		t.Fatalf("8 pilots disconnected: target %d, outstanding %d, wanted %d", target, out, wanted)
+	}
+}

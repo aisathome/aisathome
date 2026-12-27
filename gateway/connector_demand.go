@@ -492,7 +492,8 @@ func (g *Gateway) handleConnectorDemand(w http.ResponseWriter, r *http.Request) 
 //
 //	pilot_slots = Σ over the connectors whose pilots may serve a public project with open tasks:
 //	              coming + min(room, max(0, headroom − unsent)) (a pilot is one slot), where
-//	              coming   = its pilots created (unsent) or bound and not connected yet (not unconnected)
+//	              coming   = its pilots created (unsent), bound and not connected yet (not unconnected),
+//	                         or disconnected and not ended (they may connect again)
 //	              unsent   = of those, the created ones no machine has taken
 //	              room     = min(max_pilots − its pilots not ended, mint_per_hour − those created in the
 //	                         last hour, the spend cap − its pilots not ended)
@@ -517,9 +518,14 @@ func (g *Gateway) handleConnectorDemand(w http.ResponseWriter, r *http.Request) 
 // volunteer's machine takes a pilot every 10 to 30 minutes. room says what the limits allow, not what comes.
 //
 // So only the pilots on their way count in full, and of room a headroom. Per connector, with S its pilots
-// online and B those bound and not connected yet, and room left:
+// online, B those bound and not connected yet, D those disconnected, and room left:
 //
-//	S + pilot_slots = S + B + max(headroom, unsent)
+//	S + pilot_slots = S + B + D + max(headroom, unsent)
+//
+// which is the pilots the demand above counts as its supply (outstanding: all not ended), with the headroom
+// in the place of the unsent ones. A disconnected pilot is no slot online, but the demand counts it, so it
+// counts here: left out, a pool would have no more workers than the connector has pilots once a headroom's
+// worth of them had disconnected, and no pilot would be wanted to replace them.
 //
 // The unsent pilots are inside the headroom: creating one adds 1 to coming and takes 1 off the headroom, so
 // the bridge filling its unsent_buffer moves nothing (headroom is at least unsent_buffer, the most it keeps
@@ -609,7 +615,8 @@ func (c *connector) pilotsToCome(sci *scienceDB, spend func(string) (int, bool),
 	for _, by := range byTier {
 		for st, n := range by {
 			taken += n
-			if st == PilotCreated || st == PilotBound { // bound: not yet unconnected (pilotCounts)
+			// bound: not yet unconnected (pilotCounts); disconnected: the demand counts it as supply (Reach, above)
+			if st == PilotCreated || st == PilotBound || st == PilotDisconnected {
 				coming += n
 			}
 			if st == PilotCreated {
