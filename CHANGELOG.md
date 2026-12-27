@@ -7,6 +7,328 @@ and **(site)** are live on aisathome.org once deployed.
 
 ## [Unreleased]
 
+## [v0.13.0] — 2026-12-27
+
+From this release on, a node installed with the Linux or the Windows installer updates itself: it
+installs only a release whose manifest is signed with the project's release key, and rolls back when
+the new release fails its speed test or does not connect. A Linux node can also be rolled back by
+hand. NVIDIA cards older than the RTX 30 series are now taken by the one-line install and the
+Windows installer as well as by BOINC, a BOINC task checks the NVIDIA driver before it loads the
+model, and a node built from source can serve a second model family. In the gateway, the account
+page and the operations page are split into tabs, the account page shows what each node is working
+on, replay checks use a quorum of other volunteers' nodes as their reference, and credit can be set
+per model. The site gets a community page, a leaderboard and a grouped FAQ. The default model files
+are the same as in v0.12.0, so an update downloads nothing large, and no setting needs to change.
+
+### Added
+
+- **The account page shows what each node is working on and how fast, and keeps it fresh.** "Your
+  nodes" has two new columns, for installer nodes and BOINC computers alike: Working on now (a
+  science task by project and task label; people's requests only as a count, never their content)
+  and Speed (the node's average output tokens per second over its last answers, not a live meter).
+  The summary line adds up the working nodes' speeds. While the Contribute tab is in view, the
+  table refreshes every 15 seconds from `GET /account/nodes/live`, which answers only for the
+  signed-in account's own nodes; that tab loads one script file of the gateway for it, named in
+  full in its CSP, and no page that shows a key, token or password once loads it. The Use tab now
+  says what "my nodes" means for where your requests run (installer nodes, not BOINC computers)
+  and warns an account without one before it picks "Only my nodes". (gateway)
+- **Project heartbeats, with an opt-in watchdog mail.** A project's scheduled job posts
+  `POST /v1/projects/{id}/heartbeat` each time it runs; the operations page shows the latest of each
+  name. A project's `heartbeats` config watches some of them: a health warning, and a mail to its
+  `notify` address when it starts, once a day and when it clears, while one is late or reports a low
+  lead with no campaign created since. (gateway)
+- **Create-only campaign PUT.** `PUT /v1/projects/{id}/campaigns/{campaign}` with
+  `If-None-Match: *` answers 412 and changes nothing when the campaign exists. (gateway)
+- **The ladder's inputs per host class, observe only.** The operations page's "By host class" card
+  and `aisathome-gateway accounts host-classes` show, per row, the largest account's share of the
+  answers (never which account), the median duty cycle (the share of hours with an answer), the
+  answers to prompts over 80,000 tokens, and whether the cell has the two accounts with answers of
+  the ladder's first rung; the command also shows the accounts established 30 days back. Only ids
+  in the form the gateway issues count as accounts' nodes and pilots. Nothing enforces a rung.
+  (gateway)
+- **Counting and credit per model.** A new `models` block in the gateway config sets, per model
+  name, a `credit_factor` (above 0, at most 2; default 1) that multiplies the credit its answers,
+  pilots' answers and replays earn, recorded as `credit_factor` in the usage record, and `count`:
+  `"node"` meters a model the gateway's tokenizer does not fit from the node's reported counts,
+  clamped and bounded by the gateway's own count of the same text, with `counted: "node"`, even
+  when a tokenizer is loaded. Cached prompt tokens stay the
+  gateway's decision, and only the speed check runs on such a model's answers. Models not named
+  are counted and credited as before. (gateway)
+- **Automatic posts on the operations page.** The Science tab lists a project's ten newest campaigns
+  that a scheduled job created by itself (label `posted_by=replenisher`): when, status, items, run,
+  and a voided mark for one the job gave up on. (gateway)
+- **Roll a Linux node back to the release before.** Each install now keeps its programs in a folder
+  of their own under `/opt/aisathome-node/releases/`, and keeps the release that ran before it.
+  `sudo aisathome-node-rollback` installs that one again with its own installer, keeping the node's
+  token and settings. An existing node moves to this layout at its next update. (node)
+- **Nodes update themselves.** A node installed with the Linux or the Windows installer now
+  installs new releases on its own: a service of its own checks every few hours, installs only a
+  release whose manifest is signed by the project's release key, waits a random time of up to four
+  hours, lets the requests in flight finish, and runs the release's own installer. If the new
+  release fails its speed test or does not connect within 30 minutes, the node rolls back to the
+  release before and does not try that one again. Releases that change the model are left for an
+  update by hand. `aisathome-node updater off` turns it off (`status` and `now` too); the local page
+  shows what it did. BOINC tasks and containers are not updated this way. (node)
+- **A limit on how often one node token may connect.** Each node token, and each pilot's
+  credential, gets a token bucket (`node_hellos_per_minute` and `node_hello_burst`, by default 8
+  per connection the token may hold); a connection over it is answered 429 with `Retry-After`
+  before the upgrade, so a node reconnecting in a tight loop costs the gateway little. The node
+  agent's usual backoff handles it; the limit sits well above what honest nodes need. Refusals are
+  logged once a minute per token, without the token, and counted on the operations page. (gateway)
+- **A node built from source can serve a second model family, Muse-Glimmer-1.5-30B.** node.json's
+  `engine.model_family: "muse"` picks one of three Muse tiers (12, 16 and 24 GB cards; the 24 GB
+  tier always drafts with its own DFlash file), announces only the role `agent-muse` and needs
+  llama.cpp b13681 or newer, which `fetch-llama -build muse-linux-cuda` fetches;
+  `aisathome-node fetch-model` downloads and checks a tier's files. Qwen stays the default, and
+  installed nodes, the Windows app and BOINC pilots are unchanged. See
+  `docs/node-model-families.md`. (node)
+- **NVIDIA cards older than the RTX 30 series in every way of running a node.** Cards of compute
+  capability 7.0, 7.5 and 8.0 with 16 GB or more (Tesla V100, TITAN RTX, Quadro RTX, A100) were
+  taken by the Linux BOINC app versions only. Now the one-line install (`node.sh`) takes the
+  bundle for the machine's card, `aisathome-node-bundle-linux-amd64-cuda-old.tar.xz` for these,
+  and again at every update; each bundle's installer names the other bundle to a card of the
+  other kind. A machine with cards of both kinds is refused before anything is downloaded. On
+  Windows the installer and the BOINC app run them with the one Windows engine, from PTX, which
+  needs NVIDIA driver 551.78 or newer: the setup says so, and the BOINC app versions get plan
+  classes of their own, `cuda_big_old_win` and `cuda_std_old_win`, with that driver minimum
+  (`boinc/app-version.sh` refuses `cuda_*_old` for Windows). None of these cards has run a node
+  yet; the speed floor of 12 tokens/s applies to them as to every card. (node)
+- **The bridge's host report holds a host to its own platform's driver minimum.** A host whose
+  card fits plan classes of several platforms was measured against all of them, so its reason
+  could be another platform's. (bridge)
+- **The BOINC pilot checks the NVIDIA driver before the model loads.** BOINC's scheduler skips a
+  plan class's driver minimum for a host whose client reports no driver version, so such a host
+  could get a task whose engine then failed with no word of the driver. The pilot now reads the
+  driver from `nvidia-smi` and the card's compute capability from the engine's own listing of the
+  card it was assigned, and checks them against the engine bundle's `BUILD-INFO` (every CUDA
+  bundle, Linux and Windows): below the minimum, for example 551.78 for a card older than the RTX
+  30 series on Windows, the task ends with the reason `driver`, a message that names the driver
+  found and the one needed and how to update it, and is postponed for 6 hours. A driver it cannot
+  read changes nothing. (node)
+- **A community page.** [aisathome.org/community/](https://aisathome.org/community/) lists the places to
+  ask, talk and report (the BOINC project's message boards, Discord, GitHub, Reddit, email) and
+  which one to use for what. It is in the menu and the footer, and the message boards are linked
+  from the home page, the FAQ, the about page and "Run in BOINC". The about page and `llms.txt` no
+  longer say "no company": the terms name the maintainer's own holding company as the legal
+  operator, which does not run AIs@home as a business. (site)
+- **A leaderboard page.** [aisathome.org/leaderboard/](https://aisathome.org/leaderboard/) lists the
+  volunteers with an aisathome.org username by credit (nodes, credit today, recent average, total),
+  says how to appear, and links the BOINC project's own top participants, top computers and teams.
+  The network page keeps the credit totals and links to it; its sentence on cross-project ids is
+  gone. The home page gets "The network now" with the tokens processed today, the top five
+  volunteers, a line above the headline naming the newest dev log post, and a community block.
+  (site)
+- **A proved theorem's page lists every attempt on its leaf.** Under "Every attempt on this leaf":
+  each trial that tried the leaf before it was proved and the one that proved it, oldest first,
+  with the trial, its scaffold, how the attempt ended and its output and prompt tokens, and under
+  each its tasks in the order they finished with who served them. A comparison or bench run is
+  named as such and not counted; a run recorded only as a whole says its split per task is not
+  recorded; a leaf closed by reuse says it had no run. (site)
+
+### Changed
+
+- **The account page has three tabs and one table of nodes.** Contribute (the default) lists every
+  node of the account in one table, installer nodes and BOINC computers alike, with a summary line
+  on top and each node's details (id, work, a computer's recent BOINC tasks) one click away; Use
+  (`/account?tab=use`) has today's tokens, the chat, where your requests run and API keys; Account
+  (`/account?tab=account`) has the username, email notices, sign-in and linked accounts and sign
+  out. Once a linked BOINC account has run a first task, the BOINC card is one line, with the attach
+  command behind "Add a computer". `/account` has not moved, forms come back to their own tab, and
+  old links such as `/account#keys` show a note that leads to the part's new place. (gateway)
+- **The gateway and BOINC app docs are one page per part.** `docs/gateway.md` and
+  `boinc/README.md` are now short indexes of the pages in `docs/gateway/` and `boinc/docs/`; the
+  text moved unchanged, and old links still land on the index. (docs)
+- **The capacity probe's code can no longer be read out with a pattern.** Its prompt now holds five to
+  nine labelled codes in sentences drawn from many templates, and the question, also varied, names the
+  label of the one wanted; an answer that gives another label's code fails. (gateway)
+- **A node that never answers model-check probes fails the check.** A probe the node stalls on,
+  leaves or lets run past its deadline now counts against it: with no passed check among its last
+  25 attempts and at least `model_check.no_answer_fail` (default 3) such no-answers, its result is
+  fail instead of unknown, held like any other fail when `withhold` is on. No-answers the gateway
+  caused (a request that wanted the slot) never count. The model-check views show the node's
+  no-answers beside the total. (gateway)
+- **Replay checks can use other volunteers' nodes as the reference, and pay them for it.** With
+  `model_check.replay.source` `quorum`, now the default and no longer refused, a science request a
+  node served is sent again, at once, to `quorum_k` (2 to 6, default 2) nodes of other accounts,
+  connector users and networks that the request itself could have gone to. Each replay earns its
+  node credit exactly as an answer does: the gateway's own count of its prompt and output at the
+  usual rates, the answer checks, nothing for a node without an account or of the requesting
+  account, into the ledger or, for a pilot, its record with its caps. It is charged to no budget
+  and counted in no statistic; its usage record has `replay_of`, and the operations page and
+  `accounts replay-check` show the credit replays earned. Two replays agree only when they agree
+  both ways. The checked node's credit is unchanged, and replays stay observe-only unless
+  `withhold` is on. Replays stay off unless `model_check.replay` is enabled.
+  (gateway)
+- **The operations page has four tabs and opens with what needs the operator.** Now (the default)
+  starts with "Needs you": a card per held node, held connector host, connected node with a failed
+  check and health warning, each with its reason, since when and the link or button the page has
+  for it, or one line when there is nothing; then a summary that links into the other tabs and the
+  attempts running. Nodes and checks (`/account/ops?tab=nodes`) lists held nodes and failed checks
+  first, then the nodes online and every check and rule as before; Science (`?tab=science`) has the
+  runner, attempts, queues, candidates and heartbeats; Growth (`?tab=growth`) has the funnel. A
+  tab's label counts what needs attention on it. `/account/ops` has not moved and is still for
+  admins only on every tab, the page reloads itself on the open tab, "Clear hold" comes back to the
+  tab it was pressed on, `?rates=` opens the tab with the speed what-if, and an old link such as
+  `/account/ops#queue` shows a note that leads to the card's new place. No check or rule changed.
+  (gateway)
+- **The docs overview and the dev log read more easily.** [aisathome.org/docs/](https://aisathome.org/docs/)
+  groups its pages by what you want to do (use it, science, run a node, about) and now also lists
+  the science pages, the leaderboard, the network page and the dev log. The
+  [dev log](https://aisathome.org/devlog/) shows the newest post as a card above a numbered, dated
+  list, and every post ends with links to the posts before and after it and to the message boards,
+  Reddit and Discord. (site)
+- **The FAQ is grouped and shorter.** Its questions stand under "The project", "Contributing a
+  GPU" and "Using the model", each answered in a few sentences with a link to the page that has
+  the detail, and the page ends with where to ask. Every question keeps its link. The answers on
+  cards follow the node pages: AMD cards run in BOINC only, older NVIDIA cards in BOINC on Linux
+  today, and the slowest 16 GB card named is the RTX 5060 Ti. Mission points to the FAQ. (site)
+- **A leaf's page reads the same whether it is proved or not.** The page of a leaf without an
+  accepted proof now has the proof page's parts in the same order: a status line in plain words
+  (being worked on now and in which trial, queued, not proved yet after how many attempts), the
+  call to contribute, Statement, The proof with a facts box, and "Every attempt on this leaf" in
+  place of "Runs". Each attempt, on both kinds of page, shows its outlines with what became of
+  every hole and then its tasks in the order they finished, with who served them; an attempt
+  still going on is shown as running. A proof page lists its tasks there only: the separate "The
+  tasks" section is gone. (site)
+- **"Run a node" opens on the one choice: attach the BOINC project, or install the node.** Then
+  "Is my GPU needed right now?" with the science tasks waiting and the nodes online, one table of
+  cards for both ways, and what runs on the computer. "Run AIs@home in BOINC" starts with the steps
+  and has the same table. (site)
+- **Card and task facts brought up to date.** 16 GB cards and AMD cards (in BOINC, on Linux and
+  Windows) are named where the proof pages asked for 24 GB NVIDIA cards, a BOINC task serves for
+  about 4 hours and then lets requests in flight finish, and the tables name only cards that have
+  passed the speed test. (site)
+- **The site's built-in copy of the node release is v0.12.0.** Pages without JavaScript, and pages
+  shown while the gateway does not answer, now name the current release and its download sizes.
+  (site)
+- **"Working on now" on the prove2me page shows a trial's other leaves in place.** "+N more leaves
+  in trial X" now lists them under the first eight, as the same live lines, and hides them again;
+  without JavaScript it still links the trial's row. In a running trial's list, a leaf still going
+  shows its output tokens once, against its cap where the trial states one. (site)
+- **The prove2me Status block says "in progress" for a task a runner has claimed.** It used to say
+  "running", which read as "on a GPU now" beside the GPU slots busy. One line under the counts says
+  why more tasks can be in progress than slots are busy. (site)
+- **One count of prove2me proofs on every page.** The headline, the charts, the trials, the costs
+  and `theorems.json` now count every submission that prove2me's machine check accepted, the few
+  that close their leaf with a theorem already proved on prove2me included, and say the proofs
+  were done by AIs@home with the model. The cells for submissions and for reuses are gone; one
+  sentence under "What the count means" says how many proofs are reuses. A reuse has no run, so
+  the median cost of a proof's own tasks still leaves it out, and says so. (site)
+- **The prove2me pages count cost in output tokens.** The science page, a leaf's page and a proof's
+  page lead with the output tokens the model wrote and show prompt tokens (without cache re-reads)
+  beside them; model minutes and GPU-hours leave the tables and tiles. The trials table has a
+  "Cap per leaf" column in the unit each trial's record states, "Working on now" sets a leaf's
+  output tokens against its cap where the records name it, the status block lists the open trials
+  as a compact table, and the "Every leaf" scorecard counts open leaves as the headline does. (site)
+
+### Removed
+
+- **`aisathome-node modelcheck` no longer ships the two references recorded on llama.cpp b11146**
+  (`qwen3.8-27b-iq4xs-b11146-rtx4090`, `qwen3.8-27b-q3kxl-b11146-rtx4090`), about 1.6 MB of the
+  program. The node has bundled a newer engine since v0.5.0; an engine that old is checked against
+  the nearest build's reference, b12342's for the big tier and b12323's for the standard tier. (node)
+- **The gateway no longer takes a runner's status report, and the operations page no longer shows
+  one.** `POST /v1/projects/<id>/status` is gone (it answers 405), with everything that was read
+  from it: on `/account/ops`, the Runner, Attempts running, Queue, Finished and Candidates waiting
+  cards, the "Contract ends" column of the nodes online, the runner tile of the summary, and the
+  health warnings `no-status`, `status-stale`, `stalled`, `slow`, `budget`, `interruptions`,
+  `ci-backoff`, `contract` and `candidate-waiting`. Nothing has posted that report for a long time,
+  so those warnings only repeated old numbers under "Needs you". The Science tab keeps the task
+  queue and the heartbeats; "Needs you" keeps held nodes and hosts, failed checks, and the warnings
+  `no-nodes`, `no-chat-nodes` and `heartbeat`. `GET /v1/projects/<id>/status` still gives a
+  project's key its active warnings, now without `received_at` and without `attempt` in a warning.
+  A `status-<project>.json` left in `state_dir` is no longer read and can be deleted. (gateway)
+- **The replay checks' trusted source is gone.** Their reference answers came from nodes the
+  operator listed as trusted (`model_check.replay.trusted_nodes`, `trusted_accounts`), the last use
+  of trusted nodes. The one source left is the quorum of other volunteers' nodes. `trusted_nodes`,
+  `trusted_accounts` and `"source": "trusted"` (also per model) are accepted, ignored and named once
+  in the log. `"source": "trusted"` turns the replay checks off, with a warning, until the source is
+  set to `quorum`: replays never move to volunteers' nodes without that choice. (gateway)
+- **The prove2me page no longer reads the old trial document.** It asked the website host for
+  `/data/prove2me/current.json` every minute, a document the project's tooling no longer writes;
+  "Working on now" comes from the gateway's trial campaigns and tasks alone. (site)
+
+### Fixed
+
+- **A BOINC task that failed or was aborted after its pilot served is still paid for what it
+  served.** BOINC's validator only looks at tasks that came back successfully, so a task that
+  crashed, or that the volunteer aborted, earned nothing in BOINC although the gateway had counted
+  its work. The bridge's grant program (`grant_unreported`), which already paid tasks a computer
+  never reported, now also takes a result its host reported as failed (a client error, which BOINC
+  writes as invalid): once the gateway's credit for the pilot is final, more than 0 and not
+  withheld, it is granted once to the BOINC computer and account the pilot ran on. A task that
+  served nothing, or whose credit the gateway withheld, still gets nothing. Rebuild
+  `pilot_grant_unreported` together with the bridge: the bridge now names the BOINC host it checked
+  to the program (`--host_id`, required), and a bridge and program of different versions grant
+  nothing until both are updated. (bridge) (boinc)
+- **Replay checks no longer fail honest nodes on answers that reason and then call a tool.** When
+  the first positions filled the comparison window and the answer turned to a tool call after
+  that, the check required those positions to spell all the reasoning streamed before the call,
+  and filed the answer as "probabilities do not spell the text". Text past the window is now left
+  out as it is for an answer without a tool call. A mismatch is logged with its counts (never the
+  answer's text). (gateway)
+- **The community page reads properly on a phone.** Each row of "Where to go for what" is a block of
+  its own on narrow screens (the last column was cut off), a missing space before "Problems and
+  questions" is back, and the docs sidebar's About group lists the page. (site)
+
+### Security
+
+- **Releases carry a signed manifest.** Each release has a `MANIFEST` (its version, the SHA-256 of
+  its `SHA256SUMS` and installers, an expiry) signed with the maintainer's offline key in
+  `MANIFEST.sig`, an OpenSSH signature that anyone can check with `ssh-keygen -Y verify`.
+  `install.sh --node-release` now installs only a release whose manifest is signed by a release key,
+  has not expired and names the `SHA256SUMS` it downloaded; it needs `ssh-keygen` (openssh-client).
+  (node)
+
+### Known issues
+
+- **A node installed before this release does not update to it on its own.** The updater comes with
+  this release: update once by hand, as below, and the node installs later releases itself. (node)
+- **No card older than the RTX 30 series has run a node yet.** The bundle and the Windows engine for
+  the Tesla V100, TITAN RTX, Quadro RTX and A100 are built and packed, but their speed is unknown;
+  the speed floor of 12 tokens/s applies to them as to every card. On Windows they need NVIDIA
+  driver 551.78 or newer. (node)
+- **AMD cards are in BOINC only.** The Linux installer and the Windows app support NVIDIA cards
+  only. (node)
+- **The second model family is for nodes built from source.** The installers, the Windows app and
+  BOINC tasks serve the default family only. (node)
+- **The Windows installer is still not code-signed.** SmartScreen, Defender or the browser may warn
+  when you download or start it. Check its SHA-256 against `SHA256SUMS`, then choose **More info →
+  Run anyway**. (node)
+- **The BOINC pilot's changes need new app versions.** A BOINC project serves them only once it
+  publishes new app versions made with `boinc/app-version.sh` from this release's files. (node)
+
+### Updating a node
+
+A node installed with an earlier release has no updater yet, so this update is done by hand, once;
+after it the node installs new releases itself (`aisathome-node updater off` turns that off).
+
+**Linux:** run the one-line install again; it finds the installed node and updates it, keeping its
+settings, token, model file and start at boot:
+
+```
+curl -fsSL https://aisathome.org/node.sh | sh
+```
+
+Or by hand:
+
+```
+u=https://github.com/aisathome/aisathome/releases/download/v0.13.0
+curl -fLO $u/aisathome-node-bundle-linux-amd64.tar.xz && curl -fLO $u/SHA256SUMS \
+  && grep ' aisathome-node-bundle-linux-amd64.tar.xz$' SHA256SUMS | sha256sum -c - \
+  && tar -xJf aisathome-node-bundle-linux-amd64.tar.xz \
+  && cd aisathome-node-bundle-linux-amd64 && sudo ./install.sh
+```
+
+The model files are unchanged, so nothing large is downloaded.
+
+**Windows:** download `AIsAtHome-node-setup-v0.13.0.exe` (or `AIsAtHome-node-setup.exe`, the same
+file) and `SHA256SUMS` from the release, check the hash (`Get-FileHash
+AIsAtHome-node-setup-v0.13.0.exe` in PowerShell), and run it over the installed node.
+
+**BOINC volunteers** have nothing to install: the project publishes new app versions and the BOINC
+client fetches them.
+
 ## [v0.12.0] — 2026-12-24
 
 This release adds a second CUDA engine bundle for Linux,
@@ -2318,7 +2640,8 @@ https://aisathome.org/node/
 
 **Full changelog:** https://github.com/aisathome/aisathome/commits/v0.1.0
 
-[Unreleased]: https://github.com/aisathome/aisathome/compare/v0.12.0...main
+[Unreleased]: https://github.com/aisathome/aisathome/compare/v0.13.0...main
+[v0.13.0]: https://github.com/aisathome/aisathome/compare/v0.12.0...v0.13.0
 [v0.12.0]: https://github.com/aisathome/aisathome/compare/v0.11.0...v0.12.0
 [v0.11.0]: https://github.com/aisathome/aisathome/compare/v0.10.0...v0.11.0
 [v0.10.0]: https://github.com/aisathome/aisathome/compare/v0.9.0...v0.10.0
