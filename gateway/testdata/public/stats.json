@@ -1,4 +1,10 @@
 {
+	"model_slots": {
+		"deep": {
+			"slots": 2,
+			"busy": 1
+		}
+	},
 	"models": [
 		"deep"
 	],

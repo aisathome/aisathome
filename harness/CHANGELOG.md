@@ -7,6 +7,22 @@ releases are `v<version>` in the repository's own CHANGELOG.md). The format foll
 
 ## [Unreleased]
 
+## [0.5.3] - unreleased
+
+The slot gate counts each model's slots on its own. 0.5.2 is the package at commit cc6d8d3; this change came
+after it, so it gets a number of its own.
+
+### Added
+
+- **Per-model slots.** With a gateway that lists per role the slots of the nodes serving it (`/v1/stats`
+  `model_slots`), `SlotGate` judges each queued task by the slots of the model its public label `model` names
+  (a role, e.g. `agent-muse`) and by that model's leased and held tasks only, with the same rules (`per_slot`,
+  idle release, the ceiling, `bootstrap`). It picks the first queued task in claim order whose model has room,
+  so a free node of a second model is used while the default model's slots are full. A task without the label
+  uses `default_model` (new, optional) if given. Tasks whose model the stats do not list, and stats without
+  `model_slots` (an older gateway), count against every model slot and every model task, as before.
+  `spare_capacity` takes `model` and `default_model` alike.
+
 ## [0.5.2] - unreleased
 
 The client's and the slot gate's fallbacks for gateways older than the deployed one are gone. 0.5.1 is the

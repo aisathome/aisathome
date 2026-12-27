@@ -2,13 +2,57 @@
 package gateway
 
 import (
+	"encoding/json"
 	"log/slog"
+	"maps"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/aisathome/aisathome/protocol"
 )
+
+// /v1/stats `model_slots`: per role, the slots and busy of the nodes that serve it, so a runner
+// whose tasks name a second model can see that model's free node behind a full default one. A
+// node's slots for a role are its largest model's that serves it; busy is capped at them; a held
+// node counts in none; the old `nodes` stays a map of numbers.
+func TestStatsModelSlots(t *testing.T) {
+	t.Parallel()
+	s := newStickyRig(t)
+	for _, id := range []string{"a1", "a2", "a3"} {
+		n := s.node(id, "op", 0)
+		n.models = []protocol.ModelInfo{{Name: "qwen", Roles: []string{"agent", "deep"}, Slots: 2}}
+		n.inflight = 2
+	}
+	m := s.node("muse", "vol", 0)
+	m.models = []protocol.ModelInfo{{Name: "muse-1", Roles: []string{"agent-muse"}, Slots: 1}}
+	two := s.node("two", "vol", 0) // two models sharing the node's slots
+	two.models = []protocol.ModelInfo{{Name: "x", Roles: []string{"deep"}, Slots: 3}, {Name: "y", Roles: []string{"agent-muse"}, Slots: 1}}
+	two.inflight = 2
+	h := s.node("held", "vol", 0)
+	h.models = []protocol.ModelInfo{{Name: "muse-1", Roles: []string{"agent-muse"}, Slots: 4}}
+	h.routing.held = true
+
+	w := httptest.NewRecorder()
+	s.g.handleStats(w, httptest.NewRequest("GET", "/v1/stats", nil))
+	var st struct {
+		Nodes      map[string]int       `json:"nodes"`
+		ModelSlots map[string]roleSlots `json:"model_slots"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Nodes["slots"] != 10 || st.Nodes["busy"] != 8 {
+		t.Fatalf("nodes %v", st.Nodes)
+	}
+	want := map[string]roleSlots{"agent": {6, 6}, "deep": {9, 8}, "agent-muse": {2, 1}}
+	if !maps.Equal(st.ModelSlots, want) {
+		t.Fatalf("model_slots %v, want %v", st.ModelSlots, want)
+	}
+}
 
 // The replay reads past a damaged line: one longer than maxUsageLine or not JSON is skipped and
 // counted, and the records after it still count (it used to stop at a long line, without a word).
