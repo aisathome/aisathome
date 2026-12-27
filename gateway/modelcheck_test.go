@@ -592,3 +592,221 @@ func waitTickOnLock(t *testing.T) {
 	}
 	t.Fatal("the tick did not reach the model check's lock")
 }
+
+// Which no-answers are the node's doing: it stalled, left, could not be sent to, or ran past the
+// deadline. The gateway's own choices, and any reason it does not know, are not.
+func TestModelCheckNodeCaused(t *testing.T) {
+	t.Parallel()
+	for why, want := range map[string]bool{
+		whyStalled: true, whyLeft: true, whyLate: true, whySend + "failed to write msg": true,
+		whyWanted: false, whyPerson: false, whyStopping: false, "probe body: bad shape": false, "": false,
+		mcNodeError + "engine returned 400": false, // a bad answer, filed as one, not a no-answer
+	} {
+		if got := mcNodeCaused(why); got != want {
+			t.Errorf("%q: node's doing %v, want %v", why, got, want)
+		}
+	}
+}
+
+// A node that never answers a probe by its own doing (it stalls, leaves) fails once it has no_answer_fail
+// such no-answers and no passed check in its window: shown only in observe, held with withhold on. A
+// passed check among its last 25 attempts keeps it from failing this way, and no-answers the gateway
+// caused (a request took the slot) never count.
+func TestModelCheckNoAnswersFail(t *testing.T) {
+	t.Parallel()
+	entry, ref := testMCRef(t, 20)
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	rig := func(withhold bool) (*Gateway, *modelChecker, *mcRef) {
+		mc := testChecker(t, ModelCheckConfig{Enabled: true, Withhold: withhold, References: []ModelCheckReference{entry}, Now: clock}, "")
+		mc.st.ObservingSince = now.Add(-ModelCheckObserveFirst - time.Hour)
+		return &Gateway{mc: mc, log: quietLog()}, mc, mc.refs["qwen3.8-27b"]
+	}
+	ans := func(i int) mcAnswer {
+		return mcAnswer{id: ref.Results[i].ID, model: "qwen3.8-27b", toks: ref.Results[i].Tokens}
+	}
+	result := func(mc *modelChecker, s *ModelCheckNode) (string, bool) {
+		v, _, _, unanswered := mc.result(s)
+		return v, unanswered
+	}
+
+	// Observe-only: a stalling node turns to fail at the third no-answer, and is not held.
+	g, mc, r := rig(false)
+	n := &nodeConn{id: "n-stall", operator: "op"}
+	s := &ModelCheckNode{Node: n.id, Model: "qwen3.8-27b"}
+	mc.mu.Lock()
+	for i, why := range []string{whyStalled, whyLeft, whyLate} {
+		if v, _ := result(mc, s); v != MCUnknown {
+			t.Fatalf("after %d no-answers: %s", i, v)
+		}
+		now = now.Add(time.Minute)
+		if hold := g.mcAnswerLocked(n, s, r, ans(i), false, why, now); hold != "" {
+			t.Fatalf("held in observe: %s", hold)
+		}
+	}
+	if v, unanswered := result(mc, s); v != MCFail || !unanswered || s.Dropped != 3 || len(s.NoAnswers) != 3 || !s.HeldAt.IsZero() {
+		t.Fatalf("a stalling node: %s (unanswered %v), %+v", v, unanswered, s)
+	}
+	if !strings.Contains(noAnswerWhy(s), "3 probe prompts left unanswered") {
+		t.Errorf("reason: %s", noAnswerWhy(s))
+	}
+	// Its no-answers are kept over the window only.
+	for i := 0; i < 2*mcWindow; i++ {
+		now = now.Add(time.Minute)
+		g.mcAnswerLocked(n, s, r, ans(i%20), false, whyStalled, now)
+	}
+	if len(s.NoAnswers) != mcWindow || s.UnansweredInWindow() != mcWindow {
+		t.Errorf("no-answers kept: %d, in window %d", len(s.NoAnswers), s.UnansweredInWindow())
+	}
+	mc.mu.Unlock()
+
+	// The gateway's no-answers never count, however many.
+	g, mc, r = rig(true)
+	n = &nodeConn{id: "n-busy", operator: "op"}
+	s = &ModelCheckNode{Node: n.id, Model: "qwen3.8-27b"}
+	mc.mu.Lock()
+	for i := 0; i < 3*mcWindow; i++ {
+		now = now.Add(time.Minute)
+		if hold := g.mcAnswerLocked(n, s, r, ans(i%20), false, []string{whyWanted, whyPerson, whyStopping}[i%3], now); hold != "" {
+			t.Fatalf("held for the gateway's no-answers: %s", hold)
+		}
+	}
+	if v, _ := result(mc, s); v != MCUnknown || len(s.NoAnswers) != 0 || s.Dropped != 3*mcWindow {
+		t.Fatalf("the gateway's no-answers: %s, %+v", v, s)
+	}
+	mc.mu.Unlock()
+
+	// One passed check, then no-answers: never failed while the pass is among its last 25 attempts.
+	g, mc, r = rig(true)
+	n = &nodeConn{id: "n-honest", operator: "op"}
+	s = &ModelCheckNode{Node: n.id, Model: "qwen3.8-27b"}
+	mc.mu.Lock()
+	for i := 0; i < 4; i++ {
+		now = now.Add(time.Minute)
+		g.mcAnswerLocked(n, s, r, ans(i), true, "", now)
+	}
+	if v, _ := result(mc, s); v != MCPass {
+		t.Fatalf("after a passed check: %s %+v", v, s.Checks)
+	}
+	for i := 0; i < mcWindow-1; i++ {
+		now = now.Add(time.Minute)
+		if hold := g.mcAnswerLocked(n, s, r, ans(i%20), false, whyStalled, now); hold != "" {
+			t.Fatalf("a node with a pass in its window held after %d no-answers: %s", i+1, hold)
+		}
+	}
+	if v, _ := result(mc, s); v != MCPass || s.UnansweredInWindow() != mcWindow-1 {
+		t.Fatalf("one pass and %d no-answers: %s, in window %d", mcWindow-1, v, s.UnansweredInWindow())
+	}
+	// The 25th attempt without a pass pushes the pass out of the window: with withhold on, held.
+	now = now.Add(time.Minute)
+	hold := g.mcAnswerLocked(n, s, r, ans(0), false, whyLeft, now)
+	if v, _ := result(mc, s); v != MCFail || !strings.Contains(hold, "no answers") || s.HeldAt.IsZero() {
+		t.Fatalf("no pass in the last %d attempts: %s, hold %q", mcWindow, v, hold)
+	}
+	// Held once; a cleared hold starts its window afresh, no-answers too.
+	now = now.Add(time.Minute)
+	if again := g.mcAnswerLocked(n, s, r, ans(1), false, whyLeft, now); again != "" {
+		t.Errorf("held twice: %s", again)
+	}
+	if mc.heldLocked(n, mcKey(n), s, func() bool { return false }) || len(s.NoAnswers) != 0 || len(s.Checks) != 0 {
+		t.Errorf("after the hold was cleared: %+v", s)
+	}
+	mc.mu.Unlock()
+
+	// A failed check without a pass, then no-answers: fail by the no-answers (one failed check alone is
+	// suspect), held with the reason that says so.
+	g, mc, r = rig(true)
+	n = &nodeConn{id: "n-bad", operator: "op"}
+	s = &ModelCheckNode{Node: n.id, Model: "qwen3.8-27b", Checks: []ModelCheckResult{{At: now, Verdict: modelcheck.Fail}}}
+	mc.mu.Lock()
+	for i := 0; i < 2; i++ {
+		now = now.Add(time.Minute)
+		g.mcAnswerLocked(n, s, r, ans(i), false, whyStalled, now)
+	}
+	if v, _ := result(mc, s); v != MCSuspect {
+		t.Fatalf("one failed check, two no-answers: %s", v)
+	}
+	now = now.Add(time.Minute)
+	if hold := g.mcAnswerLocked(n, s, r, ans(2), false, whyStalled, now); !strings.Contains(hold, "no answers") {
+		t.Fatalf("one failed check, three no-answers: hold %q", hold)
+	}
+	mc.mu.Unlock()
+
+	// A node without an account is held whatever the switch, also before its admission; a no-answer to
+	// a probe of another model than its record's (a host's record moved to another tier) is not filed.
+	g, mc, r = rig(false)
+	n = &nodeConn{id: "n-anon", anon: true}
+	s = &ModelCheckNode{Node: n.id, Model: "qwen3.8-27b"}
+	mc.mu.Lock()
+	now = now.Add(time.Minute)
+	g.mcAnswerLocked(n, s, r, mcAnswer{id: ref.Results[0].ID, model: "qwen3.8-27b-q3"}, false, whyStalled, now)
+	if len(s.NoAnswers) != 0 || s.Dropped != 1 {
+		t.Fatalf("another model's no-answer filed: %+v", s)
+	}
+	hold = ""
+	for i := 0; i < 3; i++ {
+		now = now.Add(time.Minute)
+		hold = g.mcAnswerLocked(n, s, r, ans(i), false, whyStalled, now)
+	}
+	if !strings.Contains(hold, "a node without an account") || !strings.Contains(hold, "no answers") {
+		t.Fatalf("a node without an account: hold %q", hold)
+	}
+	mc.mu.Unlock()
+
+	// The model-check card shows the no-answers by the node beside all of them, and why it fails.
+	g, mc, r = rig(false)
+	n = &nodeConn{id: "n-card", operator: "op"}
+	mc.mu.Lock()
+	s = mc.nodeLocked(n, "qwen3.8-27b", now)
+	for i, why := range []string{whyStalled, whyWanted, whyLeft, whySend + "closed", whyPerson} {
+		now = now.Add(time.Minute)
+		g.mcAnswerLocked(n, s, r, ans(i), false, why, now)
+	}
+	mc.mu.Unlock()
+	card := g.opsModelCheck(map[string]bool{}, now)
+	if len(card.Rows) != 1 || card.Rows[0].Result != MCFail || card.Rows[0].Dropped != 5 || card.Rows[0].ByNode != 3 ||
+		!strings.Contains(card.Rows[0].Reasons, "no answers") || card.Failing != 1 || !strings.Contains(card.Limits, "3 probe prompts left unanswered") {
+		t.Fatalf("card: %+v rows %+v", card, card.Rows)
+	}
+}
+
+// A BOINC host's pilots share its record for no-answers as for checks: each pilot stalling once or
+// leaving fails the host, and with withhold on the pilot whose no-answer did it is held (and with it
+// its host). A node that is no pilot keeps its own.
+func TestModelCheckNoAnswersHostRecord(t *testing.T) {
+	t.Parallel()
+	entry, ref := testMCRef(t, 20)
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	mc := testChecker(t, ModelCheckConfig{Enabled: true, Withhold: true, References: []ModelCheckReference{entry},
+		Now: func() time.Time { return now }}, "")
+	mc.st.ObservingSince = now.Add(-ModelCheckObserveFirst - time.Hour)
+	g := &Gateway{mc: mc, log: quietLog()}
+	r := mc.refs["qwen3.8-27b"]
+	pilot := func(id string) *nodeConn {
+		return &nodeConn{id: id, pilot: id, operator: "op", connector: "boinc", extHost: "11"}
+	}
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	var hold string
+	for i, p := range []*nodeConn{pilot("p-1"), pilot("p-2"), pilot("p-3")} {
+		if hold != "" {
+			t.Fatalf("held before the third no-answer: %s", hold)
+		}
+		now = now.Add(time.Minute)
+		s := mc.nodeLocked(p, "qwen3.8-27b", now)
+		hold = g.mcAnswerLocked(p, s, r, mcAnswer{id: ref.Results[i].ID, model: "qwen3.8-27b"}, false, []string{whyStalled, whyLeft, whyLeft}[i], now)
+	}
+	key, s := mc.st.Record("p-1")
+	if key != "host:boinc/11" || len(mc.st.Nodes) != 1 || len(s.NoAnswers) != 3 || !strings.Contains(hold, "no answers") {
+		t.Fatalf("the host's record %s: %+v, hold %q", key, s, hold)
+	}
+	if v, _, _, _ := mc.st.Result(s); v != MCFail {
+		t.Errorf("the host's result: %s", v)
+	}
+	solo := &nodeConn{id: "n-1", operator: "op"}
+	now = now.Add(time.Minute)
+	ns := mc.nodeLocked(solo, "qwen3.8-27b", now)
+	if h := g.mcAnswerLocked(solo, ns, r, mcAnswer{id: ref.Results[5].ID, model: "qwen3.8-27b"}, false, whyStalled, now); h != "" || len(ns.NoAnswers) != 1 {
+		t.Errorf("a node that is no pilot: hold %q, %+v", h, ns)
+	}
+}

@@ -104,7 +104,7 @@ type opsModelCheck struct {
 // opsMCRow is one node's model check result.
 type opsMCRow struct {
 	Node, Operator, Model, Result, Checks, WorstKL, Flips, Last, Reasons string
-	Dropped                                                              int
+	Dropped, ByNode                                                      int // ByNode: the no-answers by the node in its window
 	Connected, Held                                                      bool
 }
 
@@ -522,6 +522,9 @@ func opsFlags(d *opsData, connected map[string]bool) (flags, observed []opsFlag)
 			default:
 				continue
 			}
+			if card == "model-check" && r.Result == MCFail && strings.HasPrefix(r.Reasons, mcNoAnswersWhy) {
+				text = "It fails the model check: it leaves probe prompts unanswered"
+			}
 			if r.Reasons != "" {
 				text += " (" + r.Reasons + ")"
 			}
@@ -663,6 +666,9 @@ func (g *Gateway) opsModelCheck(connected map[string]bool, now time.Time) *opsMo
 	th := st.Thresholds
 	mc := &opsModelCheck{Mode: "observe-only", Since: st.ObservingSince.UTC().Format("2006-01-02 15:04") + " UTC",
 		Limits: fmt.Sprintf("KL %.4f per check of %d prompts, %d confident flips over %d checks", th.MaxCheckKL, th.GroupSize, th.MaxFlips, mcWindow)}
+	if st.NoAnswerFail > 0 {
+		mc.Limits += fmt.Sprintf("; %d probe prompts left unanswered by the node with no passed check, over its last %d attempts", st.NoAnswerFail, mcWindow)
+	}
 	if g.mc.withholding() {
 		mc.Mode = "withholding"
 	} else if st.Withhold {
@@ -670,8 +676,8 @@ func (g *Gateway) opsModelCheck(connected map[string]bool, now time.Time) *opsMo
 	}
 	rank := map[string]int{MCFail: 0, MCSuspect: 1, MCPass: 2, MCUnknown: 3}
 	for _, s := range st.Nodes {
-		res, worst, flips := s.Status(th)
-		row := opsMCRow{Node: s.Node, Operator: s.Operator, Model: s.Model, Result: res, Dropped: s.Dropped,
+		res, worst, flips, unanswered := st.Result(s)
+		row := opsMCRow{Node: s.Node, Operator: s.Operator, Model: s.Model, Result: res, Dropped: s.Dropped, ByNode: s.UnansweredInWindow(),
 			Checks: fmt.Sprintf("%d pass · %d fail", s.Pass, s.Fail), Connected: connected[s.Node],
 			Held: !s.HeldAt.IsZero(), Last: "–"}
 		for p := range s.Pilots { // a host's record: connected while any of its pilots is
@@ -688,6 +694,9 @@ func (g *Gateway) opsModelCheck(connected map[string]bool, now time.Time) *opsMo
 					break
 				}
 			}
+		}
+		if unanswered {
+			row.Reasons = noAnswerWhy(s)
 		}
 		if res == MCFail {
 			mc.Failing++
@@ -904,12 +913,12 @@ var opsTmpl = newPage("ops", template.FuncMap{
 {{with .HelloLimit}}<p class="mut small" id="hello-limit">Connections refused for too many attempts on one token since the gateway started: <strong data-hello-refused>{{$.HelloDenied}}</strong> (limit {{.}}).</p>{{end}}</div>
 {{template "rules" .}}
 {{with .ModelCheck}}<div class="card" id="model-check"><div class="card-head"><h2>Model check</h2><span class="badge {{if eq .Mode "withholding"}}held{{else}}paused{{end}}" data-mode>{{.Mode}}</span></div>
-<p class="mut small">Secret probe prompts compared with the reference's logprobs; observing since {{.Since}}. A node fails with two failed checks, or too many confident flips, among its last checks. Limits: {{.Limits}}. <code>aisathome-gateway accounts model-check [node]</code> lists the checks.</p>
-{{if .Rows}}<div class="table-wrap"><table><tr><th>Node</th><th>Result</th><th>Checks</th><th class="num">Largest KL</th><th class="num">Flips</th><th>Last check</th><th class="num">No answer</th></tr>
+<p class="mut small">Secret probe prompts compared with the reference's logprobs; observing since {{.Since}}. A node fails with two failed checks, or too many confident flips, among its last checks, or when it leaves probe prompts unanswered (stalled, left, past the deadline) without passing a check. Limits: {{.Limits}}. <code>aisathome-gateway accounts model-check [node]</code> lists the checks.</p>
+{{if .Rows}}<div class="table-wrap"><table><tr><th>Node</th><th>Result</th><th>Checks</th><th class="num">Largest KL</th><th class="num">Flips</th><th>Last check</th><th class="num">No answer</th><th class="num">By the node</th></tr>
 {{range .Rows}}<tr data-mc-node="{{.Node}}"><td data-label="Node"><code>{{.Node}}</code>{{if not .Connected}} <span class="badge offline">offline</span>{{end}}{{if .Held}} <span class="badge held">held</span>{{end}}<br><span class="mut small">{{.Operator}} · {{.Model}}</span></td>
 <td data-label="Result"><span class="badge {{mcbadge .Result}}" data-result>{{.Result}}</span>{{with .Reasons}}<br><span class="mut small">{{.}}</span>{{end}}</td>
 <td data-label="Checks">{{.Checks}}</td><td data-label="Largest KL" class="num">{{.WorstKL}}</td><td data-label="Flips" class="num">{{.Flips}}</td>
-<td data-label="Last check">{{.Last}}</td><td data-label="No answer" class="num">{{.Dropped}}</td></tr>{{end}}</table></div>
+<td data-label="Last check">{{.Last}}</td><td data-label="No answer" class="num">{{.Dropped}}</td><td data-label="By the node" class="num" data-by-node>{{.ByNode}}</td></tr>{{end}}</table></div>
 {{else}}<p class="mut">No node checked yet.</p>{{end}}</div>{{end}}
 {{template "capacity" .Capacity}}
 {{template "replay" .}}
