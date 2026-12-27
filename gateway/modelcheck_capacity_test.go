@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -40,7 +39,7 @@ func capPilot(id, agent string) *nodeConn {
 		deadline: time.Now().Add(time.Hour), models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1, Ctx: 2048}}}
 }
 
-var needleRe = regexp.MustCompile(`The access code is ([A-Z0-9]{4}-[A-Z0-9]{4})\.`)
+var needleRe = capprobe.Solver{} // reads the code from a probe by its label, as a model would
 
 // fakeSend answers a capacity probe as a node would: "honest" gives the prompt's code back, "forgetful"
 // answers without it, "refuse" is an engine whose context is too small, "late" never answers, "left" is a

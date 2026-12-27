@@ -1,6 +1,7 @@
 // Package capprobe is the model check's capacity probe (docs/modelcheck.md, "Capacity probe"): one
 // request whose prompt fills most of the context of the node's tier, with a code (the needle) placed
-// early in it that the answer must give back. It shows that the node's engine accepts a prompt of the
+// early in it that the answer must give back. The code is one of several labelled values, and the
+// question names its label (wording.go), so no fixed text in the prompt points at it. It shows that the node's engine accepts a prompt of the
 // tier's full context and attends across it, which a smaller model file on a smaller card, served with
 // a cut context, cannot do. The prompt is drawn afresh from a random source for every probe, so it
 // cannot be cached, precomputed or looked up.
@@ -115,11 +116,13 @@ func (c *Config) Ctx(model string) int {
 // Prompt is one probe's prompt.
 type Prompt struct {
 	Text    string
-	Needle  string  // the code the answer must give back
-	Depth   float64 // where the needle stands in the notes, 0 (start) to 1
-	Tokens  int     // the request's prompt tokens: counted by the gateway's tokenizer, or estimated
-	Counted bool    // Tokens is the tokenizer's count, not an estimate
-	Target  int     // the tokens it was built to
+	Needle  string   // the code the answer must give back
+	Label   string   // the label the question asks for, the needle's
+	Decoys  []string // the codes of the other labels: an answer that gives one fails
+	Depth   float64  // where the needle stands in the notes, 0 (start) to 1
+	Tokens  int      // the request's prompt tokens: counted by the gateway's tokenizer, or estimated
+	Counted bool     // Tokens is the tokenizer's count, not an estimate
+	Target  int      // the tokens it was built to
 }
 
 // Counter counts the prompt tokens of a request whose one user message is text, as the gateway's
@@ -127,8 +130,6 @@ type Prompt struct {
 type Counter func(text string) int
 
 const (
-	intro = "Below are some notes. One sentence in them gives an access code; at the end you are asked for it.\n\n"
-	outro = "\n\nThat is the end of the notes. What is the access code given in them? Answer with the code only."
 	// estCharsPerToken: without a tokenizer the prompt is sized at this many characters a token, fewer
 	// than the filler has, so the estimate errs towards a smaller prompt, never past the context.
 	estCharsPerToken = 3.5
@@ -141,7 +142,7 @@ const (
 )
 
 // Build makes a prompt of about fill times ctx tokens, never more than ctx less answer tokens and a
-// margin, with a fresh needle at a random depth. count nil: no tokenizer, and the size is estimated.
+// margin, with a fresh needle at a random depth, fresh decoys and fresh wording. count nil: no tokenizer, and the size is estimated.
 // Every call draws from the system's random source.
 func Build(ctx int, fill float64, answerTokens int, count Counter) (*Prompt, error) {
 	var seed [32]byte
@@ -160,10 +161,10 @@ func build(rng *rand.Rand, ctx int, fill float64, answerTokens int, count Counte
 	if target < minCtx/4 { // the smallest context and fill Normalize allows
 		return nil, fmt.Errorf("capacity probe: a context of %d is too small", ctx)
 	}
-	p := &Prompt{Needle: code(rng), Depth: minDepth + rng.Float64()*(maxDepth-minDepth), Target: target}
-	needle := "The access code is " + p.Needle + "."
+	p := &Prompt{Target: target}
+	intro, question, items := wording(rng, p)
 	measure := func(sentences []string) int {
-		p.Text = assemble(sentences, needle, p.Depth)
+		p.Text = assemble(intro, question, sentences, items)
 		if count != nil {
 			return count(p.Text)
 		}
@@ -172,8 +173,11 @@ func build(rng *rand.Rand, ctx int, fill float64, answerTokens int, count Counte
 	// Start from the estimate, then let the count correct it: add sentences while short, drop them
 	// while over the limit.
 	var sentences []string
-	chars := 0
-	for float64(chars)/estCharsPerToken < float64(target) {
+	chars := len(intro) + len(question) // the fixed parts count towards the target, filler fills the rest
+	for _, it := range items {
+		chars += len(it.text) + 1
+	}
+	for float64(chars)/estCharsPerToken < float64(target) || len(sentences) == 0 {
 		s := sentence(rng)
 		sentences = append(sentences, s)
 		chars += len(s) + 1
@@ -203,15 +207,22 @@ func build(rng *rand.Rand, ctx int, fill float64, answerTokens int, count Counte
 	return p, nil
 }
 
-// assemble lays out the notes: paragraphs of the sentences, the needle's sentence at depth.
-func assemble(sentences []string, needle string, depth float64) string {
-	at := int(depth * float64(len(sentences)))
+// assemble lays out the notes: paragraphs of the sentences, each labelled value's sentence at its depth,
+// then the question.
+func assemble(intro, question string, sentences []string, items []item) string {
+	at := make(map[int][]string, len(items))
+	size := len(intro) + len(question) + 70*len(sentences)
+	for _, it := range items {
+		i := int(it.depth * float64(len(sentences)))
+		at[i] = append(at[i], it.text)
+		size += len(it.text) + 1
+	}
 	var b strings.Builder
-	b.Grow(len(intro) + len(outro) + len(needle) + 1 + 70*len(sentences))
+	b.Grow(size)
 	b.WriteString(intro)
 	for i, s := range sentences {
-		if i == at {
-			b.WriteString(needle)
+		for _, v := range at[i] {
+			b.WriteString(v)
 			b.WriteByte(' ')
 		}
 		b.WriteString(s)
@@ -221,17 +232,16 @@ func assemble(sentences []string, needle string, depth float64) string {
 			b.WriteByte(' ')
 		}
 	}
-	b.WriteString(outro)
+	b.WriteString(question)
 	return b.String()
 }
 
-// code is a fresh needle: 8 characters in two groups, about 2^35 possibilities.
+// code is a fresh code: 8 characters, about 2^35 possibilities (show writes it in two groups).
 func code(rng *rand.Rand) string {
-	b := make([]byte, 9)
+	b := make([]byte, 8)
 	for i := range b {
 		b[i] = codeAlphabet[rng.IntN(len(codeAlphabet))]
 	}
-	b[4] = '-'
 	return string(b)
 }
 
@@ -252,8 +262,8 @@ func sentence(rng *rand.Rand) string {
 	return b.String()
 }
 
-// words are plain English words. None of them is a code word the question could be read as asking
-// for ("code", "access"), so the needle's sentence is the only one that answers it.
+// words are plain English words. Every label has a word that is not among them (labelBases), so only
+// a labelled value's sentence gives a label, and only the needle's the one the question names.
 var words = strings.Fields(`time year people way day man thing woman life child world school state family student group
 country problem hand part place case week company system program question work government number night point home
 water room mother area money story fact month lot right study book eye job word business issue side kind head house
@@ -341,7 +351,17 @@ func Judge(p *Prompt, a Answer, deadline time.Duration, minTPS float64, node str
 		return at, ErrNoAnswer
 	}
 	at.PrefillMs, at.PrefillTPS = a.Prefill.Milliseconds(), tps(a.Prefill)
-	if !strings.Contains(normal(a.Text), normal(p.Needle)) {
+	text := normal(a.Text)
+	for _, d := range p.Decoys {
+		// an answer that gives another label's code fails, beside the needle too: else an answer
+		// that lists every code in the prompt would pass without reading the question
+		if strings.Contains(text, normal(d)) {
+			at.Verdict = Fail
+			at.Reason = "the answer gave the code of another label than the one asked for"
+			return at, nil
+		}
+	}
+	if !strings.Contains(text, normal(p.Needle)) {
 		at.Verdict = Fail
 		at.Reason = fmt.Sprintf("the answer did not give back the code placed at %.0f%% of the prompt", 100*p.Depth)
 		return at, nil
