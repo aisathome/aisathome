@@ -820,3 +820,44 @@ func TestBanCommandRule(t *testing.T) {
 		t.Fatal("a second ban (a second email) was taken")
 	}
 }
+
+// node-test marks a node as a test node and clears the mark; nodes lists the marks; bad arguments are refused.
+func TestAccountsNodeTest(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "accounts.json")
+	store, _ := gateway.OpenAccountStore(file)
+	store.SignIn("gh:1", time.Now())
+	_, id, err := store.AddNode("gh:1", "dev box", time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) (string, error) {
+		var out, msg bytes.Buffer
+		err := runAccounts(append([]string{"-file", file}, args...), &out, &msg)
+		return strings.Join(strings.Fields(out.String()), " "), err
+	}
+	if out, err := run("node-test", id, "on", "--reason", "staging box"); err != nil || !strings.Contains(out, id+" is a test node") {
+		t.Fatalf("on: %q %v", out, err)
+	}
+	if out, _ := run("nodes"); !strings.Contains(out, "Test nodes") || !strings.Contains(out, id) || !strings.Contains(out, "staging box") {
+		t.Fatalf("nodes lacks the mark:\n%s", out)
+	}
+	reopened, _ := gateway.OpenAccountStore(file)
+	if a, _, _ := reopened.Get("gh:1"); a.Nodes[0].Test == nil || a.Nodes[0].Test.Reason != "staging box" {
+		t.Fatalf("the file holds %+v", a.Nodes[0].Test)
+	}
+	for _, bad := range [][]string{{"node-test", id}, {"node-test", id, "maybe"}, {"node-test", id, "off", "--reason", "x"},
+		{"node-test", id, "on", "--why", "x"}, {"node-test", "n-99999999", "on"}, {"node-test", "p-0123456789ab", "on"}} {
+		if _, err := run(bad...); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+	if out, err := run("node-test", id, "off"); err != nil || !strings.Contains(out, "no longer a test node") {
+		t.Fatalf("off: %q %v", out, err)
+	}
+	if out, _ := run("nodes"); strings.Contains(out, "Test nodes") {
+		t.Fatalf("nodes still lists a mark:\n%s", out)
+	}
+	if _, err := run("node-test", id, "off"); err == nil {
+		t.Error("off twice accepted")
+	}
+}

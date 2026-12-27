@@ -559,9 +559,9 @@ func (g *Gateway) accountData(id string) pageData {
 		work := d.work.node(n.ID)
 		row := nodeRow{ID: n.ID, Name: n.Name, Created: n.Created, Status: g.nodeStatus(id, n.ID),
 			Version: version, Protocol: proto, CreditToday: fmtCredit(c.TodayAt(now)), CreditTotal: fmtCredit(c.total()),
-			Work: work.Work, Speed: work.speedText(), Chat: g.chatView(id, n.ID), Unconfirmed: n.unconfirmed(), Confirmed: n.Confirmed}
+			Work: work.Work, Speed: work.speedText(), Chat: g.chatView(id, n.ID), Unconfirmed: n.unconfirmed(), Confirmed: n.Confirmed, Test: n.Test != nil}
 		working := row.Status == nodeOnline || row.Status == nodeBusy || row.Status == nodeProbation
-		row.Live = liveRow{Key: n.ID, Status: row.Status, Badge: row.Status, working: working}
+		row.Live = liveRow{Key: n.ID, Status: row.Status, Badge: row.Status, Test: row.Test, working: working}
 		row.Live.add(work)
 		d.Nodes = append(d.Nodes, row)
 		if n.unconfirmed() {
@@ -809,7 +809,9 @@ type nodeRow struct {
 	// Confirmed: when they did.
 	Unconfirmed bool
 	Confirmed   *time.Time
-	Live        liveRow // its status, work and speed as the table's columns and the refresh show them
+	// Test: the operator marked it as one of the project's test nodes (AccountNode.Test): it earns no credit.
+	Test bool
+	Live liveRow // its status, work and speed as the table's columns and the refresh show them
 }
 
 // showsNodes reports whether the account's page has the table of nodes at all: an active account's
@@ -1099,7 +1101,7 @@ See <a href="/about/privacy/">Privacy</a>.</p></div>{{end}}
 (below). Until then {{if eq .Unconfirmed 1}}it gets{{else}}they get{{end}} none of your personal data.</p>{{end}}
 {{template "held-hosts" .}}
 {{if .NodeTotal}}<div class="table-wrap"><table class="nodes"><tr class="node-head"><th>Node</th><th>Status</th><th>Working on now</th><th>Speed</th><th class="num">Credit today</th><th class="num">Credit total</th></tr>
-{{range .Nodes}}<tr class="node-main" data-node-id="{{.ID}}" data-live-row="{{.ID}}"><td>{{if .Name}}{{.Name}}{{else}}Node{{end}}<span class="sub">Installer{{if .Version}}, version <code>{{.Version}}</code>{{else if .Protocol}}, version unknown{{end}}</span></td>
+{{range .Nodes}}<tr class="node-main" data-node-id="{{.ID}}" data-live-row="{{.ID}}"><td>{{if .Name}}{{.Name}}{{else}}Node{{end}}<span class="sub">Installer{{if .Version}}, version <code>{{.Version}}</code>{{else if .Protocol}}, version unknown{{end}}</span>{{if .Test}}<span class="sub" data-node-test>Test node: earns no credit</span>{{end}}</td>
 {{template "live" .Live}}<td class="num" data-label="Today">{{.CreditToday}}</td><td class="num" data-label="Total">{{.CreditTotal}}</td></tr>
 <tr class="node-now" data-node-now="{{.ID}}"><td colspan="6">{{if .Unconfirmed}}<span class="confirm" data-node-confirm><strong>Linked with a code: is this your machine?</strong> Until you confirm it,
 it is not one of your own nodes: it gets none of your personal data, and your own requests reach it only as they would a stranger's node.

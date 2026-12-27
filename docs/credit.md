@@ -75,6 +75,14 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   or with output past `max_tokens` earns nothing; the usage record keeps the failed rules (`checks`)
   and the credit it would have earned (`voided`). In the default mode, `observe`, the checks are
   recorded and counted and credit is unchanged.
+- **No credit for test nodes.** The project's own test and development nodes earn nothing, whatever
+  build they run (a node's reported version is not used: "dev" is also a volunteer's own build).
+  The operator marks an account's node with `aisathome-gateway accounts node-test <node> on
+  [--reason "<text>"]` (`off` clears it; `accounts nodes` lists the marks), kept with the node in
+  the accounts file (`test`: when and why). Its answers are routed, metered and checked as any
+  node's (answer checks, model check, replay checks), and recorded with `credit` 0 and `test_node`,
+  so nothing reaches the ledger, the leaderboard, the totals or the BOINC exports. Its row on the
+  account page says "Test node: earns no credit".
 - **Ledger** per account, per node and per config-token operator (the maintainer's nodes,
   kept apart from accounts): today (UTC), total and BOINC's `expavg_credit`
   (`update_average` from `lib/util.cpp`, 7-day half-life; the first grant is spread over the

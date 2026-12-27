@@ -628,3 +628,131 @@ func TestModelCreditFactorReplayAndPilot(t *testing.T) {
 		t.Errorf("the pilot's metered credit: %v, want %v", pr.Metered, want)
 	}
 }
+
+// A test node's answer grants no credit, to the ledger or the account, and is recorded with credit 0 and
+// test_node; a normal node's answer is credited as before. Clearing the mark credits it again.
+func TestTestNodeEarnsNoCredit(t *testing.T) {
+	t.Parallel()
+	s, err := OpenAccountStore(filepath.Join(t.TempDir(), "a.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetMaxActive(10)
+	s.SignIn("gh:1", time.Now())
+	_, testID, _ := s.AddNode("gh:1", "dev box", time.Now(), nil)
+	_, plainID, _ := s.AddNode("gh:1", "rig", time.Now(), nil)
+	if changed, err := s.SetTestNode(testID, true, "staging", time.Now()); err != nil || !changed {
+		t.Fatalf("marking: %v %v", changed, err)
+	}
+	g := withRoutingForTest(&Gateway{accounts: s, credit: newCreditLedger()})
+	answer := func(id string) *usageRecord {
+		rec := &usageRecord{Time: time.Now(), Node: id, Outcome: "ok", Credit: 5}
+		g.grantCredit(&nodeConn{id: id, account: "gh:1", operator: "op-1"}, rec)
+		return rec
+	}
+	if rec := answer(testID); rec.Credit != 0 || !rec.TestNode {
+		t.Errorf("a test node's record: credit %v, test_node %v", rec.Credit, rec.TestNode)
+	}
+	if e := g.credit.node(testID); e != nil && e.total() != 0 {
+		t.Errorf("a test node got %v credit in the ledger", e.total())
+	}
+	if rec := answer(plainID); rec.Credit != 5 || rec.TestNode {
+		t.Errorf("a normal node's record: credit %v, test_node %v", rec.Credit, rec.TestNode)
+	}
+	if got := g.credit.node(plainID).total(); got != 5 {
+		t.Errorf("a normal node's ledger credit %v, want 5", got)
+	}
+	if got := g.credit.account("gh:1").Total; got != 5 {
+		t.Errorf("the account's credit %v, want 5 (the normal node's only)", got)
+	}
+	raw, _ := json.Marshal(usageRecord{Node: testID, TestNode: true})
+	if !bytes.Contains(raw, []byte(`"test_node":true`)) {
+		t.Errorf("the usage record lacks test_node: %s", raw)
+	}
+	if _, err := s.SetTestNode(testID, false, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if rec := answer(testID); rec.Credit != 5 || rec.TestNode {
+		t.Errorf("after the mark is cleared: credit %v, test_node %v", rec.Credit, rec.TestNode)
+	}
+}
+
+// The mark is kept in the accounts file: a store opened afresh (a restart) reads it, reason and time.
+// Pilots, unknown nodes and reasons with control characters are refused.
+func TestTestNodeSurvivesRestart(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "a.json")
+	s, _ := OpenAccountStore(path)
+	s.SignIn("gh:1", time.Now())
+	_, id, _ := s.AddNode("gh:1", "dev box", time.Now(), nil)
+	at := time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)
+	if _, err := s.SetTestNode(id, true, "  dev build  ", at); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := s.SetTestNode(id, true, "dev build", at.Add(time.Hour)); err != nil || changed {
+		t.Errorf("marking again with the same reason: changed %v, %v", changed, err)
+	}
+	for _, bad := range []string{"p-0123456789ab", "n-00000000", "home-1", ""} {
+		if _, err := s.SetTestNode(bad, true, "", at); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if _, err := s.SetTestNode(id, true, "line\nbreak", at); err == nil {
+		t.Error("a reason with a control character accepted")
+	}
+	test := func(s *AccountStore) *NodeTest {
+		a, _, _ := s.Get("gh:1")
+		return a.Nodes[0].Test
+	}
+	again, err := OpenAccountStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := test(again); got == nil || *got != (NodeTest{At: at, Reason: "dev build"}) {
+		t.Fatalf("after a restart: %+v", got)
+	}
+	if _, err := again.SetTestNode(id, false, "", at); err != nil {
+		t.Fatal(err)
+	}
+	if test(again) != nil {
+		t.Error("still a test node after off")
+	}
+	if _, err := again.SetTestNode(id, false, "", at); err == nil {
+		t.Error("clearing a node that is no test node accepted")
+	}
+}
+
+// The account page's row of a test node says it earns no credit; the live answer carries the mark; a normal
+// node's row says nothing of it.
+func TestTestNodeOnAccountPage(t *testing.T) {
+	t.Parallel()
+	r := newLinkRig(t, nil)
+	r.addAccount("gh:1", StatusActive)
+	_, testID, err := r.g.accounts.AddNode("gh:1", "dev box", r.clock(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, plainID, _ := r.g.accounts.AddNode("gh:1", "rig", r.clock(), nil)
+	if _, err := r.g.accounts.SetTestNode(testID, true, "", r.clock()); err != nil {
+		t.Fatal(err)
+	}
+	d := r.g.accountData("gh:1")
+	for _, n := range d.Nodes {
+		if want := n.ID == testID; n.Test != want || n.Live.Test != want {
+			t.Errorf("%s: Test %v, live %v, want %v", n.ID, n.Test, n.Live.Test, want)
+		}
+	}
+	raw, _ := json.Marshal(d.live())
+	if strings.Count(string(raw), `"test":true`) != 1 {
+		t.Errorf("the live answer: %s", raw)
+	}
+	page := r.page("gh:1")
+	if strings.Count(page, "Test node: earns no credit") != 1 {
+		t.Errorf("the page has %d test-node marks, want 1", strings.Count(page, "Test node: earns no credit"))
+	}
+	i, j := strings.Index(page, `data-node-id="`+testID+`"`), strings.Index(page, `data-node-id="`+plainID+`"`)
+	k := strings.Index(page, "data-node-test")
+	if i < 0 || j < 0 || k < 0 || !((i < j && i < k && k < j) || (j < i && i < k)) {
+		t.Errorf("the mark is not in the test node's row (test %d, plain %d, mark %d)", i, j, k)
+	}
+}
