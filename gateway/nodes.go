@@ -355,7 +355,8 @@ func (s *AccountStore) chooseOnLink(id string, approved time.Time, accept bool) 
 	return recorded && err == nil, err
 }
 
-// RevokeNode deletes a node token. account "" finds the node in any account (operator).
+// RevokeNode deletes a node token. account "" finds the node in any account (operator). A test node is
+// not deleted until its mark is cleared: its answers still in flight would find no mark and be credited.
 func (s *AccountStore) RevokeNode(account, nodeID string) error {
 	return s.update(func(f *AccountsFile) error {
 		for _, a := range f.Accounts {
@@ -363,6 +364,9 @@ func (s *AccountStore) RevokeNode(account, nodeID string) error {
 				continue
 			}
 			for i, n := range a.Nodes {
+				if n.ID == nodeID && n.Test != nil {
+					return fmt.Errorf("node %s is marked as a test node: the operator clears the mark first (accounts node-test %s off)", nodeID, nodeID)
+				}
 				if n.ID == nodeID {
 					a.Nodes = append(a.Nodes[:i], a.Nodes[i+1:]...)
 					return nil
