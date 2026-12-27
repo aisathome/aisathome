@@ -310,6 +310,13 @@ func (u *Updater) check(ctx context.Context, st *state) (time.Duration, bool) {
 		return u.o.CheckEvery, false
 	}
 	m, sums, err := u.manifest(ctx, rel.Version, installed)
+	if err != nil && ctx.Err() != nil {
+		// Stopped while fetching: not a reason to show, the next run checks again. The state is
+		// saved all the same (an asked-for retry has cleared Failed above).
+		u.o.Log.Info("update check stopped", "release", rel.Version, "err", err)
+		u.saveAndPublish(st, "")
+		return u.o.Retry, false
+	}
 	if err != nil {
 		st.Target = ""
 		st.Waiting = err.Error()
@@ -339,9 +346,15 @@ func (u *Updater) check(ctx context.Context, st *state) (time.Duration, bool) {
 	}
 	if err := u.apply(ctx, st, installed, m, asset, urgent && tag != ""); err != nil {
 		// Nothing was installed (a download or the hold failed): try again at the next check.
+		u.release()
+		if ctx.Err() != nil {
+			// Stopped (a restart or a shutdown), not failed: keep what the page showed.
+			u.o.Log.Info("update stopped before it was installed", "release", m.Version, "err", err)
+			u.saveAndPublish(st, "")
+			return u.o.Retry, false
+		}
 		u.o.Log.Warn("update not applied", "release", m.Version, "err", err)
 		st.Waiting = fmt.Sprintf("%s: %v (tried again later)", m.Version, err)
-		u.release()
 		u.saveAndPublish(st, "")
 		return u.o.Retry, false
 	}

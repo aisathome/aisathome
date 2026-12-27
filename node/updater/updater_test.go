@@ -562,3 +562,58 @@ func TestUnrecordedUpdateDoesNotRun(t *testing.T) {
 type sourceFunc func(context.Context) (release.Release, error)
 
 func (f sourceFunc) Latest(ctx context.Context) (release.Release, error) { return f(ctx) }
+
+// Stopped mid-download (a restart or a shutdown) is not a failure: the page shows no reason to wait.
+// An asked-for retry of a failed release stopped while fetching its manifest still clears the failure.
+func TestStoppedDownloadShowsNoWait(t *testing.T) {
+	h := newHarness(t, newRel(to, []byte("setup"), nil))
+	h.u.o.Rand = func(time.Duration) time.Duration { return 0 }
+	h.agentSays(AgentReport{Version: from, Holding: true})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	fetch := h.u.o.Fetch
+	h.u.o.Fetch = func(c context.Context, url string, w io.Writer, limit int64) error {
+		if strings.HasSuffix(url, ".exe") {
+			cancel()
+			return c.Err()
+		}
+		return fetch(c, url, w, limit)
+	}
+	h.u.Step(ctx)
+	if len(h.p.applied) != 0 {
+		t.Fatalf("applied %v", h.p.applied)
+	}
+	if s := h.status(); s.Waiting != "" {
+		t.Fatalf("waiting %q", s.Waiting)
+	}
+	// The next run installs it.
+	h.u.o.Fetch = fetch
+	h.agentSays(AgentReport{Version: from, Holding: true})
+	h.p.onApply = func(p *platform, _ string) error {
+		p.set(to)
+		h.agentSays(AgentReport{Version: to, Holding: true, Connected: true, Speed: &SpeedResult{Version: to, OK: true, TPS: 30}})
+		return nil
+	}
+	if _, restart := h.u.Step(context.Background()); !restart || len(h.p.applied) != 1 {
+		t.Fatalf("restart %v applied %v", restart, h.p.applied)
+	}
+}
+
+func TestStoppedRetryKeepsItsClearedFailure(t *testing.T) {
+	h := newHarness(t, newRel(to, []byte("setup"), nil))
+	if err := h.u.save(&state{Failed: map[string]string{to: "slow"}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h.u.o.Urgent = func() (bool, string) { return true, "" }
+	h.u.o.Fetch = func(c context.Context, _ string, _ io.Writer, _ int64) error { cancel(); return c.Err() }
+	h.u.Step(ctx)
+	st, err := h.u.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := st.Failed[to]; ok {
+		t.Fatalf("failed %v", st.Failed)
+	}
+}
