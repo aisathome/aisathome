@@ -250,7 +250,9 @@ define('STYLESHEET', 'aihome.css?v={{ boinc_css_version }}');
 define('UNIQUE_USER_NAME', true);
 define("FORUM_QA_MERGED_MODE", true);
 define("DISABLE_PROFILES", true);      // until reCAPTCHA and moderation
-define("USE_STOPFORUMSPAM", true);
+// Off: on, BOINC sends each applicant's email and IP address to stopforumspam.com (web sign-up, the account RPC and
+// address changes; inc/email.inc is_valid_email_sfs()), a third party the privacy notice does not name.
+define("USE_STOPFORUMSPAM", false);
 define("RPC_DEBUG", false);
 // The terms of use (terms_of_use.txt at the project root): sign-up shows them with BOINC's own box and records
 // consent (the ENROLL consent type, consent_types_aihome.php).
