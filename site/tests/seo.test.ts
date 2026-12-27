@@ -108,8 +108,13 @@ test('llms.txt states the build’s counts, dated, and the BOINC project; withou
 test('the FAQ’s FAQPage is the page’s own questions and answers, as plain text', () => {
 	const md = readFileSync(new URL('../src/content/docs/about/faq.md', import.meta.url), 'utf8').replace(/^---[\s\S]*?\n---\n/, '');
 	const d = faqJsonLd(md, `${origin}/about/faq/`);
-	const questions = [...md.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+	const questions = [...md.matchAll(/^### (.+)$/gm)].map((m) => m[1]);
+	assert.equal(questions.length, 14);
 	assert.deepEqual(faqJsonLdProblems(d, questions), []);
+	// A group's heading, and the closing line's, are in no answer.
+	assert.deepEqual([...md.matchAll(/^## (.+)$/gm)].map((m) => m[1]), ['The project', 'Contributing a GPU', 'Using the model', 'Your question is not here?']);
+	assert.match(d.mainEntity.find((q) => q.name === 'Why “AIs@home”?')!.acceptedAnswer.text, /“aisathome”\.$/);
+	assert.match(d.mainEntity.at(-1)!.acceptedAnswer.text, /Model settings\.$/);
 	const boinc = d.mainEntity.find((q) => q.name === 'Is AIs@home a BOINC project?');
 	assert.match(boinc!.acceptedAnswer.text, /^Yes\. Attach the project URL https:\/\/boinc\.aisathome\.org\/aisathome\/ in BOINC Manager\./);
 	assert.ok(!boinc!.acceptedAnswer.text.includes('](/'));

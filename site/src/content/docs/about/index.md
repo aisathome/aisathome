@@ -36,3 +36,7 @@ not licensed.
 - Email: [contact@aisathome.org](mailto:contact@aisathome.org)
 
 Which one to use for what: [Community](/community/).
+
+## Questions and answers
+
+Cost, privacy, the model, which GPUs can join, BOINC and credit: the [FAQ](/about/faq/).
