@@ -36,7 +36,7 @@ operators):
   the nodes the projects with work may use (each node once), the signal a runner pool can be sized
   by; `runners` (science runners that reported in the last 150 s). Each of these is sampled every
   10 s and given as `avg` and `peak` (the queue's peak also counts every request that starts to
-  wait). `now` alone also has `pilot_slots` and `reach` ("Science reach", below), and `limit` with the counts
+  wait). `now` alone also has `pilot_slots`, `pilot_slots_max` and `reach` ("Science reach", below), and `limit` with the counts
   behind it ("What limits science now", below). `wait_s` (from arrival to a
   slot, or to giving up) and `first_token_s` (from arrival, once its body is read, to the first
   generated token the gateway receives) per class: `count`, `p50`, `p95`, in seconds, each the
@@ -122,18 +122,22 @@ metrics collector on each runner sends it.
 
 `demand` stops at the GPUs online. A runner pool sized by it never grows beyond them, and pilots
 are asked for only for the runner workers beyond those GPUs ("Pilots wanted"), so neither side grew
-the other: 29 open tasks waited on 2 busy slots with no pilot wanted. `now.reach` also counts the
-GPUs the connectors can still bring, in sessions, as the pilots' demand counts them:
+the other: 29 open tasks waited on 2 busy slots with no pilot wanted. `now.reach` also counts pilot
+slots that are not online yet, in sessions, as the pilots' demand counts them: the pilots on their
+way, and a headroom of those that can still come.
 
 ```
 pilot_slots = Σ over the connectors whose pilots may serve a project with open tasks:
-              coming + room (a pilot is one slot)
-              coming = its pilots created (unsent) or bound and not connected yet (not unconnected)
-              room   = min(max_pilots − its pilots not ended, mint_per_hour − those created in the
-                       last hour, spend cap − its pilots not ended)
+              coming + min(room, max(0, headroom − unsent)) (a pilot is one slot)
+              coming   = its pilots created (unsent) or bound and not connected yet (not unconnected)
+              unsent   = of those, the created ones no machine has taken
+              room     = min(max_pilots − its pilots not ended, mint_per_hour − those created in the
+                         last hour, spend cap − its pilots not ended)
+              headroom = max(reach_headroom, unsent_buffer)   (reach_headroom: 7 by default)
               0 for a connector that has not asked for its demand in the last 10 minutes (no bridge
               runs), or of which a pilot was unsent for 30 minutes in the last 3 hours and none was
               bound since (no machine takes its pilots)
+pilot_slots_max = the same sum of coming + room: every pilot the limits still allow
 reach       = Σ per project min(open tasks, spo × its science slots online
                                 + sessions_per_slot × pilot slots of the connectors that may serve it)
               capped by spo × the slots of the nodes the projects with work may use
@@ -144,17 +148,51 @@ spo         = the largest sessions per slot the connectors count by (sessions_pe
 ```
 
 "May serve" is what the pilots' demand asks: the project's `agent_ok` and rules allow a pilot, and
-some tier clears its `min_node_ctx`. `unsent_buffer` only paces pilot creation, so it is not counted.
-A runner pool sized as ceil(reach / workers per runner) grows with the open tasks up to the GPUs that
-can still come. Its new workers wait at their slot gates, the pilots' demand asks for pilots for them,
-and the pilots that connect become slots online. When no pilot can come (`max_pilots` reached, no
-connector asking, pilots left unsent), `reach` is the sessions of the slots online alone. The 3-hour
-hold matters because the connector cancels its unsent pilots once the waiting workers are gone. Without
-the hold the signal would clear within minutes, and runners would start again and again for pilots no
-machine takes. A pilot bound ends the hold. Runners
+some tier clears its `min_node_ctx`.
+
+A runner pool sized as ceil(reach / workers per runner) starts workers that wait at their slot gates,
+the pilots' demand asks for pilots for them, and the pilots that connect become slots online. Counting
+all of `room` (as `pilot_slots` did before, and `pilot_slots_max` still does) sized the pool for every
+pilot the limits allow as soon as tasks were open, whoever took pilots: with 8 slots online, 3 pilots
+on their way and room for 14 more, a pool ran for 25 sessions on 8 GPUs, while a volunteer's machine
+takes a pilot every 10 to 30 minutes. So `room` counts only up to a headroom, and the unsent pilots
+are inside it. For one connector with room left:
+
+```
+its slots online + its pilot_slots = its pilots online + those bound, not connected yet
+                                     + max(headroom, unsent)
+```
+
+- Creating a pilot moves nothing: it adds one to `coming` and takes one off the headroom. The
+  headroom is at least `unsent_buffer`, the most the bridge keeps unsent, so a bridge filling its
+  buffer cannot raise `reach`, and with it the workers and the pilots asked for, round after round.
+- A machine taking a pilot adds one slot: the pilot is bound, and the unsent one that replaces it is
+  inside the headroom again. `reach` stays the headroom ahead of the pilots taken, so a pilot that
+  connects finds a waiting worker.
+- Growth never stops by itself: while room is left and fewer than `unsent_buffer` pilots are unsent,
+  the headroom is at least 1, the pool has more workers than the connector has pilots, and the
+  demand wants another. The pilots' demand is unchanged, so the bridge keeps as many pilots unsent
+  as before.
+
+What a pool does with it, if a raise and a runner's boot take one cycle:
+
+| | |
+|---|---|
+| Nobody takes pilots | `reach` stays at the slots online + headroom; after 30 minutes (pilots left unsent) at the slots online alone, until one is bound. |
+| Pilots taken now and then | The pool follows, one slot per pilot taken, the headroom ahead. |
+| Many machines ask at once | The first headroom of them (and what rounding up to whole runners left spare) take pilots as fast as the bridge creates them. Then every worker is spoken for and no pilot is wanted until the pool has grown: each cycle serves at least headroom more. With the defaults and 7 workers a runner, 10 machines: 7 within 4 minutes, the other 3 one cycle later. |
+
+`reach_headroom` (a connector's, 7 by default: one runner's workers on a runner of 7) is that burst.
+A larger one serves a larger burst without a wait and keeps more workers waiting; set it to about
+one runner's workers. When no pilot can come (`max_pilots` reached, no connector asking, pilots left
+unsent), `reach` is the sessions of the slots online alone, and `pilot_slots` is 0 exactly when
+`pilot_slots_max` is. The 3-hour hold matters because the connector cancels its unsent pilots once the
+waiting workers are gone. Without the hold the signal would clear within minutes, and runners would
+start again and again for pilots no machine takes. A pilot bound ends the hold. Runners
 should claim as many sessions per slot as `sessions_per_slot` says; in measured mode the gateway follows
 what they do instead. Only projects with
-`public_queue` count, as for `demand`; `reach` and `pilot_slots` are only in `now`, never in a bucket.
+`public_queue` count, as for `demand`; `reach`, `pilot_slots` and `pilot_slots_max` are only in `now`,
+never in a bucket.
 
 ### Sessions per slot, measured
 

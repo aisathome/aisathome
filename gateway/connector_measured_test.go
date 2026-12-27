@@ -84,9 +84,12 @@ func TestPilotDemandMeasuredIncident(t *testing.T) {
 				n("pilots_configured") != c.configured || n("pilots_measured") != c.measured {
 				t.Fatalf("demand: %v", d)
 			}
-			// reach counts by the same sessions per slot: the 7 slots online and the 15 pilots that can come
+			// reach counts by the same sessions per slot: the 7 slots online and, of the 15 pilots that can
+			// come, the headroom (7, or the unsent_buffer of 8 where that is set: none is on its way yet)
 			s := r.g.connCfgs.Load().publicNow(r.g)
-			if want := int(math.Round(c.used * (7 + 15))); s.Reach != min(want, 34) || s.Pilots.SessionsPerSlotUsed != c.used {
+			head := max(defaultReachHeadroom, r.g.connCfgs.Load().byID["boinc"].UnsentBuffer)
+			if want := int(math.Round(c.used * float64(7+head))); s.Reach != min(want, 34) || s.PilotSlots != head ||
+				s.PilotSlotsMax != 15 || s.Pilots.SessionsPerSlotUsed != c.used {
 				t.Fatalf("reach %d, want %d; pilots %+v", s.Reach, want, s.Pilots)
 			}
 		})

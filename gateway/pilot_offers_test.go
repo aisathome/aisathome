@@ -234,7 +234,8 @@ func TestPressureReachOneTierLeftUnsent(t *testing.T) {
 	r.advance(time.Minute)
 	r.bind(std, "5")
 	r.asks()
-	if s := now(); s.PilotSlots == 0 {
+	// the big pilot unsent and the standard one bound are on their way; the headroom of 7 less the unsent one
+	if s := now(); s.PilotSlots != 2+6 || s.PilotSlotsMax != 10 {
 		t.Fatalf("a standard pilot taken while the big one waits: %+v", s)
 	}
 	// The standard tier's pilots go unsent too, with none taken since: none comes.
