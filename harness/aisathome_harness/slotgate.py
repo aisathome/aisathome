@@ -73,7 +73,8 @@ is listed is counted against that model's slots, with only that model's leased a
 model slot online and every model task, as before. The pick is the first queued task in claim order whose own
 model has room, so a free node of a second model is used while the default model's slots are full. When no task
 can be claimed the gate's reason is the first blocked task's; it says it waits (above) when one of them waits for
-its model's slots.
+its model's slots. Two models (roles) served by the same nodes are counted as separate pools, so tasks naming
+each could together lease more than those nodes' slots: name a model for tasks whose model has nodes of its own.
 
 `spare_capacity` counts alike for a project that sizes its next tasks by the room left (`model`: per model).
 
@@ -383,7 +384,7 @@ class SlotGate:
         held = [t for t in mine if t.get("state") == "queued" and t.get("prefer_worker")
                 and epoch(t.get("prefer_until")) > now]
         leased = [t for t in mine if t.get("state") == "leased"]
-        known = inflight_known(leased)
+        known = inflight_known([t for t in tasks if uses_model(t)])   # the project's calls counted: any model's lease
         busy = len(held) + sum(holds_slot(t, now, self.idle_s, known, self.startup_s) for t in leased)
         idle = len(held) + len(leased) - busy
         cap = max(self.max_per_slot, self.per_slot)
@@ -467,11 +468,11 @@ def spare_capacity(client, stats: Callable[[], dict], per_slot: int = 1, idle_s:
     except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException):
         return None
     now = clock.time()
-    tasks = [t for t in body.get("tasks") or [] if uses_model(t) and t.get("id") != exclude
-             and (k is None or model_key(t, roles, default_model) == k)]
+    every = [t for t in body.get("tasks") or [] if uses_model(t) and t.get("id") != exclude]
+    tasks = [t for t in every if k is None or model_key(t, roles, default_model) == k]
     leased = [t for t in tasks if t.get("state") == "leased"]
     queued = sum(t.get("state") == "queued" for t in tasks)
-    known = inflight_known(leased)
+    known = inflight_known(every)   # the project's calls counted: any model's lease
     busy = max(int(nodes.get("busy") or 0), sum(holds_slot(t, now, idle_s, known, startup_s) for t in leased))
     free = slots * per_slot - busy
     if idle_s is not None:

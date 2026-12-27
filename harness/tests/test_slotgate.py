@@ -630,23 +630,23 @@ class PerModel(unittest.TestCase):
         c = WaitingList(tasks, ())
         return G.SlotGate(c, kw.pop("per_slot", 1), stats=lambda: st, clock=Clock(), worker="r-1", **kw), c
 
-    def tonight(self):
+    def full_default(self):
         """12 leased default-model tasks (6 served, 6 waiting at the gateway) and default tasks queued ahead of a
         muse task in claim order."""
         return ([leased(f"d{i}") for i in range(12)] + [task("q1", seq=1), task("q2", seq=2), self.muse("m1", seq=3)])
 
     def test_a_free_node_of_the_second_model_is_used_behind_full_default_slots(self):
-        g, c = self.gate(self.tonight(), self.stats())
+        g, c = self.gate(self.full_default(), self.stats())
         self.assertEqual((g(), g.pick, c.said), (None, "m1", []))
-        g, c = self.gate(self.tonight(), self.stats(), default_model="agent")   # default tasks by agent's 6 slots
+        g, c = self.gate(self.full_default(), self.stats(), default_model="agent")   # default tasks by agent's 6 slots
         self.assertEqual((g(), g.pick), (None, "m1"))
         # the same tasks against a gateway without per-model counts: shut, as before
-        g, c = self.gate(self.tonight(), {"nodes": {"slots": 7}})
+        g, c = self.gate(self.full_default(), {"nodes": {"slots": 7}})
         self.assertEqual((g(), g.pick, c.said), ("12 task(s) running for 7 model slot(s) online (1 per slot)", None,
                                                  ["r-1"]))
 
     def test_a_muse_task_whose_slot_is_busy_is_not_picked(self):
-        tasks = self.tonight() + [self.leased_muse("m0")]
+        tasks = self.full_default() + [self.leased_muse("m0")]
         g, c = self.gate(tasks, self.stats(muse_busy=1))
         self.assertEqual((g(), g.pick, c.said), ("13 task(s) running for 7 model slot(s) online (1 per slot)", None,
                                                  ["r-1"]))
@@ -692,6 +692,17 @@ class PerModel(unittest.TestCase):
         self.assertEqual((g(), g.pick),
                          ("2 model task(s) leased (2 idle) for 1 agent-muse slot(s) online (at most 2 per slot)", None))
 
+    def test_calls_counted_for_one_model_mean_counted_for_all(self):
+        # a muse lease past its start-up with no call yet frees its slot when a default lease shows the gateway counts
+        # the project's calls (in_flight), as without per-model counts
+        stale = self.leased_muse("m0")
+        stale["lease"]["since"] = ago(900)
+        counted = leased("d0", {"in_flight": 1, "updated_at": ago(5)})
+        g, _ = self.gate([counted, stale, self.muse("m1")], self.stats(agent_busy=1), idle_s=20)
+        self.assertEqual((g(), g.pick), (None, "m1"))
+        self.assertEqual(G.spare_capacity(FakeList([counted, stale, self.muse("m1")]), lambda: self.stats(agent_busy=1),
+                                          idle_s=20, model=self.MUSE, clock=Clock()), {"free": 1, "queued": 1, "slots": 1})
+
     def test_a_model_no_node_serves_or_older_stats_count_as_before(self):
         other = task("o1")
         other["labels"]["model"] = "unknown-role"
@@ -705,7 +716,7 @@ class PerModel(unittest.TestCase):
             self.assertEqual(g(), "1 task(s) running for 1 model slot(s) online (1 per slot)", st)
 
     def test_spare_capacity_per_model(self):
-        tasks = self.tonight() + [self.leased_muse("m0", {"in_flight": 1, "updated_at": ago(5)})]
+        tasks = self.full_default() + [self.leased_muse("m0", {"in_flight": 1, "updated_at": ago(5)})]
         st = lambda: self.stats(agent=6, muse=2, muse_busy=1)
         self.assertEqual(G.spare_capacity(FakeList(tasks), st, model=self.MUSE, clock=Clock()),
                          {"free": 1, "queued": 1, "slots": 2})
