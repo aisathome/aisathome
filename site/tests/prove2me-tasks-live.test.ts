@@ -3,8 +3,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchAllTasks, isLiveTrial, parseCurrent, taskTableRows, type PublicTask, type TasksView } from '../src/data/prove2me-current';
+import { fetchAllTasks, isLiveTrial, taskTableRows, type PublicTask, type TasksView, type CurrentDoc } from '../src/data/prove2me-current';
 import { mergeRows, type TaskTableRow } from '../src/data/task-table';
+
+/** A trial in the shape the pages draw (CurrentDoc), as a campaign gives it. */
+const asDoc = (d: unknown) => d as CurrentDoc;
 
 let clock = 0;
 /** One task of GET /v1/tasks (gateway tasks_public.go). */
@@ -43,7 +46,7 @@ const other = [task('e2e1-C07', 'e2e1', 'C07', 'outline', 'done', done('proved')
 const all = [...t8, ...t8p, ...t7, ...frozen, ...other];
 const view = (tasks: PublicTask[]): TasksView => ({ updated: '2026-11-17T16:00:00Z', tasks });
 
-const doc = parseCurrent({
+const doc = asDoc({
 	schema: 'prove2me-current/2', project: 'prove2me', updated_at: '2026-11-17T15:47:29Z',
 	trial: { id: 't8', number: 8, scaffold: 'v9', start: '2026-11-17', status: 'running', description: '', budget: '' },
 	leaves: [{ id: C, alias: 'N15', role: 'open', theorem: 'Y.n15', url: 'https://prove2.me/theorems/cccccc00-0000-4000-8000-000000000000' }],

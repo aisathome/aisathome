@@ -264,8 +264,8 @@ func (s *censusStore) ContactedHosts(_ context.Context, since time.Time) ([]Host
 func (s *censusStore) BusyHosts(context.Context) (map[int64]bool, error) { return s.busy, nil }
 func (s *censusStore) AppVersions(context.Context) ([]AppVersion, error) { return s.versions, nil }
 
-// The bridge posts the counts every host_report_minutes when host_report is on, and a gateway before the
-// report (404) is no error.
+// The bridge posts the counts every host_report_minutes when host_report is on; a refused report is the
+// pass's error.
 func TestBridgeHosts(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, func(c *Config) { c.HostReport = true })
@@ -290,10 +290,10 @@ func TestBridgeHosts(t *testing.T) {
 	}
 	r.clk.add(time.Minute)
 	r.gw.hostsSt = 404
-	if err := r.b.Hosts(ctx); err != nil {
-		t.Fatalf("a gateway before the report: %v", err)
+	if err := r.b.Hosts(ctx); err == nil {
+		t.Fatal("a refused report is no error")
 	}
-	if out := r.logs.String(); !strings.Contains(out, "bridge hosts") || !strings.Contains(out, "takes no host report") {
+	if out := r.logs.String(); !strings.Contains(out, "bridge hosts") {
 		t.Errorf("log: %s", out)
 	}
 	for _, s := range []string{"RTX", "4090", "Linux"} {

@@ -12,6 +12,5 @@ section: Changed
   and counted in no statistic; its usage record has `replay_of`, and the operations page and
   `accounts replay-check` show the credit replays earned. Two replays agree only when they agree
   both ways. The checked node's credit is unchanged, and replays stay observe-only unless
-  `withhold` is on. A config that relied on the old default, `trusted`, now gets `quorum`: set
-  `"source": "trusted"` to keep it. Replays stay off unless `model_check.replay` is enabled.
+  `withhold` is on. Replays stay off unless `model_check.replay` is enabled.
   (gateway)

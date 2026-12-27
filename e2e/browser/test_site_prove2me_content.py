@@ -47,19 +47,18 @@ def _serve(page, url, what):
 
 
 def _page(site_pages, stats="fail", width=None, live="fail", records="fail"):
-    """A page whose gateway answers as given. `stats`: /v1/stats, a dict or "fail" (HTTP 500). `live`: "Working on
-    now"'s sources (/data/prove2me/current.json and /v1/tasks), "fail" (HTTP 500 both, so the page keeps the build's
-    copy), a (document, tasks) pair (each a dict or an int status), or None (left to the test). `records`: the
-    campaigns and results, "fail" (the numbers, submissions and trials stay the build's)."""
+    """A page whose gateway answers as given. `stats`: /v1/stats, a dict or "fail" (HTTP 500). `live`: GET /v1/tasks,
+    "fail" (HTTP 500, so the page keeps the build's copy), a dict or an int status, or None (left to the test).
+    `records`: the campaigns and results, "fail" (the numbers, submissions and trials stay the build's), or a dict with
+    "campaigns" and "results". Nothing is asked of /data/ any more: a request there fails the test."""
     page = site_pages(width=width or 1400, height=844 if width else 900)
-    if live == "fail":
-        live = (500, 500)
+    page.route("**/data/**", lambda r: pytest.fail(f"the page asked for {r.request.url}"))
     if live is not None:
-        _serve(page, "**/data/prove2me/current.json", live[0])
-        _serve(page, "**/v1/tasks?*", live[1])
+        _serve(page, "**/v1/tasks?*", 500 if live == "fail" else live)
     if records == "fail":
-        _serve(page, "**/v1/projects/prove2me/campaigns?*", 500)
-        _serve(page, "**/v1/projects/prove2me/results?*", 500)
+        records = {"campaigns": 500, "results": 500}
+    _serve(page, "**/v1/projects/prove2me/campaigns?*", records["campaigns"])
+    _serve(page, "**/v1/projects/prove2me/results?*", records["results"])
     if stats == "fail":
         _serve(page, "**/v1/stats", 500)
     elif stats is not None:
@@ -167,22 +166,6 @@ def _open_all(page, sel="details[data-p2m-trial], details[data-p2m-list], detail
     page.locator(sel).evaluate_all("ds => ds.forEach((d) => (d.open = true))")
     waiting = ":is(details[open] > .p2m-lazy, details[open] > .now-more > .p2m-lazy):not([data-lazy-state=done])"
     expect(page.locator(waiting)).to_have_count(0, timeout=20_000)
-
-
-def _doc(data, trial=None, leaves=None, submissions=(), description="Scaffold v7. The outline is `sorry` holes.\n\nSecond *part*.",
-         status="running", start="2026-11-15", scaffold="v7", budget="one round of 110 steps / 110 min", schema=2):
-    """A data document (schema prove2me-current/2, or /1, which the page still reads); by default for the build's
-    current trial and its leaves."""
-    cur = data["current"] or {}
-    n = trial or cur.get("trial") or 6
-    ids = {l["theorem"]: l["id"] for l in data["leaves"]}
-    if leaves is None:
-        leaves = [{"id": ids.get(l["theorem"]) or "p2m-" + l["url"][-36:].replace("-", "")[:6], "alias": l["leaf"],
-                   "role": l["group"], "theorem": l["theorem"], "url": l["url"]} for l in cur.get("leaves") or []]
-    return {"schema": f"prove2me-current/{schema}", "project": "prove2me", "updated_at": "2026-11-15T10:20:00Z",
-            "trial": {"id": f"t{n}", "number": n, "scaffold": scaffold, "start": start, "status": status,
-                      "description": description, "budget": budget},
-            "leaves": leaves, "submissions": list(submissions)}
 
 
 def _ptask(id_, trial, alias, leaf, role, state, outline="1", hole=None, try_=1, **kw):
@@ -481,8 +464,17 @@ def _fix_live():
     ]
 
 
-def _fix_doc(data, **kw):
-    return _doc(data, trial=96, leaves=[dict(l) for l in FIX_LEAVES], **kw)
+def _fix_records(status="running"):
+    """GET .../campaigns and .../results with trial 96's campaign alone (FIX_LEAVES), as _page's `records`."""
+    items = [{"id": l["id"], "title": "", "url": l["url"], "role": l["role"],
+              "labels": {"alias": l["alias"], "group": l["role"], "theorem": l["theorem"]}} for l in FIX_LEAVES]
+    camp = {"project": "prove2me", "id": "t96", "title": "Trial 96", "status": status, "started_at": "2026-11-15T09:07:31Z",
+            "ended_at": None, "labels": {"kind": "trial", "scaffold": "v7"}, "text": "", "items": items,
+            "results": {"accepted": 0, "error": 0, "pending": 0, "rejected": 0},
+            "created_at": "2026-11-15T09:00:00Z", "updated_at": "2026-11-15T09:00:00Z"}
+    return {"campaigns": {"project": "prove2me", "campaigns": [camp], "next": None},
+            "results": {"project": "prove2me", "results": [], "next": None,
+                        "counts": {"accepted": 0, "error": 0, "pending": 0, "rejected": 0}}}
 
 
 def _jsround(x: float) -> int:
@@ -593,7 +585,7 @@ def test_the_task_table_is_grouped_labelled_and_live(site_pages, dist_url, data)
     # the frozen trials' tasks (trials 1 to 5): the build's rows of later trials come from the records it fetched
     tasks = [t for t in data["tasks"] if int(re.match(r"\d+", t["labels"]["trial"]).group()) <= 5]
     live_tasks = _fix_live()
-    page = _page(site_pages, "fail", live=(_fix_doc(data), _tasks(live_tasks)))
+    page = _page(site_pages, "fail", live=_tasks(live_tasks), records=_fix_records())
     page.goto(dist_url + PAGE)
     box = page.locator("details[data-p2m-alltasks]")
     expect(box).not_to_have_attribute("open", "")
@@ -698,7 +690,7 @@ def test_the_task_table_is_grouped_labelled_and_live(site_pages, dist_url, data)
     expect(box.locator("[data-tt-show][aria-pressed=true]")).to_have_count(1)
 
 
-# A trial that ended and that the build does not have (95: the build never has it) while the document's trial (96) runs:
+# A trial that ended and that the build does not have (95: the build never has it) while trial 96 runs:
 # the gateway is the record from trial 6 on (2026-11-17: trial 7 vanished from the page when trial 8
 # started), so its tasks and its row in the trials table come live, from every page of GET /v1/tasks.
 T95 = [("p2m-e2e951", "Y01", "calibration"), ("p2m-e2e952", "Y02", "open")]
@@ -729,10 +721,9 @@ def _ended_trial():
     ]
 
 
-def _serve_pages(page, doc, tasks, per_page=3):
-    """The document (a dict or an int status) and GET /v1/tasks in pages of `per_page`, newest first, each page's `next`
-    the gateway's cursor (sent back as `after`), so the page must follow it to see the oldest tasks."""
-    _serve(page, "**/data/prove2me/current.json", doc)
+def _serve_pages(page, tasks, per_page=3):
+    """GET /v1/tasks in pages of `per_page`, newest first, each page's `next` the gateway's cursor (sent back as
+    `after`), so the page must follow it to see the oldest tasks."""
     seen = []
 
     def handle(route):
@@ -750,14 +741,14 @@ def _serve_pages(page, doc, tasks, per_page=3):
 
 
 def test_every_trial_the_gateway_has_is_on_the_page(site_pages, dist_url, data):
-    """Every trial from trial 6 on comes live from the gateway, not only the document's (2026-11-17: trial 7's 40 tasks
+    """Every trial from trial 6 on comes live from the gateway, not only the running one's (2026-11-17: trial 7's 40 tasks
     vanished when trial 8 started): an ended trial the build lacks (95) shows its tasks in the task table, under its own
     trial in the filter, its leaves by id (no theorem known). The task list is followed page by page (`next`). Tasks of
-    the frozen trials 1 to 5 and labels that are no trial stay out. Without the document, the table still goes live;
+    the frozen trials 1 to 5 and labels that are no trial stay out. Without the campaigns, the table still goes live;
     from a used browser that first saw the gateway fail, the live rows come in once, not twice. (Its row in the trials
     table comes from the gateway's campaigns since step D6: the code repo's e2e/browser/test_site_prove2me.py.)"""
     t95 = _ended_trial()
-    live = _fix_live()[:4]                           # trial 96 runs (the document's)
+    live = _fix_live()[:4]                           # trial 96 runs
     extra = [_ptask("t5-F01-s2", "t5", "F01", "F01", "skeleton", "done", kind="other", outcome="outline"),
              _ptask("e2e1-C07", "e2e1", "C07", "C07", "outline", "done", outcome="proved")]
     tasks = live + extra + t95                       # newest first: trial 95's tasks on the last pages
@@ -770,9 +761,8 @@ def test_every_trial_the_gateway_has_is_on_the_page(site_pages, dist_url, data):
     # the trials table is the build's (from the records the build fetched)
     expect(page.locator("[data-p2m-trials]")).to_have_attribute("data-source", "build")
     # ... then the gateway answers, in pages of three
-    page.unroute("**/data/prove2me/current.json")
     page.unroute("**/v1/tasks?*")
-    seen = _serve_pages(page, _fix_doc(data), tasks)
+    seen = _serve_pages(page, tasks)
     page.reload()
     box.locator("summary").click()
     expect(box.locator("tr[data-source=live]")).to_have_count(len(live) + len(t95), timeout=15_000)
@@ -799,19 +789,15 @@ def test_every_trial_the_gateway_has_is_on_the_page(site_pages, dist_url, data):
     expect(first.locator("[data-cell=work]")).to_have_text("20 steps · 12 min · 110k")
     expect(box.locator(f"tr[data-task-id='t95-{y1}-s1-asm'] [data-cell=result]")).to_have_text("Proved: our full check passed")
     expect(box.locator(f"tr[data-task-id='t95-{y2}-s2'] [data-cell=result]")).to_have_text("Cancelled")
-    # the document's leaves name their theorems in the task table too
-    trial.select_option("96")
-    x1 = FIX_LEAVES[0]
-    expect(box.locator(f"tr[data-task-id='t96-{x1['id']}-s1'] a.tt-thm")).to_have_attribute("href", x1["url"])
     # without campaigns the trials table stays the build's
     expect(page.locator("[data-p2m-trials]")).to_have_attribute("data-source", "build")
     # reloaded in the same browser: the live rows come once
     page.reload()
     box.locator("summary").click()
     expect(box.locator("tr[data-source=live]")).to_have_count(len(live) + len(t95), timeout=15_000)
-    # without the document: the task table still goes live; "Working on now" keeps the build's copy
+    # without the campaigns: the task table still goes live; "Working on now" keeps the build's copy
     p2 = _page(site_pages, "fail", live=None)
-    _serve_pages(p2, 500, tasks)
+    _serve_pages(p2, tasks)
     p2.goto(dist_url + PAGE)
     box2 = p2.locator("details[data-p2m-alltasks]")
     box2.locator("summary").click()     # drawn when it opens
@@ -820,7 +806,7 @@ def test_every_trial_the_gateway_has_is_on_the_page(site_pages, dist_url, data):
 
 
 def _words_tasks():
-    """Trial 96's X01 with every kind of result: outline 1 written (3 holes, hole 1 found false by the document), a hole
+    """Trial 96's X01 with every kind of result: outline 1 written, a hole
     our check failed on, one proved, one stopped by a fault and its second try cancelled, the holes in place cancelled;
     outline 2 replacing it (2 holes), the holes in place filled in, the assembly proved. X02's outline did not compile."""
     x1, x2 = FIX_LEAVES[0]["id"], FIX_LEAVES[1]["id"]
@@ -845,29 +831,24 @@ def _words_tasks():
 
 def test_the_task_table_says_every_result_in_words(site_pages, dist_url, data):
     """Bug, 2026-11-15: the table showed raw outcome words ("check_error", "rest_done"). Every result is one plain
-    phrase: "Our check failed", "Filled in, checked by the assembly" (proved: its assembly proved), "Written, 3 holes"
-    (the document's hole count), "Stopped by a fault", "Did not compile", "Cancelled (outline refuted)" (the document
-    found a hole of it false), "Proved", "Proved: our full check passed"; a retry and a replacement say so."""
+    phrase: "Our check failed", "Filled in, checked by the assembly" (proved: its assembly proved), "Outline written",
+    "Stopped by a fault", "Did not compile", "Cancelled (outline replaced)", "Proved", "Proved: our full check passed"; a
+    retry and a replacement say so."""
     x1 = FIX_LEAVES[0]["id"]
-    doc = _fix_doc(data)
-    doc["leaves"][0]["outlines"] = [
-        {"outline": 1, "holes": [{"hole": 1, "kind": "lemma", "state": "false", "by": "model"},
-                                 {"hole": 2, "kind": "lemma", "state": "open"}, {"hole": 3, "kind": "inplace", "state": "open"}]},
-        {"outline": 2, "holes": [{"hole": 1, "kind": "inplace", "state": "open"}, {"hole": 2, "kind": "inplace", "state": "open"}]}]
-    page = _page(site_pages, "fail", live=(doc, _tasks(_words_tasks())))
+    page = _page(site_pages, "fail", live=_tasks(_words_tasks()))
     page.goto(dist_url + PAGE)
     box = page.locator("details[data-p2m-alltasks]")
     box.locator("summary").click()
     expect(box.locator("tr[data-source=live]")).to_have_count(10, timeout=15_000)
     s1, s2 = f"t96-{x1}-s1", f"t96-{x1}-s2"
     want = {
-        s1: ("Outline 1", "Written, 3 holes", "not_proved"),
+        s1: ("Outline 1", "Outline written", "not_proved"),
         f"{s1}-h01": ("Hole 1 (outline 1)", "Our check failed", "not_proved"),
         f"{s1}-h02": ("Hole 2 (outline 1)", "Proved", "proved"),
         f"{s1}-h03": ("Hole 3 (outline 1)", "Stopped by a fault", "not_proved"),
-        f"{s1}-h03-a2": ("Hole 3 (outline 1) · try 2", "Cancelled (outline refuted)", "not_proved"),
-        f"{s1}-rest": ("In place (outline 1)", "Cancelled (outline refuted)", "not_proved"),
-        s2: ("Outline 2", "Written, 2 holes", "not_proved"),
+        f"{s1}-h03-a2": ("Hole 3 (outline 1) · try 2", "Cancelled (outline replaced)", "not_proved"),
+        f"{s1}-rest": ("In place (outline 1)", "Cancelled (outline replaced)", "not_proved"),
+        s2: ("Outline 2", "Outline written", "not_proved"),
         f"{s2}-rest": ("In place (outline 2)", "Filled in, checked by the assembly", "proved"),
         f"{s2}-asm": ("Assembly (outline 2)", "Proved: our full check passed", "proved"),
         f"t96-{FIX_LEAVES[1]['id']}-s1": ("Outline 1", "Did not compile", "not_proved"),
@@ -882,14 +863,6 @@ def test_the_task_table_says_every_result_in_words(site_pages, dist_url, data):
     text = box.locator("tbody").inner_text()
     for bad in RAW_OUTCOMES:
         assert bad not in text, f"the table says {bad!r}"
-    # the same outline without the document's verdict: cancelled because outline 2 replaced it
-    page2 = _page(site_pages, "fail", live=(_fix_doc(data), _tasks(_words_tasks())))
-    page2.goto(dist_url + PAGE)
-    box2 = page2.locator("details[data-p2m-alltasks]")
-    box2.locator("summary").click()
-    row = box2.locator(f"tr[data-task-id='{s1}-rest'][data-source=live]")
-    expect(row.locator("[data-cell=result]")).to_have_text("Cancelled (outline replaced)", timeout=15_000)
-    expect(box2.locator(f"tr[data-task-id='{s1}'] [data-cell=result]")).to_have_text("Outline written")
 
 
 def _probe_tasks():
@@ -912,14 +885,14 @@ def _probe_tasks():
 
 @pytest.mark.parametrize("theme", ("dark", "light"))
 def test_working_on_now_shows_the_next_trials_outline_probes(site_pages, dist_url, data, theme):
-    """When the document's trial has ended and the next trial's outline probes (round t<N+1>p) are queued or running,
+    """When the newest trial has ended and the next trial's outline probes (round t<N+1>p) are queued or running,
     "Working on now" says "Choosing trial N+1's leaves: K outline probes" and lists each probe: its leaf, its state and
     steps or its outline's result; the same probes are rows of the task table under "Trial N+1 probes". It fits a
-    390 px phone in both themes. While the document's trial runs, or with no probe open, the probes are not shown."""
+    390 px phone in both themes. While that trial runs, or with no probe open, the probes are not shown."""
     ids, probes = _probe_tasks()
     x1 = FIX_LEAVES[0]["id"]
     ended = [_ptask(f"t96-{x1}-s1", "t96", "X01", x1, "outline", "done", outcome="proved", steps=12, model_min=8.0)]
-    page = _page(site_pages, "fail", width=390, live=(_fix_doc(data, status="finished"), _tasks(ended + probes)))
+    page = _page(site_pages, "fail", width=390, live=_tasks(ended + probes), records=_fix_records("finished"))
     page.clock.install()     # time runs as usual; the end moves it on to the page's minute refresh
     page.goto(dist_url + PAGE)
     page.evaluate("t => { document.documentElement.dataset.theme = t }", theme)
@@ -956,13 +929,12 @@ def test_working_on_now_shows_the_next_trials_outline_probes(site_pages, dist_ur
     # While trial 96 runs, the probes are not "Working on now"; nor when none is open. Checked on the same page through
     # its minute's refresh (the clock moved on), not on fresh pages: a fresh page loads its live data once and retries
     # only a minute later, so each extra load was one more chance to miss the 15 s (2026-11-19). The head
-    # changes with each document, so it shows the refresh happened before the probes are checked.
-    for doc, ts, head in ((_fix_doc(data, status="running"), ended + probes, "Trial 96, since 15 November 2026"),
-                          (_fix_doc(data, status="finished"), ended + [dict(t, state="done", live=None) for t in probes],
-                           "Trial 96 has ended")):
-        page.unroute("**/data/prove2me/current.json")
+    # changes with the campaign's state, so it shows the refresh happened before the probes are checked.
+    for status, ts, head in (("running", ended + probes, "Trial 96, since 15 November 2026"),
+                             ("finished", ended + [dict(t, state="done", live=None) for t in probes], "Trial 96 has ended")):
+        page.unroute("**/v1/projects/prove2me/campaigns?*")
         page.unroute("**/v1/tasks?*")
-        _serve(page, "**/data/prove2me/current.json", doc)
+        _serve(page, "**/v1/projects/prove2me/campaigns?*", _fix_records(status)["campaigns"])
         _serve(page, "**/v1/tasks?*", _tasks(ts))
         page.clock.run_for(60_000)
         expect(now.locator("[data-now-head]")).to_have_text(head, timeout=15_000)

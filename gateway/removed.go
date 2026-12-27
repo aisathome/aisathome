@@ -10,6 +10,10 @@
 //	projects[].min_trust
 //	connectors[].trusted_users   their pilots serve chat only once pilots_chat_enabled is on, as all
 //	model_check.include_trusted  the model check checks every node
+//	model_check.replay           the replay checks' reference nodes: their one source now is the
+//	  .trusted_nodes,            quorum of volunteers' nodes (replay.go), and source "trusted",
+//	  .trusted_accounts,         also per model, means it
+//	  .source "trusted"
 //
 // SPDX-License-Identifier: Apache-2.0
 package gateway
@@ -48,6 +52,14 @@ func removedFields(cfg Config, fileKeys map[string]KeyInfo) map[string]int {
 	}
 	if cfg.ModelCheck != nil {
 		add("model_check.include_trusted", cfg.ModelCheck.LegacyIncludeTrusted)
+		if r := cfg.ModelCheck.Replay; r != nil {
+			add("model_check.replay.trusted_nodes", len(r.LegacyTrustedNodes) > 0)
+			add("model_check.replay.trusted_accounts", len(r.LegacyTrustedAccounts) > 0)
+			add("model_check.replay.source", r.Source == replayLegacyTrusted)
+			for _, m := range r.Models {
+				add("model_check.replay.models.source", m.Source == replayLegacyTrusted)
+			}
+		}
 	}
 	return out
 }

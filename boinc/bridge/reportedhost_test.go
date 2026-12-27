@@ -121,9 +121,9 @@ func TestSyncReportsTheHost(t *testing.T) {
 	}
 }
 
-// A gateway before the call (404), or one that fails: the pilot is bound all the same and the pass has
-// no error; the 404 is logged once.
-func TestSyncReportedHostOldGateway(t *testing.T) {
+// A gateway that refuses the report (404: the pilot is gone) or fails: the pilot is bound all the same,
+// the pass has no error, and each failure is logged.
+func TestSyncReportedHostRefused(t *testing.T) {
 	r := newRig(t)
 	ids := r.created(t, 3)
 	withHosts(r, map[string]protocol.ReportedHost{ids[0]: {OS: "Linux"}, ids[1]: {OS: "Linux"}, ids[2]: {OS: "Linux"}})
@@ -136,8 +136,8 @@ func TestSyncReportedHostOldGateway(t *testing.T) {
 	if r.b.st.bound != 2 || r.gw.pilots[ids[0]].State != protocol.PilotBound || r.gw.pilots[ids[1]].State != protocol.PilotBound {
 		t.Fatalf("bound %d", r.b.st.bound)
 	}
-	if n := strings.Count(r.logs.String(), "takes no reported host"); n != 1 {
-		t.Errorf("the 404 logged %d times:\n%s", n, r.logs.String())
+	if n := strings.Count(r.logs.String(), "reported host not sent"); n != 2 {
+		t.Errorf("the 404s logged %d times:\n%s", n, r.logs.String())
 	}
 	r.gw.reportedHostSt = 500
 	r.boinc.setJob(ids[2], Job{HasResult: true, ServerState: ServerStateInProgress, User: 8, Host: 11})

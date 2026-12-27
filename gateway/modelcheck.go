@@ -663,7 +663,11 @@ func newModelChecker(cfg ModelCheckConfig, stateDir string, log *slog.Logger) (*
 	}
 	mc.st.Thresholds, mc.st.Withhold, mc.st.NoAnswerFail = mc.th, cfg.Withhold, cfg.NoAnswerFail
 	mc.dirty = true
-	if r := cfg.Replay; r != nil && r.Enabled {
+	if r := cfg.Replay; r != nil && r.Enabled && r.legacyTrusted() {
+		// The removed trusted source meant replays only to the operator's own machines: never move
+		// them to volunteers' nodes without the operator choosing the quorum (removed.go logs the key).
+		log.Warn("model check: replay checks off: the removed trusted source is configured; set model_check.replay.source to quorum to run them")
+	} else if r != nil && r.Enabled {
 		var err error
 		if mc.replay, err = newReplayChecker(*r, mc.th, mc.cover, stateDir, log, mc.now); err != nil {
 			return nil, err
@@ -941,7 +945,7 @@ func (mc *modelChecker) coverFor(n *nodeConn, body map[string]any) map[string]an
 
 // scienceCover is what a science request to n that got no probe cover adds so that it can be replayed
 // (replay.go), nil when nothing: only with the replay checks on, to a node that has passed a check.
-func (mc *modelChecker) scienceCover(g *Gateway, n *nodeConn) map[string]any {
+func (mc *modelChecker) scienceCover(n *nodeConn) map[string]any {
 	if mc == nil || mc.replay == nil || !mc.checks(n) {
 		return nil
 	}
@@ -949,34 +953,11 @@ func (mc *modelChecker) scienceCover(g *Gateway, n *nodeConn) map[string]any {
 	s := mc.st.Nodes[mcKey(n)]
 	passed := s != nil && s.Pass > 0
 	mc.mu.Unlock()
-	return mc.replay.coverFor(n, passed, nodeTrustNow(g, n))
-}
-
-// nodeTrustNow is what decides now whether n may be a trusted replay reference (replay.go), read
-// under g.mu, so that a reload or an accounts change takes effect at once for open connections.
-func nodeTrustNow(g *Gateway, n *nodeConn) nodeTrust {
-	if g == nil {
-		return nodeTrust{}
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return nodeTrustLocked(g, n)
-}
-
-// nodeTrustLocked: n's id is bound to its token (an account node's id is its token's; a config
-// token's node only with that token's node_id in the current config), and its account has not left it
-// unconfirmed. Caller holds g.mu.
-func nodeTrustLocked(g *Gateway, n *nodeConn) nodeTrust {
-	bound := n.account != ""
-	if !bound {
-		tok, ok := g.tokens[n.token]
-		bound = ok && tok.NodeID != "" && tok.NodeID == n.id
-	}
-	return nodeTrust{bound: bound, unconfirmed: n.routing.unconfirmed}
+	return mc.replay.coverFor(n, passed)
 }
 
 // replayCapture keeps a request to n for a replay check if it qualifies (replay.go), nil otherwise.
-func (mc *modelChecker) replayCapture(g *Gateway, n *nodeConn, model string, req *chatReq, reqID string, nb map[string]any, raw []byte) *replayCapture {
+func (mc *modelChecker) replayCapture(n *nodeConn, model string, req *chatReq, reqID string, nb map[string]any, raw []byte) *replayCapture {
 	if mc == nil || mc.replay == nil || req.logprobs {
 		return nil
 	}
@@ -984,7 +965,7 @@ func (mc *modelChecker) replayCapture(g *Gateway, n *nodeConn, model string, req
 	if req.conv != nil {
 		tokens = len(req.conv.ids)
 	}
-	return mc.replay.capture(n, nodeTrustNow(g, n), model, req.class, req.project, reqID, nb, raw, tokens)
+	return mc.replay.capture(n, model, req.class, req.project, reqID, nb, raw, tokens)
 }
 
 // noteFrame counts a request body to a node serving model, as the node gets it, for frameWatch.
@@ -2398,9 +2379,8 @@ func (g *Gateway) mcStart() {
 
 // checkNode is a connected node as the replay checks see it (replay.go): whether it is held.
 type checkNode struct {
-	n     *nodeConn
-	held  bool
-	trust nodeTrust
+	n    *nodeConn
+	held bool
 }
 
 // checkNodes lists the connected nodes by id, with whether each is held.
@@ -2408,7 +2388,7 @@ func checkNodes(g *Gateway) []checkNode {
 	g.mu.Lock()
 	out := make([]checkNode, 0, len(g.node))
 	for _, n := range g.node {
-		out = append(out, checkNode{n: n, held: n.routing.held, trust: nodeTrustLocked(g, n)})
+		out = append(out, checkNode{n: n, held: n.routing.held})
 	}
 	g.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].n.id < out[j].n.id })

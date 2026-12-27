@@ -442,15 +442,6 @@ class Gate(Base):
         self.worker(gate=gate, claim_lock=lock).step()
         self.assertEqual(seen, ["held"])
 
-    def test_a_gateway_without_hold_seconds_is_said_once(self):
-        self.q.add("t1", self.spec())
-        self.q.add("t2", self.spec())
-        self.q.hold_refused = True
-        w = self.worker(hold_s=0)
-        w.step()
-        w.step()
-        self.assertEqual(sum("no hold_seconds" in l for l in w.logs), 1, w.logs)
-
 
 class Stops(Base):
     def run_until_stopped(self, w: W.Worker, running: Path, how="stop"):

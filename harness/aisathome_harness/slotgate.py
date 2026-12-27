@@ -29,9 +29,8 @@ ceiling; the memory gate allowing a session, and a model task queued that this w
 `client.waiting(worker)`, a claim with `waiting` that leases nothing, at most every `waiting_s` seconds (default
 60, the worker's poll; the gateway counts a worker for 5 minutes). Without it the slots online would cap the
 sessions the gateway sees at those they already serve, and no pilot would be asked for while any GPU is online.
-Not when the gate lets the worker claim (the claim says it), nor when it waits for anything else. A gateway from
-before it refuses the field (400, nothing claimed): logged once, asked again after `WAITING_RETRY_S`. Another
-refusal or an unreachable gateway is logged and changes nothing of the gate's answer. A client without `waiting`,
+Not when the gate lets the worker claim (the claim says it), nor when it waits for anything else. A refusal or
+an unreachable gateway is logged (each problem once in a row) and changes nothing of the gate's answer. A client without `waiting`,
 `worker` "" or `waiting_s` None: never said.
 
 No model slots online (`bootstrap`, off by default): before a gateway counted waiting workers it asked for a pilot
@@ -49,9 +48,10 @@ Idle release (`idle_s`): a leased model task counts against the slots only while
       not hold the slot to its end;
   (b) a model request of it is in flight (`live.in_flight` > 0); or
   (c) its last request ended less than `idle_s` seconds ago (`live.updated_at`).
-So a task in a long stretch with no model request (its own checks, say) frees its slot for the next task. A
-gateway that does not report `live.in_flight` leaves every leased task counted: a task is never taken for idle
-without that field. A hard ceiling stays: no new model task while the leased (and held) model tasks reach
+So a task in a long stretch with no model request (its own checks, say) frees its slot for the next task. The
+gateway reports `live` (with `in_flight`) only for a project with a public queue and requests that name their
+task: a project without that leaves every leased task counted, so a task is never taken for idle without the
+field. A hard ceiling stays: no new model task while the leased (and held) model tasks reach
 `max_per_slot` (or `per_slot`, if larger) times the slots. The runner's clock is compared with the gateway's
 `updated_at`. `idle_s` None: every leased model task counts, and no ceiling beyond `per_slot`.
 
@@ -80,12 +80,11 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from .queue import DEFAULT_LEASE_S, error_text, safe_text, waiting_refused
+from .queue import DEFAULT_LEASE_S, error_text, safe_text
 
 STARTUP_S = 300.0              # idle release: a leased task with no model request ended in its lease holds its slot so long
 MAX_PER_SLOT = 2               # idle release: the ceiling of leased model tasks per model slot
 WAITING_S = 60.0               # a worker waiting for a model slot says so at most this often (the gateway counts it 5 min)
-WAITING_RETRY_S = 3600.0       # a gateway that refused `waiting` (an older one) is asked again after this long
 LIVE_STATES = "queued,leased"  # the states the gate and spare_capacity read: the task list is asked for these only
 
 
@@ -120,9 +119,9 @@ def holds_slot(t: dict, now: float, idle_s: float | None, inflight_known: bool =
     """Whether a leased model task (a list entry) holds a model slot at `now` (idle release, see the top). idle_s None:
     always. Else only with a model request in flight, within idle_s of its last one's end, or while it starts up: no
     request of this lease has ended yet (no `live`, or a `live.updated_at` before the lease's `since`, a continued try)
-    and the lease is younger than startup_s. A gateway that does not report `live.in_flight`: always. A task with no
-    `live` at all counts as starting up only when `inflight_known` (some leased task's `live` has `in_flight`, so the
-    gateway counts calls); otherwise always, as an old gateway's."""
+    and the lease is younger than startup_s. A `live` without `in_flight`: always. A task with no `live` at all counts
+    as starting up only when `inflight_known` (some leased task's `live` has `in_flight`, so the gateway counts this
+    project's calls); otherwise always (the gateway counts calls only for a project with a public queue)."""
     if idle_s is None:
         return True
     since = epoch((t.get("lease") or {}).get("since"))
@@ -132,9 +131,9 @@ def holds_slot(t: dict, now: float, idle_s: float | None, inflight_known: bool =
 
     live = t.get("live")
     if not isinstance(live, dict):
-        return starting() if inflight_known else True   # no request ended yet; an old gateway: always
+        return starting() if inflight_known else True   # no request ended yet; calls not counted: always
     if "in_flight" not in live:
-        return True                     # a gateway without the in-flight count
+        return True                     # a record without the in-flight count
     try:
         if int(live.get("in_flight") or 0) > 0:
             return True
@@ -217,7 +216,7 @@ class MemoryGate:
 
 def claim_key(t: dict) -> tuple:
     """A queued task's place in the gateway's claim order (gateway/tasks_priority.go): requeued first, then its
-    campaign's `priority` (higher first; a gateway from before priorities lists none: 0, the old order), then
+    campaign's `priority` (higher first; none listed: 0), then
     `order` (lower first), then creation (`seq`)."""
     return (not t.get("requeued"), -int(t.get("priority") or 0), int(t.get("order") or 0), int(t.get("seq") or 0))
 
@@ -255,7 +254,6 @@ class SlotGate:
         self.skip: dict[str, float] = {}
         self.waiting_s = waiting_s
         self.waited_at: float | None = None      # when this worker last said it waits (clock.time())
-        self.waiting_off_until = 0.0             # the gateway refused `waiting` (an older one): not before this
         self._waiting_said = ""                  # the last waiting problem logged (each said once in a row)
 
     def __call__(self) -> str | None:
@@ -319,14 +317,13 @@ class SlotGate:
     def _say_waiting(self, now: float):
         """Tell the gateway this worker waits for a model slot (see the top), at most every `waiting_s`."""
         say = getattr(self.c, "waiting", None)
-        if say is None or not self.worker or self.waiting_s is None or now < self.waiting_off_until:
+        if say is None or not self.worker or self.waiting_s is None:
             return
         if self.waited_at is not None and now - self.waited_at < self.waiting_s:
             return
         self.waited_at = now
         try:
             code, body = say(self.worker)
-            refused = waiting_refused(code, body)
         except (OSError, ValueError, http.client.HTTPException) as e:
             self._waiting_log(f"gate: could not say this worker waits for a slot (gateway unreachable: {type(e).__name__})")
             return
@@ -335,10 +332,6 @@ class SlotGate:
             return
         if code in (200, 204):
             self._waiting_said = ""
-        elif refused:
-            self.waiting_off_until = now + WAITING_RETRY_S
-            self._waiting_log("gate: the gateway does not count workers waiting for a slot (an older one); its pilot "
-                              f"demand sees only workers that claim; asking again in {WAITING_RETRY_S / 60:.0f} min")
         else:
             self._waiting_log(f"gate: saying this worker waits for a slot: HTTP {code} {safe_text(error_text(body), 200)}")
 

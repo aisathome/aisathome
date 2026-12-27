@@ -397,8 +397,8 @@ prompt text.
 ## Replay checks (`model_check.replay`)
 
 The probes show that the right model was reachable when probed, not that it wrote the other answers.
-A replay check takes a science request a node really served and sends it again to a reference node
-serving the same model, then compares the two answers (`gateway/replay.go`).
+A replay check takes a science request a node really served and sends it again to other volunteers'
+nodes serving the same model, then compares the answers (`gateway/replay.go`).
 
 - **What is replayed.** Only science requests (a project's key), and only those that already asked for
   the top 20 probabilities as cover, so the gateway has the node's own probabilities for the first
@@ -407,8 +407,7 @@ serving the same model, then compares the two answers (`gateway/replay.go`).
   `cover_share`) to nodes that have passed a model check. Raise it for science (up to 1) so that enough
   requests qualify. People's chat, agent and API requests are **never** replayed: their prompts must not
   reach a second machine. The checked node gets **no extra request**, and its credit is as for any
-  answer: a replay changes it only through `withhold` (below). A trusted node (below) is never checked,
-  and its requests are never kept.
+  answer: a replay changes it only through `withhold` (below).
 - **What is kept, and for how long.** The request as the node got it, after the gateway's filters, with
   the answer's first 33 positions. It is kept in memory only: at most 4 per node and 64 MiB in all
   (requests and positions together), for at most 10 minutes. It is never written to disk or logged. A prompt over `max_context_tokens` (default
@@ -441,14 +440,8 @@ serving the same model, then compares the two answers (`gateway/replay.go`).
   so a host whose pilot failed stays at times 3 across its pilots.
 
   A due replay takes one of the node's kept requests at random.
-- **The reference.** With the `quorum` source (the default), `quorum_k` other volunteers' nodes, paid
-  credit for each replay as for an answer ("A quorum of volunteers' nodes" below). With the `trusted`
-  source, one of `trusted_nodes` or the nodes of `trusted_accounts`: the operator's own machines, never
-  a pilot, a node without an account, or a volunteer's node. A trusted node is identified by its token,
-  never by the id it announces: an account node (whose id is its token's), or a config token's node with
-  `node_id`. A linked node its account has not confirmed as its own ("This is my machine") is never
-  trusted. Trust is read each time it is used, so a reload that removes a `node_id`, or a node becoming
-  unconfirmed, ends it for open connections at once. The emergency own-only switch stops replays as it
+- **The reference.** A quorum: `quorum_k` other volunteers' nodes, paid credit for each replay as for
+  an answer ("A quorum of volunteers' nodes" below). The emergency own-only switch stops replays as it
   stops science on strangers' nodes, checked for each replay as its slot is taken. A reference must
   serve the same model name, which means the same tier: a reference never crosses tiers, and a model
   without enough references is never replayed. A replay takes only a free slot that no waiting request
@@ -509,12 +502,15 @@ serving the same model, then compares the two answers (`gateway/replay.go`).
 }
 ```
 
-`source` is `quorum` (the default) or `trusted`, for all models or per model in `models`
-(`{"qwen3.8-27b-q3": {"source": "trusted"}}`); `trusted` needs `trusted_nodes` or `trusted_accounts`.
+`source` is `quorum`, the default and the only source, for all models or per model in `models`. The
+removed trusted-node source (`"source": "trusted"`, also per model, `trusted_nodes` and
+`trusted_accounts`) is accepted and ignored, named once in the log like the other fields removed with
+trusted nodes. While `"source": "trusted"` is set, the replay checks stay off with a warning: they
+move to volunteers' nodes only when the operator sets the source to `quorum`.
 
-### A quorum of volunteers' nodes (`quorum`, the default)
+### A quorum of volunteers' nodes (`quorum`)
 
-The reference is a **quorum** of untrusted nodes: `"source": "quorum"`, with `quorum_k` replays
+The reference is a **quorum** of other nodes: `"source": "quorum"`, with `quorum_k` replays
 (2 to 6, default 2: three opinions with the served answer). Selection and judgement are in
 `gateway/replay_source.go`, the credit in `gateway/replay.go`.
 
@@ -523,7 +519,7 @@ The reference is a **quorum** of untrusted nodes: `"source": "quorum"`, with `qu
   IPv6 /48) than the checked node and each other, and only a node the replayed request itself could
   have gone to (its route: a node without an account only once admitted, a node in probation only as
   the project allows for requests with tools, the operator's and the requester's limits), checked again
-  as each replay goes out. Trusted nodes are not used. Each replay takes only a free slot, as above;
+  as each replay goes out. Each replay takes only a free slot, as above;
   the `quorum_k` replays go out at once.
 - **Judgement.** Every answer is compared with every other: the served answer by the sampled rule, two
   replays (both greedy) by the margin rule, both ways, since the KL and the margin are directional and
@@ -585,11 +581,9 @@ of its own keeps the one nearest its build.
 | Reference | Recorded on | Status |
 |---|---|---|
 | `qwen3.8-27b-iq4xs-b12774-rtx4090` | big tier file, llama.cpp b12774 (`1715275`, upstream's v1.1.0; the release dry run's bundle, its own llama-server), RTX 4090 (rented, 300 W limit), 1 x 196608, q4_0 KV, speculation off, 2026-11-29 | the default for b12774 and newer engines. On the recording machine a second plain run matched it exactly (largest group 0.0000), a run with MTP passed it (largest group 0.0009, no confident flip), and the same b12774 engine passed the b12342 reference (largest group 0.0017, 1 confident flip; the limits are 0.0085 and 2) |
-| `qwen3.8-27b-iq4xs-b12342-rtx4090` | big tier file, llama.cpp b12342 (`0fb8f15`, the node v0.6 engine, the node's own build), RTX 4090, 1 x 196608, q4_0 KV, speculation off, 2026-11-15 | the default for b12342 engines, kept while nodes run that build. On the recording machine a second plain run matched it exactly and a run with MTP passed it (largest group 0.0009, no confident flip) |
-| `qwen3.8-27b-iq4xs-b11146-rtx4090` | big tier file, llama.cpp b11146 (`7fe450e`, the node v0.4 engine), RTX 4090, 1 x 196608, q4_0 KV, 2026-10-23 | the reference the limits were set against; kept for older engines. b12342 passes it, plain and with MTP (largest group 0.0032, no confident flip) |
+| `qwen3.8-27b-iq4xs-b12342-rtx4090` | big tier file, llama.cpp b12342 (`0fb8f15`, the node v0.6 engine, the node's own build), RTX 4090, 1 x 196608, q4_0 KV, speculation off, 2026-11-15 | the default for b12342 and older engines, and staging's public stand-in for the big tier's secret and admission sets. On the recording machine a second plain run matched it exactly and a run with MTP passed it (largest group 0.0009, no confident flip) |
 | `qwen3.8-27b-q3kxl-b12774-rtx4090` | standard tier file, llama.cpp b12774 (`1715275`; the release dry run's bundle, its own llama-server), RTX 4090 (rented, 300 W limit), 1 x 81920, q4_0 KV, speculation off, 2026-11-29 | the default for standard-tier engines from b12774 on. Recorded on a 4090, not on a 16 GB card (the tier's class), because a built-in needs the release's bundle: an RTX 5070 Ti's b12774 run passes it (largest group 0.0023, no confident flip), but that run used the bench's local build of the same tag, not the release bundle. A 16 GB card's recording with a release bundle can replace it at a later release. On the recording machine a second plain run matched it exactly (0.0000), and the same engine passed the b12323 reference (largest group 0.0065, 1 confident flip) |
 | `qwen3.8-27b-q3kxl-b12323-rtx4060ti` | standard tier file, llama.cpp b12323 (`93cf736`, the node v0.5.0 bundle's own llama-server), RTX 4060 Ti 16 GB (rented), 1 x 81920, q4_0 KV, speculation off, 2026-11-22 | the default for standard-tier engines on b12323 and b12342; staging's public stand-in for the standard tier's secret and admission sets |
-| `qwen3.8-27b-q3kxl-b11146-rtx4090` | standard tier file, llama.cpp b11146, RTX 4090, 1 x 131072, q4_0 KV, 2026-10-11 | provisional: no honest standard-tier node on another card compared yet |
 
 A new llama.cpp build moves the logprobs about as much as another GPU type does, and the two
 add up, so **record a reference on the release's build**.

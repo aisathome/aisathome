@@ -64,8 +64,8 @@ const (
 )
 
 // BanNotices hands the gateway the address of each user it lists, once, at most banNoticesPerPass a
-// pass: a notice the gateway settled meanwhile (404) is done. A gateway from before ban notices (404 on
-// the list) has none. Addresses go only over https, or plain http to the same machine.
+// pass: a notice the gateway settled meanwhile (404) is done. Addresses go only over https, or plain http
+// to the same machine.
 func (b *Bridge) BanNotices(ctx context.Context) error {
 	addrs, ok := b.store.(Addresses)
 	if !ok {
@@ -76,9 +76,6 @@ func (b *Bridge) BanNotices(ctx context.Context) error {
 		return nil
 	}
 	list, err := b.gw.BanNotices(ctx)
-	if statusOf(err) == http.StatusNotFound {
-		return nil
-	}
 	if err != nil {
 		return err
 	}

@@ -9,8 +9,7 @@
 // It is one call after the bind, best effort: a failure is logged and not tried again, and never holds up
 // the bind or the rest of the pass. The pass's binds are reported at its end, all within reportHostWithin:
 // a stalled database or gateway holds up the next pass by that much at most, and the pilots not reached in
-// time go without. A gateway before the call answers 404, which changes nothing (logged
-// once). The reads need SELECT on host (id, os_name, os_version, serialnum, misc), app_version (id,
+// time go without. The reads need SELECT on host (id, os_name, os_version, serialnum, misc), app_version (id,
 // platformid, plan_class, version_num) and platform (id, name); a login without it fails each read, which
 // is logged as a warning once and at debug level after.
 //
@@ -83,14 +82,7 @@ func (b *Bridge) reportHost(ctx context.Context, pid string) {
 	if h = h.Clean(); !found || h.Empty() {
 		return
 	}
-	switch err := b.gw.ReportHost(ctx, pid, h); {
-	case err == nil:
-	case statusOf(err) == 404:
-		if !b.reportedHost.old {
-			b.reportedHost.old = true
-			b.log.Info("bridge: the gateway takes no reported host (404); pilots are bound without it")
-		}
-	default:
+	if err := b.gw.ReportHost(ctx, pid, h); err != nil {
 		b.log.Warn("bridge: reported host not sent", "pilot", pid, "err", err)
 	}
 }

@@ -70,7 +70,7 @@ site job's). In the browser the headline numbers, the submissions, the trials ta
 list from trial 6 on, the home page's prove2me line and the `/science/` card come from the gateway's
 public campaigns, results and tasks (`/v1/projects/prove2me/campaigns`, `/results`, `/v1/tasks`;
 `src/data/prove2me-records.ts`, drawn by `prove2me-view.ts` for the build and the browser alike), and
-"Working on now" from the project's data document or the newest trial campaign with its tasks, on load
+"Working on now" from the trial campaigns not finished with their tasks, on load
 and every minute; the build's copy stays when they fail. What a task's outcome means (a leaf proved,
 the holes in place, `closed_by`, an outcome in words) lives in `prove2me-outcomes.ts`. Unit tests on
 fixed data are `tests/prove2me-*.test.ts`; the page in a browser against fixed gateway answers is
