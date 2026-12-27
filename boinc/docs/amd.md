@@ -4,9 +4,10 @@ Part of [BOINC pilot app](../README.md).
 
 Released as a normal app version since 1.13; before that only hosts that had chosen test applications
 got it. It is new. One card has passed the speed test in a real task so far: a Radeon Pro VII on Linux,
-18.6 tokens/s against the floor of 12, and it served requests for the whole task. None has passed on
-Windows yet: an RX 9070 XT measured far below the floor there, with part of the engine's memory in the
-machine's RAM while other programs held memory on the card. The installed node (`install.sh`, the Windows
+18.6 tokens/s against the floor of 12, and it served requests for the whole task. AMD cards have since
+passed on Windows too, with validated tasks. One Windows result to know: an RX 9070 XT measured far
+below the floor, with part of the engine's memory in the machine's RAM while other programs held memory
+on the card. The installed node (`install.sh`, the Windows
 installer) still supports NVIDIA cards only.
 
 AMD cards run the same apps, work units and model

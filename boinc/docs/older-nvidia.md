@@ -2,6 +2,9 @@
 
 Part of [BOINC pilot app](../README.md).
 
+Status: released for Linux, where these cards get tasks today. The Windows app versions described
+below are not released yet.
+
 The first CUDA bundle has code for compute capability 8.6, 8.9 and 12.0 only, and a card of another
 generation cannot run it: the engine fails at its first kernel. Cards of compute capability 7.0
 (Tesla V100, TITAN V), 7.5 (TITAN RTX, Quadro RTX, RTX 20, T4) and 8.0 (A100, A30) get their own
