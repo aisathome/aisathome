@@ -116,7 +116,7 @@ func (g *Gateway) dropPilot(connector, id, why string) {
 	g.mu.Lock()
 	n := g.node[id]
 	g.mu.Unlock()
-	if n != nil && n.pilot == id && n.connector == connector {
+	if n != nil && n.pilot == id && n.connector == connector && n.conn != nil { // as in sweepNodes
 		n.conn.Close(websocket.StatusPolicyViolation, why)
 	}
 }
@@ -177,7 +177,9 @@ func (g *Gateway) sweepPilots() {
 	}
 	g.mu.Unlock()
 	for _, n := range late {
-		n.conn.Close(websocket.StatusPolicyViolation, "pilot deadline passed")
+		if n.conn != nil { // as in sweepNodes
+			n.conn.Close(websocket.StatusPolicyViolation, "pilot deadline passed")
+		}
 	}
 	g.sci.pilotsSeen(ids, now)
 }

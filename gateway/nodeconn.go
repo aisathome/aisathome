@@ -703,7 +703,7 @@ func (h *nodeHandshake) accountNodeReadAgain(n *nodeConn) {
 // woken, and the connection is logged and counted.
 func (h *nodeHandshake) connected(n, old *nodeConn, flaps int) {
 	g := h.g
-	if old != nil { // reconnect replaces the stale connection; its close handshake may stall
+	if old != nil && old.conn != nil { // reconnect replaces the stale connection; its close handshake may stall
 		old.conn.Close(websocket.StatusGoingAway, "replaced by new connection")
 	}
 	g.signal() // waiting requests may now find a slot

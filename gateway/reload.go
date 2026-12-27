@@ -129,7 +129,9 @@ func (g *Gateway) Reload(cfg Config) error {
 	g.signal() // a node may serve more requests now
 	for _, n := range revoked {
 		g.log.Info("node token revoked, disconnecting", "node", n.id)
-		n.conn.Close(websocket.StatusPolicyViolation, "node token revoked")
+		if n.conn != nil { // as in sweepNodes
+			n.conn.Close(websocket.StatusPolicyViolation, "node token revoked")
+		}
 	}
 	return nil
 }
