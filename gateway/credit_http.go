@@ -53,7 +53,7 @@ type exportFile struct {
 // into its record, which applies its caps (the ledger gets it once, when final: pilot_ledger.go); any
 // other node's into the ledger. Nothing for a node without an account (anon.go), a test node
 // (AccountNode.Test), or for a self-served, failed or blocked answer. A test node's answer is recorded
-// with credit 0 and test_node, so no statistic counts its credit; the checks ran on it as on any answer.
+// with no credit and test_node, so no statistic counts its credit; the checks ran on it as on any answer.
 func (g *Gateway) grantCredit(n *nodeConn, rec *usageRecord) {
 	if n.anon {
 		rec.Credit = 0

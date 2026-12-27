@@ -678,7 +678,7 @@ func TestTestNodeEarnsNoCredit(t *testing.T) {
 }
 
 // The mark is kept in the accounts file: a store opened afresh (a restart) reads it, reason and time.
-// Pilots, unknown nodes and reasons with control characters are refused.
+// Pilots, unknown nodes and reasons with control characters are refused; a marked node is not revoked.
 func TestTestNodeSurvivesRestart(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "a.json")
@@ -711,6 +711,9 @@ func TestTestNodeSurvivesRestart(t *testing.T) {
 	if got := test(again); got == nil || *got != (NodeTest{At: at, Reason: "dev build"}) {
 		t.Fatalf("after a restart: %+v", got)
 	}
+	if err := again.RevokeNode("gh:1", id); err == nil || !strings.Contains(err.Error(), "test node") {
+		t.Errorf("revoking a marked node: %v", err)
+	}
 	if _, err := again.SetTestNode(id, false, "", at); err != nil {
 		t.Fatal(err)
 	}
@@ -719,6 +722,9 @@ func TestTestNodeSurvivesRestart(t *testing.T) {
 	}
 	if _, err := again.SetTestNode(id, false, "", at); err == nil {
 		t.Error("clearing a node that is no test node accepted")
+	}
+	if err := again.RevokeNode("gh:1", id); err != nil {
+		t.Errorf("revoking after the mark is cleared: %v", err)
 	}
 }
 
