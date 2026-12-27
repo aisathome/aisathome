@@ -347,9 +347,19 @@ def test_project_inc_invitation_code_only_when_required(invite):
 def test_project_inc_anti_spam_for_open_sign_up():
     inc = render("project.inc.j2")
     for line in ("define('TEAM_CREATE_NEED_CREDIT', true);", "define('POST_MAX_LINKS', 3);",
-                 "define('NEED_CREDIT_TO_POST_EXCEPT_HELP', true);", 'define("USE_STOPFORUMSPAM", true);',
-                 'define("DISABLE_PROFILES", true);'):
+                 "define('NEED_CREDIT_TO_POST_EXCEPT_HELP', true);", 'define("DISABLE_PROFILES", true);'):
         assert line in inc, line
+
+
+def test_project_inc_sends_no_applicant_data_to_stopforumspam():
+    # On, BOINC's is_valid_email_sfs() (html/inc/email.inc, 1.6.3) sends the email and IP address of each sign-up
+    # and address change to stopforumspam.com; the privacy notice names no such recipient.
+    # Every line that names the flag outside a comment is the one plain define, so neither a second live define
+    # nor a define kept only inside a /* */ block passes.
+    code = re.sub(r"/\*.*?\*/", "", render("project.inc.j2"), flags=re.S)
+    named = [l.strip() for l in code.splitlines()
+             if "USE_STOPFORUMSPAM" in l.upper() and not l.lstrip().startswith("//")]
+    assert named == ['define("USE_STOPFORUMSPAM", false);'], named
 
 
 def test_project_inc_sign_up_functions():
