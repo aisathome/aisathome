@@ -104,7 +104,7 @@ example with a second account; that is one reason it stays recognition only.
 
 ## BOINC crunchers
 
-On our [BOINC project](/node/boinc/), a task is a **pilot**: it runs the model on your GPU for up to 4 hours
+On our [BOINC project](/node/boinc/), a task is a **pilot**: it runs the model on your GPU for about 4 hours
 and answers requests from the network. Credit works as above, with a few differences.
 
 ### Why does a task show 0 credit?
@@ -126,6 +126,15 @@ grants the gateway's final number for it to the BOINC computer and account it ra
 the task shows that credit as granted. A task that served nothing, or whose credit was withheld,
 gets nothing. BOINC still lowers the computer's daily task limit for the missed deadline, as it
 does for any task not reported in time.
+
+### What if a task fails or I abort it?
+
+If a task crashes, or you abort it, after its pilot served answers, BOINC shows it as "Error
+while computing" or "Aborted". You still get the credit for what it served: once that credit is
+final, the project grants the gateway's final number for it to the BOINC computer and account it
+ran on, once, and the task shows that credit as granted while it keeps its error status. A task
+that served nothing, or whose credit was withheld, gets nothing. BOINC still counts the error
+against the computer's daily task limit, as it does for any failed task.
 
 ### Is BOINC credit the same as the site's credit?
 
@@ -151,10 +160,12 @@ pilot's answers never also count as a node's. Credit that was withheld adds noth
   with this site's own number, not BOINC's host id.
 - **Counted when final.** It counts on the day it becomes final, like BOINC's credit on the day
   a task is validated.
-- **The site can show a little more than BOINC.** BOINC grants credit for a task that came
-  back successfully, or that your computer never reported ([above](#what-if-my-computer-never-reports-a-task)).
-  If a task fails on your computer after it served answers, BOINC grants nothing for it, but the
-  answers were delivered, so this site still counts them.
+- **The site and BOINC count the same work.** BOINC grants a pilot's credit for a task that came
+  back successfully, that your computer never reported
+  ([above](#what-if-my-computer-never-reports-a-task)), or that failed or was aborted after it
+  served answers ([above](#what-if-a-task-fails-or-i-abort-it)). The two can still differ for a
+  while: BOINC grants a little after the credit is final here, and a task whose deadline passed
+  more than 14 days ago is no longer granted in BOINC.
 
 ### What runs on my machine?
 

@@ -106,8 +106,9 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   leaderboard shows it within a minute or two, `/stats/` at its next hourly rebuild. The same consent applies as for nodes: on the leaderboard and in `/stats/` only with
   a username. The site counts the gateway's final number; BOINC grants it for a result that came
   back, and, with the bridge's `grant_unreported`, for one its host never reported (it timed out or
-  the client detached: `boinc/docs/bridge.md`, "The bridge"); a task that failed on the host after serving
-  gets nothing there.
+  the client detached) or reported as failed (the task crashed or was aborted after it served):
+  `boinc/docs/bridge.md`, "The bridge". A task that served nothing, or whose credit the gateway
+  withheld, gets nothing there, whatever its outcome.
 - **BOINC hosts.** Each connector host (BOINC host id) an account's pilots ran on is one host of the
   account in the ledger (`pilot_hosts` in `credit.json`, keyed `<connector>:<host id>:<account>`)
   and in `host.gz`, with the ledger's own number like a node, never BOINC's host id.

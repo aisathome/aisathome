@@ -16,9 +16,9 @@
 //   - credit: once the gateway's credit for a finished pilot is final (it holds it for hours), it
 //     writes it into a file and runs the project's validator on that work unit, which reads it
 //     (BOINC grants it as the result's credit); a result its host never reported (it timed out, or
-//     the client detached) gets the pilot's final credit through the pilot app's grant program
-//     instead, when the gateway counted the pilot's work and the pilot ran for that host and user
-//     (creditUnreported);
+//     the client detached) or reported as failed (the task crashed or was aborted after it served)
+//     gets the pilot's final credit through the pilot app's grant program instead, when the gateway
+//     counted the pilot's work and the pilot ran for that host and user (creditUnreported);
 //   - people's requests: "Run on BOINC" makes a BOINC user with create_account.php and answers
 //     its id and weak (attach-only) key from am_get_info.php (an address that has a user already is
 //     refused with the reason "email_taken"); a claim looks the user up by the account key the person
@@ -72,8 +72,8 @@ const (
 	// validateRetry: the validator runs on the same work unit at most this often (its result still
 	// waits on the next pass only if the run failed).
 	validateRetry = 10 * time.Minute
-	// unreportedWindow: a result its host never reported is looked at for a grant until this long
-	// after its deadline (a bridge stopped for days still grants it).
+	// unreportedWindow: a result its host never reported, or reported as failed, is looked at for a
+	// grant until this long after its deadline (a bridge stopped for days still grants it).
 	unreportedWindow = 14 * 24 * time.Hour
 	// unreportedRecheck: such a result the gateway gave nothing to grant for (withheld, 0, another
 	// host's pilot) is asked about again only this often.
@@ -126,7 +126,7 @@ type counters struct {
 	created, cancelled, bound, reported, answered, credited, validated, stuck, errors int
 	held                                                                              int // pilots the gateway ended at their bind: their BOINC host or user is held
 	withheld                                                                          int // credit files that say "withheld" (the validator marks those results invalid)
-	unreported                                                                        int // results their host never reported, granted their pilot's credit
+	unreported                                                                        int // results never reported or failed on their host, granted their pilot's credit
 	banNotices                                                                        int // ban notices handed to the gateway
 	wanted                                                                            int
 	open                                                                              map[string]int
@@ -683,9 +683,10 @@ func (b *Bridge) Credit(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// creditUnreported grants the final credit of pilots whose result their host never reported: BOINC
-// timed it out (the computer went away before its client reported: it died, or was rebooted into
-// another system) or saw the client detach. BOINC's validator never looks at such a result, so the
+// creditUnreported grants the final credit of pilots whose result did not come back as a success:
+// BOINC timed it out (the computer went away before its client reported: it died, or was rebooted
+// into another system), saw the client detach, or got it reported as failed (the task crashed, or
+// was aborted, after the pilot served). BOINC's validator never looks at such a result, so the
 // pilot app's grant program (boinc/validator, pilot_grant_unreported) grants it through BOINC's own
 // credit code (the host's, user's and team's totals and averages, which the statistics export
 // carries), once, and marks the result valid. Only when the gateway's credit is final, more than 0
@@ -721,8 +722,8 @@ func (b *Bridge) creditUnreported(ctx context.Context, now time.Time, waiting ma
 	return errors.Join(errs...)
 }
 
-// grantUnreported asks the gateway for one never-reported result's pilot and, when it has credit to
-// grant, runs the grant program on it, at most every validateRetry and within the pass's
+// grantUnreported asks the gateway for one never-reported or failed result's pilot and, when it has
+// credit to grant, runs the grant program on it, at most every validateRetry and within the pass's
 // validateBudget. Never on a claimed result: the program claims a result before it grants, so a
 // claimed one that is not valid was interrupted, and running again could grant twice. Whether a run
 // granted is read from the database, not from its exit status.
@@ -769,7 +770,7 @@ func (b *Bridge) grantUnreported(ctx context.Context, row Unreported, now time.T
 	}
 	if c.Withheld != "" || v == 0 {
 		b.creditNext[name] = now.Add(unreportedRecheck)
-		b.log.Info("result never reported; nothing to grant", "pilot", name, "credit", v, "withheld", c.Withheld)
+		b.log.Info(row.what()+"; nothing to grant", "pilot", name, "credit", v, "withheld", c.Withheld)
 		return nil
 	}
 	p, err := b.gw.Pilot(ctx, name)
@@ -780,7 +781,7 @@ func (b *Bridge) grantUnreported(ctx context.Context, row Unreported, now time.T
 	host, user := strconv.FormatInt(row.Host, 10), strconv.FormatInt(row.User, 10)
 	if p.Bound == nil || row.Host <= 0 || row.User <= 0 || p.Host != host || p.User != user {
 		b.creditNext[name] = now.Add(unreportedRecheck)
-		b.log.Warn("result never reported, and its pilot was not bound to the result's BOINC host and user; nothing granted",
+		b.log.Warn(row.what()+", and its pilot was not bound to the result's BOINC host and user; nothing granted",
 			"pilot", name, "boinc_host", row.Host, "boinc_user", row.User, "pilot_host", p.Host, "pilot_user", p.User)
 		return nil
 	}
@@ -792,7 +793,7 @@ func (b *Bridge) grantUnreported(ctx context.Context, row Unreported, now time.T
 	if app == "" {
 		app = b.cfg.tiers()[0].App
 	}
-	out, err := b.tools.GrantUnreported(ctx, row.ResultID, app, v)
+	out, err := b.tools.GrantUnreported(ctx, row.ResultID, row.Host, app, v)
 	jobs, jerr := b.store.Jobs(ctx, []string{name})
 	if jerr != nil {
 		return errors.Join(fmt.Errorf("grant %s: %w", name, jerr), err)
@@ -805,7 +806,7 @@ func (b *Bridge) grantUnreported(ctx context.Context, row Unreported, now time.T
 		}
 		delete(b.creditNext, name)
 		b.st.unreported++
-		b.log.Info("result never reported; its pilot's credit granted", "pilot", name, "credit", v,
+		b.log.Info(row.what()+"; its pilot's credit granted", "pilot", name, "credit", v,
 			"boinc_host", row.Host, "boinc_user", row.User)
 		return nil
 	case ok && j.Claimed:

@@ -50,38 +50,53 @@ start the stock validator daemon for the pilot app.
 - A second result of a work unit (there should never be one) is invalid, so a pilot never earns
   twice.
 
-### Results never reported (`pilot_grant_unreported`)
+### Results never reported, or failed (`pilot_grant_unreported`)
 
-BOINC's validator framework looks only at results that came back. When a host goes away after its
-pilot served (the computer died, was rebooted into another system, or its client detached), the
-transitioner times the result out at its deadline (outcome no reply; the client's detach: client
-detached), errors the work unit for lack of another result, and BOINC grants nothing, although the
-gateway counted the work. `pilot_grant_unreported`, built beside the validator, grants such a result
-the gateway's final credit. The bridge runs it on one result:
+BOINC's validator framework looks only at results that came back as a success. When a host goes
+away after its pilot served (the computer died, was rebooted into another system, or its client
+detached), the transitioner times the result out at its deadline (outcome no reply; the client's
+detach: client detached), errors the work unit for lack of another result, and BOINC grants nothing,
+although the gateway counted the work. The same holds when the task ends on the host without a
+success after its pilot served (it crashed, the volunteer aborted it, or the project cancelled it):
+the client reports it, and the scheduler writes the result as a client error and, in the same step,
+as invalid (`sched/sched_result.cpp`, `handle_results`). `pilot_grant_unreported`, built beside the
+validator, grants such a result the gateway's final credit. The bridge runs it on one result:
 
 ```sh
-pilot_grant_unreported --app pilot --result_id N --credit 123.25 --max_granted_credit 150000
+pilot_grant_unreported --app pilot --result_id N --host_id H --credit 123.25 --max_granted_credit 150000
 ```
+
+`H` is the BOINC host the bridge checked the pilot against: BOINC moves a result to another host of
+the same user that reports it late, and the program takes the result only while it is still `H`'s.
 
 - **BOINC's own credit path.** It grants with BOINC's `grant_credit` (and `grant_credit_by_app`
   with `<credit_by_app>`), as the framework does for a valid result: the host's, user's and team's
   total and recent average credit, so `db_dump`'s statistics export and the sites that read it
   count it as any other credit. The result is then valid with that granted credit (its status stays
-  "Timed out - no response" or "Abandoned"); the work unit stays as the transitioner left it. The
-  host keeps what BOINC's timeout did to it (its daily quota lowered, its run of valid results
-  reset): it did not report. The bridge itself still never writes the database.
+  "Timed out - no response", "Abandoned", or the error BOINC showed, "Error while computing" or
+  "Aborted"); the work unit stays as the transitioner left it. The host keeps what BOINC's timeout
+  or the error did to it (its daily quota lowered, its run of valid results reset): it did not
+  finish the task. The bridge itself still never writes the database.
+- **Two states, nothing else.** It takes a result that is over with no reply or detached and not
+  validated, or over with a client error and invalid. A result that came back as a success is never
+  taken, whatever its validate state: one the validator marked invalid for withheld credit stays
+  invalid, and credit the gateway withholds or still holds is never passed to the program at all.
 - **At most once.** It claims the result first in one conditional statement (`result.opaque` 0 to 1,
-  only while it is over with no reply or detached, not validated and granted nothing), then grants,
-  then writes the result. A second run, or one after a late report, finds it claimed or changed and
-  grants nothing. A client that reports the task after the grant: BOINC's scheduler takes the late
-  result and writes it as a success, keeping its validate state (valid) and granted credit, and the
+  only while it is in one of those two states and granted nothing), then grants, then writes the
+  result. A second run, or one after a late report, finds it claimed or changed and grants nothing.
+  A client that reports a timed-out task after the grant: BOINC's scheduler takes the late result
+  and writes it as a success, keeping its validate state (valid) and granted credit, and the
   transitioner never asks for validation again (the work unit has an error); a validator run on it
-  anyway finds it claimed. A run killed after the claim leaves it claimed and not valid, which the
-  bridge reports for a person and never runs again.
-- **Refused**, changing nothing: a result that came back, was validated, granted or claimed; of
-  another app; of a work unit that is not a pilot's or has more than one result; one whose host now
-  belongs to another user than the result's (`grant_credit` credits the host's user); and a credit
-  that is not more than 0. The credit is capped by `--max_granted_credit`.
+  anyway finds it claimed. A late report of a failure makes the paid result invalid again, with
+  its credit and claim kept: the program refuses it for its credit, and the bridge does not list a
+  result with granted credit. A result reported as failed is never reported again: the scheduler
+  ignores a second report of it. A run killed after the claim leaves it claimed and not valid, which
+  the bridge reports for a person and never runs again.
+- **Refused**, changing nothing: a result that came back as a success, was validated, granted or
+  claimed; of another app; of another host than `--host_id`; of a work unit that is not a pilot's
+  or has more than one result; one whose host now belongs to another user than the result's
+  (`grant_credit` credits the host's user); and a credit that is not more than 0. The credit is
+  capped by `--max_granted_credit`.
 
 The alternatives were worse: the bridge writing the totals itself would make it a database writer
 and copy BOINC's averaging; turning the result into a success so that the validator takes it would

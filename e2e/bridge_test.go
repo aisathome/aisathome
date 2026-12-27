@@ -90,7 +90,8 @@ func (s *boincSim) AwaitingCredit(_ context.Context, after int64, _ int) ([]brid
 	return out, nil
 }
 
-// Unreported: results over with no reply (or the client detached), not validated.
+// Unreported: results over with no reply (or the client detached), not validated, or over with a
+// client error and invalid (as BOINC writes a result its host reported as failed).
 func (s *boincSim) Unreported(_ context.Context, _ time.Time, after int64, _ int) ([]bridge.Unreported, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -99,10 +100,12 @@ func (s *boincSim) Unreported(_ context.Context, _ time.Time, after int64, _ int
 	}
 	var out []bridge.Unreported
 	for n, j := range s.jobs {
-		if j.ServerState == bridge.ServerStateOver && (j.Outcome == bridge.OutcomeNoReply || j.Outcome == bridge.OutcomeClientDetached) &&
-			j.ValidateState == bridge.ValidateStateInit {
+		gone := (j.Outcome == bridge.OutcomeNoReply || j.Outcome == bridge.OutcomeClientDetached) &&
+			j.ValidateState == bridge.ValidateStateInit
+		failed := j.Outcome == bridge.OutcomeClientError && j.ValidateState == bridge.ValidateStateInvalid
+		if j.ServerState == bridge.ServerStateOver && (gone || failed) {
 			out = append(out, bridge.Unreported{ResultID: s.ids[n] + 1000, WorkunitID: s.ids[n], Name: n, App: j.App,
-				Host: j.Host, User: j.User, Claimed: j.Claimed})
+				Host: j.Host, User: j.User, Claimed: j.Claimed, Failed: failed})
 		}
 	}
 	return out, nil
@@ -110,11 +113,11 @@ func (s *boincSim) Unreported(_ context.Context, _ time.Time, after int64, _ int
 
 // GrantUnreported is the grant program (boinc/validator, pilot_grant_unreported): once per result,
 // valid with the credit.
-func (s *boincSim) GrantUnreported(_ context.Context, id int64, _ string, credit float64) (string, error) {
+func (s *boincSim) GrantUnreported(_ context.Context, id, host int64, _ string, credit float64) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for n, i := range s.ids {
-		if j := s.jobs[n]; i+1000 == id && !j.Claimed {
+		if j := s.jobs[n]; i+1000 == id && !j.Claimed && j.Host == host {
 			j.ValidateState, j.Claimed = bridge.ValidateStateValid, true
 			s.jobs[n] = j
 			if s.granted == nil {
@@ -521,6 +524,27 @@ func TestBridgeEndToEnd(t *testing.T) {
 // through the grant program, once; a pilot that served nothing gets nothing.
 func TestBridgeUnreportedPilotEndToEnd(t *testing.T) {
 	t.Parallel()
+	// BOINC's deadline, two days on: the transitioner times the result out.
+	bridgePilotGoneEndToEnd(t, 48*time.Hour, bridge.Job{App: "pilot", HasResult: true, ServerState: bridge.ServerStateOver,
+		Outcome: bridge.OutcomeNoReply, User: 5, Host: 11, ErrorMask: 8}, "reported: expired")
+}
+
+// TestBridgeFailedPilotEndToEnd: a pilot serves science, then its task ends on the computer without
+// a success (it crashed, or the volunteer aborted it), and the client reports that. BOINC writes the
+// result as a client error, invalid, and its validator never looks at it; the bridge reports the
+// error, which ends the pilot, and grants the gateway's final credit for what it served through the
+// grant program, once, when the gateway's hold has passed.
+func TestBridgeFailedPilotEndToEnd(t *testing.T) {
+	t.Parallel()
+	bridgePilotGoneEndToEnd(t, time.Minute, bridge.Job{App: "pilot", HasResult: true, ServerState: bridge.ServerStateOver,
+		Outcome: bridge.OutcomeClientError, ValidateState: bridge.ValidateStateInvalid, User: 5, Host: 11, ErrorMask: 8},
+		"reported: error")
+}
+
+// bridgePilotGoneEndToEnd: a pilot serves and leaves; after the time until, BOINC holds its result
+// as over (no reply, or failed on the host); the bridge reports it, which ends the pilot with
+// endReason, and grants the gateway's final credit once, and not before it is final.
+func bridgePilotGoneEndToEnd(t *testing.T, until time.Duration, over bridge.Job, endReason string) {
 	clk := &e2eClock{}
 	a := newAcctRigNodes(t, 100, nil, func(c *gateway.Config) {
 		c.Projects = []gateway.Project{{ID: "lab", KeySHA256: []string{sha(pilotSciKey)}, AgentOK: true, PilotProbationOK: true}}
@@ -579,18 +603,26 @@ func TestBridgeUnreportedPilotEndToEnd(t *testing.T) {
 	if len(sim.granted) != 0 {
 		t.Fatalf("granted while the result is in progress: %v", sim.granted)
 	}
-	// BOINC's deadline, two days on: the transitioner times the result out.
-	clk.add(48 * time.Hour)
-	sim.setJob(id, bridge.Job{App: "pilot", HasResult: true, ServerState: bridge.ServerStateOver, Outcome: bridge.OutcomeNoReply,
-		User: 5, Host: 11, ErrorMask: 8})
+	clk.add(until)
+	sim.setJob(id, over)
 	if err := b.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if p := a.pilotRecord(t, id); p["state"] != gateway.PilotEnded || p["end_reason"] != "reported: expired" {
-		t.Fatalf("after the timeout: %v", p)
+	if p := a.pilotRecord(t, id); p["state"] != gateway.PilotEnded || p["end_reason"] != endReason {
+		t.Fatalf("after the result was over: %v", p)
 	}
 	if err := b.Credit(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if until < 24*time.Hour {
+		// The gateway holds a pilot's credit for a day after its end: nothing before that.
+		if len(sim.granted) != 0 {
+			t.Fatalf("granted before the credit was final: %v", sim.granted)
+		}
+		clk.add(25 * time.Hour)
+		if err := b.Credit(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	want := a.pilotRecord(t, id)["credit"].(float64)
 	if want <= 0 || len(sim.granted) != 1 || sim.granted[id] != want || len(sim.valid) != 0 {

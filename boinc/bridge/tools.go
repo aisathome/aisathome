@@ -135,10 +135,10 @@ func (t *ExecTools) Validate(ctx context.Context, workunitID int64, app string) 
 	return tail, nil
 }
 
-// GrantUnreported runs the grant program on one result its host never reported (boinc/validator,
-// pilot_grant_unreported), which grants credit (capped by max_granted_credit) through BOINC's own
-// credit code, once.
-func (t *ExecTools) GrantUnreported(ctx context.Context, resultID int64, app string, credit float64) (string, error) {
+// GrantUnreported runs the grant program on one result its host never reported or reported as failed
+// (boinc/validator, pilot_grant_unreported), which grants credit (capped by max_granted_credit) through BOINC's own
+// credit code, once, and only while the result is still host's.
+func (t *ExecTools) GrantUnreported(ctx context.Context, resultID, host int64, app string, credit float64) (string, error) {
 	if t.cfg.GrantUnreported == "" {
 		return "", errors.New("no grant_unreported configured")
 	}
@@ -148,7 +148,8 @@ func (t *ExecTools) GrantUnreported(ctx context.Context, resultID int64, app str
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, filepath.Join(t.cfg.ProjectDir, t.cfg.GrantUnreported), "--app", app,
-		"--result_id", strconv.FormatInt(resultID, 10), "--credit", strconv.FormatFloat(credit, 'f', -1, 64),
+		"--result_id", strconv.FormatInt(resultID, 10), "--host_id", strconv.FormatInt(host, 10),
+		"--credit", strconv.FormatFloat(credit, 'f', -1, 64),
 		"--max_granted_credit", strconv.FormatFloat(t.cfg.MaxGrantedCredit, 'f', -1, 64))
 	cmd.Dir = t.cfg.ProjectDir
 	out, err := cmd.CombinedOutput()

@@ -26,6 +26,8 @@ func fakeProject(t *testing.T, dirHier string) Config {
 		"cancel_jobs":     logArgs,
 		"pilot_validator": logArgs,
 		"dir_hier_path":   dirHier,
+		// after the others: gofmt aligns a run of keys
+		"pilot_grant_unreported": logArgs,
 	}
 	for name, body := range scripts {
 		if err := os.WriteFile(filepath.Join(dir, "bin", name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
@@ -212,5 +214,27 @@ func TestExecToolsValidate(t *testing.T) {
 	cfg.Validator = ""
 	if _, err := NewExecTools(cfg).Validate(ctx, 1, "pilot"); err == nil {
 		t.Error("ran without a validator")
+	}
+}
+
+// The grant program is given the result, the BOINC host the bridge checked the pilot against, the
+// credit and the cap.
+func TestExecToolsGrantUnreported(t *testing.T) {
+	cfg := fakeProject(t, "")
+	cfg.GrantUnreported, cfg.MaxGrantedCredit = "bin/pilot_grant_unreported", 150000
+	if _, err := NewExecTools(cfg).GrantUnreported(ctx, 4321, 17, "pilot_std", 12.5); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{"--app", "pilot_std", "--result_id", "4321", "--host_id", "17", "--credit", "12.5",
+		"--max_granted_credit", "150000", "--"}, "\n") + "\n"
+	if got := argsLog(t, cfg); got != want {
+		t.Errorf("grant args:\n%s\nwant:\n%s", got, want)
+	}
+	if _, err := NewExecTools(cfg).GrantUnreported(ctx, 1, 17, "-x", 1); err == nil {
+		t.Error("ran the grant program with an odd app name")
+	}
+	cfg.GrantUnreported = ""
+	if _, err := NewExecTools(cfg).GrantUnreported(ctx, 1, 17, "pilot", 1); err == nil {
+		t.Error("ran without a grant program")
 	}
 }

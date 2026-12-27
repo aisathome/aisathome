@@ -90,9 +90,10 @@ type Config struct {
 	MaxGrantedCredit float64 `json:"max_granted_credit,omitempty"`
 	// GrantUnreported, if set, is the pilot app's grant program (boinc/validator,
 	// pilot_grant_unreported), relative to ProjectDir ("bin/pilot_grant_unreported"): the bridge runs
-	// it on a result its host never reported (no reply by the deadline, or the client detached) once
-	// the gateway's credit for that pilot is final, more than 0 and not withheld, and the pilot was
-	// bound to the result's host and user. Without it such a result earns nothing in BOINC.
+	// it on a result its host never reported (no reply by the deadline, or the client detached) or
+	// reported as failed (a client error) once the gateway's credit for that pilot is final, more
+	// than 0 and not withheld, and the pilot was bound to the result's host and user. Without it such
+	// a result earns nothing in BOINC.
 	GrantUnreported string `json:"grant_unreported,omitempty"`
 
 	// WebURL is the project's web root on its own web server, for the stock RPCs
