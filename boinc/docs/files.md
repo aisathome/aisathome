@@ -12,7 +12,7 @@ Part of [BOINC pilot app](../README.md).
 | `app-version.sh` | lays out one app version for a project's `apps/` folder, unsigned |
 | `wrapper/` | builds the app's main program, BOINC's stock wrapper, reproducibly with libzip linked in, and tests it in clean distro images (below); `fetch-windows.sh` fetches BOINC's own Windows wrapper, pinned |
 | `bridge/` | the bridge between the project and a gateway (below) |
-| `validator/` | the pilot app's validator, which grants the bridge's credit, and its grant program for results never reported (below) |
+| `validator/` | the pilot app's validator, which grants the bridge's credit, and its grant program for results never reported or failed (below) |
 
 A work unit's command line is `--passthrough_child`, and from a bridge with tiers `--passthrough_child --tier <tier>`.
 The command line goes to the wrapper, which refuses options it does not know; it hands what

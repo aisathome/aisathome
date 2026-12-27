@@ -17,9 +17,14 @@
 # - pilot_grant_unreported on a result its host never reported (no reply by the deadline, or the
 #   client detached): granted once to the host, its user and its team (capped), the result valid
 #   with that credit, the host's quota left alone; refused, changing nothing, for a second run, a
-#   late report, a result that came back, another app's, a host of another user, a work unit with
+#   late report, a result that came back, another app's, another host's, a host of another user, a work unit with
 #   two results or not a pilot's, and no credit; a late report after the grant is never validated
-#   again.
+#   again;
+# - pilot_grant_unreported on a result its host reported as failed (a client error, which BOINC's
+#   scheduler writes as invalid): granted once, the result valid with that credit and still a client
+#   error, the host's quota left alone; refused, changing nothing, for a second run, for a client
+#   error that is not invalid, and for a result that came back as a success and is invalid (one of
+#   another validator's, or one the pilot validator marked for withheld credit).
 #
 #   BOINC=<built tree> MYSQL_HOST=127.0.0.1 MYSQL_PORT=3306 MYSQL_USER=root MYSQL_PASSWORD=... \
 #     boinc/validator/integration_test.sh
@@ -168,10 +173,10 @@ INSERT INTO result (id, workunitid, name, server_state, outcome, validate_state,
 -- As BOINC's timeout left host 2's record for app version 1: quota cut, run of valid results reset.
 INSERT INTO host_app_version (host_id, app_version_id, consecutive_valid, max_jobs_per_day) VALUES (2, 1, 0, 3);
 SQL
-grant() { # grant <result id> <credit> [app]: as the bridge runs it; its exit status
+grant() { # grant <result id> <credit> [app] [host]: as the bridge runs it (host 2's results); its exit status
   local st=0
   timeout 60 env BOINC_PROJECT_DIR="$proj" "$here/pilot_grant_unreported" --app "${3:-pilot}" --result_id "$1" \
-    --credit "$2" --max_granted_credit 1000 -d 3 > "$proj/grant.log" 2>&1 || st=$?
+    --host_id "${4:-2}" --credit "$2" --max_granted_credit 1000 -d 3 > "$proj/grant.log" 2>&1 || st=$?
   echo "$st"
 }
 totals2() { q 'SELECT h.total_credit, u.total_credit, t.total_credit FROM host h, user u, team t WHERE h.id = 2 AND u.id = 2 AND t.id = 1'; }
@@ -209,11 +214,60 @@ expect "its result" "1 1000" "$(q 'SELECT validate_state, granted_credit FROM re
 expect "totals" "1260.5 1260.5 1260.5" "$(totals2)"
 for c in "23 5 came back" "24 5 a host of another user now" "26 5 another app's" "27 5 two results" "29 5 not a pilot's" "30 0 no credit" "30 -1 a negative credit" "30 nan not a number"; do
   read -r id credit what <<< "$c"
-  expect "$what: refused" "1" "$(grant "$id" "$credit")"
+  host=2; [[ "$id" == 24 ]] && host=3 # result 24 is host 3's
+  expect "$what: refused" "1" "$(grant "$id" "$credit" pilot "$host")"
   expect "$what: nothing changed" "0 0 0" "$(q "SELECT validate_state, granted_credit, opaque FROM result WHERE id = $id")"
 done
+# The bridge checked the pilot against another host than the result's (BOINC moved the result to a
+# host that reported it late): refused.
+expect "another host than the one given: refused" "1" "$(grant 30 5 pilot 3)"
+expect "another host: nothing changed" "0 0 0" "$(q 'SELECT validate_state, granted_credit, opaque FROM result WHERE id = 30')"
+# shellcheck disable=SC2015 # echo does not fail
+grep -q 'of another host than the one given' "$proj/grant.log" && echo "ok   and the log says so" || { echo "FAIL no log line for the other host"; fails=$((fails + 1)); }
 expect "totals unchanged by the refusals" "1260.5 1260.5 1260.5" "$(totals2)"
 expect "and user 1's (host 3's user now)" "1123.25" "$(q 'SELECT total_credit FROM user WHERE id = 1')"
+
+# ---- pilot_grant_unreported: results their host reported as failed.
+my "$db" <<'SQL'
+SET SESSION sql_mode = '';
+INSERT INTO workunit (id, name, appid, need_validate, min_quorum, target_nresults, max_error_results,
+    max_total_results, max_success_results, transition_time, create_time, batch, error_mask, assimilate_state)
+  VALUES (31, 'p-0000000000c1', 1, 0, 1, 1, 1, 1, 1, 2000000000, 1, 1, 8, 1),
+         (32, 'p-0000000000c2', 1, 0, 1, 1, 1, 1, 1, 2000000000, 1, 1, 8, 1),
+         (33, 'p-0000000000c3', 1, 0, 1, 1, 1, 1, 1, 2000000000, 1, 1, 0, 0);
+-- Result 41 as the scheduler writes a task aborted on the host (sched_result.cpp: client error and
+-- invalid in one step; exit status 203); 42 a client error left not validated, which BOINC never
+-- writes; 43 came back as a success and was marked invalid.
+INSERT INTO result (id, workunitid, name, server_state, outcome, validate_state, hostid, userid, appid,
+    create_time, sent_time, received_time, app_version_id, exit_status)
+  VALUES (41, 31, 'p-0000000000c1_0', 5, 3, 2, 2, 2, 1, 1, 1000, 2000, 1, 203),
+         (42, 32, 'p-0000000000c2_0', 5, 3, 0, 2, 2, 1, 1, 1000, 2000, 1, 203),
+         (43, 33, 'p-0000000000c3_0', 5, 1, 2, 2, 2, 1, 1, 1000, 2000, 1, 0);
+SQL
+expect "failed on its host: granted" "0" "$(grant 41 40)"
+expect "the result: still a client error, valid, granted its credit, claimed" "5 3 1 40 1" \
+  "$(q 'SELECT server_state, outcome, validate_state, granted_credit, opaque FROM result WHERE id = 41')"
+expect "host, user and team credited" "1300.5 1300.5 1300.5" "$(totals2)"
+expect "its work unit left as the transitioner left it" "0 8 0 1" \
+  "$(q 'SELECT need_validate, error_mask, canonical_resultid, assimilate_state FROM workunit WHERE id = 31')"
+expect "the host's quota and run of valid results left alone" "0 3" \
+  "$(q 'SELECT consecutive_valid, max_jobs_per_day FROM host_app_version WHERE host_id = 2 AND app_version_id = 1')"
+# shellcheck disable=SC2015 # echo does not fail
+grep -q 'failed on its host; granted' "$proj/grant.log" && echo "ok   and the log says so" || { echo "FAIL no log line for the failed result"; fails=$((fails + 1)); }
+expect "a second run on it: refused" "1" "$(grant 41 40)"
+expect "a client error that is not invalid: refused" "1" "$(grant 42 5)"
+expect "and nothing changed" "0 0 0" "$(q 'SELECT validate_state, granted_credit, opaque FROM result WHERE id = 42')"
+expect "came back and invalid: refused" "1" "$(grant 43 5)"
+expect "and nothing changed" "2 0 0" "$(q 'SELECT validate_state, granted_credit, opaque FROM result WHERE id = 43')"
+expect "came back, credit withheld by the validator: refused" "1" "$(grant 5 5 pilot 1)"
+expect "and nothing changed" "1 2 0 1" "$(q 'SELECT outcome, validate_state, granted_credit, opaque FROM result WHERE id = 5')"
+# A result paid after it timed out or detached, then reported late as failed: the scheduler writes
+# it as a client error and invalid, and keeps its granted credit and its claim.
+my "$db" -e "UPDATE result SET outcome = 3, validate_state = 2, received_time = 3000 WHERE id = 22"
+expect "paid, then reported late as failed: refused" "1" "$(grant 22 10)"
+expect "and its credit kept" "2 10 1" "$(q 'SELECT validate_state, granted_credit, opaque FROM result WHERE id = 22')"
+expect "totals unchanged by the refusals" "1300.5 1300.5 1300.5" "$(totals2)"
+expect "and user 1's" "1123.25" "$(q 'SELECT total_credit FROM user WHERE id = 1')"
 
 if (( fails )); then
   echo "--- validator log (last pass)"; cat "$proj/validator.log"

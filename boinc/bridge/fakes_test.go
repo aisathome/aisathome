@@ -294,7 +294,8 @@ type fakeBOINC struct {
 	grantRuns          []int64
 	granted            map[string]float64
 	grantDieAfterClaim bool
-	grantRefuse        bool // the run refuses the result (its state changed in between, say), unchanged
+	grantRefuse        bool  // the run refuses the result (its state changed in between, say), unchanged
+	grantHostMoved     int64 // not 0: BOINC moves the result to this host just before the program reads it
 
 	accounts map[string]*fakeAccount // by account key
 	byEmail  map[string]*fakeAccount
@@ -411,11 +412,19 @@ func (f *fakeBOINC) AwaitingCredit(_ context.Context, after int64, limit int) ([
 // resultID is a pilot's result id: its work unit's plus 1000, as in BOINC they differ.
 func (f *fakeBOINC) resultID(name string) int64 { return f.wuIDs[name] + 1000 }
 
-// unreported: what pilot_grant_unreported takes: over with no reply (or the client detached), not
-// validated, not claimed.
+// unreported: what pilot_grant_unreported takes: over with no reply (or the client detached) and not
+// validated, or over with a client error and invalid, as BOINC's scheduler writes a failed result.
 func unreported(j Job) bool {
-	return j.HasResult && j.ServerState == ServerStateOver && (j.Outcome == OutcomeNoReply || j.Outcome == OutcomeClientDetached) &&
-		j.ValidateState == ValidateStateInit
+	if !j.HasResult || j.ServerState != ServerStateOver {
+		return false
+	}
+	switch j.Outcome {
+	case OutcomeNoReply, OutcomeClientDetached:
+		return j.ValidateState == ValidateStateInit
+	case OutcomeClientError:
+		return j.ValidateState == ValidateStateInvalid
+	}
+	return false
 }
 
 // Unreported pages by result id (the deadline window is the SQL's, mysql_test.go).
@@ -434,7 +443,7 @@ func (f *fakeBOINC) Unreported(_ context.Context, _ time.Time, after int64, limi
 	for _, n := range names {
 		if j := f.jobs[n]; f.resultID(n) > after && unreported(j) && len(out) < limit {
 			out = append(out, Unreported{ResultID: f.resultID(n), WorkunitID: f.wuIDs[n], Name: n, App: j.App,
-				Host: j.Host, User: j.User, Claimed: j.Claimed})
+				Host: j.Host, User: j.User, Claimed: j.Claimed, Failed: j.Outcome == OutcomeClientError})
 		}
 	}
 	return out, nil
@@ -442,7 +451,7 @@ func (f *fakeBOINC) Unreported(_ context.Context, _ time.Time, after int64, limi
 
 // GrantUnreported does what pilot_grant_unreported does to a result (by its id): claimed, granted
 // and valid, once; anything else refused, unchanged.
-func (f *fakeBOINC) GrantUnreported(_ context.Context, id int64, app string, credit float64) (string, error) {
+func (f *fakeBOINC) GrantUnreported(_ context.Context, id, host int64, app string, credit float64) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.grantRuns = append(f.grantRuns, id)
@@ -451,7 +460,11 @@ func (f *fakeBOINC) GrantUnreported(_ context.Context, id int64, app string, cre
 			continue
 		}
 		j := f.jobs[n]
-		if !unreported(j) || j.Claimed || j.App != app || credit <= 0 || f.grantRefuse {
+		if f.grantHostMoved != 0 { // a late report from another host of the user, just before the run
+			j.Host = f.grantHostMoved
+			f.jobs[n] = j
+		}
+		if !unreported(j) || j.Claimed || j.App != app || j.Host != host || credit <= 0 || f.grantRefuse {
 			return "[CRITICAL] refused: nothing granted", errors.New("exit status 1")
 		}
 		j.Claimed = true

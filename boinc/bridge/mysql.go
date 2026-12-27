@@ -210,13 +210,20 @@ func (m *MySQL) Unreported(ctx context.Context, since time.Time, afterID int64, 
 	}
 	// result's (appid, server_state) index narrows it to the apps' finished results, as for
 	// AwaitingCredit. Claimed ones too (opaque), so that the bridge can report one whose grant did not
-	// finish.
-	args := append(ids, ServerStateOver, OutcomeNoReply, OutcomeClientDetached, ValidateStateInit, since.Unix(), m.batch,
-		afterID, limit)
-	rows, err := m.db.QueryContext(ctx, `SELECT r.id, w.id, w.name, r.appid, r.hostid, r.userid, r.opaque
+	// finish. A result never reported is not validated; one reported as failed the scheduler wrote as
+	// invalid with its error (BOINC's sched/sched_result.cpp, handle_results). Neither pair is a state
+	// the grant leaves (it writes the result valid), nor one of a result that succeeded. A result
+	// with granted credit is paid and never listed: BOINC takes a late report of a timed-out result,
+	// and one that reports a failure makes a result the grant already paid invalid again, with its
+	// credit and its claim kept. A grant that did not finish has no granted credit yet (the program
+	// writes it last), so it is still listed as claimed.
+	args := append(ids, ServerStateOver, OutcomeNoReply, OutcomeClientDetached, ValidateStateInit,
+		OutcomeClientError, ValidateStateInvalid, since.Unix(), m.batch, afterID, limit)
+	rows, err := m.db.QueryContext(ctx, `SELECT r.id, w.id, w.name, r.appid, r.hostid, r.userid, r.opaque, r.outcome
 		FROM result r JOIN workunit w ON w.id = r.workunitid
-		WHERE r.appid IN (?`+strings.Repeat(",?", len(ids)-1)+`) AND r.server_state = ? AND r.outcome IN (?, ?)
-			AND r.validate_state = ? AND r.report_deadline >= ? AND w.batch = ? AND r.id > ?
+		WHERE r.appid IN (?`+strings.Repeat(",?", len(ids)-1)+`) AND r.server_state = ?
+			AND ((r.outcome IN (?, ?) AND r.validate_state = ?) OR (r.outcome = ? AND r.validate_state = ?))
+			AND r.granted_credit = 0 AND r.report_deadline >= ? AND w.batch = ? AND r.id > ?
 		ORDER BY r.id LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
@@ -227,11 +234,13 @@ func (m *MySQL) Unreported(ctx context.Context, since time.Time, afterID int64, 
 		var u Unreported
 		var appID int64
 		var opaque float64
-		if err := rows.Scan(&u.ResultID, &u.WorkunitID, &u.Name, &appID, &u.Host, &u.User, &opaque); err != nil {
+		var outcome int
+		if err := rows.Scan(&u.ResultID, &u.WorkunitID, &u.Name, &appID, &u.Host, &u.User, &opaque, &outcome); err != nil {
 			return nil, err
 		}
 		u.App = apps[appID]
 		u.Claimed = opaque != 0
+		u.Failed = outcome == OutcomeClientError
 		out = append(out, u)
 	}
 	return out, rows.Err()

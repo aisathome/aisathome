@@ -25,6 +25,7 @@ CREATE TABLE workunit (id integer NOT NULL AUTO_INCREMENT, appid integer NOT NUL
 CREATE TABLE result (id integer NOT NULL AUTO_INCREMENT, workunitid integer NOT NULL, server_state integer NOT NULL,
   outcome integer NOT NULL, validate_state integer NOT NULL, hostid integer NOT NULL, userid integer NOT NULL,
   teamid integer NOT NULL, appid integer NOT NULL, name varchar(254) NOT NULL, opaque double NOT NULL DEFAULT 0,
+  granted_credit double NOT NULL DEFAULT 0,
   sent_time integer NOT NULL DEFAULT 0, report_deadline integer NOT NULL DEFAULT 0, elapsed_time double NOT NULL DEFAULT 0,
   app_version_num integer NOT NULL DEFAULT 0, app_version_id integer NOT NULL DEFAULT 0, PRIMARY KEY (id),
   KEY res_app_state (appid, server_state), KEY res_wuid (workunitid), KEY res_hostid_id (hostid, id DESC));
@@ -180,8 +181,10 @@ func TestMySQLStore(t *testing.T) {
 	}
 }
 
-// Unreported: the bridge's results their host never reported (no reply, or the client detached), not
-// validated yet, with a deadline in the window; claimed ones too.
+// Unreported: the bridge's results their host never reported (no reply, or the client detached; not
+// validated yet) or reported as failed (a client error, invalid as BOINC's scheduler writes it),
+// with a deadline in the window; claimed ones too. Never one that came back as a success, whatever
+// its validate state, nor one a grant already paid.
 func TestMySQLUnreported(t *testing.T) {
 	db := testDB(t)
 	exec := func(q string, a ...any) {
@@ -206,14 +209,26 @@ func TestMySQLUnreported(t *testing.T) {
 	add(2, 1, ServerStateOver, OutcomeNoReply, ValidateStateInit, in, 1)           // 3: claimed by a grant
 	add(2, 1, ServerStateOver, OutcomeNoReply, ValidateStateValid, in, 1)          // 4: granted
 	add(2, 1, ServerStateOver, OutcomeSuccess, ValidateStateInit, in, 0)           // 5: came back
-	add(2, 1, ServerStateOver, OutcomeClientError, ValidateStateInvalid, in, 0)    // 6: an error
+	add(2, 1, ServerStateOver, OutcomeClientError, ValidateStateInvalid, in, 0)    // 6: failed on its host
 	add(2, 1, ServerStateInProgress, 0, ValidateStateInit, in, 0)                  // 7: still out
 	add(2, 1, ServerStateOver, OutcomeNoReply, ValidateStateInit, old, 0)          // 8: before the window
 	add(2, 2, ServerStateOver, OutcomeNoReply, ValidateStateInit, in, 0)           // 9: another bridge's batch
 	add(1, 1, ServerStateOver, OutcomeNoReply, ValidateStateInit, in, 0)           // 10: another app's
 	add(2, 1, ServerStateOver, OutcomeNoReply, ValidateStateInit, since.Unix(), 0) // 11: at the window's start
+	add(2, 1, ServerStateOver, OutcomeClientError, ValidateStateInvalid, in, 1)    // 12: failed, claimed by a grant
+	add(2, 1, ServerStateOver, OutcomeClientError, ValidateStateValid, in, 1)      // 13: failed, granted
+	add(2, 1, ServerStateOver, OutcomeSuccess, ValidateStateInvalid, in, 1)        // 14: came back, credit withheld
+	add(2, 1, ServerStateOver, OutcomeSuccess, ValidateStateInvalid, in, 0)        // 15: came back, invalid
+	add(2, 1, ServerStateOver, OutcomeClientError, ValidateStateInit, in, 0)       // 16: an error BOINC never writes so
+	add(2, 1, ServerStateOver, OutcomeClientError, ValidateStateInvalid, old, 0)   // 17: failed, before the window
+	add(2, 1, ServerStateOver, OutcomeDidntNeed, ValidateStateInvalid, in, 0)      // 18: cancelled before it was sent
+	add(2, 1, ServerStateOver, OutcomeNoReply, ValidateStateInvalid, in, 0)        // 19: no reply, invalid
+	// 20: timed out and paid by a grant, then reported late as failed: BOINC made it invalid again and
+	// kept its credit and claim. Paid, so not listed.
+	add(2, 1, ServerStateOver, OutcomeClientError, ValidateStateInvalid, in, 1)
+	exec("UPDATE result SET granted_credit = 12.5 WHERE id = 120")
 	s := NewMySQL(db, 1, "pilot", "pilot_std")
-	got, err := s.Unreported(ctx, since, 0, 10)
+	got, err := s.Unreported(ctx, since, 0, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +236,9 @@ func TestMySQLUnreported(t *testing.T) {
 		{ResultID: 101, WorkunitID: 1, Name: "p-000000000001", App: "pilot", Host: 9, User: 7},
 		{ResultID: 102, WorkunitID: 2, Name: "p-000000000002", App: "pilot_std", Host: 9, User: 7},
 		{ResultID: 103, WorkunitID: 3, Name: "p-000000000003", App: "pilot", Host: 9, User: 7, Claimed: true},
+		{ResultID: 106, WorkunitID: 6, Name: "p-000000000006", App: "pilot", Host: 9, User: 7, Failed: true},
 		{ResultID: 111, WorkunitID: 11, Name: "p-000000000011", App: "pilot", Host: 9, User: 7},
+		{ResultID: 112, WorkunitID: 12, Name: "p-000000000012", App: "pilot", Host: 9, User: 7, Claimed: true, Failed: true},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("unreported:\n%+v\nwant\n%+v", got, want)

@@ -20,5 +20,5 @@ The reference is in one page per part; new text goes in the page it belongs to.
 - [The bridge (`aisathome-bridge`)](docs/bridge.md)
 - [Tiers and chat pilots (the bridge)](docs/bridge-tiers.md)
 - [The validator (`validator/`)](docs/validator.md)
-  - [Results never reported (`pilot_grant_unreported`)](docs/validator.md#results-never-reported-pilot_grant_unreported)
+  - [Results never reported, or failed (`pilot_grant_unreported`)](docs/validator.md#results-never-reported-or-failed-pilot_grant_unreported)
 - [Open](docs/open.md)

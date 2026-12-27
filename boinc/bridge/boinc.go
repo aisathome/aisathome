@@ -20,8 +20,10 @@ const (
 	ServerStateInProgress = 4 // RESULT_SERVER_STATE_IN_PROGRESS
 	ServerStateOver       = 5 // RESULT_SERVER_STATE_OVER
 
-	OutcomeSuccess     = 1 // RESULT_OUTCOME_SUCCESS
-	OutcomeClientError = 3 // RESULT_OUTCOME_CLIENT_ERROR
+	OutcomeSuccess = 1 // RESULT_OUTCOME_SUCCESS
+	// RESULT_OUTCOME_CLIENT_ERROR: the host reported the task as failed (it crashed, or was aborted on
+	// the host or by the project). The scheduler writes such a result as invalid in the same step.
+	OutcomeClientError = 3
 	OutcomeNoReply     = 4 // RESULT_OUTCOME_NO_REPLY: the host did not report by the deadline
 	OutcomeDidntNeed   = 5 // RESULT_OUTCOME_DIDNT_NEED: cancelled before it was sent
 	// RESULT_OUTCOME_CLIENT_DETACHED: the scheduler saw the host's client detach (a new host CPID)
@@ -31,7 +33,8 @@ const (
 	ValidateStateInit  = 0 // VALIDATE_STATE_INIT: not validated yet
 	ValidateStateValid = 1 // VALIDATE_STATE_VALID
 	// VALIDATE_STATE_INVALID: the pilot validator marks a result invalid when the gateway withheld
-	// its credit (the credit file says "withheld").
+	// its credit (the credit file says "withheld"); BOINC's scheduler marks one invalid when its host
+	// reports it as failed (with OutcomeClientError).
 	ValidateStateInvalid = 2
 	// VALIDATE_STATE_INCONCLUSIVE: a validator pass found no canonical result. The pilot validator
 	// never leaves a result here (the bridge runs it only once the credit file is written; see
@@ -113,7 +116,7 @@ func (j Job) reported() (string, bool) {
 
 // Store reads the project's database. It never writes: work units are created and cancelled
 // through BOINC's tools, and credit reaches BOINC through the validator (or, for a result its host
-// never reported, the pilot app's grant program).
+// never reported or reported as failed, the pilot app's grant program).
 type Store interface {
 	// Jobs returns the bridge's work units among names (pilot ids), by name. A name with no work
 	// unit of the bridge's batch in one of its apps is missing from the map.
@@ -122,10 +125,11 @@ type Store interface {
 	// waits for the validator (not validated yet, or inconclusive), in result id order, after the
 	// result id afterID: a caller pages through them all.
 	AwaitingCredit(ctx context.Context, afterID int64, limit int) ([]Awaiting, error)
-	// Unreported returns up to limit of the bridge's results that their host never reported (over
-	// with no reply by the deadline, or the client detached), not validated yet, whose deadline is
-	// since or later, in result id order, after the result id afterID: a caller pages through them
-	// all.
+	// Unreported returns up to limit of the bridge's results that did not come back as a success and
+	// that the grant program may take: their host never reported them (over with no reply by the
+	// deadline, or the client detached; not validated yet), or reported them as failed (a client
+	// error, which BOINC writes as invalid). Those whose deadline is since or later, in result id
+	// order, after the result id afterID: a caller pages through them all.
 	Unreported(ctx context.Context, since time.Time, afterID int64, limit int) ([]Unreported, error)
 }
 
@@ -140,8 +144,9 @@ type Awaiting struct {
 	Claimed       bool
 }
 
-// Unreported is a result its host never reported: its id, its work unit's id and name, its app,
-// the BOINC host and user it was sent to, and whether a grant claimed it (result.opaque).
+// Unreported is a result its host never reported, or reported as failed: its id, its work unit's id
+// and name, its app, the BOINC host and user it was sent to, and whether a grant claimed it
+// (result.opaque).
 type Unreported struct {
 	ResultID   int64
 	WorkunitID int64
@@ -149,6 +154,16 @@ type Unreported struct {
 	App        string
 	Host, User int64
 	Claimed    bool
+	// Failed: the host reported it as failed (a client error), as opposed to never reporting it.
+	Failed bool
+}
+
+// what names the result's end for the log.
+func (u Unreported) what() string {
+	if u.Failed {
+		return "result failed on its host"
+	}
+	return "result never reported"
 }
 
 // Tools makes and cancels work units with the project's own programs.
@@ -167,9 +182,11 @@ type Tools interface {
 	// It returns the end of the validator's output, for the log when the run did not grant.
 	Validate(ctx context.Context, workunitID int64, app string) (string, error)
 	// GrantUnreported runs the pilot app's grant program (boinc/validator, pilot_grant_unreported)
-	// on one result its host never reported, granting it credit through BOINC's own credit code. It
+	// on one result its host never reported or reported as failed, granting it credit through BOINC's
+	// own credit code, only while the result is still host's (the BOINC host the bridge checked the
+	// pilot against: BOINC moves a result to another host of the user that reports it late). It
 	// returns the end of the program's output, for the log when the run did not grant.
-	GrantUnreported(ctx context.Context, resultID int64, app string, credit float64) (string, error)
+	GrantUnreported(ctx context.Context, resultID, host int64, app string, credit float64) (string, error)
 }
 
 // Account is what am_get_info.php says about a BOINC user.

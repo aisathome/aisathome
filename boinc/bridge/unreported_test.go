@@ -9,7 +9,8 @@ import (
 	"github.com/aisathome/aisathome/protocol"
 )
 
-// grantRig is a bridge with the validator and the grant program for never-reported results.
+// grantRig is a bridge with the validator and the grant program for results that were never
+// reported or failed on their host.
 func grantRig(t *testing.T, edit ...func(*Config)) *rig {
 	return newRig(t, append([]func(*Config){func(c *Config) {
 		c.Validator, c.GrantUnreported, c.MaxGrantedCredit = "bin/pilot_validator", "bin/pilot_grant_unreported", 150000
@@ -17,17 +18,23 @@ func grantRig(t *testing.T, edit ...func(*Config)) *rig {
 }
 
 // servedThenGone makes a pilot whose work unit BOINC sent to host 2 of user 1, which the bridge
-// bound at the gateway, and whose result then timed out (or the client detached, with outcome): the
-// bridge reports it, which ends the pilot. Its credit is the gateway's v, final.
+// bound at the gateway, and whose result then timed out (or the client detached, or the host reported
+// it as failed, with outcome): the bridge reports it, which ends the pilot. Its credit is the
+// gateway's v, final.
 func (r *rig) servedThenGone(t *testing.T, outcome int, v float64) string {
 	t.Helper()
+	vstate := ValidateStateInit
+	if outcome == OutcomeClientError {
+		vstate = ValidateStateInvalid // as BOINC's scheduler writes a result reported as failed
+	}
 	id := r.created(t, 1)[0]
 	app := r.boinc.jobs[id].App
 	r.boinc.setJob(id, Job{App: app, HasResult: true, ServerState: ServerStateInProgress, User: 1, Host: 2})
 	if err := r.b.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.boinc.setJob(id, Job{App: app, HasResult: true, ServerState: ServerStateOver, Outcome: outcome, User: 1, Host: 2})
+	r.boinc.setJob(id, Job{App: app, HasResult: true, ServerState: ServerStateOver, Outcome: outcome,
+		ValidateState: vstate, User: 1, Host: 2})
 	if err := r.b.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -230,5 +237,156 @@ func TestUnreportedNeedsTheGrantProgram(t *testing.T) {
 	}
 	if len(r.boinc.grantRuns) != 0 {
 		t.Errorf("runs %v", r.boinc.grantRuns)
+	}
+}
+
+// A result its host reported as failed (the task crashed, or was aborted, after the pilot served)
+// gets the pilot's final credit once, like one never reported: BOINC's validator never looks at it.
+func TestFailedResultGetsItsPilotsCredit(t *testing.T) {
+	r := grantRig(t)
+	failed := r.servedThenGone(t, OutcomeClientError, 321.5)
+	if r.gw.reported[failed] != protocol.OutcomeError {
+		t.Errorf("reported %v", r.gw.reported)
+	}
+	if err := r.b.Credit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r.boinc.granted[failed] != 321.5 || len(r.boinc.grantRuns) != 1 {
+		t.Fatalf("granted %v in runs %v", r.boinc.granted, r.boinc.grantRuns)
+	}
+	if j := r.boinc.jobs[failed]; j.ValidateState != ValidateStateValid || !j.Claimed || j.Outcome != OutcomeClientError {
+		t.Errorf("result %+v", j)
+	}
+	// The validator's path never saw it: no credit file, no validator run.
+	if r.b.st.unreported != 1 || r.b.st.credited != 0 || len(r.boinc.validated) != 0 {
+		t.Errorf("counted %d, credit files %d, validator runs %v", r.b.st.unreported, r.b.st.credited, r.boinc.validated)
+	}
+	if !strings.Contains(r.logs.String(), "result failed on its host; its pilot's credit granted") {
+		t.Errorf("log: %s", r.logs)
+	}
+	// Never twice: later passes, and a new bridge on the same project (a restart), run nothing more.
+	r.clk.add(validateRetry)
+	r.b.Credit(ctx)
+	r.clk.add(unreportedRecheck)
+	r.b.Credit(ctx)
+	b2, err := New(r.cfg, testKey, r.boinc, r.boinc, r.boinc, r.b.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2.Now = r.clk.now
+	if err := b2.Credit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.boinc.grantRuns) != 1 || r.boinc.granted[failed] != 321.5 {
+		t.Errorf("ran again: %v, granted %v", r.boinc.grantRuns, r.boinc.granted)
+	}
+}
+
+// A failed result earns only what the gateway holds as final for its pilot: one that served nothing
+// (a final 0), one whose credit the gateway withheld, one whose credit is not final yet and one
+// whose pilot ran for another host get nothing, and withheld credit stays withheld on later passes.
+func TestFailedResultEarnsOnlyWhatTheGatewayHolds(t *testing.T) {
+	r := grantRig(t)
+	idle := r.servedThenGone(t, OutcomeClientError, 0)
+	withheld := r.servedThenGone(t, OutcomeClientError, 0)
+	v := 40.0
+	r.gw.credits[withheld] = Credit{Final: true, Credit: &v, Withheld: "model check"}
+	held := r.servedThenGone(t, OutcomeClientError, 0)
+	finalAt := r.clk.now().Add(time.Hour)
+	r.gw.credits[held] = Credit{FinalAt: &finalAt}
+	other := r.servedThenGone(t, OutcomeClientError, 50)
+	r.gw.pilots[other].Host = "9"
+	for i := 0; i < 3; i++ {
+		if err := r.b.Credit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		r.clk.add(unreportedRecheck + time.Minute)
+	}
+	if len(r.boinc.grantRuns) != 0 {
+		t.Fatalf("granted: %v in runs %v", r.boinc.granted, r.boinc.grantRuns)
+	}
+	for _, id := range []string{idle, withheld, held, other} {
+		if j := r.boinc.jobs[id]; j.Claimed || j.ValidateState != ValidateStateInvalid {
+			t.Errorf("result of %s changed: %+v", id, j)
+		}
+	}
+	if !strings.Contains(r.logs.String(), "result failed on its host; nothing to grant") {
+		t.Errorf("log: %s", r.logs)
+	}
+}
+
+// What the grant path must leave alone: a result that came back and whose credit the validator
+// path withheld (success, marked invalid) is never granted, and a failed result is never given to
+// the validator's path.
+func TestFailedAndWithheldResultsKeepToTheirOwnPath(t *testing.T) {
+	r := grantRig(t)
+	// Came back, the gateway withheld its credit, the validator marked it invalid.
+	back := r.created(t, 1)[0]
+	app := r.boinc.jobs[back].App
+	r.boinc.setJob(back, Job{App: app, HasResult: true, ServerState: ServerStateInProgress, User: 1, Host: 2})
+	if err := r.b.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.boinc.setJob(back, Job{App: app, HasResult: true, ServerState: ServerStateOver, Outcome: OutcomeSuccess,
+		ValidateState: ValidateStateInvalid, Claimed: true, User: 1, Host: 2})
+	if err := r.b.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	v := 60.0
+	r.gw.credits[back] = Credit{Final: true, Credit: &v} // even if the gateway lifted it later
+	failed := r.servedThenGone(t, OutcomeClientError, 9)
+	if err := r.b.Credit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r.boinc.granted[back] != 0 || r.boinc.granted[failed] != 9 || len(r.boinc.grantRuns) != 1 {
+		t.Errorf("granted %v in runs %v", r.boinc.granted, r.boinc.grantRuns)
+	}
+	if len(r.boinc.validated) != 0 || r.b.st.credited != 0 {
+		t.Errorf("the validator's path ran: %v, credit files %d", r.boinc.validated, r.b.st.credited)
+	}
+}
+
+// A grant on a failed result that was interrupted after its claim is reported and never run again.
+func TestFailedResultGrantInterruptedAfterItsClaim(t *testing.T) {
+	r := grantRig(t)
+	id := r.servedThenGone(t, OutcomeClientError, 3)
+	r.boinc.grantDieAfterClaim = true
+	err := r.b.Credit(ctx)
+	if err == nil || !strings.Contains(err.Error(), "claimed it but did not finish") {
+		t.Fatalf("error %v", err)
+	}
+	r.boinc.grantDieAfterClaim = false
+	for i := 0; i < 3; i++ {
+		r.clk.add(validateRetry)
+		err = r.b.Credit(ctx)
+	}
+	if len(r.boinc.grantRuns) != 1 || r.boinc.granted[id] != 0 {
+		t.Fatalf("the grant ran %d times on an interrupted result", len(r.boinc.grantRuns))
+	}
+	if err == nil || !strings.Contains(err.Error(), "check by hand") {
+		t.Errorf("later passes: %v", err)
+	}
+}
+
+// BOINC moves a result to another host of the same user that reports it late. The grant program is
+// given the host the bridge checked the pilot against, and refuses a result that is another's by then.
+func TestGrantIsBoundToTheHostTheBridgeChecked(t *testing.T) {
+	r := grantRig(t)
+	id := r.servedThenGone(t, OutcomeClientError, 6)
+	r.boinc.grantHostMoved = 5 // the result is host 5's when the program reads it
+	err := r.b.Credit(ctx)
+	if err == nil || !strings.Contains(err.Error(), "left it as it was") {
+		t.Fatalf("error %v", err)
+	}
+	if r.boinc.granted[id] != 0 || r.boinc.jobs[id].Claimed {
+		t.Errorf("granted %v, result %+v", r.boinc.granted, r.boinc.jobs[id])
+	}
+	// From then on the bridge reads the result as host 5's, which the pilot was not bound to.
+	r.clk.add(validateRetry)
+	if err := r.b.Credit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.boinc.grantRuns) != 1 || r.boinc.granted[id] != 0 {
+		t.Errorf("runs %v, granted %v", r.boinc.grantRuns, r.boinc.granted)
 	}
 }
