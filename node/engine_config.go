@@ -6,7 +6,13 @@ import "github.com/aisathome/aisathome/node/engine"
 // EngineConfig is node.json's "engine": the agent runs llama-server itself, with the command
 // for the tier (package setup builds it, the same flags as the Linux installer's).
 type EngineConfig struct {
-	Tier        string `json:"tier"`                   // "standard" or "big"
+	// Tier is "standard" or "big"; with ModelFamily muse, muse-small, muse-std or muse-big.
+	Tier string `json:"tier"`
+	// ModelFamily is the model family the node serves (setup.Families): "qwen" (default) or "muse".
+	// The tier must be one of the family's; with a family other than qwen an empty tier is the
+	// largest of the family's tiers the card reaches. A family other than qwen also needs its own
+	// llama.cpp build (engine.llama_server) and model files (aisathome-node fetch-model).
+	ModelFamily string `json:"model_family,omitempty"`
 	LlamaServer string `json:"llama_server,omitempty"` // default: Layout.EngineProgram, from the agent's folder
 	Model       string `json:"model,omitempty"`        // default: Layout.Model
 	// CUDADevice pins the engine to one card when the machine has several: its UUID from

@@ -13,6 +13,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -43,6 +44,47 @@ type Tier struct {
 	MinFreeMiB  int    // free memory the card must have before the engine starts
 	Alias       string // the model name the tier's nodes answer under
 	Model       Model
+	// Family is the model family ("qwen", the network's default, or "muse"): a node serves one
+	// family, chosen by its setting, and takes the tier for its card from that family's tiers only.
+	Family Family
+	// Roles are the roles the tier's model entry announces (the gateway routes a request whose
+	// model is a role to a node that announces it).
+	Roles []string
+	// Draft, when set, is the tier's own drafter: the tier always speculates with it (its
+	// MinFreeMiB includes it), whatever the node's speculation setting.
+	Draft *Drafter
+}
+
+// Family is a model family: the tiers of one family serve the same model in different sizes.
+type Family string
+
+// The families. Qwen is the default; every other family is opt-in, by a node setting.
+const (
+	FamilyQwen Family = "qwen"
+	FamilyMuse Family = "muse"
+)
+
+// FamilyReq is what a family needs of the engine.
+type FamilyReq struct {
+	// MinLlamaBuild is the oldest llama.cpp release (its build number) the family's files run on;
+	// 0: no requirement beyond the engine the node ships.
+	MinLlamaBuild int
+}
+
+// NormFamily is the setting's family ("" is qwen), or an error for one tiers.json does not define.
+func NormFamily(s string) (Family, error) {
+	f := Family(strings.ToLower(strings.TrimSpace(s)))
+	if f == "" {
+		return FamilyQwen, nil
+	}
+	if _, ok := Families[f]; !ok {
+		var names []string
+		for _, n := range familyNames {
+			names = append(names, string(n))
+		}
+		return "", fmt.Errorf("model family %q: must be %s", s, strings.Join(names, " or "))
+	}
+	return f, nil
 }
 
 // Text is the tier's file and context for messages, as install.sh's tier_text:
@@ -58,7 +100,25 @@ const hfBase = "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/4ca72078
 // (drift_test.go; see install.sh for the measurements behind each number), and deployments read it
 // at the code commit they deploy. One model file per tier: the model check cannot tell close quants
 // apart, so a tier never mixes files.
-var Tiers = mustTiers(tiersJSON)
+//
+// Tiers is the default family's (qwen) tiers only: every caller that does not name a family (the
+// installers, the BOINC pilot, the updater's pins, the gateway) sees the table it always saw.
+// AllTiers is every family's.
+var (
+	AllTiers, Families, familyNames = mustTiers(tiersJSON)
+	Tiers                           = FamilyTiers(FamilyQwen)
+)
+
+// FamilyTiers is family f's tiers, smallest cards first.
+func FamilyTiers(f Family) []Tier {
+	var ts []Tier
+	for _, t := range AllTiers {
+		if t.Family == f {
+			ts = append(ts, t)
+		}
+	}
+	return ts
+}
 
 // tiersJSON is tiers.json, the tier table as data.
 //
@@ -73,55 +133,103 @@ const TiersSchema = 1
 type tierFile struct {
 	Schema int    `json:"schema"`
 	About  string `json:"about"`
-	Tiers  []struct {
-		Name        string `json:"name"`
-		MinTotalMiB int    `json:"min_total_mib"`
-		Quant       string `json:"quant"`
-		Ctx         int    `json:"ctx"`
-		KV          string `json:"kv"`
-		MinFreeMiB  int    `json:"min_free_mib"`
-		Alias       string `json:"alias"`
+	// Families: what each family needs of the engine. A tier without "family" is qwen's.
+	Families map[Family]struct {
+		MinLlamaBuild int `json:"min_llama_build"`
+	} `json:"families"`
+	Tiers []struct {
+		Name        string   `json:"name"`
+		MinTotalMiB int      `json:"min_total_mib"`
+		Quant       string   `json:"quant"`
+		Ctx         int      `json:"ctx"`
+		KV          string   `json:"kv"`
+		MinFreeMiB  int      `json:"min_free_mib"`
+		Alias       string   `json:"alias"`
+		Family      Family   `json:"family"`
+		Roles       []string `json:"roles"`
 		Model       struct {
 			URL    string `json:"url"`
 			SHA256 string `json:"sha256"`
 			Size   int64  `json:"size"`
-			MD5    string `json:"md5"`
+			MD5    string `json:"md5"` // optional: only tiers a BOINC deployment serves need it
 		} `json:"model"`
+		Draft *struct {
+			URL      string `json:"url"`
+			SHA256   string `json:"sha256"`
+			Size     int64  `json:"size"`
+			SpecType string `json:"spec_type"` // --spec-type
+			NMax     int    `json:"n_max"`     // --spec-draft-n-max
+		} `json:"draft"`
 	} `json:"tiers"`
 }
 
 // parseTiers reads a tier table in the tiers.json format. Unknown fields are refused, so a
-// misspelt one cannot leave a tier with a zero value.
-func parseTiers(b []byte) ([]Tier, error) {
+// misspelt one cannot leave a tier with a zero value. It returns the tiers, the families and the
+// family names in a fixed order (qwen first).
+func parseTiers(b []byte) ([]Tier, map[Family]FamilyReq, []Family, error) {
 	var f tierFile
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&f); err != nil {
-		return nil, fmt.Errorf("tiers.json: %w", err)
+		return nil, nil, nil, fmt.Errorf("tiers.json: %w", err)
 	}
 	if f.Schema != TiersSchema {
-		return nil, fmt.Errorf("tiers.json: schema %d, this code reads %d", f.Schema, TiersSchema)
+		return nil, nil, nil, fmt.Errorf("tiers.json: schema %d, this code reads %d", f.Schema, TiersSchema)
 	}
 	if len(f.Tiers) == 0 {
-		return nil, fmt.Errorf("tiers.json: no tiers")
+		return nil, nil, nil, fmt.Errorf("tiers.json: no tiers")
 	}
+	fams := map[Family]FamilyReq{FamilyQwen: {}}
+	for name, r := range f.Families {
+		if name == "" || r.MinLlamaBuild < 0 {
+			return nil, nil, nil, fmt.Errorf("tiers.json: family %q: bad entry", name)
+		}
+		fams[name] = FamilyReq{MinLlamaBuild: r.MinLlamaBuild}
+	}
+	names := []Family{FamilyQwen}
+	for name := range fams {
+		if name != FamilyQwen {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names[1:])
 	var ts []Tier
 	for _, t := range f.Tiers {
-		ts = append(ts, Tier{
+		tr := Tier{
 			Name: t.Name, MinTotalMiB: t.MinTotalMiB, Quant: t.Quant, Ctx: t.Ctx, KV: t.KV,
-			MinFreeMiB: t.MinFreeMiB, Alias: t.Alias,
+			MinFreeMiB: t.MinFreeMiB, Alias: t.Alias, Family: t.Family, Roles: t.Roles,
 			Model: Model{URL: t.Model.URL, SHA256: t.Model.SHA256, Size: t.Model.Size},
-		})
+		}
+		if tr.Family == "" {
+			tr.Family = FamilyQwen
+		}
+		if _, ok := fams[tr.Family]; !ok {
+			return nil, nil, nil, fmt.Errorf("tiers.json: tier %q: family %q is not in families", t.Name, t.Family)
+		}
+		if len(tr.Roles) == 0 {
+			return nil, nil, nil, fmt.Errorf("tiers.json: tier %q: no roles", t.Name)
+		}
+		if dr := t.Draft; dr != nil {
+			mode, ok := strings.CutPrefix(dr.SpecType, "draft-")
+			if !ok || mode == "" || dr.NMax < 1 || dr.URL == "" || dr.Size <= 0 || len(dr.SHA256) != 64 {
+				return nil, nil, nil, fmt.Errorf("tiers.json: tier %q: draft needs url, sha256, size, spec_type (draft-...) and n_max", t.Name)
+			}
+			tr.Draft = &Drafter{
+				Mode: mode, SpecType: dr.SpecType, DraftMax: dr.NMax, MinBuild: fams[tr.Family].MinLlamaBuild,
+				Model: Model{URL: dr.URL, SHA256: dr.SHA256, Size: dr.Size},
+			}
+		}
+		ts = append(ts, tr)
 	}
-	return ts, nil
+	return ts, fams, names, nil
 }
 
-func mustTiers(b []byte) []Tier {
-	ts, err := parseTiers(b)
+func mustTiers(b []byte) ([]Tier, map[Family]FamilyReq, []Family) {
+	ts, fams, names, err := parseTiers(b)
 	if err != nil {
 		panic(err)
 	}
-	return ts
+	return ts, fams, names
 }
 
 // The speed test (install.sh's speed_probe and min_tps): decode speed after a long prompt,
@@ -134,23 +242,29 @@ const (
 	MinDecodeTPS      = 12.0
 )
 
-// TierByName is the tier called name, or false.
-func TierByName(name string) (Tier, bool) {
-	for _, t := range Tiers {
-		if t.Name == name {
+// TierByName is the default family's tier called name, or false.
+func TierByName(name string) (Tier, bool) { return TierByNameIn(FamilyQwen, name) }
+
+// TierByNameIn is family f's tier called name, or false.
+func TierByNameIn(f Family, name string) (Tier, bool) {
+	for _, t := range AllTiers {
+		if t.Family == f && t.Name == name {
 			return t, true
 		}
 	}
 	return Tier{}, false
 }
 
-// TierForTotal is the tier for a card with totalMiB of memory: the largest tier whose
-// MinTotalMiB it reaches, or false when the card is too small for any.
-func TierForTotal(totalMiB int) (Tier, bool) {
+// TierForTotal is the default family's tier for a card with totalMiB of memory: the largest tier
+// whose MinTotalMiB it reaches, or false when the card is too small for any.
+func TierForTotal(totalMiB int) (Tier, bool) { return TierForTotalIn(FamilyQwen, totalMiB) }
+
+// TierForTotalIn is TierForTotal over family f's tiers.
+func TierForTotalIn(f Family, totalMiB int) (Tier, bool) {
 	var best Tier
 	ok := false
-	for _, t := range Tiers {
-		if totalMiB >= t.MinTotalMiB && (!ok || t.MinTotalMiB > best.MinTotalMiB) {
+	for _, t := range AllTiers {
+		if t.Family == f && totalMiB >= t.MinTotalMiB && (!ok || t.MinTotalMiB > best.MinTotalMiB) {
 			best, ok = t, true
 		}
 	}

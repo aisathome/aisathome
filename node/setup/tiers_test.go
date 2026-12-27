@@ -4,34 +4,56 @@ package setup
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
 
 func TestTierTable(t *testing.T) {
-	seen := map[string]bool{}
-	for i, tr := range Tiers {
+	seen, aliases := map[string]bool{}, map[string]bool{}
+	last := map[Family]Tier{}
+	for _, tr := range AllTiers {
 		if seen[tr.Name] {
 			t.Errorf("tier %q twice", tr.Name)
 		}
 		seen[tr.Name] = true
-		if i > 0 && tr.MinTotalMiB <= Tiers[i-1].MinTotalMiB {
-			t.Errorf("tiers not ordered by card size: %s after %s", tr.Name, Tiers[i-1].Name)
+		// The gateway maps a model name to its tier (one file per name), across families.
+		if aliases[tr.Alias] {
+			t.Errorf("alias %q twice", tr.Alias)
+		}
+		aliases[tr.Alias] = true
+		if p, ok := last[tr.Family]; ok && tr.MinTotalMiB <= p.MinTotalMiB {
+			t.Errorf("tiers not ordered by card size: %s after %s", tr.Name, p.Name)
+		}
+		last[tr.Family] = tr
+		if _, ok := Families[tr.Family]; !ok {
+			t.Errorf("%s: family %q", tr.Name, tr.Family)
 		}
 		if tr.MinFreeMiB >= tr.MinTotalMiB {
 			t.Errorf("%s: needs %d MiB free on a card of %d", tr.Name, tr.MinFreeMiB, tr.MinTotalMiB)
 		}
-		if !strings.HasPrefix(tr.Model.URL, hfBase) || !strings.HasSuffix(tr.Model.File(), "-"+tr.Quant+".gguf") {
+		if tr.Family == FamilyQwen && (!strings.HasPrefix(tr.Model.URL, hfBase) || !strings.HasSuffix(tr.Model.File(), "-"+tr.Quant+".gguf")) {
 			t.Errorf("%s: model %s is not the pinned repository's %s file", tr.Name, tr.Model.URL, tr.Quant)
+		}
+		pinned := regexp.MustCompile(`^https://huggingface\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}/`)
+		if !pinned.MatchString(tr.Model.URL) || !strings.HasSuffix(tr.Model.File(), "-"+tr.Quant+".gguf") {
+			t.Errorf("%s: model %s is not a %s file pinned to a commit", tr.Name, tr.Model.URL, tr.Quant)
 		}
 		if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(tr.Model.SHA256) || tr.Model.Size <= 0 {
 			t.Errorf("%s: bad pin %q %d", tr.Name, tr.Model.SHA256, tr.Model.Size)
 		}
+		if d := tr.Draft; d != nil && (!pinned.MatchString(d.Model.URL) || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(d.Model.SHA256) ||
+			d.Model.Size <= 0 || d.MinBuild != Families[tr.Family].MinLlamaBuild) {
+			t.Errorf("%s: bad draft %+v", tr.Name, d)
+		}
 		if !regexp.MustCompile(`^[A-Za-z0-9._-]+$`).MatchString(tr.Alias) {
 			t.Errorf("%s: bad alias %q", tr.Name, tr.Alias)
 		}
-		if got, ok := TierByName(tr.Name); !ok || got.Name != tr.Name {
-			t.Errorf("TierByName(%q) = %v, %v", tr.Name, got.Name, ok)
+		if got, ok := TierByNameIn(tr.Family, tr.Name); !ok || got.Name != tr.Name {
+			t.Errorf("TierByNameIn(%q, %q) = %v, %v", tr.Family, tr.Name, got.Name, ok)
+		}
+		if _, ok := TierByName(tr.Name); ok != (tr.Family == FamilyQwen) {
+			t.Errorf("TierByName(%q): found %v; only the default family's tiers", tr.Name, ok)
 		}
 	}
 	if _, ok := TierByName("huge"); ok {
@@ -42,6 +64,60 @@ func TestTierTable(t *testing.T) {
 	}
 	if got := Tiers[1].Model.File(); got != "Qwen3.8-27B-UD-IQ4_XS.gguf" {
 		t.Errorf("File() = %q", got)
+	}
+}
+
+// The default family is the table every caller without a family sees: Qwen's two tiers, as before
+// the families, announcing deep and agent, with no drafter of their own.
+func TestQwenTiersUnchanged(t *testing.T) {
+	var names []string
+	for _, tr := range Tiers {
+		names = append(names, tr.Name)
+		if tr.Family != FamilyQwen || !slices.Equal(tr.Roles, []string{"deep", "agent"}) || tr.Draft != nil {
+			t.Errorf("%s: family %q, roles %q, draft %v", tr.Name, tr.Family, tr.Roles, tr.Draft)
+		}
+	}
+	if !slices.Equal(names, []string{"standard", "big"}) || Families[FamilyQwen].MinLlamaBuild != 0 {
+		t.Errorf("default tiers %q, requirement %+v", names, Families[FamilyQwen])
+	}
+}
+
+// The Muse family: three tiers, announcing only agent-muse (so the network's "agent" traffic never
+// reaches them), on llama.cpp b13681 or newer; only the 24 GB tier has a drafter, DFlash.
+func TestMuseTiers(t *testing.T) {
+	for _, c := range []struct {
+		name, alias, quant string
+		ctx, minTotal      int
+		draft              bool
+	}{
+		{"muse-small", "muse-glimmer-1.5-30b-iq2", "IQ2_XXS", 81920, 11500, false},
+		{"muse-std", "muse-glimmer-1.5-30b-iq3", "UD-IQ3_M", 81920, 15500, false},
+		{"muse-big", "muse-glimmer-1.5-30b", "INT4-Q4_K", 196608, 23000, true},
+	} {
+		tr, ok := TierByNameIn(FamilyMuse, c.name)
+		if !ok || tr.Alias != c.alias || tr.Quant != c.quant || tr.Ctx != c.ctx || tr.MinTotalMiB != c.minTotal || tr.KV != "q8_0" ||
+			!slices.Equal(tr.Roles, []string{"agent-muse"}) || (tr.Draft != nil) != c.draft {
+			t.Errorf("%s: %+v", c.name, tr)
+		}
+	}
+	big, _ := TierByNameIn(FamilyMuse, "muse-big")
+	if d := big.Draft; d.Mode != "dflash" || d.SpecType != "draft-dflash" || d.DraftMax != 7 || d.MinBuild != 13681 ||
+		d.Model.File() != "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf" {
+		t.Errorf("muse-big draft %+v", d)
+	}
+	if len(FamilyTiers(FamilyMuse)) != 3 || Families[FamilyMuse].MinLlamaBuild != 13681 {
+		t.Errorf("muse family: %d tiers, %+v", len(FamilyTiers(FamilyMuse)), Families[FamilyMuse])
+	}
+}
+
+func TestNormFamily(t *testing.T) {
+	for in, want := range map[string]Family{"": FamilyQwen, "qwen": FamilyQwen, " Muse ": FamilyMuse} {
+		if got, err := NormFamily(in); err != nil || got != want {
+			t.Errorf("NormFamily(%q) = %q, %v", in, got, err)
+		}
+	}
+	if _, err := NormFamily("llama"); err == nil || !strings.Contains(err.Error(), "must be qwen or muse") {
+		t.Errorf("unknown family: %v", err)
 	}
 }
 
@@ -59,18 +135,19 @@ func TestTiersJSON(t *testing.T) {
 	if err := json.Unmarshal(tiersJSON, &f); err != nil {
 		t.Fatal(err)
 	}
-	if f.Schema != TiersSchema || len(f.Tiers) != len(Tiers) {
-		t.Fatalf("schema %d with %d tiers; Tiers has %d", f.Schema, len(f.Tiers), len(Tiers))
+	if f.Schema != TiersSchema || len(f.Tiers) != len(AllTiers) {
+		t.Fatalf("schema %d with %d tiers; AllTiers has %d", f.Schema, len(f.Tiers), len(AllTiers))
 	}
 	for i, tr := range f.Tiers {
-		if tr.Name != Tiers[i].Name {
-			t.Errorf("tier %d: %q in the file, %q in Tiers", i, tr.Name, Tiers[i].Name)
+		if tr.Name != AllTiers[i].Name {
+			t.Errorf("tier %d: %q in the file, %q in AllTiers", i, tr.Name, AllTiers[i].Name)
 		}
-		if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(tr.Model.MD5) {
+		// BOINC serves the default family's tiers only, so only they need the MD5.
+		if _, qwen := TierByName(tr.Name); qwen && !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(tr.Model.MD5) {
 			t.Errorf("%s: model md5 %q", tr.Name, tr.Model.MD5)
 		}
 	}
-	for _, tr := range Tiers {
+	for _, tr := range AllTiers {
 		if tr.Ctx <= 0 || tr.MinTotalMiB <= 0 || tr.MinFreeMiB <= 0 || tr.Quant == "" || tr.KV == "" {
 			t.Errorf("%s: a field is missing: %+v", tr.Name, tr)
 		}
@@ -81,10 +158,34 @@ func TestTiersJSON(t *testing.T) {
 		{"other schema", `{"schema": 2, "tiers": [{"name": "x"}]}`, "schema 2"},
 		{"no tiers", `{"schema": 1, "tiers": []}`, "no tiers"},
 		{"not JSON", `schema: 1`, "tiers.json"},
+		{"unknown family", `{"schema": 1, "tiers": [{"name": "x", "family": "llama", "roles": ["a"]}]}`, "not in families"},
+		{"no roles", `{"schema": 1, "tiers": [{"name": "x"}]}`, "no roles"},
+		{"bad draft", `{"schema": 1, "tiers": [{"name": "x", "roles": ["a"], "draft": {"url": "u", "spec_type": "dflash", "n_max": 7}}]}`, "draft needs"},
+		{"draft field", `{"schema": 1, "tiers": [{"name": "x", "roles": ["a"], "draft": {"nmax": 7}}]}`, "unknown field"},
 	} {
-		if _, err := parseTiers([]byte(c.doc)); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, _, _, err := parseTiers([]byte(c.doc)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err %v, want %q", c.name, err, c.want)
 		}
+	}
+}
+
+// A family's own table: the largest of its tiers the card reaches; a card too small for every Muse
+// tier has none, whatever Qwen's table says.
+func TestTierForTotalIn(t *testing.T) {
+	for _, c := range []struct {
+		mib  int
+		want string
+	}{
+		{8192, ""}, {11499, ""}, {11500, "muse-small"}, {12288, "muse-small"}, {15499, "muse-small"},
+		{15500, "muse-std"}, {16376, "muse-std"}, {22999, "muse-std"}, {23000, "muse-big"}, {24564, "muse-big"}, {32607, "muse-big"},
+	} {
+		got, ok := TierForTotalIn(FamilyMuse, c.mib)
+		if got.Name != c.want || ok != (c.want != "") {
+			t.Errorf("TierForTotalIn(muse, %d) = %q, %v; want %q", c.mib, got.Name, ok, c.want)
+		}
+	}
+	if got, ok := TierForTotalIn("llama", 24564); ok {
+		t.Errorf("unknown family: %q", got.Name)
 	}
 }
 
