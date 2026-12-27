@@ -1,0 +1,75 @@
+---
+// The one decision /node/ opens on: attach the BOINC project, or install the node. Two cards side by side (stacked
+// on a phone), before anything else on the page. The second card is the start the home page shows too
+// (NodeStart.astro, compact), so the two pages cannot offer different commands.
+// SPDX-License-Identifier: Apache-2.0
+import NodeStart from './NodeStart.astro';
+import { nodeBlock } from '../data/home';
+---
+
+<div class="choice not-content" data-node-choice>
+	<section class="choice-card" data-node-choice-boinc aria-labelledby="choice-boinc">
+		<p class="choice-k">You already run BOINC</p>
+		<h2 id="choice-boinc">Attach the project</h2>
+		<p>In BOINC Manager, choose <b>Add project</b> and paste:</p>
+		<pre class="choice-url"><code set:html={nodeBlock.boincURL.replace(/(\.org\/)/, '$1<wbr>')} /></pre>
+		<p>
+			BOINC runs tasks of about 4 hours and shares the GPU with your other projects. NVIDIA and AMD cards, on
+			Linux or Windows. The project is in alpha, and anyone can join.
+		</p>
+		<a class="choice-btn" href="/node/boinc/">Run AIs@home in BOINC</a>
+	</section>
+	<section class="choice-card" data-node-choice-install aria-labelledby="choice-install">
+		<p class="choice-k">You do not run BOINC</p>
+		<h2 id="choice-install">Install our node</h2>
+		<p>It runs until you pause or stop it. NVIDIA cards only. No account needed to start.</p>
+		<NodeStart compact />
+	</section>
+</div>
+<p class="choice-other not-content">
+	Other ways to install: <a href="/node/install/">the same steps by hand</a> ·{' '}
+	<a href="/node/install/#build-it-yourself">build llama.cpp yourself</a> ·{' '}
+	<a href="/node/binaries/">what a release contains</a> · <a href="/node/install/#prebuilt-bundle">the bundle step by step</a>
+</p>
+
+<style>
+	.choice { container-type: inline-size; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-block: 1.25rem 0.75rem; }
+	.choice-card {
+		display: flex;
+		flex-direction: column;
+		gap: 0.7rem;
+		min-width: 0;
+		padding: clamp(1rem, 2.5vw, 1.4rem);
+		border-top: 5px solid var(--sl-color-accent);
+		border-radius: 0.5rem;
+		background: var(--b-surface);
+		color: var(--sl-color-gray-2);
+		font-size: 0.95rem;
+		line-height: 1.55;
+	}
+	.choice-card > p, .choice-card h2 { margin: 0; }
+	.choice-card b { color: var(--sl-color-white); }
+	.choice-k { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--sl-color-accent-high); }
+	.choice-card h2 { font: 800 1.7rem/1.05 var(--font-display); letter-spacing: 0.02em; text-transform: uppercase; color: var(--sl-color-white); }
+	/* The address breaks only after the host, and is selected whole with one click. */
+	.choice-url { margin: 0; padding: 0.7rem 0.75rem; border: 1px solid var(--sl-color-hairline-light); border-radius: 0.3rem; background: var(--sl-color-black); font-size: 0.78rem; line-height: 1.5; white-space: normal; user-select: all; color: var(--sl-color-white); }
+	.choice-btn {
+		align-self: flex-start;
+		padding: 0.75rem 1.1rem;
+		border-radius: 0.4rem;
+		background: var(--sl-color-accent);
+		color: #1c0d02;
+		font: 800 1.1rem/1 var(--font-display);
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		text-decoration: none;
+		transition: background-color 0.15s;
+	}
+	.choice-btn:hover, .choice-btn:focus-visible { background: var(--sl-color-accent-high); color: #1c0d02; }
+	:global([data-theme='light']) .choice-btn, :global([data-theme='light']) .choice-btn:hover { color: #fff; }
+	.choice-other { margin: 0 0 1.25rem; font-size: 0.9rem; color: var(--sl-color-gray-2); }
+	.choice-other a { color: var(--sl-color-accent-high); text-underline-offset: 3px; }
+	@media (max-width: 46rem) {
+		.choice { grid-template-columns: minmax(0, 1fr); }
+	}
+</style>

@@ -15,6 +15,9 @@ export const linuxSteps: { text: string; link?: { words: string; href: string } 
 	{ text: `Installs the node and the model for your card (${needs.modelGB} GB), tests its speed, and starts on science work.` },
 ];
 
+// The same three steps in one sentence, where the start is one half of a choice (/node/).
+export const linuxShort = `It checks your driver, card and disk, asks before it changes anything (it needs sudo), installs the node and the model (${needs.modelGB} GB), tests the speed and starts on science work.`;
+
 // The picture of the node's own page (e2e/browser/node_page_image.py draws both, light and dark, from the
 // real local page with made-up data): its top on the home page, down to its controls on /node/.
 export const nodePageShots = {

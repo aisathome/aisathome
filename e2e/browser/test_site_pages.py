@@ -298,20 +298,30 @@ BOINC_URL = "https://boinc.aisathome.org/aisathome/"
 
 
 def test_boinc_page(site_pages, dist_url):
-    """"Run AIs@home in BOINC": the project URL to attach, what a task needs (Linux or Windows; AMD cards are new), how
-    to join, the table of BOINC against the standalone node; in the sidebar and linked from the home page, /node/, the
+    """"Run AIs@home in BOINC": how to join first, with the project URL to attach, then what a task does and what it
+    needs (one table of cards, as on /node/: Linux or Windows; AMD cards are new; no card named that has not passed),
+    the table of BOINC against the standalone node; in the sidebar and linked from the home page, /node/, the
     docs index and the FAQ; its links within the site resolve, anchors included."""
     page = site_pages()
     page.goto(dist_url + BOINC_PAGE)
     expect(page.locator("h1")).to_have_text("Run AIs@home in BOINC")
     content = page.locator(".sl-markdown-content")
     expect(content.locator("pre").first).to_contain_text(BOINC_URL)
-    for want in ("anyone can join", "Windows 10 or 11", "AMD cards with 16 GB or more: new", "BOINC 7.20 or newer",
-                 "hardened, not confidential", "No, new user"):
+    for want in ("anyone can join", "Windows 10 or 11", "BOINC 7.20 or newer", "hardened, not confidential", "No, new user",
+                 "about 4 hours"):
         expect(content).to_contain_text(re.compile(r"\s+".join(map(re.escape, want.split()))))
+    expect(content).not_to_contain_text("up to 4 hours")
+    expect(content).not_to_contain_text("4060")
     for name in ("What a task does", "What you need", "How to join", "BOINC or the standalone node"):
         expect(content.get_by_role("heading", name=name, exact=True)).to_be_visible()
-    expect(content.locator("table tr")).to_have_count(8)
+    tops = [content.get_by_role("heading", name=n, exact=True).bounding_box()["y"] for n in ("How to join", "What a task does", "What you need")]
+    assert tops == sorted(tops), f"the steps do not come first: {tops}"
+    cards, compare = content.locator("table").nth(0), content.locator("table").nth(1)
+    expect(content.locator("table")).to_have_count(2)
+    expect(cards.locator("th")).to_have_text(["Your card", "In BOINC", "Good to know"])
+    expect(cards.locator("tr", has_text="AMD, 16 GB or more")).to_contain_text("on Linux and Windows")
+    expect(cards.locator("tr", has_text="Older NVIDIA")).to_contain_text("Linux only")
+    expect(compare.locator("tr")).to_have_count(8)
     expect(page.locator("nav.sidebar a[href='/node/boinc/']")).to_have_attribute("aria-current", "page")
     hrefs = sorted({h for h in content.locator("a").evaluate_all("els => els.map(e => e.getAttribute('href'))")
                     if h and h.startswith("/") and not h.startswith(GATEWAY_PATHS)})
@@ -408,6 +418,61 @@ def test_node_page_sections_and_the_update_notes(site_pages, dist_url):
     page.goto(dist_url + "/node/update/")
     expect(page.locator("main")).to_contain_text("turns MTP on")
     expect(page.locator("main")).to_contain_text("--speculation off")
+
+
+OPEN_TASKS = {"updated": "2026-11-28T13:45:10Z", "projects": ["prove2me"], "next": None,
+              "tasks": [{"state": "queued"}, {"state": "queued"}, {"state": "leased"}]}
+
+
+@pytest.mark.parametrize("width", [390, 1400])
+def test_node_page_opens_on_the_choice_and_says_whether_a_gpu_is_needed(site_pages, dist_url, width):
+    """/node/ opens on the one decision, before anything else: attach the BOINC project, or install the node (the
+    start the home page has). Then "Is my GPU needed right now?": plain text and two links while the gateway does not
+    answer, the open tasks and the nodes online once it does, and the plain text again when it stops. One table of
+    cards, which names no card that has not passed; nothing scrolls sideways on a phone."""
+    page = site_pages(width=width)
+    page.goto(dist_url + "/node/")
+    main = page.locator("main")
+    choice = main.locator("[data-node-choice]")
+    boinc, install = choice.locator("[data-node-choice-boinc]"), choice.locator("[data-node-choice-install]")
+    expect(boinc.locator("pre")).to_contain_text(BOINC_URL)
+    expect(boinc.get_by_role("link", name="Run AIs@home in BOINC")).to_have_attribute("href", BOINC_PAGE)
+    expect(install.locator("[data-node-start] pre")).to_contain_text("node.sh | sh")
+    expect(install.get_by_role("link", name="Download for Windows")).to_be_visible()
+    b, i = boinc.bounding_box(), install.bounding_box()
+    assert b["y"] < 900, "the choice is not on the first screen"
+    if width > 1000:
+        assert abs(b["y"] - i["y"]) <= 1 and b["x"] + b["width"] <= i["x"], f"the two choices are not side by side: {b} {i}"
+    else:
+        assert b["y"] + b["height"] <= i["y"], f"the two choices are not stacked on a phone: {b} {i}"
+    first = main.locator("#what-you-need").bounding_box()
+    assert i["y"] + i["height"] <= first["y"], "a section comes before the choice"
+
+    needed = main.locator("[data-node-needed]")
+    expect(needed).to_contain_text("Is my GPU needed right now?")
+    expect(needed.locator("[data-needed-plain]")).to_be_visible()   # the gateway fails: plain text, no number
+    expect(needed.locator("[data-needed-live]")).to_be_hidden()
+    expect(needed.locator("[data-needed-verdict]")).to_be_hidden()
+    expect(needed.get_by_role("link", name="See the work")).to_have_attribute("href", "/science/prove2me/")
+    assert not re.search(r"\b\d", needed.inner_text()), needed.inner_text()   # no count ("prove2me" is a name)
+
+    asked = []
+    page.route(re.compile(r"/v1/tasks\?"), lambda r: (asked.append(r.request.url), r.fulfill(status=200, content_type="application/json", body=json.dumps(OPEN_TASKS))))
+    page.route("**/v1/stats", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(STATS)))
+    page.reload()
+    needed = page.locator("[data-node-needed]")
+    expect(needed.locator("[data-needed-live]")).to_have_text("2 science tasks are waiting and 1 is running, as of 13:45 UTC. 2 nodes are online.")
+    expect(needed.locator("[data-needed-verdict]")).to_have_text("Yes")
+    expect(needed.locator("[data-needed-plain]")).to_be_hidden()
+    assert asked and all("project=prove2me" in u and "state=queued,leased" in u for u in asked), asked
+
+    table = page.locator(".sl-markdown-content table")
+    expect(table).to_have_count(1)
+    expect(table.locator("th")).to_have_text(["Your card", "In BOINC", "Our installer", "Good to know"])
+    expect(table.locator("tr").nth(2)).to_contain_text(re.compile(r"NVIDIA, 16 GB.*RTX 5060 Ti", re.S))
+    expect(page.locator("main")).not_to_contain_text("4060")
+    expect(page.locator("main")).not_to_contain_text("A node is a computer")   # "node" is defined once, at the top
+    assert page.evaluate("document.documentElement.scrollWidth") <= width, "the page scrolls sideways"
 
 
 # ---- the footer and the about page

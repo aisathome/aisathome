@@ -2,30 +2,34 @@
 // The start of a node: the Linux one-liner (site/public/node.sh) and what it does, beside the Windows
 // installer. Both stay visible (no OS switching): a visitor on a phone installs later, on another machine.
 // One component for the home page's #run-a-node and for /node/, so the two cannot offer different
-// commands. `framed` draws it as a box of its own, with the other ways to install below (on /node/; the home
-// page's section is the box there). Data: src/data/node-start.ts and node-release.ts (in the browser, the version,
+// commands. `compact` (on /node/, inside the choice between BOINC and the installer: NodeChoice.astro) stacks the two
+// and says what the script does in one sentence, not three steps. Data: src/data/node-start.ts and node-release.ts (in the browser, the version,
 // size and button follow the gateway's latest release).
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from '@astrojs/starlight/components';
 import { anonCommand, installerSize, installerURL, nodeRelease, nodeShSource } from '../data/node-release';
-import { linuxSteps } from '../data/node-start';
+import { linuxShort, linuxSteps } from '../data/node-start';
 
-interface Props { framed?: boolean }
-const { framed = false } = Astro.props;
+interface Props { compact?: boolean }
+const { compact = false } = Astro.props;
 const arrow = 'M12 4v12M6 10l6 6 6-6M5 20h14';
 ---
 
-<div class:list={['node-start', 'not-content', { framed }]} data-node-start>
+<div class:list={['node-start', 'not-content', { compact }]} data-node-start>
 	<div class="node-grid">
 		<div class="node-linux" data-node-start-linux>
 			<p class="node-os">Linux: paste in a terminal</p>
 			<Code code={anonCommand} lang="bash" frame="terminal" title="Terminal" wrap />
-			<ol class="node-does">
-				{linuxSteps.map((d) => {
-					const [before, after] = d.link ? d.text.split(d.link.words) : [d.text, ''];
-					return <li>{before}{d.link && <a href={d.link.href}>{d.link.words}</a>}{after}</li>;
-				})}
-			</ol>
+			{compact ? (
+				<p class="node-small">{linuxShort}</p>
+			) : (
+				<ol class="node-does">
+					{linuxSteps.map((d) => {
+						const [before, after] = d.link ? d.text.split(d.link.words) : [d.text, ''];
+						return <li>{before}{d.link && <a href={d.link.href}>{d.link.words}</a>}{after}</li>;
+					})}
+				</ol>
+			)}
 			<p class="node-links">
 				<a href={nodeShSource}>Read the script first</a>
 				<span aria-hidden="true">·</span>
@@ -47,12 +51,6 @@ const arrow = 'M12 4v12M6 10l6 6 6-6M5 20h14';
 			</p>
 		</div>
 	</div>
-	{framed && (
-		<p class="node-other">
-			Other ways: <a href="/node/install/#build-it-yourself">build llama.cpp yourself</a> ·{' '}
-			<a href="/node/binaries/">what a release contains</a> · <a href="/node/install/#prebuilt-bundle">the bundle step by step</a>
-		</p>
-	)}
 </div>
 
 <script>
@@ -67,15 +65,7 @@ const arrow = 'M12 4v12M6 10l6 6 6-6M5 20h14';
 	   column of /node/ and on a phone, so the command keeps one line where it can. */
 	.node-start { container-type: inline-size; }
 	.node-start p, .node-start ol { margin: 0; }
-	.node-start:not(.framed) { margin-top: 1.75rem; }
-	.framed {
-		margin-block: 1.5rem 2.5rem;
-		padding: clamp(1.25rem, 3vw, 2rem);
-		border-top: 5px solid var(--sl-color-accent);
-		border-radius: 0.5rem;
-		background: var(--b-surface);
-		color: var(--sl-color-gray-2);
-	}
+	.node-start:not(.compact) { margin-top: 1.75rem; }
 	.node-grid {
 		display: grid;
 		grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
@@ -90,7 +80,6 @@ const arrow = 'M12 4v12M6 10l6 6 6-6M5 20h14';
 	.node-does li::marker { font-weight: 800; color: var(--sl-color-accent-high); }
 	.node-links { margin-top: 0.9rem !important; display: flex; flex-wrap: wrap; gap: 0.25rem 0.6rem; font-size: 0.92rem; }
 	.node-start a:not(.dl-btn) { color: var(--sl-color-accent-high); text-underline-offset: 3px; }
-	.node-other { margin-top: 1.5rem !important; padding-top: 1.25rem; border-top: 1px solid var(--sl-color-hairline-light); font-size: 0.92rem; }
 	.node-win { padding-left: 2.5rem; border-left: 1px solid var(--sl-color-hairline-light); }
 	.node-meta { margin-top: 0.6rem !important; font-size: 0.9rem; font-weight: 600; color: var(--sl-color-white); }
 	.node-meta a { font-weight: 400; }
@@ -118,6 +107,13 @@ const arrow = 'M12 4v12M6 10l6 6 6-6M5 20h14';
 		.node-grid { grid-template-columns: minmax(0, 1fr); }
 		.node-win { padding-left: 0; padding-top: 1.5rem; border-left: 0; border-top: 1px solid var(--sl-color-hairline-light); }
 	}
+	/* In the choice the two are always stacked, with a smaller button: the card is half the column. */
+	.compact .node-grid { grid-template-columns: minmax(0, 1fr); gap: 1.1rem; }
+	.compact .node-os { font-size: 1.05rem; }
+	.compact .node-win { padding-left: 0; padding-top: 1.1rem; border-left: 0; border-top: 1px solid var(--sl-color-hairline-light); }
+	.compact .node-linux :global(.expressive-code) { --ec-codeFontSize: 0.78rem; --ec-codePadInl: 0.75rem; }
+	.compact .node-small { margin-top: 0.7rem !important; }
+	.compact .dl-btn { padding: 0.75rem 1.1rem; font-size: 1.1rem; }
 	@container (max-width: 30rem) {
 		.dl-btn { display: flex; justify-content: center; padding-inline: 1rem; }
 	}

@@ -37,7 +37,7 @@ export const CONTRIBUTE = {
 	url: '/node/',
 	label: 'Contribute your GPU →',
 	requirement:
-		'Any NVIDIA GPU with 16 GB or more can run a node; proving these theorems needs 24 GB or more (proof sessions run to about 180k tokens of context).',
+		'A GPU with 16 GB or more can help: NVIDIA, or AMD in BOINC. 16 GB cards take the work that fits about 80k tokens of context; the longest proof sessions (about 180k) need 24 GB.',
 } as const;
 
 /** One trial's open leaves tried and its proofs prove2me accepted (the per-trial chart). */
