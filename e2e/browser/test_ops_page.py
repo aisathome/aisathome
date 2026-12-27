@@ -55,6 +55,8 @@ def test_what_needs_the_operator_comes_first(account, harness, size):  # noqa: F
     assert [t.get_attribute("href") for t in tiles.all()] == [
         "/account/ops?tab=science#tasks", "/account/ops?tab=nodes#nodes", "/account/ops?tab=nodes#rules", "/account/ops?tab=growth"]
     expect(tiles.nth(1)).to_contain_text("8 online, 1 held")
+    # The counts are nodes allowed to serve each kind of request, not people or requests.
+    expect(tiles.nth(1)).to_contain_text(re.compile(r"Nodes allowed: chat \d+ · agents \d+ · science \d+$"))
     # Nothing of a runner's status report is on the page, and no link leads to one of its cards.
     for gone in ("#runner", "#attempts", "#queue", "#candidates", "#finished", "a[href$='#runner']", "a[href$='#attempts']",
                  "a[href$='#queue']", "a[href$='#candidates']", "a[href$='#finished']"):
@@ -113,6 +115,13 @@ def test_held_node_first_on_nodes_and_checks(account, harness):  # noqa: F811
     assert tops == sorted(tops), tops
     expect(p.locator("#holds")).to_be_in_viewport()
     expect(p.locator(f'#nodes tr[data-node="{harness["held"]}"] .badge.held')).to_be_visible()
+    # How many of the nodes online are allowed to serve each kind of request: each number with its kind, as nodes.
+    serve = p.locator("#serve")
+    chat, tools, science = (serve.locator(f"[data-serve-{k}]").inner_text() for k in ("chat", "tools", "science"))
+    assert all(n.isdigit() and int(n) <= 8 for n in (chat, tools, science)), (chat, tools, science)
+    expect(serve).to_have_text(f"Nodes allowed to serve: chats and API requests {chat} · agents (tools) {tools} · "
+                               f"science {science}. Allowed, not free: a busy node still counts.")
+    assert "allowed" in serve.inner_text() and "May serve" not in p.content()
     # The rules stay as they were: observe mode, their limits and the speed what-if.
     expect(p.locator('#rules tr[data-rule="speed"] [data-mode]')).to_have_text("observe")
     # The harness's seven short answers all fit inside the burst: no rate would have failed one.
