@@ -160,6 +160,7 @@ func TestTiersJSON(t *testing.T) {
 		{"not JSON", `schema: 1`, "tiers.json"},
 		{"unknown family", `{"schema": 1, "tiers": [{"name": "x", "family": "llama", "roles": ["a"]}]}`, "not in families"},
 		{"no roles", `{"schema": 1, "tiers": [{"name": "x"}]}`, "no roles"},
+		{"unknown default family", `{"schema": 1, "default_family": "llama", "tiers": [{"name": "x", "roles": ["a"]}]}`, "default_family"},
 		{"bad draft", `{"schema": 1, "tiers": [{"name": "x", "roles": ["a"], "draft": {"url": "u", "spec_type": "dflash", "n_max": 7}}]}`, "draft needs"},
 		{"draft field", `{"schema": 1, "tiers": [{"name": "x", "roles": ["a"], "draft": {"nmax": 7}}]}`, "unknown field"},
 	} {
@@ -228,5 +229,19 @@ func TestWindowsLlamaPins(t *testing.T) {
 	}
 	if b.Driver.CUDA != "12.4" || !strings.Contains(b.Files[0].File(), "cuda-12.4") {
 		t.Errorf("driver requirement for CUDA %s, files %v", b.Driver.CUDA, b.Files)
+	}
+}
+
+// The node falls back to FamilyQwen when its setting names no family; tiers.json says which family that
+// is for the release's updater. The two must agree (a move of the default changes both, and install.sh).
+func TestDefaultFamily(t *testing.T) {
+	if DefaultFamily != FamilyQwen {
+		t.Fatalf("tiers.json default_family %q, the node falls back to %q", DefaultFamily, FamilyQwen)
+	}
+	if f, err := NormFamily(""); err != nil || f != DefaultFamily {
+		t.Fatalf("NormFamily(\"\") = %q, %v", f, err)
+	}
+	if len(Tiers) == 0 || Tiers[0].Family != DefaultFamily {
+		t.Fatalf("Tiers is not the default family's: %+v", Tiers)
 	}
 }

@@ -5,9 +5,18 @@ every installer, the Windows app and the BOINC pilots serve it, and nothing in t
 them. **Muse** (Muse-Glimmer-1.5-30B) is a second family a developer can run with a node built
 from source, for testing; no installer, bundle or BOINC app sets it up yet.
 
-The families and their tiers are data, in `node/setup/tiers.json` (`family`, `roles`, `draft` and
-`families`). Everything that does not name a family (`setup.Tiers`, the installers, the pilot, the
-updater's pins, the gateway) sees only Qwen's tiers.
+The families and their tiers are data, in `node/setup/tiers.json` (`default_family`, `family`, `roles`,
+`draft` and `families`). Everything that does not name a family (`setup.Tiers`, the installers, the pilot,
+the gateway) sees only the default family's tiers, Qwen's. `default_family` must equal the node's own
+fallback, `setup.FamilyQwen` (`TestDefaultFamily`): moving the default changes both, and install.sh.
+
+**The updater** (`node/updater`) reads the release's `tiers.json`, a release file that `SHA256SUMS` lists
+(so the signed `MANIFEST` covers it), and compares only the node's own family: `engine.model_family`, or
+the release's `default_family` when it is not set. A release that changes that family's files waits for
+an update by hand. A release that moves `default_family` moves every node without the setting, on its
+own, when the node's card reaches one of the new family's tiers and the disk holds its files plus 2 GB
+(else by hand), and the health check then allows 3 hours (the files may still be downloading). A
+release without `tiers.json` (before this) is judged by its `MANIFEST`'s `model` lines, as before.
 
 ## The Muse tiers
 

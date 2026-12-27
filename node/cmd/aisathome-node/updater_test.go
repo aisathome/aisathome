@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,5 +78,52 @@ func TestGatewayOfAndPins(t *testing.T) {
 	pins := tierPins()
 	if len(pins) != len(setup.Tiers) || pins[setup.Tiers[0].Name] != setup.Tiers[0].Model.SHA256 {
 		t.Fatalf("pins %v", pins)
+	}
+}
+
+func TestTierFits(t *testing.T) {
+	tiers := []updater.TableTier{
+		{Name: "muse-small", MinTotalMiB: 11500, Files: []updater.TableFile{{Size: 8e9}}},
+		{Name: "muse-big", MinTotalMiB: 23000, Files: []updater.TableFile{{Size: 15e9}, {Size: 2e9}}},
+	}
+	free := func(n uint64) func() (uint64, error) { return func() (uint64, error) { return n, nil } }
+	for _, c := range []struct {
+		name  string
+		total int
+		free  uint64
+		want  string
+	}{
+		{"big card, room", 24564, 20e9, ""},
+		{"big card, no room for the big tier", 24564, 18e9, "tier muse-big needs 19.1 GB"},
+		{"12 GB card takes the small tier", 12288, 11e9, ""},
+		{"8 GB card", 8192, 100e9, "the smallest tier needs 11500"},
+	} {
+		err := tierFits(tiers, c.total, free(c.free))
+		if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
+	}
+	if err := tierFits(tiers, 24564, func() (uint64, error) { return 0, errors.New("no disk") }); err == nil {
+		t.Error("an unreadable disk fits")
+	}
+}
+
+func TestModelFamilyOf(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "node.json")
+	for doc, want := range map[string]string{
+		`{"engine": {"model_family": " Muse "}}`: "muse",
+		`{"engine": {}}`:                         "",
+		`not json`:                               "",
+	} {
+		if err := os.WriteFile(p, []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := modelFamilyOf(p); got != want {
+			t.Errorf("%s: %q, want %q", doc, got, want)
+		}
+	}
+	if got := modelFamilyOf(filepath.Join(dir, "none.json")); got != "" {
+		t.Errorf("no file: %q", got)
 	}
 }
