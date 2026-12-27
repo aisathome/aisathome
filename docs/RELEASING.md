@@ -110,8 +110,12 @@ in `SHA256SUMS`, so the signature covers it). An updater compares the node's own
 with it ([node-model-families.md](node-model-families.md)): a release that changes them waits for an
 update by hand, one that changes another family's files installs on its own. A release that changes
 `default_family` moves every node without a family setting to the new family, on its own when the node's
-card and disk fit a tier of it. Nodes on a release before `tiers.json` judge by the `MANIFEST`'s `model`
-lines (the default family's pins) only.
+card and disk fit a tier of it, and only when its `MANIFEST` carries `flag family-move`: add that line by
+hand before signing (as any flag), and only when the release's installers carry out the move (download
+the new family's files, keep the installed model until the new release is healthy, Linux and Windows).
+Without the flag those nodes wait for an update by hand. On Linux a node with a family setting always
+updates by hand (install.sh writes a new `node.json`). Nodes on a release before `tiers.json` judge by
+the `MANIFEST`'s `model` lines (the default family's pins) only, and do not know the flag.
 
 **The automatic update on both systems.** Before a release that changes the updater, the installers or
 how the node starts, and at least once after the updater first ships, check an automatic update and a

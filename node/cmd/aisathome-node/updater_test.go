@@ -93,9 +93,9 @@ func TestTierFits(t *testing.T) {
 		free  uint64
 		want  string
 	}{
-		{"big card, room", 24564, 20e9, ""},
-		{"big card, no room for the big tier", 24564, 18e9, "tier muse-big needs 19.1 GB"},
-		{"12 GB card takes the small tier", 12288, 11e9, ""},
+		{"big card, room", 24564, 22e9, ""},
+		{"big card, no room for the big tier", 24564, 20e9, "tier muse-big needs 21.3 GB"},
+		{"12 GB card takes the small tier", 12288, 13e9, ""},
 		{"8 GB card", 8192, 100e9, "the smallest tier needs 11500"},
 	} {
 		err := tierFits(tiers, c.total, free(c.free))

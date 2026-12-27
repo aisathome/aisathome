@@ -42,6 +42,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -448,7 +449,7 @@ func (u *Updater) models(ctx context.Context, tag string, m manifest.Manifest, s
 	if err != nil {
 		return false, fmt.Errorf("%s: %w: update by hand", tag, err)
 	}
-	move, err := u.o.Models.decide(t)
+	move, err := u.o.Models.decide(t, slices.Contains(m.Flags, manifest.FlagFamilyMove))
 	if err != nil {
 		return false, fmt.Errorf("%s %w: update by hand", tag, err)
 	}
@@ -504,7 +505,11 @@ func (u *Updater) apply(ctx context.Context, st *state, installed string, m mani
 	u.publish(st, true, "", "waiting for requests in flight to finish before installing "+m.Version)
 	now := u.o.Now()
 	p := &pending{From: installed, To: m.Version, Phase: phaseApplying, Move: move}
+	// A move's installer may download the new family's files before the health check starts.
 	hold := Hold{To: m.Version, Until: now.Add(u.o.HoldWait + u.healthWait(p) + time.Hour)}
+	if move {
+		hold.Until = hold.Until.Add(u.healthWait(p))
+	}
 	if err := writeJSON(filepath.Join(u.o.AgentDir, HoldFile), hold, 0o644); err != nil {
 		return fmt.Errorf("cannot ask the agent to hold: %w", err)
 	}

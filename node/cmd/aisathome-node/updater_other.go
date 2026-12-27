@@ -17,3 +17,6 @@ func updaterMayChange() error { return errors.New("the updater runs only on Linu
 func runUpdaterService(updaterPaths, io.Writer) int { return 1 }
 
 func restartUpdater() error { return errors.New("the updater runs only on Linux and Windows") }
+
+// installerKeepsFamily: no updater here.
+const installerKeepsFamily = false

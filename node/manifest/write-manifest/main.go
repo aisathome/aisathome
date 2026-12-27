@@ -150,7 +150,7 @@ func checkSums(dir string, sums []byte) (map[string]manifest.File, error) {
 }
 
 // The tier pins in install.sh's tier_model: `<tier>) echo "$base/<file> <sha256> <bytes>" ;;`.
-var pinRE = regexp.MustCompile(`(?m)^\s*([a-z]+)\) echo "\$base/([^ "/]+) ([0-9a-f]{64}) ([0-9]+)" ;;$`)
+var pinRE = regexp.MustCompile(`(?m)^\s*([a-z0-9][a-z0-9_-]*)\) echo "\$base/([^ "/]+) ([0-9a-f]{64}) ([0-9]+)" ;;$`)
 
 func modelPins(sh []byte) (map[string]manifest.File, error) {
 	s := string(sh)
@@ -167,10 +167,9 @@ func modelPins(sh []byte) (map[string]manifest.File, error) {
 		}
 		out[p[1]] = manifest.File{Name: p[2], SHA256: p[3], Size: n}
 	}
-	for _, tier := range []string{"standard", "big"} {
-		if _, ok := out[tier]; !ok {
-			return nil, fmt.Errorf("install.sh: no model pin for the %s tier", tier)
-		}
+	// The default family's tiers, whatever their names (a move of the default renames them).
+	if len(out) == 0 {
+		return nil, errors.New("install.sh: no tier model pins")
 	}
 	return out, nil
 }
