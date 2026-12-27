@@ -72,6 +72,12 @@ const accountsUsage = `usage: aisathome-gateway accounts [-config gateway.json |
                        a-1a2b3c4d); the node is dropped
   node-clear <node>    let a node that a guard (or the model check) held serve again; for a
                        pilot, also lift the hold on the connector host (and user) it made
+  node-test <node> on | off [--reason "<text>"]
+                       mark a node as one of the project's own test or development nodes, or
+                       clear the mark: a test node's answers earn no credit (none in the
+                       ledger, the leaderboard, the totals or the BOINC exports), whatever
+                       build it runs; it is routed and checked as any node. An account's
+                       node (n-…); nodes lists the marks
   host-clear <connector> host|user <id>
                        lift a connector's hold on a host or user (BOINC's host or user id): a
                        held pilot holds the machine it ran on for the connector's hold_hours,
@@ -200,6 +206,7 @@ var accountsCommands = []accountsCommand{
 	{name: "nodes", run: accountsNodes},
 	{name: "node-revoke", args: exactArgs(1), run: accountsNodeRevoke},
 	{name: "node-clear", args: exactArgs(1), run: accountsNodeClear},
+	{name: "node-test", args: nodeTestArgs, run: accountsNodeTest},
 	{name: "host-clear", args: exactArgs(3), run: accountsHostClear},
 	{name: "guard-log", args: atMostOneArg("guard-log takes at most one argument, a node"), needs: needStateDir,
 		missing: "guard-log needs -config with a state_dir: the gateway keeps the log there", run: accountsGuardLog},
@@ -511,6 +518,38 @@ func accountsNodeRevoke(c *accountsCall) error {
 
 func accountsNodeClear(c *accountsCall) error {
 	return c.store.ClearNode(c.a[1])
+}
+
+// nodeTestArgs checks node-test's arguments: a node, on or off, and with on an optional --reason "<text>".
+func nodeTestArgs(a []string) error {
+	ok := len(a) == 3 && (a[2] == "on" || a[2] == "off")
+	if len(a) == 5 {
+		ok = a[2] == "on" && (a[3] == "--reason" || a[3] == "-reason")
+	}
+	if !ok {
+		return errors.New(`node-test takes <node> on|off, and with on optionally --reason "<text>"`)
+	}
+	return nil
+}
+
+func accountsNodeTest(c *accountsCall) error {
+	node, on, reason := c.a[1], c.a[2] == "on", ""
+	if len(c.a) == 5 {
+		reason = c.a[4]
+	}
+	changed, err := c.store.SetTestNode(node, on, reason, time.Now())
+	if err != nil {
+		return err
+	}
+	switch {
+	case !changed:
+		fmt.Fprintf(c.out, "%s is a test node already; nothing changed\n", node)
+	case on:
+		fmt.Fprintf(c.out, "%s is a test node: the running gateway grants its answers no credit within seconds\n", node)
+	default:
+		fmt.Fprintf(c.out, "%s is no longer a test node: the running gateway credits its answers again within seconds\n", node)
+	}
+	return nil
 }
 
 func accountsHostClear(c *accountsCall) error {
@@ -912,6 +951,7 @@ func listNodes(out io.Writer, store *gateway.AccountStore, now time.Time) error 
 	if hh := store.HostHolds(now); len(hh) > 0 {
 		printHostHolds(out, hh)
 	}
+	printTestNodes(out, store.Accounts())
 	state, routing := "open", "any"
 	if settings.NodesClosed {
 		state = "closed"
@@ -965,6 +1005,27 @@ func printNodeTokens(out io.Writer, accounts []gateway.Account, holds []gateway.
 	}
 	tw.Flush()
 	return total, anon
+}
+
+// printTestNodes prints the nodes marked as test nodes (node-test); nothing while there are none.
+func printTestNodes(out io.Writer, accounts []gateway.Account) {
+	var tw *tabwriter.Writer
+	for _, a := range accounts {
+		for _, n := range a.Nodes {
+			if n.Test == nil {
+				continue
+			}
+			if tw == nil {
+				fmt.Fprintln(out, "\nTest nodes (their answers earn no credit; node-test <node> off clears the mark):")
+				tw = tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+				fmt.Fprintln(tw, "NODE\tACCOUNT\tSINCE (UTC)\tREASON")
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", n.ID, a.ID, n.Test.At.UTC().Format("2006-01-02 15:04"), cmp.Or(n.Test.Reason, "-"))
+		}
+	}
+	if tw != nil {
+		tw.Flush()
+	}
 }
 
 // printHostHolds prints the held connector hosts and users.

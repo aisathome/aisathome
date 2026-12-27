@@ -75,7 +75,9 @@ type usageRecord struct {
 	Discarded []discardRef `json:"discarded,omitempty"`
 	// ReplayOf: the answer is a replay check's (replay.go), sent to this node to check the answer of
 	// that request; it is credited as any answer, charged to no budget and counted in no statistic.
-	ReplayOf string      `json:"replay_of,omitempty"`
+	ReplayOf string `json:"replay_of,omitempty"`
+	// TestNode: the node is marked as a test node (AccountNode.Test), so the answer earned no credit.
+	TestNode bool        `json:"test_node,omitempty"`
 	facts    answerFacts // what the checks read, from countOutput
 }
 

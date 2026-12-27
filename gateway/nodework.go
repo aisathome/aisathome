@@ -159,6 +159,7 @@ type liveRow struct {
 	Science   []liveItem `json:"science,omitempty"` // science tasks in flight
 	People    string     `json:"people,omitempty"`  // "2 chat or API requests"
 	Speed     string     `json:"speed,omitempty"`   // "42.5 tokens/s", the average of its last answers; only while it works
+	Test      bool       `json:"test,omitempty"`    // a test node (AccountNode.Test): it earns no credit
 	working   bool       // it counts in the summary's working nodes: set before add
 	serving   bool       // a node added takes requests, or has one in flight (a computer's tasks: idle)
 	people    int

@@ -93,6 +93,60 @@ type AccountNode struct {
 	// Connected: the node has connected at least once (funnel.go), so a reconnect is not a first
 	// connection. A flag, not a time.
 	Connected bool `json:"connected,omitempty"`
+	// Test: the operator marked it as one of the project's own test or development nodes (`accounts
+	// node-test`): its answers earn no credit (grantCredit), whatever build it runs. Never the node's own
+	// word: its reported version says nothing about whose machine it is.
+	Test *NodeTest `json:"test,omitempty"`
+}
+
+// NodeTest is the operator's mark of a test node: when, and why.
+type NodeTest struct {
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason,omitempty"` // the operator's note, e.g. "staging box"
+}
+
+// nodeTestReasonMax bounds a test node's reason.
+const nodeTestReasonMax = 200
+
+// SetTestNode marks an account's node as a test node (on), with the operator's reason, or clears the
+// mark (operator). It reports whether anything changed: marking a marked node again only updates its
+// reason. A pilot is not an account's node: its id is its task's, new with every task.
+func (s *AccountStore) SetTestNode(nodeID string, on bool, reason string, now time.Time) (changed bool, err error) {
+	reason = strings.TrimSpace(reason)
+	switch {
+	case len(reason) > nodeTestReasonMax:
+		return false, fmt.Errorf("the reason is longer than %d bytes", nodeTestReasonMax)
+	case strings.IndexFunc(reason, unicode.IsControl) >= 0:
+		return false, errors.New("the reason has a control character")
+	case validPilotID(nodeID):
+		return false, errors.New("a pilot's id changes with every task: only an account's node can be marked")
+	}
+	err = s.update(func(f *AccountsFile) error {
+		for _, a := range f.Accounts {
+			for i := range a.Nodes {
+				n := &a.Nodes[i]
+				if n.ID != nodeID {
+					continue
+				}
+				switch {
+				case !on && n.Test == nil:
+					return fmt.Errorf("node %s is not a test node", nodeID)
+				case !on:
+					n.Test = nil
+				case n.Test == nil:
+					n.Test = &NodeTest{At: now.UTC(), Reason: reason}
+				case n.Test.Reason == reason:
+					return nil
+				default:
+					n.Test = &NodeTest{At: n.Test.At, Reason: reason}
+				}
+				changed = true
+				return nil
+			}
+		}
+		return fmt.Errorf("no node %s", nodeID)
+	})
+	return changed, err
 }
 
 // unconfirmed reports whether n came by a link (a code someone may have sent the account's owner) and

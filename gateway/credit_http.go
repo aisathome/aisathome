@@ -51,8 +51,9 @@ type exportFile struct {
 
 // grantCredit credits answer rec by n (relay.commit, and a replay check's answer: replay.go): a pilot's
 // into its record, which applies its caps (the ledger gets it once, when final: pilot_ledger.go); any
-// other node's into the ledger. Nothing for a node without an account (anon.go), or for a self-served,
-// failed or blocked answer.
+// other node's into the ledger. Nothing for a node without an account (anon.go), a test node
+// (AccountNode.Test), or for a self-served, failed or blocked answer. A test node's answer is recorded
+// with credit 0 and test_node, so no statistic counts its credit; the checks ran on it as on any answer.
 func (g *Gateway) grantCredit(n *nodeConn, rec *usageRecord) {
 	if n.anon {
 		rec.Credit = 0
@@ -61,26 +62,30 @@ func (g *Gateway) grantCredit(n *nodeConn, rec *usageRecord) {
 		g.pilotServed(n, rec)
 		return
 	}
-	if n.anon || !credited(rec.Outcome) || rec.SelfServed {
-		return
-	}
-	c, now := rec.Credit, rec.Time
 	var acctSince, nodeSince time.Time
-	operator := n.operator
-	if n.account != "" {
-		operator = ""
-		if g.accounts != nil {
-			if a, _, ok := g.accounts.Get(n.account); ok {
-				acctSince = a.Created
-				for _, an := range a.Nodes {
-					if an.ID == n.id {
-						nodeSince = an.Created
-					}
+	test := false
+	if n.account != "" && g.accounts != nil {
+		if a, _, ok := g.accounts.Get(n.account); ok {
+			acctSince = a.Created
+			for _, an := range a.Nodes {
+				if an.ID == n.id {
+					nodeSince, test = an.Created, an.Test != nil
 				}
 			}
 		}
 	}
-	g.credit.grant(n.id, n.account, operator, c, acctSince, nodeSince, now)
+	if test {
+		rec.Credit, rec.TestNode = 0, true
+		return
+	}
+	if n.anon || !credited(rec.Outcome) || rec.SelfServed {
+		return
+	}
+	operator := n.operator
+	if n.account != "" {
+		operator = ""
+	}
+	g.credit.grant(n.id, n.account, operator, rec.Credit, acctSince, nodeSince, rec.Time)
 }
 
 // delivered is the part of an answer that reached the client: what a cancelled answer earns
