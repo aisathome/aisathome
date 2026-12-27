@@ -26,7 +26,7 @@ type opsReplayModel struct {
 	Model                                          string
 	Kept, Sent, Compared, NoRef, Unanswered, Skips int
 	Positions, Flips, FailedGroups                 int
-	KL, KLMax, Reference                           string
+	KL, KLMax, Reference, Credit                   string
 }
 
 // ReplayKLQuantile is the quantile q of a model's per-replay KL from its histogram: the upper edge of the
@@ -77,7 +77,8 @@ func opsReplayCard(g *Gateway, connected map[string]bool, now time.Time) *opsRep
 		c.Models = append(c.Models, opsReplayModel{Model: m, Kept: s.Kept, Sent: s.Sent, Compared: s.Compared, NoRef: s.NoReference,
 			Unanswered: s.Unanswered, Skips: s.Skipped + s.NoProbs, Positions: s.Positions, Flips: s.Flips, FailedGroups: s.FailedGroup,
 			KL:    "median " + ReplayKLQuantile(s, 0.5) + ", 90% " + ReplayKLQuantile(s, 0.9) + ", 99% " + ReplayKLQuantile(s, 0.99),
-			KLMax: fmt.Sprintf("%.4f", s.KLMax), Reference: (time.Duration(s.ReferenceMs) * time.Millisecond).Round(time.Second).String()})
+			KLMax: fmt.Sprintf("%.4f", s.KLMax), Reference: (time.Duration(s.ReferenceMs) * time.Millisecond).Round(time.Second).String(),
+			Credit: fmtCredit(s.Credit)})
 	}
 	rank := map[string]int{MCFail: 0, MCSuspect: 1, MCPass: 2, MCUnknown: 3}
 	for _, s := range st.Nodes {
@@ -118,7 +119,7 @@ const opsReplayTmpl = `{{with .Replay}}<div class="card" id="replay-check"><div 
 {{range .Models}}<tr data-replay-model="{{.Model}}"><td data-label="Model">{{.Model}}</td><td data-label="Kept" class="num">{{.Kept}}{{if .Skips}} <span class="mut small">({{.Skips}} not)</span>{{end}}</td><td data-label="Sent" class="num" data-sent>{{.Sent}}</td>
 <td data-label="Compared" class="num">{{.Compared}}{{if .Unanswered}} <span class="mut small">({{.Unanswered}} unanswered)</span>{{end}}</td><td data-label="Positions" class="num">{{.Positions}}</td>
 <td data-label="KL per replay">{{.KL}}; largest {{.KLMax}}</td><td data-label="Flips" class="num">{{.Flips}}</td><td data-label="Failed groups" class="num">{{.FailedGroups}}</td>
-<td data-label="No reference" class="num">{{.NoRef}}</td><td data-label="Reference time" class="num" data-reference-time>{{.Reference}}</td></tr>{{end}}</table></div>{{end}}
+<td data-label="No reference" class="num">{{.NoRef}}</td><td data-label="Reference time" class="num" data-reference-time>{{.Reference}}{{if ne .Credit "0"}} <span class="mut small" data-replay-credit>({{.Credit}} credit)</span>{{end}}</td></tr>{{end}}</table></div>{{end}}
 {{if .Rows}}<div class="table-wrap"><table><tr><th>Node</th><th>Result</th><th>Groups</th><th class="num">Largest KL</th><th class="num">Flips</th><th>Last group</th></tr>
 {{range .Rows}}<tr data-replay-node="{{.Node}}"><td data-label="Node"><code>{{.Node}}</code>{{if not .Connected}} <span class="badge offline">offline</span>{{end}}{{if .Held}} <span class="badge held">held</span>{{end}}<br><span class="mut small">{{.Operator}} · {{.Model}}</span></td>
 <td data-label="Result"><span class="badge {{mcbadge .Result}}" data-result>{{.Result}}</span>{{with .Reasons}}<br><span class="mut small">{{.}}</span>{{end}}</td>

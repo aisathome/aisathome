@@ -27,6 +27,12 @@
 // a reference node that no waiting request could use (reserveCheckSlot), yields to any request that
 // then waits for it, and is dropped when no reference node of the model is free within replayKeep.
 //
+// A replay to a volunteer's node (the quorum source) is paid as an ordinary answer is: replayRun meters it
+// with the relay's own path (meterRecord: the gateway's count of the prompt and the output, its cache
+// decision, the rates of credit.go), runs the answer checks on it (checkAnswer) and grants it
+// (grantCredit: a pilot's record, with its caps, or the ledger), against no one's budget. Its usage
+// record names the request it replayed (replay_of). The checked node's credit is unchanged by it.
+//
 // SPDX-License-Identifier: Apache-2.0
 package gateway
 
@@ -49,13 +55,14 @@ import (
 	"github.com/aisathome/aisathome/gateway/internal/count"
 	"github.com/aisathome/aisathome/gateway/internal/guard"
 	"github.com/aisathome/aisathome/node/modelcheck"
+	"github.com/aisathome/aisathome/protocol"
 )
 
 // ReplayConfig turns on the replay checks (model_check.replay).
 type ReplayConfig struct {
 	Enabled bool `json:"enabled"`
-	// Source is where the reference answer comes from: "trusted" (the default; the only one available
-	// yet) or "quorum" (designed, refused until replays to volunteers' nodes earn credit).
+	// Source is where the reference answer comes from: "quorum" (the default: other volunteers' nodes,
+	// paid credit for each replay as for an answer) or "trusted" (nodes the operator configured).
 	Source string `json:"source,omitempty"`
 	// Models sets the source per model name nodes announce (a tier's model): {"qwen3.8-27b-q3":
 	// {"source": "trusted"}}. A model without an entry uses Source.
@@ -191,7 +198,8 @@ type ReplayStats struct {
 	FailedGroup int     `json:"failed_groups"`
 	KL          []int   `json:"kl_histogram"` // replays by their mean KL, buckets ReplayKLEdges and above
 	KLMax       float64 `json:"kl_max"`
-	ReferenceMs int64   `json:"reference_ms"` // time reference nodes spent on replays
+	ReferenceMs int64   `json:"reference_ms"`     // time reference nodes spent on replays
+	Credit      float64 `json:"credit,omitempty"` // credit replays earned volunteers' nodes (before a pilot's caps)
 }
 
 // ReplayKLEdges are the histogram's bucket edges (for tools).
@@ -240,6 +248,21 @@ type replayCapture struct {
 	text   []byte
 	toolAt int
 	cut    bool
+	// Who asked, for a replay's usage record and credit (from): the project; the requester whose
+	// conversations a node may have cached (chatReq.who); the requesting account's operator name, whose
+	// own node earns nothing for serving it (chatReq.self).
+	project, who, self string
+	// rt is the request's route: a volunteer's node is a reference only if the request could have gone
+	// to it (routeAllows: a node without an account before its admission, probation, the project's rules,
+	// the emergency switch). Without one, only a trusted node is.
+	rt *route
+}
+
+// from takes who asked for c's request, and where it may go, from req.
+func (c *replayCapture) from(req *chatReq) {
+	if c != nil && req != nil {
+		c.who, c.self, c.rt = req.who, req.self, req.rt
+	}
 }
 
 // replayTextMax bounds the answer text a capture keeps to bind its positions to: well past what 33
@@ -360,7 +383,10 @@ const replayHeldBack = 4
 
 // size is what a kept capture holds in memory, roughly: its request and its positions.
 func (c *replayCapture) size() int {
-	n := len(c.raw) + len(c.text) + 64
+	n := len(c.raw) + len(c.text) + len(c.project) + len(c.who) + len(c.self) + 64
+	if c.rt != nil {
+		n += 512 + 8*len(c.rt.conv) // the route, with its prompt's block hashes
+	}
 	for _, t := range c.toks {
 		n += len(t.Key) + 48
 		for _, a := range t.Top {
@@ -406,16 +432,11 @@ func newReplayChecker(cfg ReplayConfig, th modelcheck.Thresholds, mcCover float6
 		rng: rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))}
 	source := func(name string) (replaySource, error) {
 		if name == "" {
-			name = ReplayTrusted
+			name = ReplayQuorum
 		}
 		s := newReplaySource(name, cfg.QuorumK)
-		switch {
-		case s == nil:
-			return nil, fmt.Errorf("model_check.replay: source %q: trusted or quorum", name)
-		case s.name() == ReplayQuorum:
-			// Its selection and judgement are built (replay_source.go), but replays to volunteers'
-			// nodes must earn them metered credit first (docs/modelcheck.md, "Replay checks").
-			return nil, errors.New("model_check.replay: the quorum source is not available yet (replays to volunteers' nodes earn no credit yet); use trusted")
+		if s == nil {
+			return nil, fmt.Errorf("model_check.replay: source %q: quorum or trusted", name)
 		}
 		return s, nil
 	}
@@ -445,6 +466,15 @@ func newReplayChecker(cfg ReplayConfig, th modelcheck.Thresholds, mcCover float6
 	}
 	if rp.def.name() == ReplayTrusted && len(rp.trustedN)+len(rp.trustedA) == 0 {
 		return nil, errors.New("model_check.replay: the trusted source needs trusted_nodes or trusted_accounts")
+	}
+	for model, s := range rp.byModel {
+		if s.name() == ReplayTrusted && len(rp.trustedN)+len(rp.trustedA) == 0 {
+			return nil, fmt.Errorf("model_check.replay.models: %s: the trusted source needs trusted_nodes or trusted_accounts", model)
+		}
+	}
+	if cfg.QuorumK < 0 || cfg.QuorumK == 1 || cfg.QuorumK > maxQuorumK {
+		// One replay and the served answer make no majority (quorumSource.judge needs three opinions).
+		return nil, fmt.Errorf("model_check.replay.quorum_k %d: 2 to %d (0: %d)", cfg.QuorumK, maxQuorumK, defaultQuorumK)
 	}
 	if cfg.PerNodeHour != 0 {
 		if cfg.PerNodeHour < 0 || cfg.PerNodeHour > maxReplayRate || math.IsNaN(cfg.PerNodeHour) {
@@ -605,7 +635,7 @@ func (rp *replayChecker) capture(n *nodeConn, trust nodeTrust, model, class, pro
 		return nil
 	}
 	t, ok := nb["temperature"].(float64)
-	c := &replayCapture{n: n, model: model, reqID: reqID, raw: raw, sampled: !ok || t > 0, maxTokens: requestMaxTokens(nb, 0), toolAt: -1}
+	c := &replayCapture{n: n, model: model, reqID: reqID, raw: raw, sampled: !ok || t > 0, maxTokens: requestMaxTokens(nb, 0), toolAt: -1, project: project}
 	return c
 }
 
@@ -887,7 +917,11 @@ func replayTick(g *Gateway) {
 			if c.held || c.n == j.c.n || c.n.slots(j.c.model) == 0 {
 				continue // a reference serves the same model name (its tier), never across
 			}
-			cands = append(cands, candOf(c.n, rp.trusted(c.n, c.trust)))
+			tr := rp.trusted(c.n, c.trust)
+			if !tr && (j.src.name() == ReplayTrusted || !g.routeAllows(j.c.rt, c.n)) {
+				continue // a volunteer's node only if the request could have gone to it
+			}
+			cands = append(cands, candOf(c.n, tr))
 		}
 		rp.mu.Lock()
 		rp.rng.Shuffle(len(cands), func(a, b int) { cands[a], cands[b] = cands[b], cands[a] })
@@ -925,7 +959,7 @@ func replayTick(g *Gateway) {
 		g.bg.Add(1)
 		go func() {
 			defer g.bg.Done()
-			replayRun(g, j.c, j.src, chosen)
+			replayRun(g, rp, j.c, j.src, chosen, ownOnly)
 		}()
 	}
 }
@@ -969,36 +1003,111 @@ func releaseCheckSlot(g *Gateway, n *nodeConn) {
 	g.signal()
 }
 
-// replayRun sends c's request to the chosen reference nodes (their slots reserved), judges the answers
-// and files them; a node whose result turns to fail while withholding is held.
-func replayRun(g *Gateway, c *replayCapture, src replaySource, chosen []replayCand) {
-	rp := g.mc.replay
+// replayRun sends c's request to the chosen reference nodes (their slots reserved), pays each
+// volunteer's node for its answer as for any answer it serves, judges the answers and files them in rp
+// (the gateway's replay checker); a node whose result turns to fail while withholding is held.
+func replayRun(g *Gateway, rp *replayChecker, c *replayCapture, src replaySource, chosen []replayCand, ownOnly func() bool) {
 	body, err := replayBody(c.raw, c.model)
+	var nb map[string]any
+	if err == nil {
+		err = json.Unmarshal(body, &nb)
+	}
+	// The replay's prompt as the gateway counts any request's, rendered and counted once for the
+	// volunteers' nodes it pays (the trusted source's earn nothing).
+	var cp *convPrint
+	if err == nil && slices.ContainsFunc(chosen, func(ch replayCand) bool { return !ch.trusted }) {
+		cp = g.pcache.print(nb)
+		g.countPrompt(cp)
+	}
 	ops := []replayOpinion{{node: c.n.id, toks: c.toks, sampled: c.sampled,
 		ended: !c.cut && c.toolAt < 0 && len(c.toks) <= replayTokens && (c.maxTokens == 0 || len(c.toks) < c.maxTokens)}}
-	var spent time.Duration
-	answered := 0
-	for _, ch := range chosen {
-		if err != nil { // never: the body was valid JSON when the node got it
-			releaseCheckSlot(g, ch.n)
-			continue
-		}
+	// The references answer at once, each on the slot reserved for it: none waits idle behind another
+	// while a request might want it, and the emergency switch and the request's own rules are read again
+	// as each replay goes out.
+	type answer struct {
+		toks []modelcheck.Token
+		ok   bool
+		took time.Duration
+		paid float64
+	}
+	tools := hasTools(nb)
+	// ask sends the replay to ch and, for a volunteer's node, meters, checks and grants its answer as the
+	// relay does an answer's (relay.meter, relay.commit), as the gateway counted it, against no budget.
+	ask := func(ch replayCand) answer {
 		t0 := time.Now()
 		sink := &tokenSink{limit: replayTokens + 1}
-		toks, ok, _ := sink.answer(sendCheck(g, ch.n, body, checkOpts{tools: hasTools(c.rawFields()), bound: 2*replayTokens + 64,
-			deadline: replayDeadline, chunk: sink.chunk}))
-		spent += time.Since(t0)
-		if !ok {
+		var mt *count.Meter // the replay as the node gets it, metered as any request is (volunteers' nodes)
+		if !ch.trusted {
+			mt = newMeter(nb, cp, g.tok)
+		}
+		var sent delivered // what reached the gateway, the replay's client
+		relayed := 0
+		run := sendCheck(g, ch.n, body, checkOpts{tools: tools, bound: 2*replayTokens + 64,
+			deadline: replayDeadline, chunk: func(data []byte) {
+				sink.chunk(data)
+				if mt == nil {
+					return
+				}
+				mt.Chunk(data)
+				sent.Chunk(data)
+				if hasText(data) {
+					relayed++
+					sent.chunks++
+				}
+			}})
+		a := answer{took: time.Since(t0)}
+		if mt != nil {
+			u := protocol.Usage{}
+			if run.usage != nil {
+				u = *run.usage
+			}
+			u, clamped := clampUsage(u, len(body), replayTokens, relayed)
+			u.DurationMs = a.took.Milliseconds()
+			rec := &usageRecord{Time: time.Now().UTC(), ReqID: newID(), Node: ch.n.id, Operator: ch.n.operator, Model: c.model,
+				Requested: c.model, Outcome: replayOutcome(run), Relayed: relayed, Clamped: clamped, Usage: u,
+				SelfServed: c.self != "" && ch.n.operator == c.self, Tools: tools, Class: ClassScience,
+				Project: c.project, ReplayOf: c.reqID}
+			g.meterRecord(rec, mt, &sent, ch.n, c.who, u, replayTokens, rec.Time)
+			g.checkAnswer(rec, nb, replayTokens) // in enforce mode a failed answer's credit is voided here
+			g.grantCredit(ch.n, rec)
+			g.use.record(*rec)
+			a.paid = rec.Credit
+		}
+		a.toks, a.ok, _ = sink.answer(run)
+		return a
+	}
+	answers := make([]answer, len(chosen))
+	var wg sync.WaitGroup
+	for i, ch := range chosen {
+		if err != nil || ownOnly() || (!ch.trusted && !g.routeAllows(c.rt, ch.n)) {
+			releaseCheckSlot(g, ch.n) // the body is always valid JSON (the node got it); the switch, or the node may no longer get the request
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			answers[i] = ask(ch)
+		}()
+	}
+	wg.Wait()
+	var spent time.Duration
+	var paid float64
+	answered := 0
+	for i, a := range answers {
+		spent += a.took
+		paid += a.paid
+		if !a.ok {
 			continue
 		}
 		answered++
-		ops = append(ops, replayOpinion{node: ch.n.id, toks: toks, ended: len(toks) < replayTokens})
+		ops = append(ops, replayOpinion{node: chosen[i].n.id, toks: a.toks, ended: len(a.toks) < replayTokens})
 	}
 	now := rp.now()
 	var holds []holdOrder
 	rp.mu.Lock()
 	st := rp.statsLocked(c.model)
 	st.ReferenceMs += spent.Milliseconds()
+	st.Credit = math.Round((st.Credit+paid)*1e6) / 1e6
 	st.Unanswered += len(chosen) - answered
 	rp.doneLocked(c.n.id)
 	rp.dirty = true
@@ -1030,16 +1139,23 @@ func replayRun(g *Gateway, c *replayCapture, src replaySource, chosen []replayCa
 	}
 }
 
+// replayOutcome is a replay's outcome as a usage record has it: ok when it ended (or was cut at its
+// bound, judged on what came); failed when the node ended it with an error, stalled or left; cancelled
+// when the gateway stopped it (its deadline, a request that wanted the slot, a stop), which earns, as
+// for a client that left, the prompt and the output that came if any did.
+func replayOutcome(r checkRun) string {
+	switch {
+	case r.ok:
+		return "ok"
+	case strings.HasPrefix(r.why, mcNodeError), strings.HasPrefix(r.why, "send: "), r.why == "stalled", r.why == "node left":
+		return "failed"
+	}
+	return "cancelled"
+}
+
 type holdOrder struct {
 	n   *nodeConn
 	why string
-}
-
-// rawFields is the kept request's body as a map (for its tools).
-func (c *replayCapture) rawFields() map[string]any {
-	var b map[string]any
-	json.Unmarshal(c.raw, &b)
-	return b
 }
 
 // fileLocked files one judged replay of n and, once its group is complete, the group's check. It

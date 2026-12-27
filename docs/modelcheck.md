@@ -406,8 +406,9 @@ serving the same model, then compares the two answers (`gateway/replay.go`).
   on, a share of science requests of their own (`replay.cover_share`, default the model check's
   `cover_share`) to nodes that have passed a model check. Raise it for science (up to 1) so that enough
   requests qualify. People's chat, agent and API requests are **never** replayed: their prompts must not
-  reach a second machine. The checked node gets **no extra request**. A trusted node (below) is never
-  checked, and its requests are never kept.
+  reach a second machine. The checked node gets **no extra request**, and its credit is as for any
+  answer: a replay changes it only through `withhold` (below). A trusted node (below) is never checked,
+  and its requests are never kept.
 - **What is kept, and for how long.** The request as the node got it, after the gateway's filters, with
   the answer's first 33 positions. It is kept in memory only: at most 4 per node and 64 MiB in all
   (requests and positions together), for at most 10 minutes. It is never written to disk or logged. A prompt over `max_context_tokens` (default
@@ -440,17 +441,19 @@ serving the same model, then compares the two answers (`gateway/replay.go`).
   so a host whose pilot failed stays at times 3 across its pilots.
 
   A due replay takes one of the node's kept requests at random.
-- **The reference.** With the `trusted` source (the only one available yet), the reference is one of
-  `trusted_nodes` or the nodes of `trusted_accounts`: the operator's own machines, never a pilot, a node
-  without an account, or a volunteer's node. A trusted node is identified by its token, never by the id
-  it announces: an account node (whose id is its token's), or a config token's node with `node_id`. A
-  linked node its account has not confirmed as its own ("This is my machine") is never trusted. Trust is
-  read each time it is used, so a reload that removes a `node_id`, or a node becoming unconfirmed, ends
-  it for open connections at once. The emergency own-only switch stops replays as it stops science on
-  strangers' nodes, checked for each replay as its slot is taken. It must serve the same model name, which means the same
-  tier: a reference never crosses tiers, and a model with no trusted node is never replayed. A replay
-  takes only a free slot that no waiting request could use. It yields to any request that then waits,
-  has a 2-minute deadline, and is dropped when no reference of the model is free within 10 minutes.
+- **The reference.** With the `quorum` source (the default), `quorum_k` other volunteers' nodes, paid
+  credit for each replay as for an answer ("A quorum of volunteers' nodes" below). With the `trusted`
+  source, one of `trusted_nodes` or the nodes of `trusted_accounts`: the operator's own machines, never
+  a pilot, a node without an account, or a volunteer's node. A trusted node is identified by its token,
+  never by the id it announces: an account node (whose id is its token's), or a config token's node with
+  `node_id`. A linked node its account has not confirmed as its own ("This is my machine") is never
+  trusted. Trust is read each time it is used, so a reload that removes a `node_id`, or a node becoming
+  unconfirmed, ends it for open connections at once. The emergency own-only switch stops replays as it
+  stops science on strangers' nodes, checked for each replay as its slot is taken. A reference must
+  serve the same model name, which means the same tier: a reference never crosses tiers, and a model
+  without enough references is never replayed. A replay takes only a free slot that no waiting request
+  could use. It yields to any request that then waits, has a 2-minute deadline, and is dropped when no
+  reference of the model is free within 10 minutes.
   The replay is the kept request, greedy (temperature 0, no other sampler settings), with `max_tokens`
   32 and `n_probs` 20, streamed. Its repetition, presence and frequency penalties stay as the request had
   them, since they change which token wins even when greedy. The conversation, tools, system prompt and
@@ -477,7 +480,7 @@ serving the same model, then compares the two answers (`gateway/replay.go`).
   - replays sent, compared, unanswered, and dropped for lack of a free reference;
   - positions compared and the per-replay KL (median, 90%, 99%, largest);
   - flips and failed groups;
-  - the time reference nodes spent.
+  - the time reference nodes spent, and the credit their replays earned (before a pilot's caps).
 - **Observe-only, then withholding.** `replay.withhold` is off. When it is on, and once the replay
   checks have observed for 3 days, a node whose replay result is fail is held as a model-check failure
   is (rule `replay-check`; a pilot's credit is withheld with `withheld: "replay check"`). `accounts
@@ -487,8 +490,9 @@ serving the same model, then compares the two answers (`gateway/replay.go`).
   `withhold` off until the observe-only numbers of honest nodes (our own, and nodes that pass) show
   where `max_check_kl` belongs, then set it from them.
 - **Cost.** Each replay is one prefill of the whole request (up to `max_context_tokens`) plus 32 tokens
-  on a reference node, in its free time. The total is about the number of nodes times the rate times a
-  prefill. The reference time on the card is what it costs.
+  on a reference node, in its free time; a quorum takes `quorum_k` of them. The total is about the
+  number of nodes times the rate times `quorum_k` prefills. The reference time and the credit on the
+  card are what it costs.
 - **What it catches and what not.** It catches a node that passes the probes but serves real science
   from another model or file. It sees only requests that asked for probabilities: a node modified to
   serve every request that asks for them with the right model passes, unless `replay.cover_share` is 1
@@ -498,34 +502,45 @@ serving the same model, then compares the two answers (`gateway/replay.go`).
 "model_check": {
   "enabled": true, "references": [...],
   "replay": {
-    "enabled": true, "trusted_nodes": ["n-1a2b3c4d"], "trusted_accounts": ["gh:12345"],
+    "enabled": true, "source": "quorum", "quorum_k": 2,
     "checks_per_node_hour": 2, "cover_share": 0.5, "max_context_tokens": 32768,
-    "withhold": false, "models": {"qwen3.8-27b-q3": {"source": "trusted"}}
+    "withhold": false
   }
 }
 ```
 
-### A quorum of untrusted nodes (designed, not on yet)
+`source` is `quorum` (the default) or `trusted`, for all models or per model in `models`
+(`{"qwen3.8-27b-q3": {"source": "trusted"}}`); `trusted` needs `trusted_nodes` or `trusted_accounts`.
 
-Trusted nodes are the mechanism until the network scales. The long-term reference is a **quorum** of
-untrusted nodes: `"source": "quorum"` (per model in `models`, or for all), with `quorum_k` replays
-(default 2: three opinions with the served answer). The selection and the judgement are built and
-tested (`gateway/replay_source.go`); the gateway refuses the source until the replays earn credit.
+### A quorum of volunteers' nodes (`quorum`, the default)
+
+The reference is a **quorum** of untrusted nodes: `"source": "quorum"`, with `quorum_k` replays
+(2 to 6, default 2: three opinions with the served answer). Selection and judgement are in
+`gateway/replay_source.go`, the credit in `gateway/replay.go`.
 
 - **Selection.** `quorum_k` nodes chosen at random among those serving the same model, each of another
   account (or config-token operator), connector user (a pilot's BOINC user) and network (IPv4 /24,
-  IPv6 /48) than the checked node and each other. Trusted nodes are not used. Each replay takes only a
-  free slot, as above.
+  IPv6 /48) than the checked node and each other, and only a node the replayed request itself could
+  have gone to (its route: a node without an account only once admitted, a node in probation only as
+  the project allows for requests with tools, the operator's and the requester's limits), checked again
+  as each replay goes out. Trusted nodes are not used. Each replay takes only a free slot, as above;
+  the `quorum_k` replays go out at once.
 - **Judgement.** Every answer is compared with every other: the served answer by the sampled rule, two
-  replays (both greedy) by the margin rule. A pair agrees with no confident flip and a mean KL within
-  `max_check_kl`. The largest set of answers that all agree decides when it is a strict majority: its
+  replays (both greedy) by the margin rule, both ways, since the KL and the margin are directional and
+  the order the references were drawn in must not matter. A pair agrees with no confident flip and a
+  mean KL within `max_check_kl`. The largest set of answers that all agree decides when it is a strict majority: its
   members pass, and a node whose answer disagrees with every member is flagged. The replaying nodes are
   checked too. With no majority there is no verdict.
-- **Credit.** Unlike the operator's trusted nodes, volunteers must be paid for check work. A replay to
-  an untrusted node is metered like any answer it serves (docs/credit.md: the gateway's own count of
-  the prompt and the 32 tokens, at the same rates) and granted to the replaying node: its ledger
-  entry, or its pilot's record. It counts against no project's or person's budget. This is the missing
-  piece: the dispatcher sends replays as check requests (`sendForTokens`), outside the metering path.
+- **Credit.** Volunteers are paid for check work. A replay to a volunteer's node is metered and granted
+  as any answer it serves, through the same code (docs/credit.md, "Replay checks"): the gateway's own
+  count of the replay's prompt (new and cached, by the gateway's cache decision) and of the output it
+  received, at the same rates; the answer checks, with `verify.mode` `enforce`, void it as an answer's;
+  for an account's node into the ledger, for a pilot into its record, with its caps. Nothing for a
+  node without an account, or for a node of the account that sent the request (self-served). It counts
+  against no project's or person's budget and in no statistic. Its usage record has `replay_of`, the
+  request it replayed. The replay is not remembered as the node having served the conversation, so it
+  changes neither later requests' cache credit nor their routing. Credit does not depend on the
+  verdict: replays stay observe-only unless `withhold` is on.
 - **Known limits.**
   - One operator with many accounts and networks can still collude: two of their nodes in one quorum
     can outvote an honest one.

@@ -408,7 +408,7 @@ func (g *Gateway) chatPrepare(w http.ResponseWriter, c *chatCaller, body map[str
 	}
 	req := &chatReq{user: c.acct.User, who: c.userKey, charge: c.charge, self: rt.self, want: want,
 		clientStream: clientStream, logprobs: wantsLogprobs(body), body: body, red: red, conv: conv,
-		servedBy: g.servedBy(c.info, c.accountID), class: c.class, project: rt.project, task: c.task, discarded: discarded,
+		servedBy: g.servedBy(c.info, c.accountID), class: c.class, project: rt.project, task: c.task, discarded: discarded, rt: rt,
 		unattended: c.class == ClassScience || c.info.Unattended}
 	return &chatJob{req: req, rt: rt, reqText: reqText, queueWait: queueWait}, true
 }

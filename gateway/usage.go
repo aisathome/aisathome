@@ -70,7 +70,10 @@ type usageRecord struct {
 	// Discarded names the earlier answers this request's prompt threw away (discard.go), in the
 	// first record of the request only.
 	Discarded []discardRef `json:"discarded,omitempty"`
-	facts     answerFacts  // what the checks read, from countOutput
+	// ReplayOf: the answer is a replay check's (replay.go), sent to this node to check the answer of
+	// that request; it is credited as any answer, charged to no budget and counted in no statistic.
+	ReplayOf string      `json:"replay_of,omitempty"`
+	facts    answerFacts // what the checks read, from countOutput
 }
 
 // textLen is the number of generated characters in a streamed chunk (for budget bounds).

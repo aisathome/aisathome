@@ -866,12 +866,12 @@ func printReplayModels(out io.Writer, st *gateway.ReplayState) {
 	}
 	sort.Strings(models)
 	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "MODEL\tKEPT\tNOT KEPT\tSENT\tCOMPARED\tUNANSWERED\tNO REFERENCE\tPOSITIONS\tKL MEDIAN\tKL 99%\tKL MAX\tFLIPS\tFAILED GROUPS\tREFERENCE TIME")
+	fmt.Fprintln(tw, "MODEL\tKEPT\tNOT KEPT\tSENT\tCOMPARED\tUNANSWERED\tNO REFERENCE\tPOSITIONS\tKL MEDIAN\tKL 99%\tKL MAX\tFLIPS\tFAILED GROUPS\tREFERENCE TIME\tCREDIT")
 	for _, m := range models {
 		s := st.Models[m]
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%.4f\t%d\t%d\t%s\n", m, s.Kept, s.Skipped+s.NoProbs, s.Sent, s.Compared,
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%.4f\t%d\t%d\t%s\t%.1f\n", m, s.Kept, s.Skipped+s.NoProbs, s.Sent, s.Compared,
 			s.Unanswered, s.NoReference, s.Positions, gateway.ReplayKLQuantile(s, 0.5), gateway.ReplayKLQuantile(s, 0.99), s.KLMax, s.Flips,
-			s.FailedGroup, (time.Duration(s.ReferenceMs) * time.Millisecond).Round(time.Second))
+			s.FailedGroup, (time.Duration(s.ReferenceMs) * time.Millisecond).Round(time.Second), s.Credit)
 	}
 	tw.Flush()
 }

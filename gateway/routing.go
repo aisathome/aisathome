@@ -237,6 +237,18 @@ func (rs *routingState) isOwn(rt *route, n *nodeConn) bool {
 	return rt.own(n)
 }
 
+// routeAllows reports whether rt's request could be placed on n now (usable, at its smallest context),
+// under the routing lock: a replay check sends a request again only to a node it could have gone to
+// (replay.go). False without a route.
+func (rs *routingState) routeAllows(rt *route, n *nodeConn) bool {
+	if rt == nil {
+		return false
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return rt.usable(n, time.Now(), rt.needMin)
+}
+
 // allows reports whether n may see the request, ignoring context and free slots. Every node is
 // untrusted (since 2026-11-20); the one exception is the requester's own node, which
 // sees nothing the requester did not send itself, so it may get the requester's personal data too: one's

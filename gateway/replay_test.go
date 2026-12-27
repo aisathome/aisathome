@@ -2,8 +2,10 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"math"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -18,6 +20,9 @@ func testReplay(t *testing.T, cfg ReplayConfig, dir string, now *time.Time) *rep
 	t.Helper()
 	if cfg.TrustedNodes == nil && cfg.TrustedAccounts == nil {
 		cfg.TrustedNodes = []string{"n-trusted"}
+	}
+	if cfg.Source == "" {
+		cfg.Source = ReplayTrusted // most tests check the judging against one reference
 	}
 	cfg.Enabled = true
 	rp, err := newReplayChecker(cfg, modelcheck.DefaultThresholds, 0.2, dir, quietLog(), func() time.Time { return *now })
@@ -45,17 +50,20 @@ func TestReplayConfig(t *testing.T) {
 	}
 	neg := -0.1
 	for name, c := range map[string]ReplayConfig{
-		"no trusted node":          {},
-		"a pilot trusted":          {TrustedNodes: []string{"p-0123456789ab"}},
-		"an anonymous node":        {TrustedNodes: []string{"a-1a2b3c4d"}},
-		"an unclaimed account":     {TrustedAccounts: []string{"cx:0123"}},
-		"quorum (not yet)":         {Source: ReplayQuorum, TrustedNodes: []string{"n-1"}},
-		"quorum for one model":     {TrustedNodes: []string{"n-1"}, Models: map[string]ReplayModel{"m": {Source: ReplayQuorum}}},
-		"an unknown source":        {Source: "vote", TrustedNodes: []string{"n-1"}},
-		"a negative rate":          {TrustedNodes: []string{"n-1"}, PerNodeHour: -1},
-		"a rate above the maximum": {TrustedNodes: []string{"n-1"}, PerNodeHour: maxReplayRate + 1},
-		"a negative cover share":   {TrustedNodes: []string{"n-1"}, CoverShare: &neg},
-		"a negative KL limit":      {TrustedNodes: []string{"n-1"}, MaxCheckKL: &neg},
+		"trusted, no trusted node":               {Source: ReplayTrusted},
+		"a pilot trusted":                        {TrustedNodes: []string{"p-0123456789ab"}},
+		"an anonymous node":                      {TrustedNodes: []string{"a-1a2b3c4d"}},
+		"an unclaimed account":                   {TrustedAccounts: []string{"cx:0123"}},
+		"an unknown source":                      {Source: "vote", TrustedNodes: []string{"n-1"}},
+		"an unknown model source":                {Models: map[string]ReplayModel{"m": {Source: "vote"}}},
+		"a negative quorum_k":                    {QuorumK: -1},
+		"a quorum_k too large":                   {QuorumK: maxQuorumK + 1},
+		"a quorum of one replay":                 {QuorumK: 1},
+		"trusted for one model, no trusted node": {Models: map[string]ReplayModel{"m": {Source: ReplayTrusted}}},
+		"a negative rate":                        {TrustedNodes: []string{"n-1"}, PerNodeHour: -1},
+		"a rate above the maximum":               {TrustedNodes: []string{"n-1"}, PerNodeHour: maxReplayRate + 1},
+		"a negative cover share":                 {TrustedNodes: []string{"n-1"}, CoverShare: &neg},
+		"a negative KL limit":                    {TrustedNodes: []string{"n-1"}, MaxCheckKL: &neg},
 	} {
 		if err := ok(c); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -65,6 +73,23 @@ func TestReplayConfig(t *testing.T) {
 	if err := ok(ReplayConfig{TrustedAccounts: []string{"gh:1"}, MaxCheckKL: &kl, PerNodeHour: 4,
 		Models: map[string]ReplayModel{"qwen3.8-27b-q3": {Source: ReplayTrusted}}}); err != nil {
 		t.Error(err)
+	}
+	// The quorum source loads (volunteers' nodes earn credit for replays), and is the default: it needs
+	// no trusted node.
+	for name, c := range map[string]ReplayConfig{
+		"quorum":               {Source: ReplayQuorum, QuorumK: 3},
+		"the default":          {},
+		"quorum for one model": {Source: ReplayTrusted, TrustedNodes: []string{"n-1"}, Models: map[string]ReplayModel{"m": {Source: ReplayQuorum}}},
+	} {
+		c.Enabled = true
+		rp, err := newReplayChecker(c, modelcheck.DefaultThresholds, 0.2, "", quietLog(), func() time.Time { return now })
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if s := rp.sourceFor("m"); s.name() != ReplayQuorum {
+			t.Errorf("%s: source %s", name, s.name())
+		}
 	}
 }
 
@@ -103,13 +128,17 @@ func TestReplayCaptureQualifies(t *testing.T) {
 			"messages": []any{map[string]any{"role": "user", "content": "u"}, map[string]any{"role": "assistant", "content": "a"}}}, 10, false, nodeTrust{}},
 		{"a trusted account's pilot", &nodeConn{id: "p-0123456789ab", account: "gh:1", pilot: "p-0123456789ab"}, ClassScience, "lab", nb, 10, true, nodeTrust{}},
 	}
-	for _, c := range cases {
-		got := rp.capture(c.n, c.trust, "m", c.class, c.project, "req", c.nb, raw, c.tokens)
-		if (got != nil) != c.want {
-			t.Errorf("%s: kept %v, want %v", c.name, got != nil, c.want)
-		}
-		if got != nil && (!got.sampled || got.maxTokens != 16384) { // no max_tokens: the gateway's ceiling
-			t.Errorf("%s: sampled %v, max_tokens %d", c.name, got.sampled, got.maxTokens)
+	// The same with the quorum source, which sends the request to volunteers' nodes.
+	quorum := testReplay(t, ReplayConfig{Source: ReplayQuorum, TrustedNodes: []string{"n-trusted"}, TrustedAccounts: []string{"gh:1"}, MaxContextTokens: 100}, "", &now)
+	for _, r := range []*replayChecker{rp, quorum} {
+		for _, c := range cases {
+			got := r.capture(c.n, c.trust, "m", c.class, c.project, "req", c.nb, raw, c.tokens)
+			if (got != nil) != c.want {
+				t.Errorf("%s, %s: kept %v, want %v", r.def.name(), c.name, got != nil, c.want)
+			}
+			if got != nil && (!got.sampled || got.maxTokens != 16384 || got.project != c.project) { // no max_tokens: the gateway's ceiling
+				t.Errorf("%s: sampled %v, max_tokens %d, project %q", c.name, got.sampled, got.maxTokens, got.project)
+			}
 		}
 	}
 	if rp.coverFor(&nodeConn{id: "n-trusted"}, true, nodeTrust{bound: true}) != nil {
@@ -387,6 +416,21 @@ func TestReplaySources(t *testing.T) {
 	}
 	if v := verdict(q.judge(ops(good, good, good), th.Margin, th.MaxCheckKL)); len(v) != 3 || !v[0] || !v[1] || !v[2] {
 		t.Errorf("all agree: %v", v)
+	}
+	// Two replays agree only both ways: the KL and the margin are directional, and swapping the
+	// references (drawn in random order) never changes who passes. These two agree one way only.
+	toks := func(win string, p float64, alt string, q float64) []modelcheck.Token {
+		out := make([]modelcheck.Token, 10)
+		for i := range out {
+			out[i] = modelcheck.Token{Key: win, Top: []modelcheck.Alt{{Key: win, LP: math.Log(p)}, {Key: alt, LP: math.Log(q)}}}
+		}
+		return out
+	}
+	x, y := toks("61", 0.3, "62", 0.45), toks("62", 0.5, "61", 0.3)
+	served := replayToks(10, 0.9)
+	v1, v2 := verdict(q.judge(ops(served, x, y), th.Margin, th.MaxCheckKL)), verdict(q.judge(ops(served, y, x), th.Margin, th.MaxCheckKL))
+	if len(v1) != len(v2) || v1[0] != v2[0] || v1[1] != v2[2] || v1[2] != v2[1] {
+		t.Errorf("the verdict depends on the references' order: %v, %v", v1, v2)
 	}
 	other := replayToks(10, 0.2)
 	if v := verdict(q.judge(ops(good, bad, other), th.Margin, th.MaxCheckKL)); len(v) != 0 {
@@ -831,4 +875,214 @@ func waitBlockedOnLock(t *testing.T, fn string) {
 		}
 	}
 	t.Fatalf("no goroutine in %s reached the lock", fn)
+}
+
+// A quorum replay pays each volunteer's node for its answer as the relay pays an answer: the gateway's
+// own count of the prompt and the output (never the node's), the same rates, into the ledger for an
+// account's node and into the pilot's record, with its caps, for a pilot; a usage record names the
+// request it replayed. Nothing for a node of the requester's own account or a trusted node, and nothing
+// changes for the checked node. The replay is no turn of the conversation: it leaves no cache entry.
+func TestReplayQuorumCredit(t *testing.T) {
+	t.Parallel()
+	usage := filepath.Join(t.TempDir(), "usage.jsonl")
+	r := newPilotRig(t, func(c *Config) {
+		c.TokenizerFile, c.UsageLog = "testdata/qwen38-mini-tokenizer.json", usage
+	})
+	g := r.g
+	now := time.Now()
+	r.advance(now.Sub(r.clock())) // a replay is timed, and a slot reserved, by the real clock
+	rp := testReplay(t, ReplayConfig{Source: ReplayQuorum}, "", &now)
+	src := rp.sourceFor("m")
+	if src.name() != ReplayQuorum {
+		t.Fatalf("source %s", src.name())
+	}
+
+	// The reference nodes: an account's node, two pilots of one BOINC user, and a trusted node.
+	node := func(n *nodeConn) (*nodeConn, func(...[]byte)) {
+		srv, cli := wsBoth(t)
+		n.mu.Lock()
+		n.conn, n.pending = srv, map[string]*pendingReq{}
+		if n.closed == nil {
+			n.closed = make(chan struct{})
+		}
+		if n.models == nil {
+			n.models = []protocol.ModelInfo{{Name: "m", Slots: 1}}
+		}
+		n.mu.Unlock()
+		if n.pilot == "" {
+			g.addNodeForTest(n)
+		}
+		// answer makes the node answer the next request with chunks, and report inflated counts.
+		answer := func(chunks ...[]byte) {
+			go func() {
+				_, b, err := cli.Read(context.Background())
+				if err != nil {
+					return
+				}
+				var req protocol.Msg
+				json.Unmarshal(b, &req)
+				n.mu.Lock()
+				p := n.pending[req.ReqID]
+				n.mu.Unlock()
+				for _, c := range chunks {
+					p.deliver(protocol.Msg{Type: protocol.TypeChunk, ReqID: req.ReqID, Data: c})
+				}
+				p.deliver(protocol.Msg{Type: protocol.TypeDone, ReqID: req.ReqID, Usage: &protocol.Usage{PromptTokens: 90000, CompletionTokens: 30}})
+			}()
+		}
+		return n, answer
+	}
+	acct, answerAcct := node(&nodeConn{id: "n-b", account: "gh:2", operator: "op-b", ip: "192.0.2.1"})
+	id1, cred1 := r.create()
+	r.bind(id1, "5")
+	p1, answerP1 := node(r.pilotNode(cred1, 1))
+	id2, cred2 := r.create()
+	r.bind(id2, "5")
+	p2, answerP2 := node(r.pilotNode(cred2, 1))
+	tr, answerTr := node(&nodeConn{id: "n-t", account: "gh:9", operator: "op-t"})
+
+	checked := &nodeConn{id: "n-a", account: "gh:1", operator: "op-a", ip: "203.0.113.5"}
+	// A prompt of a few cache blocks (256 bytes each), so that a replay remembered as served would match.
+	raw := []byte(`{"model":"m","messages":[{"role":"user","content":"Prove that two plus two is four. ` + strings.Repeat("Use Lean 4 and Mathlib. ", 40) + `"}],` +
+		`"chat_template_kwargs":{"enable_thinking":false},"temperature":0.6,"n_probs":20,"stream":true}`)
+	// The request's route: science of the project, for the model m.
+	rt := &route{want: "m", class: ClassScience, project: "lab", exclude: map[string]bool{}}
+	capture := func(reqID, self string) *replayCapture {
+		return &replayCapture{n: checked, model: "m", reqID: reqID, raw: raw, toks: replayToks(3, 0.9), sampled: true, toolAt: -1,
+			project: "lab", who: "lab-key", self: self, rt: rt}
+	}
+	switchOn := false
+	answer := [][]byte{chunkJSON("Two", "", false, "", "Two"), chunkJSON(" plus two is four.", "", false, "stop", " plus", " two", " is", " four.")}
+	run := func(c *replayCapture, chosen ...replayCand) {
+		t.Helper()
+		for _, ch := range chosen {
+			if !reserveCheckSlot(g, ch.n, "m") {
+				t.Fatalf("no free slot on %s", ch.n.id)
+			}
+		}
+		replayRun(g, rp, c, src, chosen, func() bool { return switchOn })
+	}
+	records := func(replayOf string) map[string]usageRecord {
+		t.Helper()
+		g.use.mu.Lock()
+		g.use.f.Sync()
+		g.use.mu.Unlock()
+		b, err := os.ReadFile(usage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]usageRecord{}
+		for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+			var rec usageRecord
+			if json.Unmarshal([]byte(l), &rec) == nil && rec.ReplayOf == replayOf {
+				out[rec.Node] = rec
+			}
+		}
+		return out
+	}
+
+	// What the gateway counts for this replay: its body as the node gets it, rendered and tokenized.
+	body, _ := replayBody(raw, "m")
+	var nb map[string]any
+	json.Unmarshal(body, &nb)
+	mt := newMeter(nb, nil, g.tok)
+	mt.Wait()
+	wantTok := creditTokens{Prompt: len(mt.PromptIDs), Completion: g.tok.Count("Two plus two is four.") + 1}
+	want := math.Round(wantTok.credit()*1e6) / 1e6
+
+	// The pilot has nearly reached its cap (10): the replay tops it up to the cap, no more.
+	g.pilotServed(p1, &usageRecord{Time: time.Now().UTC(), Outcome: "ok", Credit: 9.9, Tokens: &creditTokens{}})
+	answerAcct(answer...)
+	answerP1(answer...)
+	run(capture("req-1", ""), candOf(acct, false), candOf(p1, false))
+	recs := records("req-1")
+	if len(recs) != 2 {
+		t.Fatalf("usage records of the replay: %+v", recs)
+	}
+	for _, id := range []string{"n-b", id1} {
+		rec := recs[id]
+		if rec.Counted != "gateway" || rec.Tokens == nil || *rec.Tokens != wantTok || rec.Credit != want || rec.Outcome != "ok" ||
+			rec.Class != ClassScience || rec.Project != "lab" || rec.User != "" || rec.SelfServed {
+			t.Errorf("%s: %+v tokens %+v, want %+v credit %v", id, rec, rec.Tokens, wantTok, want)
+		}
+	}
+	if want <= 0.1 {
+		t.Fatalf("a replay worth %v credit tests no cap", want)
+	}
+	if e := g.credit.account("gh:2"); e == nil || math.Abs(e.total()-want) > 1e-9 {
+		t.Errorf("the account node's ledger: %+v, want %v", e, want)
+	}
+	if e := g.credit.node("n-b"); e == nil || math.Abs(e.total()-want) > 1e-9 {
+		t.Errorf("the node's ledger: %+v", e)
+	}
+	pr, _ := g.sci.pilot("boinc", id1)
+	if pr.Credit != 10 || math.Abs(pr.Metered-(9.9+want)) > 1e-9 || pr.Requests != 2 || pr.Tokens.Prompt != wantTok.Prompt {
+		t.Errorf("the pilot's record: credit %v (cap 10), metered %v, requests %d, tokens %+v", pr.Credit, pr.Metered, pr.Requests, pr.Tokens)
+	}
+	if g.credit.node(id1) != nil {
+		t.Error("a pilot's replay credit went into the public ledger before it was final")
+	}
+	// The checked node's credit is unchanged (it earned its answer's credit when it served it).
+	if g.credit.account("gh:1") != nil || g.credit.node("n-a") != nil {
+		t.Error("the checked node was credited for a replay")
+	}
+	if st := rp.snapshot().Models["m"]; math.Abs(st.Credit-2*want) > 1e-6 || st.Compared != 3 {
+		t.Errorf("stats: credit %v, want %v; %d compared (the three answers judged)", st.Credit, 2*want, st.Compared)
+	}
+	// No cache entry: the replay steers neither the cache credit nor the routing of later requests.
+	if m := g.pcache.servedHashed("n-b", keyHash("lab-key"), nil, mt.Prompt, "", time.Now(), false); m != 0 {
+		t.Errorf("the replay was remembered as served: %d bytes", m)
+	}
+	if g.pcache.servedHashed("n-b", keyHash("lab-key"), nil, mt.Prompt, "", time.Now(), true); g.pcache.servedHashed("n-b",
+		keyHash("lab-key"), nil, mt.Prompt, "", time.Now(), false) < cacheBlock {
+		t.Error("the prompt is too short for the cache to remember: the check above proves nothing")
+	}
+
+	// The account's day cap (15) spans its pilots: the second pilot gets only what is left of it.
+	g.pilotServed(p2, &usageRecord{Time: time.Now().UTC(), Outcome: "ok", Credit: 4.95, Tokens: &creditTokens{}})
+	answerP2(answer...)
+	run(capture("req-2", ""), candOf(p2, false))
+	if pr, _ := g.sci.pilot("boinc", id2); math.Abs(pr.Credit-5) > 1e-9 {
+		t.Errorf("the second pilot past the account's day cap: %v, want 5", pr.Credit)
+	}
+
+	// The requester's own node earns nothing for serving it; a trusted node earns nothing and has no record.
+	answerAcct(answer...)
+	answerTr(answer...)
+	run(capture("req-3", "op-b"), candOf(acct, false), candOf(tr, true))
+	recs = records("req-3")
+	if rec, ok := recs["n-b"]; !ok || !rec.SelfServed || rec.Credit != 0 {
+		t.Errorf("self-served replay: %+v", rec)
+	}
+	if _, ok := recs["n-t"]; ok {
+		t.Error("a usage record of a trusted node's replay")
+	}
+	if e := g.credit.account("gh:2"); e == nil || math.Abs(e.total()-want) > 1e-9 {
+		t.Errorf("credited for serving its own account: %+v", e)
+	}
+	if g.credit.account("gh:9") != nil {
+		t.Error("a trusted node was credited")
+	}
+	// A volunteer's node the request could not have gone to gets no replay: a node without an account
+	// before its admission, and any node while the emergency switch is on. Its slot is freed.
+	anon, _ := node(&nodeConn{id: "a-1a2b3c4d", anon: true, operator: "anon", ip: "198.51.100.9"})
+	if g.routeAllows(rt, anon) || !g.routeAllows(rt, acct) || g.routeAllows(nil, acct) {
+		t.Fatal("route rules for a replay's references")
+	}
+	run(capture("req-4", ""), candOf(anon, false))
+	switchOn = true
+	run(capture("req-5", ""), candOf(acct, false))
+	switchOn = false
+	if len(records("req-4"))+len(records("req-5")) != 0 || anon.inflight != 0 || acct.inflight != 0 {
+		t.Errorf("a replay to a node the request could not reach: %v %v, inflight %d %d", records("req-4"), records("req-5"), anon.inflight, acct.inflight)
+	}
+	// The quorum never takes a reference of the checked node's own account.
+	same := candOf(&nodeConn{id: "n-a2", account: "gh:1", ip: "100.64.0.9"}, false)
+	if src.eligible(candOf(checked, false), nil, same) {
+		t.Error("a node of the checked node's account in its quorum")
+	}
+	// A replay record is check work: it counts in none of the answer checks' statistics.
+	if rec := recs["n-b"]; func() bool { _, ok := rulesAnswer(&rec); return ok }() {
+		t.Error("a replay counted as an answer by the rules")
+	}
 }

@@ -49,8 +49,22 @@ type exportFile struct {
 	ctype string
 }
 
-// grantCredit credits an answer by n.
-func (g *Gateway) grantCredit(n *nodeConn, c float64, now time.Time) {
+// grantCredit credits answer rec by n (relay.commit, and a replay check's answer: replay.go): a pilot's
+// into its record, which applies its caps (the ledger gets it once, when final: pilot_ledger.go); any
+// other node's into the ledger. Nothing for a node without an account (anon.go), or for a self-served,
+// failed or blocked answer.
+func (g *Gateway) grantCredit(n *nodeConn, rec *usageRecord) {
+	if n.anon {
+		rec.Credit = 0
+	}
+	if n.pilot != "" {
+		g.pilotServed(n, rec)
+		return
+	}
+	if n.anon || !credited(rec.Outcome) || rec.SelfServed {
+		return
+	}
+	c, now := rec.Credit, rec.Time
 	var acctSince, nodeSince time.Time
 	operator := n.operator
 	if n.account != "" {
@@ -83,6 +97,9 @@ func (g *Gateway) meterRecord(rec *usageRecord, mt *count.Meter, sent *delivered
 	mt.Wait()
 	_, next := mt.Text()
 	ended := rec.Outcome == "ok"
+	// A replay check's answer (replay.go) is no turn of the requester's conversation: it is not
+	// remembered as served, so it steers neither the cache credit of later requests nor their routing.
+	turn := rec.ReplayOf == ""
 	var t creditTokens
 	if g.tok != nil {
 		rec.Counted = "gateway"
@@ -92,11 +109,11 @@ func (g *Gateway) meterRecord(rec *usageRecord, mt *count.Meter, sent *delivered
 		t.Prompt = nodeU.PromptTokens
 	}
 	tail := ""
-	if ended {
+	if ended && turn {
 		tail = next
 	}
-	matched := g.pcache.servedHashed(n.id, keyHash(who), mt.Hashes, mt.Prompt, tail, now, rec.Outcome != outcomeBlocked)
-	if ended {
+	matched := g.pcache.servedHashed(n.id, keyHash(who), mt.Hashes, mt.Prompt, tail, now, turn && rec.Outcome != outcomeBlocked)
+	if ended && turn {
 		mt.Forms = mt.Conversations(tail)
 		g.binds.bind(keyHash(who), mt.Forms, n.modelInfo(rec.Model), now)
 	}

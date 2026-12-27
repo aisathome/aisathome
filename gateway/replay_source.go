@@ -3,17 +3,15 @@
 // A replaySource says which nodes may answer a replayed request, how many are needed, and how the
 // answers are judged. Two are designed:
 //
-//   - "trusted" (in use): one node the operator configured as trusted (model_check.replay.trusted_nodes
-//     or trusted_accounts; never a pilot or a node without an account), serving the same model. Its
-//     greedy answer is the reference; only the served node is judged.
-//   - "quorum" (selection and judgement built and tested; not dispatched yet): k untrusted nodes
-//     (default 2, three opinions with the served answer), of other accounts, connector users and
-//     networks than the checked node and each other. Every answer is compared with every other; the
-//     largest set of answers that all agree with each other decides when it is a strict majority: its
-//     members pass, and a node whose answer disagrees with every member is flagged (the replaying
-//     nodes are checked too). Replays to volunteers' nodes must earn them metered
-//     credit, which the dispatcher cannot do yet, so the gateway refuses the source for now; the
-//     plan is in docs/modelcheck.md.
+//   - "quorum" (the default): k untrusted nodes (default 2, three opinions with the served answer), of
+//     other accounts, connector users and networks than the checked node and each other. Every answer
+//     is compared with every other; the largest set of answers that all agree with each other decides
+//     when it is a strict majority: its members pass, and a node whose answer disagrees with every
+//     member is flagged (the replaying nodes are checked too). Each replay earns its node credit as an
+//     answer does (replayRun).
+//   - "trusted": one node the operator configured as trusted (model_check.replay.trusted_nodes or
+//     trusted_accounts; never a pilot or a node without an account), serving the same model. Its
+//     greedy answer is the reference; only the served node is judged. It earns nothing.
 //
 // SPDX-License-Identifier: Apache-2.0
 package gateway
@@ -31,8 +29,12 @@ const (
 	ReplayQuorum  = "quorum"
 )
 
-// defaultQuorumK: replays a quorum asks for (three opinions with the served answer).
-const defaultQuorumK = 2
+// defaultQuorumK: replays a quorum asks for (three opinions with the served answer); maxQuorumK the
+// most it may ask for (each is one more prefill on a volunteer's card, and judge looks at every subset).
+const (
+	defaultQuorumK = 2
+	maxQuorumK     = 6
+)
 
 // replayCand is a node a replay may go to, with what tells its operator apart from others'.
 type replayCand struct {
@@ -155,12 +157,18 @@ func (q quorumSource) judge(ops []replayOpinion, margin, maxKL float64) []replay
 		cmp[i] = make([]pair, n)
 	}
 	// Each pair once, with the later as the run: the served answer (index 0, maybe sampled) is
-	// always the run against a replay; two replays are both greedy.
+	// always the run against a replay. Two replays are both greedy, and the KL and the margin are
+	// directional: such a pair agrees only both ways, so the verdict does not depend on the order the
+	// references were drawn in.
 	for i := 0; i < n; i++ {
 		for j := i + 1; j < n; j++ {
 			ref, run := ops[j], ops[i]
 			pr, ok := replayCompare(ref, run, margin)
 			p := pair{pr: pr, ok: ok, agree: ok && replayAgrees(pr, maxKL)}
+			if i > 0 && p.agree {
+				back, ok2 := replayCompare(run, ref, margin)
+				p.ok, p.agree = ok2, ok2 && replayAgrees(back, maxKL)
+			}
 			cmp[i][j], cmp[j][i] = p, p
 		}
 	}
