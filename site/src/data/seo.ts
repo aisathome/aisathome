@@ -102,14 +102,15 @@ export const plainText = (md: string) =>
 		.replace(/\s+/g, ' ')
 		.trim();
 
-/** The FAQ's schema.org FAQPage, from the page's own Markdown: every "## " heading is a question and the text under it,
- * to the next heading, its answer. So the structured data says what the page says, never more. */
+/** The FAQ's schema.org FAQPage, from the page's own Markdown: every "### " heading is a question and the text under
+ * it, to the next heading of any level, its answer (the "## " headings group the questions). So the structured data
+ * says what the page says, never more. */
 export function faqJsonLd(markdown: string, url: string) {
 	const entries = markdown
-		.split(/^## /m)
+		.split(/^### /m)
 		.slice(1)
 		.map((part) => {
-			const [q, ...rest] = part.split('\n');
+			const [q, ...rest] = part.split(/^#{1,6} /m)[0].split('\n');
 			return { q: plainText(q), a: plainText(rest.join('\n')) };
 		})
 		.filter((e) => e.q && e.a);

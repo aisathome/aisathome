@@ -321,9 +321,10 @@ for (const page of ['docs/index.html', 'node/index.html', 'node/boinc/index.html
 }
 {
 	const { html, found } = ldOfType('about/faq/index.html', 'FAQPage');
-	// The page's questions: its own H2s (not Starlight's "On this page"), as text.
-	const questions = [...html.matchAll(/<h2 id="(?!starlight__)[^"]*">([\s\S]*?)<\/h2>/g)].map((m) => m[1].replace(/<[^>]+>/g, '').replace(/&#38;|&amp;/g, '&').trim());
+	// The page's questions: its H3s (the H2s group them), as text.
+	const questions = [...html.matchAll(/<h3 id="[^"]*">([\s\S]*?)<\/h3>/g)].map((m) => m[1].replace(/<[^>]+>/g, '').replace(/&#38;|&amp;/g, '&').trim());
 	if (found.length !== 1) errors.push(`about/faq/index.html: ${found.length} FAQPages (one expected)`);
+	if (questions.length < 14) errors.push(`about/faq/index.html: ${questions.length} questions (14 or more expected)`);
 	else for (const p of faqJsonLdProblems(found[0], questions)) errors.push(`about/faq/index.html: FAQPage: ${p}`);
 }
 for (const dir of readdirSync(join(dist, 'devlog'), { withFileTypes: true }).filter((d) => d.isDirectory() && /^\d+-/.test(d.name))) {

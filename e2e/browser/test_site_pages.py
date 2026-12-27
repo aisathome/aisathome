@@ -713,7 +713,7 @@ def test_home_faq_and_boinc_page_link_the_message_boards(site_pages, dist_url):
     expect(links.get_by_role("link", name="All community places")).to_have_attribute("href", "/community/")
     page.goto(dist_url + "/about/faq/")
     main = page.locator(".sl-markdown-content")
-    expect(main.locator(f'a[href="{BOARDS}"]')).to_have_count(2)
+    expect(main.locator(f'a[href="{BOARDS}"]')).to_have_count(1)
     expect(main).to_contain_text("on their own GPUs")
     expect(main).not_to_contain_text("on their own NVIDIA GPUs")
     page.goto(dist_url + "/node/boinc/")
@@ -721,6 +721,62 @@ def test_home_faq_and_boinc_page_link_the_message_boards(site_pages, dist_url):
     expect(main.get_by_role("heading", name="Help and message boards")).to_be_visible()
     expect(main.get_by_role("link", name="message boards", exact=True)).to_have_attribute("href", BOARDS)
     expect(main.get_by_role("link", name="community page", exact=True)).to_have_attribute("href", "/community/")
+
+
+FAQ_GROUPS = ["The project", "Contributing a GPU", "Using the model", "Your question is not here?"]
+# The anchors the questions had before they were grouped: links to them keep working.
+FAQ_ANCHORS = [
+    "what-is-aishome", "what-science-does-it-do", "is-aishome-a-boinc-project",
+    "how-is-aishome-different-from-petals-or-paid-gpu-networks", "why-aishome",
+    "what-do-i-need-to-contribute-a-gpu", "can-i-run-a-node-on-windows-or-a-smaller-gpu",
+    "do-volunteers-get-paid-is-there-a-token", "is-it-safe-to-run-on-my-computer",
+    "can-i-run-it-next-to-other-boinc-projects", "gridcoin",
+    "is-it-free", "is-it-private", "which-model-runs",
+]
+
+
+def test_faq_groups_questions_and_keeps_anchors(site_pages, dist_url):
+    """The FAQ groups its questions under three headings, each question keeps its anchor and is in the FAQPage data,
+    the answers name only cards that passed, and the page ends with where to ask; Mission points at the FAQ."""
+    page = site_pages()
+    page.goto(dist_url + "/about/faq/")
+    main = page.locator(".sl-markdown-content")
+    expect(main.locator("h2")).to_have_text(FAQ_GROUPS)
+    assert main.locator("h3").evaluate_all("els => els.map(e => e.id)") == FAQ_ANCHORS
+    questions = [t.strip() for t in main.locator("h3").all_inner_texts()]
+    ld = [json.loads(t) for t in page.locator('script[type="application/ld+json"]').all_inner_texts()]
+    faq = [d for d in ld if d.get("@type") == "FAQPage"]
+    assert len(faq) == 1
+    assert [q["name"] for q in faq[0]["mainEntity"]] == questions
+    assert len(questions) == 14
+    for q in faq[0]["mainEntity"]:
+        assert not any(g in q["acceptedAnswer"]["text"] for g in FAQ_GROUPS), q["name"]
+    expect(main).not_to_contain_text("4060")
+    expect(main).to_contain_text("RTX 5060 Ti")
+    expect(main).to_contain_text("hardened, not confidential")
+    expect(main).to_contain_text("voluntary and unpaid")
+    expect(main).to_contain_text("No download is risk-free")
+    expect(main).to_contain_text("the installers are NVIDIA only")
+    # Every link within the site resolves, anchors included.
+    hrefs = sorted({h for h in main.locator("a").evaluate_all("els => els.map(e => e.getAttribute('href'))")
+                    if h and h.startswith("/") and not h.startswith(GATEWAY_PATHS)})
+    for href in hrefs:
+        path, _, frag = href.partition("#")
+        r = page.request.get(dist_url + path, max_redirects=0)
+        assert r.status == 200, f"{href}: HTTP {r.status}"
+        if frag:
+            assert re.search(rf'id="{re.escape(frag)}"', r.text()), f"{href}: no element with that id"
+    last = main.locator("h2", has_text="Your question is not here?").locator("xpath=following::p[1]")
+    assert last.locator("a").evaluate_all("els => els.map(e => e.getAttribute('href'))") == ["/community/", "/about/privacy/", "/about/terms/"]
+    # On a phone the grouped page does not scroll sideways.
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(dist_url + "/about/faq/")
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    page.goto(dist_url + "/about/")
+    main = page.locator(".sl-markdown-content")
+    expect(main.get_by_role("heading", name="Questions and answers")).to_be_visible()
+    expect(main.get_by_role("link", name="FAQ", exact=True)).to_have_attribute("href", "/about/faq/")
+    expect(main.get_by_role("link", name="Community", exact=True)).to_have_attribute("href", "/community/")
 
 
 # ---- the live strip (a fixed /v1/stats)
