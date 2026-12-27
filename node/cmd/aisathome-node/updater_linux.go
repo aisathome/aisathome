@@ -250,3 +250,6 @@ func (p *linuxPlatform) note(what string) {
 	fmt.Fprintf(f, "\n==== %s: updater: %s\n", time.Now().UTC().Format(time.RFC3339), what)
 	f.Close()
 }
+
+// installerKeepsFamily: install.sh writes a new node.json on an update, without engine.model_family.
+const installerKeepsFamily = false

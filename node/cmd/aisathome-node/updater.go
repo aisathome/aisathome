@@ -238,7 +238,7 @@ func updaterModels(p updaterPaths) *updater.Models {
 	if err != nil {
 		return nil // never: the embedded table is checked at start; Pins then decide alone
 	}
-	return &updater.Models{Local: local, Family: modelFamilyOf(p.Config), Fits: func(tiers []updater.TableTier) error {
+	return &updater.Models{Local: local, Family: func() string { return modelFamilyOf(p.Config) }, KeepsFamily: installerKeepsFamily, Fits: func(tiers []updater.TableTier) error {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		gpus, err := setup.ReadGPUs(ctx, setup.ExecSMI{})
@@ -257,8 +257,9 @@ func updaterModels(p updaterPaths) *updater.Models {
 	}}
 }
 
-// downloadReserve is the disk space a model download keeps free (setup.DownloadOptions.Reserve).
-const downloadReserve = 2 << 30
+// downloadReserve is the disk space a model download keeps free: install.sh's reserve (4 GiB), the
+// larger of the installers' (setup.DownloadOptions.Reserve is 2 GiB).
+const downloadReserve = 4 << 30
 
 // tierFits says whether a card with totalMiB reaches one of tiers (the largest it reaches is the one an
 // install takes) and the disk holds that tier's files beside the installed ones: nil, or why not.

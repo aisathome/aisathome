@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/aisathome/aisathome/node/manifest"
 )
 
 // TierTableFile is the release file with the release's tier table (node/setup/tiers.json): SHA256SUMS
@@ -120,8 +122,12 @@ func (t TierTable) Family(f string) []TableTier {
 type Models struct {
 	// Local is this release's tier table (the node's embedded tiers.json).
 	Local TierTable
-	// Family is the node's setting (engine.model_family); "" follows the default family.
-	Family string
+	// Family reads the node's setting (engine.model_family) at each check; "" follows the default
+	// family. Nil: always "".
+	Family func() string
+	// KeepsFamily: the platform's installer keeps a family setting through an update (Windows keeps
+	// node.json; Linux install.sh writes a new one). Without it a node with a setting updates by hand.
+	KeepsFamily bool
 	// Fits says whether this node can take one of the family's tiers (its card reaches one, the disk
 	// holds the files): nil, or why not. Asked only when the default family moves.
 	Fits func(tiers []TableTier) error
@@ -129,13 +135,23 @@ type Models struct {
 
 // decide is the update's model step against the release's table: nil (the same models), or why it is
 // an update by hand. move: the release moves this node to another family (the default moved), which
-// downloads new files.
-func (m *Models) decide(remote TierTable) (move bool, err error) {
-	fam := m.Family
+// downloads new files. flagged: the release's MANIFEST has manifest.FlagFamilyMove (its installers carry
+// out a move).
+func (m *Models) decide(remote TierTable, flagged bool) (move bool, err error) {
+	fam := ""
+	if m.Family != nil {
+		fam = m.Family()
+	}
+	if fam != "" && !m.KeepsFamily {
+		return false, fmt.Errorf("would not keep the model family setting (%s) of this node", fam)
+	}
 	if fam == "" {
 		fam = remote.Default
 		if fam != m.Local.Default {
 			tiers := remote.Family(fam)
+			if !flagged {
+				return false, fmt.Errorf("moves the default model family to %s without saying its installers carry out the move (flag %s)", fam, manifest.FlagFamilyMove)
+			}
 			if m.Fits == nil {
 				return false, fmt.Errorf("moves the default model family to %s", fam)
 			}

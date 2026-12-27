@@ -110,3 +110,13 @@ func TestRenew(t *testing.T) {
 		t.Fatalf("renewed %+v", r)
 	}
 }
+
+// A move of the default family renames the pinned tiers: any tier name the manifest allows is read.
+func TestModelPinsOtherNames(t *testing.T) {
+	sha := strings.Repeat("e", 64)
+	sh := "x\ntier_model() {\n  local base=https://h\n  case \"$1\" in\n    muse-small) echo \"$base/m.gguf " + sha + " 42\" ;;\n  esac\n}\n"
+	pins, err := modelPins([]byte(sh))
+	if err != nil || pins["muse-small"].SHA256 != sha || pins["muse-small"].Size != 42 {
+		t.Fatalf("%v %+v", err, pins)
+	}
+}

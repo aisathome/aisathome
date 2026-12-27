@@ -55,8 +55,15 @@ const Lifetime = 180 * 24 * time.Hour
 // Platforms are the ones every release ships an installer for: both, or no release.
 var Platforms = []string{"linux-amd64", "windows-amd64"}
 
-// knownFlags are the flags this program understands (none yet).
-var knownFlags = map[string]bool{}
+// FlagFamilyMove says the release's installers move a node that serves the default model family to
+// the release's new default (node/setup/tiers.json default_family): they download the new family's
+// files and keep the installed model until the new release is healthy. An updater moves such a node on
+// its own only with this flag (node/updater Models); an updater that does not know it leaves the release
+// for an update by hand, as any unknown flag.
+const FlagFamilyMove = "family-move"
+
+// knownFlags are the flags this program understands.
+var knownFlags = map[string]bool{FlagFamilyMove: true}
 
 // File is a file of the release: its name in the release, SHA-256 (hex) and size.
 type File struct {

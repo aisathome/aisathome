@@ -14,8 +14,10 @@ fallback, `setup.FamilyQwen` (`TestDefaultFamily`): moving the default changes b
 (so the signed `MANIFEST` covers it), and compares only the node's own family: `engine.model_family`, or
 the release's `default_family` when it is not set. A release that changes that family's files waits for
 an update by hand. A release that moves `default_family` moves every node without the setting, on its
-own, when the node's card reaches one of the new family's tiers and the disk holds its files plus 2 GB
-(else by hand), and the health check then allows 3 hours (the files may still be downloading). A
+own, when its `MANIFEST` carries `flag family-move` (its installers carry out the move: see
+[RELEASING.md](RELEASING.md)) and the node's card reaches one of the new family's tiers and the disk
+holds its files plus 4 GB (else by hand); the health check then allows 3 hours. On Linux a node with
+the setting updates by hand: install.sh writes a new `node.json` without it. A
 release without `tiers.json` (before this) is judged by its `MANIFEST`'s `model` lines, as before.
 
 ## The Muse tiers

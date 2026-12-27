@@ -191,3 +191,6 @@ func (p *windowsPlatform) Rollback(ctx context.Context) error {
 	}
 	return p.runSetup(ctx, setup, "rollback-setup.log")
 }
+
+// installerKeepsFamily: the installer keeps node.json.
+const installerKeepsFamily = true

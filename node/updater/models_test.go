@@ -72,26 +72,32 @@ func TestDecide(t *testing.T) {
 	local := mustTable(t, table("qwen", shaA, shaB))
 	fits := func([]TableTier) error { return nil }
 	cases := []struct {
-		name   string
-		family string
-		remote []byte
-		fits   func([]TableTier) error
-		move   bool
-		err    string
+		name    string
+		family  string
+		remote  []byte
+		fits    func([]TableTier) error
+		move    bool
+		err     string
+		noFlag  bool // the MANIFEST lacks FlagFamilyMove
+		noKeeps bool // the installer drops the family setting
 	}{
-		{"same", "", table("qwen", shaA, shaB), fits, false, ""},
-		{"default model changes", "", table("qwen", shaC, shaB), fits, false, "changes the qwen model (tier big)"},
-		{"another family's model changes", "", table("qwen", shaA, shaC), fits, false, ""},
-		{"own family's model changes", "muse", table("qwen", shaA, shaC), fits, false, "changes the muse model (tier muse-big)"},
-		{"default moves, fits", "", table("muse", shaA, shaB), fits, true, ""},
-		{"default moves, does not fit", "", table("muse", shaA, shaB), func([]TableTier) error { return errors.New("small card") }, false, "cannot take on its own (small card)"},
-		{"default moves, no fit check", "", table("muse", shaA, shaB), nil, false, "moves the default model family to muse"},
-		{"default moves, family set", "qwen", table("muse", shaA, shaB), fits, false, ""},
-		{"own family gone", "llama", table("qwen", shaA, shaB), fits, false, "no tiers"},
+		{"same", "", table("qwen", shaA, shaB), fits, false, "", false, false},
+		{"default model changes", "", table("qwen", shaC, shaB), fits, false, "changes the qwen model (tier big)", false, false},
+		{"another family's model changes", "", table("qwen", shaA, shaC), fits, false, "", false, false},
+		{"own family's model changes", "muse", table("qwen", shaA, shaC), fits, false, "changes the muse model (tier muse-big)", false, false},
+		{"default moves, fits", "", table("muse", shaA, shaB), fits, true, "", false, false},
+		{"default moves, does not fit", "", table("muse", shaA, shaB), func([]TableTier) error { return errors.New("small card") }, false, "cannot take on its own (small card)", false, false},
+		{"default moves, no fit check", "", table("muse", shaA, shaB), nil, false, "moves the default model family to muse", false, false},
+		{"default moves, family set", "qwen", table("muse", shaA, shaB), fits, false, "", false, false},
+		{"own family gone", "llama", table("qwen", shaA, shaB), fits, false, "no tiers", false, false},
+		{"default moves, not flagged", "", table("muse", shaA, shaB), fits, false, "flag family-move", true, false},
+		{"family set, installer drops it", "muse", table("qwen", shaA, shaB), fits, false, "would not keep the model family setting (muse)", false, true},
+		{"no setting, installer drops settings", "", table("qwen", shaA, shaB), fits, false, "", false, true},
 	}
 	for _, c := range cases {
-		m := &Models{Local: local, Family: c.family, Fits: c.fits}
-		move, err := m.decide(mustTable(t, c.remote))
+		fam := c.family
+		m := &Models{Local: local, Family: func() string { return fam }, KeepsFamily: !c.noKeeps, Fits: c.fits}
+		move, err := m.decide(mustTable(t, c.remote), !c.noFlag)
 		if move != c.move || (c.err == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.err)) {
 			t.Errorf("%s: move %v err %v; want %v %q", c.name, move, err, c.move, c.err)
 		}
@@ -100,7 +106,7 @@ func TestDecide(t *testing.T) {
 
 // newRelTable is newRel with a tiers.json in its SHA256SUMS (and so in its MANIFEST). tamper: the
 // release serves another tiers.json than the one SHA256SUMS lists.
-func newRelTable(t *testing.T, tag string, doc []byte, tamper bool) rel {
+func newRelTable(t *testing.T, tag string, doc []byte, tamper bool, flags ...string) rel {
 	t.Helper()
 	r := newRel(tag, []byte("setup"), nil)
 	u := base + "/" + tag + "/"
@@ -110,6 +116,7 @@ func newRelTable(t *testing.T, tag string, doc []byte, tamper bool) rel {
 		t.Fatal(err)
 	}
 	m.SHA256SUMS.SHA256, m.SHA256SUMS.Size = hexsum(sums), int64(len(sums))
+	m.Flags = flags
 	r.files[u+"MANIFEST"], r.files[u+"SHA256SUMS"] = m.Marshal(), sums
 	if tamper {
 		doc = append(append([]byte(nil), doc...), ' ')
@@ -119,7 +126,7 @@ func newRelTable(t *testing.T, tag string, doc []byte, tamper bool) rel {
 }
 
 func TestUpdateMovesTheDefaultFamily(t *testing.T) {
-	h := newHarness(t, newRelTable(t, to, table("muse", shaA, shaB), false))
+	h := newHarness(t, newRelTable(t, to, table("muse", shaA, shaB), false, manifest.FlagFamilyMove))
 	h.u.o.Rand = func(time.Duration) time.Duration { return 0 }
 	var asked []TableTier
 	h.u.o.Models = &Models{Local: mustTable(t, table("qwen", shaA, shaB)), Fits: func(ts []TableTier) error { asked = ts; return nil }}
