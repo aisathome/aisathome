@@ -24,9 +24,9 @@ export interface NodeRelease {
 }
 
 export const nodeRelease: NodeRelease = {
-	version: 'v0.12.0',
-	installerBytes: 410_667_222,
-	bundleBytes: 484_852_380,
+	version: 'v0.13.0',
+	installerBytes: 409_038_578,
+	bundleBytes: 483_608_828,
 	versionFreeInstaller: true,
 };
 
