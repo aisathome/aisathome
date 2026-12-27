@@ -72,7 +72,7 @@ const rulesSpan = RulesDays * 24 * time.Hour
 // rulesAnswer is rec as the checks saw it, or false if the checks do not run on it (it could not
 // earn credit, or nothing was counted).
 func rulesAnswer(rec *usageRecord) (rulestats.Answer, bool) {
-	if rec.Node == "" || rec.Tokens == nil || !credited(rec.Outcome) {
+	if rec.Node == "" || rec.Tokens == nil || !credited(rec.Outcome) || rec.ReplayOf != "" {
 		return rulestats.Answer{}, false
 	}
 	out, dur := rec.Tokens.Completion, rec.Usage.DurationMs

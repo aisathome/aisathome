@@ -346,6 +346,9 @@ func (g *Gateway) setup(cfg Config) (err error) {
 	fromLog := newHistory()
 	g.rules = rulestats.NewWindow(cfg.Verify.SpeedBurst, rulesSpan)
 	replayUsage(cfg.UsageLog, log, func(r usageRecord) {
+		if r.ReplayOf != "" {
+			return // a replay check's answer: credit only, in no statistic (replay.go)
+		}
 		g.stats.add(r)
 		fromLog.add(r)
 		g.served.add(&r)

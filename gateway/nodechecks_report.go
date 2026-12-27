@@ -182,8 +182,8 @@ func ReadNodeChecks(r io.Reader, since time.Time) ([]NodeCheckRow, error) {
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	for sc.Scan() {
 		var rec usageRecord
-		if json.Unmarshal(sc.Bytes(), &rec) != nil || rec.Node == "" || rec.Time.Before(since) {
-			continue
+		if json.Unmarshal(sc.Bytes(), &rec) != nil || rec.Node == "" || rec.Time.Before(since) || rec.ReplayOf != "" {
+			continue // a replay check's answer is check work, not traffic (replay.go)
 		}
 		for _, d := range rec.Discarded { // counted on the node that served the discarded answer
 			get(d.Node).row.Discarded++
@@ -269,7 +269,7 @@ func ReadHostAnswers(r io.Reader, since, until time.Time) ([]hostclass.Answers, 
 	for sc.Scan() {
 		var rec usageRecord
 		if json.Unmarshal(sc.Bytes(), &rec) != nil || rec.Node == "" || rec.Time.Before(since) || rec.Time.After(until) ||
-			!credited(rec.Outcome) {
+			!credited(rec.Outcome) || rec.ReplayOf != "" {
 			continue
 		}
 		k := key{rec.Node, rec.Model}

@@ -129,7 +129,7 @@ func TestReplayChecksEndToEnd(t *testing.T) {
 		c.ModelCheck = &gateway.ModelCheckConfig{Enabled: true, References: []gateway.ModelCheckReference{entry, other},
 			Tick: 10 * time.Millisecond, Interval: 20 * time.Millisecond, Recheck: 20 * time.Millisecond, CoverShare: &share,
 			Now: func() time.Time { return time.Now().Add(time.Duration(offset.Load())) },
-			Replay: &gateway.ReplayConfig{Enabled: true, TrustedNodes: []string{"node-0"}, CoverShare: &share, Withhold: true,
+			Replay: &gateway.ReplayConfig{Enabled: true, Source: gateway.ReplayTrusted, TrustedNodes: []string{"node-0"}, CoverShare: &share, Withhold: true,
 				Tick: 10 * time.Millisecond, Mean: 10 * time.Millisecond}}
 	})
 	ctx := t.Context()

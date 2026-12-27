@@ -39,6 +39,7 @@ type chatReq struct {
 	body         map[string]any // redacted; privacy.ForNode picks what a node may see
 	red          *privacy.Redactor
 	conv         *convPrint // body as a node gets it, rendered and hashed (routing and credit)
+	rt           *route     // where it may go: a replay check's reference is held to the same rules (replay.go)
 	arrived      time.Time  // when its body was read, for the time to its first token (pressure.go); zero = not counted
 	firstSeen    bool       // its first generated token came, on any attempt
 	unattended   bool       // a project's or an unattended key's (KeyInfo.Unattended): no person approves its tool calls
@@ -128,6 +129,7 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 	raw, _ := json.Marshal(nb)
 	rl := &relay{g: g, w: w, ctx: r.Context(), req: req, n: n, model: model, gd: gd, reqID: reqID, raw: raw}
 	rl.replay = g.mc.replayCapture(g, n, model, req, reqID, nb, raw)
+	rl.replay.from(req) // who asked: its replays are credited as answers to them (replay.go)
 	rl.mt = newMeter(nb, req.conv, g.tok)
 	rl.maxTokens = requestMaxTokens(nb, g.cfg.DefaultMaxTokens)
 	// A node may not send more than it was asked for: bounds memory (non-streaming answers are
@@ -429,11 +431,7 @@ func (rl *relay) commit(rec *usageRecord) {
 	}
 	g.checks.add(rec)
 	rulesAdd(g.rules, rec)
-	if n.pilot != "" { // into the pilot's record; the ledger gets it once, when final (pilot_ledger.go)
-		g.pilotServed(n, rec)
-	} else if !n.anon && (rec.Outcome == "ok" || rec.Outcome == "cancelled" || rec.Outcome == outcomePreempted) && !rec.SelfServed {
-		g.grantCredit(n, rec.Credit, rec.Time)
-	}
+	g.grantCredit(n, rec) // a pilot's into its record; the ledger gets it once, when final (pilot_ledger.go)
 	g.use.record(*rec)
 	g.stats.add(*rec) // clamped numbers: a node cannot inflate the public statistics either
 	g.hist.add(*rec)
