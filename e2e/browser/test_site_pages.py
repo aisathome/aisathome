@@ -22,10 +22,11 @@ GRIDCOIN = "/devlog/1-bringing-ai-into-the-boinc-gridcoin-environment/"
 TAUCETI = "/devlog/3-ais-at-home-contributions-to-tau-ceti/"
 STOPPING = "/devlog/4-stopping-the-tau-ceti-experiments/"
 REDDIT = "https://www.reddit.com/r/aisathome/"
+BOARDS = "https://boinc.aisathome.org/aisathome/forum_index.php"
 
 
 def list_items(page):
-    return [(li.locator("time").get_attribute("datetime"), li.locator("a").get_attribute("href"))
+    return [(li.locator("time").get_attribute("datetime"), li.locator("a").first.get_attribute("href"))
             for li in page.locator("[data-devlog-item]").all()]
 
 
@@ -44,7 +45,67 @@ def test_devlog_lists_posts_newest_first(site_pages, dist_url):
     numbers = [int(x.removeprefix("Dev log #")) for x in labels]
     assert numbers == sorted(numbers, reverse=True) and {1, 2, 3} <= set(numbers), f"labels: {labels}"
     for li in page.locator("[data-devlog-item]").all():  # number, title, date and a one-line summary
-        assert li.locator("p").text_content().strip(), "a post without a summary"
+        assert li.locator("[data-devlog-summary]").text_content().strip(), "a post without a summary"
+
+
+def test_devlog_shows_the_newest_post_first_and_larger(site_pages, dist_url):
+    """The newest post is a card above the list ("Latest", its number, title, date, summary and a button that opens
+    it); the older posts follow as a numbered list; the feed and the community page are one click away. On a phone
+    nothing scrolls sideways and each date stays inside its row."""
+    page = site_pages()
+    page.goto(dist_url + "/devlog/")
+    items = page.locator("[data-devlog-item]")
+    latest = page.locator("[data-devlog-latest]")
+    expect(latest).to_have_count(1)
+    assert items.first.get_attribute("data-devlog-latest") is not None, "the card is not the first post"
+    expect(latest.locator(".devlog-kicker")).to_contain_text("Latest")
+    href = latest.locator("h2 a").get_attribute("href")
+    number = href.split("/")[2].split("-")[0]
+    expect(latest.locator("[data-devlog-label]")).to_have_text(f"Dev log #{number}")
+    expect(latest.get_by_role("link", name=f"Read Dev log #{number}")).to_have_attribute("href", href)
+    size = "el => parseFloat(getComputedStyle(el).fontSize)"
+    assert latest.locator("h2").evaluate(size) > items.nth(1).locator("h2").evaluate(size), "the newest title is not larger"
+    assert latest.bounding_box()["y"] < items.nth(1).bounding_box()["y"]
+    expect(page.locator("[data-devlog-feed]")).to_have_attribute("href", "/devlog/rss.xml")
+    talk = page.locator("[data-devlog-talk]")
+    expect(talk.get_by_role("link", name="Community")).to_have_attribute("href", "/community/")
+    expect(talk.get_by_role("link", name="r/aisathome")).to_have_attribute("href", REDDIT)
+    latest.get_by_role("link", name=f"Read Dev log #{number}").click()
+    page.wait_for_url(dist_url + href)
+
+    phone = site_pages(width=390, height=844)
+    phone.goto(dist_url + "/devlog/")
+    assert phone.evaluate("document.documentElement.scrollWidth") <= 390, "the dev log scrolls sideways on a phone"
+    for li in phone.locator("ol.devlog-list > li").all():
+        row, date = li.bounding_box(), li.locator("time").bounding_box()
+        assert date["x"] >= row["x"] and date["x"] + date["width"] <= row["x"] + row["width"] + 1, f"date outside its row: {date}"
+
+
+def test_devlog_posts_link_to_the_posts_before_and_after(site_pages, dist_url):
+    """Every post ends with cards to the post before it ("Previous") and after it ("Next") in time; the first post
+    has no "Previous" and the newest no "Next". Following "Previous" from the newest reaches every post."""
+    page = site_pages()
+    page.goto(dist_url + "/devlog/")
+    posts = [h for _, h in list_items(page)]  # newest first
+    assert len(posts) >= 3
+    for i, path in enumerate(posts):
+        page.goto(dist_url + path)
+        prev, nxt = page.locator(".pagination-links a[rel='prev']"), page.locator(".pagination-links a[rel='next']")
+        if i + 1 < len(posts):
+            expect(prev).to_have_attribute("href", posts[i + 1])
+            expect(prev).to_contain_text(f"Dev log #{posts[i + 1].split('/')[2].split('-')[0]}")
+        else:
+            expect(prev).to_have_count(0)
+        if i > 0:
+            expect(nxt).to_have_attribute("href", posts[i - 1])
+        else:
+            expect(nxt).to_have_count(0)
+    page.goto(dist_url + posts[0])
+    page.locator(".pagination-links a[rel='prev']").click()
+    page.wait_for_url(dist_url + posts[1])
+    phone = site_pages(width=390, height=844)
+    phone.goto(dist_url + posts[1])
+    assert phone.evaluate("document.documentElement.scrollWidth") <= 390, "a post scrolls sideways on a phone"
 
 
 def test_devlog_post_renders_its_tables(site_pages, dist_url):
@@ -162,7 +223,7 @@ def test_menu_links_to_the_devlog(site_pages, dist_url):
     expect(page.locator("h1")).to_have_text("Dev log")
 
 
-def test_every_devlog_post_ends_with_discuss_on_reddit(site_pages, dist_url):
+def test_every_devlog_post_ends_with_where_to_discuss_it(site_pages, dist_url):
     page = site_pages()
     page.goto(dist_url + "/devlog/")
     posts = [h for _, h in list_items(page)]
@@ -170,8 +231,10 @@ def test_every_devlog_post_ends_with_discuss_on_reddit(site_pages, dist_url):
     for path in posts:
         page.goto(dist_url + path)
         line = page.locator("[data-devlog-discuss]")
-        expect(line).to_have_text("Discuss on r/aisathome")
+        expect(line).to_have_text(re.compile(r"^\s*Discuss this post on the message boards, r/aisathome or Discord\s*$"))
+        expect(line.get_by_role("link", name="message boards")).to_have_attribute("href", BOARDS)
         expect(line.get_by_role("link", name="r/aisathome")).to_have_attribute("href", REDDIT)
+        expect(line.get_by_role("link", name="Discord")).to_have_attribute("href", "/discord/")
         # The last thing of the post, after its text.
         assert page.evaluate("document.querySelector('[data-devlog-discuss]').nextElementSibling === null"), \
             f"{path}: the line is not at the end of the post"
@@ -241,6 +304,53 @@ def test_privacy_page_names_the_controller_and_links_the_operator_terms(site_pag
     expect(page.get_by_role("heading", name="6. Requests your node answers")).to_be_visible()
     expect(page.locator("main")).to_contain_text(  # no apostrophe: the site prints curly ones
         "only after you have accepted these terms; until then it does science work only")
+
+
+# ---- the docs overview
+
+DOCS_GROUPS = {
+    "use": ("Use it", ["/use/chat/", "/use/api/"]),
+    "science": ("Science", ["/science/", "/science/prove2me/", "/science/prove2me/theorems/", "/science/tauceti/"]),
+    "node": ("Run a node", ["/node/", "/node/boinc/", "/node/install/", "/node/windows/", "/node/presets/",
+                            "/node/operate/", "/node/update/", "/node/binaries/", "/node/credit/", "/leaderboard/",
+                            "/network/"]),
+    "about": ("About", ["/about/", "/about/faq/", "/community/", "/devlog/", "/about/privacy/", "/about/terms/",
+                        "https://github.com/aisathome/aisathome/blob/main/CONTRIBUTING.md",
+                        "https://github.com/aisathome/aisathome/blob/main/docs/architecture.md"]),
+}
+
+
+def test_docs_overview_groups_the_pages_by_what_you_want_to_do(site_pages, dist_url):
+    """/docs/ has one block per thing a visitor wants to do (use it, science, run a node, about); each block has a
+    heading, a line on what it is for and its pages, every link followed by what the page holds; every page of the
+    site linked there exists. On a phone the blocks are one column and nothing scrolls sideways."""
+    page = site_pages()
+    page.goto(dist_url + "/docs/")
+    expect(page.locator("h1")).to_have_text("Docs")
+    groups = page.locator("[data-docs-groups] > section")
+    assert [g.get_attribute("data-docs-group") for g in groups.all()] == list(DOCS_GROUPS)
+    for key, (title, hrefs) in DOCS_GROUPS.items():
+        g = page.locator(f"[data-docs-group='{key}']")
+        expect(g.locator("h2")).to_have_text(title)
+        assert g.locator("p").first.text_content().strip(), f"{key}: no line on what the block is for"
+        items = g.locator("li").all()
+        assert [li.locator("a").first.get_attribute("href") for li in items] == hrefs
+        for li in items:
+            name = li.locator("a").first.text_content()
+            rest = li.text_content().strip().removeprefix(name).lstrip(": ")
+            assert len(rest) > 15, f"{name}: no line on what the page holds"
+        for href in hrefs:
+            if href.startswith("/"):
+                assert page.request.get(dist_url + href, max_redirects=0).status == 200, href
+    use, science = (page.locator(f"[data-docs-group='{k}']").bounding_box() for k in ("use", "science"))
+    assert abs(use["y"] - science["y"]) < 2 and science["x"] > use["x"] + use["width"], "the two short blocks are not side by side"
+
+    phone = site_pages(width=390, height=844)
+    phone.goto(dist_url + "/docs/")
+    assert phone.evaluate("document.documentElement.scrollWidth") <= 390, "/docs/ scrolls sideways on a phone"
+    boxes = [g.bounding_box() for g in phone.locator("[data-docs-groups] > section").all()]
+    assert all(b["x"] >= 0 and b["x"] + b["width"] <= 390 for b in boxes), boxes
+    assert [b["y"] for b in boxes] == sorted(b["y"] for b in boxes) and len({b["x"] for b in boxes}) == 1, "not one column"
 
 
 # ---- the node docs
@@ -506,7 +616,6 @@ def test_about_page_links_issues_not_discussions(site_pages, dist_url):
     expect(page.locator('a[href*="/discussions"]')).to_have_count(0)
 
 
-BOARDS = "https://boinc.aisathome.org/aisathome/forum_index.php"
 
 
 def test_about_page_says_who_runs_it_and_where_the_community_is(site_pages, dist_url):

@@ -1,60 +1,139 @@
 ---
-// The dev log: posts newest first (src/content/devlog/, src/data/devlog.ts).
+// The dev log: the newest post as a card, then the older ones as a numbered, dated list (src/content/devlog/,
+// src/data/devlog.ts). Every entry carries data-devlog-item, and its first link is the post: scripts/check-dist.mjs
+// compares that order with the feed's.
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { posts, postURL, formatDate, isoDate, feed, showDrafts, label } from '../../data/devlog';
+import { links } from '../../data/home';
 const list = await posts();
+const [latest, ...older] = list;
+const draftAttr = (publish: boolean) => (publish ? {} : { 'data-devlog-draft': '' });
 ---
 
 <StarlightPage
 	frontmatter={{
 		title: 'Dev log',
+		tableOfContents: false,
 		description: 'Notes from building AIs@home: what we tried, what it cost, what we learned.',
 	}}
 >
-	<p>
-		Notes from building AIs@home: what we tried, what it cost, what we learned. Follow it with
-		the <a href={feed.path}>RSS feed</a>.
-	</p>
+	<div class="devlog-head not-content">
+		<p>Notes from building AIs@home: what we tried, what it cost, what we learned.</p>
+		<a class="devlog-btn" href={feed.path} data-devlog-feed>RSS feed</a>
+	</div>
 	{showDrafts && list.some((p) => !p.data.publish) && (
 		<p class="devlog-draft-note">This build shows unpublished drafts (staging only).</p>
 	)}
-	{list.length === 0 ? (
+	{!latest ? (
 		<p data-devlog-empty>No posts yet.</p>
 	) : (
-		<ol class="devlog-list not-content" data-devlog-list>
-			{list.map((p) => (
-				<li data-devlog-item {...(!p.data.publish ? { 'data-devlog-draft': '' } : {})}>
-					<span class="devlog-label" data-devlog-label>{label(p)}</span>
-					<a href={postURL(p)}>{p.data.title}</a>
-					<time datetime={isoDate(p.data.date)}>{formatDate(p.data.date)}</time>
-					{!p.data.publish && <span class="devlog-badge">Draft</span>}
-					<p>{p.data.summary}</p>
-				</li>
-			))}
-		</ol>
+		<div class="not-content" data-devlog-list>
+			<article class="devlog-latest" data-devlog-item data-devlog-latest {...draftAttr(latest.data.publish)}>
+				<p class="devlog-kicker">Latest · <span data-devlog-label>{label(latest)}</span></p>
+				<h2><a href={postURL(latest)}>{latest.data.title}</a></h2>
+				<time datetime={isoDate(latest.data.date)}>{formatDate(latest.data.date)}</time>
+				{!latest.data.publish && <span class="devlog-badge">Draft</span>}
+				<p data-devlog-summary>{latest.data.summary}</p>
+				<a class="devlog-btn devlog-btn-primary" href={postURL(latest)} aria-label={`Read ${label(latest)}`}>Read it</a>
+			</article>
+			{older.length > 0 && (
+				<ol class="devlog-list">
+					{older.map((p) => (
+						<li data-devlog-item {...draftAttr(p.data.publish)}>
+							<span class="devlog-no" data-devlog-label><span class="devlog-vh">Dev log #</span>{p.data.number}</span>
+							<div>
+								<h2><a href={postURL(p)}>{p.data.title}</a></h2>
+								{!p.data.publish && <span class="devlog-badge">Draft</span>}
+								<p data-devlog-summary>{p.data.summary}</p>
+							</div>
+							<time datetime={isoDate(p.data.date)}>{formatDate(p.data.date)}</time>
+						</li>
+					))}
+				</ol>
+			)}
+			<section class="devlog-talk" data-devlog-talk>
+				<p>
+					Want to talk about a post? The <a href={links.boards}>message boards</a> and{' '}
+					<a href={links.reddit}>r/aisathome</a> are open.
+				</p>
+				<a class="devlog-btn" href={links.community}>Community</a>
+			</section>
+		</div>
 	)}
 </StarlightPage>
 
 <style>
-	.devlog-list { list-style: none; padding: 0; margin: 2rem 0 0; display: grid; gap: 1.75rem; }
-	.devlog-list li { margin: 0; }
-	.devlog-list time { display: block; margin-top: 0.15rem; font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); }
-	.devlog-label {
-		display: block;
-		font: 700 var(--sl-text-xs) / 1.6 var(--font-display);
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
-		color: var(--sl-color-accent-high);
-	}
-	.devlog-list a {
-		font-family: var(--font-display);
-		font-size: var(--sl-text-xl);
+	.devlog-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; }
+	.devlog-head p { margin: 0; flex: 1 1 18rem; font-size: var(--sl-text-lg); color: var(--sl-color-gray-2); }
+	.devlog-btn {
+		display: inline-block;
+		padding: 0.4rem 0.9rem;
+		border: 1px solid var(--sl-color-gray-4);
+		border-radius: 0.4rem;
+		font-size: var(--sl-text-sm);
 		font-weight: 700;
+		white-space: nowrap;
 		color: var(--sl-color-white);
 		text-decoration: none;
 	}
-	.devlog-list a:hover { color: var(--sl-color-accent-high); text-decoration: underline; text-underline-offset: 3px; }
-	.devlog-list p { margin: 0.25rem 0 0; color: var(--sl-color-gray-2); max-width: 40rem; }
+	.devlog-btn:hover { border-color: var(--sl-color-accent); color: var(--sl-color-accent-high); }
+	.devlog-btn-primary { border-color: var(--sl-color-accent); background: var(--sl-color-accent); color: #1c0d02; }
+	.devlog-btn-primary:hover { background: var(--sl-color-accent-high); border-color: var(--sl-color-accent-high); color: #1c0d02; }
+	:global([data-theme='light']) .devlog-btn-primary,
+	:global([data-theme='light']) .devlog-btn-primary:hover { color: #fff; }
+
+	.devlog-latest {
+		margin-top: 1.75rem;
+		padding: 1.4rem 1.5rem 1.6rem;
+		border-top: 4px solid var(--sl-color-accent);
+		border-radius: 0.4rem;
+		background: var(--b-surface);
+	}
+	.devlog-kicker { margin: 0; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--sl-color-accent-high); }
+	[data-devlog-list] h2 { margin: 0; font-family: var(--font-display); font-weight: 800; letter-spacing: 0.01em; line-height: 1.1; overflow-wrap: anywhere; }
+	.devlog-latest h2 { margin: 0.4rem 0 0.5rem; font-size: clamp(1.8rem, 1.2rem + 2.4vw, 2.5rem); }
+	.devlog-list h2 { font-size: 1.5rem; }
+	[data-devlog-list] h2 a { color: var(--sl-color-white); text-decoration: none; }
+	[data-devlog-list] h2 a:hover { color: var(--sl-color-accent-high); text-decoration: underline; text-underline-offset: 3px; }
+	[data-devlog-list] time { font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); }
+	[data-devlog-summary] { margin: 0.5rem 0 0; color: var(--sl-color-gray-2); }
+	.devlog-latest .devlog-btn { margin-top: 1rem; }
+
+	.devlog-list { list-style: none; margin: 1rem 0 0; padding: 0; }
+	.devlog-list li {
+		display: grid;
+		grid-template-columns: 2.5rem minmax(0, 1fr) auto;
+		gap: 0.25rem 1rem;
+		margin: 0;
+		padding: 1.4rem 0;
+		border-top: 1px solid var(--sl-color-hairline-light);
+	}
+	.devlog-list li:first-child { border-top: 0; }
+	.devlog-no { font: 900 2.2rem/0.9 var(--font-display); color: var(--sl-color-accent); }
+	.devlog-list time { padding-top: 0.3rem; text-align: end; white-space: nowrap; }
+	/* Narrow: the date goes under the title's column, before nothing else moves. */
+	@media (max-width: 40rem) {
+		.devlog-list li { grid-template-columns: 2rem minmax(0, 1fr); }
+		.devlog-list time { grid-column: 2; padding-top: 0; text-align: start; }
+		.devlog-no { font-size: 1.8rem; }
+	}
+	/* Read by screen readers ("Dev log #6"), not drawn: the list shows the number alone. */
+	.devlog-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+	.devlog-talk {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem 1.5rem;
+		margin-top: 1.5rem;
+		padding: 1rem 1.25rem;
+		border-radius: 0.4rem;
+		background: var(--b-surface);
+	}
+	.devlog-talk p { margin: 0; flex: 1 1 16rem; color: var(--sl-color-gray-2); }
+	.devlog-talk p a { color: var(--sl-color-accent-high); text-underline-offset: 3px; }
+
 	.devlog-badge, .devlog-draft-note { font-size: var(--sl-text-xs); color: var(--sl-color-orange-high); }
 	.devlog-badge {
 		margin-inline-start: 0.5rem;

@@ -22,3 +22,19 @@
 }
 /* Headings in the docs use the display face too, a little larger than Starlight's default. */
 .sl-markdown-content :is(h1, h2, h3), h1#_top { font-family: var(--font-display); letter-spacing: 0.01em; }
+/* /docs/ (src/content/docs/docs.mdx): one block per thing a visitor wants to do, two to a row where there is room;
+   a .wide block takes the row and sets its links in two columns. */
+.doc-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: 1rem; margin-top: 1.5rem; }
+.doc-groups section { min-width: 0; padding: 1.1rem 1.25rem 1.25rem; border-top: 4px solid var(--sl-color-accent); border-radius: 0.4rem; background: var(--b-surface); }
+.doc-groups .wide { grid-column: 1 / -1; }
+.doc-groups h2 { margin: 0 0 0.3rem; font: 800 1.6rem/1.1 var(--font-display); text-transform: uppercase; color: var(--sl-color-white); }
+.doc-groups p { margin: 0; color: var(--sl-color-gray-2); }
+.doc-groups ul { list-style: none; margin: 0.9rem 0 0; padding: 0; display: grid; gap: 0.65rem; }
+.doc-groups li { font-size: 0.95rem; line-height: 1.5; color: var(--sl-color-gray-2); overflow-wrap: anywhere; break-inside: avoid; }
+.doc-groups a { color: var(--sl-color-accent-high); text-underline-offset: 3px; }
+.doc-groups li > a:first-child { font-weight: 600; }
+.doc-groups code { font-size: 0.85em; }
+@media (min-width: 40rem) {
+	.doc-groups .wide ul { display: block; columns: 2; column-gap: 2rem; }
+	.doc-groups .wide li + li { margin-top: 0.65rem; }
+}
