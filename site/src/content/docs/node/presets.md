@@ -9,7 +9,7 @@ picks the tier from your card; there is nothing to choose.
 
 | Tier | Cards | Model file | Model name in the API | Context | KV cache | What the card needs |
 |---|---|---|---|---|---|---|
-| **Standard** | 16 GB (RTX 4080, 5070 Ti, 5080 class) | `UD-Q3_K_XL` (13.1 GB) | `qwen3.8-27b-q3` | 80k (81,920 tokens) | `q4_0` | 14,300 MiB free: room for a light desktop, about 1.5 GB in all for the screen and other programs |
+| **Standard** | 16 GB (RTX 4080, 5070 Ti class) | `UD-Q3_K_XL` (13.1 GB) | `qwen3.8-27b-q3` | 80k (81,920 tokens) | `q4_0` | 14,300 MiB free: room for a light desktop, about 1.5 GB in all for the screen and other programs |
 | **Big** | 24 GB and more (RTX 3090, 4090, 5090 class) | `UD-IQ4_XS` (14.3 GB) | `qwen3.8-27b` | 192k (196,608 tokens) | `q4_0` | 18,500 MiB free; 21,000 MiB for [MTP](#speculative-decoding-mtp), on by default with the Linux installer |
 
 Measured by the project with llama.cpp v0.5.0 (the benchmark notes are not public yet):
