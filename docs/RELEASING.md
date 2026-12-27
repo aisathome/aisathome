@@ -95,7 +95,11 @@ and `gh release upload --clobber <tag> MANIFEST MANIFEST.sig`.
 with the Linux or the Windows installer; not BOINC tasks or containers) sees the gateway's latest release
 within 6 hours and installs it at a random time within 4 hours after that, so within about 10 hours of
 publishing most nodes run it. A release that pins another model, or carries a `flag` line the installed
-updater does not know, is not installed on its own (the local page asks for an update by hand). A node
+updater does not know, is not installed on its own (the local page asks for an update by hand). The
+updater compares only the default family's model pins (install.sh's `tier_model`): a release that changes
+a model file of another family in `node/setup/tiers.json` needs the flag. Add the line
+`flag manual-update` at the end of the draft's `MANIFEST`, `gh release upload --clobber <tag> MANIFEST`,
+then sign it; nodes leave that release for an update by hand. A node
 whose new release fails its speed test or does not connect within 30 minutes rolls back and does not try
 that release again. **Stopping a bad release:** edit it on GitHub into a pre-release (the gateway serves
 only the latest stable release, within about 15 minutes): nodes that have not installed it yet do not; to
