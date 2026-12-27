@@ -4,6 +4,8 @@ package gateway
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"math"
@@ -11,9 +13,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aisathome/aisathome/protocol"
 )
 
 func near(a, b, tol float64) bool { return math.Abs(a-b) <= tol*math.Max(1, math.Abs(b)) }
@@ -307,5 +312,319 @@ func TestExports(t *testing.T) {
 	}
 	if resp, _ := http.Get(srv.URL + "/stats/credit.json"); resp.StatusCode != 404 {
 		t.Fatalf("unknown export: %d", resp.StatusCode)
+	}
+}
+
+// ---------------------------------------------------------------- per model (models.go)
+
+func factorOf(f float64) *float64 { return &f }
+
+// The models block is checked at start: a factor above 0 and at most 2, count gateway or node.
+func TestModelsConfig(t *testing.T) {
+	t.Parallel()
+	raw := []byte(`{"models": {"other-family-30b": {"credit_factor": 1.25, "count": "node"}, "qwen3.8-27b": {}}}`)
+	cfg, err := ParseConfig(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	if p := g.models.of("other-family-30b"); p.factor != 1.25 || p.count != CountNode {
+		t.Errorf("listed: %+v", p)
+	}
+	if p := g.models.of("qwen3.8-27b"); p.factor != 1 || p.count != CountGateway {
+		t.Errorf("listed without settings: %+v, want the defaults", p)
+	}
+	if p := g.models.of("other"); p.factor != 1 || p.count != CountGateway {
+		t.Errorf("not listed: %+v, want the defaults", p)
+	}
+	if _, err := ParseConfig([]byte(`{"models": {"m": {"credit_factr": 1}}}`)); err == nil || !strings.Contains(err.Error(), "models.*.credit_factr") {
+		t.Errorf("a misspelt key: %v", err)
+	}
+	for name, models := range map[string]map[string]ModelSettings{
+		"factor 0":     {"m": {CreditFactor: factorOf(0)}},
+		"negative":     {"m": {CreditFactor: factorOf(-1)}},
+		"above 2":      {"m": {CreditFactor: factorOf(2.01)}},
+		"NaN":          {"m": {CreditFactor: factorOf(math.NaN())}},
+		"infinite":     {"m": {CreditFactor: factorOf(math.Inf(1))}},
+		"count":        {"m": {Count: "engine"}},
+		"no name":      {"": {}},
+		"one bad name": {"a": {}, "b": {Count: "Node"}},
+	} {
+		if g, err := New(Config{Models: models}, slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
+			g.Close()
+			t.Errorf("%s: the gateway started", name)
+		} else if !strings.Contains(err.Error(), "models") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if g, err := New(Config{Models: map[string]ModelSettings{"m": {CreditFactor: factorOf(2)}}}, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Errorf("factor 2: %v", err)
+	} else {
+		g.Close()
+	}
+}
+
+// meterTest meters one answer of model for the requester "key" on node n-1, as relay.meter does.
+type meterTest struct {
+	t    *testing.T
+	g    *Gateway
+	body map[string]any
+	now  time.Time
+}
+
+func newMeterTest(t *testing.T, models map[string]ModelSettings) *meterTest {
+	t.Helper()
+	g := newTestGateway(t, Config{TokenizerFile: "testdata/qwen38-mini-tokenizer.json", Models: models})
+	t.Cleanup(func() { g.Close() })
+	var body map[string]any
+	// A prompt of several cache blocks (256 bytes each), so that a second request is cached.
+	msg := "Summarise the notes. " + strings.Repeat("The notes say to buy milk and bread. ", 30)
+	if err := json.Unmarshal([]byte(`{"messages":[{"role":"user","content":`+mustJSONString(msg)+`}],"reasoning_budget_tokens":8}`), &body); err != nil {
+		t.Fatal(err)
+	}
+	return &meterTest{t: t, g: g, body: body, now: time.Now()}
+}
+
+func (m *meterTest) meter(model, outcome string, nodeU protocol.Usage, got int, chunks ...string) *usageRecord {
+	m.t.Helper()
+	mt := newMeter(m.body, nil, m.g.tok)
+	mt.Wait()
+	sent := &delivered{}
+	for i, c := range chunks {
+		mt.Chunk([]byte(c))
+		if i < got {
+			sent.Chunk([]byte(c))
+			sent.chunks++
+		}
+	}
+	m.now = m.now.Add(time.Second)
+	rec := &usageRecord{Time: m.now, Node: "n-1", Model: model, Outcome: outcome, Usage: nodeU}
+	m.g.meterRecord(rec, mt, sent, &nodeConn{id: "n-1"}, "key", nodeU, 4096, m.now)
+	m.g.checkAnswer(rec, m.body, 4096)
+	return rec
+}
+
+func reasoningChunks() []string {
+	delta := func(field, s string) string {
+		return `{"choices":[{"delta":{` + mustJSONString(field) + `:` + mustJSONString(s) + `}}]}`
+	}
+	return []string{delta("reasoning_content", strings.Repeat("Let me think about the milk. ", 20)), delta("content", "Buy"),
+		delta("content", " milk and bread.")}
+}
+
+// A model counted by its nodes is metered from the node's reported counts with a tokenizer loaded,
+// as without one; a model not listed is counted by the gateway as before.
+func TestModelCountedByNode(t *testing.T) {
+	t.Parallel()
+	m := newMeterTest(t, map[string]ModelSettings{"mg": {Count: CountNode}})
+	nodeU := protocol.Usage{PromptTokens: 500, CompletionTokens: 40}
+
+	rec := m.meter("mg", "ok", nodeU, 3, reasoningChunks()...)
+	if rec.Counted != CountNode || rec.Tokens.Prompt != 500 || rec.Tokens.Cached != 0 || rec.Tokens.Completion != 40 {
+		t.Errorf("node-counted: counted %q tokens %+v", rec.Counted, rec.Tokens)
+	}
+	if want := 500*CreditPerPromptToken + 40*CreditPerOutputToken; math.Abs(rec.Credit-want) > 1e-9 {
+		t.Errorf("credit %v, want %v", rec.Credit, want)
+	}
+	// The reasoning-budget rule needs the gateway's count of the reasoning: skipped (the budget is 8).
+	if rec.facts.reasoning != -1 || slices.Contains(rec.Checks, checkReasoning) || rec.facts.out != 40 {
+		t.Errorf("checks on the node's count: reasoning %d, out %d, checks %v", rec.facts.reasoning, rec.facts.out, rec.Checks)
+	}
+
+	// The same prompt again on the same node: cached in the share of the prompt the cache matched.
+	rec = m.meter("mg", "ok", nodeU, 3, reasoningChunks()...)
+	if rec.Tokens.Cached <= 0 || rec.Tokens.Cached >= 500 {
+		t.Errorf("cached share of the node's count: %+v", rec.Tokens)
+	}
+
+	// Cancelled: at most a token per chunk the client got; nothing if it got none.
+	rec = m.meter("mg", "cancelled", nodeU, 2, reasoningChunks()...)
+	if rec.Counted != CountNode || rec.Tokens.Completion != 2 || rec.Credit <= 0 {
+		t.Errorf("cancelled after two chunks: %+v credit %v", rec.Tokens, rec.Credit)
+	}
+	rec = m.meter("mg", "cancelled", nodeU, 0, reasoningChunks()...)
+	if rec.Credit != 0 {
+		t.Errorf("cancelled before any chunk: credit %v", rec.Credit)
+	}
+
+	// Inflated counts are bounded by the gateway's own count of the same text (another tokenizer, so
+	// one and a half times it plus slack), and the record says clamped.
+	rec = m.meter("mg", "ok", protocol.Usage{PromptTokens: 90000, CompletionTokens: 4000}, 3, reasoningChunks()...)
+	mt := newMeter(m.body, nil, m.g.tok)
+	mt.Wait()
+	for _, c := range reasoningChunks() {
+		mt.Chunk([]byte(c))
+	}
+	ownOut := m.g.tok.Count(mt.Generated(&mt.Output, true)) + 1
+	if want := nodeCountBound(len(mt.PromptIDs), 256); rec.Tokens.Prompt != want || !rec.Clamped {
+		t.Errorf("inflated prompt: %d (clamped %v), want %d", rec.Tokens.Prompt, rec.Clamped, want)
+	}
+	if want := nodeCountBound(ownOut, 32); rec.Tokens.Completion != want || want >= 4000 {
+		t.Errorf("inflated output: %d, want %d", rec.Tokens.Completion, want)
+	}
+
+	// Not listed: the gateway's count, and its reasoning rule, as before.
+	rec = m.meter("qwen", "ok", nodeU, 3, reasoningChunks()...)
+	if rec.Counted != CountGateway || rec.Tokens.Prompt == 500 || rec.Tokens.Completion == 40 || rec.CreditFactor != 0 {
+		t.Errorf("not listed: counted %q tokens %+v factor %v", rec.Counted, rec.Tokens, rec.CreditFactor)
+	}
+	if rec.facts.reasoning <= 8 || !slices.Contains(rec.Checks, checkReasoning) {
+		t.Errorf("not listed: reasoning %d, checks %v; the rule should run (and fail)", rec.facts.reasoning, rec.Checks)
+	}
+}
+
+// A model's credit factor multiplies the credit in one place, recorded on the usage record.
+func TestModelCreditFactor(t *testing.T) {
+	t.Parallel()
+	m := newMeterTest(t, map[string]ModelSettings{"m15": {CreditFactor: factorOf(1.5)},
+		"half": {CreditFactor: factorOf(0.5), Count: CountNode}, "one": {CreditFactor: factorOf(1)}})
+	nodeU := protocol.Usage{PromptTokens: 500, CompletionTokens: 40}
+	// Each on a node of its own requester's cache: a fresh meter test per model.
+	base := m.meter("plain", "ok", nodeU, 3, reasoningChunks()...)
+	m2 := newMeterTest(t, m.g.cfg.Models)
+	rec := m2.meter("m15", "ok", nodeU, 3, reasoningChunks()...)
+	if want := math.Round(base.Tokens.credit()*1.5*1e6) / 1e6; rec.Credit != want || rec.CreditFactor != 1.5 || *rec.Tokens != *base.Tokens {
+		t.Errorf("factor 1.5: credit %v (factor %v), want %v; tokens %+v, %+v", rec.Credit, rec.CreditFactor, want, rec.Tokens, base.Tokens)
+	}
+	if b, _ := json.Marshal(base); strings.Contains(string(b), "credit_factor") {
+		t.Errorf("factor 1 recorded: %s", b)
+	}
+	if b, _ := json.Marshal(rec); !strings.Contains(string(b), `"credit_factor":1.5`) {
+		t.Errorf("factor not recorded: %s", b)
+	}
+	m3 := newMeterTest(t, m.g.cfg.Models)
+	if rec := m3.meter("one", "ok", nodeU, 3, reasoningChunks()...); rec.Credit != base.Credit || rec.CreditFactor != 0 {
+		t.Errorf("factor 1 listed: %v (factor %v), want %v", rec.Credit, rec.CreditFactor, base.Credit)
+	}
+	m4 := newMeterTest(t, m.g.cfg.Models)
+	rec = m4.meter("half", "ok", nodeU, 3, reasoningChunks()...)
+	if want := (500*CreditPerPromptToken + 40*CreditPerOutputToken) * 0.5; math.Abs(rec.Credit-want) > 1e-9 || rec.CreditFactor != 0.5 {
+		t.Errorf("node-counted at 0.5: %v (factor %v), want %v", rec.Credit, rec.CreditFactor, want)
+	}
+	// An answer whose end never reached the client is counted again as cancelled: the factor still applies.
+	rec = m2.meter("m15", "ok", nodeU, 2, reasoningChunks()...)
+	rec.Outcome = "cancelled"
+	mt := newMeter(m2.body, nil, m2.g.tok)
+	mt.Wait()
+	sent := &delivered{}
+	for i, c := range reasoningChunks() {
+		mt.Chunk([]byte(c))
+		if i < 2 {
+			sent.Chunk([]byte(c))
+			sent.chunks++
+		}
+	}
+	m2.g.countOutput(rec, mt, sent, nodeU, 4096)
+	if want := math.Round(rec.Tokens.credit()*1.5*1e6) / 1e6; rec.Credit != want || want == 0 {
+		t.Errorf("undelivered, counted again: %v, want %v", rec.Credit, want)
+	}
+}
+
+// The factor applies to replays as to any answer, and to a pilot's metered credit.
+func TestModelCreditFactorReplayAndPilot(t *testing.T) {
+	t.Parallel()
+	usage := filepath.Join(t.TempDir(), "usage.jsonl")
+	r := newPilotRig(t, func(c *Config) {
+		c.TokenizerFile, c.UsageLog = "testdata/qwen38-mini-tokenizer.json", usage
+		c.Models = map[string]ModelSettings{"m": {CreditFactor: factorOf(2)}}
+	})
+	g := r.g
+	now := time.Now()
+	r.advance(now.Sub(r.clock()))
+	rp := testReplay(t, ReplayConfig{}, "", &now)
+	src := rp.sourceFor("m")
+
+	node := func(n *nodeConn) (*nodeConn, func(...[]byte)) {
+		srv, cli := wsBoth(t)
+		n.mu.Lock()
+		n.conn, n.pending = srv, map[string]*pendingReq{}
+		if n.closed == nil {
+			n.closed = make(chan struct{})
+		}
+		if n.models == nil {
+			n.models = []protocol.ModelInfo{{Name: "m", Slots: 1}}
+		}
+		n.mu.Unlock()
+		if n.pilot == "" {
+			g.addNodeForTest(n)
+		}
+		answer := func(chunks ...[]byte) {
+			go func() {
+				_, b, err := cli.Read(context.Background())
+				if err != nil {
+					return
+				}
+				var req protocol.Msg
+				json.Unmarshal(b, &req)
+				n.mu.Lock()
+				p := n.pending[req.ReqID]
+				n.mu.Unlock()
+				for _, c := range chunks {
+					p.deliver(protocol.Msg{Type: protocol.TypeChunk, ReqID: req.ReqID, Data: c})
+				}
+				p.deliver(protocol.Msg{Type: protocol.TypeDone, ReqID: req.ReqID, Usage: &protocol.Usage{PromptTokens: 90, CompletionTokens: 3}})
+			}()
+		}
+		return n, answer
+	}
+	acct, answerAcct := node(&nodeConn{id: "n-b", account: "gh:2", operator: "op-b", ip: "192.0.2.1"})
+	id1, cred1 := r.create()
+	r.bind(id1, "5")
+	p1, answerP1 := node(r.pilotNode(cred1, 1))
+
+	checked := &nodeConn{id: "n-a", account: "gh:1", operator: "op-a", ip: "203.0.113.5"}
+	raw := []byte(`{"model":"m","messages":[{"role":"user","content":"Prove that two plus two is four."}],` +
+		`"chat_template_kwargs":{"enable_thinking":false},"temperature":0.6,"n_probs":20,"stream":true}`)
+	rt := &route{want: "m", class: ClassScience, project: "lab", exclude: map[string]bool{}}
+	c := &replayCapture{n: checked, model: "m", reqID: "req-1", raw: raw, toks: replayToks(3, 0.9), sampled: true, toolAt: -1,
+		project: "lab", who: "lab-key", rt: rt}
+	answer := [][]byte{chunkJSON("Two", "", false, "", "Two"), chunkJSON(" plus two is four.", "", false, "stop", " plus", " two", " is", " four.")}
+	for _, n := range []*nodeConn{acct, p1} {
+		if !reserveCheckSlot(g, n, "m") {
+			t.Fatalf("no free slot on %s", n.id)
+		}
+	}
+	answerAcct(answer...)
+	answerP1(answer...)
+	replayRun(g, rp, c, src, []replayCand{candOf(acct), candOf(p1)}, func() bool { return false })
+
+	body, _ := replayBody(raw, "m")
+	var nb map[string]any
+	json.Unmarshal(body, &nb)
+	mt := newMeter(nb, nil, g.tok)
+	mt.Wait()
+	wantTok := creditTokens{Prompt: len(mt.PromptIDs), Completion: g.tok.Count("Two plus two is four.") + 1}
+	want := math.Round(wantTok.credit()*2*1e6) / 1e6
+
+	g.use.mu.Lock()
+	g.use.f.Sync()
+	g.use.mu.Unlock()
+	b, err := os.ReadFile(usage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var rec usageRecord
+		if json.Unmarshal([]byte(l), &rec) != nil || rec.ReplayOf != "req-1" {
+			continue
+		}
+		seen++
+		if rec.Tokens == nil || *rec.Tokens != wantTok || rec.Credit != want || rec.CreditFactor != 2 {
+			t.Errorf("%s: tokens %+v credit %v factor %v, want %+v %v 2", rec.Node, rec.Tokens, rec.Credit, rec.CreditFactor, wantTok, want)
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("%d replay records, want 2", seen)
+	}
+	if e := g.credit.node("n-b"); e == nil || math.Abs(e.total()-want) > 1e-9 {
+		t.Errorf("the node's ledger: %+v, want %v", e, want)
+	}
+	if pr, _ := g.sci.pilot("boinc", id1); math.Abs(pr.Metered-want) > 1e-9 {
+		t.Errorf("the pilot's metered credit: %v, want %v", pr.Metered, want)
 	}
 }

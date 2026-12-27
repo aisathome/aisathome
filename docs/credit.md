@@ -15,8 +15,29 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   (`gateway/internal/count`) and counts it with its own byte-level BPE tokenizer
   (`gateway/internal/tokenizer`); the output from the text and tool calls it relayed. Node-reported
   counts are kept in the usage log (`usage`) but not used: each line has `counted`
-  (`"gateway"`, or `"node"` without a tokenizer, when the node's counts are used, clamped as
-  for budgets), `tokens` and `credit`.
+  (`"gateway"`, or `"node"` without a tokenizer or for a model counted by its nodes, below, when
+  the node's counts are used, clamped as for budgets), `tokens` and `credit`.
+- **Models the tokenizer does not fit are counted by their nodes.** The gateway's tokenizer and
+  chat template are Qwen3.8's. A model of another family (another vocabulary, another template) is
+  listed in the gateway's `models` block with `count: "node"`: its answers are metered from the
+  node's reported counts, clamped as for budgets, and their usage records say `counted: "node"`.
+  With a tokenizer loaded, each count is also bounded by the gateway's own count of the same text:
+  at most one and a half times it, plus 256 tokens for the prompt (the other template's own tokens)
+  and 32 for the output (`clamped` in the record when it was cut), so a node cannot inflate its
+  credit by overstating its counts. The rules for what earns credit are the same (nothing
+  if nothing reached the client; a cancelled answer's output is the node's count, at most one token
+  per chunk written to the client). Cached prompt tokens stay the gateway's decision: the node's
+  prompt count is cached in the share of the rendered prompt's bytes that the cache matched (the
+  node's own cache claim is still ignored). That share is measured on the prompt as Qwen3.8's
+  template renders it, which may keep or drop earlier reasoning differently from the model's own. Of the answer checks only `speed` runs, on the node's
+  count; the reasoning-budget rule needs the gateway's count of the reasoning and is skipped, and
+  the node's count is already clamped to `max_tokens`, so `max-tokens` cannot fail.
+- **A factor per model.** The `models` block may give a model a `credit_factor` (above 0, at most
+  2; 1 when absent): the credit of each of its answers, computed as above, is multiplied by it
+  before rounding to a millionth. It is applied in the one place credit is computed, so it covers
+  answers, pilots' answers and replay checks alike, and before the caps and checks that follow. A
+  usage record whose model has a factor other than 1 says so (`credit_factor`); `credit` is after
+  the factor. A model the block does not name is counted and credited as it always was.
 - **As the engine renders it.** Prompts are counted as the installed llama-server renders
   them (`--no-reasoning-preserve`): earlier turns' reasoning counts only when the request sets
   `chat_template_kwargs.preserve_thinking: true` (or llama.cpp's `preserve_reasoning`).
@@ -45,8 +66,8 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   - **Nothing at all**, not even for the prompt, when no generated text reached the client:
     a cancel before the first relayed token, or a non-streamed answer whose write failed or
     whose client left before it was sent.
-  - Without a tokenizer (`counted: "node"`) a cancelled answer's output is the node's count,
-    at most one token per chunk written to the client.
+  - Without a tokenizer, or for a model counted by its nodes (`counted: "node"`), a cancelled
+    answer's output is the node's count, at most one token per chunk written to the client.
 - **No credit** for self-served answers (an account's own node), failed or blocked answers.
   They are metered in full (`tokens`) for the usage log and statistics.
 - **No credit for answers that fail a check** (with `verify.mode` `enforce`; `docs/gateway/node-checks.md` "Answer

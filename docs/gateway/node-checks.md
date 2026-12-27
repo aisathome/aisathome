@@ -12,7 +12,8 @@ breaks, all from what the gateway itself counted and timed (`gateway/verify.go`)
 | `reasoning-budget` | reasoning tokens > the budget + the message forced at it (+ 32 tokens and 2% for counting the text again) | The budget is the request's `thinking_budget_tokens` (or `reasoning_budget_tokens`), else the nodes' default (`node_reasoning_budget`, the installer's 8,192, with its message). llama-server stops thinking there itself |
 | `max-tokens` | output tokens > the request's `max_tokens` (+ 32 tokens and 2%) | llama-server never writes past it. Output past it already earned nothing; now the whole answer is in question |
 
-Without `tokenizer_file` only `speed` runs, on the node's clamped count. A failed answer's usage
+Without `tokenizer_file`, and for a model counted by its nodes (`models`, `count: "node"`), only
+`speed` runs, on the node's clamped count. A failed answer's usage
 record lists the rules (`checks`), the gateway logs a warning (`answer failed a check`, with node,
 rules, tokens and duration, no content), and the operations page counts it per node. What happens
 next is the switch `verify.mode`:

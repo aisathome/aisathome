@@ -92,6 +92,10 @@ type Config struct {
 	// Verify sets the answer checks (verify.go): mode observe (default), enforce or off, the
 	// speed ceiling and the nodes' default reasoning budget.
 	Verify VerifyConfig `json:"verify"`
+	// Models sets counting and credit per model, by the name nodes announce (models.go): a credit
+	// factor, and whether the gateway or the node counts its tokens. A model not named is counted and
+	// credited as without the block.
+	Models map[string]ModelSettings `json:"models,omitempty"`
 	// HeartbeatTimeout drops nodes that stay silent for longer than this.
 	HeartbeatTimeout time.Duration `json:"-"`
 	// GuardKnownAddresses are web addresses the guards (internal/guard) count as known (not flagged) in tool

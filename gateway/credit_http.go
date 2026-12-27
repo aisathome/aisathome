@@ -91,8 +91,8 @@ type delivered struct {
 }
 
 // meterRecord fills in the tokens credit is based on and the credit (relay.commit grants it). nodeU is what
-// the node reported (clamped); it is used only when the gateway has no tokenizer. sent is what
-// reached the client.
+// the node reported (clamped); it is used only when the gateway does not count rec.Model's tokens itself
+// (no tokenizer, or the model is counted by its nodes: models.go). sent is what reached the client.
 func (g *Gateway) meterRecord(rec *usageRecord, mt *count.Meter, sent *delivered, n *nodeConn, who string, nodeU protocol.Usage, maxTokens int, now time.Time) {
 	mt.Wait()
 	_, next := mt.Text()
@@ -101,12 +101,18 @@ func (g *Gateway) meterRecord(rec *usageRecord, mt *count.Meter, sent *delivered
 	// remembered as served, so it steers neither the cache credit of later requests nor their routing.
 	turn := rec.ReplayOf == ""
 	var t creditTokens
-	if g.tok != nil {
-		rec.Counted = "gateway"
+	gw := g.models.gatewayCounts(g.tok, rec.Model)
+	if gw {
+		rec.Counted = CountGateway
 		t.Prompt = len(mt.PromptIDs)
 	} else {
-		rec.Counted = "node"
+		rec.Counted = CountNode
 		t.Prompt = nodeU.PromptTokens
+		if g.tok != nil { // a model counted by its nodes: bounded by the gateway's own count of the same prompt
+			if b := nodeCountBound(len(mt.PromptIDs), 256); t.Prompt > b {
+				t.Prompt, rec.Clamped = b, true
+			}
+		}
 	}
 	tail := ""
 	if ended && turn {
@@ -117,7 +123,7 @@ func (g *Gateway) meterRecord(rec *usageRecord, mt *count.Meter, sent *delivered
 		mt.Forms = mt.Conversations(tail)
 		g.binds.bind(keyHash(who), mt.Forms, n.modelInfo(rec.Model), now)
 	}
-	if g.tok != nil {
+	if gw {
 		b := 0
 		for _, id := range mt.PromptIDs {
 			if b += g.tok.TokenBytes(id); b > matched {
@@ -126,6 +132,7 @@ func (g *Gateway) meterRecord(rec *usageRecord, mt *count.Meter, sent *delivered
 			t.Cached++
 		}
 	} else if len(mt.Prompt) > 0 {
+		// The node's prompt count, cached in the share of the rendered prompt's bytes the cache matched.
 		t.Cached = int(float64(t.Prompt) * float64(matched) / float64(len(mt.Prompt)))
 	}
 	t.Cached = min(t.Cached, t.Prompt)
@@ -142,7 +149,8 @@ func (g *Gateway) bindSession(who string, mt *count.Meter, tail string, m protoc
 // countOutput sets rec's completion tokens and credit. An answer that ended counts all the
 // node generated and its end of turn. A cancelled one counts only what reached the client, and
 // earns nothing if nothing did (not even for its prompt). Failed and blocked answers are
-// metered in full and earn nothing.
+// metered in full and earn nothing. The model's credit factor (models.go) applies here, the one
+// place every answer's credit is computed: live answers, pilots' answers and replays.
 func (g *Gateway) countOutput(rec *usageRecord, mt *count.Meter, sent *delivered, nodeU protocol.Usage, maxTokens int) {
 	// A preempted answer counts as a cancelled one: the node is credited for what reached the client.
 	ended, cancelled := rec.Outcome == "ok", rec.Outcome == "cancelled" || rec.Outcome == outcomePreempted
@@ -158,7 +166,7 @@ func (g *Gateway) countOutput(rec *usageRecord, mt *count.Meter, sent *delivered
 	if credited(rec.Outcome) { // the signal is of the text that earns credit (internal/overlap)
 		rec.facts.copy = overlap.Measure(mt.Prompt, gen, degenMaxBytes)
 	}
-	if g.tok != nil {
+	if g.models.gatewayCounts(g.tok, rec.Model) {
 		t.Completion = g.tok.Count(gen)
 		if ended {
 			t.Completion++ // <|im_end|>
@@ -173,15 +181,31 @@ func (g *Gateway) countOutput(rec *usageRecord, mt *count.Meter, sent *delivered
 		if cancelled {
 			t.Completion = min(t.Completion, sent.chunks) // about a token per chunk
 		}
+		if g.tok != nil { // a model counted by its nodes: bounded by the gateway's own count of the same text
+			if b := nodeCountBound(g.tok.Count(gen)+1, 32); t.Completion > b {
+				t.Completion, rec.Clamped = b, true
+			}
+		}
 		rec.facts.out = t.Completion
 	}
 	rec.Tokens = &t
 	rec.Credit = 0
+	factor := g.models.of(rec.Model).factor
+	rec.CreditFactor = 0
+	if factor != 1 {
+		rec.CreditFactor = factor
+	}
 	// A continued message streamed back is the client's own text: delivering only that is nothing.
 	if (ended || (cancelled && !sent.Empty() && gen != "")) && !rec.SelfServed {
-		rec.Credit = math.Round(t.credit()*1e6) / 1e6
+		rec.Credit = math.Round(t.credit()*factor*1e6) / 1e6
 	}
 }
+
+// nodeCountBound is the most a node may report for text the gateway's tokenizer counts as n tokens,
+// for a model counted by its nodes (models.go): another tokenizer and chat template, so not the same
+// count, but not one and a half times it plus slack (the template's own tokens) either. Without it the
+// node's count would be bounded only by clampUsage, loose enough to inflate prompt credit severalfold.
+func nodeCountBound(n, slack int) int { return n + n/2 + slack }
 
 // ---------------------------------------------------------------- leaderboard
 

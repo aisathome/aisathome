@@ -1036,14 +1036,14 @@ func replayRun(g *Gateway, rp *replayChecker, c *replayCapture, src replaySource
 				}
 			}})
 		a := answer{took: time.Since(t0)}
-		u := protocol.Usage{}
+		u, estimated := protocol.Usage{CompletionTokens: relayed}, true // no end from the node: as the relay estimates
 		if run.usage != nil {
-			u = *run.usage
+			u, estimated = *run.usage, false
 		}
 		u, clamped := clampUsage(u, len(body), replayTokens, relayed)
 		u.DurationMs = a.took.Milliseconds()
 		rec := &usageRecord{Time: time.Now().UTC(), ReqID: newID(), Node: ch.n.id, Operator: ch.n.operator, Model: c.model,
-			Requested: c.model, Outcome: replayOutcome(run), Relayed: relayed, Clamped: clamped, Usage: u,
+			Requested: c.model, Outcome: replayOutcome(run), Relayed: relayed, Estimated: estimated, Clamped: clamped, Usage: u,
 			SelfServed: c.self != "" && ch.n.operator == c.self, Tools: tools, Class: ClassScience,
 			Project: c.project, ReplayOf: c.reqID}
 		g.meterRecord(rec, mt, &sent, ch.n, c.who, u, replayTokens, rec.Time)
