@@ -695,6 +695,25 @@ func TestReplayBindCoversTheText(t *testing.T) {
 	if r := full.bind(); r != bindOK || len(full.toks) != replayTokens+1 {
 		t.Errorf("a full window: %d, %d positions", r, len(full.toks))
 	}
+	// The usual agent turn: reasoning that fills the window and goes on, then a tool call. The text
+	// past the window is not compared here either.
+	chunks = chunks[:len(chunks)-1]
+	chunks = append(chunks, chunkJSON("", "more reasoning past the window", false, ""), chunkJSON("", "", true, ""))
+	reasonThenTool := run(chunks...)
+	if r := reasonThenTool.bind(); r != bindOK || len(reasonThenTool.toks) != replayTokens+1 {
+		t.Errorf("a full window, then a tool call: %d, %d positions", r, len(reasonThenTool.toks))
+	}
+	// One chunk that crosses the window's end and carries the start of a tool call's markup, which the
+	// engine never streams as text: only the window's positions are compared.
+	var cross [][]byte
+	for i := 0; i < replayTokens; i++ {
+		cross = append(cross, chunkJSON("a", "", false, "", "a"))
+	}
+	cross = append(cross, chunkJSON("a", "", false, "", "a", "<", "tool", "_", "call", ">"), chunkJSON("", "", true, ""))
+	crossing := run(cross...)
+	if r := crossing.bind(); r != bindOK || len(crossing.toks) != replayTokens+1 {
+		t.Errorf("a chunk across the window's end: %d, %d positions", r, len(crossing.toks))
+	}
 }
 
 // Answers that keep coming without the probabilities they asked for fail the node: every replayNoProbs

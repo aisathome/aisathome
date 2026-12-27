@@ -355,16 +355,23 @@ const (
 // order (a character may span tokens), spell its streamed text, and account for all of it up to where
 // the comparison stops. A node that sent the probabilities of one answer and the text of another, or of
 // the first few tokens and then other text, fails here, without a replay.
-//   - Once replayTokens+1 positions came, the text past them is not compared (it is not in the window).
+//   - Once replayTokens+1 positions came before any tool call, the text past them is not compared (it
+//     is not in the window), whether the answer then ends, goes on or turns to a tool call.
 //   - Otherwise (the answer ended, or turned to a tool call) every byte of its text must be covered.
 //   - Positions after the first tool call are not compared (the engine streams a tool call as parsed
 //     arguments, not as its tokens), nor up to replayHeldBack just before it that the engine's parser
 //     held back.
 func (c *replayCapture) bind() int {
 	toks := c.toks
-	window := c.toolAt < 0 && len(toks) > replayTokens // the positions filled the window
+	// The positions filled the window before any tool call. A tool call after that (the usual agent
+	// turn: reasoning, then a call) changes nothing: its toolAt is where the capture stopped, past the
+	// window, and the text streamed after the window is not compared.
+	window := len(toks) > replayTokens && (c.toolAt < 0 || c.toolAt > replayTokens)
 	if c.toolAt >= 0 && c.toolAt < len(toks) {
 		toks = toks[:c.toolAt]
+	}
+	if window && len(toks) > replayTokens+1 {
+		toks = toks[:replayTokens+1] // a chunk may cross the window's end: only its positions are compared
 	}
 	var raw, spelled []byte
 	good := 0
@@ -650,6 +657,9 @@ func (rp *replayChecker) offer(c *replayCapture) string {
 		return ""
 	case bindMismatch:
 		st.Mismatched++
+		// Counts only, never the answer's text: enough to tell an engine's way of streaming from a liar.
+		rp.log.Info("replay check: probabilities do not spell the text", "node", c.n.id, "model", c.model,
+			"positions", len(c.toks), "tool_at", c.toolAt, "text_bytes", len(c.text), "cut", c.cut)
 		return rp.holdingLocked(c.n, rp.fileLocked(c.n, c.model, ReplayOne{At: now.UTC(), Req: c.reqID, Diverge: -1, Flip: true, Mismatch: true}, now))
 	}
 	size := c.size()
