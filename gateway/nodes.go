@@ -862,7 +862,9 @@ func (g *Gateway) sweepNodes() {
 	drop, cleared := g.applySweep(conns, st, g.acfg.probation, g.nodeHeld)
 	for _, n := range drop {
 		g.log.Info("node token revoked or account closed, disconnecting", "node", n.id)
-		n.conn.Close(websocket.StatusPolicyViolation, "node token revoked")
+		if n.conn != nil { // a node registered without a connection, as tests do, has nothing to close
+			n.conn.Close(websocket.StatusPolicyViolation, "node token revoked")
+		}
 	}
 	if cleared {
 		g.signal()
