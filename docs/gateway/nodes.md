@@ -9,9 +9,10 @@ not its pilots) may get what that requester sends, its personal data included, s
 own data on its own machine. Nothing here is confidential; the measures below make keeping or
 misusing data harder and more visible ("hardened, not confidential"). Until 2026-11-20 config
 tokens could be marked `"trust": "trusted"`; that and the other trust fields (`min_trust` on keys,
-accounts and projects, a connector's `trusted_users`, `model_check.include_trusted`) are now
-accepted and ignored, each named once in the log at start (`removed config field ignored`). A key,
-account or project that had `min_trust: "trusted"` is served by every node now; `only_operator`
+accounts and projects, a connector's `trusted_users`, `model_check.include_trusted`, and the replay
+checks' `trusted_nodes`, `trusted_accounts` and `"source": "trusted"`) are now
+accepted and ignored, each named once in the log at start (`removed config field ignored`). A
+key, account or project that had `min_trust: "trusted"` is served by every node now; `only_operator`
 and an account's "only my own nodes" still restrict where requests go.
 
 Signed-in active accounts add nodes on the account page ("Your nodes"): up to 10 node tokens

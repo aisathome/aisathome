@@ -62,8 +62,7 @@ type (
 	Demand = protocol.Demand
 	// TierDemand is one tier's part of the demand.
 	TierDemand = protocol.DemandTier
-	// ChatDemand is the chat pilots' part of the demand (absent from a gateway before chat pilots: none):
-	// pilots kept for people's requests, each for one host of a user whose account opted in to chat.
+	// ChatDemand is the chat pilots' part of the demand: pilots kept for people's requests, each for one host of a user whose account opted in to chat.
 	ChatDemand = protocol.DemandChat
 	// Pilot is a pilot's record. A chat pilot's TargetHost alone may get its work unit; EndReason is "host
 	// held: ..." when the bind found its BOINC host held.

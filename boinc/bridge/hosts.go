@@ -314,7 +314,7 @@ func census(hosts []HostInfo, busy map[int64]bool, versions []AppVersion, classe
 	return r
 }
 
-// HostReport posts the counts (POST .../hosts). A gateway from before the report answers 404.
+// HostReport posts the counts (POST .../hosts).
 func (g *Gateway) HostReport(ctx context.Context, r protocol.HostReport) error {
 	return g.call(ctx, "POST", protocol.ConnectorHostsPath, r, nil)
 }
@@ -351,13 +351,7 @@ func (b *Bridge) Hosts(ctx context.Context) error {
 	r := census(hosts, busy, versions, classes, window)
 	b.log.Info("bridge hosts", "window_minutes", r.WindowMinutes, "asked", r.Asked, "busy", r.Busy,
 		"eligible_idle", r.EligibleIdle, "ineligible", r.Ineligible)
-	if err := b.gw.HostReport(ctx, r); err != nil && statusOf(err) != 404 {
-		return err
-	} else if err != nil && !b.hostsOld {
-		b.hostsOld = true
-		b.log.Info("bridge: the gateway takes no host report (404); counts only in the status line")
-	}
-	return nil
+	return b.gw.HostReport(ctx, r)
 }
 
 // ContactedHosts reads host's rpc_time, os_name, serialnum and misc. The host table has no index on

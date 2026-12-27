@@ -7,6 +7,21 @@ releases are `v<version>` in the repository's own CHANGELOG.md). The format foll
 
 ## [Unreleased]
 
+## [0.5.2] - unreleased
+
+The client's and the slot gate's fallbacks for gateways older than the deployed one are gone. 0.5.1 is the
+package at commit a6e9345; this change came after it, so it gets a number of its own.
+
+### Removed
+
+- **No fallbacks for older gateways.** The gateway is deployed ahead of its clients, so these never apply any
+  more:
+  - `QueueClient.complete` no longer sends a refused result again without `cached_tokens`, and `claim` no longer
+    sends a refused claim again without `hold_seconds` (`QueueClient.hold_refused` is gone, and so is the
+    worker's log line about it).
+  - `queue.waiting_refused` and `slotgate.WAITING_RETRY_S` are gone: a refused `waiting` claim is logged like any
+    other refusal, and the gate asks again at its next wait.
+
 ## [0.5.1] - unreleased
 
 The slot gate's poll asks for the tasks it reads, not every task of the project. 0.5.0 is the package at commit

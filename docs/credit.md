@@ -147,15 +147,13 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
 - **Idle earns nothing**: credit comes only from metered answers.
 - **Replay checks** ([modelcheck.md](modelcheck.md), "Replay checks"). The checked node's original
   answer earns its credit as usual; withholding (off by default) withholds it with `withheld: "replay
-  check"`. With the `quorum` source (the default), a science request is sent again to other
-  volunteers' nodes, and each replay earns its node credit exactly as an answer does: metered by the
+  check"`. A science request is sent again to a quorum of other volunteers' nodes, and each replay earns its node credit exactly as an answer does: metered by the
   same code (the gateway's count of the replay's prompt, new and cached, and of the output that came,
   at the rates above; `cancelled` when the gateway stopped it, nothing when nothing came), voided by a
   failed answer check in enforce mode, and nothing for a node without an account or one of the
   requesting account (self-served). An account's node gets it in the ledger, a pilot in its record,
   with the caps above. It is charged to no one's budget, counts in no statistic, and its usage record
-  has `replay_of`, the id of the request it replayed. The `trusted` source's operator nodes earn
-  nothing for replays.
+  has `replay_of`, the id of the request it replayed.
 
 **The tokenizer file.** Qwen3.8's `tokenizer.json` (12.8 MB, not in the repo):
 

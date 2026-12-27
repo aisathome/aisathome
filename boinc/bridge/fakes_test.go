@@ -49,12 +49,12 @@ type fakeGW struct {
 	answerSt int                   // answer POST .../requests/{rid} with this status instead
 	outageSt int                   // answer GET .../pilots/{pid} and .../credit with this status instead (an outage)
 	hosts    []protocol.HostReport // POST .../hosts, in turn
-	hostsSt  int                   // answer POST .../hosts with this status instead (404: a gateway before it)
+	hostsSt  int                   // answer POST .../hosts with this status instead (a refusal)
 	n        int
 	now      func() time.Time
 
 	// reportedHosts: POST .../reported-host by pilot (cleaned as the gateway cleans it); reportedHostSt: answer
-	// with this status instead (404: a gateway before the call).
+	// with this status instead (a refusal).
 	reportedHosts  map[string]protocol.ReportedHost
 	reportedHostSt int
 }

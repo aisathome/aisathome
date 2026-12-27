@@ -693,11 +693,11 @@ func TestAccountsReplayCheck(t *testing.T) {
 		Reasons: []string{"KL divergence 0.2100 in a group of 4 replays is above the limit 0.0085"}}
 	kl := make([]int, len(gateway.ReplayKLEdges())+1)
 	kl[0], kl[len(kl)-1] = 6, 2
-	st := gateway.ReplayState{ObservingSince: now.Add(-time.Hour), Thresholds: modelcheck.DefaultThresholds, Source: "trusted",
+	st := gateway.ReplayState{ObservingSince: now.Add(-time.Hour), Thresholds: modelcheck.DefaultThresholds, Source: "quorum",
 		Models: map[string]*gateway.ReplayStats{"qwen3.8-27b": {Kept: 10, Sent: 8, Compared: 8, Positions: 200, KL: kl, KLMax: 0.31, ReferenceMs: 61000}},
 		Nodes: map[string]*gateway.ReplayNode{
 			"p-0123456789ab": {Node: "p-0123456789ab", Operator: "acct-x", Model: "qwen3.8-27b", Replays: 4, Fail: 1, Checks: []gateway.ModelCheckResult{fail},
-				Recent: []gateway.ReplayOne{{At: now, Req: "req-77", Reference: "n-trusted", Positions: 10, KLSum: 2.1, Diverge: 3}}},
+				Recent: []gateway.ReplayOne{{At: now, Req: "req-77", Reference: "n-ref", Positions: 10, KLSum: 2.1, Diverge: 3}}},
 		}}
 	raw, _ = json.Marshal(st)
 	os.WriteFile(filepath.Join(state, gateway.ReplayCheckFile), raw, 0o600)
@@ -705,12 +705,12 @@ func TestAccountsReplayCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"source trusted", "qwen3.8-27b", "≤ 0.001", "> 0.2", "1m1s", "p-0123456789ab", "suspect", "0 pass, 1 fail"} {
+	for _, want := range []string{"source quorum", "qwen3.8-27b", "≤ 0.001", "> 0.2", "1m1s", "p-0123456789ab", "suspect", "0 pass, 1 fail"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("replay-check lacks %q:\n%s", want, out)
 		}
 	}
-	if out, err := run("replay-check", "p-0123456789ab"); err != nil || !strings.Contains(out, "request req-77  reference n-trusted") ||
+	if out, err := run("replay-check", "p-0123456789ab"); err != nil || !strings.Contains(out, "request req-77  reference n-ref") ||
 		!strings.Contains(out, "above the limit") {
 		t.Fatalf("replay-check of a node: %v\n%s", err, out)
 	}

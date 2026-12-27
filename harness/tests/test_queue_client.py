@@ -160,50 +160,32 @@ class Client(unittest.TestCase):
         self.assertEqual(code, 302)
         self.assertEqual([s["path"] for s in self.gw.seen], ["/v1/projects/proj/tasks"])     # /stolen never asked
 
-    def test_an_older_gateway_gets_the_result_without_cached_tokens(self):
+    def test_a_refused_result_is_not_sent_again(self):
         p = "/v1/projects/proj/tasks/t1/complete"
-        self.gw.answers[p] = [(400, {"error": {"message": 'not a valid request: json: unknown field "cached_tokens"'}}),
-                              (200, {"task": {}})]
+        self.gw.answers[p] = [(400, {"error": {"message": 'not a valid request: json: unknown field "cached_tokens"'}})]
         r = self.c.complete("t1", "w", "L", {"outcome": "proved", "prompt_tokens": 1, "cached_tokens": 9})
-        self.assertEqual(r.status, 200)
-        sent = [s["body"]["result"] for s in self.gw.seen]
-        self.assertEqual(sent, [{"outcome": "proved", "prompt_tokens": 1, "cached_tokens": 9},
-                                {"outcome": "proved", "prompt_tokens": 1}])
-        # another 400 is not retried
-        self.gw.seen.clear()
-        self.gw.answers[p] = [(400, {"error": {"message": "outcome: too long"}})]
-        self.assertEqual(self.c.complete("t1", "w", "L", {"outcome": "x", "cached_tokens": 1}).status, 400)
-        self.assertEqual(len(self.gw.seen), 1)
+        self.assertEqual(r.status, 400)
+        self.assertEqual([s["body"]["result"] for s in self.gw.seen], [{"outcome": "proved", "prompt_tokens": 1, "cached_tokens": 9}])
 
-    def test_an_older_gateway_gets_the_claim_without_hold_seconds_from_then_on(self):
+    def test_hold_seconds_is_sent_when_given_and_a_refusal_is_not_retried(self):
         p = "/v1/projects/proj/tasks/claim"
-        self.gw.answers[p] = [(400, {"error": {"message": 'not a valid request: json: unknown field "hold_seconds"'}}),
-                              (204, {})]
+        self.gw.answers[p] = [(204, {}), (204, {}), (400, {"error": {"message": "hold_seconds: 0 to 600"}})]
         self.assertEqual(self.c.claim("w", 600, kinds=["other"], hold_seconds=0).status, 204)
-        self.assertTrue(self.c.hold_refused)
-        self.c.claim("w", 600, task="t1", hold_seconds=0)
+        self.c.claim("w", 600, task="t1")
+        self.assertEqual(self.c.claim("w", hold_seconds=601).status, 400)
         sent = [s["body"] for s in self.gw.seen]
         self.assertEqual(sent, [{"worker": "w", "lease_seconds": 600, "kinds": ["other"], "hold_seconds": 0},
-                                {"worker": "w", "lease_seconds": 600, "kinds": ["other"]},
-                                {"worker": "w", "lease_seconds": 600, "task": "t1"}])
-        # another 400 (a value out of range) is the gateway's answer, not retried
-        c = Q.QueueClient(self.gw.url, None, "proj", key="k")
-        self.gw.seen.clear()
-        self.gw.answers[p] = [(400, {"error": {"message": "hold_seconds: 0 to 600"}})]
-        self.assertEqual(c.claim("w", hold_seconds=601).status, 400)
-        self.assertEqual((len(self.gw.seen), c.hold_refused), (1, False))
+                                {"worker": "w", "lease_seconds": 600, "task": "t1"},
+                                {"worker": "w", "lease_seconds": Q.DEFAULT_LEASE_S, "hold_seconds": 601}])
 
     def test_waiting_is_a_claim_that_leases_nothing(self):
         p = "/v1/projects/proj/tasks/claim"
-        self.gw.answers[p] = [(204, {}), (400, {"error": {"message": 'not a valid request: json: unknown field "waiting"'}}),
-                              (400, {"error": {"message": "a claim with waiting takes worker only"}})]
+        self.gw.answers[p] = [(204, {}), (400, {"error": {"message": "a claim with waiting takes worker only"}})]
         r = self.c.waiting("w1")
         self.assertEqual((r.status, self.gw.seen[-1]["method"], self.gw.seen[-1]["path"], self.gw.seen[-1]["body"]),
                          (204, "POST", p, {"worker": "w1", "waiting": True}))
-        self.assertFalse(Q.waiting_refused(*r))
-        self.assertTrue(Q.waiting_refused(*self.c.waiting("w1")))      # a gateway from before it
-        self.assertFalse(Q.waiting_refused(*self.c.waiting("w1")))     # another refusal
-        self.assertEqual(len(self.gw.seen), 3)                         # never retried
+        self.assertEqual(self.c.waiting("w1").status, 400)
+        self.assertEqual(len(self.gw.seen), 2)                         # never retried
 
     def test_typed_errors_from_check(self):
         self.gw.answers["/v1/projects/proj/tasks/t1/heartbeat"] = [(409, {"error": {"message": "lease lost"}})]

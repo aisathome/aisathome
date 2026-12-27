@@ -7,10 +7,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCurrent, trialQueue, type PublicTask } from '../src/data/prove2me-current';
+import { trialQueue, type PublicTask, type CurrentDoc } from '../src/data/prove2me-current';
 import { liveLeaves, type TaskRow } from '../src/data/prove2me-live';
 import { taskRef } from '../src/data/prove2me-outcomes';
 import { leafPlan, leafPlanHTML, outlineView, parseHoleStates } from '../src/data/prove2me-outlines';
+
+/** A trial in the shape the pages draw (CurrentDoc), as a campaign gives it. */
+const asDoc = (d: unknown) => d as CurrentDoc;
 
 const L = 'p2m-dabfa9', S = `t11-${L}-s1`;
 const DABFA9 = '1=wait:3 2=wait:3 3=task 4=wait:3';
@@ -25,7 +28,7 @@ function task(id: string, role: string, state: PublicTask['state'], more: Partia
 		created_at: '2026-11-24T18:44:30Z', started_at: null, finished_at: null, updated_at: '2026-11-24T19:00:00Z', live: null, ...rest,
 	};
 }
-const doc = parseCurrent({
+const doc = asDoc({
 	schema: 'prove2me-current/2', project: 'prove2me', updated_at: '2026-11-24T19:00:00Z',
 	trial: { id: 't11', number: 11, scaffold: 'v13', start: '2026-11-24', status: 'running', description: '', budget: '' },
 	leaves: [{ id: L, alias: 'N30', role: 'open', theorem: 'DQIShattered.erasure_recovery_iff', url: 'https://prove2.me/theorems/dabfa900-0000-4000-8000-000000000000' }],

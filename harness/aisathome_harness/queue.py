@@ -47,13 +47,6 @@ entry carries its campaign's `priority` (`slotgate.claim_key` sorts by it).
 
 A command line for them: `python -m aisathome_harness.queuectl` (queuectl.py).
 
-Compatibility: a gateway from before a newer optional result field (`cached_tokens`, 2026-11-14) refuses it
-with 400 `unknown field`; `complete` then sends the same result once more without it. `hold_seconds` at a
-claim is sent only when given; a gateway from before it (2026-11-14) refuses the field, so `claim` sends the
-same claim once more without it and leaves it out from then on (`hold_refused`: the gateway's 10-minute hold
-applies). A gateway from before `waiting` (2026-11-29) refuses it with 400 `unknown field` and claims nothing
-(`waiting_refused` tells that answer apart).
-
 A model request may name the task it works for in the `TASK_HEADER` header (the gateway's account pages show
 it when it is one of the project's running tasks); `task_headers(task)` gives that header.
 
@@ -77,8 +70,6 @@ CLASS_FIX_REVIEW, CLASS_FIX_PREREVIEW, CLASS_FIX_QWEN, CLASS_REVIEW, CLASS_ATTEM
 SOURCE_CLASS = {"review": CLASS_FIX_REVIEW, "prereview": CLASS_FIX_PREREVIEW, "prereview-qwen": CLASS_FIX_QWEN}
 KIND_CLASS = {"fix_round": CLASS_FIX_REVIEW, "followup": CLASS_ATTEMPT, "review": CLASS_REVIEW,
               "attempt": CLASS_ATTEMPT, "other": CLASS_OTHER}
-# Result fields a gateway may not know yet; `complete` drops one it refuses and sends again.
-OPTIONAL_RESULT_FIELDS = ("cached_tokens",)
 # The gateway's `secretLike` (gateway/projstatus.go): its checkText refuses a reason, outcome, title or note
 # that matches (a long run of key characters, and a path of 32 is one, or a key prefix).
 SECRET_LIKE = re.compile(r"[A-Za-z0-9_+/=-]{32,}|(?i:\b(?:ak|sk|ghp|gho|ghs|ghu|github_pat|xox[abp])[-_][a-z0-9])"
@@ -112,11 +103,6 @@ def error_text(body) -> str:
     e = body.get("error") if isinstance(body, dict) else None
     m = e.get("message") if isinstance(e, dict) else None
     return m if isinstance(m, str) else ""
-
-
-def waiting_refused(code: int, body) -> bool:
-    """A gateway from before `waiting` claims (2026-11-29): 400, the field unknown."""
-    return code == 400 and 'unknown field "waiting"' in error_text(body)
 
 
 def task_headers(task: str) -> dict:
@@ -210,7 +196,6 @@ class QueueClient:
         self.retries, self.retry_wait_s, self._sleep = retries, retry_wait_s, sleep
         self._key = key.strip() if key is not None else None
         self._open = urllib.request.build_opener(_NoRedirect()).open
-        self.hold_refused = False      # the gateway refused `hold_seconds` once: claims go without it
 
     def _auth(self) -> str:
         if self._key is None:
@@ -262,7 +247,7 @@ class QueueClient:
               task: str | None = None, max_class: int | None = None, hold_seconds: int | None = None) -> Reply:
         """The next task and a lease (204: none), or with `task` that one only (a worker taking its own back).
         `hold_seconds`: how long the task, once given back, waits for this worker (the gateway's default: 10
-        minutes); sent only when given, and not after a gateway refused it (`hold_refused`)."""
+        minutes); sent only when given."""
         body: dict = {"worker": worker, "lease_seconds": lease_seconds}
         if max_class:
             body["max_class"] = max_class
@@ -270,19 +255,13 @@ class QueueClient:
             body["task"] = task
         elif kinds:
             body["kinds"] = list(kinds)
-        if hold_seconds is None or self.hold_refused:
-            return self.call("POST", "/claim", body)
-        r = self.call("POST", "/claim", {**body, "hold_seconds": hold_seconds})
-        if r.status == 400 and 'unknown field "hold_seconds"' in error_text(r.body):
-            # a gateway from before hold_seconds: the same claim without it (nothing was claimed)
-            self.hold_refused = True
-            r = self.call("POST", "/claim", body)
-        return r
+        if hold_seconds is not None:
+            body["hold_seconds"] = hold_seconds
+        return self.call("POST", "/claim", body)
 
     def waiting(self, worker: str) -> Reply:
         """Say that `worker` would claim now but waits at its slot gate for a model slot: a claim with `waiting`,
-        which leases nothing (204), and counts the worker as active for the gateway's pilot demand. A gateway from
-        before it answers 400 (`waiting_refused`), also leasing nothing."""
+        which leases nothing (204), and counts the worker as active for the gateway's pilot demand."""
         return self.call("POST", "/claim", {"worker": worker, "waiting": True})
 
     def heartbeat(self, task: str, worker: str, lease: str) -> Reply:
@@ -292,15 +271,7 @@ class QueueClient:
     renew = heartbeat
 
     def complete(self, task: str, worker: str, lease: str, result: dict) -> Reply:
-        path = self._t(task) + "/complete"
-        r = self.call("POST", path, {"worker": worker, "lease": lease, "result": result})
-        for field in OPTIONAL_RESULT_FIELDS:
-            code, body = r
-            if code == 400 and field in result and f'unknown field "{field}"' in error_text(body):
-                # a gateway from before the field: the same result without it
-                result = {k: v for k, v in result.items() if k != field}
-                r = self.call("POST", path, {"worker": worker, "lease": lease, "result": result})
-        return r
+        return self.call("POST", self._t(task) + "/complete", {"worker": worker, "lease": lease, "result": result})
 
     def fail(self, task: str, worker: str, lease: str, reason: str = "", requeue: bool = False,
              fix: dict | None = None) -> Reply:

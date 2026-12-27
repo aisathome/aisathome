@@ -28,7 +28,6 @@ type banGW struct {
 	mu      sync.Mutex
 	pending []string
 	posted  map[string]string
-	off     bool            // a gateway from before ban notices: 404
 	broken  map[string]bool // users whose post fails (500)
 	relist  bool            // list settled users again (an answer the bridge lost)
 }
@@ -39,7 +38,7 @@ func newBanGW(t *testing.T) (*banGW, string) {
 	mux.HandleFunc("GET /v1/connectors/boinc/ban-notices", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if f.off || r.Header.Get("Authorization") != "Bearer "+testKey {
+		if r.Header.Get("Authorization") != "Bearer "+testKey {
 			jsonErr(w, 404, "404 page not found")
 			return
 		}
@@ -102,14 +101,9 @@ func TestBridgeBanNotices(t *testing.T) {
 	if s := logs.String(); strings.Contains(s, "crunch@example.org") || strings.Contains(s, "nomail.test") || !strings.Contains(s, "boinc_user=5") {
 		t.Fatalf("log: %s", s)
 	}
-	// A gateway from before ban notices.
-	gw.off = true
-	if err := b.BanNotices(t.Context()); err != nil {
-		t.Fatalf("an older gateway: %v", err)
-	}
 	// A store without addresses does nothing.
 	b2, _ := New(testConfig(t, url), testKey, store.fakeBOINC, store.fakeBOINC, store.fakeBOINC, slog.New(slog.DiscardHandler))
-	gw.off, gw.pending = false, []string{"8"}
+	gw.pending = []string{"8"}
 	if err := b2.BanNotices(t.Context()); err != nil || len(gw.posted) != 3 {
 		t.Fatalf("without addresses: %v %v", err, gw.posted)
 	}

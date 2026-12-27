@@ -110,7 +110,7 @@ def main(argv=None) -> int:
         c.give_back(hold.body["task"]["id"], probe, hold.body["lease"]["id"], "integration probe")
         print("refused: a task was queued while probing")
         return 2
-    hold_ok = hold.status == 204 and not c.hold_refused      # the client retries without the field on an older gateway
+    hold_ok = hold.status == 204
     root = Path(tempfile.mkdtemp(prefix="itest-"))
     store = Path(a.store) if a.store else root / "store"
     tid = f"{a.prefix}-{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}"

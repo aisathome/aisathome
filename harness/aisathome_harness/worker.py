@@ -114,7 +114,6 @@ class Worker:
         self.watchers, self.busy_file, self.give_back_reason = tuple(watchers), busy_file, give_back_reason
         self.gate, self.claim_lock = gate, claim_lock
         self.gated: str | None = None    # the gate's last reason (for the waiting line)
-        self._said_hold = False
         self.describe, self.log, self.clock, self.popen, self.run = describe, log, clock, popen, run
         self.stopping = threading.Event()
         self.crashes = 0                 # in a row, this run
@@ -248,9 +247,6 @@ class Worker:
             except OSError as e:
                 self.log(f"claim: gateway unreachable ({type(e).__name__})")
                 return False
-        if getattr(self.c, "hold_refused", False) and not self._said_hold:
-            self._said_hold = True
-            self.log("claim: the gateway has no hold_seconds; a given-back task waits its default hold for this worker")
         if code == 204:
             return False
         if code != 200:

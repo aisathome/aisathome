@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import raw from '../src/data/science/prove2me.json';
 import fixture from './fixtures/prove2me-records-2026-11-18.json';
 import type { Prove2me } from '../src/data/prove2me';
-import { parseCurrent, type CurrentDoc, type PublicTask } from '../src/data/prove2me-current';
+import { type CurrentDoc, type PublicTask } from '../src/data/prove2me-current';
 import {
 	DECIDING_TASKS_URL, builtDetail, builtTaskRows, docFromCampaign, fetchRecords, historyOf, liveSummary, nowDocs, parseCampaigns, parseResults, scienceView,
 	trialDetails, type Campaign, type Records,
@@ -21,6 +21,9 @@ import {
 } from '../src/data/prove2me-view';
 import { tokCount } from '../src/data/prove2me-trials';
 import { nowBlocksHTML } from '../src/data/prove2me-now';
+
+/** A trial in the shape the pages draw (CurrentDoc), as a campaign gives it. */
+const asDoc = (d: unknown) => d as CurrentDoc;
 
 const p2m = raw as unknown as Prove2me;
 const h = historyOf(p2m);
@@ -244,7 +247,7 @@ test('a trial’s list: generated facts, the campaign’s own text as plain text
 test('"Working on now": every trial not finished, oldest first; the data document for its own trial or a newer one', () => {
 	const r = records(); // t8 runs, every other trial campaign has finished
 	const doc = (n: number, status = 'running') =>
-		parseCurrent({
+		asDoc({
 			schema: 'prove2me-current/2', project: 'prove2me', updated_at: '2026-11-17T15:47:29Z',
 			trial: { id: `t${n}`, number: n, scaffold: 'v9', start: '2026-11-17', status, description: '', budget: '' }, leaves: [], submissions: [],
 		});

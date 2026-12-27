@@ -3,7 +3,7 @@
 bootstrap=1: one model task for the demand), the idle release (start-up, calls in flight, the idle window, the
 ceiling), the memory gate, the pick in the gateway's claim order (held for another
 worker, skipped, not runnable here, tasks without the model while the slots are full), Picking's claim by id, the
-worker that waits for a slot saying so (and an older gateway that refuses it), and spare_capacity. In process, against a fake task list and fake stats; the clock: 2026-11-14 20:00:00 UTC."""
+worker that waits for a slot saying so, and spare_capacity. In process, against a fake task list and fake stats; the clock: 2026-11-14 20:00:00 UTC."""
 from __future__ import annotations
 
 import datetime as dt
@@ -309,27 +309,6 @@ class Waiting(unittest.TestCase):
         with self.assertRaises(ValueError):
             G.SlotGate(FakeList([]), 1, waiting_s=-1)
 
-    def test_an_older_gateway_refuses_it_once_an_hour_and_the_gate_is_unchanged(self):
-        said = []
-        old = (400, {"error": {"message": 'not a valid request: json: unknown field "waiting"'}})
-        g, c, clock = self.gate([task("x", "leased"), task("a", seq=2)], answers=[old, old, (204, {})], log=said.append)
-        self.assertEqual((g(), g.pick), (self.FULL, None))
-        self.assertEqual(said, ["gate: the gateway does not count workers waiting for a slot (an older one); its pilot "  # noqa: ISC004  (one line of the log over two)
-                                "demand sees only workers that claim; asking again in 60 min"])
-        for _ in range(5):
-            clock.t += 600
-            self.assertEqual(g(), self.FULL)
-        self.assertEqual(c.said, ["r-1"])
-        clock.t += 600                                                  # an hour on: asked again, still old
-        g()
-        self.assertEqual((c.said, len(said)), (["r-1", "r-1"], 1))     # the same line is not logged again
-        clock.t += G.WAITING_RETRY_S
-        g()
-        self.assertEqual(len(c.said), 3)                                # upgraded meanwhile: counted from now on
-        clock.t += 60
-        g()
-        self.assertEqual(len(c.said), 4)
-
     def test_another_refusal_or_an_unreachable_gateway_changes_nothing(self):
         said = []
         g, c, clock = self.gate([task("x", "leased"), task("a", seq=2)], log=said.append,
@@ -430,7 +409,7 @@ class IdleRelease(unittest.TestCase):
         holds = lambda t, idle_s=20, known=True: G.holds_slot(t, NOW, idle_s, known, 300)
         self.assertTrue(holds(leased("start-up", since="2026-11-14T19:58:00Z")))        # no request ended yet
         self.assertFalse(holds(leased("start-up", since="2026-11-14T19:50:00Z")))       # 10 min, no request: idle
-        self.assertTrue(holds(leased("start-up", since="2026-11-14T19:50:00Z"), known=False))   # old gateway
+        self.assertTrue(holds(leased("start-up", since="2026-11-14T19:50:00Z"), known=False))   # calls not counted
         self.assertFalse(holds(leased("no request")))                                   # leased 30 min: past start-up
         self.assertTrue(holds({"id": "no since", "state": "leased"}))                    # no lease time: starting
         self.assertTrue(holds(leased("generating", live(600, n=1))))                     # a long generation in flight
@@ -438,7 +417,7 @@ class IdleRelease(unittest.TestCase):
         self.assertTrue(holds(leased("between steps", live(19))))
         self.assertFalse(holds(leased("its own checks", live(21))))
         self.assertFalse(holds(leased("its own checks", live(600))))
-        self.assertTrue(holds(leased("old gateway", {k: v for k, v in live(600).items() if k != "in_flight"})))
+        self.assertTrue(holds(leased("no in_flight", {k: v for k, v in live(600).items() if k != "in_flight"})))
         self.assertTrue(holds(leased("odd", dict(live(600), in_flight="x"))))
         self.assertTrue(holds(leased("no end yet", {"requests": 0, "in_flight": 0}, since="2026-11-14T19:58:00Z")))
         # A continued try: its last request was in the lease before; this lease is starting up, for startup_s at most.

@@ -8,7 +8,6 @@ package node
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -455,8 +454,7 @@ func (a *Agent) session(ctx context.Context) error {
 	}
 	hcancel()
 	a.linkAlive()
-	// A gateway from before protocol versions sends none: it speaks version 1 with everyone.
-	a.log.Info("connected to gateway", "gateway", welcome.GatewayID, "protocol", cmp.Or(welcome.ProtocolVersion, protocol.Unversioned))
+	a.log.Info("connected to gateway", "gateway", welcome.GatewayID, "protocol", welcome.ProtocolVersion)
 
 	sctx, stopCause := context.WithCancelCause(ctx)
 	stop := func() { stopCause(nil) }

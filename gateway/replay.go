@@ -4,9 +4,9 @@
 // The model check's probes (modelcheck.go) prove that the right model was reachable when probed, not
 // that it wrote the other answers. A replay check takes a science request a node really served, one
 // that already asked for the top-20 probabilities as the check's cover, so the gateway has the node's
-// own probabilities for the first positions of its answer, and sends the same request again to a
-// reference node serving the same model (replay_source.go): greedy, max_tokens replayTokens, n_probs
-// 20. The checked node gets nothing extra. Its answer is compared with the reference's up to their
+// own probabilities for the first positions of its answer, and sends the same request again to
+// reference nodes serving the same model (replay_source.go): greedy, max_tokens replayTokens, n_probs
+// 20. The checked node gets nothing extra. Its answer is compared with the references' up to their
 // first difference (modelcheck.ComparePair: the sampled flip rule when its request sampled), and the
 // comparisons go through the model check's verdict (groups of 4, a window of 25 groups), with their
 // own KL limit and their own observe-only/withhold switch; withholding holds a failing node as the
@@ -27,7 +27,7 @@
 // a reference node that no waiting request could use (reserveCheckSlot), yields to any request that
 // then waits for it, and is dropped when no reference node of the model is free within replayKeep.
 //
-// A replay to a volunteer's node (the quorum source) is paid as an ordinary answer is: replayRun meters it
+// A replay to a volunteer's node (the quorum source, the only one) is paid as an ordinary answer is: replayRun meters it
 // with the relay's own path (meterRecord: the gateway's count of the prompt and the output, its cache
 // decision, the rates of credit.go), runs the answer checks on it (checkAnswer) and grants it
 // (grantCredit: a pilot's record, with its caps, or the ledger), against no one's budget. Its usage
@@ -61,17 +61,17 @@ import (
 // ReplayConfig turns on the replay checks (model_check.replay).
 type ReplayConfig struct {
 	Enabled bool `json:"enabled"`
-	// Source is where the reference answer comes from: "quorum" (the default: other volunteers' nodes,
-	// paid credit for each replay as for an answer) or "trusted" (nodes the operator configured).
+	// Source is where the reference answers come from: "quorum" (the default and the only one: other
+	// volunteers' nodes, paid credit for each replay as for an answer). "trusted", the removed
+	// trusted-node source, is accepted and ignored (removed.go).
 	Source string `json:"source,omitempty"`
 	// Models sets the source per model name nodes announce (a tier's model): {"qwen3.8-27b-q3":
-	// {"source": "trusted"}}. A model without an entry uses Source.
+	// {"source": "quorum"}}. A model without an entry uses Source.
 	Models map[string]ReplayModel `json:"models,omitempty"`
-	// TrustedNodes and TrustedAccounts are the nodes a "trusted" reference may come from: node ids,
-	// and accounts all of whose nodes are trusted (never their pilots). The operator's own machines
-	// only: never a volunteer's. A trusted node is never replay-checked itself.
-	TrustedNodes    []string `json:"trusted_nodes,omitempty"`
-	TrustedAccounts []string `json:"trusted_accounts,omitempty"`
+	// LegacyTrustedNodes and LegacyTrustedAccounts are the removed "trusted_nodes" and
+	// "trusted_accounts" (removed.go): accepted and ignored.
+	LegacyTrustedNodes    []string `json:"trusted_nodes,omitempty"`
+	LegacyTrustedAccounts []string `json:"trusted_accounts,omitempty"`
 	// PerNodeHour is the mean number of replays per node and hour before the risk weights (new nodes
 	// and nodes that failed a check more, long clean records less). Default 2.
 	PerNodeHour float64 `json:"checks_per_node_hour,omitempty"`
@@ -95,6 +95,23 @@ type ReplayConfig struct {
 	// rate and its weights).
 	Tick time.Duration `json:"-"`
 	Mean time.Duration `json:"-"`
+}
+
+// replayLegacyTrusted is the removed trusted-node source (removed.go): accepted, and the replay
+// checks stay off while it is configured (newModelChecker).
+const replayLegacyTrusted = "trusted"
+
+// legacyTrusted reports whether the config names the removed trusted source anywhere.
+func (c *ReplayConfig) legacyTrusted() bool {
+	if c.Source == replayLegacyTrusted {
+		return true
+	}
+	for _, m := range c.Models {
+		if m.Source == replayLegacyTrusted {
+			return true
+		}
+	}
+	return false
 }
 
 // ReplayModel is one model's replay settings.
@@ -254,7 +271,7 @@ type replayCapture struct {
 	project, who, self string
 	// rt is the request's route: a volunteer's node is a reference only if the request could have gone
 	// to it (routeAllows: a node without an account before its admission, probation, the project's rules,
-	// the emergency switch). Without one, only a trusted node is.
+	// the emergency switch). Without one, no node is.
 	rt *route
 }
 
@@ -399,18 +416,16 @@ func (c *replayCapture) size() int {
 // replayChecker runs the replay checks. Its own lock; never taken with mc.mu or g.mu held, and never
 // held while taking them.
 type replayChecker struct {
-	cfg      ReplayConfig
-	th       modelcheck.Thresholds
-	def      replaySource
-	byModel  map[string]replaySource
-	trustedN map[string]bool
-	trustedA map[string]bool
-	cover    float64
-	rate     float64
-	maxCtx   int
-	path     string
-	log      *slog.Logger
-	now      func() time.Time
+	cfg     ReplayConfig
+	th      modelcheck.Thresholds
+	def     replaySource
+	byModel map[string]replaySource
+	cover   float64
+	rate    float64
+	maxCtx  int
+	path    string
+	log     *slog.Logger
+	now     func() time.Time
 
 	mu      sync.Mutex // never taken under g.mu (g.mu may be taken inside it)
 	st      ReplayState
@@ -426,7 +441,7 @@ type replayChecker struct {
 // newReplayChecker checks the replay settings and loads the saved results. mcCover and th are the
 // model check's cover share and limits, the defaults.
 func newReplayChecker(cfg ReplayConfig, th modelcheck.Thresholds, mcCover float64, stateDir string, log *slog.Logger, now func() time.Time) (*replayChecker, error) {
-	rp := &replayChecker{cfg: cfg, th: th, byModel: map[string]replaySource{}, trustedN: map[string]bool{}, trustedA: map[string]bool{},
+	rp := &replayChecker{cfg: cfg, th: th, byModel: map[string]replaySource{},
 		cover: mcCover, rate: defaultReplayRate, maxCtx: defaultReplayMaxCtx, log: log, now: now,
 		kept: map[string][]*replayCapture{}, due: map[string]time.Time{}, running: map[string]int{}, hostOf: map[string]string{},
 		rng: rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))}
@@ -436,7 +451,7 @@ func newReplayChecker(cfg ReplayConfig, th modelcheck.Thresholds, mcCover float6
 		}
 		s := newReplaySource(name, cfg.QuorumK)
 		if s == nil {
-			return nil, fmt.Errorf("model_check.replay: source %q: quorum or trusted", name)
+			return nil, fmt.Errorf("model_check.replay: source %q: quorum", name)
 		}
 		return s, nil
 	}
@@ -450,26 +465,6 @@ func newReplayChecker(cfg ReplayConfig, th modelcheck.Thresholds, mcCover float6
 		}
 		if rp.byModel[model], err = source(m.Source); err != nil {
 			return nil, fmt.Errorf("%w (model %s)", err, model)
-		}
-	}
-	for _, id := range cfg.TrustedNodes {
-		if validPilotID(id) || strings.HasPrefix(id, "a-") || id == "" {
-			return nil, fmt.Errorf("model_check.replay.trusted_nodes: %q: a pilot or a node without an account is never trusted", id)
-		}
-		rp.trustedN[id] = true
-	}
-	for _, a := range cfg.TrustedAccounts {
-		if a == "" || strings.HasPrefix(a, "cx:") || strings.HasPrefix(a, "ax:") {
-			return nil, fmt.Errorf("model_check.replay.trusted_accounts: %q: an operator's own account (never an unclaimed or anonymous one)", a)
-		}
-		rp.trustedA[a] = true
-	}
-	if rp.def.name() == ReplayTrusted && len(rp.trustedN)+len(rp.trustedA) == 0 {
-		return nil, errors.New("model_check.replay: the trusted source needs trusted_nodes or trusted_accounts")
-	}
-	for model, s := range rp.byModel {
-		if s.name() == ReplayTrusted && len(rp.trustedN)+len(rp.trustedA) == 0 {
-			return nil, fmt.Errorf("model_check.replay.models: %s: the trusted source needs trusted_nodes or trusted_accounts", model)
 		}
 	}
 	if cfg.QuorumK < 0 || cfg.QuorumK == 1 || cfg.QuorumK > maxQuorumK {
@@ -548,22 +543,6 @@ func (rp *replayChecker) sourceFor(model string) replaySource {
 	return rp.def
 }
 
-// nodeTrust is what decides whether a node may be trusted, as of now (nodeTrustNow).
-type nodeTrust struct {
-	bound       bool // its id is its token's: never an id a node only claims
-	unconfirmed bool // a linked node its account has not confirmed as its own
-}
-
-// trusted reports whether n may give a trusted reference (and is never checked): configured, its id
-// bound to its token (an account node's, or a config token's node_id in the current config), a node its
-// account has confirmed as its own, and never a pilot or a node without an account.
-func (rp *replayChecker) trusted(n *nodeConn, t nodeTrust) bool {
-	if rp == nil || n.pilot != "" || n.anon || !t.bound || t.unconfirmed {
-		return false
-	}
-	return rp.trustedN[n.id] || (n.account != "" && rp.trustedA[n.account])
-}
-
 // withholdingLocked reports whether a failing node is held now. Caller holds rp.mu.
 func (rp *replayChecker) withholdingLocked() bool {
 	return rp.cfg.Withhold && !rp.now().Before(rp.st.ObservingSince.Add(mcObserveFirst))
@@ -599,10 +578,9 @@ func (rp *replayChecker) nodeLocked(n *nodeConn, model string, now time.Time) *R
 
 // coverFor is what a science request to n adds to ask for the top-20 probabilities so that it can be
 // replayed (nil: nothing): a share (CoverShare) of the science requests to nodes that have passed a
-// model check (passed), so their engine is known to answer with probabilities. Never to a trusted node,
-// which is never checked.
-func (rp *replayChecker) coverFor(n *nodeConn, passed bool, t nodeTrust) map[string]any {
-	if rp == nil || rp.cover <= 0 || !passed || rp.trusted(n, t) {
+// model check (passed), so their engine is known to answer with probabilities.
+func (rp *replayChecker) coverFor(n *nodeConn, passed bool) map[string]any {
+	if rp == nil || rp.cover <= 0 || !passed {
 		return nil
 	}
 	rp.mu.Lock()
@@ -614,11 +592,10 @@ func (rp *replayChecker) coverFor(n *nodeConn, passed bool, t nodeTrust) map[str
 }
 
 // capture starts keeping a request to n if it qualifies for a replay: science of a project, asking for
-// probabilities (as cover: the client did not ask for them), to a node that is not trusted, for a model
-// with a source, with a prompt of at most max_context_tokens (promptTokens; 0: estimated from its size).
-// nil when it does not.
-func (rp *replayChecker) capture(n *nodeConn, trust nodeTrust, model, class, project, reqID string, nb map[string]any, raw []byte, promptTokens int) *replayCapture {
-	if rp == nil || class != ClassScience || project == "" || rp.trusted(n, trust) || rp.sourceFor(model) == nil {
+// probabilities (as cover: the client did not ask for them), for a model with a source, with a prompt
+// of at most max_context_tokens (promptTokens; 0: estimated from its size). nil when it does not.
+func (rp *replayChecker) capture(n *nodeConn, model, class, project, reqID string, nb map[string]any, raw []byte, promptTokens int) *replayCapture {
+	if rp == nil || class != ClassScience || project == "" || rp.sourceFor(model) == nil {
 		return nil
 	}
 	if (nb["n_probs"] == nil && nb["logprobs"] != true) || count.HasPrefill(nb) {
@@ -898,7 +875,7 @@ func replayTick(g *Gateway) {
 			continue
 		}
 		c := fresh[rp.rng.IntN(len(fresh))]
-		jobs = append(jobs, job{c: c, src: rp.sourceFor(c.model), cand: candOf(c.n, false)})
+		jobs = append(jobs, job{c: c, src: rp.sourceFor(c.model), cand: candOf(c.n)})
 	}
 	for id := range rp.due {
 		if _, ok := rp.kept[id]; !ok && byID[id].n == nil {
@@ -917,11 +894,10 @@ func replayTick(g *Gateway) {
 			if c.held || c.n == j.c.n || c.n.slots(j.c.model) == 0 {
 				continue // a reference serves the same model name (its tier), never across
 			}
-			tr := rp.trusted(c.n, c.trust)
-			if !tr && (j.src.name() == ReplayTrusted || !g.routeAllows(j.c.rt, c.n)) {
-				continue // a volunteer's node only if the request could have gone to it
+			if !g.routeAllows(j.c.rt, c.n) {
+				continue // a node only if the request could have gone to it
 			}
-			cands = append(cands, candOf(c.n, tr))
+			cands = append(cands, candOf(c.n))
 		}
 		rp.mu.Lock()
 		rp.rng.Shuffle(len(cands), func(a, b int) { cands[a], cands[b] = cands[b], cands[a] })
@@ -1004,7 +980,7 @@ func releaseCheckSlot(g *Gateway, n *nodeConn) {
 }
 
 // replayRun sends c's request to the chosen reference nodes (their slots reserved), pays each
-// volunteer's node for its answer as for any answer it serves, judges the answers and files them in rp
+// node for its answer as for any answer it serves, judges the answers and files them in rp
 // (the gateway's replay checker); a node whose result turns to fail while withholding is held.
 func replayRun(g *Gateway, rp *replayChecker, c *replayCapture, src replaySource, chosen []replayCand, ownOnly func() bool) {
 	body, err := replayBody(c.raw, c.model)
@@ -1013,9 +989,9 @@ func replayRun(g *Gateway, rp *replayChecker, c *replayCapture, src replaySource
 		err = json.Unmarshal(body, &nb)
 	}
 	// The replay's prompt as the gateway counts any request's, rendered and counted once for the
-	// volunteers' nodes it pays (the trusted source's earn nothing).
+	// nodes it pays.
 	var cp *convPrint
-	if err == nil && slices.ContainsFunc(chosen, func(ch replayCand) bool { return !ch.trusted }) {
+	if err == nil {
 		cp = g.pcache.print(nb)
 		g.countPrompt(cp)
 	}
@@ -1031,23 +1007,17 @@ func replayRun(g *Gateway, rp *replayChecker, c *replayCapture, src replaySource
 		paid float64
 	}
 	tools := hasTools(nb)
-	// ask sends the replay to ch and, for a volunteer's node, meters, checks and grants its answer as the
-	// relay does an answer's (relay.meter, relay.commit), as the gateway counted it, against no budget.
+	// ask sends the replay to ch and meters, checks and grants its answer as the relay does an answer's
+	// (relay.meter, relay.commit), as the gateway counted it, against no budget.
 	ask := func(ch replayCand) answer {
 		t0 := time.Now()
 		sink := &tokenSink{limit: replayTokens + 1}
-		var mt *count.Meter // the replay as the node gets it, metered as any request is (volunteers' nodes)
-		if !ch.trusted {
-			mt = newMeter(nb, cp, g.tok)
-		}
-		var sent delivered // what reached the gateway, the replay's client
+		mt := newMeter(nb, cp, g.tok) // the replay as the node gets it, metered as any request is
+		var sent delivered            // what reached the gateway, the replay's client
 		relayed := 0
 		run := sendCheck(g, ch.n, body, checkOpts{tools: tools, bound: 2*replayTokens + 64,
 			deadline: replayDeadline, chunk: func(data []byte) {
 				sink.chunk(data)
-				if mt == nil {
-					return
-				}
 				mt.Chunk(data)
 				sent.Chunk(data)
 				if hasText(data) {
@@ -1056,30 +1026,28 @@ func replayRun(g *Gateway, rp *replayChecker, c *replayCapture, src replaySource
 				}
 			}})
 		a := answer{took: time.Since(t0)}
-		if mt != nil {
-			u := protocol.Usage{}
-			if run.usage != nil {
-				u = *run.usage
-			}
-			u, clamped := clampUsage(u, len(body), replayTokens, relayed)
-			u.DurationMs = a.took.Milliseconds()
-			rec := &usageRecord{Time: time.Now().UTC(), ReqID: newID(), Node: ch.n.id, Operator: ch.n.operator, Model: c.model,
-				Requested: c.model, Outcome: replayOutcome(run), Relayed: relayed, Clamped: clamped, Usage: u,
-				SelfServed: c.self != "" && ch.n.operator == c.self, Tools: tools, Class: ClassScience,
-				Project: c.project, ReplayOf: c.reqID}
-			g.meterRecord(rec, mt, &sent, ch.n, c.who, u, replayTokens, rec.Time)
-			g.checkAnswer(rec, nb, replayTokens) // in enforce mode a failed answer's credit is voided here
-			g.grantCredit(ch.n, rec)
-			g.use.record(*rec)
-			a.paid = rec.Credit
+		u := protocol.Usage{}
+		if run.usage != nil {
+			u = *run.usage
 		}
+		u, clamped := clampUsage(u, len(body), replayTokens, relayed)
+		u.DurationMs = a.took.Milliseconds()
+		rec := &usageRecord{Time: time.Now().UTC(), ReqID: newID(), Node: ch.n.id, Operator: ch.n.operator, Model: c.model,
+			Requested: c.model, Outcome: replayOutcome(run), Relayed: relayed, Clamped: clamped, Usage: u,
+			SelfServed: c.self != "" && ch.n.operator == c.self, Tools: tools, Class: ClassScience,
+			Project: c.project, ReplayOf: c.reqID}
+		g.meterRecord(rec, mt, &sent, ch.n, c.who, u, replayTokens, rec.Time)
+		g.checkAnswer(rec, nb, replayTokens) // in enforce mode a failed answer's credit is voided here
+		g.grantCredit(ch.n, rec)
+		g.use.record(*rec)
+		a.paid = rec.Credit
 		a.toks, a.ok, _ = sink.answer(run)
 		return a
 	}
 	answers := make([]answer, len(chosen))
 	var wg sync.WaitGroup
 	for i, ch := range chosen {
-		if err != nil || ownOnly() || (!ch.trusted && !g.routeAllows(c.rt, ch.n)) {
+		if err != nil || ownOnly() || !g.routeAllows(c.rt, ch.n) {
 			releaseCheckSlot(g, ch.n) // the body is always valid JSON (the node got it); the switch, or the node may no longer get the request
 			continue
 		}
@@ -1113,15 +1081,13 @@ func replayRun(g *Gateway, rp *replayChecker, c *replayCapture, src replaySource
 	rp.dirty = true
 	if answered == len(chosen) {
 		nodes := map[string]*nodeConn{c.n.id: c.n}
-		trusted := map[string]bool{}
 		for _, ch := range chosen {
 			nodes[ch.n.id] = ch.n
-			trusted[ch.n.id] = ch.trusted
 		}
 		for _, j := range src.judge(ops, rp.th.Margin, rp.th.MaxCheckKL) {
 			n := nodes[ops[j.idx].node]
-			if n == nil || trusted[n.id] {
-				continue // a trusted node is never checked
+			if n == nil {
+				continue
 			}
 			if why := rp.fileLocked(n, c.model, ReplayOne{At: now.UTC(), Req: c.reqID, Reference: ops[j.ref].node,
 				Positions: j.pr.Aligned, KLSum: j.pr.KLSum, Diverge: j.pr.Diverge, Flip: j.pr.Flip}, now); why != "" {

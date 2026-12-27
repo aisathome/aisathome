@@ -1,17 +1,12 @@
-// Where a replay check's reference answer comes from (replay.go, docs/modelcheck.md "Replay checks").
+// Where a replay check's reference answers come from (replay.go, docs/modelcheck.md "Replay checks").
 //
 // A replaySource says which nodes may answer a replayed request, how many are needed, and how the
-// answers are judged. Two are designed:
-//
-//   - "quorum" (the default): k untrusted nodes (default 2, three opinions with the served answer), of
-//     other accounts, connector users and networks than the checked node and each other. Every answer
-//     is compared with every other; the largest set of answers that all agree with each other decides
-//     when it is a strict majority: its members pass, and a node whose answer disagrees with every
-//     member is flagged (the replaying nodes are checked too). Each replay earns its node credit as an
-//     answer does (replayRun).
-//   - "trusted": one node the operator configured as trusted (model_check.replay.trusted_nodes or
-//     trusted_accounts; never a pilot or a node without an account), serving the same model. Its
-//     greedy answer is the reference; only the served node is judged. It earns nothing.
+// answers are judged. There is one, "quorum": k nodes (default 2, three opinions with the served
+// answer), of other accounts, connector users and networks than the checked node and each other. Every
+// answer is compared with every other; the largest set of answers that all agree with each other
+// decides when it is a strict majority: its members pass, and a node whose answer disagrees with every
+// member is flagged (the replaying nodes are checked too). Each replay earns its node credit as an
+// answer does (replayRun).
 //
 // SPDX-License-Identifier: Apache-2.0
 package gateway
@@ -23,11 +18,8 @@ import (
 	"github.com/aisathome/aisathome/node/modelcheck"
 )
 
-// Replay sources.
-const (
-	ReplayTrusted = "trusted"
-	ReplayQuorum  = "quorum"
-)
+// ReplayQuorum is the replay source (the only one).
+const ReplayQuorum = "quorum"
 
 // defaultQuorumK: replays a quorum asks for (three opinions with the served answer); maxQuorumK the
 // most it may ask for (each is one more prefill on a volunteer's card, and judge looks at every subset).
@@ -38,16 +30,15 @@ const (
 
 // replayCand is a node a replay may go to, with what tells its operator apart from others'.
 type replayCand struct {
-	n       *nodeConn
-	trusted bool
-	owner   string // its account, or its config token's operator
-	user    string // its connector user (a pilot's BOINC user), "" for a node
-	net     string // its address's /24 (IPv4) or /48 (IPv6), "" when unknown
+	n     *nodeConn
+	owner string // its account, or its config token's operator
+	user  string // its connector user (a pilot's BOINC user), "" for a node
+	net   string // its address's /24 (IPv4) or /48 (IPv6), "" when unknown
 }
 
 // candOf describes n for the sources.
-func candOf(n *nodeConn, trusted bool) replayCand {
-	c := replayCand{n: n, trusted: trusted, owner: n.account, user: n.extUser}
+func candOf(n *nodeConn) replayCand {
+	c := replayCand{n: n, owner: n.account, user: n.extUser}
 	if c.owner == "" {
 		c.owner = "op:" + n.operator
 	}
@@ -92,47 +83,23 @@ type replaySource interface {
 
 // newReplaySource returns the source called name (k: a quorum's replays).
 func newReplaySource(name string, k int) replaySource {
-	switch name {
-	case ReplayTrusted:
-		return trustedSource{}
-	case ReplayQuorum:
-		if k <= 0 {
-			k = defaultQuorumK
-		}
-		return quorumSource{k: k}
-	}
-	return nil
-}
-
-// trustedSource: one trusted node's greedy answer is the reference.
-type trustedSource struct{}
-
-func (trustedSource) name() string { return ReplayTrusted }
-func (trustedSource) need() int    { return 1 }
-
-func (trustedSource) eligible(checked replayCand, _ []replayCand, cand replayCand) bool {
-	return cand.trusted && cand.n != checked.n
-}
-
-func (trustedSource) judge(ops []replayOpinion, margin, _ float64) []replayJudged {
-	if len(ops) != 2 {
+	if name != ReplayQuorum {
 		return nil
 	}
-	pr, ok := replayCompare(ops[1], ops[0], margin)
-	if !ok {
-		return nil
+	if k <= 0 {
+		k = defaultQuorumK
 	}
-	return []replayJudged{{idx: 0, ref: 1, pr: pr}}
+	return quorumSource{k: k}
 }
 
-// quorumSource: k untrusted nodes of other operators and networks; the majority decides.
+// quorumSource: k nodes of other operators and networks; the majority decides.
 type quorumSource struct{ k int }
 
 func (q quorumSource) name() string { return ReplayQuorum }
 func (q quorumSource) need() int    { return q.k }
 
 func (q quorumSource) eligible(checked replayCand, chosen []replayCand, cand replayCand) bool {
-	if cand.trusted || cand.n == checked.n {
+	if cand.n == checked.n {
 		return false
 	}
 	for _, o := range append([]replayCand{checked}, chosen...) {

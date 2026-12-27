@@ -116,7 +116,7 @@ const stRows = String(statusRows(st));
 	</section>
 
 	<h2 id="working-on-now">Working on now</h2>
-	{/* The build's copy; the browser replaces it with the project's data document and the gateway's tasks (see the script). */}
+	{/* The build's copy; the browser replaces it with the gateway's campaigns and tasks (see the script). */}
 	<section class="p2m-now not-content" data-p2m-now data-p2m-fresh data-trial={page.nowDocs.map((d) => d.trial.id).join(' ')} data-source="build">
 		{/* When the blocks are from: first, so a reader knows before the rows (until the first read, the line after it). */}
 		<p class="meta p2m-asof" data-now-asof>As of {day(rec.updated)}, {hhmm(rec.updated)}: a copy from the site’s last build.</p>
@@ -302,7 +302,7 @@ const stRows = String(statusRows(st));
 	import { compareLeaves, leafFirstDir, type LeafKeys, type LeafSort, type LeafSortKey } from '../../data/prove2me-live';
 	import { attachTaskTable, taskAnchor, taskTableHTML, workText, type TaskTableRow } from '../../data/task-table';
 	import { p2mTaskOptions, taskResult, type LeafInfo } from '../../data/prove2me-tasks';
-	import { CURRENT_URL, FROZEN_THROUGH, day, fetchAllTasks, hhmm, parseCurrent, probeRound, refutedOutlines, taskTableRows, theoremURL, walkPages } from '../../data/prove2me-current';
+	import { FROZEN_THROUGH, day, fetchAllTasks, hhmm, probeRound, taskTableRows, theoremURL, walkPages } from '../../data/prove2me-current';
 	import { CAMPAIGNS_URL, RESULTS_URL, allRuns, getJSON, leavesView, parseCampaigns, parseResults, scienceView, trialDetails, type History, type Records } from '../../data/prove2me-records';
 	import {
 		RECORD_JSON, RECORD_PATH, acceptedLeaves, acceptedOf, reusedOf, showBuiltDays, frozenListHTML, headlineStripHTML, kpisHTML, leafFiltersHTML, leafListHTML, leafRowsHTML, leafScoreHTML, leafScoreNote, smallNumbersHTML,
@@ -338,21 +338,13 @@ const stRows = String(statusRows(st));
 	// outline probes from the gateway over them (trials 1 to 5 stay the build's).
 	const taskBox = document.querySelector<HTMLDetailsElement>('[data-p2m-alltasks]');
 	/** What the gateway's task rows need (record.json, loaded when the table opens or the outline probes run): each leaf's
-	 * theorem and page, leaf ids by theorem, a written outline's hole count; the data document's leaves join them. */
+	 * theorem and page, leaf ids by theorem, a written outline's hole count. */
 	type TaskKnown = { leafIds: Record<string, string>; leaves: LeafInfo; holes: Record<string, string> };
 	let taskKnown: TaskKnown | null = null;
-	const withDoc = (k: TaskKnown, doc: CurrentDoc | null) => {
-		for (const l of doc?.leaves ?? []) {
-			k.leaves[l.id] ??= { theorem: l.theorem, url: theoremURL.test(l.url) ? l.url : '' };
-			k.leafIds[l.theorem] ??= l.id;
-		}
-		return k;
-	};
-	let refuted = new Set<string>();
 	let taskTable: ReturnType<typeof attachTaskTable> | null = null;
 	/** The gateway's newest tasks (showTasks); the table takes their rows while it is open, and when it opens. */
-	let taskSrc: { doc: CurrentDoc | null; tasks: TasksView } | null = null;
-	const liveTaskRows = () => (taskKnown && taskSrc ? taskTableRows(taskSrc.tasks, taskSrc.doc, taskKnown.leafIds, taskKnown.holes) : []);
+	let taskSrc: TasksView | null = null;
+	const liveTaskRows = () => (taskKnown && taskSrc ? taskTableRows(taskSrc, null, taskKnown.leafIds, taskKnown.holes) : []);
 
 	// ---- the sections drawn when they open (2026-11-28): each trial's list, each leaf's outlines and tasks in "Working
 	// on now", the list of every leaf and every task. A closed section costs nothing; an open one is drawn again with
@@ -369,7 +361,7 @@ const stRows = String(statusRows(st));
 				const r = d as Prove2meRecord;
 				if (!r || !Array.isArray(r.tasks?.rows) || !Array.isArray(r.frozen) || !Array.isArray(r.details) || !r.leaves || !r.now) throw new Error('not the record');
 				const { leafIds, leaves, holes } = r.tasks;
-				taskKnown = withDoc({ leafIds, leaves, holes }, taskSrc?.doc ?? null);
+				taskKnown = { leafIds, leaves, holes };
 				return (recordValue = r);
 			})
 			.catch(() => {
@@ -474,16 +466,15 @@ const stRows = String(statusRows(st));
 					return taskTableHTML([], p2mTaskOptions(taskKnown.leaves));
 				}),
 			() => {
-				taskTable = attachTaskTable(taskBox, p2mTaskOptions(taskKnown!.leaves, () => refuted), rows);
+				taskTable = attachTaskTable(taskBox, p2mTaskOptions(taskKnown!.leaves), rows);
 				taskTable.setLive(liveTaskRows());
 				showTaskTarget();
 			},
 		);
 	};
 
-	// "Working on now", live: every open benchmark and every trial not finished, from the gateway's records and task list
-	// (the project's data document for its own trial or a newer one), on load and every minute; otherwise the build's
-	// copy stays (prove2me-now.ts).
+	// "Working on now", live: every open benchmark and every trial not finished, from the gateway's records and task list,
+	// on load and every minute; otherwise the build's copy stays (prove2me-now.ts).
 	const nowBox = document.querySelector<HTMLElement>('[data-p2m-now]');
 	type Known = { reuses: Record<string, string>; theorems: Record<string, string>; titles: Record<string, string> };
 	let known: Known = { reuses: {}, theorems: {}, titles: {} };
@@ -682,12 +673,9 @@ const stRows = String(statusRows(st));
 		}
 		openTrial(false);
 	};
-	/** Every task of trial 6 on into the task table; with the data document, its trial's leaves (their theorems, their
-	 * refuted outlines) too. */
-	const showTasks = (doc: CurrentDoc | null, tasks: TasksView) => {
-		if (doc) refuted = refutedOutlines(doc);
-		taskSrc = { doc, tasks };
-		if (taskKnown) withDoc(taskKnown, doc);
+	/** Every task of trial 6 on into the task table. */
+	const showTasks = (tasks: TasksView) => {
+		taskSrc = tasks;
 		if (taskTable && taskBox?.open) taskTable.setLive(liveTaskRows());
 	};
 	/** "Working on now": a block per open benchmark and per trial not finished (prove2me-now.ts nowAll), replaced as a
@@ -702,11 +690,11 @@ const stRows = String(statusRows(st));
 	// The blocks whose leaves past the first lines a reader asked for ("+N more leaves in trial X"), by the trial's id:
 	// they are drawn in place as the same lines, from the same records, and stay shown over the minute's refresh.
 	const nowRest = new Set<string>();
-	let nowShown: [CurrentDoc | null, Records | null, TasksView] | null = null;
-	const showNow = (doc: CurrentDoc | null, live: Records | null, tasks: TasksView) => {
-		const docs = nowAll(doc, live);
+	let nowShown: [Records | null, TasksView] | null = null;
+	const showNow = (live: Records | null, tasks: TasksView) => {
+		const docs = nowAll(null, live);
 		if (!nowBox || !docs.length) return;
-		nowShown = [doc, live, tasks];
+		nowShown = [live, tasks];
 		const trialsShown = docs.filter((d) => !isBenchDoc(d));
 		const newest = trialsShown[trialsShown.length - 1];
 		const probes = nowBox.querySelector<HTMLElement>('[data-now-probes]')!;
@@ -790,16 +778,14 @@ const stRows = String(statusRows(st));
 		if (!window.fetch) return;
 		// each source on its own: the task list (every page of it) feeds the task table without the rest; with the
 		// campaigns and results too, the numbers, submissions and trials; "Working on now" from the trial campaigns that
-		// have not finished and the document
-		const [, d, ts, cs, rs] = await Promise.allSettled([
+		// have not finished
+		const [, ts, cs, rs] = await Promise.allSettled([
 			loadKnown(),
-			getJSON(CURRENT_URL),
 			fetchAllTasks(getJSON),
 			walkPages(getJSON, CAMPAIGNS_URL, parseCampaigns),
 			walkPages(getJSON, RESULTS_URL, parseResults),
 		]);
 		const ok = <T,>(r: PromiseSettledResult<T>) => (r.status === 'fulfilled' ? r.value : null);
-		const doc = d.status === 'fulfilled' ? parseCurrent(d.value) : null;
 		const tasks = ok(ts);
 		if (!tasks) {
 			// keep what the page shows; the status block says when its data stopped refreshing
@@ -817,7 +803,7 @@ const stRows = String(statusRows(st));
 			// keep what the block shows
 		}
 		try {
-			showTasks(doc, tasks);
+			showTasks(tasks);
 		} catch {
 			// keep what the tables show
 		}
@@ -829,7 +815,9 @@ const stRows = String(statusRows(st));
 			}
 		}
 		try {
-			showNow(doc, live, tasks);
+			// the campaigns and tasks alone draw it: when only the results fail, the last results known (else none) stand in
+			const nowLive: Records | null = live ?? (camps ? { updated: tasks.updated, campaigns: camps.items, results: lastLive?.results ?? [], tasks } : null);
+			showNow(nowLive, tasks);
 		} catch {
 			// keep what the page shows
 		}

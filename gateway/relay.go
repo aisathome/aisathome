@@ -120,7 +120,7 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 	if !req.logprobs && req.clientStream {
 		cover := g.mc.coverFor(n, nb)
 		if cover == nil && req.class == ClassScience {
-			cover = g.mc.scienceCover(g, n)
+			cover = g.mc.scienceCover(n)
 		}
 		for k, v := range cover {
 			nb[k] = v
@@ -128,7 +128,7 @@ func (g *Gateway) run(w http.ResponseWriter, r *http.Request, req *chatReq, n *n
 	}
 	raw, _ := json.Marshal(nb)
 	rl := &relay{g: g, w: w, ctx: r.Context(), req: req, n: n, model: model, gd: gd, reqID: reqID, raw: raw}
-	rl.replay = g.mc.replayCapture(g, n, model, req, reqID, nb, raw)
+	rl.replay = g.mc.replayCapture(n, model, req, reqID, nb, raw)
 	rl.replay.from(req) // who asked: its replays are credited as answers to them (replay.go)
 	rl.mt = newMeter(nb, req.conv, g.tok)
 	rl.maxTokens = requestMaxTokens(nb, g.cfg.DefaultMaxTokens)

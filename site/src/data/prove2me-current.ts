@@ -1,38 +1,24 @@
-// "Working on now" without a deploy (project content stays out of the gateway): the
-// page reads two public documents every minute and builds the list from them.
+// The gateway's generic task list, GET /v1/tasks?project=prove2me (gateway tasks_public.go), every page of it,
+// read by the build and by the page every minute: every task's state, outcome, try, relations, labels (trial, leaf
+// id, alias, outline, hole, and the outline's holes in one word each: hole_states) and counts, and for a running task
+// the gateway's own live counters when it has them (`live`: requests, prompt_tokens with the cache reads in them,
+// cached_tokens, completion_tokens, model_s; gateway tasks_live.go). A task's own cap (the label `budget_tokens`) is
+// not shown: the pages set a leaf's output tokens against the leaf's cap (prove2me-caps.ts).
 //
-//  - prove2me's own data document, /data/prove2me/current.json (schema "prove2me-current/2", "/1" still read), which
-//    the project's tooling publishes on the website host when a trial starts, a submission gets its verdict, or the
-//    trial's text changes: the trial (number, scaffold, start, status, its description in Markdown-light, the budget),
-//    its leaves (leaf id, alias, role, theorem and its prove2me page; from /2 each outline's holes: in place or a lemma,
-//    and what closed one without a task or a verdict reached outside one) and its submissions (from /2 with the theorem
-//    a reuse imports);
-//  - the gateway's generic task list, GET /v1/tasks?project=prove2me (gateway tasks_public.go), every page of it:
-//    every task's state, outcome, try, relations, labels (trial, leaf id, alias, outline, hole, and from 2026-11-25 the
-//    outline's holes in one word each: hole_states) and counts, and for a
-//    running task the gateway's own live counters when it has them (`live`: requests, prompt_tokens with the cache
-//    reads in them, cached_tokens, completion_tokens, model_s; gateway tasks_live.go). A task's own cap (the label
-//    `budget_tokens`) is not shown: the pages set a leaf's output tokens against the leaf's cap (prove2me-caps.ts).
+// The gateway is the record of every trial from trial 6 on; trials 1 to 5 stay the build's frozen history. A trial's
+// leaves and description come from its campaign (prove2me-records.ts docFromCampaign), in the shape of CurrentDoc,
+// the trial document the project's tooling once published (prove2me-current/1 and /2), which the page no longer
+// reads.
 //
-// The task list stands on its own (2026-11-17): the gateway is the record of every trial from trial 6 on,
-// so the table of every task and the trials table take every such trial from it, not only the document's (trial 7's
-// tasks vanished from the page when trial 8 started). Trials 1 to 5 stay the build's frozen history.
-//
-// Since 2026-11-18 the project's tooling no longer writes the document (the host still serves its last copy,
-// trial 8): "Working on now" is one block per trial campaign of the gateway that has not finished, oldest first, the
-// document standing in only for its own trial or a newer one (prove2me-records.ts nowDocs; 2026-11-20: trial 9
-// vanished from it when trial 10 was posted).
-//
-// When either is missing or not what it should be, the page keeps the copy the build rendered. Pure functions, no
+// When the list is missing or not what it should be, the page keeps the copy the build rendered. Pure functions, no
 // data, so the browser's bundle stays small.
 //
 // SPDX-License-Identifier: Apache-2.0
 import { esc } from './html';
 import type { QueueTask, QueueView } from './prove2me-live';
 import type { TaskTableRow } from './task-table';
-import type { HoleInfo, OutlineHoles } from './prove2me-outlines';
+import type { OutlineHoles } from './prove2me-outlines';
 
-export const CURRENT_URL = '/data/prove2me/current.json';
 export const TASKS_URL = '/v1/tasks?project=prove2me&limit=500';
 /** At most this many pages of GET /v1/tasks (500 tasks each) in one load. */
 export const TASK_PAGES = 20;
@@ -59,9 +45,6 @@ export function isLiveTrial(label: string | undefined): boolean {
 	const m = TRIAL_LABEL.exec(label ?? '');
 	return !!m && Number(m[1]) > FROZEN_THROUGH;
 }
-export const CURRENT_SCHEMA = 'prove2me-current/2';
-/** The schemas the page reads: /1 has no per-outline holes and no reuse details. */
-export const CURRENT_SCHEMAS = ['prove2me-current/1', CURRENT_SCHEMA];
 
 export interface CurrentDoc {
 	schema: string;
@@ -167,35 +150,6 @@ const opt = (v: unknown) => v === null || v === undefined || count(v);
 const optStr = (v: unknown) => v === null || v === undefined || isStr(v);
 export const theoremURL = /^https:\/\/prove2\.me\/theorems\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const leafID = /^p2m-[0-9a-f]{6}([0-9a-f]{2})?$/;
-const holeBy = ['prepass', 'index', 'ledger', 'counterexample', 'model', 'check'];
-const posInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0 && v < 1000;
-const isHole = (h: HoleInfo) =>
-	h && posInt(h.hole) && ['lemma', 'inplace'].includes(h.kind) && ['open', 'proved', 'false'].includes(h.state) &&
-	(h.by === undefined || holeBy.includes(h.by)) && (h.note === undefined || (isStr(h.note) && h.note.length <= 300));
-/** A leaf's outlines as the document states them; an outline with a hole that is not what it should be is left out. */
-const outlinesOf = (v: unknown): OutlineHoles[] | undefined =>
-	Array.isArray(v) ? v.filter((o) => o && posInt(o.outline) && Array.isArray(o.holes) && o.holes.every(isHole)) : undefined;
-
-/** The data document, or null when it is not one (the page then keeps the build's copy). */
-export function parseCurrent(d: unknown): CurrentDoc | null {
-	const c = d as CurrentDoc;
-	if (!c || !CURRENT_SCHEMAS.includes(c.schema) || c.project !== 'prove2me' || !isTime(c.updated_at)) return null;
-	const t = c.trial;
-	if (!t || !/^t[0-9]+$/.test(t.id ?? '') || t.number !== Number(t.id.slice(1)) || !isStr(t.scaffold) || !optStr(t.start)) return null;
-	if (!['preparing', 'running', 'finished'].includes(t.status) || !isStr(t.description) || !isStr(t.budget)) return null;
-	if (!Array.isArray(c.leaves) || !Array.isArray(c.submissions)) return null;
-	const leaves = c.leaves
-		.filter((l) => l && leafID.test(l.id) && isStr(l.alias) && isStr(l.theorem) && ['calibration', 'open', 'comparison'].includes(l.role))
-		.map(({ outlines, ...l }) => {
-			const os = outlinesOf(outlines);
-			return os ? { ...l, outlines: os } : l;
-		});
-	const subs = c.submissions
-		.filter((s) => s && leafID.test(s.leaf) && isStr(s.alias) && ['proof', 'reuse'].includes(s.kind) && isTime(s.submitted_at) && isStr(s.verdict) && (s.verdict_at === null || isTime(s.verdict_at)))
-		.map(({ reuses, ...s }) => (reuses && isStr(reuses.theorem) && theoremURL.test(reuses.url ?? '') ? { ...s, reuses } : s));
-	return { ...c, leaves, submissions: subs };
-}
-
 const states = ['queued', 'leased', 'done', 'failed', 'cancelled'];
 
 /** GET /v1/tasks, or null when it is not what the gateway sends. */
@@ -396,13 +350,6 @@ export function taskTableRows(v: TasksView, doc: CurrentDoc | null, leafIds: Rec
 				},
 			};
 		});
-}
-
-/** The document's outlines with a false hole, as the task table's refuted keys ("<trial number>|<leaf id>|<outline>"). */
-export function refutedOutlines(doc: CurrentDoc): Set<string> {
-	const out = new Set<string>();
-	for (const l of doc.leaves) for (const o of l.outlines ?? []) if (o.holes.some((h) => h.state === 'false')) out.add(`${doc.trial.id.slice(1)}|${l.id}|${o.outline}`);
-	return out;
 }
 
 /** The outline probes choosing the next trial's leaves, while any is queued or running and the document's trial is not

@@ -132,7 +132,7 @@ func runMC(t *testing.T, env mcEnv, args ...string) (int, string, string) {
 
 // TestModelcheckEndToEnd runs the command against a fake llama-server that replays the big
 // tier's b12342 reference: that built-in is picked by the served model file and build, the check
-// passes, the saved run compares offline (also against the older b11146 reference, with a note
+// passes, the saved run compares offline (also against the newer b12774 reference, with a note
 // on the build); changed answers fail.
 func TestModelcheckEndToEnd(t *testing.T) {
 	if raceEnabled {
@@ -153,9 +153,9 @@ func TestModelcheckEndToEnd(t *testing.T) {
 		strings.Contains(out, "recorded on llama.cpp") || !strings.Contains(out, "largest 0.0000") || fake.asked != 100 {
 		t.Fatalf("exit %d after %d prompts:\n%s\n%s", code, fake.asked, out, errs)
 	}
-	if code, out, _ := runMC(t, env, "compare", "-ref", "qwen3.8-27b-iq4xs-b11146-rtx4090", "-run", saved); code != mcPass ||
-		!strings.Contains(out, "recorded on llama.cpp b11146, this engine is b12342") {
-		t.Errorf("against the b11146 reference: %d\n%s", code, out)
+	if code, out, _ := runMC(t, env, "compare", "-ref", "qwen3.8-27b-iq4xs-b12774-rtx4090", "-run", saved); code != mcPass ||
+		!strings.Contains(out, "recorded on llama.cpp b12774, this engine is b12342") {
+		t.Errorf("against the b12774 reference: %d\n%s", code, out)
 	}
 	// A b12323 engine (no reference of its own) gets the nearest build's reference, with a note;
 	// a b12774 engine gets its own.
@@ -251,7 +251,7 @@ func TestModelcheckCannotCheck(t *testing.T) {
 // TestModelcheckRecord records a (short) reference from the fake server, checks its metadata,
 // and checks the engine against it.
 func TestModelcheckRecord(t *testing.T) {
-	ref, _ := modelcheck.LoadBuiltin("qwen3.8-27b-iq4xs-b11146-rtx4090")
+	ref, _ := modelcheck.LoadBuiltin("qwen3.8-27b-iq4xs-b12342-rtx4090")
 	fake := &fakeLlama{ref: ref, props: bigProps}
 	srv := httptest.NewServer(fake)
 	defer srv.Close()
@@ -361,7 +361,7 @@ func TestRefName(t *testing.T) {
 // (format 2, greedy, streamed, readable by its owner only) and checks the engine against it, sending
 // the shape's own sampling as the gateway's probes do.
 func TestModelcheckShape(t *testing.T) {
-	ref, _ := modelcheck.LoadBuiltin("qwen3.8-27b-iq4xs-b11146-rtx4090")
+	ref, _ := modelcheck.LoadBuiltin("qwen3.8-27b-iq4xs-b12342-rtx4090")
 	fake := &fakeLlama{ref: ref, props: bigProps}
 	srv := httptest.NewServer(fake)
 	defer srv.Close()

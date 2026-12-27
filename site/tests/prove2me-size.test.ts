@@ -12,9 +12,12 @@ import nov27 from './fixtures/prove2me-records-2026-11-27.json';
 import { recordsOf } from '../src/data/prove2me-build';
 import { computeFrom, overviewParts } from '../src/data/prove2me-page';
 import { NOW_CAP, nowBlocksHTML } from '../src/data/prove2me-now';
-import { parseCurrent } from '../src/data/prove2me-current';
+import { type CurrentDoc } from '../src/data/prove2me-current';
 import { trialOf, type Records } from '../src/data/prove2me-records';
 import { leafIdHTML, leafPagePath, setLeafPages } from '../src/data/prove2me-view';
+
+/** A trial in the shape the pages draw (CurrentDoc), as a campaign gives it. */
+const asDoc = (d: unknown) => d as CurrentDoc;
 
 /** The records with every trial campaign from trial 6 on again as trial n + k, its leaves new (p2m- and two more hex
  * digits), its tasks and results with them. */
@@ -89,7 +92,7 @@ test('a leaf id links its page only when the build made one: a leaf of a campaig
 	const known = [...p.leaves.keys()][0];
 	const unknown = 'p2m-0123ab';
 	assert.ok(!p.leafPages.includes(unknown));
-	const doc = parseCurrent({
+	const doc = asDoc({
 		schema: 'prove2me-current/1', project: 'prove2me', updated_at: '2026-11-30T10:00:00Z',
 		trial: { id: 't97', number: 97, scaffold: 'v17', start: '2026-11-30', status: 'running', description: '', budget: '' },
 		leaves: [

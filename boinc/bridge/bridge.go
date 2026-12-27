@@ -115,12 +115,10 @@ type Bridge struct {
 	reqNext        map[string]time.Time // request → when to try it again
 	banNext        map[string]time.Time // BOINC user → when to try its ban notice again (bannotice.go)
 	lastHosts      time.Time            // the last host report (hosts.go)
-	hostsOld       bool                 // the gateway answered the host report 404 (logged once)
 	st             counters
 
-	// reportedHost: the gateway answered a reported host 404, a read of one failed (each logged once;
-	// reportedhost.go).
-	reportedHost struct{ old, readFailed bool }
+	// reportedHost: a read of one failed (logged once; reportedhost.go).
+	reportedHost struct{ readFailed bool }
 }
 
 // counters since the last status line.

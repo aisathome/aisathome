@@ -6,10 +6,10 @@ otherwise: site/src/data/prove2me-build.ts), so the page without JavaScript is t
 
   cd site && npm ci && P2M_RECORDS=tests/fixtures/prove2me-records-2026-11-18.json npm run build
 
-CI builds it so first. It is served here by a small static server. Every request the pages make to the gateway (/v1/...) or for the project's data document
-(/data/prove2me/current.json) is answered by the test: a fixed document, an HTTP error, or the gateway's public records
-as they were on 2026-11-18 (site/tests/fixtures). Checked here: "Working on now" live from the data document or the
-trial campaigns not finished (a block each) and the tasks; each leaf's outlines and holes in words (on its page); the headline numbers, the submissions,
+CI builds it so first. It is served here by a small static server. Every request the pages make to the gateway (/v1/...)
+is answered by the test: a fixed document, an HTTP error, or the gateway's public records as they were on 2026-11-18
+(site/tests/fixtures). Checked here: "Working on now" live from the trial campaigns not finished (a block each) and the
+tasks; each leaf's outlines and holes in words (on its page); the headline numbers, the submissions,
 the trials table, each trial's list from trial 6 on and every leaf live from the records, with
 tokens computed leading; a bench in the status block and in "Working on now", shown as a trial; the home page's line and the
 /science/ card; and the build's copy (the records at the build) when a source fails. Since 2026-11-28 what starts closed
@@ -93,39 +93,47 @@ def _serve(page, url, what):
 
 
 def _page(pages, width=None, live="fail", records=None, js=True):
-    """A page whose gateway answers as given. `live`: "Working on now"'s sources (/data/prove2me/current.json and
-    /v1/tasks): "fail" (both HTTP 500), or a (document, tasks) pair (each a dict, or an int status). `records`: the
-    campaigns and results (a dict with "campaigns" and "results", each a dict or an int status), else HTTP 500. Any other
-    request to the gateway fails (/v1/stats among them)."""
+    """A page whose gateway answers as given. `live`: GET /v1/tasks, "fail" (HTTP 500), or a dict or an int status.
+    `records`: the campaigns and results (a dict with "campaigns" and "results", each a dict or an int status), else HTTP
+    500. Any other request to the gateway fails (/v1/stats among them). Nothing is asked of /data/ any more: a request
+    there fails the test."""
     page = pages(js)
     if width:
         page.set_viewport_size({"width": width, "height": 844})
     page.route("**/v1/**", lambda r: r.fulfill(status=500, body="no"))
-    page.route("**/data/**", lambda r: r.fulfill(status=404, body="no"))
-    if live == "fail":
-        live = (500, 500)
-    _serve(page, "**/data/prove2me/current.json", live[0])
-    _serve(page, "**/v1/tasks?*", live[1])
+    page.route("**/data/**", lambda r: pytest.fail(f"the page asked for {r.request.url}"))
+    _serve(page, "**/v1/tasks?*", 500 if live == "fail" else live)
     rec = records or {}
     _serve(page, "**/v1/projects/prove2me/campaigns?*", rec.get("campaigns", 500))
     _serve(page, "**/v1/projects/prove2me/results?*", rec.get("results", 500))
     return page
 
 
-def _doc(data, trial=None, leaves=None, submissions=(), description="Scaffold v7. The outline is `sorry` holes.\n\nSecond *part*.",
-         status="running", start="2026-11-15", scaffold="v7", budget="one round of 110 steps / 110 min", schema=2):
-    """A data document (schema prove2me-current/2, or /1, which the page still reads); by default for the build's
-    current trial and its leaves."""
-    cur = data["current"] or {}
-    n = trial or cur.get("trial") or 6
-    ids = {l["theorem"]: l["id"] for l in data["leaves"]}
-    if leaves is None:
-        leaves = [{"id": ids.get(l["theorem"]) or "p2m-" + l["url"][-36:].replace("-", "")[:6], "alias": l["leaf"],
-                   "role": l["group"], "theorem": l["theorem"], "url": l["url"]} for l in cur.get("leaves") or []]
-    return {"schema": f"prove2me-current/{schema}", "project": "prove2me", "updated_at": "2026-11-15T10:20:00Z",
-            "trial": {"id": f"t{n}", "number": n, "scaffold": scaffold, "start": start, "status": status,
-                      "description": description, "budget": budget},
-            "leaves": leaves, "submissions": list(submissions)}
+def _trial(records, trial, leaves, tasks, status="running", started_at="2026-11-15T09:07:31Z", text="", results=(), alone=False):
+    """The gateway's records of 2026-11-18 and beside them a trial campaign of the fixtures' own (`trial`: t96, t98) that
+    lists `leaves` (id, alias, role, theorem, url) and has `tasks` and `results` (GET .../results entries); as _page's
+    `live` and `records`. `alone`: that campaign, its results and its tasks only (_tasks), so "Working on now" is its
+    block alone."""
+    rec = json.loads(json.dumps(records))
+    if alone:
+        rec["campaigns"]["campaigns"], rec["results"]["results"], rec["tasks"] = [], [], _tasks([])
+    items = [{"id": l["id"], "title": "", "url": l["url"], "role": l["role"],
+              "labels": {"alias": l["alias"], "group": l["role"], "theorem": l["theorem"]}} for l in leaves]
+    rec["campaigns"]["campaigns"].insert(0, {
+        "project": "prove2me", "id": trial, "title": f"Trial {trial[1:]}", "status": status,
+        "started_at": started_at, "ended_at": None, "labels": {"kind": "trial", "scaffold": "v7"}, "text": text,
+        "items": items, "results": {"accepted": 0, "error": 0, "pending": 0, "rejected": 0},
+        "created_at": "2026-11-15T09:00:00Z", "updated_at": "2026-11-15T09:00:00Z"})
+    rec["results"]["results"] = list(results) + rec["results"]["results"]
+    rec["tasks"]["tasks"] += tasks
+    return {"live": rec["tasks"], "records": {"campaigns": rec["campaigns"], "results": rec["results"]}}
+
+
+def _result(trial, leaf, alias, kind, state, submitted_at, verdict_at, url, **labels):
+    """One entry of GET .../results."""
+    return {"project": "prove2me", "id": f"r-{leaf}-{trial}", "source": "prove2me", "campaign": trial, "item": leaf, "task": None,
+            "url": url, "state": state, "verdict": state.upper(), "labels": {"alias": alias, "kind": kind, "trial": trial, **labels},
+            "submitted_at": submitted_at, "verdict_at": verdict_at, "created_at": verdict_at, "updated_at": verdict_at}
 
 
 def _ptask(id_, trial, alias, leaf, role, state, outline="1", hole=None, try_=1, **kw):
@@ -171,10 +179,6 @@ def _fix_live():
     ]
 
 
-def _fix_doc(data, **kw):
-    return _doc(data, trial=96, leaves=[dict(l) for l in FIX_LEAVES], **kw)
-
-
 # A leaf's own page (2026-11-29): "Working on now" is one line per leaf that links there; the page has the leaf's runs,
 # each with its outlines, holes and tasks, drawn from the gateway's campaigns, results and tasks (scripts/leaf-live.ts).
 LEAF_PAGE = "/science/prove2me/theorems/{}/"
@@ -185,22 +189,13 @@ SPARE_LEAF = "p2m-35e2da"
 
 def _leaf_page(pages, site, records, trial, leaves, tasks, leaf, move=None, width=None):
     """The built page of `leaf`, with the gateway's records of 2026-11-18 and beside them a running trial campaign of the
-    fixtures' own (`trial`: t96, t98) that lists `leaves` (data document leaves) and has `tasks`; `move` maps a leaf id
+    fixtures' own (`trial`: t96, t98) that lists `leaves` (id, alias, role, theorem, url) and has `tasks`; `move` maps a leaf id
     to the one whose page shows it (in the leaves and the tasks). Returned once the page has drawn the records."""
     moved = json.dumps([leaves, tasks])
     for old, new in (move or {}).items():
         moved = moved.replace(old, new)
     leaves, tasks = json.loads(moved)
-    rec = json.loads(json.dumps(records))
-    items = [{"id": l["id"], "title": "", "url": l["url"], "role": l["role"],
-              "labels": {"alias": l["alias"], "group": l["role"], "theorem": l["theorem"]}} for l in leaves]
-    rec["campaigns"]["campaigns"].insert(0, {
-        "project": "prove2me", "id": trial, "title": f"Trial {trial[1:]}", "status": "running",
-        "started_at": "2026-11-15T09:07:31Z", "ended_at": None, "labels": {"kind": "trial", "scaffold": "v7"}, "text": "",
-        "items": items, "results": {"accepted": 0, "error": 0, "pending": 0, "rejected": 0},
-        "created_at": "2026-11-15T09:00:00Z", "updated_at": "2026-11-15T09:00:00Z"})
-    rec["tasks"]["tasks"] += tasks
-    page = _page(pages, width=width, live=(404, rec["tasks"]), records={"campaigns": rec["campaigns"], "results": rec["results"]})
+    page = _page(pages, width=width, **_trial(records, trial, leaves, tasks))
     page.goto(site + LEAF_PAGE.format(leaf))
     expect(page.locator("[data-lf-history][data-source=live]")).to_be_attached()
     return page
@@ -208,8 +203,8 @@ def _leaf_page(pages, site, records, trial, leaves, tasks, leaf, move=None, widt
 
 # ---- "Working on now" (moved here from the staging tests, 2026-11-18: they need no staging)
 
-def test_working_on_now_is_live_from_the_document_and_the_tasks(pages, site, data, records):
-    """With the data document and GET /v1/tasks, "Working on now" is theirs (data-source=live): the document's trial,
+def test_working_on_now_is_live_from_the_campaign_and_the_tasks(pages, site, records):
+    """With the trial's campaign and GET /v1/tasks, "Working on now" is theirs (data-source=live): the campaign's trial,
     start and scaffold in the heading, no text and no budget; its leaves in its order, one line each: the id linking to
     the leaf's page, the state from the trial's tasks (another trial's or a probe's never count), GPU-hours; a leaf with
     no task yet "Not started yet"; a submission of another leaf under the list; #leaf-<id> and #leaf-<alias> both find
@@ -217,16 +212,14 @@ def test_working_on_now_is_live_from_the_document_and_the_tasks(pages, site, dat
     leaf links only a page the build made (a built leaf’s link and its focus: test_an_address_opens_and_draws_its_section).
     On the leaf's page (here X01's run moved onto a built leaf's page), its outline and holes, a running task's steps
     and tokens from the gateway's live counters."""
-    doc = _fix_doc(data, schema=1, description="Scaffold v7. Holes are `sorry`; <b>no html</b>.\n\nSee [prove2me](https://prove2.me/) and *more*.")
-    ids = {l["alias"]: l["id"] for l in doc["leaves"]}
+    leaves = [dict(l) for l in FIX_LEAVES]
+    ids = {l["alias"]: l["id"] for l in leaves}
     live = _fix_live()     # X03: no task yet
-    doc["submissions"] = [
-        {"leaf": ids["X02"], "alias": "X02", "kind": "proof", "theorem": doc["leaves"][1]["theorem"], "url": doc["leaves"][1]["url"],
-         "trial": 96, "submitted_at": "2026-11-15T10:10:00Z", "verdict": "accepted", "verdict_at": "2026-11-15T10:12:00Z"},
-        {"leaf": "p2m-b1d59e", "alias": "N02", "kind": "reuse", "theorem": "occupation_bind_sections_integrable_local",
-         "url": "https://prove2.me/theorems/b1d59eba-4373-4046-8d79-4f717dd511ca", "trial": 96,
-         "submitted_at": "2026-11-14T21:54:16Z", "verdict": "accepted", "verdict_at": "2026-11-14T21:55:33Z"}]
-    page = _page(pages, live=(doc, _tasks(live)))
+    results = [
+        _result("t96", ids["X02"], "X02", "proof", "accepted", "2026-11-15T10:10:00Z", "2026-11-15T10:12:00Z", leaves[1]["url"]),
+        _result("t96", "p2m-b1d59e", "N02", "reuse", "accepted", "2026-11-14T21:54:16Z", "2026-11-14T21:55:33Z",
+                "https://prove2.me/theorems/b1d59eba-4373-4046-8d79-4f717dd511ca")]
+    page = _page(pages, **_trial(records, "t96", leaves, live, text="Scaffold v7. Holes are `sorry`; <b>no html</b>.", results=results, alone=True))
     page.goto(f"{site}{PAGE}#leaf-{ids['X01']}")
     box = page.locator("[data-p2m-now][data-source=live][data-trial=t96]")
     expect(box).to_be_visible()
@@ -246,7 +239,7 @@ def test_working_on_now_is_live_from_the_document_and_the_tasks(pages, site, dat
     items = box.locator("li[data-current-leaf]")
     expect(items).to_have_count(3)
     assert [i.get_attribute("data-current-leaf") for i in items.all()] == ["X01", "X02", "X03"]
-    for l in doc["leaves"]:
+    for l in leaves:
         li = box.locator(f"li[data-current-leaf={l['alias']}]")
         expect(li).to_have_attribute("data-leaf-id", l["id"])
         expect(li).to_have_attribute("id", f"leaf-{l['id']}")
@@ -266,13 +259,13 @@ def test_working_on_now_is_live_from_the_document_and_the_tasks(pages, site, dat
     expect(x3.locator(".state")).to_have_text("Not started yet")
     expect(box.locator("[data-now-subs]")).to_have_text(
         "Also from this trial: p2m-b1d59e (N02), closed by reuse, accepted by prove2me on 14 November.")
-    expect(box.locator("[data-now-asof]")).to_have_text("Live, updated 10:21 UTC; the trial’s data as published 15 November, 10:20 UTC.")
+    expect(box.locator("[data-now-asof]")).to_have_text("Live, updated 10:21 UTC.")
     assert "N09" not in box.inner_text() and "F01" not in box.inner_text(), "a probe's or another trial's task counts"
     page.goto(f"{site}{PAGE}#leaf-X02")
     expect(page.locator("[data-p2m-now][data-source=live] li[data-current-leaf=X02]")).to_have_class(re.compile(r"\btarget\b"))
 
     # X01's outline, holes and tasks are on its page: the trial's run there, from the same tasks
-    page = _leaf_page(pages, site, records, "t96", doc["leaves"], live, SPARE_LEAF, move={ids["X01"]: SPARE_LEAF})
+    page = _leaf_page(pages, site, records, "t96", leaves, live, SPARE_LEAF, move={ids["X01"]: SPARE_LEAF})
     run = page.locator("[data-lf-history] [data-at-run=t96]")
     expect(run).to_have_attribute("data-state", "running")
     expect(run.locator(".at-end")).to_have_text("Running: outline 1, hole 1")
@@ -293,42 +286,9 @@ def test_working_on_now_is_live_from_the_document_and_the_tasks(pages, site, dat
     assert "N09" not in run.inner_text() and "F01" not in run.inner_text(), "a probe's or another trial's task counts"
 
 
-def test_working_on_now_follows_a_newer_document(pages, site, data):
-    """A document for a trial the build does not know yet: its heading and text, being prepared with no leaf and no task;
-    then running with a leaf the build never saw (its theorem named from the document; it has no page until the next
-    build, so its id is plain text, never a link to a missing page) beside a leaf the build has a page for (linked), and
-    the gateway's first task."""
-    doc = _doc(data, trial=97, leaves=[], status="preparing", start=None, scaffold="v9", description="Scaffold v9: next.",
-               budget="")
-    page = _page(pages, live=(doc, _tasks([])))
-    page.goto(site + PAGE)
-    box = page.locator("[data-p2m-now][data-source=live][data-trial=t97]")
-    expect(box).to_be_visible()
-    expect(box.locator("[data-now-head]")).to_have_text("Trial 97 is being prepared")
-    expect(box.locator("li[data-current-leaf]")).to_have_count(0)
-    url = "https://prove2.me/theorems/0123abcd-0000-4000-8000-000000000001"
-    leaf = {"id": "p2m-0123ab", "alias": "Z01", "role": "open", "theorem": "E2e.newer_leaf", "url": url}
-    built = {"id": SPARE_LEAF, "alias": "Z02", "role": "open", "theorem": "E2e.built_leaf", "url": ""}
-    doc = _doc(data, trial=97, leaves=[leaf, built], status="running", start="2026-12-01", scaffold="v9", description="Scaffold v9.")
-    task = _ptask("t97-p2m-0123ab-s1", "t97", "Z01", "p2m-0123ab", "outline", "leased", live={"requests": 3})
-    page = _page(pages, live=(doc, _tasks([task])))
-    page.goto(site + PAGE)
-    box = page.locator("[data-p2m-now][data-source=live][data-trial=t97]")
-    expect(box.locator("[data-now-head]")).to_have_text("Trial 97, since 1 December 2026")
-    li = box.locator("li[data-current-leaf=Z01]")
-    expect(li).to_have_attribute("data-state", "running")
-    expect(li.locator(".now-title")).to_have_text("E2e.newer_leaf")
-    expect(li.locator(".leaf")).to_have_text("p2m-0123ab")
-    expect(li.locator("a")).to_have_count(0)
-    expect(li.locator(".state")).to_have_text("Running: outline 1 (being written)")
-    z2 = box.locator("li[data-current-leaf=Z02]")
-    expect(z2.locator(".leaf a[data-leaf-link]")).to_have_attribute("href", LEAF_PAGE.format(SPARE_LEAF))
-    expect(z2).to_have_attribute("data-state", "planned")
-
-
 # ---- a leaf's outlines in words (2026-11-15: the task table and its one-line count were hard to follow)
 
-# Trial 6's three leaves as they stood on 15 November 2026 (GET /v1/tasks and the data document of that day), moved to
+# Trial 6's three leaves as they stood on 15 November 2026 (GET /v1/tasks of that day), moved to
 # the fixtures' trial 98 so that nothing of the build's trial merges in: N03 (p2m-dbd69f), whose outline 1 was refuted
 # by a false hole that our check first failed on and a re-judgment then found disproved, and whose outline 2 runs;
 # C07 (p2m-3ad60f), proved by assembly after the index and the pre-pass closed two of its three holes; N05
@@ -343,27 +303,6 @@ OUT_LEAVES = [
      "url": "https://prove2.me/theorems/f181dfe1-72dd-485a-90a4-331ac8998977"},
 ]
 REJUDGED = "try 1: our check failed first (fixed), re-judged: disproved"
-
-
-def _out_doc(data, schema=2):
-    leaves = [dict(l) for l in OUT_LEAVES]
-    if schema == 2:
-        leaves[0]["outlines"] = [
-            {"outline": 1, "holes": [{"hole": 1, "kind": "inplace", "state": "open"},
-                                     {"hole": 2, "kind": "lemma", "state": "false", "by": "model", "note": REJUDGED}]},
-            {"outline": 2, "holes": [{"hole": 1, "kind": "lemma", "state": "open"},
-                                     {"hole": 2, "kind": "lemma", "state": "proved", "by": "prepass"},
-                                     {"hole": 3, "kind": "lemma", "state": "open"}, {"hole": 4, "kind": "lemma", "state": "open"}]}]
-        leaves[1]["outlines"] = [
-            {"outline": 1, "holes": [{"hole": 1, "kind": "lemma", "state": "proved", "by": "index"},
-                                     {"hole": 2, "kind": "lemma", "state": "open"},
-                                     {"hole": 3, "kind": "lemma", "state": "proved", "by": "prepass"}]}]
-    reuse = {"leaf": "p2m-f181df", "alias": "N05", "kind": "reuse", "theorem": OUT_LEAVES[2]["theorem"], "url": OUT_LEAVES[2]["url"],
-             "trial": 98, "submitted_at": "2026-11-15T10:50:29Z", "verdict": "accepted", "verdict_at": "2026-11-15T10:51:45Z"}
-    if schema == 2:
-        reuse["reuses"] = {"theorem": "NestedSeatAlloc.IntPolicy.eq27_er1_clbi", "relation": "part",
-                           "url": "https://prove2.me/theorems/21543cdb-2cef-4c0d-8b7e-2981bdb2cf31"}
-    return _doc(data, trial=98, leaves=leaves, submissions=[reuse], schema=schema)
 
 
 def _out_tasks():
@@ -408,7 +347,7 @@ def _outline(li, gen):
 
 def _n03_run(pages, site, records, tasks, width=None):
     """Trial 98's run of N03 on a leaf's page (N03 moved onto SPARE_LEAF: its own page is its accepted proof's), drawn
-    from the gateway's tasks: the page has no data document, so every outline and hole comes from the tasks."""
+    from the gateway's tasks: every outline and hole comes from the tasks."""
     page = _leaf_page(pages, site, records, "t98", OUT_LEAVES, tasks, SPARE_LEAF, move={"p2m-dbd69f": SPARE_LEAF}, width=width)
     return page, page.locator("[data-lf-history] [data-at-run=t98]")
 
@@ -427,33 +366,10 @@ def _fits(page, sel, width):
 
 
 @pytest.mark.parametrize("theme", ("dark", "light"))
-def test_working_on_now_shows_each_outline_and_hole_in_words(pages, site, data, records, theme):
-    """Per leaf one line in words, from the data document's holes and the tasks: N03 "Running: outline 2, hole 1", 1 of
-    its newest outline's 5 holes solved (hole 2 closed by the pre-pass); C07 proved by assembly, its 3 holes solved
-    (the index's, the pre-pass's and its own task's); N05 closed by reuse, the theorem it imports named. At 390 px in
-    both themes nothing scrolls sideways and every line fits. On a leaf's page (2026-11-29: "Working on now" no longer
-    opens to them), its outlines newest first, each with its state and the outline task's steps and minutes, one row per
-    hole, a running try's live steps in its row, and its tasks below, open while the attempt is going on; that page fits the phone too.
-    (The words the data document alone gives a hole, the pre-pass's, the index's or a re-judgment's, are the unit tests'
-    now: site/tests/prove2me-outcomes.test.ts, prove2me-hole-states.test.ts.)"""
-    page = _page(pages, width=390, live=(_out_doc(data), _tasks(_out_tasks())))
-    page.goto(site + PAGE)
-    page.evaluate("t => { document.documentElement.dataset.theme = t }", theme)
-    box = page.locator("[data-p2m-now][data-source=live][data-trial=t98]")
-    expect(box).to_be_visible()
-    lines = {"N03": ("Running: outline 2, hole 1", "1 of 5 holes solved"), "C07": ("Proved: outline 1 assembled", "3 of 3 holes solved"),
-             "N05": ("Closed by reuse: imports NestedSeatAlloc.IntPolicy.eq27_er1_clbi", None)}
-    for alias, (state, holes) in lines.items():
-        row = box.locator(f"li[data-current-leaf={alias}] .now-row")
-        expect(row.locator("[data-leaf-summary]")).to_have_text(state)
-        if holes:
-            expect(row.locator("[data-now-holes]")).to_have_text(holes)
-        else:
-            expect(row.locator("[data-now-holes]")).to_have_count(0)
-        expect(row.locator("[data-now-output]")).to_have_text(re.compile(r"^[\d,.]+( M)? output tokens( so far)?$"))
-    assert "check_error" not in box.inner_text()
-    _fits(page, "[data-p2m-now] .now-row", 390)
-
+def test_a_leafs_page_shows_each_outline_and_hole_in_words(pages, site, records, theme):
+    """On a leaf's page, at 390 px in both themes: its outlines newest first, each with its state and the outline task's
+    steps and minutes, one row per hole, a running try's live steps in its row, and its tasks below, open while the
+    attempt is going on; the page fits the phone."""
     page, run = _n03_run(pages, site, records, _out_tasks(), width=390)
     page.evaluate("t => { document.documentElement.dataset.theme = t }", theme)
     expect(run.locator(".at-end")).to_have_text("Running: outline 2, hole 1")
@@ -475,12 +391,12 @@ def test_working_on_now_shows_each_outline_and_hole_in_words(pages, site, data, 
         _fits(page, sel, 390)
 
 
-def test_without_the_documents_holes_the_outlines_come_from_the_tasks(pages, site, data, records):
-    """A document of schema /1 (no holes, no reuse details), and a leaf's page, which reads no document: the outlines
-    still come from the tasks, a hole number without a task of its own waits, "not known yet" in its tooltip (nothing is
+def test_the_outlines_come_from_the_tasks(pages, site, data, records):
+    """"Working on now" from the trial's campaign and a leaf's page: the outlines come from the tasks, a hole number without a task of its own waits, "not known yet" in its tooltip (nothing is
     guessed), the false hole is not claimed (the task list only knows our check's failure: the hole failed for that), and
     the reuse leaf's imported theorem comes from the build when it knows the leaf, else the line says a proved theorem."""
-    page = _page(pages, live=(_out_doc(data, schema=1), _tasks(_out_tasks())))
+    reuse = _result("t98", "p2m-f181df", "N05", "reuse", "accepted", "2026-11-15T10:50:29Z", "2026-11-15T10:51:45Z", OUT_LEAVES[2]["url"])
+    page = _page(pages, **_trial(records, "t98", OUT_LEAVES, _out_tasks(), results=[reuse], alone=True))
     page.goto(site + PAGE)
     box = page.locator("[data-p2m-now][data-source=live][data-trial=t98]")
     expect(box).to_be_visible()
@@ -523,10 +439,7 @@ def test_every_hole_waits_works_or_is_solved_the_detail_in_a_tooltip(pages, site
 
 def _n03_finished(asm_state="done", asm_outcome="proved"):
     """N03 as trial 6 ended it: outline 2's holes 1, 3 and 4 proved as lemmas, hole 2 left in place and filled in by
-    the in-place task (`rest_done`: that task never says proved), then the assembly; the document lists hole 2 as in
-    place."""
-    doc_holes = [{"hole": 1, "kind": "lemma", "state": "open"}, {"hole": 2, "kind": "inplace", "state": "open"},
-                 {"hole": 3, "kind": "lemma", "state": "open"}, {"hole": 4, "kind": "lemma", "state": "open"}]
+    the in-place task (`rest_done`: that task never says proved), then the assembly."""
     t = lambda id_, role, state, **kw: _ptask(f"t98-p2m-dbd69f-{id_}", "t98", "N03", "p2m-dbd69f", role, state, "2", **kw)
     s2 = "t98-p2m-dbd69f-s2"
     keep = [x for x in _out_tasks() if not x["id"].startswith(s2)]
@@ -539,28 +452,25 @@ def _n03_finished(asm_state="done", asm_outcome="proved"):
         t("s2-asm", "assembly", asm_state, parent=s2, outcome=asm_outcome if asm_state == "done" else None,
           needs=[f"{s2}-h01", f"{s2}-h03", f"{s2}-h04", f"{s2}-rest"]),
     ]
-    return doc_holes, tasks
+    return tasks
 
 
-@pytest.mark.parametrize("asm_state,asm_outcome,line,holes,outline_state,want", (
-    ("done", "proved", "Proved: outline 2 assembled", "4 of 4", "proved", ("solved", "Solved", "with the outline")),
-    ("queued", None, "Queued: outline 2, the assembly", "3 of 4", "in_progress", ("working", "Working (the assembly checks it)", "")),
-    ("done", "compile_error", "Not proved: outline 2 ended (the assembly did not check)", "3 of 4", "ended",
+@pytest.mark.parametrize("asm_state,asm_outcome,line,outline_state,want", (
+    ("done", "proved", "Proved: outline 2 assembled", "proved", ("solved", "Solved", "with the outline")),
+    ("queued", None, "Queued: outline 2, the assembly", "in_progress", ("working", "Working (the assembly checks it)", "")),
+    ("done", "compile_error", "Not proved: outline 2 ended (the assembly did not check)", "ended",
      ("failed", "Failed: the assembly did not check", "")),
 ))
-def test_a_hole_in_place_is_decided_by_the_assembly(pages, site, data, records, asm_state, asm_outcome, line, holes, outline_state, want):
+def test_a_hole_in_place_is_decided_by_the_assembly(pages, site, records, asm_state, asm_outcome, line, outline_state, want):
     """Trial 6's N03: the in-place task ends `rest_done` (it fills the holes in, the assembly's full check decides), so
     its hole is proved when the assembly is, waits for the assembly before, and failed when the assembly fails;
-    never "not proved: rest done" on a proved leaf. In "Working on now"'s line (the document names hole 2 in place) and
-    on the leaf's page (from the tasks: the in-place task's row)."""
-    doc_holes, tasks = _n03_finished(asm_state, asm_outcome)
-    doc = _out_doc(data)
-    doc["leaves"][0]["outlines"][1]["holes"] = doc_holes
-    page = _page(pages, live=(doc, _tasks(tasks)))
+    never "not proved: rest done" on a proved leaf. In "Working on now"'s line and on the leaf's page (from the tasks:
+    the in-place task's row)."""
+    tasks = _n03_finished(asm_state, asm_outcome)
+    page = _page(pages, **_trial(records, "t98", OUT_LEAVES, tasks, alone=True))
     page.goto(site + PAGE)
     row = page.locator("[data-p2m-now][data-source=live][data-trial=t98] li[data-current-leaf=N03] .now-row")
     expect(row.locator("[data-leaf-summary]")).to_have_text(line)
-    expect(row.locator("[data-now-holes]")).to_have_text(f"{holes} holes solved")
     assert "rest done" not in row.inner_text()
     page, n03 = _n03_run(pages, site, records, tasks)
     o2 = _outline(n03, 2)
@@ -570,31 +480,11 @@ def test_a_hole_in_place_is_decided_by_the_assembly(pages, site, data, records, 
     assert all("rest done" not in " ".join(h) for h in found), found
 
 
-def test_a_hole_in_place_keeps_the_documents_verdict(pages, site, data):
-    """A verdict the data document holds for a hole in place (false, found outside a task, no in-place task yet) decides
-    the leaf's line: outline 2 ended, the hole not counted as solved, never "not tried". (The hole's own row with the
-    document's words is the unit tests' since 2026-11-29: the leaf's page reads no data document;
-    site/tests/prove2me-outcomes.test.ts.)"""
-    doc_holes, tasks = _n03_finished()
-    doc_holes[1] = {"hole": 2, "kind": "inplace", "state": "false", "by": "check", "note": "re-judged"}
-    tasks = [x for x in tasks if not x["id"].endswith(("-s2-rest", "-s2-asm"))]
-    doc = _out_doc(data)
-    doc["leaves"][0]["outlines"][1]["holes"] = doc_holes
-    page = _page(pages, live=(doc, _tasks(tasks)))
-    page.goto(site + PAGE)
-    li = page.locator("[data-p2m-now][data-source=live][data-trial=t98] li[data-current-leaf=N03]")
-    expect(li.locator("[data-leaf-summary]")).to_have_text("Not proved: outline 2 ended")
-    expect(li.locator("[data-now-holes]")).to_have_text("3 of 4 holes solved")
-    assert "not tried" not in li.inner_text()
-
-
-@pytest.mark.parametrize("broken", ["document 500", "tasks 500", "document not one", "tasks not a list", "document 404"])
+@pytest.mark.parametrize("broken", ["tasks 500", "tasks not a list", "no campaigns"])
 def test_working_on_now_keeps_the_build_copy_when_a_source_fails(pages, site, data, broken):
-    """When the data document or the task list fails or is not what it should be (and there are no campaigns), the
-    build's copy stays as it was."""
-    doc, tasks = _doc(data), _tasks([])
-    live = {"document 500": (500, tasks), "tasks 500": (doc, 500), "document not one": ({**doc, "schema": "other/1"}, tasks),
-            "tasks not a list": (doc, {"updated": "2026-11-15T10:21:00Z", "tasks": {}}), "document 404": (404, tasks)}[broken]
+    """When the task list fails or is not what it should be, or there are no campaigns, the build's copy stays as it
+    was."""
+    live = {"tasks 500": 500, "tasks not a list": {"updated": "2026-11-15T10:21:00Z", "tasks": {}}, "no campaigns": _tasks([])}[broken]
     page = _page(pages, live=live)
     page.goto(site + PAGE)
     box = page.locator("[data-p2m-now]")
@@ -608,6 +498,17 @@ def test_working_on_now_keeps_the_build_copy_when_a_source_fails(pages, site, da
         expect(box.locator("[data-now-asof]")).to_contain_text("copy from the site’s last build")
 
 
+def test_working_on_now_stays_live_when_only_the_results_fail(pages, site, records):
+    """The campaigns and the tasks answer, the results fail: "Working on now" is still the trial campaign's, live."""
+    leaves = [dict(l) for l in FIX_LEAVES]
+    kw = _trial(records, "t96", leaves, _fix_live(), alone=True)
+    page = _page(pages, live=kw["live"], records={"campaigns": kw["records"]["campaigns"], "results": 500})
+    page.goto(site + PAGE)
+    box = page.locator("[data-p2m-now][data-source=live][data-trial=t96]")
+    expect(box).to_be_visible()
+    expect(box.locator("li[data-current-leaf=X01] [data-leaf-summary]")).to_have_text("Running: outline 1, hole 1")
+
+
 @pytest.mark.parametrize("width", (1280, 390))
 def test_working_on_now_shows_every_trial_not_finished(pages, site, records, width):
     """Bug: trial 10 was posted while trial 9 still ran, and "Working on now" showed trial 10 only.
@@ -618,7 +519,7 @@ def test_working_on_now_shows_every_trial_not_finished(pages, site, records, wid
     t9 = rec["campaigns"]["campaigns"][0]
     t9["text"] = "Trial nine's own text."
     t9["labels"]["budget"] = "one round of 120 steps / 120 min"
-    page = _page(pages, width=width, live=(404, rec["tasks"]), records={"campaigns": rec["campaigns"], "results": rec["results"]})
+    page = _page(pages, width=width, live=rec["tasks"], records={"campaigns": rec["campaigns"], "results": rec["results"]})
     page.clock.install()     # time runs as usual; the end moves it on to the page's minute refresh
     page.goto(site + PAGE)
     now = page.locator("[data-p2m-now][data-source=live][data-trial='t8 t9']")
@@ -652,8 +553,8 @@ def test_working_on_now_shows_every_trial_not_finished(pages, site, records, wid
 
 # ---- the gateway's records: numbers, submissions, trials
 
-def _records_page(pages, records, doc=404, campaigns=None, results=None, width=None, path=PAGE, site=""):
-    page = _page(pages, width=width, live=(doc, records["tasks"]),
+def _records_page(pages, records, campaigns=None, results=None, width=None, path=PAGE, site=""):
+    page = _page(pages, width=width, live=records["tasks"],
                  records={"campaigns": records["campaigns"] if campaigns is None else campaigns,
                           "results": records["results"] if results is None else results})
     page.goto(site + path)
@@ -941,7 +842,7 @@ def test_a_closed_section_is_drawn_once_opened_and_stays_live(pages, site, recor
     """A closed trial has no list; opened, "Loading…" holds its place for one line until its data is there, then the
     list. An open trial's list is drawn again with each minute's read (the closed ones are not); every leaf too."""
     rec = json.loads(json.dumps(records))
-    page = _page(pages, live=(404, rec["tasks"]), records={"campaigns": rec["campaigns"], "results": rec["results"]})
+    page = _page(pages, live=rec["tasks"], records={"campaigns": rec["campaigns"], "results": rec["results"]})
     held = []
     page.route("**/science/prove2me/record.json", lambda r: held.append(r))
     page.clock.install()
@@ -1046,7 +947,7 @@ def test_the_build_copy_is_labelled_until_the_first_read(pages, site, records):
     on now" say they are the build's copy, updating, in place of their own time line (the same one line: nothing
     moves), dimmed, and no trial is marked running; then the live lines. When the gateway does not answer, the
     build's own lines say what they are."""
-    page = _page(pages, live=(404, records["tasks"]), records={"campaigns": records["campaigns"], "results": records["results"]})
+    page = _page(pages, live=records["tasks"], records={"campaigns": records["campaigns"], "results": records["results"]})
     held = []
     page.route("**/v1/tasks?*", lambda r: held.append(r))
     page.goto(site + PAGE)
@@ -1148,7 +1049,7 @@ def test_the_record_page_is_not_dimmed_with_javascript(pages, site):
 def test_the_overview_and_theorems_page_label_the_build_copy(pages, site, records, path, line, pending):
     """/science/'s prove2me card (its status, "trial N running" at the build) and the proved theorems page's time line say
     "As of the last build, … · updating…" until the page's first read of the gateway has run, then the live line."""
-    page = _page(pages, live=(404, records["tasks"]), records={"campaigns": records["campaigns"], "results": records["results"]})
+    page = _page(pages, live=records["tasks"], records={"campaigns": records["campaigns"], "results": records["results"]})
     held = []
     page.route("**/v1/projects/prove2me/campaigns?*", lambda r: held.append(r))
     page.goto(site + path)
@@ -1302,7 +1203,7 @@ def test_home_and_science_count_a_leaf_its_in_place_task_proved(pages, site, rec
                             ("/science/", "[data-project=prove2me][data-source=live] [data-number=open] dd", "8 of 29"),
                             (PAGE, "[data-p2m-kpis][data-source=live] [data-kpi=open] dt", "open leaves with an accepted proof, of 29 tried"),
                             (PAGE, "[data-p2m-small]", re.compile(r"^Small numbers: 8 open leaves with an accepted proof so far \(1 more passed our own check without an accepted proof\)\."))):
-        page = _page(pages, live=(404, rec["tasks"]), records={"campaigns": rec["campaigns"], "results": rec["results"]})
+        page = _page(pages, live=rec["tasks"], records={"campaigns": rec["campaigns"], "results": rec["results"]})
         _serve_tasks(page, rec["tasks"])
         page.goto(site + path)
         expect(page.locator(sel)).to_have_text(want)
@@ -1322,7 +1223,7 @@ def test_home_and_science_refresh_every_minute(pages, site, records):
     accepted are 7 proofs (2 of them by reuse); the 8th makes 8."""
     for path, sel in (("/", "[data-home-prove2me][data-source=live] [data-home-p2m-accepted]"),
                       ("/science/", "[data-project=prove2me][data-source=live] [data-number=accepted] dd")):
-        page = _page(pages, live=(404, records["tasks"]), records={"campaigns": records["campaigns"], "results": _pending(records, 7)})
+        page = _page(pages, live=records["tasks"], records={"campaigns": records["campaigns"], "results": _pending(records, 7)})
         page.clock.install()
         page.goto(site + path)
         expect(page.locator(sel)).to_have_text("7")
@@ -1341,7 +1242,7 @@ def test_the_chart_hides_when_nothing_is_accepted_and_comes_back(pages, site, re
     and with its table (the path a page built before any acceptance takes); on the prove2me page, which has a link in
     place of the table (2026-11-29), with that link."""
     head = "[data-home-p2m-accepted]" if path == "/" else "[data-p2m-kpis] [data-kpi=accepted] dd"
-    page = _page(pages, live=(404, records["tasks"]), records={"campaigns": records["campaigns"], "results": _pending(records)})
+    page = _page(pages, live=records["tasks"], records={"campaigns": records["campaigns"], "results": _pending(records)})
     page.clock.install()
     page.goto(site + path)
     fig = page.locator("figure[data-p2m-chart]")
@@ -1394,7 +1295,7 @@ def _st_rows(box):
 
 
 def _status_page(pages, site, records, width=None):
-    page = _page(pages, width=width, live=(404, records["tasks"]), records={"campaigns": records["campaigns"], "results": records["results"]})
+    page = _page(pages, width=width, live=records["tasks"], records={"campaigns": records["campaigns"], "results": records["results"]})
     _serve(page, "**/v1/stats", STATS)
     page.clock.set_fixed_time("2026-11-18T15:00:00Z")  # the fixtures' time: their data is fresh
     page.goto(site + PAGE)
@@ -1576,7 +1477,7 @@ def test_the_rest_of_a_trials_leaves_show_in_place(pages, site, records, width, 
     shows the rest under the first lines, as the same lines, and hides them again; the reader's choice and focus stay
     over the minute's refresh, and the page does not go to the trial's row. At 390 px nothing scrolls sideways."""
     rec = _many_leaves(records)
-    page = _page(pages, width=width, live=(404, rec["tasks"]), records={"campaigns": rec["campaigns"], "results": rec["results"]})
+    page = _page(pages, width=width, live=rec["tasks"], records={"campaigns": rec["campaigns"], "results": rec["results"]})
     page.clock.install()
     page.goto(site + PAGE)
     page.evaluate("t => { document.documentElement.dataset.theme = t }", theme)
@@ -1878,7 +1779,7 @@ def test_a_proof_page_shows_its_tasks_and_who_served_them(pages, site, records, 
     tasks = _served(records, {outline["id"]: [{"name": "ada", "class": "volunteer", "nodes": 1, "requests": 40},
                                               {"name": None, "class": "pilot", "nodes": 1, "requests": 2}],
                               hole["id"]: [{"name": "<b>bad</b>", "class": "volunteer", "nodes": 1, "requests": 9}]})
-    page = _page(pages, width=width, live=(404, tasks), records={"campaigns": records["campaigns"], "results": records["results"]})
+    page = _page(pages, width=width, live=tasks, records={"campaigns": records["campaigns"], "results": records["results"]})
     page.clock.install()
     page.goto(f"{site}{THEOREMS}{PROOF_LEAF}/")
     box = page.locator("[data-th-tasks][data-source=live]")
@@ -1962,7 +1863,7 @@ def test_a_proof_page_lists_every_attempt_on_the_leaf(pages, site, records, widt
     asm = next(t for t in mine if t["role"] == "assembly")
     tasks = _served(records, {outline["id"]: [{"name": "ada", "class": "volunteer", "nodes": 1, "requests": 40}],
                               hole["id"]: [{"name": "<b>bad</b>", "class": "volunteer", "nodes": 1, "requests": 9}]})
-    page = _page(pages, width=width, live=(404, tasks), records={"campaigns": records["campaigns"], "results": records["results"]})
+    page = _page(pages, width=width, live=tasks, records={"campaigns": records["campaigns"], "results": records["results"]})
     page.goto(f"{site}{THEOREMS}{PROOF_LEAF}/")
     box = page.locator("[data-th-attempts][data-source=live]")
     cell = box.locator(f"tr[data-task='{outline['id']}'] td.served")
@@ -2062,7 +1963,7 @@ def test_a_leaf_being_worked_on_is_shown_as_running_and_who_served_shows_live(pa
     outline = next(t for t in mine if t["role"] == "outline" and t["finished_at"])
     tasks = _served(records, {outline["id"]: [{"name": "ada", "class": "volunteer", "nodes": 1, "requests": 7}]})
     assert "ada" not in (DIST / "science/prove2me/theorems" / RUNNING_LEAF / "index.html").read_text().split("<main", 1)[1]
-    page = _page(pages, live=(404, tasks), records={"campaigns": records["campaigns"], "results": records["results"]})
+    page = _page(pages, live=tasks, records={"campaigns": records["campaigns"], "results": records["results"]})
     page.clock.install()
     page.goto(site + LEAF_PAGE.format(RUNNING_LEAF))
     box = page.locator("[data-th-attempts][data-lf-history][data-source=live]")
@@ -2125,7 +2026,7 @@ def test_a_leafs_page_says_when_its_proof_is_accepted_since_the_build(pages, sit
     still = pages(js=False)
     still.goto(site + LEAF_PAGE.format(SPARE_LEAF))
     expect(still.locator("[data-lf-status] [data-lf-state]")).to_have_attribute("data-lf-state", "not_proved")
-    page = _page(pages, live=(404, rec["tasks"]), records={"campaigns": rec["campaigns"], "results": rec["results"]})
+    page = _page(pages, live=rec["tasks"], records={"campaigns": rec["campaigns"], "results": rec["results"]})
     page.goto(site + LEAF_PAGE.format(SPARE_LEAF))
     status = page.locator("[data-lf-status][data-source=live]")
     expect(status.locator("[data-lf-state]")).to_have_attribute("data-lf-state", "accepted")

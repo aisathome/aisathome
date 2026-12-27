@@ -14,7 +14,6 @@ from tests import integration_queue as I
 
 class FakeClient:
     def __init__(self, *a, **k):
-        self.hold_refused = False
         self.given: list[tuple] = []
 
     def list(self, **k):
