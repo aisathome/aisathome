@@ -224,8 +224,13 @@ context and reads across it.
 - **The request.** One `request` like any other (a fresh id, streamed, nothing in the protocol marks it):
   one user message, temperature 0, `enable_thinking` false, no tools, `max_tokens` `answer_tokens` (32).
   The message is notes of random sentences of common English words, drawn afresh for every probe from the
-  system's random source, up to `fill` (0.9) of the context. One sentence, at a random place between 5%
-  and 25% of the notes, gives an access code of 8 random characters; the last sentence asks for it.
+  system's random source, up to `fill` (0.9) of the context. Among them stand five to nine labelled
+  values, each a code of 8 random characters (upper or lower case, its halves joined by a dash, a space or
+  nothing) under a label of its own ("the harbour locker number", "batch id 42", ...), in a sentence drawn
+  from many templates. The last sentence, from several templates too, names one label and asks for its
+  value. That value, the code, stands at a random place between 5% and 25% of the notes; all but two of
+  the others stand in that band as well, so its place does not single it out, and two anywhere. No fixed text marks the code: finding it takes
+  the question's label matched to the sentence that gives it, so it cannot be read out with a pattern.
   Nothing in the prompt comes from a file or a set, so it cannot be cached, precomputed or looked up.
   Early, so that an engine that keeps only the end of a prompt too long for it loses the code; not at the
   very start, which a cut that keeps both ends would keep.
@@ -254,7 +259,8 @@ context and reads across it.
   pilot's own idle clock counts it as work, so the pilot-idle rule above is not touched.
 - **Judging.** **pass**: the engine took the prompt and the answer gives the code back (letters and
   digits, case ignored). **fail**: the engine refused the prompt for its length (`context_length_exceeded`),
-  answered with another error, or the answer lacks the code. **slow**: no text within `deadline_seconds`,
+  answered with another error, or the answer lacks the code or gives another label's code (beside it
+  too, so that an answer listing every code fails). **slow**: no text within `deadline_seconds`,
   or the node's engine timed out before its first token: neither a pass nor a fail. Each judged probe
   records the prompt's tokens (the gateway's count), the node's own count (from its `done`), where the
   code stood, and the prefill: the gateway's time from sending to the first text (network and node agent
