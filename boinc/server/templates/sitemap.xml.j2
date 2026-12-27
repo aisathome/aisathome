@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0
+     The public pages of the AIs@home BOINC project, those that project.inc's aihome_seo_pages() describes.
+     The project's robots.txt names it. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<url><loc>{{ master_url }}</loc></url>
+<url><loc>{{ master_url }}about.php</loc></url>
+{% if boinc_credit_page_approved %}
+<url><loc>{{ master_url }}credit.php</loc></url>
+{% endif %}
+<url><loc>{{ master_url }}info.php</loc></url>
+<url><loc>{{ master_url }}server_status.php</loc></url>
+<url><loc>{{ master_url }}stats.php</loc></url>
+</urlset>

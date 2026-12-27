@@ -1,0 +1,33 @@
+<!-- SPDX-License-Identifier: Apache-2.0
+     The project's platforms and apps, read by BOINC's bin/xadd (adds what is missing, never removes). The pilot,
+     as two apps, one per tier: pilot for 24 GB cards and more, pilot_std for 16 GB cards. Staging has its own
+     two (boinc/README.md, "Files": "The gateway is the app version's"): an app version's signed
+     job.xml names its gateway and a work unit picks its app, never its app version, so the staging bridge's
+     tiers name pilot_staging and pilot_std_staging (the bridge's tier_apps), and staging and
+     production never share an app. Same plan classes (plan_class_spec.xml is by name, not by app). -->
+<boinc>
+    <platform>
+        <name>x86_64-pc-linux-gnu</name>
+        <user_friendly_name>Linux running on an AMD x86_64 or Intel EM64T CPU</user_friendly_name>
+    </platform>
+    <platform>
+        <name>windows_x86_64</name>
+        <user_friendly_name>Microsoft Windows running on an AMD x86_64 or Intel EM64T CPU</user_friendly_name>
+    </platform>
+    <app>
+        <name>pilot</name>
+        <user_friendly_name>AIs@home pilot</user_friendly_name>
+    </app>
+    <app>
+        <name>pilot_std</name>
+        <user_friendly_name>AIs@home pilot (16 GB cards)</user_friendly_name>
+    </app>
+    <app>
+        <name>pilot_staging</name>
+        <user_friendly_name>AIs@home pilot (staging)</user_friendly_name>
+    </app>
+    <app>
+        <name>pilot_std_staging</name>
+        <user_friendly_name>AIs@home pilot (staging, 16 GB cards)</user_friendly_name>
+    </app>
+</boinc>

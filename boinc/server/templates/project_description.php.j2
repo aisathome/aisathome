@@ -1,0 +1,46 @@
+<?php
+// SPDX-License-Identifier: Apache-2.0
+// The front page's project description; the stock index.php wraps it in <p>...</p> and adds the Join
+// button below. Only what is true today; the requirements, the chat sentence and the status follow
+// about.php.j2 and the same switches.
+?>
+AIs@home runs open-weight AI models on GPUs that volunteers contribute, so that AI does not have
+to go through a handful of big companies.
+</p><p>
+On this BOINC project your client runs a <b>pilot</b> (a BOINC task): a task of up to 4 hours that
+loads an open model (Qwen3.8 27B) on your GPU and serves it to the AIs@home network. Today
+the work is science: an AI model attempting proofs of research theorems on
+<a href="{{ site_url }}/science/prove2me/">prove2me</a>, where every proof is checked by machine
+(Lean); every submission and prove2me's verdict on it are on the
+<a href="{{ site_url }}/science/prove2me/">results page</a>.
+{% if boinc_pilot_chat_optin %}
+Pilots serve science only unless their volunteer also allows chat and API requests on aisathome.org;
+those are hardened, not confidential.
+{% else %}
+Pilots serve science only.
+{% endif %}
+</p><p>
+You need an NVIDIA GPU with 16 GB or more (RTX 30, 40 or 50 series class) or an AMD card with 16 GB or more, on
+64-bit Windows 10 or 11 or 64-bit Linux (Ubuntu 22.04, Debian 12 or newer). AMD cards are supported since app
+version 1.13; that is new, and not confirmed on Windows yet. See
+<a href="about.php#requirements">Requirements</a>.
+</p><p>
+{% if boinc_invite_required %}
+<b>Status: invitation-only alpha.</b> Joining needs an invitation{% if not boinc_bridge_prod_enabled %},
+and work units are still made by hand for testing{% endif %}: <a href="about.php#join">how to join</a>.
+{% else %}
+<b>Status: alpha.</b> Anyone can join{% if not boinc_bridge_prod_enabled %}; work units are still made by hand
+for testing{% endif %}: <a href="about.php#join">how to join</a>.
+{% endif %}
+Non-commercial, open source, no token.
+</p>
+<ul>
+<li><a href="about.php">About this project</a>: requirements, how to join, what your GPU does, credit, FAQ, accounts</li>
+<li><a href="{{ site_url }}">{{ site_url | regex_replace("^https://", "") }}</a>: the project's main site and the science results</li>
+{% if boinc_forums_enabled %}
+<li>Questions, credit and settings: the <a href="forum_index.php">message boards</a></li>
+{% endif %}
+<li><a href="info.php">Rules and policies</a> &middot; <a href="server_status.php">Server status</a></li>
+<li>Contact: <a href="mailto:{{ boinc_contact_email }}">{{ boinc_contact_email }}</a></li>
+</ul>
+<p>

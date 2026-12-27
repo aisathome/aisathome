@@ -1,0 +1,122 @@
+<?php
+// SPDX-License-Identifier: Apache-2.0
+// "Credit": how credit is computed, when it is final, the caps, the measured credit per GPU-hour and how it
+// compares. A draft: installed only once its text is approved (boinc_credit_page_approved).
+// Sources (keep the numbers in step with them):
+//   - the rules: docs/credit.md (per token, counted by the gateway; pilots: same formula, caps, the hold,
+//     withheld, idle earns nothing) and the hold's length here, 6 hours (the BOINC connector's setting);
+//   - the caps: the gateway's connector defaults (gateway/connector.go: max_credit_per_pilot 150,000,
+//     max_credit_per_account_day 1,800,000; the BOINC connector sets neither) and the bridge's
+//     max_granted_credit (150000);
+//   - the measurement: the gateway's public /v1/stats, read once: 1,923,401 output, 4,020,758 new prompt and 75,248,584 cached prompt tokens in 48,355 node-seconds
+//     on RTX 3090s = 384,745 credit in 13.43 GPU-hours = 28,644 an hour, "about 28,600". docs/credit.md and
+//     connector.go say "about 28,750" for the same measurement: 385,000 / 13.4, rounded twice. 28,600 is right;
+//   - the comparison: Kessler@home's credit FAQ (forum thread 4: "roughly 740 credits per hour for one CPU core")
+//     and bitBOINC's Gridcoin briefing (Mnemosyne, a four-hour service task, a flat 25,000); Einstein@Home and
+//     PrimeGrid as reported by their volunteers, not measured by us.
+
+require_once("../inc/util.inc");
+
+check_get_args(array());
+
+page_head("Credit");
+?>
+<div class="aihome-about">
+
+<p class="lead">Credit on AIs@home counts the work your GPU does for others: the tokens your pilot computes, counted
+by our gateway. It is recognition in BOINC's unit, not money. There is no token.</p>
+
+<ul class="aihome-toc">
+<li><a href="#formula">How it is computed</a></li>
+<li><a href="#final">When it is final</a></li>
+<li><a href="#nothing">What earns nothing</a></li>
+<li><a href="#caps">Caps</a></li>
+<li><a href="#measured">What a busy GPU earns</a></li>
+<li><a href="#compare">How it compares</a></li>
+</ul>
+
+<h2 id="formula">How it is computed</h2>
+
+<p>Per token, as the gateway counts it, never as your machine reports it:</p>
+
+<table class="table table-condensed" style="width:auto">
+<tr><th>Per token</th><th style="text-align:right">Credit</th></tr>
+<tr><td>output (generated: text, reasoning, tool calls)</td><td style="text-align:right">0.125</td></tr>
+<tr><td>new prompt token</td><td style="text-align:right">0.0125</td></tr>
+<tr><td>cached prompt token</td><td style="text-align:right">0.00125</td></tr>
+</table>
+
+<p>The rate is anchored to BOINC's cobblestone (one credit is 1/200 of a day at one GFLOPS, 432 billion
+operations): one output token of a 27-billion-parameter model is about 54 billion operations, so 0.125 credit.
+Reading a prompt costs much less per token than writing an answer, and a prompt the model has already read
+(cached) less again. The gateway decides what counts as cached, not the node.</p>
+
+<p>The same rates apply on every card, 24 GB or 16 GB, and to every kind of work a pilot serves.</p>
+
+<h2 id="final">When it is final</h2>
+
+<p>A pilot's credit becomes final <b>6 hours after the task ends</b>. Until then BOINC shows the task as pending
+("waiting for validation"); it is not lost. During those 6 hours the credit can still be withheld, for example
+when one of the gateway's guards held the pilot; withheld credit is 0.</p>
+
+<h2 id="nothing">What earns nothing</h2>
+
+<ul>
+<li>Idle time: a pilot that waits for requests earns nothing while it waits, and gives the GPU back after
+30 minutes without one.</li>
+<li>Answers to your own account.</li>
+<li>Failed or blocked answers, and output that never reached the person or program that asked.</li>
+<li>Answers that fail the gateway's checks, once those are enforced (for example, an answer written faster than
+any GPU can).</li>
+</ul>
+
+<p>So two identical cards can earn different amounts on the same day: requests go to free pilots at random, by
+capacity.</p>
+
+<h2 id="caps">Caps</h2>
+
+<ul>
+<li><b>150,000 per task</b> (one pilot, up to 4 hours).</li>
+<li><b>1,800,000 per account per day</b> (UTC), over all its pilots.</li>
+</ul>
+
+<p>Both are about 1.3 times what the measurement below gives for a pilot busy its whole 4 hours, and for two GPUs
+busy all day. They will be adjusted once pilots on volunteers' cards have been measured, and announced first.</p>
+
+<h2 id="measured">What a busy GPU earns</h2>
+
+<p><b>About 28,600 credit per hour on an RTX 3090 while it serves</b>, measured on 18 November 2026 on our own
+science traffic: 1.92 million output, 4.02 million new prompt and 75.2 million cached prompt tokens in 13.4
+GPU-hours. A pilot busy for its whole 4 hours earns about 115,000 at that rate; a 3090 busy all day, about 690,000.</p>
+
+<p>This is one measurement, on our own cards. Other work has a different mix of tokens, and RTX 4090 and 16 GB
+cards are not measured yet. We will publish longer measurements on more cards as pilots run.</p>
+
+<h2 id="compare">How it compares</h2>
+
+<table class="table table-condensed">
+<tr><th>Project</th><th>Credit</th><th>Source</th></tr>
+<tr><td>AIs@home, RTX 3090 while serving</td><td>about 28,600 per GPU-hour</td><td>our measurement, above</td></tr>
+<tr><td>Kessler@home</td><td>about 740 per CPU-core hour, the same per task on CPU and GPU</td><td>its credit
+FAQ</td></tr>
+<tr><td>BitBOINC, Mnemosyne (a four-hour service task, like a pilot)</td><td>25,000 per task</td><td>its Gridcoin
+briefing</td></tr>
+<tr><td>Einstein@Home, RTX 3090 all day</td><td>about 2.1 million per day</td><td>reported by volunteers, not
+measured by us</td></tr>
+<tr><td>PrimeGrid GPU apps, RTX 3090 all day</td><td>0.75 to 1.6 million per day</td><td>reported by volunteers,
+not measured by us</td></tr>
+</table>
+
+<p>The rates are not directly comparable: most projects credit a task that keeps the GPU busy from start to end,
+while a pilot earns only for what it serves. We keep the rate anchored to the cobblestone rather than scale it to
+match other projects, and any change to the rates or caps is announced in advance on the
+{% if boinc_forums_enabled %}<a href="forum_index.php">News board</a>{% else %}news{% endif %}.</p>
+
+<p>The full rules: <a href="{{ site_url }}/node/credit/">{{ site_url | regex_replace("^https://", "") }}/node/credit</a>.
+Questions: {% if boinc_forums_enabled %}"Number crunching" on the <a href="forum_index.php">message boards</a>, or {% endif %}<a
+href="mailto:{{ boinc_contact_email }}">{{ boinc_contact_email }}</a>.</p>
+
+</div>
+<?php
+page_tail();
+?>

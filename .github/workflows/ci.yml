@@ -453,11 +453,39 @@ jobs:
         if: ${{ failure() }}
         run: tail -n +1 "$RUNNER_TEMP"/wrapper-tests/*.log || true
 
+  boinc-server:
+    # boinc/server: the BOINC project's own server files (PHP hooks, templates, plan classes, the
+    # scheduler patch, the host's Python helpers), offline (boinc/server/tests). The PHP runs in the
+    # project's pinned PHP image; the scheduler patch is compiled against BOINC's source at the
+    # server release the project runs (the validator job's commit), with the rest of the scheduler
+    # stood in for.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: BOINC's source at server release 1.6.3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: BOINC/boinc
+          ref: 351ad42a102c2bbe70e33f7aa44c23ac6ac3db9c
+          path: boinc-src
+          persist-credentials: false
+      - name: pytest and Jinja2, pinned
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r boinc/server/tests/requirements.txt
+      - name: the BOINC server files' tests
+        env:
+          BOINC_SRC: ${{ github.workspace }}/boinc-src
+        run: '"$RUNNER_TEMP/venv/bin/python" -m pytest -q boinc/server/tests'
+
   check:
     # The required status check: green only when every Linux check above is green (a failed
     # or skipped job counts as a failure here).
     if: ${{ always() }}
-    needs: [lint, test, scripts, e2e, browser, validator, wrapper]
+    needs: [lint, test, scripts, e2e, browser, validator, wrapper, boinc-server]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -465,7 +493,7 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "lint, test, scripts, e2e, browser, validator, wrapper: $RESULTS"
+          echo "lint, test, scripts, e2e, browser, validator, wrapper, boinc-server: $RESULTS"
           for r in $RESULTS; do [ "$r" = success ] || exit 1; done
 
   windows:
