@@ -134,6 +134,22 @@ func TestPins(t *testing.T) {
 	if strings.Join(names, " ") != "llama-b12774-bin-win-cuda-12.4-x64.zip cudart-llama-bin-win-cuda-12.4-x64.zip" {
 		t.Errorf("files %v", names)
 	}
+	// The Muse family's builds: release b13681, every archive of that release pinned.
+	for _, name := range []string{"muse-linux-cuda", "muse-windows-cuda", "muse-linux-vulkan", "muse-windows-vulkan"} {
+		b, ok := builds[name]
+		if !ok || b.Tag != "b13681" || b.Commit != "1d113fe07aaf9ab8cd2348b386df10c6df711374" || len(b.Files) == 0 {
+			t.Fatalf("%s: %+v", name, b)
+		}
+		for _, f := range b.Files {
+			if !strings.HasPrefix(f.URL, "https://github.com/ggml-org/llama.cpp/releases/download/b13681/") || len(f.SHA256) != 64 || f.Size <= 0 {
+				t.Errorf("%s: bad pin %+v", name, f)
+			}
+		}
+	}
+	if f := builds["muse-linux-cuda"].Files; len(f) != 2 || f[0].File() != "llama-b13681-bin-ubuntu-cuda-12.8-x64.tar.gz" ||
+		f[1].File() != "cudart-llama-b13681-bin-ubuntu-cuda-12.8-x64.tar.gz" {
+		t.Errorf("muse-linux-cuda files %+v", f)
+	}
 	if smokeModel.File() != "Qwen3.5-0.8B-Q4_0.gguf" || len(smokeModel.SHA256) != 64 || smokeModel.Size <= 0 {
 		t.Errorf("smoke model %+v", smokeModel)
 	}

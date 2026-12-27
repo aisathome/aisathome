@@ -1,5 +1,6 @@
 // Command fetch-llama downloads a pinned upstream llama.cpp build (-build: windows-cuda, the
-// default, the Windows node's; linux-vulkan or windows-vulkan, for AMD cards), checks each file's
+// default, the Windows node's; linux-vulkan or windows-vulkan, for AMD cards; muse-*, the Muse
+// model family's newer release, for a developer's node), checks each file's
 // size and SHA-256, and unpacks them into one folder: llama-server beside its libraries. CI runs
 // it; the installer and the engine bundles ship the result (the node itself never downloads code).
 // It runs on any platform.
@@ -51,10 +52,19 @@ var builds = map[string]setup.LlamaBuild{
 	"windows-cuda":   setup.WindowsLlama,
 	"windows-vulkan": setup.WindowsVulkanLlama,
 	"linux-vulkan":   setup.LinuxVulkanLlama,
+	// The Muse model family's engine (llama.cpp b13681), for a node whose engine.model_family is
+	// muse; no installer ships these yet.
+	"muse-linux-cuda":     setup.MuseLinuxLlama,
+	"muse-windows-cuda":   setup.MuseWindowsLlama,
+	"muse-linux-vulkan":   setup.MuseLinuxVulkanLlama,
+	"muse-windows-vulkan": setup.MuseWindowsVulkanLlama,
 }
 
+// buildNames is the -build values, for messages.
+const buildNames = "windows-cuda, windows-vulkan, linux-vulkan, muse-linux-cuda, muse-windows-cuda, muse-linux-vulkan or muse-windows-vulkan"
+
 func main() {
-	name := flag.String("build", "windows-cuda", "which build: windows-cuda, windows-vulkan or linux-vulkan")
+	name := flag.String("build", "windows-cuda", "which build: "+buildNames)
 	out := flag.String("out", "", "output folder")
 	withModel := flag.Bool("smoke-model", false, "also fetch the small test model")
 	info := flag.Bool("info", false, "print the pinned build (key=value lines) and exit")
@@ -65,7 +75,7 @@ func main() {
 		return
 	}
 	if !known || *out == "" || flag.NArg() > 0 {
-		fmt.Fprintln(os.Stderr, "usage: fetch-llama [-build windows-cuda|windows-vulkan|linux-vulkan] -out <dir> [-smoke-model] | -info")
+		fmt.Fprintln(os.Stderr, "usage: fetch-llama [-build B] -out <dir> [-smoke-model] | -info\n  B: "+buildNames)
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)

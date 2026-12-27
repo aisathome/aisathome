@@ -9,7 +9,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -49,15 +51,17 @@ func CacheRAMFor(totalMiB int) int {
 	return min(totalMiB/2, CacheRAMMaxMiB)
 }
 
-// EngineRoles are the roles the node's model entry announces (the Linux installer's node.json, written by config preflight).
+// EngineRoles are the roles the default family's model entry announces (the Linux installer's
+// node.json, written by config preflight); each tier's are its Roles.
 var EngineRoles = []string{"deep", "agent"}
 
 // EngineSettings is one llama-server command: the tier's settings plus where the program and
 // the model file are. The zero value is not usable; start from Tier.Engine.
 type EngineSettings struct {
-	Exe                    string // llama-server (llama-server.exe on Windows)
-	Model                  string // the GGUF file
-	Alias                  string // the model name it answers under (--alias)
+	Exe                    string   // llama-server (llama-server.exe on Windows)
+	Model                  string   // the GGUF file
+	Alias                  string   // the model name it answers under (--alias)
+	Roles                  []string // the roles its model entry announces (nil: EngineRoles)
 	Host                   string
 	Port                   int
 	Slots                  int    // parallel requests (-np)
@@ -99,14 +103,19 @@ func (e EngineSettings) WithSpec(d Drafter, draft string) EngineSettings {
 }
 
 // Engine is the tier's llama-server command with the program at exe and the model at model,
-// with the prompt cache for this machine's RAM.
+// with the prompt cache for this machine's RAM. A tier with its own drafter (Draft) speculates
+// with it, the draft file beside the model under its own name (WithSpec replaces the path).
 func (t Tier) Engine(exe, model string) EngineSettings {
-	return EngineSettings{
-		Exe: exe, Model: model, Alias: t.Alias, Host: EngineHost, Port: EnginePort,
+	e := EngineSettings{
+		Exe: exe, Model: model, Alias: t.Alias, Roles: slices.Clone(t.Roles), Host: EngineHost, Port: EnginePort,
 		Slots: EngineSlots, CtxPerSlot: t.Ctx, KV: t.KV,
 		ReasoningBudget: ReasoningBudget, ReasoningBudgetMessage: ReasoningBudgetMessage,
 		CacheRAMMiB: CacheRAMFor(SystemRAMMiB()),
 	}
+	if t.Draft != nil {
+		e = e.WithSpec(*t.Draft, filepath.Join(filepath.Dir(model), t.Draft.Model.File()))
+	}
+	return e
 }
 
 var reAlias = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -233,7 +242,11 @@ func (e EngineSettings) Client() *http.Client {
 
 // ModelInfo is the node's model entry for the gateway, as install.sh's gen_node_config writes it.
 func (e EngineSettings) ModelInfo() protocol.ModelInfo {
-	return protocol.ModelInfo{Name: e.Alias, Roles: append([]string(nil), EngineRoles...), Slots: e.Slots, Ctx: e.CtxPerSlot}
+	roles := e.Roles
+	if len(roles) == 0 {
+		roles = EngineRoles
+	}
+	return protocol.ModelInfo{Name: e.Alias, Roles: slices.Clone(roles), Slots: e.Slots, Ctx: e.CtxPerSlot}
 }
 
 // Preset is the label the local UI shows for these settings, as install.sh's AISATHOME_PRESET:

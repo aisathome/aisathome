@@ -31,13 +31,29 @@ func engineSettings(cfg *node.Config, layout node.Layout, exeDir string) (*setup
 	if ec == nil {
 		return nil, nil
 	}
-	tier, ok := setup.TierByName(ec.Tier)
-	if !ok {
-		var names []string
-		for _, t := range setup.Tiers {
-			names = append(names, t.Name)
+	fam, err := setup.NormFamily(ec.ModelFamily)
+	if err != nil {
+		return nil, fmt.Errorf("engine.model_family: %w", err)
+	}
+	var tier setup.Tier
+	if ec.Tier != "" || fam == setup.FamilyQwen {
+		var ok bool
+		if tier, ok = setup.TierByNameIn(fam, ec.Tier); !ok {
+			var names []string
+			for _, t := range setup.FamilyTiers(fam) {
+				names = append(names, t.Name)
+			}
+			msg := fmt.Sprintf("engine.tier %q: must be %s", ec.Tier, strings.Join(names, " or "))
+			for _, t := range setup.AllTiers {
+				if t.Name == ec.Tier {
+					msg += fmt.Sprintf(" (%s is a tier of the %s family: set engine.model_family to %s)", t.Name, t.Family, t.Family)
+				}
+			}
+			if fam == setup.FamilyQwen {
+				return nil, errors.New(msg)
+			}
+			return nil, errors.New(msg + ", or empty for the largest that fits the card")
 		}
-		return nil, fmt.Errorf("engine.tier %q: must be %s", ec.Tier, strings.Join(names, " or "))
 	}
 	if cfg.Upstream != "" || len(cfg.Models) > 0 {
 		return nil, errors.New(`with "engine", leave "upstream" and "models" out: the engine's tier sets them`)
@@ -63,14 +79,69 @@ func engineSettings(cfg *node.Config, layout node.Layout, exeDir string) (*setup
 	if model == "" {
 		return nil, errors.New(`engine.model: no default model file on this platform; set it`)
 	}
-	s := tier.Engine(exe, model)
-	if ec.Speculation != "" {
-		build := engineBuild(exe)
-		if ec.LlamaServer == "" && runtime.GOOS == "windows" {
-			// The engine the installer ships beside the agent: the pinned upstream release.
-			build, _ = setup.LlamaBuildNumber(setup.WindowsLlama.Tag)
+	pin := "" // a family other than qwen: the card its checks read, when nothing else names one
+	if fam != setup.FamilyQwen {
+		// A family other than the default: the card picks the tier when node.json does not, and
+		// must have the tier's free memory (its drafter included); the engine must be a build
+		// the family's files run on, and the model the tier's pinned file.
+		g, err := engineCard(ec, "engine.model_family "+string(fam))
+		if err != nil {
+			return nil, err
 		}
-		d, on, err := tier.SpecFor(ec.Speculation, build)
+		if tier.Name == "" {
+			var ok bool
+			if tier, ok = setup.TierForTotalIn(fam, g.TotalMiB); !ok {
+				small := setup.FamilyTiers(fam)[0]
+				return nil, fmt.Errorf("engine.model_family %s: GPU %d (%s) has %d MiB of memory; the family's smallest tier, %s, needs %d",
+					fam, g.Index, g.Name, g.TotalMiB, small.Name, small.MinTotalMiB)
+			}
+		}
+		if g.TotalMiB < tier.MinTotalMiB {
+			return nil, fmt.Errorf("engine.model_family %s: GPU %d (%s) has %d MiB of memory; the %s tier needs a card of %d MiB (leave engine.tier empty for the largest tier that fits)",
+				fam, g.Index, g.Name, g.TotalMiB, tier.Name, tier.MinTotalMiB)
+		}
+		if g.FreeMiB < tier.MinFreeMiB {
+			return nil, fmt.Errorf("engine.model_family %s: GPU %d (%s) has %d MiB free; the %s tier needs %d MiB free. Close programs that use the GPU",
+				fam, g.Index, g.Name, g.FreeMiB, tier.Name, tier.MinFreeMiB)
+		}
+		if need := setup.Families[fam].MinLlamaBuild; need > 0 {
+			if build := llamaBuild(ec, exe); build < need {
+				have := "an unknown llama.cpp build"
+				if build > 0 {
+					have = fmt.Sprintf("llama.cpp b%d", build)
+				}
+				return nil, fmt.Errorf("engine.model_family %s needs llama.cpp b%d or newer; the engine %s is %s. Fetch one (go run ./node/packaging/windows/fetch-llama -build muse-linux-cuda -out DIR) and set engine.llama_server to its llama-server",
+					fam, need, exe, have)
+			}
+		}
+		if _, set := os.LookupEnv("CUDA_VISIBLE_DEVICES"); ec.CUDADevice == "" && !set {
+			// The checks read this card only: the engine must not spread onto the others.
+			pin = g.UUID
+		}
+		if n, err := fileSize(model); err != nil || n != tier.Model.Size {
+			return nil, fmt.Errorf("engine.model: %s is missing or not the %s tier's pinned file (%d bytes, sha256 %s); fetch it with: aisathome-node fetch-model -tier %s -dir %s",
+				model, tier.Name, tier.Model.Size, tier.Model.SHA256, tier.Name, filepath.Dir(model))
+		}
+	}
+	s := tier.Engine(exe, model)
+	if d := tier.Draft; d != nil {
+		// The tier's own drafter is always on: the node's speculation setting does not apply.
+		if m, err := setup.NormSpec(ec.Speculation); err != nil || m != setup.SpecOff {
+			return nil, fmt.Errorf("engine.speculation: the %s tier always speculates with its own drafter (%s); leave speculation out", tier.Name, d.SpecType)
+		}
+		draft := s.Draft
+		if ec.DraftModel != "" {
+			if draft, err = filepath.Abs(ec.DraftModel); err != nil {
+				return nil, fmt.Errorf("engine: %w", err)
+			}
+		}
+		if n, err := fileSize(draft); err != nil || n != d.Model.Size {
+			return nil, fmt.Errorf("engine.draft_model: %s is missing or not the %s tier's pinned draft model (%d bytes, sha256 %s); fetch it with: aisathome-node fetch-model -tier %s -dir %s",
+				draft, tier.Name, d.Model.Size, d.Model.SHA256, tier.Name, filepath.Dir(draft))
+		}
+		s = s.WithSpec(*d, draft)
+	} else if ec.Speculation != "" {
+		d, on, err := tier.SpecFor(ec.Speculation, llamaBuild(ec, exe))
 		if err != nil {
 			return nil, fmt.Errorf("engine.speculation: %w", err)
 		}
@@ -89,20 +160,9 @@ func engineSettings(cfg *node.Config, layout node.Layout, exeDir string) (*setup
 			}
 			// The drafter needs room on the card beyond the tier's (Linux: install.sh's pick_spec).
 			// The node's own engine is not running yet, so the card's free memory is all there is.
-			// The card is the engine's: cuda_device (it replaces CUDA_VISIBLE_DEVICES in the
-			// engine's environment), else the first one CUDA_VISIBLE_DEVICES lets it see.
-			device, from := ec.CUDADevice, "engine.cuda_device"
-			if v, set := os.LookupEnv("CUDA_VISIBLE_DEVICES"); device == "" && set {
-				if device, from = visibleDevice(v), "CUDA_VISIBLE_DEVICES"; device == "" {
-					return nil, fmt.Errorf("engine.speculation %s: CUDA_VISIBLE_DEVICES=%q leaves the engine no GPU; set engine.cuda_device or fix the variable", d.Mode, v)
-				}
-			}
-			g, err := engineGPU(device)
+			g, err := engineCard(ec, "engine.speculation "+d.Mode)
 			if err != nil {
-				if device != "" {
-					err = fmt.Errorf("%w (%s)", err, from)
-				}
-				return nil, fmt.Errorf("engine.speculation %s: cannot read the GPU's free memory to check that the draft model fits: %w", d.Mode, err)
+				return nil, err
 			}
 			if need := tier.MinFree(d); g.FreeMiB < need {
 				return nil, fmt.Errorf("engine.speculation %s: GPU %d (%s) has %d MiB free; the %s tier with %s needs %d MiB free (%d without it). Close programs that use the GPU, or set speculation off",
@@ -112,6 +172,9 @@ func engineSettings(cfg *node.Config, layout node.Layout, exeDir string) (*setup
 		}
 	}
 	s.CUDADevice = ec.CUDADevice
+	if pin != "" {
+		s.CUDADevice = pin
+	}
 	if ec.Port != 0 {
 		s.Port = ec.Port
 	}
@@ -124,6 +187,47 @@ func engineSettings(cfg *node.Config, layout node.Layout, exeDir string) (*setup
 		cfg.Preset = s.Preset(tier.Name)
 	}
 	return &s, nil
+}
+
+// llamaBuild is the llama.cpp build number of the engine node.json runs: on Windows the default one
+// (no llama_server) is the installer's pinned upstream release, else engineBuild's reading of exe.
+func llamaBuild(ec *node.EngineConfig, exe string) int {
+	if ec.LlamaServer == "" && runtime.GOOS == "windows" {
+		build, _ := setup.LlamaBuildNumber(setup.WindowsLlama.Tag)
+		return build
+	}
+	return engineBuild(exe)
+}
+
+// engineCard is the card the engine will run on, as nvidia-smi reports it now, for a check that
+// needs its memory (what names the check, for messages). The card is the engine's: cuda_device
+// (it replaces CUDA_VISIBLE_DEVICES in the engine's environment), else the first one
+// CUDA_VISIBLE_DEVICES lets it see, else the largest.
+func engineCard(ec *node.EngineConfig, what string) (setup.GPU, error) {
+	device, from := ec.CUDADevice, "engine.cuda_device"
+	if v, set := os.LookupEnv("CUDA_VISIBLE_DEVICES"); device == "" && set {
+		if device, from = visibleDevice(v), "CUDA_VISIBLE_DEVICES"; device == "" {
+			return setup.GPU{}, fmt.Errorf("%s: CUDA_VISIBLE_DEVICES=%q leaves the engine no GPU; set engine.cuda_device or fix the variable", what, v)
+		}
+	}
+	g, err := engineGPU(device)
+	if err != nil {
+		if device != "" {
+			err = fmt.Errorf("%w (%s)", err, from)
+		}
+		return setup.GPU{}, fmt.Errorf("%s: cannot read the GPU's free memory to check that the model fits: %w", what, err)
+	}
+	return g, nil
+}
+
+// fileSize is the size of the file at path. A variable for tests: the Muse files are 2 to 16 GB, and
+// a file extended by Truncate is not sparse on Windows.
+var fileSize = func(path string) (int64, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0, err
+	}
+	return fi.Size(), nil
 }
 
 // engineBuild is the llama.cpp build number of the llama-server at exe: a Linux bundle's

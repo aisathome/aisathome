@@ -213,3 +213,71 @@ func TestEngineSocket(t *testing.T) {
 		t.Error("a TCP engine does not use the default transport")
 	}
 }
+
+// The default family's commands, written out in full: the families must not change a flag, the
+// model name or the roles of either Qwen tier.
+func TestQwenEngineUnchanged(t *testing.T) {
+	cache := strconv.Itoa(CacheRAMFor(SystemRAMMiB()))
+	for _, c := range []struct{ tier, alias, ctx string }{
+		{"standard", "qwen3.8-27b-q3", "81920"},
+		{"big", "qwen3.8-27b", "196608"},
+	} {
+		tr, ok := TierByName(c.tier)
+		if !ok {
+			t.Fatalf("no %s tier", c.tier)
+		}
+		e := tr.Engine("/opt/llama-server", "/m/model.gguf")
+		want := []string{
+			"-m", "/m/model.gguf", "--alias", c.alias,
+			"--host", "127.0.0.1", "--port", "8000", "-ngl", "all", "-fa", "on",
+			"-np", "1", "--kv-unified-per-slot", c.ctx,
+			"--reasoning-budget", "8192",
+			"--reasoning-budget-message", "(Thinking budget reached; answering now.)", "--no-reasoning-preserve",
+			"-ctk", "q4_0", "-ctv", "q4_0", "--cache-prompt", "--cache-ram", cache, "--metrics",
+		}
+		if got := e.Args(); !slices.Equal(got, want) {
+			t.Errorf("%s:\n got %q\nwant %q", c.tier, got, want)
+		}
+		m := e.ModelInfo()
+		if m.Name != c.alias || !slices.Equal(m.Roles, []string{"deep", "agent"}) || strconv.Itoa(m.Ctx) != c.ctx || m.Slots != 1 {
+			t.Errorf("%s: model entry %+v", c.tier, m)
+		}
+		if p := e.Preset(c.tier); p != c.tier+": 1 x "+c.ctx+" tokens, KV q4_0" {
+			t.Errorf("%s: preset %q", c.tier, p)
+		}
+	}
+}
+
+// A Muse tier: its own model name, KV q8_0, the agent-muse role only; muse-big always drafts with
+// its DFlash file, beside the model by default.
+func TestMuseEngine(t *testing.T) {
+	big, _ := TierByNameIn(FamilyMuse, "muse-big")
+	e := big.Engine("/opt/llama-server", filepath.FromSlash("/m/model.gguf"))
+	if err := e.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	args := e.Args()
+	draft := filepath.Join(filepath.FromSlash("/m"), "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+	for _, want := range [][]string{
+		{"--alias", "muse-glimmer-1.5-30b"}, {"--kv-unified-per-slot", "196608"}, {"-ctk", "q8_0"}, {"-ctv", "q8_0"},
+		{"--spec-type", "draft-dflash"}, {"-md", draft}, {"--spec-draft-n-max", "7"}, {"-fa", "on"},
+	} {
+		i := slices.Index(args, want[0])
+		if i < 0 || i+1 >= len(args) || args[i+1] != want[1] {
+			t.Errorf("%s: want %q in %q", want[0], want[1], args)
+		}
+	}
+	if m := e.ModelInfo(); m.Name != "muse-glimmer-1.5-30b" || !slices.Equal(m.Roles, []string{"agent-muse"}) || m.Ctx != 196608 {
+		t.Errorf("model entry %+v", m)
+	}
+	if p := e.Preset("muse-big"); p != "muse-big: 1 x 196608 tokens, KV q8_0, speculation dflash" {
+		t.Errorf("preset %q", p)
+	}
+	for _, name := range []string{"muse-std", "muse-small"} {
+		tr, _ := TierByNameIn(FamilyMuse, name)
+		e := tr.Engine("x", "y")
+		if slices.Contains(e.Args(), "--spec-type") || e.KV != "q8_0" || !slices.Equal(e.ModelInfo().Roles, []string{"agent-muse"}) {
+			t.Errorf("%s: %q", name, e.Args())
+		}
+	}
+}
