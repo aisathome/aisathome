@@ -23,6 +23,7 @@ gateway is BOINC-specific beyond the configuration.
   "chat_headroom": 0,
   "sessions_per_slot": 2,
   "unsent_buffer": 2,
+  "reach_headroom": 7,
   "max_credit_per_pilot": 150000,
   "max_credit_per_account_day": 1800000,
   "hold_hours": 72,
@@ -55,6 +56,7 @@ gateway is BOINC-specific beyond the configuration.
 | `sessions_per_slot_mode` | `configured` (default): the demand and `reach` count `sessions_per_slot` as set. `measured`: they count the sessions per slot the gateway measures, times `target_utilisation` ("Sessions per slot, measured" below). The demand answer and the log have both modes' numbers either way. |
 | `target_utilisation` | In measured mode, the share of the time a slot should be busy: pilots are asked for so that the slots run at it (0.5 to 1; default 0.85). |
 | `unsent_buffer` | Created pilots no machine has taken yet, at most (default 2). |
+| `reach_headroom` | The pilot slots a runner pool is sized for beyond the pilots machines have taken (default 7; counted as at least `unsent_buffer`): `now.reach` of `GET /v1/stats/pressure` counts the pilots on their way and this many of those that can still come, the unsent ones included ("Science reach" in [statistics.md](statistics.md#science-reach)). About one runner's workers: that many machines can take a pilot at once and find a runner worker waiting. |
 | `max_credit_per_pilot`, `max_credit_per_account_day` | Credit caps (default 150,000 and 1,800,000; `-1`: none). See `docs/credit.md`. |
 | `credit_hold_minutes` | How long after its last disconnect an ended pilot's credit becomes final (default 1440, a day; 10 to 20160). Until then a guard hold or the model check can still withhold it. A connector may set a shorter hold (the project's own BOINC connector uses 360, 6 hours), as long as it leaves the time for a guard hold or a model check that lands after a pilot ends; a staging gateway whose bridge grants BOINC credit 0 can go lower, so that a test sees the credit reach BOINC the same hour. |
 | `hold_hours` | When one of its pilots is held (a guard stopped its answer, or the model check failed it while withholding), the connector host it ran on (BOINC's host id, from the bind) is held this long: a pilot bound to that host meanwhile is ended at its bind (`end_reason` `host held: <rule>`), its credential refused and its credit withheld, and the host's other open pilots end the same way when the hold starts. Unset: 72; `0`: until the operator clears it (`accounts host-clear`, or `node-clear` of the held pilot); at most 8760. See "Held hosts" below. |

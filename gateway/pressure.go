@@ -3,7 +3,8 @@
 // runners (their CPU, memory, disk and Lean slots: pressure_runner.go), how the nodes spend their
 // time (prefill or decode, prompt-cache hits: pressure_node.go), and the signals a runner pool can be
 // sized by: demand = min(open science tasks, the GPU slots online that science may use), and reach,
-// which also counts the slots pilots can still bring (connector_demand.go, "Reach").
+// which also counts the pilots on their way and a headroom of those that can still come
+// (connector_demand.go, "Reach").
 //
 // Public numbers come only from projects that publish their queue (public_queue): a project that
 // keeps its queue private is in no count here, so its queue depth cannot be read off by subtraction.
@@ -144,11 +145,13 @@ type pressSample struct {
 	OpenTasks    int `json:"open_tasks"`    // science tasks queued or running
 	Demand       int `json:"demand"`        // min(open tasks, science slots), per project, capped by the slots of the projects with work
 	Runners      int `json:"runners"`       // science runners that reported in the last runnerFresh
-	// Only in the endpoint's "now", never in a bucket (connector_demand.go): the GPU slots pilots can still
-	// bring the projects with work, and the science sessions the open tasks could keep busy on the slots
-	// online and those.
-	PilotSlots int `json:"pilot_slots"`
-	Reach      int `json:"reach"`
+	// Only in the endpoint's "now", never in a bucket (connector_demand.go, "Reach"): the pilot slots reach
+	// counts for the projects with work (pilots on their way and a headroom), all the pilots the connectors'
+	// limits still allow them, and the science sessions the open tasks could keep busy on the slots online
+	// and the pilot slots counted.
+	PilotSlots    int `json:"pilot_slots"`
+	PilotSlotsMax int `json:"pilot_slots_max"`
+	Reach         int `json:"reach"`
 	// Only in "now" too (connectorTable.publicNow, internal/capacity): the open tasks split, the runner workers, the pilots and what
 	// limits science now. The tasks and workers are set by every sample, the rest only for "now".
 	QueuedTasks    int `json:"queued_tasks"`
@@ -668,7 +671,7 @@ func (g *Gateway) pressureNow(pilots []pilotReach) pressSample {
 	capSum, demand := 0, 0
 	// reach counts sessions per slot as each connector's demand does (spsUsed): measured or configured
 	r := g.press.reading()
-	spo, reach, pilotsWork := g.connCfgs.Load().sessionsPerSlot(r, g.press, g.pilotNow()), 0.0, map[*connector]int{}
+	spo, reach, pilotsWork := g.connCfgs.Load().sessionsPerSlot(r, g.press, g.pilotNow()), 0.0, map[*connector]pilotReach{}
 	for i, p := range projs {
 		rt := scienceRoute(p, ownOnly)
 		var sl []int
@@ -699,7 +702,7 @@ func (g *Gateway) pressureNow(pilots []pilotReach) pressSample {
 			if pr.serves(rt, now) {
 				pc += float64(pr.slots) * pr.c.spsUsed(r)
 				if open[i] > 0 {
-					pilotsWork[pr.c] = pr.slots
+					pilotsWork[pr.c] = pr
 				}
 			}
 		}
@@ -715,9 +718,10 @@ func (g *Gateway) pressureNow(pilots []pilotReach) pressSample {
 	s.ScienceSlots = min(sum(all), capSum)
 	s.Demand = min(demand, sum(withWork))
 	pilotSessions := 0.0
-	for c, n := range pilotsWork {
-		s.PilotSlots += n
-		pilotSessions += float64(n) * c.spsUsed(r)
+	for c, pr := range pilotsWork {
+		s.PilotSlots += pr.slots
+		s.PilotSlotsMax += pr.most
+		pilotSessions += float64(pr.slots) * c.spsUsed(r)
 	}
 	s.Reach = int(math.Round(min(reach, spo*float64(sum(withWork))+pilotSessions)))
 	s.modelSlots += s.QueueScience // a science request waiting for a slot holds one as soon as one is free

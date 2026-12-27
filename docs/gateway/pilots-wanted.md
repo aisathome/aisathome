@@ -130,5 +130,5 @@ The answer shows each part
 (`science` with `runner_workers_waiting`, `chat` with the chat pilots' numbers and `opt_ins`, the accounts with a user of the connector that chose science, chat and API and, under the chat rules, accepted the operator terms, `pilots` by state with `unconnected` apart from `bound`, `capped_by`). The spend cap is a hook for the monthly cap on
 feeding pilots with science; none is set yet. The science part counts the same open
 tasks and slots as runner autoscaling's `reach`, seen from the other side: here pilots are bounded
-by runners, there runners by the GPU slots online and those pilots can still bring ("Science
+by runners, there runners by the GPU slots online, the pilots on their way and a headroom ("Science
 reach"), so more open tasks bring more runners, whose waiting workers bring pilots.

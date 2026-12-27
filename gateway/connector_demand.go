@@ -47,7 +47,7 @@
 //
 // "Unsent" are created pilots no machine has taken yet (not bound). The science number is the one
 // runner autoscaling starts from, seen from the other side: there, reach (below) is open
-// tasks bounded by the GPU slots online and those pilots can still bring; here, pilots are bounded by
+// tasks bounded by the GPU slots online, the pilots on their way and a headroom; here, pilots are bounded by
 // what runners can feed. So open tasks bring runners, whose waiting workers bring pilots.
 //
 // A worker waiting at its runner's slot gate (harness slotgate.py: the project's leased model tasks
@@ -481,24 +481,27 @@ func (g *Gateway) handleConnectorDemand(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, d)
 }
 
-// Reach: the science capacity a runner pool can be sized by, the GPUs pilots can still bring included
-// (GET /v1/stats/pressure: now.pilot_slots and now.reach; pressureNow).
+// Reach: the science capacity a runner pool can be sized by, the GPUs pilots are bringing included
+// (GET /v1/stats/pressure: now.pilot_slots, now.pilot_slots_max and now.reach; pressureNow).
 //
 // demand (pressure.go) is min(open tasks, the science slots online). A runner pool sized by it never
 // outgrows the GPUs online, while pilots are asked for (above) only for the sessions runner workers could
 // feed beyond those slots: each side sized itself by the other, so neither grew, and tasks waited while
-// every GPU online was busy and no pilot was wanted. reach counts the slots the connectors can still
-// bring too, in sessions, as the pilots' demand counts them:
+// every GPU online was busy and no pilot was wanted. reach counts pilot slots that are not online yet too,
+// in sessions, as the pilots' demand counts them:
 //
 //	pilot_slots = Σ over the connectors whose pilots may serve a public project with open tasks:
-//	              coming + room (a pilot is one slot), where
-//	              coming = its pilots created (unsent) or bound and not connected yet (not unconnected)
-//	              room   = min(max_pilots − its pilots not ended, mint_per_hour − those created in the
-//	                       last hour, the spend cap − its pilots not ended)
+//	              coming + min(room, max(0, headroom − unsent)) (a pilot is one slot), where
+//	              coming   = its pilots created (unsent) or bound and not connected yet (not unconnected)
+//	              unsent   = of those, the created ones no machine has taken
+//	              room     = min(max_pilots − its pilots not ended, mint_per_hour − those created in the
+//	                         last hour, the spend cap − its pilots not ended)
+//	              headroom = max(reach_headroom, unsent_buffer)
 //	              and 0 for a connector that brings none now: it has not asked for its demand for
 //	              connectorLiveFor (no bridge runs), or a pilot of it was unsent for pilotUnsentStale
 //	              in the last pilotStaleHold and none was bound since (no machine takes its pilots;
 //	              with tiers, takenLately: one tier's pilots taken lately keep it)
+//	pilot_slots_max = the same sum of coming + room: every pilot the limits still allow
 //	reach       = Σ per project min(open tasks, spo × its science slots online
 //	                                 + Σ spsUsed × pilot slots of the connectors that may serve it)
 //	              capped by spo × the slots of the nodes the projects with work may use
@@ -507,13 +510,46 @@ func (g *Gateway) handleConnectorDemand(w http.ResponseWriter, r *http.Request) 
 //	              of those that asked for their demand in connectorLiveFor, else of all of them
 //	              (defaultSessionsPerSlot without one); each connector's pilots count at its own
 //
-// Runners sized by reach (ceil(reach / workers per runner)) grow with the open tasks up to the GPUs that
-// can still come; their workers wait at their slot gates, the demand above asks for pilots, and the
-// pilots that connect are slots online. When no pilot can come, reach is the sessions of the slots online
-// alone. The hold after pilots were left unsent keeps a runner pool from growing for pilots again and
+// Why a headroom and not all of room. Runners sized by reach (ceil(reach / workers per runner)) start
+// workers that wait at their slot gates, and the demand above asks for pilots for them. With all of room
+// counted, a pool grew to max_pilots as soon as tasks were open, whoever took pilots: with 8 slots online, 3
+// pilots on their way and room for 14 more, 25 sessions' worth of runners ran for 8 GPUs, while a
+// volunteer's machine takes a pilot every 10 to 30 minutes. room says what the limits allow, not what comes.
+//
+// So only the pilots on their way count in full, and of room a headroom. Per connector, with S its pilots
+// online and B those bound and not connected yet, and room left:
+//
+//	S + pilot_slots = S + B + max(headroom, unsent)
+//
+// The unsent pilots are inside the headroom: creating one adds 1 to coming and takes 1 off the headroom, so
+// the bridge filling its unsent_buffer moves nothing (headroom is at least unsent_buffer, the most it keeps
+// unsent). Only a machine taking a pilot does: the pilot is bound (B + 1) and the unsent one that replaces
+// it is inside the headroom again, so reach grows by one slot per pilot taken, and by none while nobody
+// takes one. Had the headroom been added on top of the unsent pilots, each round of creation would have
+// raised reach, reach the workers, and the workers the pilots asked for, up to max_pilots again.
+//
+// Growth stays possible, which is what reach is for: while room is left and fewer than unsent_buffer
+// pilots are unsent, the headroom is at least 1, so the workers a pool sized by reach has are more than the
+// connector's pilots not ended, and the demand above wants another pilot. The pilots' demand itself is
+// unchanged: the bridge keeps as many pilots unsent as before, so a machine that asks finds one. What
+// follows, for a pool that takes one sizing cycle (a raise and a runner's boot) to grow:
+//
+//   - nobody takes pilots: reach stays at the slots online + headroom, then (a pilot unsent for
+//     pilotUnsentStale) at the slots online alone, until one is bound;
+//   - pilots taken now and then: reach is always headroom slots ahead of the pilots taken, so a pilot that
+//     connects finds a waiting worker, and the pool follows one slot per pilot;
+//   - many machines ask at once: the first headroom of them (and whatever the rounding up to whole runners
+//     left spare) take pilots as fast as the bridge creates them. Then the workers are all spoken for and
+//     no pilot is wanted until the pool has grown: reach is then the pilots taken + headroom, so each cycle
+//     serves at least headroom more machines.
+//
+// defaultReachHeadroom is 7, one runner's workers on the runners this was sized on: the machines a pool
+// serves without waiting for a new runner are one runner's worth, the unit a pool grows by anyway, and a
+// smaller one would save less than a runner. When no pilot can come, reach is the sessions of the slots online
+// alone, and pilot_slots is 0 exactly when pilot_slots_max is: a runner may read either as "no pilot can
+// come". The hold after pilots were left unsent keeps a runner pool from growing for pilots again and
 // again where no machine takes them (the connector cancels the unsent ones once the waiting workers are
-// gone, which alone would clear the signal within minutes); a pilot bound ends it at once. unsent_buffer
-// paces the creation of pilots and caps none, so it is not counted.
+// gone, which alone would clear the signal within minutes); a pilot bound ends it at once.
 
 const (
 	// pilotUnsentStale: a pilot unsent this long says no machine takes the connector's pilots now. A
@@ -528,10 +564,18 @@ const (
 	demandLogEvery = 10 * time.Minute
 )
 
-// pilotReach is the pilot slots one connector can still bring now (pilotsToCome).
+// pilotReach is the pilot slots of one connector that reach counts now, and all it can still bring (most:
+// coming + room), by pilotsToCome.
 type pilotReach struct {
-	c     *connector
-	slots int
+	c           *connector
+	slots, most int
+}
+
+// reachSlots is the pilot slots reach counts for one connector (Reach, above): its pilots on their way
+// (coming, of which unsent no machine has taken) and, of the room its limits leave, the headroom the unsent
+// ones do not already fill.
+func reachSlots(coming, unsent, room, headroom int) int {
+	return coming + min(max(room, 0), max(0, headroom-unsent))
 }
 
 // connectorAsked reports whether connector id asked for its demand in the connectorLiveFor before now.
@@ -540,32 +584,36 @@ func (p *pressure) connectorAsked(id string, now time.Time) bool {
 	return ok && now.Sub(v.(time.Time)) < connectorLiveFor
 }
 
-// pilotsToCome is how many pilots c can still bring now: coming + room (Reach, above), 0 when it brings
-// none. spend is the gateway's spend cap (nil: none). It reads the science database; the caller holds
-// no lock.
-func (c *connector) pilotsToCome(sci *scienceDB, spend func(string) (int, bool), press *pressure, now time.Time) int {
+// pilotsToCome is the pilot slots of c that reach counts now (slots: reachSlots) and how many pilots c can
+// still bring at all (most: coming + room; Reach, above), both 0 when it brings none. spend is the gateway's
+// spend cap (nil: none). It reads the science database; the caller holds no lock.
+func (c *connector) pilotsToCome(sci *scienceDB, spend func(string) (int, bool), press *pressure, now time.Time) (slots, most int) {
 	if c.MaxPilots <= 0 || !press.connectorAsked(c.ID, now) {
-		return 0
+		return 0, 0
 	}
 	since := now.Add(-pilotStaleHold)
 	marks, err := sci.unsentRecord(c.ID, now, since)
 	if err != nil || !c.takenLately(marks, since) {
-		return 0 // no machine took its pilots lately
+		return 0, 0 // no machine took its pilots lately
 	}
 	byTier, recent, err := sci.pilotCounts(c.ID, now) // all but the chat pilots
 	if err != nil {
-		return 0
+		return 0, 0
 	}
 	chat, err := sci.openChatPilots(c.ID)
 	if err != nil {
-		return 0
+		return 0, 0
 	}
-	taken, coming := len(chat), 0 // pilots not ended (each holds a place under max_pilots), those on their way
+	// pilots not ended (each holds a place under max_pilots), those on their way, and of those the unsent
+	taken, coming, unsent := len(chat), 0, 0
 	for _, by := range byTier {
 		for st, n := range by {
 			taken += n
 			if st == PilotCreated || st == PilotBound { // bound: not yet unconnected (pilotCounts)
 				coming += n
+			}
+			if st == PilotCreated {
+				unsent += n
 			}
 		}
 	}
@@ -575,7 +623,7 @@ func (c *connector) pilotsToCome(sci *scienceDB, spend func(string) (int, bool),
 			room = min(room, max(0, l-taken))
 		}
 	}
-	return coming + room
+	return reachSlots(coming, unsent, room, max(c.ReachHeadroom, c.UnsentBuffer)), coming + room
 }
 
 // takenLately reports whether machines take c's pilots, by their unsentRecord since: not when a pilot of some
@@ -604,7 +652,7 @@ func (c *connector) takenLately(marks map[string]unsentMarks, since time.Time) b
 	return !stuck || taken
 }
 
-// reaches lists t's connectors that can still bring pilots now, with how many (pilotsToCome). A nil
+// reaches lists t's connectors that can still bring pilots now, with how many reach counts (pilotsToCome). A nil
 // table or database: none.
 func (t *connectorTable) reaches(sci *scienceDB, spend func(string) (int, bool), press *pressure, now time.Time) []pilotReach {
 	if t == nil || sci == nil {
@@ -617,8 +665,8 @@ func (t *connectorTable) reaches(sci *scienceDB, spend func(string) (int, bool),
 	slices.Sort(ids)
 	var out []pilotReach
 	for _, id := range ids {
-		if n := t.byID[id].pilotsToCome(sci, spend, press, now); n > 0 {
-			out = append(out, pilotReach{t.byID[id], n})
+		if n, most := t.byID[id].pilotsToCome(sci, spend, press, now); most > 0 {
+			out = append(out, pilotReach{t.byID[id], n, most})
 		}
 	}
 	return out

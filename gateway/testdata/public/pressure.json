@@ -374,6 +374,7 @@
 		"demand": 0,
 		"runners": 0,
 		"pilot_slots": 0,
+		"pilot_slots_max": 0,
 		"reach": 0,
 		"queued_tasks": 0,
 		"leased_tasks": 0,

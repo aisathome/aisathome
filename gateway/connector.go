@@ -104,6 +104,10 @@ type Connector struct {
 	TargetUtilisation float64 `json:"target_utilisation,omitempty"`
 	// UnsentBuffer: at most this many created pilots that no machine took yet. Default 2.
 	UnsentBuffer int `json:"unsent_buffer,omitempty"`
+	// ReachHeadroom: the pilot slots a runner pool is sized for beyond the pilots taken (reach,
+	// connector_demand.go): the machines that can take a pilot at once and find a runner worker waiting.
+	// Default 7; counted as at least UnsentBuffer.
+	ReachHeadroom int `json:"reach_headroom,omitempty"`
 	// MaxCreditPerPilot and MaxCreditPerAccountDay cap pilot credit (0: the defaults below; -1: none).
 	MaxCreditPerPilot      float64 `json:"max_credit_per_pilot,omitempty"`
 	MaxCreditPerAccountDay float64 `json:"max_credit_per_account_day,omitempty"`
@@ -172,6 +176,7 @@ const (
 	defaultMaxDeadlineHours  = 14 * 24
 	defaultSessionsPerSlot   = 2
 	defaultUnsentBuffer      = 2
+	defaultReachHeadroom     = 7 // one runner's workers (connector_demand.go, "Reach")
 	defaultMaxCreditPerPilot = 150_000
 	defaultMaxCreditPerDay   = 1_800_000
 	defaultCreditHoldMinutes = 24 * 60
@@ -245,7 +250,7 @@ func newConnectorTable(cs []Connector, projects *projectTable) (*connectorTable,
 		if t.byID[c.ID] != nil {
 			return nil, fmt.Errorf("connector %q is defined twice", c.ID)
 		}
-		if c.MaxPilots < 0 || c.MintPerHour < 0 || c.MaxDeadlineHours < 0 || c.ChatHeadroom < 0 || c.SessionsPerSlot < 0 || c.UnsentBuffer < 0 {
+		if c.MaxPilots < 0 || c.MintPerHour < 0 || c.MaxDeadlineHours < 0 || c.ChatHeadroom < 0 || c.SessionsPerSlot < 0 || c.UnsentBuffer < 0 || c.ReachHeadroom < 0 {
 			return nil, fmt.Errorf("connector %q: limits must not be negative", c.ID)
 		}
 		if c.CreditHoldMinutes != 0 && (c.CreditHoldMinutes < minCreditHoldMinutes || c.CreditHoldMinutes > maxCreditHoldMinutes) {
@@ -288,6 +293,9 @@ func newConnectorTable(cs []Connector, projects *projectTable) (*connectorTable,
 		}
 		if cc.UnsentBuffer == 0 {
 			cc.UnsentBuffer = defaultUnsentBuffer
+		}
+		if cc.ReachHeadroom == 0 {
+			cc.ReachHeadroom = defaultReachHeadroom
 		}
 		if cc.CreditHoldMinutes == 0 {
 			cc.CreditHoldMinutes = defaultCreditHoldMinutes
