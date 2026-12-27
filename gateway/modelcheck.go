@@ -119,6 +119,12 @@ type ModelCheckConfig struct {
 	// CoverShare is the share of people's requests without tools to checked nodes that also ask
 	// for the probes' logprobs (removed before the client sees them). Absent: 0.2; 0 turns it off.
 	CoverShare *float64 `json:"cover_share,omitempty"`
+	// NoAnswerFail: a record with no passed check among its last mcWindow attempts (its checks, and the
+	// probe prompts the node left unanswered by its own doing: mcNodeCaused) and at least this many such
+	// no-answers among them is fail (ModelCheckNode.Result), held like any other fail. A node that
+	// recognises probes and stalls or leaves on each would otherwise stay "unknown" for ever. Default 3;
+	// 1 to mcWindow.
+	NoAnswerFail int `json:"no_answer_fail"`
 	// Replay turns on the replay checks of science answers (replay.go).
 	Replay *ReplayConfig `json:"replay,omitempty"`
 	// Capacity turns on the capacity probe (gateway/internal/capprobe): once per node, or per pilot's
@@ -181,6 +187,8 @@ const (
 	ModelCheckFile = "model-check.json"
 	// defaultCoverShare: see ModelCheckConfig.CoverShare.
 	defaultCoverShare = 0.2
+	// defaultNoAnswerFail: see ModelCheckConfig.NoAnswerFail.
+	defaultNoAnswerFail = 3
 )
 
 // ModelCheckObserveFirst is how long the check observes before model_check.withhold takes effect.
@@ -206,7 +214,7 @@ func (g *Gateway) ModelCheckSnapshot() (ModelCheckState, bool) {
 const (
 	MCPass    = "pass"    // checked, no check failed in the window
 	MCSuspect = "suspect" // one check failed in the window: its re-check is due soon
-	MCFail    = "fail"    // two or more failed, or too many confident flips over the window
+	MCFail    = "fail"    // two or more failed, too many confident flips over the window, or no answers (Result)
 	MCUnknown = "unknown" // no complete check yet
 )
 
@@ -239,6 +247,16 @@ type ModelCheckNode struct {
 	// Pilots are the pilots a host's record was kept for, with when each was last seen, the latest
 	// mcHostPilots: each has the record's result. Empty for a node's record.
 	Pilots map[string]time.Time `json:"pilots,omitempty"`
+	// NoAnswers are its latest probe prompts without an answer by the node's own doing (mcNodeCaused:
+	// it stalled, left, or ran past the deadline), oldest first, at most mcWindow; never those the
+	// gateway stopped (a request that wanted the slot). Result judges them with the checks.
+	NoAnswers []ModelCheckNoAnswer `json:"no_answers,omitempty"`
+}
+
+// ModelCheckNoAnswer is one probe prompt the node left unanswered by its own doing (mcNodeCaused).
+type ModelCheckNoAnswer struct {
+	At  time.Time `json:"at"`
+	Why string    `json:"why"` // sendCheck's reason: "stalled", "node left", ...
 }
 
 // Record is node id's record and its key in Nodes: of the node's own and the records of hosts it was a
@@ -309,17 +327,75 @@ func (s *ModelCheckNode) Status(th modelcheck.Thresholds) (verdict string, worst
 	return MCPass, worstKL, flips
 }
 
+// Result is the record's result as the model check judges it: Status over its checks, and fail besides
+// when none of its last mcWindow attempts (its checks and its NoAnswers, by time) is a passed check and
+// at least minNoAnswers of them are no-answers by the node; unanswered says that this rule, not its
+// checks, makes it fail. A record with a passed check among them is never failed by it. minNoAnswers 0
+// leaves the rule out (a results file from before it).
+func (s *ModelCheckNode) Result(th modelcheck.Thresholds, minNoAnswers int) (verdict string, worstKL float64, flips int, unanswered bool) {
+	verdict, worstKL, flips = s.Status(th)
+	if verdict == MCFail || minNoAnswers <= 0 {
+		return verdict, worstKL, flips, false
+	}
+	if passed, missed := s.attempts(); passed == 0 && missed >= minNoAnswers {
+		return MCFail, worstKL, flips, true
+	}
+	return verdict, worstKL, flips, false
+}
+
+// UnansweredInWindow counts the no-answers by the node among its last mcWindow attempts (Result).
+func (s *ModelCheckNode) UnansweredInWindow() int {
+	_, missed := s.attempts()
+	return missed
+}
+
+// attempts counts, over the record's last mcWindow attempts (its checks and its NoAnswers, merged by
+// time; a check that comes at the same time as a no-answer counts as the later), the passed checks and
+// the no-answers.
+func (s *ModelCheckNode) attempts() (passed, missed int) {
+	i, j := len(s.Checks)-1, len(s.NoAnswers)-1
+	for k := 0; k < mcWindow && (i >= 0 || j >= 0); k++ {
+		if j < 0 || (i >= 0 && !s.Checks[i].At.Before(s.NoAnswers[j].At)) {
+			if s.Checks[i].Verdict == modelcheck.Pass {
+				passed++
+			}
+			i--
+		} else {
+			missed++
+			j--
+		}
+	}
+	return passed, missed
+}
+
+// noAnswerWhy is why record s fails by its no-answers (Result's unanswered); it starts with
+// mcNoAnswersWhy.
+func noAnswerWhy(s *ModelCheckNode) string {
+	return fmt.Sprintf(mcNoAnswersWhy+": %d probe prompts left unanswered by the node (stalled, left or past the deadline) and no passed check in its last %d attempts",
+		s.UnansweredInWindow(), mcWindow)
+}
+
+// mcNoAnswersWhy starts the reason of a record that fails by its no-answers.
+const mcNoAnswersWhy = "no answers"
+
 // ModelCheckState is the result file (state_dir/model-check.json).
 type ModelCheckState struct {
 	ObservingSince time.Time                  `json:"observing_since"`
 	LastSaved      time.Time                  `json:"last_saved"` // a gap of more than mcGap means the check was off: observing starts again
 	Thresholds     modelcheck.Thresholds      `json:"thresholds"`
 	Withhold       bool                       `json:"withhold"` // the switch as configured (not whether it is in effect yet)
+	NoAnswerFail   int                        `json:"no_answer_fail,omitempty"`
 	Nodes          map[string]*ModelCheckNode `json:"nodes"`
 	Uses           map[string]int             `json:"uses"` // prompt id: times sent, over all nodes
 	// Capacity is the capacity probe's records, by key (capprobe.Key): per node and model, or per
 	// pilot's connector host, agent and model. Absent while the probe is off.
 	Capacity map[string]*capprobe.Record `json:"capacity,omitempty"`
+}
+
+// Result is record s's result by the thresholds the gateway saved with it (ModelCheckNode.Result):
+// NoAnswerFail is model_check.no_answer_fail as configured, 0 in a file from before it.
+func (st *ModelCheckState) Result(s *ModelCheckNode) (verdict string, worstKL float64, flips int, unanswered bool) {
+	return s.Result(st.Thresholds, st.NoAnswerFail)
 }
 
 // ReadModelCheckState reads the result file the running gateway saves in stateDir.
@@ -432,6 +508,12 @@ func newModelChecker(cfg ModelCheckConfig, stateDir string, log *slog.Logger) (*
 	}
 	if cfg.PilotIdleSec == 0 {
 		cfg.PilotIdleSec = 600
+	}
+	if cfg.NoAnswerFail == 0 {
+		cfg.NoAnswerFail = defaultNoAnswerFail
+	}
+	if cfg.NoAnswerFail < 1 || cfg.NoAnswerFail > mcWindow {
+		return nil, fmt.Errorf("model_check: no_answer_fail %d: want 1 to %d", cfg.NoAnswerFail, mcWindow)
 	}
 	if cfg.IntervalSec < 60 || cfg.RecheckSec < 30 || cfg.AdmitSec < 5 || cfg.PilotIdleSec < 60 {
 		return nil, fmt.Errorf("model_check: interval_seconds %d (at least 60), recheck_seconds %d (at least 30), admit_seconds %d (at least 5) and pilot_idle_seconds %d (at least 60)",
@@ -579,7 +661,7 @@ func newModelChecker(cfg ModelCheckConfig, stateDir string, log *slog.Logger) (*
 	if mc.st.ObservingSince.IsZero() {
 		mc.st.ObservingSince = now.UTC()
 	}
-	mc.st.Thresholds, mc.st.Withhold = mc.th, cfg.Withhold
+	mc.st.Thresholds, mc.st.Withhold, mc.st.NoAnswerFail = mc.th, cfg.Withhold, cfg.NoAnswerFail
 	mc.dirty = true
 	if r := cfg.Replay; r != nil && r.Enabled {
 		var err error
@@ -661,6 +743,7 @@ func (mc *modelChecker) snapshot() ModelCheckState {
 	for id, n := range mc.st.Nodes {
 		c := *n
 		c.Checks = slices.Clone(n.Checks)
+		c.NoAnswers = slices.Clone(n.NoAnswers)
 		c.Pilots = maps.Clone(n.Pilots)
 		c.Used = nil
 		s.Nodes[id] = &c
@@ -959,7 +1042,7 @@ func (mc *modelChecker) nodeLocked(n *nodeConn, model string, now time.Time) *Mo
 	if (n.anon || isHostKey(mcKey(n))) && s.Model != "" && s.Model != model {
 		// A node without an account back with another model: checks of the old one admit nothing. A host
 		// whose pilot serves another model (another tier): the window is that model's from now on.
-		s.Checks = nil
+		s.Checks, s.NoAnswers = nil, nil
 		mc.pending[mcKey(n)] = nil
 	}
 	s.Model = model
@@ -1199,7 +1282,7 @@ func (mc *modelChecker) heldLocked(n *nodeConn, key string, s *ModelCheckNode, h
 		return true
 	}
 	mc.log.Info("model check: a held node was cleared; its checks start afresh", "node", n.id, "record", key)
-	s.HeldAt, s.Checks = time.Time{}, nil
+	s.HeldAt, s.Checks, s.NoAnswers = time.Time{}, nil, nil
 	mc.pending[key] = nil
 	if s.CapacityKey != "" && mc.capRunning[s.CapacityKey] == "" {
 		delete(mc.st.Capacity, s.CapacityKey)
@@ -1594,8 +1677,11 @@ func (g *Gateway) mcAnswerLocked(n *nodeConn, s *ModelCheckNode, r *mcRef, a mcA
 		a.toks, a.bad = nil, "answered with an error"
 	case !ok: // no answer to judge: it left, stalled, or a person took the slot
 		s.Dropped++
-		mc.log.Info("model check: probe prompt got no answer", "node", n.id, "record", key, "why", why)
-		return ""
+		mc.log.Info("model check: probe prompt got no answer", "node", n.id, "record", key, "why", why, "by_node", mcNodeCaused(why))
+		if !mcNodeCaused(why) || a.model != s.Model { // another model's: its host's record moved on to another tier
+			return ""
+		}
+		return mc.noAnswerLocked(n, s, why, now)
 	case len(a.toks) == 0: // an honest llama-server answers a probe with text and its logprobs
 		a.bad = "an answer without logprobs"
 	}
@@ -1625,7 +1711,7 @@ func (g *Gateway) mcAnswerLocked(n *nodeConn, s *ModelCheckNode, r *mcRef, a mcA
 // result after it. Caller holds mc.mu.
 func (g *Gateway) mcFileLocked(n *nodeConn, s *ModelCheckNode, c ModelCheckResult) string {
 	mc := g.mc
-	before, _, _ := s.Status(mc.th)
+	before, _, _, _ := mc.result(s)
 	wasAdmitted := anonAdmitted(s, mc.th)
 	s.Checks = append(s.Checks, c)
 	if len(s.Checks) > mcWindow {
@@ -1636,7 +1722,7 @@ func (g *Gateway) mcFileLocked(n *nodeConn, s *ModelCheckNode, c ModelCheckResul
 	} else {
 		s.Fail++
 	}
-	after, worst, flips := s.Status(mc.th)
+	after, worst, flips, unanswered := mc.result(s)
 	mc.log.Info("model check", "node", n.id, "operator", n.operator, "check", c.Verdict, "kl", fmt.Sprintf("%.4f", c.KL),
 		"flips", c.Flips, "result", after, "worst_kl", fmt.Sprintf("%.4f", worst), "window_flips", flips)
 	if n.anon {
@@ -1645,8 +1731,7 @@ func (g *Gateway) mcFileLocked(n *nodeConn, s *ModelCheckNode, c ModelCheckResul
 		case !wasAdmitted && c.Verdict != modelcheck.Pass:
 			why = "failed a model check before its admission (a node without an account)"
 		case after == MCFail:
-			why = fmt.Sprintf("failed the model check (a node without an account): largest KL %.4f (limit %.4f), %d confident flips in %d checks",
-				worst, mc.th.MaxCheckKL, flips, len(s.Checks))
+			why = "failed the model check (a node without an account): " + mc.failWhy(s, worst, flips, unanswered)
 		default:
 			if !wasAdmitted && anonAdmitted(s, mc.th) {
 				mc.log.Info("model check: node without an account admitted", "node", n.id, "passed", passed(s))
@@ -1664,8 +1749,12 @@ func (g *Gateway) mcFileLocked(n *nodeConn, s *ModelCheckNode, c ModelCheckResul
 	}
 	if !mc.withholdingLocked() {
 		if before != MCFail { // once, as it turns to fail
+			reasons := strings.Join(c.Reasons, "; ")
+			if unanswered {
+				reasons = noAnswerWhy(s)
+			}
 			mc.log.Warn("model check: node failed (observe-only: not held)", "node", n.id, "operator", n.operator,
-				"reasons", strings.Join(c.Reasons, "; "))
+				"reasons", reasons)
 		}
 		return ""
 	}
@@ -1673,8 +1762,51 @@ func (g *Gateway) mcFileLocked(n *nodeConn, s *ModelCheckNode, c ModelCheckResul
 		return ""
 	}
 	s.HeldAt = mc.now().UTC()
-	return fmt.Sprintf("failed the model check: largest KL %.4f (limit %.4f), %d confident flips in %d checks", worst,
-		mc.th.MaxCheckKL, flips, len(s.Checks))
+	return "failed the model check: " + mc.failWhy(s, worst, flips, unanswered)
+}
+
+// failWhy is why record s fails, from Result: by its no-answers (unanswered), or by its checks.
+func (mc *modelChecker) failWhy(s *ModelCheckNode, worst float64, flips int, unanswered bool) string {
+	if unanswered {
+		return noAnswerWhy(s)
+	}
+	return fmt.Sprintf("largest KL %.4f (limit %.4f), %d confident flips in %d checks", worst, mc.th.MaxCheckKL, flips, len(s.Checks))
+}
+
+// result is record s's result by the check's thresholds (ModelCheckNode.Result). Caller holds mc.mu.
+func (mc *modelChecker) result(s *ModelCheckNode) (verdict string, worstKL float64, flips int, unanswered bool) {
+	return s.Result(mc.th, mc.cfg.NoAnswerFail)
+}
+
+// noAnswerLocked files a probe prompt that node n left unanswered by its own doing (mcNodeCaused) in its
+// record s and, when the record is fail then (Result), returns the reason to hold n as mcFileLocked does
+// for a failed check: when withholding is in effect, and for a node without an account whatever the
+// switch (its check is a gate). Otherwise "". Caller holds mc.mu.
+func (mc *modelChecker) noAnswerLocked(n *nodeConn, s *ModelCheckNode, why string, now time.Time) string {
+	before, _, _, _ := mc.result(s)
+	s.NoAnswers = append(s.NoAnswers, ModelCheckNoAnswer{At: now.UTC(), Why: why})
+	if len(s.NoAnswers) > mcWindow {
+		s.NoAnswers = slices.Clone(s.NoAnswers[len(s.NoAnswers)-mcWindow:])
+	}
+	after, worst, flips, unanswered := mc.result(s)
+	if after != MCFail {
+		return ""
+	}
+	if !n.anon && !mc.withholdingLocked() {
+		if before != MCFail { // once, as it turns to fail
+			mc.log.Warn("model check: node failed (observe-only: not held)", "node", n.id, "operator", n.operator,
+				"reasons", mc.failWhy(s, worst, flips, unanswered))
+		}
+		return ""
+	}
+	if !s.HeldAt.IsZero() {
+		return ""
+	}
+	s.HeldAt = mc.now().UTC()
+	if n.anon {
+		return "failed the model check (a node without an account): " + mc.failWhy(s, worst, flips, unanswered)
+	}
+	return "failed the model check: " + mc.failWhy(s, worst, flips, unanswered)
 }
 
 // capClaim takes n's first slot for its capacity probe when one is due for a model it serves, and
@@ -2052,8 +2184,33 @@ type checkRun struct {
 	usage *protocol.Usage
 }
 
-// whyLate is checkRun.why for a check request stopped at its deadline.
-const whyLate = "past its deadline"
+// checkRun.why for a check request without an answer. The node's doing (mcNodeCaused): whyLate (stopped
+// at its deadline), whyStalled (no chunk within the stall timeout), whyLeft (its connection closed, also
+// when it was replaced by the node's new one), whySend (the request could not be written to its
+// connection) and whyGivenUp with whyBadFrame (it sent a frame that does not decode). The gateway's:
+// whyWanted (a waiting request could use the slot), whyPerson (a person's request took it), whyStopping
+// (the gateway stopping), whyPilotEnd (the gateway ended the pilot at its credential's deadline) and
+// whyGivenUp with another budget (the gateway's queues were full: pendingReq.giveUp).
+const (
+	whyLate     = "past its deadline"
+	whyStalled  = "stalled"
+	whyLeft     = "node left"
+	whySend     = "send: "
+	whyWanted   = "a waiting request wants the slot"
+	whyPerson   = "a person's request took the slot"
+	whyStopping = "gateway stopping"
+	whyPilotEnd = "pilot ended at its deadline"
+	whyGivenUp  = "given up: "
+)
+
+// mcNodeCaused reports whether a probe prompt without an answer (checkRun.why) was the node's doing: it
+// stalled, left, could not be sent to, sent a broken frame, or ran past the probe's deadline. Every other
+// reason (a request that wanted the slot, a person's, the gateway stopping or ending a pilot, full
+// queues, one the gateway adds later) is the gateway's choice and never counts against the node
+// (ModelCheckNode.NoAnswers).
+func mcNodeCaused(why string) bool {
+	return why == whyStalled || why == whyLeft || why == whyLate || why == whyGivenUp+whyBadFrame || strings.HasPrefix(why, whySend)
+}
 
 // sendCheck sends one check request (a probe, a replay: replay.go, or a capacity probe) with body raw to
 // n, on a slot reserved for it, and hands each chunk to o.chunk. ok is false when there is no answer to
@@ -2136,7 +2293,7 @@ func sendCheck(g *Gateway, n *nodeConn, raw []byte, o checkOpts) (run checkRun) 
 	err := n.send(sctx, protocol.Msg{Type: protocol.TypeRequest, ReqID: reqID, Body: raw})
 	scancel()
 	if err != nil {
-		return checkRun{why: "send: " + err.Error()}
+		return checkRun{why: whySend + err.Error()}
 	}
 	var late <-chan time.Time // nil, never ready: no deadline
 	if deadline > 0 {
@@ -2154,22 +2311,32 @@ func sendCheck(g *Gateway, n *nodeConn, raw []byte, o checkOpts) (run checkRun) 
 	for {
 		select {
 		case <-stall.C:
-			return stop("stalled")
+			return stop(whyStalled)
 		case <-late:
 			return stop(whyLate)
 		case <-sr.stop:
-			return stop("a person's request took the slot")
+			return stop(whyPerson)
+		case <-p.slow: // delivery gave up on it (pendingReq.giveUp): what came after was dropped
+			return stop(whyGivenUp + p.why)
 		case <-yield.C:
 			if !o.stay && g.mcWanted(n) {
-				return stop("a waiting request wants the slot")
+				return stop(whyWanted)
 			}
 		case <-g.stop:
-			return stop("gateway stopping")
+			return stop(whyStopping)
 		case <-n.closed:
 			if run, done := queued(); done {
 				return run
 			}
-			return checkRun{why: "node left"}
+			select {
+			case <-g.stop: // the gateway closed it as it stops: not the node's doing
+				return checkRun{why: whyStopping}
+			default:
+			}
+			if n.pilot != "" && !g.pilotNow().Before(n.deadline) { // sweepPilots ended it: nor is this
+				return checkRun{why: whyPilotEnd}
+			}
+			return checkRun{why: whyLeft}
 		case m := <-p.ch:
 			p.took(m)
 			stall.Reset(time.Duration(g.cfg.IdleTimeoutSec) * time.Second)

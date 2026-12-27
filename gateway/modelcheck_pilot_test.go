@@ -2,9 +2,11 @@
 package gateway
 
 import (
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/aisathome/aisathome/internal/testkit"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -176,5 +178,78 @@ func TestPilotIdle(t *testing.T) {
 	back.realEnd = t0.Add(20 * time.Minute) // a request on the new connection counts
 	if now := t0.Add(25 * time.Minute); mc.pilotIdleLocked(back, back.lastRealWork(now), now) {
 		t.Error("idle 5 minutes after a request")
+	}
+}
+
+// End to end through the scheduler: a node whose every probe fails at its send (its connection is
+// gone) has no-answers by its own doing, and fails once it has 3 without a passed check.
+func TestModelCheckUnreachableNodeFails(t *testing.T) {
+	t.Parallel()
+	g, now := probeRig(t)
+	probeNode(t, g, "n-1", "", *now)
+	for i := 0; i < 200 && probesStarted(g, "n-1") < 3; i++ {
+		*now = now.Add(5 * time.Minute)
+		g.mcTick()
+		g.bg.Wait()
+	}
+	g.mc.mu.Lock()
+	defer g.mc.mu.Unlock()
+	s := g.mc.st.Nodes["n-1"]
+	if s == nil || s.Dropped < 3 || len(s.NoAnswers) != s.Dropped || !strings.HasPrefix(s.NoAnswers[0].Why, whySend) {
+		t.Fatalf("record: %+v", s)
+	}
+	if v, _, _, unanswered := g.mc.result(s); v != MCFail || !unanswered {
+		t.Errorf("result %s (by no-answers %v)", v, unanswered)
+	}
+}
+
+// How sendCheck names a probe's end that is the gateway's doing: a pilot's connection closed once its
+// credential's deadline passed (sweepPilots closes it), and delivery given up for full queues. A
+// connection that closes before the deadline, and a frame that does not decode, are the node's.
+func TestModelCheckSendCheckWhy(t *testing.T) {
+	t.Parallel()
+	start := func(t *testing.T, deadline time.Time, now time.Time) (*nodeConn, *pendingReq, chan checkRun) {
+		n := &nodeConn{id: "p-1", pilot: "p-1", deadline: deadline, conn: wsPair(t), pending: map[string]*pendingReq{},
+			closed: make(chan struct{}), models: []protocol.ModelInfo{{Name: "qwen3.8-27b", Slots: 1}}, inflight: 1}
+		g := withRoutingForTest(&Gateway{cfg: Config{FirstChunkTimeoutSec: 300, IdleTimeoutSec: 300, PilotsNow: func() time.Time { return now }}, log: quietLog()})
+		g.addNodeForTest(n)
+		got := make(chan checkRun, 1)
+		go func() { got <- sendCheck(g, n, []byte(`{}`), checkOpts{bound: 64, stay: true}) }()
+		var p *pendingReq
+		testkit.Eventually(t, "the probe is in flight", func() bool {
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			for _, q := range n.pending {
+				p = q
+			}
+			return p != nil
+		})
+		return n, p, got
+	}
+	t0 := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name     string
+		deadline time.Time
+		end      func(n *nodeConn, p *pendingReq)
+		want     string
+		byNode   bool
+	}{
+		{"closed after the deadline", t0.Add(-time.Second), func(n *nodeConn, _ *pendingReq) { close(n.closed) }, whyPilotEnd, false},
+		{"closed before the deadline", t0.Add(time.Hour), func(n *nodeConn, _ *pendingReq) { close(n.closed) }, whyLeft, true},
+		{"gateway queues full", t0.Add(time.Hour), func(_ *nodeConn, p *pendingReq) { p.giveUp(whyGatewayQ) }, whyGivenUp + whyGatewayQ, false},
+		{"a broken frame", t0.Add(time.Hour), func(_ *nodeConn, p *pendingReq) { p.giveUp(whyBadFrame) }, whyGivenUp + whyBadFrame, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			n, p, got := start(t, c.deadline, t0)
+			c.end(n, p)
+			select {
+			case r := <-got:
+				if r.ok || r.why != c.want || mcNodeCaused(r.why) != c.byNode {
+					t.Errorf("%+v: want %q, node's doing %v", r, c.want, c.byNode)
+				}
+			case <-testkit.After(5 * time.Second):
+				t.Fatal("the probe did not end")
+			}
+		})
 	}
 }

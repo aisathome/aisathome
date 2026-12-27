@@ -120,12 +120,27 @@ above (KL per group of 4 prompts, confident flips, the same limits).
 - **Result.** Each check is pass or fail; an answer without logprobs (a proxy, or an engine that
   is not llama-server) or an error in answer to a probe fails it. A probe that is stopped (it left, stalled,
   a request took the slot, or its deadline passed) is judged on what came when that covers the
-  reference, and otherwise counts as "no answer", not against it; the gateway logs each no-answer
-  with its reason. A node's result is judged on its last 25 checks: **fail** with
+  reference, and otherwise counts as "no answer", not as a failed check; the gateway logs each
+  no-answer with its reason. A no-answer is the **node's doing** when it `stalled` (no chunk within
+  the stall timeout), the `node left` (its connection closed, also when its own new connection
+  replaced it), the request could not be sent to it (`send: ...`), it sent a frame that does not
+  decode (`given up: frame`), or the probe ran `past its deadline`; it is the **gateway's** when `a
+  waiting request wants the slot`, `a person's request took the slot`, the `gateway stopping`, the
+  `pilot ended at its deadline` (the gateway closes a pilot when its credential ends), or the
+  gateway's queues were full (`given up: ...` with another budget), and any reason not in the first
+  list counts as the gateway's. A node's result is
+  judged on its last 25 checks: **fail** with
   two failed checks, or more than 2 confident flips over them (the published 100-prompt limit);
   **suspect** with one (its re-check comes within minutes); **pass** otherwise; **unknown**
-  before its first check. Results are on `/account/ops` (admins) and `aisathome-gateway accounts
-  model-check [node]`, saved in `state_dir/model-check.json` (prompt ids, never their text; a node
+  before its first check. It is **fail** as well ("no answers") when none of its last 25 attempts (its
+  checks and its no-answers by the node, by time) is a passed check and at least `no_answer_fail`
+  (default 3) of them are no-answers by the node: a node that recognises probes and stalls or leaves on
+  each would otherwise stay unknown for ever. A record with a passed check among those attempts is
+  never failed this way, and the gateway's no-answers never count. Such a fail is held like any other
+  when `withhold` is on (below), and a pilot's no-answers go to its host's record, as its checks do.
+  Results are on `/account/ops` (admins) and `aisathome-gateway accounts
+  model-check [node]`, with all no-answers and those by the node in the window beside them, saved in
+  `state_dir/model-check.json` (prompt ids, never their text; a node
   not seen for 30 days is dropped). Probes earn no credit and are in no usage record, budget or
   statistic.
 - **Observe-only, then withholding.** `withhold` is off. When it is on, a node whose result is

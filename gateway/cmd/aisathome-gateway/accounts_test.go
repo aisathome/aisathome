@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -650,6 +651,23 @@ func TestAccountsModelCheck(t *testing.T) {
 	}
 	if _, err := run("model-check", "n-none"); err == nil {
 		t.Fatal("an unknown node gave no error")
+	}
+	// A node that left its probes unanswered by its own doing, with no passed check: fail, with the
+	// count beside all its no-answers, and its no-answers listed.
+	st.NoAnswerFail = 3
+	st.Nodes["n-mute"] = &gateway.ModelCheckNode{Node: "n-mute", Operator: "carol", Model: "qwen3.8-27b", Dropped: 5,
+		NoAnswers: []gateway.ModelCheckNoAnswer{{At: now, Why: "stalled"}, {At: now, Why: "node left"}, {At: now, Why: "stalled"}}}
+	raw, _ = json.Marshal(st)
+	os.WriteFile(filepath.Join(state, gateway.ModelCheckFile), raw, 0o600)
+	out, err = run("model-check")
+	if err != nil || !strings.Contains(out, "BY NODE") || !strings.Contains(out, "3 probe prompts left unanswered by the node") {
+		t.Fatalf("model-check with no-answers: %v\n%s", err, out)
+	}
+	if !regexp.MustCompile(`(?m)^n-mute\s.*\bfail\b.*\s5\s+3\s+-$`).MatchString(out) {
+		t.Errorf("n-mute's line (fail, 5 no-answers, 3 by the node):\n%s", out)
+	}
+	if out, err := run("model-check", "n-mute"); err != nil || strings.Count(out, "stalled") != 2 || !strings.Contains(out, "node left") {
+		t.Fatalf("model-check n-mute: %v\n%s", err, out)
 	}
 }
 

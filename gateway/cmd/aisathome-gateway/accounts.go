@@ -701,8 +701,12 @@ func lastCheck(checks []gateway.ModelCheckResult) string {
 // per line.
 func printModelCheck(out io.Writer, st *gateway.ModelCheckState, node string, now time.Time) error {
 	th := st.Thresholds
-	fmt.Fprintf(out, "model check: %s, observing since %s UTC; limits KL %.4f per check of %d prompts, %d confident flips over the window\n\n",
+	fmt.Fprintf(out, "model check: %s, observing since %s UTC; limits KL %.4f per check of %d prompts, %d confident flips over the window",
 		checkMode(st.ObservingSince, st.Withhold, now), st.ObservingSince.UTC().Format("2006-01-02 15:04"), th.MaxCheckKL, th.GroupSize, th.MaxFlips)
+	if st.NoAnswerFail > 0 {
+		fmt.Fprintf(out, ", %d probe prompts left unanswered by the node (BY NODE) with no passed check in its window", st.NoAnswerFail)
+	}
+	fmt.Fprint(out, "\n\n")
 	ids := make([]string, 0, len(st.Nodes))
 	for id := range st.Nodes {
 		if node == "" {
@@ -726,7 +730,7 @@ func printModelCheck(out io.Writer, st *gateway.ModelCheckState, node string, no
 	rank := map[string]int{gateway.MCFail: 0, gateway.MCSuspect: 1, gateway.MCPass: 2, gateway.MCUnknown: 3}
 	res := map[string]string{}
 	for _, id := range ids {
-		res[id], _, _ = st.Nodes[id].Status(th)
+		res[id], _, _, _ = st.Result(st.Nodes[id])
 	}
 	sort.Slice(ids, func(i, j int) bool {
 		if rank[res[ids[i]]] != rank[res[ids[j]]] {
@@ -735,14 +739,14 @@ func printModelCheck(out io.Writer, st *gateway.ModelCheckState, node string, no
 		return ids[i] < ids[j]
 	})
 	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "NODE\tOPERATOR\tMODEL\tRESULT\tCHECKS\tLARGEST KL\tFLIPS\tNO ANSWER\tLAST CHECK")
+	fmt.Fprintln(tw, "NODE\tOPERATOR\tMODEL\tRESULT\tCHECKS\tLARGEST KL\tFLIPS\tNO ANSWER\tBY NODE\tLAST CHECK")
 	for _, id := range ids {
 		n := st.Nodes[id]
-		r, worst, flips := n.Status(th)
+		r, worst, flips, _ := st.Result(n)
 		if !n.HeldAt.IsZero() {
 			r += " (held)"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d pass, %d fail\t%.4f\t%d\t%d\t%s\n", id, n.Operator, n.Model, r, n.Pass, n.Fail, worst, flips, n.Dropped, lastCheck(n.Checks))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d pass, %d fail\t%.4f\t%d\t%d\t%d\t%s\n", id, n.Operator, n.Model, r, n.Pass, n.Fail, worst, flips, n.Dropped, n.UnansweredInWindow(), lastCheck(n.Checks))
 	}
 	tw.Flush()
 	if node != "" {
@@ -754,6 +758,12 @@ func printModelCheck(out io.Writer, st *gateway.ModelCheckState, node string, no
 				fmt.Fprintf(out, "  (%s)", strings.Join(c.Reasons, "; "))
 			}
 			fmt.Fprintln(out)
+		}
+		if na := st.Nodes[key].NoAnswers; len(na) > 0 {
+			fmt.Fprintf(out, "\nlatest probe prompts %s left unanswered by its own doing, oldest first:\n", key)
+			for _, a := range na {
+				fmt.Fprintf(out, "%s  %s\n", a.At.UTC().Format("2006-01-02 15:04:05"), a.Why)
+			}
 		}
 	}
 	printCapacity(out, st, node)
