@@ -18,6 +18,12 @@ operators):
   since the usage log began (`total`, with `total.projects`). Here `prompt_tokens` includes the
   tokens re-read from the nodes' caches; each class and project also has `cached_tokens` and
   `uncached_prompt_tokens` (the part the model computed).
+  `model_slots`: per role a node announces (the names in `models`), `{"slots": N, "busy": M}` of the nodes
+  online that serve it (held ones left out, paused ones in, as in `nodes.slots`): a node's slots for a role are
+  those of its largest model that serves it, and its busy for that role is its requests in flight, at most those
+  slots. A node that serves several roles counts in each, so the roles do not add up to `nodes.slots`. Counts only.
+  A runner whose tasks name a role (the harness slot gate's task label `model`) sizes its work by that role's
+  entry; a role no node online serves has none.
 - `GET /v1/stats/history`: one entry per UTC day (oldest first, at most 400 days, today
   included so far): `requests`, `completed`, `prompt_tokens`, `completion_tokens`, `classes`
   (per class: `requests` and tokens), and `nodes_peak` / `nodes_avg` (nodes online, sampled

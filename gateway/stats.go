@@ -221,12 +221,32 @@ func copyCounts(m map[string]*useCount) map[string]useCount {
 	return out
 }
 
+// roleSlots is one role's entry in /v1/stats `model_slots`: the slots of the nodes online (not
+// held) that serve the role, and of those the requests in flight.
+type roleSlots struct {
+	Slots int `json:"slots"`
+	Busy  int `json:"busy"`
+}
+
+// nodeRoleSlots is how many requests for each of n's roles n can run at once: the most slots of a
+// model of n that serves the role (a node's slots are shared by its models).
+func nodeRoleSlots(n *nodeConn) map[string]int {
+	out := map[string]int{}
+	for _, m := range n.models {
+		for _, r := range m.Roles {
+			out[r] = max(out[r], m.Slots)
+		}
+	}
+	return out
+}
+
 // handleStats serves GET /v1/stats without authentication.
 func (g *Gateway) handleStats(w http.ResponseWriter, _ *http.Request) {
 	// A held node gets no requests, so it counts in held and in nothing else: online, slots and
 	// busy are what really serves, and what a runner may size its work by.
 	nodes, slots, busy, paused, held := 0, 0, 0, 0, 0
 	models := map[string]bool{}
+	perRole := map[string]*roleSlots{}
 	g.mu.Lock()
 	for _, n := range g.node {
 		if n.routing.held {
@@ -235,16 +255,22 @@ func (g *Gateway) handleStats(w http.ResponseWriter, _ *http.Request) {
 		}
 		nodes++
 		n.mu.Lock()
-		busy += n.inflight
+		inflight := n.inflight
 		if n.paused {
 			paused++
 		}
 		n.mu.Unlock()
+		busy += inflight
 		slots += nodeSlots(n) // shared by its models: the largest count, not their sum
-		for _, m := range n.models {
-			for _, r := range m.Roles {
-				models[r] = true
+		for r, s := range nodeRoleSlots(n) {
+			models[r] = true
+			c := perRole[r]
+			if c == nil {
+				c = &roleSlots{}
+				perRole[r] = c
 			}
+			c.Slots += s
+			c.Busy += min(inflight, s)
 		}
 	}
 	g.mu.Unlock()
@@ -288,7 +314,10 @@ func (g *Gateway) handleStats(w http.ResponseWriter, _ *http.Request) {
 		"nodes":   map[string]any{"online": nodes, "slots": slots, "busy": busy, "paused": paused, "held": held},
 		"serve":   serve, // a top-level key: clients read nodes as a map of numbers
 		"models":  roles,
-		"today":   today,
-		"total":   total,
+		// Per role, the slots and busy of the nodes that serve it, for a runner whose tasks name a role
+		// (a top-level key for the reason serve is one). Counts only.
+		"model_slots": perRole,
+		"today":       today,
+		"total":       total,
 	})
 }
