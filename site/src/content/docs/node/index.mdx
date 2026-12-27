@@ -6,51 +6,77 @@ head:
     content: "Donate your GPU to open AI: run an AIs@home node"
 ---
 
-import NodeStart from '../../../components/NodeStart.astro';
+import NodeChoice from '../../../components/NodeChoice.astro';
+import NodeNeeded from '../../../components/NodeNeeded.astro';
 import NodePageShot from '../../../components/NodePageShot.astro';
 import { needs } from '../../../data/node-release';
 
-<NodeStart framed />
+A **node** is any computer whose GPU serves the network's open-weight model, Qwen3.8 27B, through
+BOINC or through our installer. There are two ways in, and you need only one.
 
-A node is a computer with a strong NVIDIA GPU that runs the network's open-weight model, Qwen3.8 27B.
-It connects outward to the AIs@home gateway and works on what it is sent: science tasks such as
-[prove2me](/science/prove2me/) proofs and, once you link it to an account, people's chats and API
-requests.
+<NodeChoice />
 
-Running a node is **voluntary and unpaid**: no token, no payment. A linked node earns
-[credit](/node/credit/) in BOINC's unit, which is recognition, not money.
+<NodeNeeded />
 
-**Already run BOINC?** AIs@home is also a BOINC project: attach
-`https://boinc.aisathome.org/aisathome/` in BOINC Manager instead of installing the node, on Linux or
-Windows. [Run AIs@home in BOINC](/node/boinc/) says how, and how the two differ.
+Either way the GPU works on what the AIs@home gateway sends it: science tasks such as
+[prove2me](/science/prove2me/) proofs and, only if you allow it, people's chats and API requests.
+It is **voluntary and unpaid**: no token, no payment, and [credit](/node/credit/) in BOINC's unit,
+which is recognition, not money. [How the two ways differ](/node/boinc/#boinc-or-the-standalone-node).
 
 ## What you need
 
-- An NVIDIA GPU with **24 GB or more** (RTX 3090, 4090, 5090 class), or **16 GB** (RTX 4080,
-  5070 Ti, 5080 class) with at most a light desktop on it. An RTX 5060 Ti with 16 GB just passes the
-  installer's speed test; slower cards do not. New, and not yet run on one: older NVIDIA cards
-  with 16 GB or more (Tesla V100, TITAN RTX, Quadro RTX, A100), which must pass the same speed test.
-- Linux (x86_64, systemd; Ubuntu 22.04, Debian 12 or newer) or Windows 10 or 11, a current NVIDIA
-  driver, and about 18 GB of free disk.
-- You must be 18 or older. Running a node means you accept the [terms](/about/terms/); the
+<div class="need-table both">
+
+| Your card | In BOINC | Our installer | Good to know |
+|---|---|---|---|
+| **NVIDIA, 24 GB or more**<br/>RTX 3090, 4090, 5090 class | Yes | Yes | The model at about 4 bits, with 192k context |
+| **NVIDIA, 16 GB**<br/>RTX 4080, 5070 Ti class | Yes | Yes | About 3 bits, with 80k context, and at most a light desktop on the card (about 1.5 GB). The slowest card that passes is the RTX 5060 Ti: about 14 tokens/s, just above the floor |
+| **Older NVIDIA, 16 GB or more**<br/>Tesla V100, TITAN RTX, Quadro RTX, A100 | New, Linux only | From the next release | Cards of compute capability 7.0, 7.5 or 8.0. The current download does not support them yet |
+| **AMD, 16 GB or more** | New | No | On Linux and Windows. [What AMD cards need](/node/boinc/#what-you-need) |
+| **Under 16 GB, Intel, Apple** | No | No | The model does not fit, or the card is not supported yet |
+
+</div>
+
+- **Speed:** at least 12 tokens/s after a 32,000-token prompt. The card is tested once, by the
+  installer or by its first BOINC task; slower cards cannot join.
+- **System:** Linux (x86_64, systemd, glibc 2.35 or newer: Ubuntu 22.04, Debian 12 or newer) or
+  64-bit Windows 10 or 11. BOINC's own needs are on [its page](/node/boinc/#what-you-need).
+- **NVIDIA driver:** on Linux {needs.linuxDriver} or newer ({needs.linuxDriverRTX50} for an RTX 50); on
+  Windows {needs.windowsDriver} or newer ({needs.windowsDriverRTX50} for an RTX 50,
+  {needs.windowsDriverOlder} for a card older than the RTX 30 series, which the installer supports
+  from the next release). `nvidia-smi` must work.
+- **Disk:** on Linux about 17 GB free in `/var/lib` (18 GB on 24 GB cards); on Windows about
+  17 GB on the system drive.
+- **You:** 18 or older. Running a node means you accept the [terms](/about/terms/); the
   installers ask you to confirm.
 
-<details>
-<summary>All requirements</summary>
-
-| | Linux | Windows |
-|---|---|---|
-| GPU | NVIDIA RTX 30, 40 or 50, 16 GB or more; new: cards of compute capability 7.0, 7.5 or 8.0 (Tesla V100, TITAN RTX, Quadro RTX, A100) with 16 GB or more | the same |
-| Driver | {needs.linuxDriver} or newer ({needs.linuxDriverRTX50} for an RTX 50) | {needs.windowsDriver} or newer ({needs.windowsDriverRTX50} for an RTX 50, {needs.windowsDriverOlder} for a card older than the RTX 30 series) |
-| System | x86_64 with systemd, glibc 2.35 or newer | Windows 10 or 11, 64-bit |
-| Disk | about 17 GB on 16 GB cards, 18 GB on 24 GB cards (the faster mode's 1.4 GB draft model), in `/var/lib` | about 17 GB on the system drive |
-| Speed | at least 12 tokens/s after a 32,000-token prompt (the installer tests it) | the same |
-
-`nvidia-smi` must work. On a 16 GB card the desktop and other programs may use about 1.5 GB of its
-memory. Why each one: [requirements and why](/node/binaries/#requirements-and-why). The two model
+Why each one: [requirements and why](/node/binaries/#requirements-and-why). The two model
 settings: [model settings](/node/presets/).
 
-</details>
+## How the node runs
+
+This is the node from our installer; what a BOINC task does is on [Run AIs@home in BOINC](/node/boinc/#what-a-task-does).
+
+- **No open ports.** The node only dials out; nothing listens on your network.
+- **Sandboxed.** On Linux the node agent runs as the unprivileged user `aisathome` and the engine
+  (`llama-server`) as its own user, `aisathome-llama`: no access to `/home`, a read-only system, no
+  new privileges. On Windows the node runs as a service of its own.
+- **Fewer traces on disk.** No core dumps, no swap for the services, a bounded prompt cache in RAM,
+  no prompt logging. Hardened, not confidential: see [privacy hardening](/node/operate/#privacy-hardening).
+- **Anonymous requests.** Your node never learns who sent a request.
+- **Faster on 24 GB cards with the Linux installer.** After its checks, the installer turns on
+  speculative decoding with the model's own multi-token-prediction head (MTP): the node drafts a few
+  tokens ahead and checks them, which writes about 1.7-1.9x faster with the model's own output (the
+  [model check](/node/operate/#model-check) passes with it). It needs 21,000 MiB free on the card;
+  without the room the node runs without it and the installer says why. The Windows node leaves it
+  off. More: [model settings](/node/presets/#speculative-decoding-mtp).
+- **Starting at boot.** The Windows node starts by itself. On Linux the installer's last lines say
+  whether the node starts at boot; `sudo systemctl enable aisathome-llama aisathome-node` turns it
+  on, and `disable` turns it off.
+- **Removing it.** On Linux, **Uninstall…** on the node's page or `sudo aisathome-node-uninstall`
+  (installed at `/usr/local/sbin/aisathome-node-uninstall`, so it works after the download folder is
+  gone); both keep the model unless you ask. On Windows, Settings → Apps.
+  [Stop, start, remove](/node/operate/#stop-start-remove).
 
 ## Your node's own page
 
@@ -82,36 +108,13 @@ machine to your account.
 
 Approving means you accept the [operator terms (§6)](/about/terms/#6-requests-your-node-answers).
 **What your nodes serve** on the account page, **Science only**, turns chats off for all your nodes
-and BOINC pilots. An account can
+and BOINC tasks. An account can
 have up to 10 nodes, at most 10 of them connected from one internet address. The network takes 25
 nodes with an account and 25 without one for now; the installer or the approval page says so when it
 is full. A node without an account that is not seen for 90 days is deleted.
 
 Installing by hand on Linux, you can link at the install instead: see
 [Install on Linux](/node/install/#2-check-then-install).
-
-## How the node runs
-
-- **No open ports.** The node only dials out; nothing listens on your network.
-- **Sandboxed.** On Linux the node agent runs as the unprivileged user `aisathome` and the engine
-  (`llama-server`) as its own user, `aisathome-llama`: no access to `/home`, a read-only system, no
-  new privileges. On Windows the node runs as a service of its own.
-- **Fewer traces on disk.** No core dumps, no swap for the services, a bounded prompt cache in RAM,
-  no prompt logging. Hardened, not confidential: see [privacy hardening](/node/operate/#privacy-hardening).
-- **Anonymous requests.** Your node never learns who sent a request.
-- **Faster on 24 GB cards with the Linux installer.** After its checks, the installer turns on
-  speculative decoding with the model's own multi-token-prediction head (MTP): the node drafts a few
-  tokens ahead and checks them, which writes about 1.7-1.9x faster with the model's own output (the
-  [model check](/node/operate/#model-check) passes with it). It needs 21,000 MiB free on the card;
-  without the room the node runs without it and the installer says why. The Windows node leaves it
-  off. More: [model settings](/node/presets/#speculative-decoding-mtp).
-- **Starting at boot.** The Windows node starts by itself. On Linux the installer's last lines say
-  whether the node starts at boot; `sudo systemctl enable aisathome-llama aisathome-node` turns it
-  on, and `disable` turns it off.
-- **Removing it.** On Linux, **Uninstall…** on the node's page or `sudo aisathome-node-uninstall`
-  (installed at `/usr/local/sbin/aisathome-node-uninstall`, so it works after the download folder is
-  gone); both keep the model unless you ask. On Windows, Settings → Apps.
-  [Stop, start, remove](/node/operate/#stop-start-remove).
 
 ## How new nodes start
 

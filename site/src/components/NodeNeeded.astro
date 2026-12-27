@@ -1,0 +1,82 @@
+---
+// "Is my GPU needed right now?" on /node/: the open science tasks and the nodes online, from the gateway's public
+// numbers (same origin: /v1/tasks and /v1/stats, the endpoints the science and network pages read). The page is
+// built with plain text and two links; the live line replaces it once real numbers arrive, and the plain text
+// stays (or comes back) on any failure: never dashes, zeros-by-default or error text. The line itself:
+// src/data/node-needed.ts.
+// SPDX-License-Identifier: Apache-2.0
+---
+
+<aside class="needed not-content" data-node-needed aria-labelledby="needed-q">
+	<p class="needed-verdict" data-needed-verdict hidden></p>
+	<div class="needed-body">
+		<p class="needed-q" id="needed-q">Is my GPU needed right now?</p>
+		<p data-needed-plain>
+			The science work comes in trials, and each one needs GPUs. What is waiting and running now is on the
+			prove2me page, the nodes online on the network page.
+		</p>
+		<p data-needed-live data-needed-text hidden></p>
+	</div>
+	<p class="needed-links"><a href="/science/prove2me/">See the work</a><a href="/network/">The network</a></p>
+</aside>
+
+<script>
+	import { NEEDED_STATS_URL, NEEDED_TASKS_URL, neededView } from '../data/node-needed';
+
+	(() => {
+		const box = document.querySelector<HTMLElement>('[data-node-needed]');
+		if (!box || !window.fetch) return;
+		const part = (name: string) => box.querySelector<HTMLElement>(`[data-needed-${name}]`)!;
+		const show = (live: boolean) => {
+			part('plain').hidden = live;
+			part('live').hidden = part('verdict').hidden = !live;
+		};
+		const get = async (url: string): Promise<unknown> => {
+			const ctl = new AbortController();
+			const timer = setTimeout(() => ctl.abort(), 8000);
+			try {
+				const res = await fetch(url, { signal: ctl.signal, headers: { accept: 'application/json' } });
+				return res.ok ? await res.json() : null;
+			} catch {
+				return null;
+			} finally {
+				clearTimeout(timer);
+			}
+		};
+		const load = async () => {
+			const [tasks, stats] = await Promise.all([get(NEEDED_TASKS_URL), get(NEEDED_STATS_URL)]);
+			const v = neededView(tasks, stats);
+			if (!v) return show(false);
+			part('verdict').textContent = v.verdict;
+			part('verdict').dataset.neededVerdict = v.verdict === 'Yes' ? 'yes' : 'no';
+			part('text').textContent = v.text;
+			show(true);
+		};
+		load();
+		setInterval(() => document.visibilityState === 'visible' && load(), 60000);
+	})();
+</script>
+
+<style>
+	.needed {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.6rem 1.25rem;
+		margin-block: 0 2rem;
+		padding: 0.9rem 1.25rem;
+		border-radius: 0.5rem;
+		background: var(--b-band, var(--b-surface));
+		color: var(--sl-color-gray-2);
+		font-size: 0.95rem;
+		line-height: 1.5;
+	}
+	.needed [hidden] { display: none !important; }
+	.needed p { margin: 0; }
+	.needed-body { flex: 1 1 16rem; min-width: 0; }
+	.needed-q { font-weight: 700; color: var(--sl-color-white); }
+	.needed-verdict { font: 800 1.9rem/1 var(--font-display); letter-spacing: 0.02em; text-transform: uppercase; color: var(--sl-color-gray-2); }
+	.needed-verdict[data-needed-verdict='yes'] { color: var(--sl-color-accent-high); }
+	.needed-links { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; font-size: 0.9rem; }
+	.needed-links a { color: var(--sl-color-accent-high); text-underline-offset: 3px; white-space: nowrap; }
+</style>
