@@ -187,9 +187,9 @@ func TestHeaderNavMatchesSite(t *testing.T) {
 	for _, l := range site {
 		want = append(want, l.Label+" "+resolve(l.Href))
 	}
-	if got := strings.Join(want, ", "); got != "Chat https://chat.site.test, Account https://site.test/account, Docs https://site.test/docs/, "+
-		"Run a node https://site.test/node/, Network https://site.test/network/, Science https://site.test/science/, "+
-		"Community https://site.test/community/, Dev log https://site.test/devlog/, About https://site.test/about/" {
+	if got := strings.Join(want, ", "); got != "Science https://site.test/science/, Run a node https://site.test/node/, "+
+		"Network https://site.test/network/, Docs https://site.test/docs/, Chat https://chat.site.test, "+
+		"Account https://site.test/account" {
 		t.Fatalf("site nav changed: %s", got)
 	}
 	g := threeWayRig(t)
@@ -223,6 +223,13 @@ func TestHeaderNavMatchesSite(t *testing.T) {
 		}
 		if !strings.Contains(page, `<li><a href="/docs/">Docs</a></li>`) || strings.Contains(page, "reddit.com") {
 			t.Fatalf("%s: the footer is not the site's (Docs to /docs/, no subreddit link)", p.path)
+		}
+		// What the header's list leaves out stays one click away on every page: in the footer, as on the site.
+		foot := page[strings.Index(page, `<footer class="site-foot">`):]
+		for _, l := range []string{`<a href="/community/">Community</a>`, `<a href="/devlog/">Dev log</a>`, `<a href="/about/">About</a>`} {
+			if !strings.Contains(foot, l) {
+				t.Fatalf("%s: the footer lacks %s", p.path, l)
+			}
 		}
 	}
 }

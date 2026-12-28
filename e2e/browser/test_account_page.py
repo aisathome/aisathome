@@ -509,3 +509,37 @@ def test_pictures(account):
                     p.goto(url(tab))
                     name = f"{state or 'signed-out'}-{tab or 'contribute'}" if state else "signed-out"
                     p.screenshot(path=str(out / f"{name}-{size_name}-{scheme}.png"), full_page=True)
+
+
+# ---- the header's links and the footer (gateway/page.go), which follow the website's
+
+NAV = ["Science", "Run a node", "Network", "Docs", "Chat", "Account"]
+
+
+@pytest.mark.parametrize("state", [None, "linked"])
+def test_header_links_and_footer_follow_the_site(account, state):
+    """From 64rem (1024 px) the header shows the six main links in the site's order, on one line beside the whole
+    wordmark, signed in or not; one pixel below, the menu button has them. Community, the dev log and About are in
+    the footer."""
+    page = account(state, size=(1280, 800))
+    page.goto("/account")
+    links = page.locator("header nav.head-nav a")
+    for width in (1280, 1024):
+        page.set_viewport_size({"width": width, "height": 800})
+        expect(links).to_have_text(NAV)
+        assert all(a.is_visible() for a in links.all()), f"{width} px: the header's links"
+        expect(page.locator("details.head-menu > summary")).to_be_hidden()
+        row = page.evaluate("""() => {
+            const name = document.querySelector('.brand span'), nav = document.querySelector('.head-nav');
+            return {cut: name.scrollWidth > name.clientWidth, height: nav.getBoundingClientRect().height,
+                line: parseFloat(getComputedStyle(nav.querySelector('a')).lineHeight),
+                right: document.querySelector('.head-right').getBoundingClientRect().right, wide: document.documentElement.scrollWidth};
+        }""")
+        assert not row["cut"] and row["height"] < 2 * row["line"] and row["right"] <= width and row["wide"] <= width, f"{width} px: {row}"
+    page.set_viewport_size({"width": 1023, "height": 800})
+    assert not any(a.is_visible() for a in links.all()), "1023 px: the links are still in the header"
+    page.locator("details.head-menu > summary").click()
+    expect(page.locator(".menu-pane nav a")).to_have_text(NAV)
+    for label, href in [("Community", "/community/"), ("Dev log", "/devlog/"), ("About", "/about/")]:
+        expect(links.filter(has_text=label)).to_have_count(0)
+        expect(page.locator("footer.site-foot").get_by_role("link", name=label, exact=True)).to_have_attribute("href", href)

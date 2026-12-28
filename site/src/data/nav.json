@@ -1,11 +1,8 @@
 [
-	{ "label": "Chat", "href": "https://chat.{domain}" },
-	{ "label": "Account", "href": "https://{domain}/account" },
-	{ "label": "Docs", "href": "/docs/" },
+	{ "label": "Science", "href": "/science/" },
 	{ "label": "Run a node", "href": "/node/" },
 	{ "label": "Network", "href": "/network/" },
-	{ "label": "Science", "href": "/science/" },
-	{ "label": "Community", "href": "/community/" },
-	{ "label": "Dev log", "href": "/devlog/" },
-	{ "label": "About", "href": "/about/" }
+	{ "label": "Docs", "href": "/docs/" },
+	{ "label": "Chat", "href": "https://chat.{domain}" },
+	{ "label": "Account", "href": "https://{domain}/account" }
 ]
