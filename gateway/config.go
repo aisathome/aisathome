@@ -150,6 +150,9 @@ type Config struct {
 	LinkNow func() time.Time `json:"-"`
 	// AnonNow, if set, is the clock of nodes without an account (anon.go: registration limits, retention). For tests.
 	AnonNow func() time.Time `json:"-"`
+	// Now, if set, is the clock of the day-bucketed counts: how attempts ended (failures.go) and /v1/stats'
+	// today (stats.go). A test that reads "today" pins it, so a run across UTC midnight counts on one day. For tests.
+	Now func() time.Time `json:"-"`
 	// PilotsNow, if set, is the pilots' clock (deadlines, credit hold, caps). For tests.
 	PilotsNow func() time.Time `json:"-"`
 	// CampaignSweepEvery, if set, replaces how often idle campaigns are looked for (five minutes;

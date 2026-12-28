@@ -47,7 +47,10 @@ func TestFailureCountsFromRequests(t *testing.T) {
 	dir := t.TempDir()
 	// The node below sends no heartbeats, and counting the long prompt's tokens takes over a minute on a busy
 	// machine under -race: with the default timeout the gateway drops the node meanwhile (HTTP 503).
+	// The counts' clock is pinned: a run across UTC midnight counted on two days (CI, a stress run).
+	start := time.Now()
 	g := newTestGateway(t, Config{StateDir: dir, DefaultMaxTokens: 100, MaxMaxTokens: 1000, HeartbeatTimeout: 30 * time.Minute,
+		Now:        func() time.Time { return start },
 		Keys:       map[string]KeyInfo{"user-key": {User: "alice"}},
 		NodeTokens: map[string]NodeToken{"node-token": {Operator: "op1", OperatorTerms: OperatorTermsVersion}}})
 	closed := false

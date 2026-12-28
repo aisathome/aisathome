@@ -280,10 +280,10 @@ func (g *Gateway) handleStats(w http.ResponseWriter, _ *http.Request) {
 	}
 	sort.Strings(roles)
 
-	now := time.Now().UTC()
+	now := g.countsNow().UTC() // today's date; what may serve right now goes by the wall clock, as routing does
 	// What may serve whom right now (servecap.go): a network with nodes online and 0 for chat refuses
 	// every chat (2026-11-20). Counts only.
-	serve, _, _ := g.serveCapacity(now)
+	serve, _, _ := g.serveCapacity(time.Now())
 	g.stats.mu.Lock()
 	today := map[string]any{"date": now.Format(time.DateOnly), "requests": 0, "completed": 0,
 		"prompt_tokens": 0, "completion_tokens": 0}
