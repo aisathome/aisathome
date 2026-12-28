@@ -2,13 +2,18 @@
 package pilot
 
 import (
+	"runtime"
 	"testing"
 	"time"
 )
 
-// The counters' reading, on ones that every Windows has: one instance per process, a size and a rate.
+// The counters' reading, on ones that every Windows has: one instance per process (a size) and a rate. The rate is
+// the processors' (\Processor(_Total)): a rate is the change between two samples, and the processes' sum
+// (\Process(_Total)) loses its value when processes that used the CPU exit in between, as other test binaries on a
+// busy CI runner do (it read as missing, so 0, once). One process's own rate would need its instance name, which
+// two processes of the same program share.
 func TestPDH(t *testing.T) {
-	q, err := openPDH(`\Process(*)\Working Set`, `\Process(*)\% Processor Time`)
+	q, err := openPDH(`\Process(*)\Working Set`, `\Processor(_Total)\% Processor Time`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,8 +34,9 @@ func TestPDH(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := load["_Total"]; v < 50 || v > 100*1024 { // a rate, above 100 with several CPUs
-		t.Errorf("load %g%% in all", v)
+	// the busy loop kept at least one processor busy: a mean over all of them, from 100/CPUs to 100
+	if v, ok := load["_Total"]; !ok || v < 100/float64(runtime.NumCPU())/2 || v > 100.5 {
+		t.Errorf("processors: load %g%% (read: %v) after a busy second on one of %d", v, ok, runtime.NumCPU())
 	}
 	if _, err := openPDH(`\No Such Object(*)\Nothing`); err == nil {
 		t.Error("no error for a counter that does not exist")
