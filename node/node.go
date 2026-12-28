@@ -456,6 +456,10 @@ func (a *Agent) session(ctx context.Context) error {
 	a.linkAlive()
 	a.log.Info("connected to gateway", "gateway", welcome.GatewayID, "protocol", welcome.ProtocolVersion)
 
+	// The requests' goroutines: the session ends after them, so Run returns once their last state save is done.
+	// Deferred before stop: stop cancels their context first, then this waits.
+	var handlers sync.WaitGroup
+	defer handlers.Wait()
 	sctx, stopCause := context.WithCancelCause(ctx)
 	stop := func() { stopCause(nil) }
 	defer stop()
@@ -553,7 +557,9 @@ func (a *Agent) session(ctx context.Context) error {
 			rctx, cancel := context.WithCancelCause(sctx)
 			a.cancels[m.ReqID] = cancel
 			a.mu.Unlock()
+			handlers.Add(1)
 			go func(m protocol.Msg) {
+				defer handlers.Done()
 				defer func() {
 					a.mu.Lock()
 					delete(a.cancels, m.ReqID)

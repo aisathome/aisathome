@@ -2,7 +2,6 @@
 package node
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -76,9 +75,7 @@ func TestErrorFramesCarryCodes(t *testing.T) {
 	cfg := testConfig(gw, failingEngine(t, reached).URL, "")
 	cfg.FirstChunkTimeout, cfg.IdleTimeout, cfg.CancelWait = 300*time.Millisecond, 300*time.Millisecond, 100*time.Millisecond
 	a := New(cfg, quietLog())
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go a.Run(ctx)
+	runAgent(t, a) // waits for Run in the cleanup, before the temporary dirs go (Windows refuses to remove them while Run writes)
 	c := <-conns
 	if h := <-hellos; !slices.Equal(h.Features, protocol.Features()) {
 		t.Fatalf("hello features %v, want %v", h.Features, protocol.Features())
