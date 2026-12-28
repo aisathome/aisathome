@@ -168,9 +168,10 @@ type ConnectorAccounts struct {
 	AddressDomain string `json:"address_domain"`
 }
 
-// Defaults of a connector's limits. The credit caps are about 1.3 times what a pilot serving all
-// the time for 4 hours, and two such GPUs all day, earn at the measured rate of about 28,750 credit
-// an hour on a 3090 (2026-11-18, our science traffic): tune them once the first pilots are measured.
+// Defaults of a connector's limits. The credit caps are sized for the base credit rates (a model
+// credit factor of 1): about 1.3 times what a pilot serving all the time for 4 hours, and two such
+// GPUs all day, earn at one early measurement on a 3090. A network that credits its models above
+// factor 1 sets higher caps in the connector config (docs/credit.md, "Caps").
 const (
 	defaultMintPerHour       = 120
 	defaultMaxDeadlineHours  = 14 * 24

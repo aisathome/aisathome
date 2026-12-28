@@ -37,7 +37,9 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   before rounding to a millionth. It is applied in the one place credit is computed, so it covers
   answers, pilots' answers and replay checks alike, and before the caps and checks that follow. A
   usage record whose model has a factor other than 1 says so (`credit_factor`); `credit` is after
-  the factor. A model the block does not name is counted and credited as it always was.
+  the factor. A model the block does not name is counted and credited as it always was. So a
+  network's live rate for a model is the base rate in the table times the model's factor. A changed
+  factor applies to answers from then on; credit already granted stays as it is.
 - **As the engine renders it.** Prompts are counted as the installed llama-server renders
   them (`--no-reasoning-preserve`): earlier turns' reasoning counts only when the request sets
   `chat_template_kwargs.preserve_thinking: true` (or llama.cpp's `preserve_reasoning`).
@@ -149,9 +151,10 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   recent averages decayed to the same time), and its hosts move with it.
 - **Caps.** Per pilot `max_credit_per_pilot` (default 150,000) and per account and UTC day
   `max_credit_per_account_day` (default 1,800,000, over all its pilots), set per connector; `-1`
-  turns one off. The defaults are about 1.3 times what a pilot busy for its whole 4 hours, and two
-  such GPUs all day, earn at the rate measured on a 3090 on our science traffic (about 28,750 an
-  hour, 2026-11-18, one measurement); they are to be tuned once the first pilots are measured.
+  turns one off. The defaults were sized for the base rates above (factor 1): about 1.3 times what
+  a pilot busy for its whole 4 hours, and two such GPUs all day, earn at one early measurement on a
+  3090. A network whose models have a factor above 1 raises them in proportion in its connector
+  config; the public network runs at twice the defaults.
 - **Final after a hold.** A pilot's credit becomes final a day after its last disconnect, once
   it has ended (`GET /v1/connectors/{id}/pilots/{pid}/credit` says `final` and `final_at`; the
   connector passes the final number on). Until then it can still be withheld. A connector's

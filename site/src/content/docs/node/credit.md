@@ -25,9 +25,15 @@ one token of the 27-billion-parameter model takes about 54 billion operations, w
 | New prompt | 0.0125 | Reading a prompt goes about ten times as fast per token or more |
 | Cached prompt | 0.00125 | Your node just read it for the same person and keeps it in memory |
 
-A node that generates one answer at a time, all day without a pause (about 46 tokens a
-second on an RTX 3090), would earn roughly 500,000 credit a day. Real nodes earn far less:
-they wait for requests most of the time.
+These are the base rates. The network multiplies a model's credit by its **credit factor**:
+2 for the Qwen models, 1.94 for the 24 GB and 16 GB Muse tiers and 1.16 for the 12 GB Muse
+tier. When a factor changes, it applies to answers from then on; credit already granted stays
+as it is.
+
+A node that generates one answer at a time without a pause earns about its tokens a second ×
+86,400 × 0.125 × the model's factor in a day, plus its prompts: an RTX 3090 writing about 46
+tokens a second at factor 1 would earn roughly 500,000. Real nodes earn far less: they wait
+for requests most of the time.
 
 Credit is not comparable between projects; BOINC says the same about its own projects.
 
