@@ -1,7 +1,12 @@
 # The pull request's description follows .github/pull_request_template.md (scripts/pr_body.py,
 # CONTRIBUTING.md "Pull requests"). Its own workflow, so that editing a description runs this check
-# alone and not the whole of CI. The description is read from the event as data (an environment
-# variable), never put into the script.
+# alone and not the whole of CI. The description is read as data (from the API, into a pipe), never put
+# into the script.
+#
+# Every run reads the pull request's description as it is when the run starts, not the copy in its event:
+# a push followed at once by an edit starts two runs, and the push's copy is the old text. No run cancels
+# another either: a cancelled run is a red check on the pull request, and the edit's run cancelled the
+# push's that way (two pull requests, the same night).
 name: pr-body
 
 on:
@@ -10,10 +15,7 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: pr-body-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  pull-requests: read
 
 jobs:
   description:
@@ -31,5 +33,8 @@ jobs:
             .github/pull_request_template.md
       - name: The description has the template's sections, filled in, and is short
         env:
-          BODY: ${{ github.event.pull_request.body }}
-        run: printf '%s' "$BODY" | python3 scripts/pr_body.py
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -o pipefail
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""' | python3 scripts/pr_body.py
