@@ -111,14 +111,12 @@ type navLink struct {
 // (site/src/data/nav.json; e2e/header_test.go checks they match). Every gateway page is an
 // account page, so Account is the current one.
 func headerNav(chatURL string) []navLink {
-	var nav []navLink
+	nav := []navLink{{"Science", "/science/", false}, {"Run a node", "/node/", false},
+		{"Network", "/network/", false}, {"Docs", "/docs/", false}}
 	if chatURL != "" {
 		nav = append(nav, navLink{Label: "Chat", Href: chatURL})
 	}
-	return append(nav, navLink{"Account", "/account", true}, navLink{"Docs", "/docs/", false},
-		navLink{"Run a node", "/node/", false}, navLink{"Network", "/network/", false},
-		navLink{"Science", "/science/", false}, navLink{"Community", "/community/", false},
-		navLink{"Dev log", "/devlog/", false}, navLink{"About", "/about/", false})
+	return append(nav, navLink{"Account", "/account", true})
 }
 
 // newPage parses a page that uses the shared shell (the data embeds shell):
@@ -131,7 +129,7 @@ func newPage(name string, funcs template.FuncMap, body string) *template.Templat
 // The header follows the site's (Starlight's header with site/src/components/HeaderLinks.astro):
 // logo and wordmark at the left, then the main navigation, the source code and Discord links and
 // the theme control at the right. There is no search box (it needs the site's Pagefind script). Below
-// 72rem the navigation moves into a menu, and below 50rem the source link and the theme
+// 64rem the navigation moves into a menu, and below 50rem the source link and the theme
 // control too, as in Starlight's mobile menu; the menu is a <details>, so no script.
 var pageShell = `{{define "head"}}<!doctype html>
 <html lang="en"{{with .Theme}} data-theme="{{.}}"{{end}}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -161,7 +159,8 @@ var pageShell = `{{define "head"}}<!doctype html>
 {{define "bottom"}}</main>
 <footer class="site-foot"><div class="wrap">
 <div><p class="foot-name">AIs@home</p><p>Open AI models on volunteers’ GPUs. Non-commercial, open source, run by volunteers.</p></div>
-<nav aria-label="Footer"><ul><li><a href="/docs/">Docs</a></li><li><a href="/about/privacy/">Privacy</a></li>
+<nav aria-label="Footer"><ul><li><a href="/docs/">Docs</a></li><li><a href="/community/">Community</a></li>
+<li><a href="/devlog/">Dev log</a></li><li><a href="/about/">About</a></li><li><a href="/about/privacy/">Privacy</a></li>
 <li><a href="/about/terms/">Terms</a></li><li><a href="https://github.com/aisathome/aisathome">Source code</a></li>
 <li><a href="mailto:contact@aisathome.org">contact@aisathome.org</a></li></ul></nav>
 </div></footer></body></html>{{end}}`
@@ -349,7 +348,7 @@ const (
 // headerStyle follows Starlight's header (components/Header.astro, SiteTitle.astro,
 // SocialIcons.astro, Select.astro, MobileMenuToggle.astro; props.css: 3.5rem high with 1rem side
 // padding, 4rem and 1.5rem from 50rem, 1.5rem gaps from 72rem) and site/src/components/HeaderLinks.astro (the links from
-// 72rem). The menu pane takes the place of Starlight's mobile sidebar.
+// 64rem on its pages without a sidebar). The menu pane takes the place of Starlight's mobile sidebar.
 const headerStyle = `.site-head{--nav-h:3.5rem;--pad-x:1rem;--gap:1rem;--logo:2rem;position:relative;z-index:3;display:flex;align-items:center;gap:var(--gap);
 height:var(--nav-h);padding:.75rem var(--pad-x);background:var(--nav);border-bottom:1px solid var(--nav-line)}
 @media (min-width:50rem){.site-head{--nav-h:4rem;--pad-x:1.5rem;--logo:2.5rem}}
@@ -388,7 +387,8 @@ background:var(--menu-bg);color:var(--menu-fg);box-shadow:var(--shadow)}
 @media (min-width:50rem){.head-right{display:flex}.menu-foot{display:none}
 .menu-pane{position:absolute;inset:calc(100% + .25rem) var(--pad-x) auto auto;min-width:14rem;padding:.5rem;background:var(--nav);
 border:1px solid var(--line);border-radius:.5rem;box-shadow:var(--shadow)}}
-@media (min-width:72rem){.site-head{--gap:1.5rem}.head-nav{display:flex;align-items:center}.head-menu{display:none}}`
+@media (min-width:64rem){.head-nav{display:flex;align-items:center}.head-menu{display:none}}
+@media (min-width:72rem){.site-head{--gap:1.5rem}}`
 
 // Font URLs (embedded, see assets above) and fontsource's latin unicode-range.
 var (

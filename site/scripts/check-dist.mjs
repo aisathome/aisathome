@@ -145,8 +145,12 @@ const homeLinks = home.match(/<p[^>]*data-home-community[^>]*>.*?<\/p>/s)?.[0] ?
 for (const href of [boards, '/community/', '/leaderboard/']) {
 	if (!homeLinks.includes(`href="${href}"`)) errors.push(`index.html: no link to ${href} in the home page's community links`);
 }
+// Community, the dev log and About are not in the header's links: every page's footer carries them.
 for (const f of html) {
-	if (relative(dist, f) !== '404.html' && !/<nav class="top-links"[^>]*>(?:(?!<\/nav>).)*<a href="\/community\/"/s.test(readFileSync(f, 'utf8'))) errors.push(`${relative(dist, f)}: no Community link in the menu`);
+	const foot = readFileSync(f, 'utf8').match(/<nav aria-label="Footer"[^>]*>.*?<\/nav>/s)?.[0] ?? '';
+	for (const href of ['/community/', '/devlog/', '/about/']) {
+		if (!foot.includes(`<a href="${href}"`)) errors.push(`${relative(dist, f)}: no link to ${href} in the footer`);
+	}
 }
 const discordFile = join(dist, 'discord', 'index.html');
 if (!existsSync(discordFile)) errors.push('discord/index.html: missing');

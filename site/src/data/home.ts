@@ -19,6 +19,7 @@ export const links = {
 	docs: '/docs/',
 	mission: '/about/',
 	community: '/community/',
+	devlog: '/devlog/',
 	boincProject,
 	boards: `${boincProject}forum_index.php`,
 	// BOINC's own lists: every volunteer and computer of the BOINC project, by BOINC name, and its teams.

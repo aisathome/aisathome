@@ -55,8 +55,9 @@ expires) makes it send visitors on to the server. `npm run check` checks both.
 
 Community (`/community/`, `src/pages/community.astro`): the places to ask, talk and report, and which one to use for
 what: the BOINC project's message boards (`links.boards` in `src/data/home.ts`; they stay on the BOINC site), Discord
-through `/discord/`, GitHub, the subreddit and the contact address. Nothing on it is loaded live. It is in the menu
-(`src/data/nav.json`) and the footer; `npm run check` checks its links.
+through `/discord/`, GitHub, the subreddit and the contact address. Nothing on it is loaded live. It is in the docs
+sidebar and, with the dev log and About, in every page's footer, not in the header's links (`src/data/nav.json`);
+`npm run check` checks its links and the footer's.
 
 prove2me (`/science/prove2me/`): built from `src/data/science/prove2me.json` (committed, exported from
 the trial records, public fields only), which stays the history (trials 1 to 5 are frozen there),

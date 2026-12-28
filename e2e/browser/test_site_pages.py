@@ -215,10 +215,10 @@ def test_home_page_shows_the_newest_posts(site_pages, dist_url):
     assert box["width"] > 300 and box["x"] + box["width"] <= 390, f"section on a phone: {box}"
 
 
-def test_menu_links_to_the_devlog(site_pages, dist_url):
+def test_footer_links_to_the_devlog(site_pages, dist_url):
     page = site_pages()
     page.goto(dist_url + "/")
-    page.locator("nav.top-links").get_by_role("link", name="Dev log").click()
+    page.locator(".site-footer").get_by_role("link", name="Dev log").click()
     page.wait_for_url(dist_url + "/devlog/")
     expect(page.locator("h1")).to_have_text("Dev log")
 
@@ -642,7 +642,8 @@ def test_about_page_says_who_runs_it_and_where_the_community_is(site_pages, dist
 def test_community_page_links_every_place(site_pages, dist_url):
     """/community/: one row per thing you may want, each with its place: the message boards on the BOINC site (the
     forum index), Discord through the site's own /discord/ (never Discord itself), GitHub Issues and Discussions, the
-    subreddit, the dev log and its feed, and the contact address. The menu marks it; nothing is loaded from elsewhere."""
+    subreddit, the dev log and its feed, and the contact address. The sidebar marks it (the header's links do not list
+    it); nothing is loaded from elsewhere."""
     page = site_pages(width=1600)
     asked = []
     page.on("request", lambda r: asked.append(r.url))
@@ -671,7 +672,7 @@ def test_community_page_links_every_place(site_pages, dist_url):
     boards = main.locator("p", has_text="There are three")
     expect(boards).to_contain_text("and settings) and Problems and questions (attaching")
     assert not re.search(r"[a-z][A-Z]|\)[A-Za-z]", boards.inner_text()), boards.inner_text()
-    expect(page.locator("header nav.top-links a[aria-current=page]")).to_have_text("Community")
+    expect(page.locator("header nav.top-links a[aria-current=page]")).to_have_count(0)
     # The docs sidebar's About group lists it after the FAQ, and marks it here.
     about = [a.inner_text().strip() for a in page.locator("nav.sidebar ul.top-level details", has_text="Mission").locator("a").all()]
     assert about == ["Mission", "FAQ", "Community", "Privacy", "Terms of use", "Contribute"], about
@@ -829,13 +830,17 @@ def test_live_tokens_stat_and_its_note(site_pages, dist_url):
 
 
 # ---- the menu at every width (site/src/components/Header.astro, Sidebar.astro, HeaderLinks.astro): a phone menu
-# button on pages without a sidebar, the main links on top of the sidebar's menu, a Menu button between 50 and 72rem,
-# the links in the header from 72rem on pages without a sidebar and from 98rem on the others. (The gateway's own pages
-# have their own menu.)
+# button on pages without a sidebar, the main links on top of the sidebar's menu, a Menu button from 50rem, and the
+# links in the header from 64rem (1024 px) on pages without a sidebar and from 75rem (1200 px) on the others. (The
+# gateway's own pages have their own menu.)
 
-MENU = ["Chat", "Account", "Docs", "Run a node", "Network", "Science", "Community", "Dev log", "About"]
+MENU = ["Science", "Run a node", "Network", "Docs", "Chat", "Account"]
+# What the header's list leaves out: every page's footer links them.
+FOOTER_ONLY = [("Community", "/community/"), ("Dev log", "/devlog/"), ("About", "/about/")]
 MENU_PAGES = ["/", "/network/", "/docs/", "/science/prove2me/", "/devlog/"]
-# The menu buttons: ours on pages without a sidebar, Starlight's (it opens the sidebar), the header's Menu (50 to 72rem).
+# The width from which the header shows the links (below it, down to 50rem, the Menu button).
+LINKS_FROM = {path: 1024 if path == "/" else 1200 for path in MENU_PAGES + ["/community/", "/node/"]}
+# The menu buttons: ours on pages without a sidebar, Starlight's (it opens the sidebar), the header's Menu (from 50rem).
 BUTTONS = ["details.phone-menu > summary", "button.sl-menu-button", "header .right-group details.nav-drop > summary"]
 # The main links wherever they are (Starlight's sidebar is a nav labelled "Main" too, so by class).
 LINKS = "nav.top-links a, nav.nav-drop-pane a, nav.phone-menu-links a, nav.sidebar-main a"
@@ -864,25 +869,27 @@ def test_a_phone_has_a_menu_on_every_page(site_pages, dist_url, path, scheme):
     page.goto(dist_url + path)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"{path} scrolls sideways at 390 px"
     assert _open_menu(page) == MENU, f"{path}: the phone menu's links"
-    page.locator(LINKS).filter(visible=True).filter(has_text="Dev log").first.click()
-    page.wait_for_url(re.compile(r"/devlog/$"))
+    page.locator(LINKS).filter(visible=True).filter(has_text="Science").first.click()
+    page.wait_for_url(re.compile(r"/science/$"))
 
 
 @pytest.mark.parametrize("path", MENU_PAGES)
 def test_a_tablet_has_a_menu_on_every_page(site_pages, dist_url, path):
-    """Between 50 and 72rem (820 px) the header's Menu opens the main links, and closes on Escape."""
-    page = site_pages(width=820, height=844, scheme="dark")
-    page.goto(dist_url + path)
-    assert _open_menu(page) == MENU, f"{path}: the tablet menu's links"
-    page.keyboard.press("Escape")
-    expect(page.locator(LINKS).filter(visible=True)).to_have_count(0)
+    """From 50rem (820 px) up to the width where the links fit (one pixel below it here too) the header's Menu opens
+    the main links, and closes on Escape."""
+    for width in (820, LINKS_FROM[path] - 1):
+        page = site_pages(width=width, height=844, scheme="dark")
+        page.goto(dist_url + path)
+        assert _open_menu(page) == MENU, f"{path} at {width} px: the Menu button's links"
+        page.keyboard.press("Escape")
+        expect(page.locator(LINKS).filter(visible=True)).to_have_count(0)
 
 
 @pytest.mark.parametrize("path", MENU_PAGES)
 def test_a_desktop_shows_the_links_in_the_header(site_pages, dist_url, path):
-    """On a wide screen (1600 px) the main links are in the header, with no menu button; the home page, which has no
-    sidebar, shows them from 72rem."""
-    page = site_pages(width=1600 if path != "/" else 1160, height=844, scheme="dark")
+    """From 75rem (1200 px) the main links are in the header, with no menu button; the home page, which has no
+    sidebar, shows them from 64rem (1024 px)."""
+    page = site_pages(width=LINKS_FROM[path], height=844, scheme="dark")
     page.goto(dist_url + path)
     assert _visible_links(page) == MENU, f"{path}: the header's links"
     assert not [b for b in BUTTONS if page.locator(b).first.is_visible()], f"{path}: a menu button on a desktop"
@@ -890,18 +897,78 @@ def test_a_desktop_shows_the_links_in_the_header(site_pages, dist_url, path):
 
 HEADER_RIGHT = """() => Math.max(...[...document.querySelectorAll('header.header *')]
     .map((e) => e.getBoundingClientRect()).filter((b) => b.width > 0).map((b) => b.right))"""
+# The header's parts in a row: the site's name, the search box, the links (null when the Menu button has them).
+HEADER_ROW = """() => {
+    const box = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return b.width ? b : null; };
+    const name = document.querySelector('header .site-title');
+    const links = [...document.querySelectorAll('header nav.top-links a')].map((a) => a.getBoundingClientRect());
+    return {name: box('header .site-title'), nameCut: name.scrollWidth > name.clientWidth,
+        search: box('header site-search button[data-open-modal]'), links: box('header nav.top-links'),
+        linkHeight: Math.max(...links.map((b) => b.height)),
+        lineHeight: parseFloat(getComputedStyle(document.querySelector('header nav.top-links a')).lineHeight)};
+}"""
 
 
-@pytest.mark.parametrize("width", [1160, 1280, 1400, 1440, 1560, 1600])
+def _assert_header_row(page, where: str):
+    """Nothing in the header is squeezed: the site's name is whole, the search box is its own width or more and stands
+    clear of the name and of the links, and the links are on one line."""
+    row = page.evaluate(HEADER_ROW)
+    assert not row["nameCut"], f"{where}: the site's name is cut"
+    assert row["search"] and row["search"]["width"] >= 140, f"{where}: the search box: {row['search']}"
+    assert row["search"]["left"] >= row["name"]["right"], f"{where}: the search box is over the site's name"
+    if row["links"]:
+        assert row["links"]["left"] >= row["search"]["right"] + 8, f"{where}: the links touch the search box"
+        assert row["links"]["height"] < 2 * row["lineHeight"] and row["linkHeight"] < 2 * row["lineHeight"], f"{where}: the links wrap: {row}"
+
+
+@pytest.mark.parametrize("width", [1024, 1100, 1200, 1216, 1280, 1400, 1440, 1560, 1600])
 @pytest.mark.parametrize("path", MENU_PAGES + ["/community/"])
 def test_the_header_fits_the_window(site_pages, dist_url, path, width):
-    """Between a small laptop and a wide screen nothing in the header reaches past the window's edge (with nine links
-    beside the search box it did, on pages with a sidebar, until the Menu button took over there), and the main links
-    are there: in the header, or behind the one Menu button."""
+    """Between a small laptop and a wide screen nothing in the header reaches past the window's edge or is squeezed,
+    and the main links are there: in the header from the page's width for them, behind the one Menu button below it."""
     page = site_pages(width=width, height=844, scheme="dark")
     page.goto(dist_url + path)
     assert page.evaluate(HEADER_RIGHT) <= width, f"{path} at {width} px: the header is wider than the window"
-    assert (_visible_links(page) or _open_menu(page)) == MENU, f"{path} at {width} px: the main links"
+    _assert_header_row(page, f"{path} at {width} px")
+    in_header = _visible_links(page)
+    assert bool(in_header) == (width >= LINKS_FROM[path]), f"{path} at {width} px: links in the header: {in_header}"
+    assert (in_header or _open_menu(page)) == MENU, f"{path} at {width} px: the main links"
+
+
+@pytest.mark.parametrize("path", ["/node/", "/docs/"])
+def test_a_laptop_shows_the_six_links_on_a_docs_page(site_pages, dist_url, path):
+    """At 1280 px a page with a sidebar shows the six main links in the header, in order and on one line beside the
+    search box, with no Menu button; and with room to spare: they still fit 48 px narrower (a scrollbar, a wider
+    font). Community, the dev log and About, which the header does not list, are in the footer."""
+    page = site_pages(width=1280, height=844, scheme="light")
+    page.goto(dist_url + path)
+    header = page.locator("header nav.top-links a")
+    expect(header).to_have_text(MENU)
+    assert all(a.is_visible() for a in header.all())
+    assert not [b for b in BUTTONS if page.locator(b).first.is_visible()], f"{path}: a menu button at 1280 px"
+    assert page.evaluate(HEADER_RIGHT) <= 1280
+    _assert_header_row(page, f"{path} at 1280 px")
+    for label, href in FOOTER_ONLY:
+        expect(header.filter(has_text=label)).to_have_count(0)
+        expect(page.locator(".site-footer").get_by_role("link", name=label, exact=True)).to_have_attribute("href", href)
+    # The margin of the breakpoint (1200 px): with the links forced in, the row still holds 48 px below it, also on a
+    # page without a table of contents (/docs/), where the header gives the title more room.
+    page.set_viewport_size({"width": 1200 - 48, "height": 844})
+    page.add_style_tag(content="header .top-links { display: flex !important } header .nav-drop { display: none !important }")
+    _assert_header_row(page, f"{path} at 1152 px with the links forced in")
+    assert page.evaluate(HEADER_RIGHT) <= 1152
+
+
+def test_the_home_page_links_have_room_below_their_breakpoint(site_pages, dist_url):
+    """The home page (no sidebar) shows the links from 1024 px; with the links forced in, the row still holds 48 px
+    below that. Its footer has Community, the dev log and About too."""
+    page = site_pages(width=1024 - 48, height=844, scheme="light")
+    page.goto(dist_url + "/")
+    page.add_style_tag(content="header .top-links { display: flex !important } header .nav-drop { display: none !important }")
+    _assert_header_row(page, "/ at 976 px with the links forced in")
+    assert page.evaluate(HEADER_RIGHT) <= 976
+    for label, href in FOOTER_ONLY:
+        expect(page.locator(".site-footer").get_by_role("link", name=label, exact=True)).to_have_attribute("href", href)
 
 
 def test_the_menu_marks_the_current_section(site_pages, dist_url):
