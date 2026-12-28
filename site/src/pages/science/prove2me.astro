@@ -313,6 +313,7 @@ const stRows = String(statusRows(st));
 	import { parseNodes, queueBarHTML, statusRows, statusTexts, statusView, type Nodes, type StatusView } from '../../data/prove2me-status';
 	import { isBenchDoc, nowAll, nowBlocksHTML, type NowCtx } from '../../data/prove2me-now';
 	import { mountAcceptedChart, type AcceptedSeries } from '../../data/prove2me-chart';
+	import { poll } from '../../data/poll';
 
 	/** The submissions' scroll area: as tall as its head and first five rows, at most 85% of the window (a
 	 * phone's stacked rows); the CSS height stands without this. */
@@ -774,8 +775,9 @@ const stRows = String(statusRows(st));
 		if (body) setHTML(body, trusted(leafRowsHTML(v)));
 		reapplyLeaves();
 	};
-	const loadNow = async () => {
-		if (!window.fetch) return;
+	// true when every source answered (poll.ts tries a read that did not again soon)
+	const loadNow = async (): Promise<boolean> => {
+		if (!window.fetch) return true;
 		// each source on its own: the task list (every page of it) feeds the task table without the rest; with the
 		// campaigns and results too, the numbers, submissions and trials; "Working on now" from the trial campaigns that
 		// have not finished
@@ -792,7 +794,7 @@ const stRows = String(statusRows(st));
 			try {
 				showStatus();
 			} catch {}
-			return;
+			return false;
 		}
 		const [camps, results] = [ok(cs), ok(rs)];
 		const live: Records | null = camps && results ? { updated: tasks.updated, campaigns: camps.items, results: results.items, tasks } : null;
@@ -821,6 +823,7 @@ const stRows = String(statusRows(st));
 		} catch {
 			// keep what the page shows
 		}
+		return live !== null;
 	};
 	// #leaf-<id> or #leaf-<alias>: that leaf's line is marked (the alias is the line's own anchor); the first time for an
 	// address the reader is taken there, its link gets the focus
@@ -837,14 +840,14 @@ const stRows = String(statusRows(st));
 	window.addEventListener('hashchange', markLeaf);
 	markLeaf();
 	// the first read at once, as the page loads (not on the first minute's tick); until it has run, the time-sensitive
-	// parts say they are the build's copy, updating (data-p2m-read, styles/prove2me.css)
-	firstRead = loadNow()
+	// parts say they are the build's copy, updating (data-p2m-read, styles/prove2me.css); a read that failed is tried
+	// again within seconds (poll.ts), not on the next minute's tick
+	firstRead = poll(loadNow, 60000)
 		.catch(() => {})
 		.finally(() => {
 			firstReadDone = true;
 			document.documentElement.setAttribute('data-p2m-read', '');
 		});
-	setInterval(() => document.visibilityState === 'visible' && loadNow(), 60000);
 
 	// The network's share of the work for project prove2me, from the gateway's public /v1/stats (aggregates only).
 	// Hidden until real numbers arrive and on any failure: never dashes or zeros by default.

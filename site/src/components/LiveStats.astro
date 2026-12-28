@@ -22,13 +22,14 @@ const { class: cls, today = false } = Astro.props;
 
 <script>
 	import { liveNumber } from '../data/live-stats';
+	import { poll } from '../data/poll';
 
 	(() => {
 		const boxes = document.querySelectorAll<HTMLElement>('[data-live-stats]');
 		if (!boxes.length || !window.fetch) return;
 		const ok = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
-		const hide = () => boxes.forEach((b) => (b.hidden = true));
-		const load = async () => {
+		const hide = () => (boxes.forEach((b) => (b.hidden = true)), false);
+		const load = async (): Promise<boolean> => {
 			try {
 				const ctl = new AbortController();
 				const timer = setTimeout(() => ctl.abort(), 8000);
@@ -51,12 +52,12 @@ const { class: cls, today = false } = Astro.props;
 					b.querySelector('time')!.dateTime = at.toISOString();
 					b.hidden = false;
 				});
+				return true;
 			} catch {
-				hide();
+				return hide();
 			}
 		};
-		load();
-		setInterval(() => document.visibilityState === 'visible' && load(), 60000);
+		poll(load, 60000);
 	})();
 </script>
 
