@@ -102,9 +102,7 @@ func TestPausedNodeRefusesRequests(t *testing.T) {
 	var hits atomic.Int32
 	gw, conns := fakeGateway(t)
 	a := New(testConfig(gw, testEngine(t, &hits).URL, ""), quietLog())
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go a.Run(ctx)
+	runAgent(t, a) // waits for Run in the cleanup, before the temporary dirs go (Windows refuses to remove them while Run writes)
 	c := <-conns
 
 	sendTo(t, c, protocol.Msg{Type: protocol.TypeRequest, ReqID: "r1", Body: json.RawMessage(`{"model":"m","messages":[]}`)})
@@ -171,11 +169,9 @@ func TestStatePersistsAcrossRestart(t *testing.T) {
 		t.Fatalf("state file mode: %v %v", fi.Mode(), err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go b.Run(ctx)
+	runAgent(t, b) // waits for Run in the cleanup, before the temporary dirs go (Windows refuses to remove them while Run writes)
 	c := <-conns
-	ctx2, cancel2 := context.WithTimeout(ctx, 3*time.Second)
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel2()
 	var first protocol.Msg
 	if err := read(ctx2, c, &first); err != nil || first.Type != protocol.TypeHeartbeat || !first.Paused {
@@ -362,9 +358,7 @@ func TestUpdateHold(t *testing.T) {
 	gw, conns := fakeGateway(t)
 	state := filepath.Join(t.TempDir(), "state.json")
 	a := New(testConfig(gw, testEngine(t, &hits).URL, state), quietLog())
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go a.Run(ctx)
+	runAgent(t, a) // waits for Run in the cleanup, before the temporary dirs go (Windows refuses to remove them while Run writes)
 	c := <-conns
 	a.SetUpdateHold(true)
 	if hb := nextOf(t, c, protocol.TypeHeartbeat); !hb.Paused {
