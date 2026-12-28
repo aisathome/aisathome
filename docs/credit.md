@@ -154,7 +154,9 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   turns one off. The defaults were sized for the base rates above (factor 1): about 1.3 times what
   a pilot busy for its whole 4 hours, and two such GPUs all day, earn at one early measurement on a
   3090. A network whose models have a factor above 1 raises them in proportion in its connector
-  config; the public network runs at twice the defaults.
+  config; the public network runs at twice the defaults. A per-pilot cap above the BOINC
+  validator's `--max_granted_credit` (150,000 in [boinc/docs/validator.md](../boinc/docs/validator.md))
+  needs that raised with it, or BOINC grants less than the ledger records.
 - **Final after a hold.** A pilot's credit becomes final a day after its last disconnect, once
   it has ended (`GET /v1/connectors/{id}/pilots/{pid}/credit` says `final` and `final_at`; the
   connector passes the final number on). Until then it can still be withheld. A connector's
