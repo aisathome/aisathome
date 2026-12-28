@@ -59,6 +59,8 @@ type Counts struct {
 	path   string // "" = memory only
 	dirty  bool
 	days   map[string]map[string]*Row // day -> node\x00model -> row
+	// Now, if set before the counts are used, is the clock Save prunes old days by (time.Now). For tests.
+	Now func() time.Time
 }
 
 // New is empty counts, in memory only until Load gives them a file.
@@ -149,7 +151,11 @@ func (f *Counts) Save() error {
 	f.saveMu.Lock()
 	defer f.saveMu.Unlock()
 	f.mu.Lock()
-	f.pruneLocked(time.Now())
+	now := time.Now
+	if f.Now != nil {
+		now = f.Now
+	}
+	f.pruneLocked(now())
 	if f.path == "" || !f.dirty {
 		f.mu.Unlock()
 		return nil

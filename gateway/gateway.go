@@ -232,6 +232,7 @@ func New(cfg Config, log *slog.Logger) (*Gateway, error) {
 		known: map[string]time.Time{}, waiting: map[*route]struct{}{}, science: map[*sciRun]struct{}{}, flaps: map[string]*flapState{}, wake: make(chan struct{})},
 		hist: newHistory(), press: newPressure(), fails: failures.New(), avoid: newAvoids(), bodyBy: map[string]int64{}, counting: make(chan struct{}, countSlots), lim: newLimiter(), start: time.Now(),
 		budget: newBudgets(), stop: make(chan struct{}), pcache: newPrefixCache(), binds: newSessionBinds(), discards: newDiscardTracker(), credit: newCreditLedger(), knownSrc: known, installs: installs, models: models}
+	g.fails.Now = cfg.Now
 	g.lim.hellos = hellolimit.New(hellolimit.Options{PerMinute: float64(cfg.NodeHellosPerMinute), Burst: cfg.NodeHelloBurst})
 	g.tasks = taskq.New(cfg.StateDir, log, taskq.Options{Now: cfg.TasksNow, ValidProject: projectID.MatchString,
 		CompactAge:     g.taskCompactAge,
@@ -342,7 +343,7 @@ func (g *Gateway) setup(cfg Config) (err error) {
 		g.hist.load(log)
 		g.press.path = filepath.Join(cfg.StateDir, pressureFile)
 		g.press.load(log, time.Now())
-		g.fails.Load(filepath.Join(cfg.StateDir, FailuresFile), log, time.Now())
+		g.fails.Load(filepath.Join(cfg.StateDir, FailuresFile), log, g.countsNow())
 		g.glog.path = filepath.Join(cfg.StateDir, GuardLogFile)
 		g.glog.load(log, time.Now())
 	}

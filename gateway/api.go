@@ -517,7 +517,7 @@ func (g *Gateway) chatExecute(w http.ResponseWriter, r *http.Request, job *chatJ
 		if attempt < maxRedos {
 			g.log.Warn("node failed before output, redoing the request on another node", "node", n.id,
 				"err", errCategory(err.Error()), "redo", attempt+1)
-			failed, failedModel, failedAt = n, model, time.Now()
+			failed, failedModel, failedAt = n, model, g.countsNow() // the day the redone count goes on (countRedone)
 			// The attempt may have run long past the queue deadline: the redo still gets a fair wait.
 			deadline = later(deadline, time.Now().Add(redoWait))
 		}

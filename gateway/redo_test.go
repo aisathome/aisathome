@@ -45,7 +45,8 @@ type redoNode struct {
 
 func newRedoRig(t *testing.T, first func(*redoNode, string)) *redoRig {
 	t.Helper()
-	g := newTestGateway(t, Config{ChatRulesOff: true, QueueTimeoutSec: 2,
+	start := time.Now() // the counts' clock: one day, even across UTC midnight (kinds)
+	g := newTestGateway(t, Config{ChatRulesOff: true, QueueTimeoutSec: 2, Now: func() time.Time { return start },
 		Keys: map[string]KeyInfo{"user-key": {User: "alice"}},
 		NodeTokens: map[string]NodeToken{"node-token": {Operator: "op1"}, "own-token": {Operator: "me"},
 			"other-token": {Operator: "op2"}}})
@@ -174,7 +175,7 @@ func (r *redoRig) post(body string) (int, string) {
 // kinds sums today's failure counts of node id (failures.go).
 func (r *redoRig) kinds(id string) map[string]int {
 	out := map[string]int{}
-	today := time.Now().UTC().Format(time.DateOnly)
+	today := r.g.countsNow().UTC().Format(time.DateOnly)
 	for _, day := range r.g.fails.Snapshot() {
 		for _, row := range day.Rows {
 			if day.Day == today && row.Node == id {

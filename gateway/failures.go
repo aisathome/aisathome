@@ -137,9 +137,17 @@ func (rl *relay) attemptKinds(err error) []string {
 	return []string{kindFailedPrefix + errCategory(err.Error())}
 }
 
+// countsNow is the clock of the day-bucketed counts (these and /v1/stats' today): Config.Now, else the wall clock.
+func (g *Gateway) countsNow() time.Time {
+	if g.cfg.Now != nil {
+		return g.cfg.Now()
+	}
+	return time.Now()
+}
+
 // countAttempt counts how rl's attempt on its node ended (run, once per attempt).
 func (g *Gateway) countAttempt(rl *relay, err error) {
-	g.fails.Add(rl.n.id, rl.model, rl.n.modelCtx(rl.model), time.Now(), rl.attemptKinds(err)...)
+	g.fails.Add(rl.n.id, rl.model, rl.n.modelCtx(rl.model), g.countsNow(), rl.attemptKinds(err)...)
 }
 
 // modelCtx is the context n announced for model, or 0.
@@ -166,5 +174,5 @@ func (g *Gateway) countRefusal(rt *route, want, reason string) {
 			model = "(unknown)" // whatever a client typed never reaches the file
 		}
 	}
-	g.fails.Add(failures.NoNode, model, 0, time.Now(), kindRefusedPrefix+reason)
+	g.fails.Add(failures.NoNode, model, 0, g.countsNow(), kindRefusedPrefix+reason)
 }
