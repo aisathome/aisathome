@@ -92,7 +92,7 @@ func TestDigestListing(t *testing.T) {
 				"Available devices:\r\n",
 			setup.CUDA,
 			map[string]string{"listed": "none", "loaded": "none",
-				"engine": "failed to load ggml-cuda.dll | failed to load ggml-cuda.dll: The specified module could not be found in ...\\ | failed to find ggml_backend_init in ggml-cuda.dll"}, "1"},
+				"engine": "failed to load ggml-cuda.dll | failed to load ggml-cuda.dll: The specified module could not be found in <path> | failed to find ggml_backend_init in ggml-cuda.dll"}, "1"},
 		{"a Linux loader error",
 			"load_backend: failed to load /home/alice/BOINC/projects/x/lib/libggml-cuda.so: libcuda.so.1: cannot open shared object file: No such file or directory\n" +
 				"/home/alice/BOINC/slots/0/llama-server: error while loading shared libraries: libgomp.so.1: cannot open shared object file: No such file or directory\n",
@@ -100,6 +100,12 @@ func TestDigestListing(t *testing.T) {
 			map[string]string{"listed": "no listing",
 				"engine": "failed to load libggml-cuda.so: libcuda.so.1: cannot open shared object file: No such file or directory | " +
 					"error while loading shared libraries: libgomp.so.1: cannot open shared object file: No such file or directory"}, "0"},
+		{"paths in a message: a folder with a space, a relative one",
+			"load_backend: failed to load /opt/x/libggml-cuda.so: /mnt/Alice Smith/libcuda.so.1: cannot open shared object file\n" +
+				"CUDA error: cannot read Alice Smith/cache.bin\n" +
+				`CUDA error: cannot read "C:\Users\Alice Smith\cache.bin" now` + "\n",
+			setup.CUDA,
+			map[string]string{"engine": "failed to load libggml-cuda.so: <path> | CUDA error: cannot read <path>"}, "1"},
 		{"Vulkan",
 			"ggml_vulkan: error ErrorIncompatibleDriver at /home/alice/src/ggml-vulkan.cpp:439\nggml_vulkan: No devices found.\nAvailable devices:\n",
 			setup.Vulkan,
@@ -175,18 +181,19 @@ func TestAssignedShape(t *testing.T) {
 }
 
 func TestBundleFiles(t *testing.T) {
-	dir, sys := t.TempDir(), t.TempDir()
-	for _, f := range []string{"ggml-cuda.dll", "cudart64_12.dll", "ggml-vulkan.dll"} {
+	dir, sys := filepath.Join(t.TempDir(), "BOINC [GPU]"), t.TempDir()
+	os.MkdirAll(dir, 0o755)
+	for _, f := range []string{"ggml-cuda.dll", "cudart64_12.dll", "cublasLt64_12.dll", "ggml-vulkan.dll"} {
 		os.WriteFile(filepath.Join(dir, f), nil, 0o644)
 	}
 	os.WriteFile(filepath.Join(sys, "nvcuda.dll"), nil, 0o644)
-	if got, want := bundleFiles(setup.CUDA, dir, sys), "ggml-cuda:yes cudart:yes cublas:no nvcuda:yes"; got != want {
+	if got, want := bundleFiles(setup.CUDA, dir, sys), "ggml-cuda:yes cudart:yes cublas:no cublaslt:yes nvcuda:yes"; got != want {
 		t.Errorf("%q, want %q", got, want)
 	}
 	if got, want := bundleFiles(setup.Vulkan, dir, sys), "ggml-vulkan:yes vulkan-1:no"; got != want {
 		t.Errorf("%q, want %q", got, want)
 	}
-	if got, want := bundleFiles(setup.CUDA, filepath.Join(dir, "none"), ""), "ggml-cuda:no cudart:no cublas:no"; got != want {
+	if got, want := bundleFiles(setup.CUDA, filepath.Join(dir, "none"), ""), "ggml-cuda:no cudart:no cublas:no cublaslt:no"; got != want {
 		t.Errorf("%q, want %q", got, want)
 	}
 }

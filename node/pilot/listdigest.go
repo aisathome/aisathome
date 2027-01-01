@@ -23,7 +23,7 @@ import (
 // The log is public, and the engine's output names local paths (on Windows with the account's name).
 // So the digest is built from an allow-list: counts, names from fixed sets, and the few engine lines
 // the patterns below know, rebuilt from their captures with every file cut to its name and every
-// free text checked (safeText). Any other line is only counted ("withheld").
+// free text checked and ended at its first path (safeText). Any other line is only counted ("withheld").
 
 // The digest's limits: how much of the engine's output it reads, the longest line it looks at, the
 // engine lines it quotes and how long each may be, and the whole line's size.
@@ -80,9 +80,10 @@ var (
 var (
 	shortName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,11}$`)
 	libName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,47}\.(?:dll|dylib|so(?:\.\d{1,4}){0,3})$`)
-	// plainText is all a quoted text may hold once its paths are cut; longID is a run that could be a
-	// serial number or a GPU's UUID.
-	plainText = regexp.MustCompile(`^[A-Za-z0-9 _.,:;()'=+/\\<>-]*$`)
+	// plainText is all a quoted text may hold, absStart how a word that is a path starts (safeText);
+	// longID is a run that could be a serial number or a GPU's UUID.
+	plainText = regexp.MustCompile(`^[A-Za-z0-9 _.,:;()'=+/-]*(?:<path>)?$`)
+	absStart  = regexp.MustCompile(`^["'(]?(?:/|[A-Za-z]:[\\/]|\\\\)`)
 	longID    = regexp.MustCompile(`(?i)GPU-[0-9a-f]|[0-9a-f]{12,}|(?:[0-9a-f]{4,}-){2,}`)
 )
 
@@ -100,10 +101,22 @@ func libFile(path string) string {
 }
 
 // safeText is a message of the engine fit for the public log, and true; false when it is not
-// plainly harmless: anything but ASCII letters, digits and plain punctuation once its paths are cut
-// to their last elements (scrubPaths), or a long run of hex digits.
+// plainly harmless: anything but ASCII letters, digits and plain punctuation, or a long run of hex
+// digits. A path ends it, as "<path>": a folder's name may have spaces, so what follows a path
+// could be the rest of one. A word with a separator that does not start a path withholds it all.
 func safeText(s string) (string, bool) {
-	s = scrubPaths(strings.TrimSpace(s))
+	words := strings.Fields(s)
+	for i, w := range words {
+		if len(w) == 1 || !strings.ContainsAny(w, `\/`) {
+			continue
+		}
+		if !absStart.MatchString(w) {
+			return "", false
+		}
+		words = append(words[:i:i], "<path>")
+		break
+	}
+	s = strings.Join(words, " ")
 	if len(s) > digestSaidBytes || !plainText.MatchString(s) || longID.MatchString(s) {
 		return "", false
 	}
@@ -200,8 +213,11 @@ func assignedShape(env []string) string {
 // no only. dir is the engine's folder, sysDir the system's library folder ("" = not looked at).
 func bundleFiles(b setup.Backend, dir, sysDir string) string {
 	has := func(dir, pattern string) string {
-		if m, _ := filepath.Glob(filepath.Join(dir, pattern)); len(m) > 0 {
-			return "yes"
+		names, _ := os.ReadDir(dir) // not Glob: the folder's own name may hold its special characters
+		for _, n := range names {
+			if ok, _ := filepath.Match(pattern, strings.ToLower(n.Name())); ok {
+				return "yes"
+			}
 		}
 		return "no"
 	}
@@ -212,7 +228,8 @@ func bundleFiles(b setup.Backend, dir, sysDir string) string {
 			f = append(f, "vulkan-1:"+has(sysDir, "vulkan-1.dll"))
 		}
 	} else {
-		f = append(f, "ggml-cuda:"+has(dir, "ggml-cuda*.dll"), "cudart:"+has(dir, "cudart64_*.dll"), "cublas:"+has(dir, "cublas64_*.dll"))
+		f = append(f, "ggml-cuda:"+has(dir, "ggml-cuda*.dll"), "cudart:"+has(dir, "cudart64_*.dll"), "cublas:"+has(dir, "cublas64_*.dll"),
+			"cublaslt:"+has(dir, "cublaslt64_*.dll"))
 		if sysDir != "" {
 			f = append(f, "nvcuda:"+has(sysDir, "nvcuda.dll"))
 		}
