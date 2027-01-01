@@ -387,6 +387,7 @@ func newPilotRun(o Options, d Deps) *pilotRun {
 func (r *pilotRun) fail(err error) Result {
 	// The log and the summary are public: no folder above a file's name (C:\Users\<name>\...).
 	msg := basePaths(err.Error())
+	logListing(r.log, err, "first")
 	r.log.Error("pilot cannot start", "err", msg)
 	writeSummary(r.o.Summary, Summary{Agent: node.AgentVersion(), Reason: ReasonEngine, Error: msg}, r.log)
 	return Result{Reason: ReasonEngine, Code: engineExitCode(servedBefore(r.o))}
@@ -731,6 +732,7 @@ func (r *pilotRun) checkSandbox(ctx context.Context) (Result, bool) {
 	} else {
 		err = fmt.Errorf("the engine could not list the GPUs in its sandbox: %w", err)
 	}
+	logListing(log, err, "sandbox")
 	log.Error("pilot cannot serve", "reason", reason, "err", err)
 	writeSummary(o.Summary, Summary{Agent: node.AgentVersion(), Reason: reason,
 		ServedSeconds: int64(d.Now().Sub(r.start) / time.Second), Tier: r.tier.Name, Error: err.Error()}, log)

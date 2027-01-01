@@ -83,6 +83,13 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
     listing cannot run there at all (the sandbox, a timeout), with the reason `sandbox` and the
     error. The stock wrapper reports any failing exit as its own (195), so the reason is told
     apart in the pilot's log (stderr) and `summary.json`, not by the result's exit status.
+    When a listing, in the sandbox or before it, gives no usable GPU, the log has one `gpu listing`
+    line before the error that says why, as far as the public result page may: the backend, the
+    kinds of devices listed and how many, the backends the engine loaded, the form of the device
+    the client assigned (`index 0`), on Windows whether the engine's and the driver's libraries
+    are in place, and up to four of the engine's own lines that a fixed list knows (CUDA's start
+    error, a library that did not load), with every file cut to its name. Every other line of the
+    engine is only counted (`withheld`); all of them stay in `engine.log`.
   - **By hand:** a `--llama-server` given by hand (not the bundle) may run only that program and a
     `lib/` beside its `bin/`.
   - **Tested** with the pinned build (b12774) on an RTX 4090 under Landlock ABI 1 (Linux 5.15),

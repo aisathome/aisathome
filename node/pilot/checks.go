@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -177,7 +178,8 @@ const listDevicesWait = time.Minute
 // Sandbox when it has one. Its own messages go to out (the engine's log, which stays on the
 // machine), never into the error: the pilot's log is shown on the project's public result page,
 // and a loader error names local paths (a failed start's error keeps only their last elements).
-// errNoGPU when the engine ran and listed none.
+// errNoGPU when the engine ran and listed none; that error, and the one of an engine that ran and
+// failed, is a listingError, whose digest says what of those messages the public log may hold.
 func listDevices(ctx context.Context, cmd engine.Command, b setup.Backend, pick func([]Device) (Device, error), out io.Writer) (Device, error) {
 	if pick == nil {
 		pick = pickFor(b)
@@ -198,17 +200,29 @@ func listDevices(ctx context.Context, cmd engine.Command, b setup.Backend, pick 
 	if out != nil {
 		out.Write(listed)
 	}
+	// Why it listed no usable GPU, for the public log (listdigest.go).
+	digest := func() listDigest {
+		files := ""
+		if runtime.GOOS == "windows" {
+			files = bundleFiles(b, filepath.Dir(c.Path), systemLibDir())
+		}
+		return digestListing(append(append(listed, '\n'), stderr.Bytes()...), b, assignedShape(c.Env), files)
+	}
 	if d, perr := pick(listedDevices(listed)); perr == nil {
 		if b == setup.CUDA {
 			d.Cap = cudaCap(stderr.Bytes(), d.Name)
 		}
 		return d, nil
 	} else if err == nil {
+		if errors.Is(perr, errNoGPU) {
+			return Device{}, &listingError{err: perr, digest: digest()}
+		}
 		return Device{}, perr
 	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
-		return Device{}, fmt.Errorf("the engine could not list the GPUs (%s; its messages are in engine.log)", ee.ProcessState)
+		return Device{}, &listingError{digest: digest(),
+			err: fmt.Errorf("the engine could not list the GPUs (%s; its messages are in engine.log)", ee.ProcessState)}
 	}
 	if ctx.Err() != nil {
 		return Device{}, fmt.Errorf("the engine could not list the GPUs within %s", listDevicesWait)
