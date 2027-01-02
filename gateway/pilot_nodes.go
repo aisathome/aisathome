@@ -6,13 +6,52 @@ package gateway
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"github.com/aisathome/aisathome/node/setup"
 	"github.com/aisathome/aisathome/protocol"
 )
+
+// tierAlias is the model name the node's tier called name answers under (node/setup tiers.json, whose
+// tier names are unique across families), or false for a name that is no node tier.
+func tierAlias(name string) (string, bool) {
+	for _, t := range setup.AllTiers {
+		if t.Name == name {
+			return t.Alias, true
+		}
+	}
+	return "", false
+}
+
+// nodeTierOf is the node's tier a pilot of connector c's tier runs: the tier's node_tier, else its name.
+func nodeTierOf(c *connector, tier string) string {
+	if c != nil {
+		if pt, ok := c.tier(tier); ok && pt.NodeTier != "" {
+			return pt.NodeTier
+		}
+	}
+	return tier
+}
+
+// pilotModelRefusal is why a pilot of the node's tier may not announce models, or "". A pilot serves its tier's
+// one model under the tier's model name (node/pilot announces exactly that), and its answers are
+// priced by the name it announces (credit.go): a pilot of a small tier announcing a larger tier's
+// name would earn that tier's rate. A tier the node's tiers do not know (or none, a connector without
+// tiers) has no name to hold the pilot to.
+func pilotModelRefusal(tier string, models []protocol.ModelInfo) string {
+	alias, ok := tierAlias(tier)
+	if !ok {
+		return ""
+	}
+	if len(models) != 1 || models[0].Name != alias {
+		return fmt.Sprintf("a %s pilot announces its tier's model %s alone", tier, alias)
+	}
+	return ""
+}
 
 // pilotLogin is a pilot's credential resolved for a connection.
 type pilotLogin struct {
@@ -136,8 +175,14 @@ func (g *Gateway) pilotServed(n *nodeConn, rec *usageRecord) {
 	if c := g.connector(n.connector); c != nil {
 		perPilot, perDay = c.maxCredit()
 	}
-	if err := g.sci.meterPilot(n.pilot, n.account, u, perPilot, perDay, rec.Time); err != nil {
+	capped, err := g.sci.meterPilot(n.pilot, n.account, u, perPilot, perDay, rec.Time)
+	if err != nil {
 		g.log.Error("pilot answer not metered", "pilot", n.pilot, "err", err)
+	}
+	// Once per connection (a pilot has one at a time, and rarely more than one): the later answers
+	// of a capped pilot are capped too, and its record has the total (metered against credit).
+	if capped.which != "" && capped.dropped > 0 && n.capLogged.CompareAndSwap(false, true) {
+		g.log.Info("pilot credit capped", "pilot", n.pilot, "cap", capped.which, "limit", capped.limit, "dropped", capped.dropped)
 	}
 }
 

@@ -652,41 +652,54 @@ type pilotUse struct {
 	credit     float64 // by the formula; 0 when it earns nothing
 }
 
+// pilotCap is a cap that bound on one answer of a pilot (meterPilot): which ("pilot", its
+// max_credit_per_pilot, or "account-day", its account's max_credit_per_account_day), the cap, and the
+// credit it kept from the pilot; which is "" when none did.
+type pilotCap struct {
+	which          string
+	limit, dropped float64
+}
+
 // meterPilot adds one answer to pilot id's totals and its credit, within maxPilot for the pilot and
 // maxDay for its account on now's UTC day (0: no cap). The account is the record's (account, the
-// connection's, only if the record has none).
-func (s *scienceDB) meterPilot(id, account string, u pilotUse, maxPilot, maxDay float64, now time.Time) error {
+// connection's, only if the record has none). When a cap keeps some of the answer's credit from it,
+// the cap says which, at what, and how much.
+func (s *scienceDB) meterPilot(id, account string, u pilotUse, maxPilot, maxDay float64, now time.Time) (pilotCap, error) {
 	ctx, cancel := pilotCtx()
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return s.fail("pilot meter", "", err)
+		return pilotCap{}, s.fail("pilot meter", "", err)
 	}
 	defer tx.Rollback()
 	var have, today float64
 	var current string
 	if err := tx.QueryRowContext(ctx, `SELECT credit, account FROM pilots WHERE id = ?`, id).Scan(&have, &current); err != nil {
-		return s.fail("pilot meter", "", err)
+		return pilotCap{}, s.fail("pilot meter", "", err)
 	}
 	if current != "" { // the record's account: a claim may have moved it while this answer ran
 		account = current
 	}
 	day := utcDay(now)
 	if err := tx.QueryRowContext(ctx, `SELECT credit FROM pilot_credit_days WHERE account = ? AND day = ?`, account, day).Scan(&today); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return s.fail("pilot meter", "", err)
+		return pilotCap{}, s.fail("pilot meter", "", err)
 	}
 	c := u.credit
 	if math.IsNaN(c) || math.IsInf(c, 0) || c < 0 {
 		c = 0
 	}
 	add := c
-	if maxPilot > 0 {
-		add = min(add, max(0, maxPilot-have))
+	var capped pilotCap
+	if maxPilot > 0 && maxPilot-have < add {
+		add, capped = max(0, maxPilot-have), pilotCap{which: "pilot", limit: maxPilot}
 	}
-	if maxDay > 0 {
-		add = min(add, max(0, maxDay-today))
+	if maxDay > 0 && maxDay-today < add {
+		add, capped = max(0, maxDay-today), pilotCap{which: "account-day", limit: maxDay}
 	}
 	add = math.Round(add*1e6) / 1e6
+	if capped.which != "" {
+		capped.dropped = math.Round((c-add)*1e6) / 1e6
+	}
 	b := func(v bool) int {
 		if v {
 			return 1
@@ -697,18 +710,18 @@ func (s *scienceDB) meterPilot(id, account string, u pilotUse, maxPilot, maxDay 
 		prompt_tokens = prompt_tokens + ?, cached_tokens = cached_tokens + ?, completion_tokens = completion_tokens + ?,
 		metered = metered + ?, credit = credit + ? WHERE id = ?`,
 		b(u.ok), b(!u.ok), b(u.selfServed), u.tokens.Prompt, u.tokens.Cached, u.tokens.Completion, c, add, id); err != nil {
-		return s.fail("pilot meter", "", err)
+		return pilotCap{}, s.fail("pilot meter", "", err)
 	}
 	if add > 0 {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO pilot_credit_days (account, day, credit) VALUES (?, ?, ?)
 			ON CONFLICT (account, day) DO UPDATE SET credit = credit + excluded.credit`, account, day, add); err != nil {
-			return s.fail("pilot meter", "", err)
+			return pilotCap{}, s.fail("pilot meter", "", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return s.fail("pilot meter", "", err)
+		return pilotCap{}, s.fail("pilot meter", "", err)
 	}
-	return nil
+	return capped, nil
 }
 
 // withholdPilot withholds pilot id's credit for reason (the first reason stands).

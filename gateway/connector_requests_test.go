@@ -195,7 +195,7 @@ func TestClaimMergesUnclaimedAccount(t *testing.T) {
 	r.bind(pid, "5")
 	p, _ := r.g.sci.pilot("boinc", pid)
 	cx := p.account
-	if err := r.g.sci.meterPilot(pid, cx, pilotUse{ok: true, credit: 4}, 10, 15, r.clock()); err != nil {
+	if _, err := r.g.sci.meterPilot(pid, cx, pilotUse{ok: true, credit: 4}, 10, 15, r.clock()); err != nil {
 		t.Fatal(err)
 	}
 	// The claiming account has nodes of its own since later, and pilot credit today already.
@@ -206,7 +206,7 @@ func TestClaimMergesUnclaimedAccount(t *testing.T) {
 	}
 	own, _ := r.create()
 	r.bind(own, "42")
-	if err := r.g.sci.meterPilot(own, "gh:42", pilotUse{ok: true, credit: 3}, 10, 15, r.clock()); err != nil {
+	if _, err := r.g.sci.meterPilot(own, "gh:42", pilotUse{ok: true, credit: 3}, 10, 15, r.clock()); err != nil {
 		t.Fatal(err)
 	}
 	cxAcct, _, _ := r.g.accounts.Get(cx)
@@ -413,7 +413,7 @@ func TestWaitlistedCanLink(t *testing.T) {
 	if pl == nil || pl.account != "gh:7" {
 		t.Fatalf("waitlisted account's pilot: %+v %s", pl, why)
 	}
-	if err := r.g.sci.meterPilot(pid, "gh:7", pilotUse{ok: true, credit: 2}, 10, 15, r.clock()); err != nil || r.creditDay("gh:7") != 2 {
+	if _, err := r.g.sci.meterPilot(pid, "gh:7", pilotUse{ok: true, credit: 2}, 10, 15, r.clock()); err != nil || r.creditDay("gh:7") != 2 {
 		t.Errorf("credit of a waitlisted account's pilot: %v %v", r.creditDay("gh:7"), err)
 	}
 	if w := r.form("gh:7", "/account/operator", url.Values{"serve": {"chat"}, "version": {OperatorTermsVersion}}); w.Code != http.StatusBadRequest {
@@ -896,7 +896,7 @@ func TestConnectorRequestAfterTheYes(t *testing.T) {
 		t.Errorf("the pilot stayed with %q", p.account)
 	}
 	// The connection still names the unclaimed account; its next answer counts for the record's.
-	if err := r.g.sci.meterPilot(pid, cx, pilotUse{ok: true, credit: 2}, 10, 15, r.clock()); err != nil {
+	if _, err := r.g.sci.meterPilot(pid, cx, pilotUse{ok: true, credit: 2}, 10, 15, r.clock()); err != nil {
 		t.Fatal(err)
 	}
 	if c := r.creditDay(cx); c != 0 {

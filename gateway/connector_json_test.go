@@ -133,7 +133,7 @@ func TestConnectorJSON(t *testing.T) {
 		t.Fatalf("connect: %v %v", ok, err)
 	}
 	use := pilotUse{ok: true, tokens: creditTokens{Prompt: 1200, Cached: 1024, Completion: 64}, credit: 2.5}
-	if err := r.g.sci.meterPilot(b, "", use, 10, 15, since); err != nil {
+	if _, err := r.g.sci.meterPilot(b, "", use, 10, 15, since); err != nil {
 		t.Fatal(err)
 	}
 	r.advance(10 * time.Minute)

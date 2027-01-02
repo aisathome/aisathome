@@ -88,6 +88,8 @@ type nodeConn struct {
 	extUser   string    // its connector user (no_chat_users)
 	extHost   string    // its connector host (host holds: hostholds.go)
 	deadline  time.Time // its credential's end
+	// capLogged: a pilot's credit cap bound and was logged (pilotServed), once per connection.
+	capLogged atomic.Bool
 	// anon: a node without an account (anon.go): science only, once admitted. Set at connect, never changed.
 	anon bool
 }
@@ -508,6 +510,17 @@ func (h *nodeHandshake) helloAllowed(hello protocol.Msg) bool {
 		// Admission (modelcheck.go) checks one model: a node without an account serves only that one.
 		c.Close(websocket.StatusPolicyViolation, "a node without an account announces exactly one model")
 		return false
+	}
+	if h.pl != nil {
+		if why := pilotModelRefusal(nodeTierOf(h.pl.conn, h.pl.pilot.Tier), hello.Models); why != "" {
+			names := make([]string, len(hello.Models))
+			for i, m := range hello.Models {
+				names[i] = m.Name
+			}
+			g.log.Warn("pilot refused: announced model is not its tier's", "pilot", h.pl.pilot.ID, "tier", h.pl.pilot.Tier, "announced", names)
+			c.Close(websocket.StatusPolicyViolation, why)
+			return false
+		}
 	}
 	if h.account == "" && (validNodeID(hello.NodeID) || validPilotID(hello.NodeID)) { // the gateway assigns these to account nodes and pilots
 		c.Close(websocket.StatusPolicyViolation, "node id is reserved")
