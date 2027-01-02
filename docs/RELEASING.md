@@ -21,6 +21,8 @@ into `CHANGELOG.md`.
    `llama-server` is built twice, in two jobs side by side: `llama` for the node bundle (RTX 30, 40
    and 50) and `llama-old` for `aisathome-node-bundle-linux-amd64-cuda-old.tar.xz` (compute
    capability 7.0, 7.5 and 8.0; `cuda_archs_old`). Neither takes anything from the other.
+   `muse` and `muse-old` build the same two at the Muse family's llama.cpp release
+   (`LLAMA_PIN=muse`), for the `-muse` bundles ([node-model-families.md](node-model-families.md)).
    In a dry run, `llama-server` (most of that time) comes from the Actions cache when nothing
    that goes into it changed: the llama.cpp pin, `scripts/build-llama.sh`, the CUDA image, the
    CUDA architectures and the build command in `release.yml` make up the cache key, so a change
@@ -173,7 +175,9 @@ hand-kept: change them with the change that moves them (a new CUDA build, a new 
 
 ## Changing what is built
 
-- **llama.cpp:** change `LLAMA_TAG` and `LLAMA_COMMIT` in `scripts/build-llama.sh` together,
+- **llama.cpp:** change `LLAMA_TAG` and `LLAMA_COMMIT` in `scripts/build-llama.sh` together
+  (`MUSE_LLAMA_TAG` and `MUSE_LLAMA_COMMIT` for the Muse family's bundles, with the `muse-*` pins
+  in `node/setup/llama.go`),
   rerun the benchmarks and record a model-check reference on the new build with
   `aisathome-node modelcheck record` (a new llama.cpp moves the numbers the model check
   compares against; [modelcheck.md](modelcheck.md)), and say so in the release notes.

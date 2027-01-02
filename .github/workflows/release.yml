@@ -1,6 +1,7 @@
 # On a v* tag: run the CI checks, build static binaries, llama-server with CUDA (twice: for the
-# RTX 30, 40 and 50 series, and for the older generations), the prebuilt node bundle and the one
-# for the older generations, the Windows engine bundle (the BOINC pilot's) and the Windows installer
+# RTX 30, 40 and 50 series, and for the older generations; and twice again at the Muse model family's
+# llama.cpp release), the prebuilt node bundle and the one for the older generations, the Windows and
+# Vulkan engine bundles (the BOINC pilot's), the Muse family's bundles, and the Windows installer
 # (also under a name without the version, for a stable download link), plus tiers.json, SHA256SUMS and the
 # unsigned MANIFEST, and attach them to a draft GitHub Release (a maintainer signs the MANIFEST and
 # publishes the release after review). A manual run
@@ -51,6 +52,8 @@ jobs:
   # capability 7.0, 7.5 and 8.0 (V100, Turing, A100), which goes into a bundle of its own, so the
   # first stays the size it was. Windows has no second build: upstream's Windows build (node-setup
   # and "Fetch the Windows engine" below) carries PTX that those cards run, with a newer driver.
+  # "muse" and "muse-old" are the same two builds at the Muse model family's llama.cpp release
+  # (LLAMA_PIN=muse: MUSE_LLAMA_TAG and MUSE_LLAMA_COMMIT in scripts/build-llama.sh), for its bundles.
   llama:
     name: ${{ matrix.name }}
     strategy:
@@ -58,8 +61,16 @@ jobs:
       matrix:
         include:
           - name: llama
+            pin: qwen
             archs: ${{ inputs.cuda_archs || '86-real;89-real;120a-real' }}
           - name: llama-old
+            pin: qwen
+            archs: ${{ inputs.cuda_archs_old || '70-real;75-real;80-real' }}
+          - name: muse
+            pin: muse
+            archs: ${{ inputs.cuda_archs || '86-real;89-real;120a-real' }}
+          - name: muse-old
+            pin: muse
             archs: ${{ inputs.cuda_archs_old || '70-real;75-real;80-real' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
@@ -68,6 +79,7 @@ jobs:
     env:
       CUDA_IMAGE: nvidia/cuda:12.8.1-devel-ubuntu22.04@sha256:a99a1860ba8e2916e5c3e73b72ec4c4301653a84586e05bfc9a2aa2d58027e97
       CUDA_ARCHS: ${{ matrix.archs }}
+      LLAMA_PIN: ${{ matrix.pin }}
       BUNDLE: ${{ matrix.name }}
       IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
       # Runs as root inside the container; hands the output back to the runner's user.
@@ -84,10 +96,12 @@ jobs:
       - name: Cache key
         id: key
         run: |
-          tag="$(sed -n 's/^LLAMA_TAG=//p' scripts/build-llama.sh)"
-          commit="$(sed -n 's/^LLAMA_COMMIT=//p' scripts/build-llama.sh)"
-          [[ "$tag" =~ ^b[0-9]+$ && "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "no LLAMA_TAG/LLAMA_COMMIT pin in scripts/build-llama.sh"; exit 1; }
-          recipe="$({ printf '%s\n' "$CUDA_IMAGE" "$CUDA_ARCHS" "$BUILD_IN_CONTAINER"; cat scripts/build-llama.sh; } | sha256sum | cut -c1-32)"
+          pfx=""; [ "$LLAMA_PIN" = qwen ] || pfx=MUSE_
+          [[ "$LLAMA_PIN" = qwen || "$LLAMA_PIN" = muse ]] || { echo "bad pin: $LLAMA_PIN"; exit 1; }
+          tag="$(sed -n "s/^${pfx}LLAMA_TAG=//p" scripts/build-llama.sh)"
+          commit="$(sed -n "s/^${pfx}LLAMA_COMMIT=//p" scripts/build-llama.sh)"
+          [[ "$tag" =~ ^b[0-9]+$ && "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "no ${pfx}LLAMA_TAG/${pfx}LLAMA_COMMIT pin in scripts/build-llama.sh"; exit 1; }
+          recipe="$({ printf '%s\n' "$CUDA_IMAGE" "$CUDA_ARCHS" "$LLAMA_PIN" "$BUILD_IN_CONTAINER"; cat scripts/build-llama.sh; } | sha256sum | cut -c1-32)"
           {
             echo "tag=$tag"
             echo "commit=$commit"
@@ -110,7 +124,7 @@ jobs:
         run: |
           docker pull -q "$CUDA_IMAGE"
           docker run --rm -v "$GITHUB_WORKSPACE:/src" -w /src \
-            -e CUDA_ARCHS -e BUILD_IMAGE="$CUDA_IMAGE" -e JOBS="$(nproc)" -e HOST_IDS="$(id -u):$(id -g)" \
+            -e CUDA_ARCHS -e LLAMA_PIN -e BUILD_IMAGE="$CUDA_IMAGE" -e JOBS="$(nproc)" -e HOST_IDS="$(id -u):$(id -g)" \
             "$CUDA_IMAGE" bash -euo pipefail -c "$BUILD_IN_CONTAINER"
           # A tar keeps the library symlinks and modes, which artifacts do not.
           tar -C llama-out -cf llama.tar .
@@ -191,7 +205,7 @@ jobs:
   release:
     needs: [check, llama, node-setup]
     runs-on: ubuntu-24.04
-    timeout-minutes: 90 # xz -9 over two Linux engines and the Windows one (about 1.4 GB each)
+    timeout-minutes: 180 # xz -9 over four Linux CUDA engines and two Windows ones (about 1.4 GB each)
     permissions:
       contents: write
     env:
@@ -204,6 +218,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false # no shared build cache in release builds
+      - name: Free disk space (four Linux engines, two Windows ones, their bundles)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: llama
@@ -212,6 +230,14 @@ jobs:
         with:
           name: llama-old
           path: ${{ runner.temp }}/llama-old-artifact
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: muse
+          path: ${{ runner.temp }}/muse-artifact
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: muse-old
+          path: ${{ runner.temp }}/muse-old-artifact
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: AIsAtHome-node-setup
@@ -225,16 +251,27 @@ jobs:
         run: |
           go run ./node/packaging/windows/fetch-llama -build linux-vulkan -out "$RUNNER_TEMP/vulkan"
           go run ./node/packaging/windows/fetch-llama -build windows-vulkan -out "$RUNNER_TEMP/winvulkan"
+      # The Muse family's Windows and Vulkan engines: upstream's builds of its release, pinned likewise.
+      - name: Fetch the Muse engines
+        run: |
+          for b in windows-cuda linux-vulkan windows-vulkan; do
+            go run ./node/packaging/windows/fetch-llama -build "muse-$b" -out "$RUNNER_TEMP/muse-$b"
+          done
       - name: Build
         run: |
           if [ "$IS_TAG" = true ]; then version="$GITHUB_REF_NAME"; else version="dev-${GITHUB_SHA::12}"; fi
-          mkdir "$RUNNER_TEMP/llama" "$RUNNER_TEMP/llama-old"
-          tar -C "$RUNNER_TEMP/llama" -xf "$RUNNER_TEMP/llama-artifact/llama.tar"
-          tar -C "$RUNNER_TEMP/llama-old" -xf "$RUNNER_TEMP/llama-old-artifact/llama.tar"
-          rm -rf "$RUNNER_TEMP/llama-artifact" "$RUNNER_TEMP/llama-old-artifact"
+          for e in llama llama-old muse muse-old; do
+            mkdir "$RUNNER_TEMP/$e"
+            tar -C "$RUNNER_TEMP/$e" -xf "$RUNNER_TEMP/$e-artifact/llama.tar"
+            rm -rf "$RUNNER_TEMP/$e-artifact"
+          done
           LLAMA_DIR="$RUNNER_TEMP/llama" LLAMA_OLD_DIR="$RUNNER_TEMP/llama-old" WIN_LLAMA_DIR="$RUNNER_TEMP/winllama/llama" \
-            VULKAN_DIR="$RUNNER_TEMP/vulkan/llama" WIN_VULKAN_DIR="$RUNNER_TEMP/winvulkan/llama" ./scripts/build-release.sh "$version" dist
-          rm -rf "$RUNNER_TEMP/winllama"
+            VULKAN_DIR="$RUNNER_TEMP/vulkan/llama" WIN_VULKAN_DIR="$RUNNER_TEMP/winvulkan/llama" \
+            MUSE_LLAMA_DIR="$RUNNER_TEMP/muse" MUSE_LLAMA_OLD_DIR="$RUNNER_TEMP/muse-old" \
+            MUSE_WIN_LLAMA_DIR="$RUNNER_TEMP/muse-windows-cuda/llama" MUSE_VULKAN_DIR="$RUNNER_TEMP/muse-linux-vulkan/llama" \
+            MUSE_WIN_VULKAN_DIR="$RUNNER_TEMP/muse-windows-vulkan/llama" ./scripts/build-release.sh "$version" dist
+          rm -rf "$RUNNER_TEMP/winllama" "$RUNNER_TEMP/muse-windows-cuda"
+          df -h /
           # The installer's agent must be the release's Windows agent, byte for byte.
           cmp "$RUNNER_TEMP/windows/aisathome-node-windows-amd64.exe" dist/aisathome-node-windows-amd64.exe
           cp "$RUNNER_TEMP/windows/AIsAtHome-node-setup-$version.exe" dist/

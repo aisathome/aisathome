@@ -32,9 +32,13 @@
 # given file matches that build's pinned SHA-256 (boinc/wrapper/expected.sha256). On Windows it is
 # BOINC's own release asset, which boinc/wrapper/fetch-windows.sh fetches and checks
 # (expected-windows.sha256).
+# An app whose name has "muse" in it (pilot_muse_big) serves the Muse model family and takes the
+# Muse bundles, the same names with -muse after the platform (aisathome-node-bundle-linux-amd64-muse.tar.xz,
+# -linux-amd64-muse-cuda-old, -linux-amd64-muse-vulkan, -windows-amd64-muse, -windows-amd64-muse-vulkan),
+# whose engine must be a llama.cpp build the family runs on; any other app never takes them.
 set -euo pipefail
 
-usage() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 version="" wrapper="" node="" bundle="" out="" app=pilot plan=cuda_big beta=0 staging=0
 platform=x86_64-pc-linux-gnu
 while [[ $# -gt 0 ]]; do
@@ -83,7 +87,11 @@ for f in "$wrapper" "$node"; do
 done
 # The engine must be the plan class's: the wrong one would fail on every host, after the download.
 # Its BUILD-INFO says which it is, as the pilot reads it (bundles from before the field are CUDA's).
-cuda="$stem" backend=cuda old=0
+# The Muse family's bundles, and the oldest llama.cpp build it runs on (node/setup/tiers.json,
+# families.muse.min_llama_build; drift_test.go keeps the two equal).
+muse=0 muse_min_build=13681
+[[ "$app" != *muse* ]] || { muse=1; stem="$stem-muse"; }
+backend=cuda old=0
 [[ "$plan" != amd_* ]] || { stem="$stem-vulkan"; backend=vulkan; }
 # The older generations' plan classes are one platform's each (the header says why): a Windows app
 # version under Linux's name would reach hosts whose driver cannot compile the engine's PTX.
@@ -97,12 +105,19 @@ elif [[ "$plan" =~ ^cuda_.*_old_win$ ]]; then
   old=1
 fi
 base="$(basename "$bundle")"
-# The name must be the stem's and no longer one's: the first CUDA bundle's name starts the others'.
-[[ "$base" == "$stem"* && ( "$stem" != "$cuda" || ( "$base" != "$cuda-vulkan"* && "$base" != "$cuda-cuda-old"* ) ) ]] ||
+# The name must be the stem's and no longer one's (-muse, -vulkan, -cuda-old): the first CUDA bundle's
+# name starts the others'.
+[[ "$base" == "$stem"* && "${base#"$stem"}" != -* ]] ||
   { echo "--bundle must be $stem.tar.xz for $platform and plan class $plan" >&2; exit 2; }
 info="$(tar -xJOf "$bundle" --occurrence=1 "$stem/BUILD-INFO")" || { echo "$bundle: no $stem/BUILD-INFO in it" >&2; exit 2; }
 is="$(sed -n 's/^backend=//p' <<<"$info")"
 [[ "${is:-cuda}" = "$backend" ]] || { echo "$bundle holds a ${is:-cuda} engine; plan class $plan needs $backend" >&2; exit 2; }
+if [[ $muse = 1 ]]; then
+  tag="$(sed -n 's/^llama_cpp_tag=//p' <<<"$info" | head -n1)"
+  if ! [[ "$tag" =~ ^b([0-9]+)$ ]] || (( 10#${BASH_REMATCH[1]} < muse_min_build )); then
+    echo "$bundle holds llama.cpp ${tag:-of no tag}; app $app (the Muse family) needs b$muse_min_build or newer" >&2; exit 2
+  fi
+fi
 # The compute capabilities too: the engine has code for those its BUILD-INFO names (compute_caps), and
 # PTX, which the driver compiles, for those from ptx_from up (the Windows build). Every capability the
 # plan class lets in must be there: code for 7.x does not run on an 8.0 card, nor 8.x on a 12.0 one.

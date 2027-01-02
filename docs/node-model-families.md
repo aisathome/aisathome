@@ -3,7 +3,8 @@
 A node serves one model family. **Qwen** (Qwen3.8 27B) is the default and the network's model:
 every installer, the Windows app and the BOINC pilots serve it, and nothing in this page changes
 them. **Muse** (Muse-Glimmer-1.5-30B) is a second family a developer can run with a node built
-from source, for testing; no installer, bundle or BOINC app sets it up yet.
+from source, for testing; no installer or BOINC app sets it up yet. A release also builds Muse
+bundles (below), which nothing installs yet.
 
 The families and their tiers are data, in `node/setup/tiers.json` (`default_family`, `family`, `roles`,
 `draft` and `families`). Everything that does not name a family (`setup.Tiers`, the installers, the pilot,
@@ -40,6 +41,17 @@ release without `tiers.json` (before this) is judged by its `MANIFEST`'s `model`
 - **Engine:** llama.cpp b13681 or newer (the first release with Muse's tool-call parser and all of
   the DFlash fixes). The node refuses an older or unknown build. On Windows the engine the
   installer ships is older, so Muse needs `engine.llama_server` there too.
+- **Bundles:** a release builds the Muse family's engine bundles beside Qwen's, with `-muse` after
+  the platform: `aisathome-node-bundle-linux-amd64-muse.tar.xz` and `-linux-amd64-muse-cuda-old`
+  (llama.cpp built from source by `scripts/build-llama.sh` with `LLAMA_PIN=muse`, the pin
+  `MUSE_LLAMA_TAG` / `MUSE_LLAMA_COMMIT`, in the same CUDA 12.8 image as Qwen's: glibc 2.35, any
+  CUDA 12 driver from 525), and `-windows-amd64-muse`, `-linux-amd64-muse-vulkan` and
+  `-windows-amd64-muse-vulkan` (upstream's builds of the same commit, as pinned for `fetch-llama`).
+  The Qwen bundles stay on their own pin. `scripts/build-release.sh` refuses a Muse bundle whose
+  engine is older than b13681, and any Linux bundle with a file that needs a newer glibc than 2.35
+  (or libstdc++ than `GLIBCXX_3.4.30`); `boinc/app-version.sh` gives an app whose name has `muse`
+  in it only the Muse bundles, and the other apps never. The Muse tiers' files have no `md5` in
+  `tiers.json` yet, which BOINC's remote files need.
 - **Licence:** the Muse files are Apache-2.0, with the model maker's usage policy on top.
 
 ## Run a Muse node (Linux, NVIDIA)
