@@ -172,18 +172,28 @@ func hashFile(ctx context.Context, f io.Reader) (string, error) {
 	}
 }
 
-// tierPin is a tier's pinned model file.
+// tierPin is a tier's pinned model file, or with Kind "drafter" its draft model's.
 type tierPin struct {
 	Tier string
+	Kind string // what the file is, for messages: "model" when empty, or "drafter"
 	setup.Model
 }
 
-// modelPins are the pinned files the model may be: the named tier's, or with TierAuto every tier's.
+// kind is what the pins' file is, for messages ("model" or "drafter").
+func pinKind(pins []tierPin) string {
+	if len(pins) > 0 && pins[0].Kind != "" {
+		return pins[0].Kind
+	}
+	return "model"
+}
+
+// modelPins are the pinned files the model may be: the named tier's (of any family: the name implies
+// it), or with TierAuto every tier's.
 func modelPins(name string, pinOf func(setup.Tier) setup.Model) ([]tierPin, error) {
 	var pins []tierPin
-	for _, t := range setup.Tiers {
+	for _, t := range setup.AllTiers {
 		if name == TierAuto || t.Name == name {
-			pins = append(pins, tierPin{t.Name, pinOf(t)})
+			pins = append(pins, tierPin{Tier: t.Name, Model: pinOf(t)})
 		}
 	}
 	if len(pins) == 0 {
@@ -196,8 +206,12 @@ func modelPins(name string, pinOf func(setup.Tier) setup.Model) ([]tierPin, erro
 // size or the SHA-256 of a pin).
 func pinsText(pins []tierPin, what func(tierPin) string) string {
 	var parts []string
+	file := "file"
+	if k := pinKind(pins); k != "model" {
+		file = k + " file"
+	}
 	for _, p := range pins {
-		parts = append(parts, fmt.Sprintf("the %s tier's file has %s", p.Tier, what(p)))
+		parts = append(parts, fmt.Sprintf("the %s tier's %s has %s", p.Tier, file, what(p)))
 	}
 	return strings.Join(parts, ", ")
 }
@@ -220,14 +234,15 @@ var modelHashed = func(path string) {}
 // log says when hashing starts and how long it took. It returns ctx's error when ctx ends during
 // the hash.
 func checkModel(ctx context.Context, dir, path string, pins []tierPin, now func() time.Time, log *slog.Logger) (string, error) {
+	kind := pinKind(pins)
 	f, err := os.Open(path)
 	if err != nil {
-		return "", fmt.Errorf("model: %w", pathless(err))
+		return "", fmt.Errorf("%s: %w", kind, pathless(err))
 	}
 	defer f.Close()
 	before, err := statOpen(f)
 	if err != nil {
-		return "", fmt.Errorf("model: %w", pathless(err))
+		return "", fmt.Errorf("%s: %w", kind, pathless(err))
 	}
 	var sized []tierPin
 	for _, p := range pins {
@@ -236,26 +251,26 @@ func checkModel(ctx context.Context, dir, path string, pins []tierPin, now func(
 		}
 	}
 	if len(sized) == 0 {
-		return "", fmt.Errorf("the model file has %d bytes; %s: the task brought another file", before.Size,
+		return "", fmt.Errorf("the %s file has %d bytes; %s: the task brought another file", kind, before.Size,
 			pinsText(pins, func(p tierPin) string { return strconv.FormatInt(p.Size, 10) }))
 	}
 	key := filepath.Clean(path)
 	if p, ok := readModelCache(dir)[key]; ok {
 		for _, c := range sized {
 			if p.matches(before, c.SHA256) {
-				log.Info("model file checked before", "tier", c.Tier, "sha256", c.SHA256, "checked_at", p.At.UTC().Format(time.RFC3339))
+				log.Info(kind+" file checked before", "tier", c.Tier, "sha256", c.SHA256, "checked_at", p.At.UTC().Format(time.RFC3339))
 				return c.SHA256, nil
 			}
 		}
 	}
-	log.Info("checking the model file's SHA-256", "tier", pinTiers(sized), "bytes", before.Size)
+	log.Info("checking the "+kind+" file's SHA-256", "tier", pinTiers(sized), "bytes", before.Size)
 	start := time.Now()
 	sum, err := hashFile(ctx, f)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return "", fmt.Errorf("model: %w", pathless(err))
+		return "", fmt.Errorf("%s: %w", kind, pathless(err))
 	}
 	took := time.Since(start)
 	modelHashed(path)
@@ -267,9 +282,9 @@ func checkModel(ctx context.Context, dir, path string, pins []tierPin, now func(
 		}
 	}
 	if match == nil {
-		log.Info("model file hashed", "took", took.Round(10*time.Millisecond))
-		return "", fmt.Errorf("the model file's SHA-256 is %s; %s: the file is damaged or not the pinned model", sum,
-			pinsText(sized, func(p tierPin) string { return p.SHA256 }))
+		log.Info(kind+" file hashed", "took", took.Round(10*time.Millisecond))
+		return "", fmt.Errorf("the %s file's SHA-256 is %s; %s: the file is damaged or not the pinned %s", kind, sum,
+			pinsText(sized, func(p tierPin) string { return p.SHA256 }), kind)
 	}
 	// The bytes hashed must be the bytes the engine will open by path: the same file, unchanged.
 	after, err := statOpen(f)
@@ -277,9 +292,9 @@ func checkModel(ctx context.Context, dir, path string, pins []tierPin, now func(
 		after, err = statPath(path)
 	}
 	if err != nil || after != before {
-		return "", errors.New("the model file changed while it was checked: refused")
+		return "", fmt.Errorf("the %s file changed while it was checked: refused", kind)
 	}
-	log.Info("model file checked", "tier", match.Tier, "sha256", sum, "took", took.Round(10*time.Millisecond),
+	log.Info(kind+" file checked", "tier", match.Tier, "sha256", sum, "took", took.Round(10*time.Millisecond),
 		"mb_s", int(float64(before.Size)/max(took.Seconds(), 1e-3)/1e6))
 	if before.FileID == "" {
 		return sum, nil

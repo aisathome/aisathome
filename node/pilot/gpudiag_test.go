@@ -157,8 +157,8 @@ func TestVulkanDiagnostics(t *testing.T) {
 				t.Errorf("result %+v, want slow", res)
 			}
 			logs := r.logs()
-			if got := strings.Contains(strings.Join(env, " "), envEngineVerbosity); got != c.vulkan {
-				t.Errorf("verbosity set %v, want %v: %q", got, c.vulkan, env)
+			if !strings.Contains(strings.Join(env, " "), envEngineVerbosity) {
+				t.Errorf("verbosity not set: %q", env)
 			}
 			use := `msg="gpu use during the speed test" engine_vram_mib=9216 engine_ram_mib=4096`
 			if c.watch != nil {

@@ -71,7 +71,7 @@ func newModelRig(t *testing.T, content string) *modelRig {
 }
 
 func (m *modelRig) check(ctx context.Context) error {
-	_, err := checkModel(ctx, m.dir, m.path, []tierPin{{"big", m.pin}}, time.Now, m.logger())
+	_, err := checkModel(ctx, m.dir, m.path, []tierPin{{Tier: "big", Model: m.pin}}, time.Now, m.logger())
 	return err
 }
 

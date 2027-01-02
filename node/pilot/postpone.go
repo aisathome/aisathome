@@ -58,7 +58,11 @@ var (
 // the exit code: 0 when postponed, else engineExitCode's. A task that served before is not postponed: it ends
 // now, for its credit. The summary is written before the wrapper is ended (Windows), after which the client
 // may end the pilot at any time; when that fails it is written again.
-func (r *pilotRun) refuse(f refusal, sum Summary) int {
+func (r *pilotRun) refuse(f refusal, sum Summary) int { return r.refuseOr(f, sum, true) }
+
+// refuseOr is refuse, postponing only when postpone is set: a pilot that connected has ended its
+// credential with its close reason, and a task run again could not connect.
+func (r *pilotRun) refuseOr(f refusal, sum Summary, postpone bool) int {
 	served := servedBefore(r.o)
 	tell := func(how outcome) {
 		msg := f.message(how)
@@ -74,7 +78,7 @@ func (r *pilotRun) refuse(f refusal, sum Summary) int {
 		}
 		return engineExitCode(served)
 	}
-	if served || !canPostpone || r.o.Checkpoint == "" { // no checkpoint file: run by hand, not in a slot
+	if served || !postpone || !canPostpone || r.o.Checkpoint == "" { // no checkpoint file: run by hand, not in a slot
 		return ended()
 	}
 	wrapper := 0

@@ -18,6 +18,12 @@
 //     needs), or the engine has no code for the card: before the model loads, without connecting, with
 //     the reason "driver"; the task is postponed for six hours, and exits 0, or exits 1 where it cannot
 //     be (driver.go). A driver it cannot read does not stop it;
+//   - when the engine runs on the CPU instead of the card (CUDA did not start in it, or it put fewer
+//     layers on the card than all), at any start of it, the first or a restart while it serves: it
+//     serves nothing from it, with the reason "cpu"; before it served, the task is postponed for an
+//     hour, and exits 0, or exits 1 where it cannot be; once connected, it pauses at once, leaves
+//     with "pilot: engine" and ends the task, not postponed (that close reason ends its credential),
+//     with exit 0 when it served and 1 otherwise (cpufallback.go);
 //   - when the engine runs out of the card's memory before it served: at once, without connecting or
 //     starting the engine again, with the reason "gpu_memory"; the task is postponed for an hour, and
 //     exits 0, or exits 1 where it cannot be (gpumem.go);
@@ -89,6 +95,9 @@ const (
 	// ReasonSandbox: the engine could not list the GPUs in its sandbox at all (the sandbox could
 	// not be applied, the engine failed or did not answer in time): it never connected.
 	ReasonSandbox = "sandbox"
+	// ReasonCPU: the engine ran on the CPU, not the card (cpufallback.go). A pilot that served leaves
+	// the gateway with ReasonEngine, the close reason the gateway knows.
+	ReasonCPU = "cpu"
 )
 
 // ExitNoGPU is the pilot's exit code with ReasonNoGPU (unless the task served before: then 0, as
@@ -107,9 +116,14 @@ type Options struct {
 	// credential may lead; "" = links are refused.
 	ProjectDir string
 	Model      string // the GGUF file (the wrapper resolves BOINC's soft link: boinc_resolve(model.gguf))
-	// Tier is the engine settings' tier (node/setup Tiers), or TierAuto (the default): the tier of
-	// the model file, else of the card.
+	// Tier is the engine settings' tier (node/setup AllTiers, of any family: the name implies the
+	// family), or TierAuto (the default): the tier of the model file, else of the card.
 	Tier string
+	// Drafter is the tier's own draft model file, for a tier that has one (setup.Tier.Draft): the
+	// wrapper resolves BOINC's soft link (boinc_resolve(drafter.gguf)). It is checked against the
+	// tier's pinned SHA-256 like the model. A tier without a drafter ignores it, so job.xml may name
+	// it for every work unit.
+	Drafter string
 	// The engine: EngineArchive, the node's Linux bundle (.tar.xz with bin/llama-server and
 	// lib/), is unpacked once under EngineDir and reused by later pilots. LlamaServer instead
 	// names a llama-server to run as it is.
@@ -204,6 +218,8 @@ type Deps struct {
 	// ModelPin is the model file the tier must have (size and SHA-256); default: the tier's own,
 	// from node/setup/tiers.json. Tests pin their small files.
 	ModelPin func(t setup.Tier) setup.Model
+	// DraftPin is the draft model file a tier with a drafter must have; default: the tier's own.
+	DraftPin func(t setup.Tier) setup.Model
 	// pick, when set, chooses the card from the engine's listing (a test on a card that the
 	// backend's own choice leaves out).
 	pick func([]Device) (Device, error)
@@ -315,9 +331,15 @@ type pilotRun struct {
 	down, outOfMemory bool
 	// tail is the end of the engine's output since its last exit; serving is set once the pilot
 	// connects (serve): from then on the output may tell of requests, and stays out of the log.
-	tail       engineTail
-	facts      engineFacts // what a Vulkan engine's output says of the card (gpudiag.go)
-	alloc      allocWatch  // the engine's first line of an allocation on the card that failed (gpumem.go)
+	tail  engineTail
+	facts engineFacts // what a Vulkan engine's output says of the card (gpudiag.go)
+	cpu   cpuWatch    // where each start of the engine put the model (cpufallback.go)
+	// cpuDown closes when a start of the engine ran on the CPU (cpuFallback, once); cpuWhy says why
+	// (under mu).
+	cpuDown    chan struct{}
+	cpuOnce    sync.Once
+	cpuWhy     string
+	alloc      allocWatch // the engine's first line of an allocation on the card that failed (gpumem.go)
 	serving    atomic.Bool
 	lastExit   error // why the engine last ended or could not start (its sandbox, say)
 	engineDown chan struct{}
@@ -374,6 +396,14 @@ func newPilotRun(o Options, d Deps) *pilotRun {
 	if d.ModelPin == nil {
 		d.ModelPin = func(t setup.Tier) setup.Model { return t.Model }
 	}
+	if d.DraftPin == nil {
+		d.DraftPin = func(t setup.Tier) setup.Model {
+			if t.Draft == nil {
+				return setup.Model{}
+			}
+			return t.Draft.Model
+		}
+	}
 	if d.endWrapper == nil {
 		d.endWrapper = endWrapper
 	}
@@ -387,6 +417,7 @@ func newPilotRun(o Options, d Deps) *pilotRun {
 func (r *pilotRun) fail(err error) Result {
 	// The log and the summary are public: no folder above a file's name (C:\Users\<name>\...).
 	msg := basePaths(err.Error())
+	logListing(r.log, err, "first")
 	r.log.Error("pilot cannot start", "err", msg)
 	writeSummary(r.o.Summary, Summary{Agent: node.AgentVersion(), Reason: ReasonEngine, Error: msg}, r.log)
 	return Result{Reason: ReasonEngine, Code: engineExitCode(servedBefore(r.o))}
@@ -403,7 +434,7 @@ func (r *pilotRun) stopped() Result {
 // checkModelWatched is checkModel, ended early when the wrapper (parent) goes away: a wrapper
 // killed without sending SIGTERM leaves the pilot an orphan, which must not keep reading 13-14 GB
 // for minutes.
-func (r *pilotRun) checkModelWatched(ctx context.Context, pins []tierPin) (string, error) {
+func (r *pilotRun) checkModelWatched(ctx context.Context, path string, pins []tierPin) (string, error) {
 	hctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	go func() {
@@ -421,7 +452,7 @@ func (r *pilotRun) checkModelWatched(ctx context.Context, pins []tierPin) (strin
 			}
 		}
 	}()
-	sum, err := checkModel(hctx, r.o.EngineDir, r.o.Model, pins, r.d.Now, r.log)
+	sum, err := checkModel(hctx, r.o.EngineDir, path, pins, r.d.Now, r.log)
 	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(hctx), errWrapperGone) {
 		r.log.Warn("the wrapper is gone; stopping")
 		return "", errWrapperGone
@@ -480,7 +511,7 @@ func (r *pilotRun) resolve(ctx context.Context) (Result, bool) {
 	}
 	// BOINC gives the task's files as paths relative to its slot folder (boinc_resolve), and
 	// llama-server runs in its own folder: make every path absolute first.
-	for _, p := range []*string{&o.Model, &o.LlamaServer, &o.EngineArchive, &o.EngineDir} {
+	for _, p := range []*string{&o.Model, &o.Drafter, &o.LlamaServer, &o.EngineArchive, &o.EngineDir} {
 		if *p != "" {
 			if *p, err = filepath.Abs(*p); err != nil {
 				return r.fail(err), true
@@ -521,7 +552,16 @@ func (r *pilotRun) verifyModel(ctx context.Context) (Result, bool) {
 	if err != nil {
 		return r.fail(err), true
 	}
-	if r.modelSum, err = r.checkModelWatched(ctx, pins); err != nil {
+	// A tier named on the command line: its family's engine requirement before the hash, which takes
+	// minutes on a first task (with TierAuto, chooseTier checks it).
+	if t, ok := setup.TierByNameAll(r.o.Tier); ok {
+		if err := checkBuild(t, r.exe); err != nil {
+			return r.fail(err), true
+		}
+	} else if err := sizedBuildCheck(pins, r.modelSize, r.exe); err != nil {
+		return r.fail(err), true
+	}
+	if r.modelSum, err = r.checkModelWatched(ctx, r.o.Model, pins); err != nil {
 		if errors.Is(err, errWrapperGone) || ctx.Err() != nil {
 			return r.stopped(), true
 		}
@@ -577,6 +617,12 @@ func (r *pilotRun) chooseTier(ctx context.Context) (Result, bool) {
 		// --tier auto on a card whose tier is not the file's (only with pins of the same size).
 		return r.fail(fmt.Errorf("the model file is not the %s tier's pinned file (%s)", tier.Name, p.SHA256)), true
 	}
+	if err := checkBuild(tier, r.exe); err != nil {
+		return r.fail(err), true
+	}
+	if res, ended := r.verifyDrafter(ctx); ended {
+		return res, true
+	}
 	// A refusal below the speed floor on this card, recently: refuse again before loading the model, and
 	// before the free memory is checked, so that a task the client starts again during the postponement
 	// postpones again even when other programs took the card's memory meanwhile.
@@ -598,10 +644,48 @@ func (r *pilotRun) chooseTier(ctx context.Context) (Result, bool) {
 	return Result{}, false
 }
 
+// verifyDrafter checks the tier's own draft model file (Options.Drafter), for a tier that has one,
+// against its pinned SHA-256, as verifyModel checks the model: BOINC brings it as a second file of
+// the work unit, checked only against the MD5 the project's server gives.
+func (r *pilotRun) verifyDrafter(ctx context.Context) (Result, bool) {
+	t := r.tier
+	if t.Draft == nil {
+		return Result{}, false
+	}
+	if r.o.Drafter == "" {
+		return r.fail(fmt.Errorf("the %s tier speculates with its own draft model (%s), and the pilot was given none (--drafter)", t.Name, t.Draft.SpecType)), true
+	}
+	if _, err := r.checkModelWatched(ctx, r.o.Drafter, []tierPin{{Tier: t.Name, Kind: "drafter", Model: r.d.DraftPin(t)}}); err != nil {
+		if errors.Is(err, errWrapperGone) || ctx.Err() != nil {
+			return r.stopped(), true
+		}
+		return r.fail(err), true
+	}
+	if r.d.Parent() != r.parent { // gone while the file was hashed
+		r.log.Warn("the wrapper is gone; stopping")
+		return r.stopped(), true
+	}
+	return Result{}, false
+}
+
+// engineFiles are the files the engine reads beside its program and libraries (its sandbox): the
+// model, the drafter when the tier has one, and its key file.
+func (r *pilotRun) engineFiles() []string {
+	files := []string{r.o.Model}
+	if r.tier.Draft != nil {
+		files = append(files, r.o.Drafter)
+	}
+	return append(files, r.s.APIKeyFile)
+}
+
 // engineSettings makes the tier's engine settings, with the prompt cache, the port and the key
 // file. When it does not end the pilot, the key file is written: Run removes it.
 func (r *pilotRun) engineSettings() (Result, bool) {
 	r.s = r.tier.Engine(r.exe, r.o.Model)
+	if d := r.tier.Draft; d != nil {
+		// The tier's own drafter, always on, from the file the task brought (verifyDrafter).
+		r.s = r.s.WithSpec(*d, r.o.Drafter)
+	}
 	var cacheFrom string
 	r.s.CacheRAMMiB, cacheFrom = cacheRAM(r.o, setup.SystemRAMMiB())
 	r.log.Info("prompt cache", "cache_ram_mib", r.s.CacheRAMMiB, "from", cacheFrom)
@@ -671,11 +755,14 @@ func (r *pilotRun) engineCommand() (Result, bool) {
 	// credentials). The card's listing in chooseTier runs without it: the driver may need to load its
 	// modules the first time (nvidia-modprobe, a setuid program), which no_new_privs would stop.
 	r.cmd = engine.Command{Path: r.exe, Args: s.Args(), Env: append(s.Env(), "TMPDIR="+r.scratch, "CUDA_CACHE_PATH="+r.scratch),
-		Dir: filepath.Dir(r.exe), Sandbox: engine.LlamaSandbox(r.exe, r.libDir, []string{o.Model, s.APIKeyFile}, r.scratch, s.Port)}
+		Dir: filepath.Dir(r.exe), Sandbox: engine.LlamaSandbox(r.exe, r.libDir, r.engineFiles(), r.scratch, s.Port)}
+	// Every engine logs at envEngineVerbosity: where it put the model (load_tensors' layers and
+	// buffers, which cpuWatch and gpudiag read) is at verbosity 4 from b13681 on, with CUDA too.
+	r.cmd.Env = append(r.cmd.Env, envEngineVerbosity)
 	if r.backend == setup.Vulkan {
 		r.cmd.Sandbox = r.cmd.Sandbox.ForVulkan()
 		// Mesa's shader cache is in the home folder otherwise, which the sandbox closes.
-		r.cmd.Env = append(r.cmd.Env, "MESA_SHADER_CACHE_DIR="+r.scratch, envEngineVerbosity)
+		r.cmd.Env = append(r.cmd.Env, "MESA_SHADER_CACHE_DIR="+r.scratch)
 	}
 	if runtime.GOOS == "windows" {
 		r.cmd.Env = append(r.cmd.Env, "TEMP="+r.scratch, "TMP="+r.scratch)
@@ -731,6 +818,7 @@ func (r *pilotRun) checkSandbox(ctx context.Context) (Result, bool) {
 	} else {
 		err = fmt.Errorf("the engine could not list the GPUs in its sandbox: %w", err)
 	}
+	logListing(log, err, "sandbox")
 	log.Error("pilot cannot serve", "reason", reason, "err", err)
 	writeSummary(o.Summary, Summary{Agent: node.AgentVersion(), Reason: reason,
 		ServedSeconds: int64(d.Now().Sub(r.start) / time.Second), Tier: r.tier.Name, Error: err.Error()}, log)
@@ -744,6 +832,7 @@ func (r *pilotRun) engineExited(err error, in time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.exits++
+	r.cpu.restarted() // the next start says anew where it put the model
 	// The log and the summary are public, and a failed start names the program's full path (on Windows
 	// with the account's name).
 	err = errors.New(basePaths(err.Error()))
@@ -794,6 +883,8 @@ func (r *pilotRun) withLastExit(err error) error {
 // makeEngine makes the engine for the command; it does not run yet.
 func (r *pilotRun) makeEngine() {
 	r.engineDown = make(chan struct{})
+	r.cpuDown = make(chan struct{})
+	r.cpu.onCPU = r.cpuFallback
 	newEngine := r.d.NewEngine
 	if newEngine == nil {
 		newEngine = func(cmd engine.Command, s setup.EngineSettings, out io.Writer, onExit func(error, time.Duration)) Engine {
@@ -801,7 +892,7 @@ func (r *pilotRun) makeEngine() {
 				OnExit: onExit, PreStart: s.CheckPort, StopWait: 2 * time.Second})
 		}
 	}
-	outs := []io.Writer{&r.tail, &r.alloc}
+	outs := []io.Writer{&r.tail, &r.alloc, &r.cpu}
 	if r.d.EngineOutput != nil {
 		outs = append(outs, r.d.EngineOutput)
 	}
@@ -867,10 +958,15 @@ func (r *pilotRun) awaitReady(ctx context.Context) (Result, bool) {
 		Tier: r.tier.Name, SpeedTPS: speed}
 	code := 0
 	switch why {
-	case ReasonSlow, ReasonGPUMemory:
-		f := slowRefusal(r.dev, r.slowPass, &r.slowTest, o.MinTPS)
-		if why == ReasonGPUMemory {
+	case ReasonSlow, ReasonGPUMemory, ReasonCPU:
+		var f refusal
+		switch why {
+		case ReasonSlow:
+			f = slowRefusal(r.dev, r.slowPass, &r.slowTest, o.MinTPS)
+		case ReasonGPUMemory:
 			f = memoryRefusal(r.dev, r.tier, r.memoryOthers(ctx))
+		case ReasonCPU:
+			f = cpuRefusal(r.dev, r.cpuReason(), d.Now(), r.backend)
 		}
 		// Run's own cleanup, now: on Windows a postponement ends the wrapper, after which the client may
 		// end the pilot at any time.
@@ -932,6 +1028,8 @@ func (r *pilotRun) watchRules(ctx context.Context, tick <-chan time.Time, w *wat
 			reason = ReasonSigterm
 		case <-r.engineDown:
 			reason = ReasonEngine
+		case <-r.cpuDown: // a restart landed on the CPU: the agent is paused already (cpuFallback)
+			reason = ReasonCPU
 		case err := <-agentDone:
 			// Watchdog off and no Leave yet: only a bug ends the agent here.
 			log.Error("the agent ended", "err", err)
@@ -971,7 +1069,7 @@ func (r *pilotRun) stop(ctx context.Context, reason string, gone bool, stopAgent
 	switch {
 	case reason == ReasonTime:
 		drain, deadline = o.DrainWait, now.Add(o.DrainWait+o.StopBudget)
-	case reason == ReasonEngine || gone: // nothing to wait for, or no time: the GPU is wanted now
+	case reason == ReasonEngine || reason == ReasonCPU || gone: // nothing to wait for, or no time: the GPU is wanted now
 		drain = 0
 	}
 	log.Info("pilot stopping", "reason", reason, "drain", drain)
@@ -992,7 +1090,11 @@ func (r *pilotRun) stop(ctx context.Context, reason string, gone bool, stopAgent
 	if n := agent.Status().SlotsInUse; n > 0 {
 		log.Warn("requests still in flight; leaving anyway", "requests", n)
 	}
-	agent.Leave(protocol.PilotClosePrefix+reason, min(2*time.Second, time.Until(deadline)))
+	closeReason := reason
+	if reason == ReasonCPU {
+		closeReason = ReasonEngine // the close reason the gateway knows: its engine failed
+	}
+	agent.Leave(protocol.PilotClosePrefix+closeReason, min(2*time.Second, time.Until(deadline)))
 	stopAgent()
 	select {
 	case <-agentDone:
@@ -1015,6 +1117,20 @@ func (r *pilotRun) finish(reason string, connected, marked bool) Result {
 	sum := Summary{Agent: node.AgentVersion(), Reason: reason, ServedSeconds: int64(r.d.Now().Sub(r.start) / time.Second),
 		Connected: connected, Requests: st.Total.Requests, Failed: st.Total.Failed,
 		PromptTokens: st.Total.PromptTokens, CompletionTokens: st.Total.CompletionTokens, Tier: r.tier.Name, SpeedTPS: r.speed}
+	served := sum.Requests > 0
+	if reason == ReasonCPU {
+		// The served marker first: a task that served is not postponed (refuse), it ends for its credit.
+		if served && !marked {
+			markServed(o, log, true)
+		}
+		// Not postponed: it left with "pilot: engine", which ends its credential for good.
+		code := r.refuseOr(cpuRefusal(r.dev, r.cpuReason(), r.d.Now(), r.backend), sum, false)
+		if served {
+			code = 0 // its work counts, even where no marker could be written
+		}
+		log.Info("pilot ended", "reason", reason, "requests", sum.Requests, "served_s", sum.ServedSeconds, "code", code)
+		return Result{Reason: reason, Code: code}
+	}
 	select {
 	case <-r.engineDown:
 		if reason == ReasonEngine {
@@ -1026,7 +1142,6 @@ func (r *pilotRun) finish(reason string, connected, marked bool) Result {
 	if reason == ReasonTime || reason == ReasonIdle {
 		writeFraction(o.FractionDone, 1)
 	}
-	served := sum.Requests > 0
 	if served && !marked {
 		markServed(o, log, true)
 	}
@@ -1072,6 +1187,12 @@ func (r *pilotRun) ready(ctx context.Context) (float64, string, error) {
 				mu.Unlock()
 				cancel()
 				return
+			case <-r.cpuDown:
+				mu.Lock()
+				why = ReasonCPU
+				mu.Unlock()
+				cancel()
+				return
 			case <-t.C:
 				if d.Parent() != r.parent {
 					log.Warn("the wrapper is gone; stopping")
@@ -1088,6 +1209,9 @@ func (r *pilotRun) ready(ctx context.Context) (float64, string, error) {
 		if why == ReasonEngine {
 			return engineDownErr(r.downReason())
 		}
+		if why == ReasonCPU {
+			return 0, ReasonCPU, nil
+		}
 		return 0, ReasonSigterm, nil
 	}
 	if err := waitHealthy(pctx, s.Client(), s.Upstream(), r.key, o.EngineWait, min(250*time.Millisecond, d.Tick*25)); err != nil {
@@ -1096,10 +1220,20 @@ func (r *pilotRun) ready(ctx context.Context) (float64, string, error) {
 		}
 		return ended()
 	}
+	r.cpu.settle() // the engine answers: its load is over
 	select {
 	case <-r.engineDown: // the engine gave up, and a restart answered before the watch above saw it
 		return engineDownErr(r.downReason())
+	case <-r.cpuDown: // the same for an engine on the CPU
+		return 0, ReasonCPU, nil
 	default:
+	}
+	switch place, layers, _ := r.cpu.state(); place {
+	case placeGPU:
+		log.Info("engine loaded the model onto the GPU", "layers", layers)
+	case placeUnknown:
+		// Not the pinned engine's output, or not read yet: a later line on the CPU still ends the pilot.
+		log.Info("engine loaded the model; its output did not say where yet")
 	}
 	key := speedKey(r.dev, r.tier.Name, r.eid)
 	// A pass counts only under the floor in force now; with no floor the test always runs.
@@ -1136,6 +1270,9 @@ func (r *pilotRun) ready(ctx context.Context) (float64, string, error) {
 	// SIGTERM or the engine's end during the extras ends the pilot as during the test itself.
 	if r.speedExtras(pctx); pctx.Err() != nil {
 		return ended()
+	}
+	if r.onCPU() { // a restart during the test landed on the CPU, and the watch above has not seen it yet
+		return sp.TPS, ReasonCPU, nil
 	}
 	return sp.TPS, "", nil
 }

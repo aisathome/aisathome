@@ -24,8 +24,9 @@ import (
 // Only numbers and names the patterns below capture reach the log, never a line of the engine's
 // output: it holds paths and, once the pilot serves, may tell of requests.
 
-// Environment for a Vulkan engine's log: it names the buffers it makes at verbosity 4 and the driver's
-// features at 5 (b12774). Verbosity 5 also logs the prompts, so only the card's listing gets it.
+// Environment for the engine's log: it names the buffers it makes, and (from b13681 on) the layers it
+// offloads, at verbosity 4; a Vulkan engine the driver's features at 5. Verbosity 5 also logs the
+// prompts, so only the card's listing gets it.
 const (
 	envEngineVerbosity = "LLAMA_ARG_LOG_VERBOSITY=4"
 	envListVerbosity   = "LLAMA_ARG_LOG_VERBOSITY=5"

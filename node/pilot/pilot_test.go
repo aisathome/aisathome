@@ -228,13 +228,15 @@ type fakeEngine struct {
 	socket     string // the pilot's Unix socket for it (Windows): listen there instead
 	chunks     int
 	chunkDelay time.Duration
-	failRuns   int       // call onExit this many times right away (an engine that keeps crashing)
-	failOutput string    // what each of those runs writes to out first
-	out        io.Writer // the engine's output, as the pilot gave it
-	onExit     func(error, time.Duration)
-	stopped    atomic.Bool
-	stuck      chan struct{} // when set, Run returns only once it is closed: an engine slow to stop
-	loading    atomic.Bool   // /health answers 503, as llama-server does while it loads the model
+	failRuns   int    // call onExit this many times right away (an engine that keeps crashing)
+	failOutput string // what each of those runs writes to out first
+	// startOutput is what the run that serves writes to out before it answers (where it put the model).
+	startOutput string
+	out         io.Writer // the engine's output, as the pilot gave it
+	onExit      func(error, time.Duration)
+	stopped     atomic.Bool
+	stuck       chan struct{} // when set, Run returns only once it is closed: an engine slow to stop
+	loading     atomic.Bool   // /health answers 503, as llama-server does while it loads the model
 	// keyFile is the engine's --api-key-file: as llama-server, every request but /health must
 	// carry its key, or gets 401 (counted in refused). keyMode and key are the file's mode and
 	// content when Run last read it, for the test to read once the pilot has returned.
@@ -264,6 +266,9 @@ func (f *fakeEngine) Run(ctx context.Context) error {
 		if f.stops.Load() > before {
 			f.stoppedAtExit.Store(true)
 		}
+	}
+	if f.startOutput != "" {
+		io.WriteString(f.out, f.startOutput)
 	}
 	// This run's key, as a process would hold it: a handler of an earlier run can still be
 	// running when the pilot starts the engine again, so the handlers do not read f.key.

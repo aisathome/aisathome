@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -177,7 +178,8 @@ const listDevicesWait = time.Minute
 // Sandbox when it has one. Its own messages go to out (the engine's log, which stays on the
 // machine), never into the error: the pilot's log is shown on the project's public result page,
 // and a loader error names local paths (a failed start's error keeps only their last elements).
-// errNoGPU when the engine ran and listed none.
+// errNoGPU when the engine ran and listed none; that error, and the one of an engine that ran and
+// failed, is a listingError, whose digest says what of those messages the public log may hold.
 func listDevices(ctx context.Context, cmd engine.Command, b setup.Backend, pick func([]Device) (Device, error), out io.Writer) (Device, error) {
 	if pick == nil {
 		pick = pickFor(b)
@@ -198,17 +200,29 @@ func listDevices(ctx context.Context, cmd engine.Command, b setup.Backend, pick 
 	if out != nil {
 		out.Write(listed)
 	}
+	// Why it listed no usable GPU, for the public log (listdigest.go).
+	digest := func() listDigest {
+		files := ""
+		if runtime.GOOS == "windows" {
+			files = bundleFiles(b, filepath.Dir(c.Path), systemLibDir())
+		}
+		return digestListing(append(append(listed, '\n'), stderr.Bytes()...), b, assignedShape(c.Env), files)
+	}
 	if d, perr := pick(listedDevices(listed)); perr == nil {
 		if b == setup.CUDA {
 			d.Cap = cudaCap(stderr.Bytes(), d.Name)
 		}
 		return d, nil
 	} else if err == nil {
+		if errors.Is(perr, errNoGPU) {
+			return Device{}, &listingError{err: perr, digest: digest()}
+		}
 		return Device{}, perr
 	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
-		return Device{}, fmt.Errorf("the engine could not list the GPUs (%s; its messages are in engine.log)", ee.ProcessState)
+		return Device{}, &listingError{digest: digest(),
+			err: fmt.Errorf("the engine could not list the GPUs (%s; its messages are in engine.log)", ee.ProcessState)}
 	}
 	if ctx.Err() != nil {
 		return Device{}, fmt.Errorf("the engine could not list the GPUs within %s", listDevicesWait)
@@ -234,17 +248,18 @@ func basePaths(s string) string {
 	return localPath.ReplaceAllString(winPath.ReplaceAllString(s, `...\$1`), ".../$2")
 }
 
-// pickTier chooses the tier: the one named, or with TierAuto the tier whose model file has the
-// model's size, else the card's tier. It says how it chose ("flag", "file" or "card").
+// pickTier chooses the tier: the one named (of any family: tier names are unique, so the name
+// implies the family), or with TierAuto the tier whose model file has the model's size (of any
+// family), else the card's tier in the default family. It says how it chose ("flag", "file" or "card").
 func pickTier(name string, modelSize int64, d Device) (setup.Tier, string, error) {
 	if name != TierAuto {
-		t, ok := setup.TierByName(name)
+		t, ok := setup.TierByNameAll(name)
 		if !ok {
 			return setup.Tier{}, "", fmt.Errorf("unknown tier %q", name)
 		}
 		return t, "flag", nil
 	}
-	for _, t := range setup.Tiers {
+	for _, t := range setup.AllTiers {
 		if t.Model.Size == modelSize {
 			return t, "file", nil
 		}
@@ -254,6 +269,42 @@ func pickTier(name string, modelSize int64, d Device) (setup.Tier, string, error
 		return setup.Tier{}, "", fmt.Errorf("the GPU (%s) has %d MiB of memory; the network needs a card with 16 GB or more", d.Desc, d.TotalMiB)
 	}
 	return t, "card", nil
+}
+
+// checkBuild refuses an engine older than tier t's family needs (its bundle's BUILD-INFO names the
+// llama.cpp release; an engine without one, a llama-server given by hand, counts as too old for a
+// family with a requirement), as the installed node does (setup.Family.BuildTooOld).
+func checkBuild(t setup.Tier, exe string) error {
+	build, _ := setup.LlamaBuildNumber(setup.BuildInfoTag(setup.ReadBuildInfo(exe)))
+	if need, have, old := t.Family.BuildTooOld(build); old {
+		return fmt.Errorf("the %s tier (model family %s) needs llama.cpp b%d or newer; this engine bundle is %s: the app version's engine is too old for the task",
+			t.Name, t.Family, need, have)
+	}
+	return nil
+}
+
+// sizedBuildCheck is checkBuild before the hash with TierAuto: when every tier whose pinned file has the
+// model's size needs a newer engine than exe, the first of their refusals; nil when any of them runs on
+// it, or none has that size (the hash refuses the file then).
+func sizedBuildCheck(pins []tierPin, size int64, exe string) error {
+	var first error
+	for _, p := range pins {
+		if p.Size != size {
+			continue
+		}
+		t, ok := setup.TierByNameAll(p.Tier)
+		if !ok {
+			continue
+		}
+		err := checkBuild(t, exe)
+		if err == nil {
+			return nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 // checkCard refuses a card that cannot hold the tier: too small a card (the tier came from the
