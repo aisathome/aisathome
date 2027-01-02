@@ -659,6 +659,55 @@ done
 grep -qx "User=aisathome-llama" /etc/systemd/system/aisathome-llama.service && grep -qx "User=aisathome" /etc/systemd/system/aisathome-node.service ||
   fail "the engine does not run as its own user"
 
+# The muse family (--family muse): the tier's model name and roles in node.json, the tier's engine with its own
+# drafter, and the family kept in /etc/aisathome-node/model-family (readable) through an update that does not
+# name one; --family qwen moves the node back, and a node that never chose one has no such file.
+mkdir -p "$tmp/llama-muse/bin"
+printf '#!/bin/sh\necho "version: 1.2.0-dev (build 13681, commit 5a1d2c3)" >&2\n' > "$tmp/llama-muse/bin/llama-server"; chmod +x "$tmp/llama-muse/bin/llama-server"
+minst() { out="$(env UI_PORT=off "${model_env[@]}" "${draft_env[@]}" bash "$here/install.sh" --llama-build "$tmp/llama-muse" --node-bin "$node_bin" "$@" 2>&1)"; code=$?; }
+models_entry() { python3 -c 'import json,sys; m=json.load(open(sys.argv[1]))["models"][0]; print(m["name"], ",".join(m["roles"]), m["ctx"])' "$conf/node.json" 2>&1; }
+fresh
+minst --link --gateway-url "$gwa" --family muse
+want_code "muse install" 0; has "muse install" "the muse-big tier (INT4-Q4_K, 192k context)"
+[[ "$(cat "$conf/model-family" 2>&1)" = muse && "$(stat -c %a "$conf/model-family")" = 644 ]] || fail "muse install: model-family $(ls -l "$conf/model-family" 2>&1)"
+[[ "$(models_entry)" = "muse-glimmer-1.5-30b agent-muse 196608" ]] || fail "muse install: node.json models: $(models_entry)"
+grep -q -- "--alias muse-glimmer-1.5-30b .*-ctk q8_0 .*--spec-type draft-dflash -md $models_dir/draft.gguf --spec-draft-n-max 7" <(tr -d '\\\n' < /etc/systemd/system/aisathome-llama.service) ||
+  fail "muse install: engine: $(grep -A4 '^ExecStart' /etc/systemd/system/aisathome-llama.service)"
+cmp -s "$models_dir/draft.gguf" "$tmp/draft.gguf" || fail "muse install: the drafter was not downloaded"
+agent_accepts "muse install"
+minst --keep-token
+want_code "muse update" 0; [[ "$(models_entry)" = "muse-glimmer-1.5-30b agent-muse 196608" && "$(cat "$conf/model-family")" = muse ]] || fail "muse update: family not kept: $(models_entry)"
+minst --keep-token --family qwen
+want_code "muse to qwen" 0; [[ "$(models_entry)" = "qwen3.8-27b deep,agent 196608" && "$(cat "$conf/model-family")" = qwen ]] || fail "muse to qwen: $(models_entry), $(cat "$conf/model-family")"
+grep -q -- "--spec-type draft-dflash" /etc/systemd/system/aisathome-llama.service && fail "muse to qwen: still the Muse drafter"
+fresh
+inst -- --link --gateway-url "$gwa"
+want_code "qwen install" 0; [[ ! -e "$conf/model-family" ]] || fail "qwen install without --family: a model-family file"
+[[ "$(models_entry)" = "qwen3.8-27b deep,agent 196608" ]] || fail "qwen install: $(models_entry)"
+inst -- --keep-token --family muse
+want_code "qwen to muse, old engine" 1; has "qwen to muse, old engine" "the muse family needs llama.cpp b13681 or newer"
+[[ ! -e "$conf/model-family" ]] || fail "qwen to muse, old engine: the family was recorded"
+# A switch to muse whose drafter cannot be downloaded leaves the running Qwen model in place: the drafter comes
+# first, so the engine never restarts on the other family's file with the old settings.
+head -c 100000 /dev/urandom > "$tmp/muse-model.gguf"
+out="$(env UI_PORT=off MODEL_URL="file://$tmp/muse-model.gguf" MODEL_SHA256="$(sha256sum "$tmp/muse-model.gguf" | cut -d' ' -f1)" MODEL_SIZE=100000 \
+  DRAFT_URL="file://$tmp/gone-draft.gguf" DRAFT_SHA256="$(printf 'a%.0s' {1..64})" DRAFT_SIZE=1000 \
+  bash "$here/install.sh" --llama-build "$tmp/llama-muse" --node-bin "$node_bin" --keep-token --family muse 2>&1)"; code=$?
+want_code "qwen to muse, drafter download fails" 1; has "qwen to muse, drafter download fails" "download failed"
+cmp -s "$models_dir/model.gguf" "$tmp/model.gguf" || fail "qwen to muse, drafter download fails: the Qwen model was replaced"
+[[ ! -e "$conf/model-family" ]] || fail "qwen to muse, drafter download fails: the family was recorded"
+# An install that read the family before another install changed it (while it waited for the writers' lock)
+# stops instead of switching the node back.
+fresh
+minst --link --gateway-url "$gwa" --family muse
+want_code "muse, for the lock" 0
+( exec 9>"$conf/node.lock"; flock 9; /bin/sleep 1.5; echo qwen > "$conf/model-family" ) &
+holder=$!
+/bin/sleep 0.5
+minst --keep-token
+wait "$holder"
+want_code "family changed during the wait" 1; has "family changed during the wait" "the node's model family changed while this install waited"
+
 # A node binary older than the installer (no config preflight): refused before anything changes, and never
 # run with arguments it does not know (an old binary would start the agent on "config ..."). It stands in
 # as Go's flag package does: an unknown flag is exit 2; anything else would run the agent.
@@ -862,6 +911,22 @@ before="$(cur)"
 out="$(env UI_PORT=off "${model_env[@]}" bash "$opt/current/install.sh" --keep-token --node-bin "$node_bin" 2>&1)"; code=$?
 want_code "releases: kept installer, --node-bin" 0
 [[ "$(cur)" != "$before" && "$(prev)" = "$before" ]] || fail "releases: kept installer, --node-bin: current $(cur), previous $(prev)"
+
+# A rollback across a family change: from a Muse release back to the Qwen one before it serves Qwen again and
+# drops the family setting; forward again, the Muse release's installer is told its family.
+bundle_at "$tmp/bm"; cp "$tmp/llama-muse/bin/llama-server" "$tmp/bm/bin/"
+printf '%s\n' llama_cpp_tag=b13681 "compute_caps=8.6 8.9 12.0" min_driver=535.0 min_driver_cc12=570.0 cuda_version=12.8 model_family=muse > "$tmp/bm/BUILD-INFO"
+fresh
+binst "$tmp/b1" -- --link --gateway-url "$gwa"
+want_code "family rollback: qwen" 0
+binst "$tmp/bm" "${draft_env[@]}" -- --keep-token --family muse
+want_code "family rollback: muse" 0; [[ "$(cat "$conf/model-family")" = muse && "$(src)" = bm ]] || fail "family rollback: muse not installed"
+out="$(env UI_PORT=off "${model_env[@]}" "${draft_env[@]}" bash /usr/local/sbin/aisathome-node-rollback --keep-token 2>&1)"; code=$?
+want_code "family rollback: back to qwen" 0
+[[ "$(src)" = b1 && ! -e "$conf/model-family" && "$(models_entry)" = "qwen3.8-27b deep,agent 196608" ]] || fail "family rollback: back to qwen: $(src), $(models_entry), family $(cat "$conf/model-family" 2>&1)"
+out="$(env UI_PORT=off "${model_env[@]}" "${draft_env[@]}" bash /usr/local/sbin/aisathome-node-rollback --keep-token 2>&1)"; code=$?
+want_code "family rollback: forward to muse" 0
+[[ "$(src)" = bm && "$(cat "$conf/model-family" 2>&1)" = muse && "$(models_entry)" = "muse-glimmer-1.5-30b agent-muse 196608" ]] || fail "family rollback: forward: $(src), $(models_entry)"
 
 # An install from before the layout (bin/ and lib/ as plain folders) moves into releases/ as previous, which
 # cannot be rolled back to.

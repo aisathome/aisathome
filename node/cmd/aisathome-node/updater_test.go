@@ -3,6 +3,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,9 +76,22 @@ func TestGatewayOfAndPins(t *testing.T) {
 	if gatewayOf(p+".missing") != "" {
 		t.Fatal("a gateway without node.json")
 	}
-	pins := tierPins()
+	pins := tierPins("")
 	if len(pins) != len(setup.Tiers) || pins[setup.Tiers[0].Name] != setup.Tiers[0].Model.SHA256 {
 		t.Fatalf("pins %v", pins)
+	}
+	if got := tierPins("unknown"); !maps.Equal(got, pins) {
+		t.Fatalf("an unknown family's pins %v, want the default family's", got)
+	}
+	muse := setup.FamilyTiers(setup.FamilyMuse)
+	pins = tierPins("muse")
+	if len(pins) != len(muse) || len(muse) == 0 {
+		t.Fatalf("muse pins %v", pins)
+	}
+	for _, tr := range muse {
+		if pins[tr.Name] != tr.Model.SHA256 {
+			t.Errorf("muse pin %s: %q, want %q", tr.Name, pins[tr.Name], tr.Model.SHA256)
+		}
 	}
 }
 
@@ -125,5 +139,15 @@ func TestModelFamilyOf(t *testing.T) {
 	}
 	if got := modelFamilyOf(filepath.Join(dir, "none.json")); got != "" {
 		t.Errorf("no file: %q", got)
+	}
+	// The Linux installer's node.json has no "engine": the family it records beside it counts.
+	os.WriteFile(p, []byte(`{"node_id":"n"}`), 0o600)
+	os.WriteFile(filepath.Join(dir, familyFile), []byte("muse\n"), 0o644)
+	if got := modelFamilyOf(p); got != "muse" {
+		t.Errorf("family file: %q, want muse", got)
+	}
+	os.WriteFile(p, []byte(`{"engine": {"model_family": "qwen"}}`), 0o600)
+	if got := modelFamilyOf(p); got != "qwen" {
+		t.Errorf("engine.model_family beside a family file: %q, want qwen (node.json wins)", got)
 	}
 }

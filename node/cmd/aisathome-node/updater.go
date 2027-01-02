@@ -214,8 +214,24 @@ func gatewayOf(path string) string {
 // nodeStopped: the updater's reason to wait while the node does not run (an install starts it).
 const nodeStopped = "the node is stopped; updates wait until it runs again"
 
-// modelFamilyOf is node.json's engine.model_family ("" = the default family; unreadable: "").
+// modelFamilyOf is node.json's engine.model_family, else the family the Linux installer records beside
+// node.json (familyFile; its node.json has no "engine"): "" = the default family; unreadable: "".
 func modelFamilyOf(path string) string {
+	if f := engineFamilyOf(path); f != "" {
+		return f
+	}
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(path), familyFile))
+	if err != nil || len(b) > 64 {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(string(b)))
+}
+
+// familyFile is where install.sh keeps the model family a node chose (--family), beside node.json.
+const familyFile = "model-family"
+
+// engineFamilyOf is node.json's engine.model_family ("" when it names none or cannot be read).
+func engineFamilyOf(path string) string {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return ""
@@ -293,11 +309,16 @@ func tierFits(tiers []updater.TableTier, totalMiB int, free func() (uint64, erro
 	return nil
 }
 
-// tierPins are this release's model pins by tier (the updater installs on its own only a release that
-// pins the same models).
-func tierPins() map[string]string {
+// tierPins are this release's model pins by tier of the node's family (fam; "" or one this release does
+// not know: the default family's): the updater installs on its own only a release that pins the same
+// models. They decide only for a release without a tier table.
+func tierPins(fam string) map[string]string {
+	f, err := setup.NormFamily(fam)
+	if err != nil {
+		f = setup.FamilyQwen
+	}
 	m := map[string]string{}
-	for _, t := range setup.Tiers {
+	for _, t := range setup.FamilyTiers(f) {
 		m[t.Name] = t.Model.SHA256
 	}
 	return m
@@ -311,7 +332,7 @@ func newUpdater(p updaterPaths, plat updater.Platform, enabled func() (bool, str
 		Fetch:    updater.HTTPFetch("aisathome-node-updater/" + node.Version),
 		StateDir: p.State,
 		AgentDir: p.Agent,
-		Pins:     tierPins(),
+		Pins:     tierPins(modelFamilyOf(p.Config)),
 		Models:   updaterModels(p),
 		Log:      log,
 		MinTPS:   minTPS(p.State),

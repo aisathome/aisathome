@@ -179,6 +179,58 @@ FAKE_CARDS="Tesla V100-SXM2-32GB, 7.0" run y
 [[ $code -eq 0 && "$calls" == $'cuda-old install.sh --dry-run\ncuda-old install.sh' ]] || fail "update, the card changed to a V100: calls: $calls: $out"
 rm -rf "$tmp/root"; mkdir -p "$tmp/root"
 
+# The model family: --family muse (sh -s -- --family muse) takes the Muse bundles of the card's kind and
+# passes --family muse on; an update without --family keeps the installed engine's family (its BUILD-INFO).
+for mb in aisathome-node-bundle-linux-amd64-muse aisathome-node-bundle-linux-amd64-muse-cuda-old; do
+  mkdir -p "$rel/b/$mb/bin"
+  sed "s/^echo \"install.sh/echo \"${mb#aisathome-node-bundle-linux-amd64-} install.sh/" "$rel/b/aisathome-node-bundle-linux-amd64/install.sh" > "$rel/b/$mb/install.sh"
+  cp "$rel/b/aisathome-node-bundle-linux-amd64/bin/aisathome-node" "$rel/b/$mb/bin/"
+  chmod +x "$rel/b/$mb/install.sh"
+  (cd "$rel/b" && tar -cJf "$rel/$mb.tar.xz" "$mb")
+done
+(cd "$rel" && sha256sum aisathome-node-bundle-linux-amd64*.tar.xz > SHA256SUMS)
+frun() {  # frun <answer> <node.sh options...>: run with options, as sh -s -- <options>
+  local a="$1"; shift
+  printf '%s\n' "$a" > "$tmp/tty"; : > "$tmp/calls"; rm -f "$tmp/calls.stdin"
+  out="$(CALLS="$tmp/calls" AISATHOME_RELEASE_BASE="file://$rel" AISATHOME_SUDO="" AISATHOME_TTY="$tmp/tty" TMPDIR="$tmp" \
+    AISATHOME_ROOT="$tmp/root" PATH="$tmp/stubs:$PATH" sh -s -- "$@" < "$script" 2>&1)"; code=$?
+  calls="$(cat "$tmp/calls")"
+}
+frun y --family muse
+[[ $code -eq 0 && "$calls" == $'muse install.sh --dry-run --anonymous --enable-at-boot --family muse\nmuse install.sh --anonymous --enable-at-boot --family muse' ]] ||
+  fail "fresh, --family muse: exit $code, calls: $calls: $out"
+[[ "$out" == *"aisathome-node-bundle-linux-amd64-muse.tar.xz: OK"* ]] || fail "fresh, --family muse: not the Muse bundle: $out"
+FAKE_CARDS="NVIDIA TITAN RTX, 7.5" frun y --family muse
+[[ $code -eq 0 && "$calls" == "muse-cuda-old install.sh --dry-run --anonymous --enable-at-boot --family muse"* ]] || fail "fresh, --family muse, older card: calls: $calls: $out"
+frun y --family qwen
+[[ $code -eq 0 && "$calls" == $'install.sh --dry-run --anonymous --enable-at-boot --family qwen\ninstall.sh --anonymous --enable-at-boot --family qwen' ]] || fail "fresh, --family qwen: calls: $calls"
+for bad in "--family" "--family llama" "--tier big"; do
+  # shellcheck disable=SC2086 # the options split on purpose
+  frun y $bad
+  [[ $code -ne 0 && -z "$calls" && "$out" == *"node.sh: "* ]] || fail "options '$bad': exit $code, calls: $calls: $out"
+done
+# An update of a Muse node: its bundle, and --family muse for its installer (whose dry run, without sudo,
+# cannot read the node's own setting).
+mkdir -p "$tmp/root/opt/aisathome-node/bin"
+printf '#!/bin/sh\n[ "$1" = -version ] && echo "aisathome-node v0.6.0"\n' > "$tmp/root/opt/aisathome-node/bin/aisathome-node"
+chmod +x "$tmp/root/opt/aisathome-node/bin/aisathome-node"
+printf 'backend=cuda\ncompute_caps=8.6 8.9 12.0\nmodel_family=muse\n' > "$tmp/root/opt/aisathome-node/BUILD-INFO"
+frun y
+[[ $code -eq 0 && "$calls" == $'muse install.sh --dry-run --family muse\nmuse install.sh --family muse' && "$out" == *"serves the muse model family"* ]] || fail "update, a Muse node: calls: $calls: $out"
+printf 'backend=cuda\ncompute_caps=7.0 7.5 8.0\nmodel_family=muse\n' > "$tmp/root/opt/aisathome-node/BUILD-INFO"
+FAKE_CARDS=fail frun y
+[[ $code -eq 0 && "$calls" == $'muse-cuda-old install.sh --dry-run --family muse\nmuse-cuda-old install.sh --family muse' ]] || fail "update, an older Muse node, no nvidia-smi: calls: $calls: $out"
+# --family moves an installed node: the family's bundle, with --family for its installer.
+FAKE_CARDS="NVIDIA TITAN RTX, 7.5" frun y --family qwen
+[[ $code -eq 0 && "$calls" == $'cuda-old install.sh --dry-run --family qwen\ncuda-old install.sh --family qwen' ]] || fail "update, a Muse node to qwen: calls: $calls: $out"
+printf 'backend=cuda\ncompute_caps=8.6 8.9 12.0\n' > "$tmp/root/opt/aisathome-node/BUILD-INFO"
+frun y --family muse
+[[ $code -eq 0 && "$calls" == $'muse install.sh --dry-run --family muse\nmuse install.sh --family muse' ]] || fail "update, a Qwen node to muse: calls: $calls: $out"
+frun y
+[[ $code -eq 0 && "$calls" == $'install.sh --dry-run\ninstall.sh' ]] || fail "update, a Qwen node: calls: $calls: $out"
+rm -rf "$tmp/root"; mkdir -p "$tmp/root"
+(cd "$rel" && sha256sum aisathome-node-bundle-linux-amd64.tar.xz aisathome-node-bundle-linux-amd64-cuda-old.tar.xz > SHA256SUMS)
+
 # Piped (no terminal), the download shows plain lines, not curl's bar.
 [[ "$out" != *"#"* && "$out" != *$'\r'* ]] || fail "yes: a progress bar in piped output"
 # A download that fails says so (and nothing is installed).

@@ -9,11 +9,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aisathome/aisathome/node"
+	"github.com/aisathome/aisathome/node/setup"
 )
 
 const (
@@ -513,5 +515,37 @@ func TestPreflightUpstream(t *testing.T) {
 				t.Errorf("the address was printed: %s", o.stderr)
 			}
 		})
+	}
+}
+
+// A generated node.json's model entry announces the roles of the tier whose model name it is: a Muse
+// tier's its own, the default family's (and a name no tier has) EngineRoles.
+func TestPreflightModelRoles(t *testing.T) {
+	for model, want := range map[string][]string{
+		"qwen3.8-27b":              setup.EngineRoles,
+		"qwen3.8-27b-q3":           setup.EngineRoles,
+		"muse-glimmer-1.5-30b":     {"agent-muse"},
+		"muse-glimmer-1.5-30b-iq2": {"agent-muse"},
+		"a-test-alias":             setup.EngineRoles,
+	} {
+		o := pfCase{args: []string{"-account", "link", "-model", model}}.run(t)
+		if o.code != 0 {
+			t.Fatalf("%s: exit %d: %s", model, o.code, o.stderr)
+		}
+		models, _ := o.nodeJSON["models"].([]any)
+		if len(models) != 1 {
+			t.Fatalf("%s: models %v", model, o.nodeJSON["models"])
+		}
+		entry, _ := models[0].(map[string]any)
+		var got []string
+		for _, r := range entry["roles"].([]any) {
+			got = append(got, r.(string))
+		}
+		if entry["name"] != model || !slices.Equal(got, want) {
+			t.Errorf("%s: entry %v, want roles %v", model, entry, want)
+		}
+	}
+	if !slices.Contains(Features, "model-family") {
+		t.Error("-features does not name model-family")
 	}
 }

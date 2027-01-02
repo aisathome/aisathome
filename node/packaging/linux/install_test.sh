@@ -261,6 +261,81 @@ for c in "mtp mtp" "dflash2 dflash2" "none off" "off mtp" "garbage mtp"; do
 done
 grep -q 'printf .%s\\n. "$(spec_choice)" > /etc/aisathome-node/speculation' "$installer" || fail "the install does not keep the speculation choice"
 
+# The muse family (--family muse): the Muse tier for the card (muse-small from 12 GB, muse-std from 16 GB,
+# muse-big from 24 GB, with its own drafter always on), on a llama.cpp new enough for it (b13681), with the
+# tier's model name and roles in node.json. Qwen's speculation does not apply.
+fakellama "$tmp/llb13681" "version: 1.2.0-dev (build 13681, commit 5a1d2c3)"
+mhf=https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa
+check_muse() {  # check_muse <FAKE_MEM> <tier> <file> <ctx> <alias>
+  run FAKE_MEM="$1" -- --dry-run "${nb[@]}" --llama-build "$tmp/llb13681" --family muse
+  ok "muse $2 ($1)"
+  has "muse $2 ($1)" "llama.cpp: b13681, new enough for the muse family (b13681)"
+  has "muse $2 ($1)" "the $2 tier ($3, $(( $4 / 1024 ))k context)"
+  has "muse $2 ($1)" "Muse-Glimmer-1.5-30B-$3.gguf "
+  has "muse $2 ($1)" "--alias $5 "; has "muse $2 ($1)" "-np 1 --kv-unified-per-slot $4 "; has "muse $2 ($1)" "-ctk q8_0 -ctv q8_0 "
+  json_is "muse $2 ($1)" 'c["models"]' '[{"ctx": '"$4"', "name": "'"$5"'", "roles": ["agent-muse"], "slots": 1}]'
+  lacks "muse $2 ($1)" "mtp"
+}
+check_muse "$(card 24576 24000)" muse-big INT4-Q4_K 196608 muse-glimmer-1.5-30b
+has "muse big drafter" "speculation: dflash, the muse-big tier's own drafter dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
+has "muse big drafter" "--spec-type draft-dflash -md /var/lib/aisathome-node/models/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --spec-draft-n-max 7"
+has "muse big drafter" "draft model: $mhf/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf (sha256 f60ab6de"
+has "muse big drafter" "tier: muse-big, speculation dflash: 1 x 196608 tokens, KV q8_0"
+check_muse "$(card 16303 15000 'NVIDIA GeForce RTX 5070 Ti')" muse-std UD-IQ3_M 81920 muse-glimmer-1.5-30b-iq3
+lacks "muse std" "--spec-type"; lacks "muse std" "speculation:"
+check_muse "$(card 12282 11900 'NVIDIA GeForce RTX 4070')" muse-small IQ2_XXS 81920 muse-glimmer-1.5-30b-iq2
+lacks "muse small" "--spec-type"
+# Thresholds and free memory are the family's: below 12 GB, and a tier that does not fit, stop.
+run FAKE_MEM="$(card 11264 11000 'NVIDIA GeForce RTX 2080 Ti')" -- --dry-run --llama-build "$tmp/llb13681" --family muse
+[[ $code -eq 1 ]] || fail "muse, 11 GB card: exit $code, want 1"; has "muse, 11 GB card" "has 11264 MiB of memory; the muse family needs a card with 12 GB or more"
+run FAKE_MEM="$(card 24576 18899)" -- --dry-run --llama-build "$tmp/llb13681" --family muse
+[[ $code -eq 1 ]] || fail "muse big, little free: exit $code, want 1"; has "muse big, little free" "the muse-big tier (INT4-Q4_K, 192k context) needs 18900 MiB free"
+# An engine too old for the family stops with the way to a -muse bundle; a dry run without one says what it needs.
+run FAKE_MEM="$(card 24576 24000)" -- --dry-run --llama-build "$tmp/llb12774" --family muse
+[[ $code -eq 1 ]] || fail "muse, old engine: exit $code, want 1"
+has "muse, old engine" "the muse family needs llama.cpp b13681 or newer, and this llama-server is b12774"; has "muse, old engine" "aisathome-node-bundle-linux-amd64-muse"
+run FAKE_MEM="$(card 24576 24000)" -- --dry-run --family muse
+ok "muse, no engine"; has "muse, no engine" "llama.cpp: the muse family needs b13681 or newer"
+# --speculation is qwen's; an unknown family, and a --tier of another family, are refused.
+run -- --dry-run --family muse --speculation mtp
+usage_err "muse with --speculation"; has "muse with --speculation" "--speculation is for the qwen family"
+run -- --dry-run --family llama
+usage_err "bad family"; has "bad family" "--family must be qwen or muse"
+run -- --download-only "$tmp" --family qwen --tier muse-big
+usage_err "qwen family, muse tier"; has "qwen family, muse tier" "--tier muse-big is a tier of the muse family, not of --family qwen"
+# --family qwen is the default family's install, as without it.
+run -- --dry-run "${nb[@]}" --family qwen --llama-build "$tmp/llb12342"
+ok "--family qwen"; has "--family qwen" "the big tier (UD-IQ4_XS, 192k context)"; has "--family qwen" "speculation: mtp (the default"
+json_is "--family qwen" 'c["models"][0]["roles"]' '["deep", "agent"]'
+# --download-only --tier muse-big: its model and its drafter (no real download: too little disk stops it
+# after the choice of the model).
+mkdir -p "$tmp/dlm0"
+run FAKE_DF_KB=1000 -- --download-only "$tmp/dlm0" --tier muse-big
+[[ $code -eq 1 ]] || fail "download --tier muse-big: exit $code, want 1"
+has "download --tier muse-big" "model: the muse-big tier's Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
+mkdir -p "$tmp/dlm" "$tmp/hfm"
+head -c 30000 /dev/urandom > "$tmp/hfm/muse.gguf"; head -c 20000 /dev/urandom > "$tmp/hfm/draft.gguf"
+mm=(MODEL_URL="file://$tmp/hfm/muse.gguf" MODEL_SHA256="$(sha256sum "$tmp/hfm/muse.gguf" | cut -d' ' -f1)" MODEL_SIZE=30000)
+dmm=(DRAFT_URL="file://$tmp/hfm/draft.gguf" DRAFT_SHA256="$(sha256sum "$tmp/hfm/draft.gguf" | cut -d' ' -f1)" DRAFT_SIZE=20000)
+run "${mm[@]}" "${dmm[@]}" -- --download-only "$tmp/dlm" --tier muse-big
+ok "download, muse-big's drafter"; has "download, muse-big's drafter" "Install with --model $tmp/dlm/muse.gguf --family muse (the file is moved)"; cmp -s "$tmp/hfm/draft.gguf" "$tmp/dlm/draft.gguf" || fail "download, muse-big's drafter: not downloaded"
+mkdir -p "$tmp/dlm2"
+run "${mm[@]}" "${dmm[@]}" -- --download-only "$tmp/dlm2" --tier muse-std
+ok "download, muse-std"; [[ ! -e "$tmp/dlm2/draft.gguf" ]] || fail "download, muse-std: a draft model was downloaded"
+# An earlier install's family (/etc/aisathome-node/model-family, a copy of the installer pointed at a fake
+# one) is kept: an update by hand or by the updater (install.sh --keep-token) stays muse; --family moves it.
+fc="$tmp/family-etc"; mkdir -p "$fc"
+sed "s|^conf=/etc/aisathome-node\$|conf=$fc|" "$installer" > "$tmp/install-family.sh"
+for c in "muse - muse-big" "qwen - big" "garbage - big" "muse qwen big" "qwen muse muse-big"; do
+  read -r stored flag want <<<"$c"
+  echo "$stored" > "$fc/model-family"
+  a=(--dry-run --llama-build "$tmp/llb13681"); [[ $flag = - ]] || a+=(--family "$flag")
+  out="$(env -i PATH="$PATH" FAKE_MEM="$(card 24576 24000)" bash "$tmp/install-family.sh" "${a[@]}" 2>&1)"; code=$?
+  ok "stored family $stored, --family $flag"; has "stored family $stored, --family $flag" "the $want tier ("
+done
+grep -q 'printf .%s\\n. "$family_set" > /etc/aisathome-node/model-family' "$installer" || fail "the install does not keep the family"
+grep -q 'rm -f /etc/aisathome-node/model-family' "$installer" || fail "the install keeps a stale family file"
+
 # Explicit variables override the tier, one at a time (testing); the free-memory check is skipped.
 run SLOTS=3 -- --dry-run
 ok "SLOTS override"; has "SLOTS override" "-np 3 --kv-unified-per-slot 196608 "; has "SLOTS override" "check is skipped"

@@ -49,6 +49,38 @@ func TestLinuxInstalledAndAsset(t *testing.T) {
 	if _, err := old.Asset(m, bad); err == nil {
 		t.Fatal("no cuda-old bundle, accepted")
 	}
+	// A Muse node takes the Muse bundle of its kind.
+	for _, c := range []struct{ caps, want string }{{"8.6 8.9 12.0", linuxBundle + "-muse.tar.xz"}, {"7.0 7.5 8.0", linuxBundle + "-muse-cuda-old.tar.xz"}} {
+		mp, _ := linuxTestPlatform(t, "compute_caps="+c.caps+"\naisathome_version=v1.2.0\n")
+		mp.family = func() string { return "muse" }
+		if _, err := mp.Asset(m, sums); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("muse, %s: no Muse bundle in the release, asset accepted or wrong error: %v", c.caps, err)
+		}
+		withMuse := map[string]string{c.want: strings.Repeat("d", 64)}
+		for k, v := range sums {
+			withMuse[k] = v
+		}
+		if f, err := mp.Asset(m, withMuse); err != nil || f.Name != c.want || f.SHA256 != strings.Repeat("d", 64) || f.Size != 0 {
+			t.Fatalf("muse, %s: asset %+v %v, want %s", c.caps, f, err, c.want)
+		}
+	}
+	for fam, want := range map[string]string{"": linuxBundle + ".tar.xz", "qwen": linuxBundle + ".tar.xz"} {
+		p.family = func() string { return fam }
+		if f, err := p.Asset(m, sums); err != nil || f.Name != want || f.Size != 42 {
+			t.Fatalf("family %q: asset %+v %v", fam, f, err)
+		}
+	}
+	p.family = func() string { return "other" }
+	if _, err := p.Asset(m, sums); err == nil {
+		t.Fatal("an unknown family's bundle, accepted")
+	}
+	p.family = nil
+	// A family set in node.json's engine only: the installer would not keep it, so no bundle is taken.
+	p.engineFamily = func() string { return "muse" }
+	if _, err := p.Asset(m, sums); err == nil || !strings.Contains(err.Error(), "update by hand") {
+		t.Fatalf("engine.model_family: %v", err)
+	}
+	p.engineFamily = nil
 	none, _ := linuxTestPlatform(t, "compute_caps=8.6\n")
 	if _, err := none.Installed(); err == nil {
 		t.Fatal("no version, accepted")

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/node/manifest"
+	"github.com/aisathome/aisathome/node/setup"
 	"github.com/aisathome/aisathome/node/updater"
 )
 
@@ -67,7 +68,8 @@ func runUpdaterService(p updaterPaths, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	plat := &linuxPlatform{opt: linuxOpt, state: p.State}
+	plat := &linuxPlatform{opt: linuxOpt, state: p.State, family: func() string { return modelFamilyOf(p.Config) },
+		engineFamily: func() string { return engineFamilyOf(p.Config) }}
 	u := newUpdater(p, plat, linuxEnabled, log)
 	if err := u.Run(ctx, true); errors.Is(err, updater.ErrRestart) {
 		// The unit restarts the updater (Restart=always) from the release now installed.
@@ -111,6 +113,10 @@ type linuxPlatform struct {
 	state string // the updater's folder
 	// run runs a command and returns its error (tests replace it).
 	run func(name string, args ...string) error
+	// family reads the node's model family setting ("" = the default family; nil: always "").
+	family func() string
+	// engineFamily reads node.json's engine.model_family, which install.sh does not keep (nil: none).
+	engineFamily func() string
 }
 
 func (p *linuxPlatform) Name() string { return "linux-amd64" }
@@ -149,18 +155,34 @@ var oldCaps = regexp.MustCompile(`^(.* )?(7\.[0-9]|8\.0)( |$)`)
 
 const linuxBundle = "aisathome-node-bundle-linux-amd64"
 
-// Asset is the bundle of the installed kind: the one for the older generations when the installed
-// engine was built for them, else the main one. Its install.sh checks the card again before it
-// changes anything.
+// Asset is the bundle of the installed kind: the node's model family's (a family other than qwen has
+// bundles of its own, linuxBundle-<family>), and of those the one for the older generations when the
+// installed engine was built for them, else the main one. Its install.sh checks the card again before
+// it changes anything, and keeps the family (the file it records it in).
 func (p *linuxPlatform) Asset(m manifest.Manifest, sums map[string]string) (manifest.File, error) {
 	bi, err := p.buildInfo()
 	if err != nil {
 		return manifest.File{}, err
 	}
-	name := linuxBundle + ".tar.xz"
-	if oldCaps.MatchString(bi["compute_caps"]) {
-		name = linuxBundle + "-cuda-old.tar.xz"
+	if p.engineFamily != nil {
+		if f := p.engineFamily(); f != "" {
+			return manifest.File{}, fmt.Errorf("node.json sets engine.model_family (%s), which the installer does not keep (it keeps install.sh --family): update by hand", f)
+		}
 	}
+	name := linuxBundle
+	if p.family != nil {
+		switch f := p.family(); f {
+		case "", string(setup.FamilyQwen):
+		case string(setup.FamilyMuse):
+			name += "-" + f
+		default:
+			return manifest.File{}, fmt.Errorf("no bundle for the model family %q", f)
+		}
+	}
+	if oldCaps.MatchString(bi["compute_caps"]) {
+		name += "-cuda-old"
+	}
+	name += ".tar.xz"
 	sum, ok := sums[name]
 	if !ok {
 		return manifest.File{}, fmt.Errorf("the release has no %s", name)
@@ -251,5 +273,6 @@ func (p *linuxPlatform) note(what string) {
 	f.Close()
 }
 
-// installerKeepsFamily: install.sh writes a new node.json on an update, without engine.model_family.
-const installerKeepsFamily = false
+// installerKeepsFamily: install.sh writes a new node.json on an update, but keeps the family the node
+// chose in familyFile beside it, and the updater takes that family's bundle (Asset).
+const installerKeepsFamily = true

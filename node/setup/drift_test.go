@@ -55,14 +55,14 @@ func TestInstallShDrift(t *testing.T) {
 	}
 	script := string(b)
 
-	// The tier names install.sh's --tier accepts must be the Go table's.
-	m := regexp.MustCompile(`case "\$want_tier" in\s*\n\s*""\|([a-z|]+)\)`).FindStringSubmatch(script)
+	// The tier names install.sh's --tier accepts must be the Go table's, every family's.
+	m := regexp.MustCompile(`case "\$want_tier" in\s*\n\s*""\|([a-z|-]+)\)`).FindStringSubmatch(script)
 	if m == nil {
 		t.Fatal(`install.sh: cannot find the --tier names (case "$want_tier" in ""|...)`)
 	}
 	shNames := strings.Split(m[1], "|")
 	var goNames []string
-	for _, tr := range Tiers {
+	for _, tr := range AllTiers {
 		goNames = append(goNames, tr.Name)
 	}
 	slices.Sort(shNames)
@@ -72,13 +72,29 @@ func TestInstallShDrift(t *testing.T) {
 	}
 
 	var defs []string
-	for _, f := range []string{"tier_ctx", "tier_kv", "tier_min_free", "tier_alias", "tier_model", "tier_text", "tier_for_total"} {
+	for _, f := range []string{"tier_ctx", "tier_kv", "tier_min_free", "tier_alias", "tier_model", "tier_text", "tier_for_total",
+		"tier_family", "tier_draft", "family_min_build"} {
 		defs = append(defs, shellFunc(t, script, f))
+	}
+	// The family names install.sh's --family accepts must be the Go table's.
+	fm := regexp.MustCompile(`case "\$want_family" in\s*\n\s*""\|([a-z|]+)\)`).FindStringSubmatch(script)
+	if fm == nil {
+		t.Fatal(`install.sh: cannot find the --family names (case "$want_family" in ""|...)`)
+	}
+	shFams := strings.Split(fm[1], "|")
+	var goFams []string
+	for _, f := range familyNames {
+		goFams = append(goFams, string(f))
+	}
+	slices.Sort(shFams)
+	slices.Sort(goFams)
+	if !slices.Equal(shFams, goFams) {
+		t.Errorf("family names: install.sh %v, Go %v", shFams, goFams)
 	}
 	// Card sizes: every Go boundary and one below it, then a sweep, so a moved threshold or a
 	// new tier in install.sh shows.
 	totals := []int{0}
-	for _, tr := range Tiers {
+	for _, tr := range AllTiers {
 		totals = append(totals, tr.MinTotalMiB-1, tr.MinTotalMiB, tr.MinTotalMiB+1)
 	}
 	for mib := 0; mib <= 131072; mib += 128 {
@@ -87,12 +103,22 @@ func TestInstallShDrift(t *testing.T) {
 	var sb strings.Builder
 	sb.WriteString("set -eu\n" + strings.Join(defs, "\n") + "\n")
 	for _, n := range goNames {
-		fmt.Fprintf(&sb, "printf 'tier %%s|%%s|%%s|%%s|%%s|%%s|%%s\\n' %[1]s \"$(tier_ctx %[1]s)\" \"$(tier_kv %[1]s)\" \"$(tier_min_free %[1]s)\" \"$(tier_alias %[1]s)\" \"$(tier_model %[1]s)\" \"$(tier_text %[1]s)\"\n", n)
+		fmt.Fprintf(&sb, "printf 'tier %%s|%%s|%%s|%%s|%%s|%%s|%%s|%%s|%%s\\n' %[1]s \"$(tier_ctx %[1]s)\" \"$(tier_kv %[1]s)\" \"$(tier_min_free %[1]s)\" \"$(tier_alias %[1]s)\" \"$(tier_model %[1]s)\" \"$(tier_text %[1]s)\" \"$(tier_family %[1]s)\" \"$(tier_draft %[1]s)\"\n", n)
 	}
+	for _, f := range goFams {
+		fmt.Fprintf(&sb, "printf 'family %%s|%%s\\n' %[1]s \"$(family_min_build %[1]s)\"\n", f)
+		for _, mib := range totals {
+			fmt.Fprintf(&sb, "printf 'total %%s|%%s|%%s\\n' %[1]s %[2]d \"$(tier_for_total %[2]d %[1]s)\"\n", f, mib)
+		}
+	}
+	// Without a family, tier_for_total is the default family's (qwen).
 	for _, mib := range totals {
-		fmt.Fprintf(&sb, "printf 'total %%s|%%s\\n' %d \"$(tier_for_total %d)\"\n", mib, mib)
+		fmt.Fprintf(&sb, "printf 'total |%%s|%%s\\n' %d \"$(tier_for_total %d)\"\n", mib, mib)
 	}
-	out, err := exec.Command(bash, "-c", sb.String()).CombinedOutput()
+	// On stdin: the checks of every family and card size are longer than one argument may be.
+	cmd := exec.Command(bash, "-s")
+	cmd.Stdin = strings.NewReader(sb.String())
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("bash: %v\n%s", err, out)
 	}
@@ -102,9 +128,15 @@ func TestInstallShDrift(t *testing.T) {
 		f := strings.Split(rest, "|")
 		switch kind {
 		case "tier":
-			tr, _ := TierByName(f[0])
+			tr, _ := TierByNameAll(f[0])
 			model := fmt.Sprintf("%s %s %d", tr.Model.URL, tr.Model.SHA256, tr.Model.Size)
+			draft := ""
+			if d := tr.Draft; d != nil {
+				draft = fmt.Sprintf("%s %s %d %s %d", d.Model.URL, d.Model.SHA256, d.Model.Size, d.SpecType, d.DraftMax)
+			}
 			for _, c := range []struct{ what, sh, goVal string }{
+				{"tier_family", f[7], string(tr.Family)},
+				{"tier_draft", f[8], draft},
 				{"tier_ctx", f[1], strconv.Itoa(tr.Ctx)},
 				{"tier_kv", f[2], tr.KV},
 				{"tier_min_free", f[3], strconv.Itoa(tr.MinFreeMiB)},
@@ -116,11 +148,19 @@ func TestInstallShDrift(t *testing.T) {
 					t.Errorf("%s %s: install.sh %q, Go %q", c.what, tr.Name, c.sh, c.goVal)
 				}
 			}
+		case "family":
+			if want := strconv.Itoa(Families[Family(f[0])].MinLlamaBuild); f[1] != want {
+				t.Errorf("family_min_build %s: install.sh %q, Go %q", f[0], f[1], want)
+			}
 		case "total":
-			mib, _ := strconv.Atoi(f[0])
-			goTier, _ := TierForTotal(mib)
-			if f[1] != goTier.Name {
-				t.Errorf("tier_for_total %d: install.sh %q, Go %q", mib, f[1], goTier.Name)
+			mib, _ := strconv.Atoi(f[1])
+			fam := Family(f[0])
+			if fam == "" {
+				fam = FamilyQwen
+			}
+			goTier, _ := TierForTotalIn(fam, mib)
+			if f[2] != goTier.Name {
+				t.Errorf("tier_for_total %d %s: install.sh %q, Go %q", mib, f[0], f[2], goTier.Name)
 			}
 		default:
 			t.Errorf("unexpected bash output %q", line)
@@ -178,12 +218,17 @@ func TestInstallShEngineDrift(t *testing.T) {
 	// The cache default reads the machine's RAM in bash as Tier.Engine does in Go (same machine).
 	sb.WriteString("set -eu\n" + shellFunc(t, script, "cache_ram_for") + "\n" + shellFunc(t, script, "mem_total_mib") + "\n")
 	sb.WriteString(strings.Join(defaults, "\n") + "\n")
-	for _, f := range []string{"tier_ctx", "tier_kv", "tier_alias", "set_engine"} {
+	for _, f := range []string{"tier_ctx", "tier_kv", "tier_alias", "tier_draft", "spec_type", "spec_draft_max", "set_engine"} {
 		sb.WriteString(shellFunc(t, script, f) + "\n")
 	}
-	for _, tr := range Tiers {
-		// set_engine reads alias (set_model's), ctx_per_slot and kv_type (empty: the tier's).
-		fmt.Fprintf(&sb, "tier=%s alias=\"$(tier_alias %[1]s)\" ctx_per_slot= kv_type=\nset_engine\neval \"argv=($llama_exec)\"\nprintf 'engine %[1]s'; printf '\\x1f%%s' \"${argv[@]}\"; echo\n", tr.Name)
+	for _, tr := range AllTiers {
+		// set_engine reads alias (set_model's), ctx_per_slot and kv_type (empty: the tier's), and for a
+		// tier with its own drafter spec and draft_target as pick_spec sets them.
+		spec := "spec=off draft_target="
+		if d := tr.Draft; d != nil {
+			spec = fmt.Sprintf("spec=%s draft_target=%s", d.Mode, draftTarget(t, script, d.Model.File()))
+		}
+		fmt.Fprintf(&sb, "tier=%s alias=\"$(tier_alias %[1]s)\" ctx_per_slot= kv_type= %[2]s\nset_engine\neval \"argv=($llama_exec)\"\nprintf 'engine %[1]s'; printf '\\x1f%%s' \"${argv[@]}\"; echo\n", tr.Name, spec)
 	}
 	cmd := exec.Command(bash, "-c", sb.String())
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH")} // no SLOTS, KV_TYPE, REASONING_BUDGET, ... overrides
@@ -195,7 +240,7 @@ func TestInstallShEngineDrift(t *testing.T) {
 	seen := 0
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		f := strings.Split(strings.TrimPrefix(line, "engine "), "\x1f")
-		tr, ok := TierByName(f[0])
+		tr, ok := TierByNameAll(f[0])
 		if !ok || len(f) < 2 {
 			t.Fatalf("unexpected bash output %q", line)
 		}
@@ -208,8 +253,8 @@ func TestInstallShEngineDrift(t *testing.T) {
 			t.Errorf("%s: set_engine's arguments differ from Go's\n install.sh %q\n Go         %q", tr.Name, f[2:], want)
 		}
 	}
-	if seen != len(Tiers) {
-		t.Errorf("set_engine ran for %d tiers, want %d", seen, len(Tiers))
+	if seen != len(AllTiers) {
+		t.Errorf("set_engine ran for %d tiers, want %d", seen, len(AllTiers))
 	}
 	// The engine's environment: the unit's Environment= lines and the card pin.
 	unit := shellFunc(t, script, "llama_unit")
@@ -221,7 +266,17 @@ func TestInstallShEngineDrift(t *testing.T) {
 	if !strings.Contains(script, `gpu_pin="Environment=CUDA_VISIBLE_DEVICES=$gpu_uuid"`) {
 		t.Error("install.sh no longer pins the card with CUDA_VISIBLE_DEVICES=<uuid> (EngineSettings.CUDADevice)")
 	}
-	// The generated node.json's roles are EngineRoles itself (aisathome-node config preflight writes it).
+	// The generated node.json's roles are the tier's (aisathome-node config preflight writes it).
+}
+
+// draftTarget is where install.sh's pick_spec puts a drafter called file: beside the model, as
+// Tier.Engine puts it.
+func draftTarget(t *testing.T, script, file string) string {
+	t.Helper()
+	if !strings.Contains(shellFunc(t, script, "pick_spec"), `draft_target="/var/lib/aisathome-node/models/${draft_url##*/}"`) {
+		t.Fatal("install.sh: pick_spec no longer puts the draft model in /var/lib/aisathome-node/models")
+	}
+	return "/var/lib/aisathome-node/models/" + file
 }
 
 // Speculation: install.sh's spec_* table must be Drafters, and set_engine with a mode must give
@@ -263,7 +318,7 @@ func TestInstallShSpecDrift(t *testing.T) {
 	var sb strings.Builder
 	sb.WriteString("set -eu\n" + shellFunc(t, script, "cache_ram_for") + "\n" + shellFunc(t, script, "mem_total_mib") + "\n")
 	sb.WriteString(strings.Join(defaults, "\n") + "\n")
-	for _, f := range []string{"tier_ctx", "tier_kv", "tier_alias", "spec_type", "spec_draft_max", "spec_extra", "spec_min_build", "spec_model", "set_engine"} {
+	for _, f := range []string{"tier_ctx", "tier_kv", "tier_alias", "tier_draft", "spec_type", "spec_draft_max", "spec_extra", "spec_min_build", "spec_model", "set_engine"} {
 		sb.WriteString(shellFunc(t, script, f) + "\n")
 	}
 	for mode := range Drafters {

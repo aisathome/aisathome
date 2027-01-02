@@ -261,6 +261,27 @@ takes the same setting as `"engine": {"speculation": "mtp"}` in `node.json`, wit
 model beside the model (or `"draft_model"`); it stays off there unless set, and the setup page does
 not offer it yet.
 
+### The Muse family (`--family muse`)
+
+A node can serve Muse-Glimmer 1.5 30B instead of Qwen3.8: `--family muse`, or the one-line install
+as `curl -fsSL https://aisathome.org/node.sh | sh -s -- --family muse`. Its files need llama.cpp
+b13681 or newer, which the release's Muse bundles have (`aisathome-node-bundle-linux-amd64-muse`
+for the RTX 30, 40 and 50 series, `-muse-cuda-old` for the older cards); the installer refuses an
+older engine and names the bundle. The tier again follows the card, from 12 GB:
+
+| Tier | Cards (nvidia-smi total) | Model | Context | KV | Free GPU memory needed before start |
+|---|---|---|---|---|---|
+| muse-small | 11,500 to 15,499 MiB (12 GB class) | `IQ2_XXS` | 1 × 81,920 | `q8_0` | 8,800 MiB |
+| muse-std | 15,500 to 22,999 MiB (16 GB class) | `UD-IQ3_M` | 1 × 81,920 | `q8_0` | 13,300 MiB |
+| muse-big | 23,000 MiB and more (24 GB+) | `INT4-Q4_K` | 1 × 196,608 | `q8_0` | 18,900 MiB, with its drafter |
+
+muse-big always runs its own DFlash drafter (`dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf`, 1.9 GB,
+downloaded and checked like the model); `--speculation` is for the qwen family only. The Muse tiers
+announce the role `agent-muse`. The family is kept in `/etc/aisathome-node/model-family`: an update
+(by hand, the one-line install or the updater, which takes the family's bundle) keeps it, and
+`--family qwen` moves the node back. A node that never chose a family has no such file and serves
+the default one.
+
 For testing only, `SLOTS`, `CTX_PER_SLOT`, `KV_TYPE`, `REASONING_BUDGET` (`-1` =
 unlimited), `CACHE_RAM_MIB`, `MODEL_ALIAS` and `MIN_DECODE_TPS` (`0`: measure, never refuse)
 override the setting, e.g. `CTX_PER_SLOT=65536 sudo -E ./install.sh`; with any of the first
