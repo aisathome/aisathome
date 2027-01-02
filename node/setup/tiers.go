@@ -175,6 +175,7 @@ type tierFile struct {
 			URL      string `json:"url"`
 			SHA256   string `json:"sha256"`
 			Size     int64  `json:"size"`
+			MD5      string `json:"md5"`       // optional: for a BOINC work unit that carries the drafter
 			SpecType string `json:"spec_type"` // --spec-type
 			NMax     int    `json:"n_max"`     // --spec-draft-n-max
 		} `json:"draft"`
