@@ -7,6 +7,18 @@ releases are `v<version>` in the repository's own CHANGELOG.md). The format foll
 
 ## [Unreleased]
 
+## [0.5.4] - unreleased
+
+### Added
+
+- **Either model.** `SlotGate(any_models=[...])` names roles that a task without a `model` label may run on:
+  such a task counts against those roles' combined slots (`/v1/stats` `model_slots`), with every model task of
+  those roles, labelled or not. A labelled task still counts against its own role, with that role's labelled
+  tasks only. `SlotGate.choose_role(task)` gives the role to run a claimed task on (its label, else the pool's
+  role with the most free slots in the last stats read), and `free_roles(stats, roles)` ranks roles by free
+  slots. `spare_capacity` takes `any_models` alike. Without the setting, or with one role listed, nothing
+  changes.
+
 ## [0.5.3] - unreleased
 
 The slot gate counts each model's slots on its own. 0.5.2 is the package at commit cc6d8d3; this change came

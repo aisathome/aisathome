@@ -79,7 +79,8 @@ trial from this repository alone.
   priority and a task's order (`python -m aisathome_harness.queuectl --help`).
 - **A slot gate** (`slotgate.py`): when a queue worker may claim another task that uses the model, sized by
   the model slots the gateway reports online (`/v1/stats` `nodes.slots`, or per model `model_slots` for a task
-  whose label `model` names a role), with an optional idle release (a
+  whose label `model` names a role; a task without the label may count against the combined slots of
+  interchangeable roles, `any_models`, with `choose_role` naming the role to run it on), with an optional idle release (a
   leased task between model calls for a while frees its slot, under a ceiling per slot) and a memory gate;
   it picks the task to claim, by id, in the gateway's claim order (requeued, then campaign priority, then
   `order`). The project says which tasks use the
