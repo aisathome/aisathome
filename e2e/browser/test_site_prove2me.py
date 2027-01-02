@@ -1759,7 +1759,7 @@ def test_a_proof_page_shows_its_tasks_and_who_served_them(pages, site, records, 
     still.set_viewport_size({"width": width, "height": 844})
     still.goto(f"{site}{THEOREMS}{PROOF_LEAF}/")
     expect(still.locator("h2#tasks")).to_have_count(0)
-    assert still.locator("main h2").evaluate_all("hs => hs.map(h => h.id)")[:4] == ["statement", "proof", "attempts", "more"]
+    assert still.locator("main h2").evaluate_all("hs => hs.map(h => h.id)")[:5] == ["plain", "statement", "proof", "attempts", "more"]
     box = still.locator("[data-th-tasks][data-source=build]")
     expect(box.locator("details[data-leaf-tasks][open] tbody tr")).to_have_count(10)
     expect(box.locator("td.served.none")).to_have_count(10)
@@ -1770,9 +1770,14 @@ def test_a_proof_page_shows_its_tasks_and_who_served_them(pages, site, records, 
     assert ids == sorted(t["id"] for t in mine)
     # the tasks are listed once on the page
     assert sorted(still.locator("tr[data-task]").evaluate_all("rs => rs.map(r => r.dataset.task)")) == ids
-    # the facts box and the cost line stay
+    # the box: what it cost (output tokens lead, the median proof beside them) and the record; the call to contribute
+    # under it, with no count of waiting tasks before the gateway answers
     expect(still.locator("[data-th-facts] [data-fact=output] dd")).to_have_text(re.compile(r"^(≥ )?[\d,.]+( M)?$"))
-    expect(still.locator("[data-th-cta] [data-th-cta-cost]")).to_have_text(re.compile(r"^This proof took .+ output tokens\.$"))
+    expect(still.locator("[data-th-facts] [data-fact=median]")).to_have_text(re.compile(r"^The median proof took [\d,.]+( M)? output tokens\.$"))
+    expect(still.locator("[data-th-facts] [data-fact=attempts] dd")).to_have_text(re.compile(r"^\d+, in trial 8$"))
+    expect(still.locator("[data-th-cta] [data-th-cta-head]")).to_have_text("Help prove the next one")
+    expect(still.locator("[data-th-cta] [data-th-waiting]")).to_be_hidden()
+    expect(still.locator("[data-th-json]")).to_have_attribute("href", f"{THEOREMS}{PROOF_LEAF}.json")
 
     outline = next(t for t in mine if t["role"] == "outline")
     hole = next(t for t in mine if t["role"] == "hole")
@@ -1890,8 +1895,8 @@ PARTS = ("[data-th-crumbs]", ".th-kicker [data-lf-state]", "[data-th-cta] [data-
 @pytest.mark.parametrize("width", (1400, 390))
 def test_a_leaf_without_a_proof_has_the_proof_pages_layout(pages, site, records, width):
     """The page of a leaf prove2me has not accepted a proof of has the parts of a proved theorem's page, in the same
-    order: breadcrumbs, a status line in plain words, the call to contribute, Statement, The proof with the facts box,
-    Every attempt on this leaf, and the links onward. A leaf with one failed attempt says "Not proved yet", with the
+    order: breadcrumbs, a status line in plain words, the box with the call to contribute, In plain words, The statement
+    in Lean, The proof, Every attempt on this leaf, and the links onward. A leaf with one failed attempt says "Not proved yet", with the
     attempt's outlines, what became of every hole, and its tasks once, in the order they finished; nothing names a GPU's
     owner without the gateway. A phone shows it without scrolling sideways."""
     mine = [t for t in records["tasks"]["tasks"] if t["labels"].get("trial") == "t7" and t["labels"].get("leaf") == FAILED_LEAF]
@@ -1907,18 +1912,20 @@ def test_a_leaf_without_a_proof_has_the_proof_pages_layout(pages, site, records,
         expect(page.locator("h2#tasks, h2#runs, [data-lf-run], .lf-runs")).to_have_count(0)
         expect(page.locator("h2#attempts")).to_have_text("Every attempt on this leaf")
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), leaf
-    assert shape[PROOF_LEAF] == shape[FAILED_LEAF] == ["statement", "proof", "attempts", "more"]
+    assert shape[PROOF_LEAF] == shape[FAILED_LEAF] == ["plain", "statement", "proof", "attempts", "more"]
     expect(page.locator("head meta[name=robots]")).to_have_attribute("content", "noindex")
     status = page.locator("[data-lf-status][data-source=build]")
     expect(status).to_have_text(re.compile(r"^Not proved yet · 1 attempt · [\d,.]+( M)? output tokens$", re.I))
     expect(status.locator("[data-lf-state]")).to_have_attribute("data-lf-state", "not_proved")
-    expect(page.locator("[data-th-cta] .th-cta-head")).to_have_text("Your GPU could help prove this one.")
-    expect(page.locator("[data-th-cta] [data-th-cta-cost]")).to_have_text(re.compile(r"^Its attempts so far took [\d,.]+( M)? output tokens\.$"))
+    expect(page.locator("[data-th-cta] [data-th-cta-head]")).to_have_text("Help prove this one")
+    expect(page.locator("[data-th-cta] [data-th-cta-cost]")).to_have_count(0)     # a proof's sentence only
+    expect(page.locator("[data-th-cta] [data-th-waiting]")).to_be_hidden()
+    expect(page.locator("[data-th-plain=none]")).to_have_text(re.compile(r"^This leaf has no statement in plain words here yet\."))
     expect(page.locator("[data-th-cta] [data-th-contribute]")).to_have_attribute("href", "/node/")
     expect(page.locator("[data-lf-noproof]")).to_have_text(
         "There is no accepted proof of this leaf yet. When prove2me accepts one from us, this page becomes the leaf’s proof page, at the same address.")
     facts = page.locator("[data-th-facts]")
-    assert facts.locator("[data-fact]").evaluate_all("es => es.map(e => e.dataset.fact)") == ["state", "attempts", "trial", "output", "prompt", "leaf"]
+    assert facts.locator("[data-fact]").evaluate_all("es => es.map(e => e.dataset.fact)") == ["output", "prompt", "median", "state", "attempts", "trial", "leaf"]
     expect(facts.locator("[data-fact=state] dd")).to_have_text("Not proved yet")
     expect(facts.locator("[data-fact=attempts] dd")).to_have_text("1")
     expect(facts.locator("[data-fact=trial] a")).to_have_attribute("href", "/science/prove2me/#trial-7")
@@ -2040,5 +2047,36 @@ def test_a_leafs_page_says_when_its_proof_is_accepted_since_the_build(pages, sit
     expect(box.locator("[data-at-proving] details[data-leaf-tasks]")).to_have_attribute("open", "")
     facts = page.locator("[data-th-facts][data-source=live]")
     expect(facts.locator("[data-fact=accepted] dd")).to_contain_text("18 November 2026")
-    expect(facts.locator("[data-fact=trial] a")).to_have_attribute("href", "/science/prove2me/#trial-8")
-    expect(page.locator("[data-th-cta] [data-th-cta-cost]")).to_have_text(re.compile(r"^This proof took "))
+    expect(facts.locator("[data-fact=attempts] dd")).to_have_text("2, in trial 8")
+    expect(facts.locator("[data-fact=attempts] a")).to_have_attribute("href", "/science/prove2me/#trial-8")
+    expect(page.locator("[data-th-cta] [data-th-cta-head]")).to_have_text("Help prove the next one")
+    # the call to contribute gains the sentence on what the proof took, the box's own figure
+    took = facts.locator("[data-fact=output] dd").inner_text().strip().replace("≥ ", "at least ")
+    expect(page.locator("[data-th-cta] [data-th-cta-cost]")).to_have_text(f"This proof took {took} output tokens.")
+
+
+def test_a_leafs_page_counts_the_proof_tasks_waiting(pages, site, records):
+    """"Help prove the next one" says how many proof tasks wait for a free GPU, from the gateway's open tasks (the
+    figure of /node/'s "Is my GPU needed right now?"). Nothing shows without the gateway, and a failed read hides the
+    line again: never a dash, a zero by default or an error text."""
+    state = {"fail": False}
+
+    def answer(route):
+        if "state=queued,leased" not in route.request.url:
+            return route.fulfill(json=records["tasks"])
+        if state["fail"]:
+            return route.fulfill(status=500, body="no")
+        route.fulfill(json={"updated": "2026-11-18T14:00:00Z", "projects": ["prove2me"], "next": None,
+                            "tasks": [{"state": "queued"}, {"state": "queued"}, {"state": "leased"}]})
+
+    page = _page(pages, live=records["tasks"], records={"campaigns": records["campaigns"], "results": records["results"]})
+    page.route("**/v1/tasks?*", answer)
+    page.clock.install()
+    for leaf in (PROOF_LEAF, FAILED_LEAF):
+        page.goto(f"{site}{THEOREMS}{leaf}/")
+        line = page.locator("[data-th-cta] [data-th-waiting]")
+        expect(line).to_have_text("2 proof tasks are waiting for a free GPU.")
+        expect(page.locator("[data-th-cta] [data-th-contribute]")).to_have_attribute("href", "/node/")
+    state["fail"] = True
+    page.clock.run_for(61_000)
+    expect(line).to_be_hidden()

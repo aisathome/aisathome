@@ -287,11 +287,11 @@ test('a leaf with one failed attempt: "Not proved yet", the attempt with its out
 	assert.equal(text(status), `Not proved yet · 1 attempt · ${tokCount(out)} output tokens`);
 	assert.match(status, new RegExp(`^<span class="lf-state lf-stopped" data-lf-state="stopped">Not proved yet</span> · 1 attempt · <span data-lf-output="${out}">`));
 	assert.deepEqual([...facts.matchAll(/<div data-fact="(\w+)"><dt>([^<]+)<\/dt><dd>(.*?)<\/dd><\/div>/g)].map((m) => [m[1], m[2], text(m[3])]), [
+		['output', 'Output tokens', tokCount(out)],
+		['prompt', 'Prompt tokens', tokCount(view.prompt)],
 		['state', 'State', 'Not proved yet'],
 		['attempts', 'Attempts', '1'],
 		['trial', 'Tried in', 'Trial 9'],
-		['output', 'Output tokens', tokCount(out)],
-		['prompt', 'Prompt tokens', tokCount(view.prompt)],
 		['leaf', 'Leaf', `${LEAF} (${open(LEAF).page.leaves.get(LEAF)!.facts.alias} in the trials)`],
 	]);
 	assert.match(ctaHTML(undefined, openCta(view)), new RegExp(`^<p class="th-cta-head">Your GPU could help prove this one\\.</p><p class="th-cta-hours" data-th-cta-cost>Its attempts so far took ${tokCount(out)} output tokens\\.</p>`));
@@ -347,7 +347,7 @@ test('a leaf never started: queued in its trial, no attempt counted, nothing mad
 	assert.doesNotMatch(html, /<table|data-task=|data-th-served|output tokens<|data-leaf-plan/);
 	assert.equal(text(status), 'Queued in trial 16 · no attempt yet');
 	assert.deepEqual([...facts.matchAll(/<div data-fact="(\w+)"><dt>([^<]+)<\/dt><dd>(.*?)<\/dd><\/div>/g)].map((m) => [m[1], m[2], text(m[3])]), [
-		['state', 'State', 'Queued in trial 16'], ['attempts', 'Attempts', 'None yet'], ['trial', 'Listed in', 'Trial 16'], ['output', 'Output tokens', '–'], ['leaf', 'Leaf', `${LEAF} (N99 in the trials)`],
+		['output', 'Output tokens', '–'], ['state', 'State', 'Queued in trial 16'], ['attempts', 'Attempts', 'None yet'], ['trial', 'Listed in', 'Trial 16'], ['leaf', 'Leaf', `${LEAF} (N99 in the trials)`],
 	]);
 	assert.equal(ctaHTML(undefined, openCta(view)).includes('data-th-cta-cost'), false, 'no cost before any attempt');
 	// queued again after a failed attempt: the earlier one is counted, the queued one is not

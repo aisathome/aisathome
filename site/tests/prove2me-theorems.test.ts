@@ -11,7 +11,7 @@ import type { Prove2me } from '../src/data/prove2me';
 import { historyOf, type Records } from '../src/data/prove2me-records';
 import { loadRecords, recordsOf } from '../src/data/prove2me-build';
 import {
-	CONTRIBUTE, MEDIAN_FROM, SELECTED_FROM, cardOf, headTitle, ctaHTML, ctaCost, trialBarsSVG, costsHTML, listCardOf, medianScope, quantile, reuseText, selectionText, theoremFactsHTML, theoremKpisHTML, theoremRowsHTML, theoremsJSON,
+	CONTRIBUTE, MEDIAN_FROM, SELECTED_FROM, cardOf, headTitle, helpHead, ctaHTML, ctaCost, trialBarsSVG, costsHTML, listCardOf, medianScope, quantile, reuseText, selectionText, theoremFactsHTML, theoremKpisHTML, theoremRowsHTML, theoremsJSON,
 	theoremsView, updatedText, DESCRIPTION_MAX, TITLE_MAX, headTitles, pageDescription, pageTitle,
 } from '../src/data/prove2me-theorems';
 import { theoremCardPNG } from '../src/data/og-card';
@@ -114,8 +114,24 @@ test('every value is escaped; a theorem’s facts, card and JSON', () => {
 	const head = headTitle({ ...t, title: 'A </title><script>alert(1)</script>' });
 	assert.doesNotMatch(head, /[<>]/);
 	assert.equal(head, 'A &lt;/title&gt;&lt;script&gt;alert(1)&lt;/script&gt; – Lean 4 proof');
-	// output tokens lead, prompt tokens after them; GPU-hours are one small line
-	assert.match(theoremFactsHTML(t), /data-fact="output"><dt>Output tokens<\/dt><dd>[\d,.]+( M)?<\/dd><\/div><div data-fact="prompt"><dt>Prompt tokens<\/dt><dd>[\d,.]+( M)?<\/dd><\/div><div data-fact="hours"><dt>GPU time<\/dt><dd>about \d+\.\d+ GPU-hours on the nodes that served it</);
+	// the box: output tokens lead, prompt tokens after them, the median proof to set them against; GPU-hours are one
+	// small line; then the record, with which attempt proved it and the topics when the page knows them
+	const box = theoremFactsHTML(t);
+	assert.match(box, /^<h3 class="th-box-h">What it cost<\/h3><dl class="th-cost"><div data-fact="output"><dt>Output tokens<\/dt><dd>[\d,.]+( M)?<\/dd><\/div><div data-fact="prompt"><dt>Prompt tokens<\/dt><dd>[\d,.]+( M)?<\/dd><\/div><\/dl><p class="th-cost-line th-cost-small" data-fact="hours">About \d+\.\d+ GPU-hours on the nodes that served it\.<\/p><h3 class="th-box-h">Record<\/h3><dl class="th-record"><div data-fact="accepted">/);
+	assert.match(box, new RegExp(`<div data-fact="trial"><dt>Trial</dt><dd><a href="/science/prove2me/#trial-${t.trial}">Trial ${t.trial}</a></dd></div><div data-fact="leaf">`));
+	assert.doesNotMatch(box, /data-fact="(median|attempts|topics|kind)"/);
+	assert.ok(v.costs.median!.output! > 0, 'the median proof has output tokens');
+	const full = theoremFactsHTML(t, { median: 142_300, attempts: 3, topics: ['coding theory', 'a <b> & c'] });
+	assert.match(full, /<\/dl><p class="th-cost-line" data-fact="median">The median proof took 142,000 output tokens\.<\/p><p class="th-cost-line th-cost-small" data-fact="hours">/);
+	assert.match(full, new RegExp(`<div data-fact="attempts"><dt>Attempts</dt><dd>3, in <a href="/science/prove2me/#trial-${t.trial}">trial ${t.trial}</a></dd></div>`));
+	assert.ok(full.endsWith('<div data-fact="topics"><dt>Topics</dt><dd>coding theory, a &lt;b&gt; &amp; c</dd></div></dl>'));
+	// a reuse has no run: no cost of its own, no median beside it, and the record says how it was closed
+	const reused = theoremFactsHTML({ ...t, kind: 'reuse', output: null, prompt: null, hours: null }, { median: 142_300, attempts: 1 });
+	assert.match(reused, /<dd>– \(no run: closed by reuse\)<\/dd>/);
+	assert.match(reused, /data-fact="kind"><dt>Proof<\/dt><dd>Closed by reuse/);
+	assert.doesNotMatch(reused, /data-fact="(median|hours|attempts|prompt)"/);
+	assert.equal(helpHead(), 'Help prove the next one');
+	assert.equal(helpHead(true), 'Help prove this one');
 	const png = theoremCardPNG(cardOf(t));
 	assert.deepEqual(pngSize(png), { width: 1200, height: 630 });
 	assert.deepEqual(pngSize(theoremCardPNG(listCardOf(v))), { width: 1200, height: 630 });
