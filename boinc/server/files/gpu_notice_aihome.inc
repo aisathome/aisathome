@@ -23,6 +23,13 @@
 //      - the plan classes come from the project's plan_class_spec.xml, read where the scheduler reads it, so the
 //        numbers here are always the scheduler's: min_gpu_ram_mb (MiB) per gpu_type, "nvidia" and "amd" (or
 //        BOINC's "ati"), and each class's cpu_feature list;
+//      - of those, only the classes the host may get an app version of count (aihome_usable_classes()): one that
+//        is not deprecated, and released, or beta when the host's owner runs test applications (project preferences'
+//        allow_beta_work, as the scheduler reads it: sched/sched_version.cpp skips a beta version otherwise). A class
+//        with no such version sends the host nothing, so it must not silence the notice: the 12 GB classes
+//        (cuda_small, amd_small) have beta app versions only, and a 12 GB card whose owner does not run test
+//        applications is still told it needs 16 GB. One query of app_version per request; the user's row only when a
+//        class has beta versions alone. Without BOINC's database (BoincAppVersion not loaded) every class counts;
 //      - AMD integrated graphics (a "Radeon" name that is not "Radeon RX / PRO / VII", or one with "Graphics" in it,
 //        as the code's node/setup DiscreteAMD) report the machine's RAM, so they count as no GPU;
 //      - when no NVIDIA or AMD card has enough memory for one of its type's plan classes: "too_small" when there is
@@ -36,8 +43,8 @@
 //      that are not an RTX 30, 40 or 50; a name it does not know says nothing, so such a card never gets this notice.
 //      The bounds are the plan classes' own: cuda_big_old and cuda_std_old take compute capability 7.0 to 8.0, so a
 //      V100, a TITAN RTX or an A100 with enough memory gets no notice here, and a card below 7.0 or above 8.0 (a
-//      P40, an H100) still does. This reads the plan classes only, not the app versions: such a card gets nothing
-//      here also while no app version of its class exists for its system. (AIHOME_NVIDIA_SERIES, the sentence that
+//      P40, an H100) still does. The app versions count by plan class, not by system: such a card gets nothing
+//      here also while its class has an app version for the other system only. (AIHOME_NVIDIA_SERIES, the sentence that
 //      names what works, is written by hand; a test holds it to the plan classes.) The client reports one
 //      card per GPU type, the one with the highest compute capability (client/gpu_nvidia.cpp nvidia_compare()), and
 //      by default uses only that one, as the scheduler sees only that one: a host with a supported and an older
@@ -65,7 +72,7 @@
 // needs cannot be read, that reason says nothing: no notice rather than a wrong one. Plain text: the callers escape.
 
 // The plan classes' GPU types, memory minimums, CPU features and NVIDIA compute capability bounds (0: no bound):
-// [["type" => "nvidia"|"amd", "min_ram_mb" => float, "features" => [string, ...], "min_cc" => int, "max_cc" => int], ...].
+// [["name" => string, "type" => "nvidia"|"amd", "min_ram_mb" => float, "features" => [string, ...], "min_cc" => int, "max_cc" => int], ...].
 function aihome_gpu_classes($path = null) {
     static $cache = [];
     if ($path === null) {
@@ -87,13 +94,64 @@ function aihome_gpu_classes($path = null) {
                 foreach ($c->cpu_feature as $f) {
                     $features[] = trim((string)$f);
                 }
-                $out[] = ["type" => $t, "min_ram_mb" => (float)trim((string)$c->min_gpu_ram_mb), "features" => $features,
+                $out[] = ["name" => trim((string)$c->name), "type" => $t, "min_ram_mb" => (float)trim((string)$c->min_gpu_ram_mb), "features" => $features,
                           "min_cc" => $t === "nvidia" ? (int)trim((string)$c->min_nvidia_compcap) : 0,
                           "max_cc" => $t === "nvidia" ? (int)trim((string)$c->max_nvidia_compcap) : 0];
             }
         }
     }
     return $cache[$path] = $out;
+}
+
+// The plan classes' app versions that are not deprecated: [plan_class => true when one is released, false when all
+// are beta], or null when the database cannot be asked (the helper loaded without BOINC's boinc_db.inc). A failed
+// query is BOINC's error_page() (an XML error in the feed).
+function aihome_class_versions() {
+    static $done = false, $out = null;
+    if ($done) {
+        return $out;
+    }
+    $done = true;
+    if (!class_exists("BoincAppVersion")) {
+        return $out = null;
+    }
+    $out = [];
+    foreach (BoincAppVersion::enum("deprecated=0") ?: [] as $av) {
+        $pc = (string)$av->plan_class;
+        $out[$pc] = ($out[$pc] ?? false) || !(int)$av->beta;
+    }
+    return $out;
+}
+
+// Whether the host's owner runs test applications: their project preferences' allow_beta_work, as the scheduler
+// parses it (sched/sched_types.cpp PROJECT_PREFS::parse, parse_bool: <allow_beta_work/> or a number other than 0).
+// False when the owner cannot be found.
+function aihome_allows_beta($host) {
+    if (!class_exists("BoincUser") || !isset($host->userid)) {
+        return false;
+    }
+    $u = BoincUser::lookup_id((int)$host->userid);
+    $prefs = $u ? (string)($u->project_prefs ?? "") : "";
+    return (bool)preg_match('#<allow_beta_work\s*/>|<allow_beta_work>\s*-?0*[1-9]#', $prefs);
+}
+
+// $classes without those the host may get no app version of (the header, "of those"). $versions and $beta are for
+// tests; by default they come from the database.
+function aihome_usable_classes($classes, $host, $versions = null, $beta = null) {
+    $versions = $versions ?? aihome_class_versions();
+    if ($versions === null) {
+        return $classes;
+    }
+    $need_beta = false;
+    foreach ($classes as $c) {
+        $need_beta = $need_beta || (isset($versions[$c["name"]]) && !$versions[$c["name"]]);
+    }
+    if ($need_beta && $beta === null) {
+        $beta = aihome_allows_beta($host);
+    }
+    return array_values(array_filter($classes, function ($c) use ($versions, $beta) {
+        return isset($versions[$c["name"]]) && ($versions[$c["name"]] || $beta);
+    }));
 }
 
 // What a first task needs on the disk: ["bound" => rsc_disk_bound in bytes, "min_free_gb" => the scheduler's floor
@@ -275,6 +333,9 @@ function aihome_gpu_notice($host, $classes = null, $disk = null, $had_task = nul
     }
     if ($classes === null) {
         $classes = aihome_gpu_classes();
+    }
+    if ($classes) {
+        $classes = aihome_usable_classes($classes, $host);
     }
     if (!$classes) {
         return null;
