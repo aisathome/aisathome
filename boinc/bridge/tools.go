@@ -87,7 +87,7 @@ func (t *ExecTools) CreateWork(ctx context.Context, name, credentialFile string,
 		return fmt.Errorf("create_work: app %q", tier.App)
 	}
 	args := []string{"--appname", tier.App, "--wu_name", name, "--batch", strconv.Itoa(t.cfg.Batch),
-		"--wu_template", t.cfg.WUTemplate, "--result_template", t.cfg.ResultTemplate,
+		"--wu_template", t.cfg.wuTemplate(tier), "--result_template", t.cfg.ResultTemplate,
 		// The wrapper refuses options it does not know and hands the task what follows
 		// --passthrough_child (the pilot app's job.xml), and the volunteer's app_config.xml
 		// <cmdline> after it. The gateway is the app version's own (its signed job.xml), never
@@ -103,9 +103,13 @@ func (t *ExecTools) CreateWork(ctx context.Context, name, credentialFile string,
 	case targetHost > 0:
 		args = append(args, "--target_host", strconv.FormatInt(targetHost, 10))
 	}
-	// Input files in the template's order: 0 the model (remote, sticky), 1 the credential.
-	args = append(args, "--remote_file", tier.Model.URL, strconv.FormatInt(tier.Model.NBytes, 10), tier.Model.MD5,
-		credentialFile)
+	// Input files in the template's order: 0 the model (remote, sticky), then for a tier with its own
+	// drafter the drafter (remote, sticky; templates/pilot_draft_in), then the credential.
+	args = append(args, "--remote_file", tier.Model.URL, strconv.FormatInt(tier.Model.NBytes, 10), tier.Model.MD5)
+	if d := tier.Draft; d != nil {
+		args = append(args, "--remote_file", d.URL, strconv.FormatInt(d.NBytes, 10), d.MD5)
+	}
+	args = append(args, credentialFile)
 	_, err := t.run(ctx, "bin/create_work", args...)
 	return err
 }

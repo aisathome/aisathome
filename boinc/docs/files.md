@@ -8,6 +8,7 @@ Part of [BOINC pilot app](../README.md).
 | `job-staging.xml` | the same job file with the staging gateway, for the staging apps' app versions (`app-version.sh --staging`) |
 | `job-windows.xml`, `job-windows-staging.xml` | the same two job files for the Windows app versions (`app-version.sh --platform windows_x86_64`): the project folder taken from the model's (`--project-dir-of-model`: no absolute path on the command line, which BOINC shows publicly), and no `PATH` |
 | `templates/pilot_in.xml` | input template: file 0 the model, a remote sticky file from its pinned Hugging Face URL (`create_work --remote_file URL NBYTES MD5`, open name `model.gguf`); file 1 the credential (open name `credential`); one result, no quorum, 2-day deadline, 6 GiB memory bound, a runtime estimate of at most 4 hours (above) |
+| `templates/pilot_draft_in.xml` | input template of a tier with its own drafter (`muse-big`): `pilot_in.xml` with the drafter as file 1, a second remote sticky file (open name `drafter.gguf`, which `job.xml` hands the pilot as `--drafter`), the credential as file 2, and a disk bound of 21 GB (the model, the drafter and `pilot_in.xml`'s headroom) |
 | `templates/pilot_out.xml` | output template: the summary (`summary.json`, at most 64 KB) |
 | `app-version.sh` | lays out one app version for a project's `apps/` folder, unsigned |
 | `wrapper/` | builds the app's main program, BOINC's stock wrapper, reproducibly with libzip linked in, and tests it in clean distro images (below); `fetch-windows.sh` fetches BOINC's own Windows wrapper, pinned |
