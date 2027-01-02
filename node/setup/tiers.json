@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "about": "The node's tiers: one class of card each, with the model file, context and model name its nodes serve. The node embeds this file (node/setup/tiers.go); the Linux installer's tier_* functions are checked against it (node/setup/drift_test.go). Deployments (a gateway's pilot tiers, a BOINC project's work units) read it at the code commit they deploy. Smallest cards first within each family. Units: min_total_mib and min_free_mib in MiB as nvidia-smi reports them, ctx in tokens per request, model.size in bytes. model.md5 is for BOINC's remote files (create_work --remote_file needs an MD5; the node checks only the SHA-256): the file streamed once through md5sum and sha256sum, with the SHA-256 matching. schema changes only when a field is renamed or removed or its meaning changes; new fields may be added without it. family: the model family the tier serves (qwen when absent; a node serves the family its setting names, default_family when it names none; the node's own fallback, setup.FamilyQwen, must equal default_family), with what each family needs of the engine under families (min_llama_build: the oldest llama.cpp release build it runs on, 0 for none). roles: the roles the tier's model entry announces. draft, when set: the tier's own draft model, always on for that tier (llama-server --spec-type, -md, --spec-draft-n-max); its min_free_mib includes it. Names and aliases are unique across all tiers. model.md5 may be absent for a tier no BOINC deployment serves.",
+  "about": "The node's tiers: one class of card each, with the model file, context and model name its nodes serve. The node embeds this file (node/setup/tiers.go); the Linux installer's tier_* functions are checked against it (node/setup/drift_test.go). Deployments (a gateway's pilot tiers, a BOINC project's work units) read it at the code commit they deploy. Smallest cards first within each family. Units: min_total_mib and min_free_mib in MiB as nvidia-smi reports them, ctx in tokens per request, model.size in bytes. model.md5 is for BOINC's remote files (create_work --remote_file needs an MD5; the node checks only the SHA-256): the file streamed once through md5sum and sha256sum, with the SHA-256 matching. schema changes only when a field is renamed or removed or its meaning changes; new fields may be added without it. family: the model family the tier serves (qwen when absent; a node serves the family its setting names, default_family when it names none; the node's own fallback, setup.FamilyQwen, must equal default_family), with what each family needs of the engine under families (min_llama_build: the oldest llama.cpp release build it runs on, 0 for none). roles: the roles the tier's model entry announces. draft, when set: the tier's own draft model, always on for that tier (llama-server --spec-type, -md, --spec-draft-n-max); its min_free_mib includes it. Names and aliases are unique across all tiers. draft.md5 is the same for the drafter. Every tier carries its MD5s.",
   "default_family": "qwen",
   "families": {
     "qwen": {
@@ -58,7 +58,8 @@
       "model": {
         "url": "https://huggingface.co/magnitudedev/Muse-Glimmer-1.5-30B-GGUF/resolve/a0b873f58bfa56735dbf948ca50f84178e1c7754/IQ2_XXS/Muse-Glimmer-1.5-30B-IQ2_XXS.gguf",
         "sha256": "2d4db48ba22cf7182cb9933c182e950f9e4d90fc034c7b83c5ae41be34a92d49",
-        "size": 8625695136
+        "size": 8625695136,
+        "md5": "de300361b187848fcdd68cdee945fa80"
       }
     },
     {
@@ -74,7 +75,8 @@
       "model": {
         "url": "https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/resolve/3fd47b689ebdc2e160b537717cae869a85e1811a/Muse-Glimmer-1.5-30B-UD-IQ3_M.gguf",
         "sha256": "35f3b01dde6e168d973ce8af4b6a7495acd92c4d05eb116af53f991168e71595",
-        "size": 13354025248
+        "size": 13354025248,
+        "md5": "6b536dfa8322470767145417c98f5f18"
       }
     },
     {
@@ -90,12 +92,14 @@
       "model": {
         "url": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
         "sha256": "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
-        "size": 15686273440
+        "size": 15686273440,
+        "md5": "47ef66316a70474419665e2df50f5be4"
       },
       "draft": {
         "url": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
         "sha256": "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2",
         "size": 1883980192,
+        "md5": "377ba97a24b974acf46fa45e086265a1",
         "spec_type": "draft-dflash",
         "n_max": 7
       }

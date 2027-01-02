@@ -130,6 +130,7 @@ func TestTiersJSON(t *testing.T) {
 		Tiers  []struct {
 			Name  string
 			Model struct{ MD5 string }
+			Draft *struct{ MD5 string }
 		}
 	}
 	if err := json.Unmarshal(tiersJSON, &f); err != nil {
@@ -142,9 +143,13 @@ func TestTiersJSON(t *testing.T) {
 		if tr.Name != AllTiers[i].Name {
 			t.Errorf("tier %d: %q in the file, %q in AllTiers", i, tr.Name, AllTiers[i].Name)
 		}
-		// BOINC serves the default family's tiers only, so only they need the MD5.
-		if _, qwen := TierByName(tr.Name); qwen && !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(tr.Model.MD5) {
+		// Every tier is a BOINC tier, so every model file and drafter has its MD5.
+		md5 := regexp.MustCompile(`^[0-9a-f]{32}$`)
+		if !md5.MatchString(tr.Model.MD5) {
 			t.Errorf("%s: model md5 %q", tr.Name, tr.Model.MD5)
+		}
+		if tr.Draft != nil && !md5.MatchString(tr.Draft.MD5) {
+			t.Errorf("%s: draft md5 %q", tr.Name, tr.Draft.MD5)
 		}
 	}
 	for _, tr := range AllTiers {
