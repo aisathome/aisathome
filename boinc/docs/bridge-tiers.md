@@ -19,9 +19,27 @@ bridge's tier, `name` and `ctx` for the connector's `pilot_tiers`. The file's `s
 when a field is renamed or removed; a deployment should refuse a schema it does not know, and a tier the
 file does not define.
 
-Each work unit's command line from a bridge with tiers names the node's tier (`--tier standard` or `--tier big`; a tier's
-`node_tier`, default its name), so the pilot runs the model with that tier's context and model name
-whatever the app version's `job.xml` says.
+Each work unit's command line from a bridge with tiers names the node's tier (`--tier standard`, `--tier big`,
+`--tier muse-std` ...; a tier's `node_tier`, default its name), so the pilot runs the model with that tier's context
+and model name whatever the app version's `job.xml` says.
+
+The Muse tiers (`muse-small`, `muse-std`, `muse-big`) are tiers like the others, each in its own app
+(`pilot_muse_small`, `pilot_muse_std`, `pilot_muse_big`). A node tier with its own drafter (`muse-big`, DFlash)
+needs the bridge tier's `draft`, the drafter from `tiers.json`'s `draft` (`url`, `size` as `nbytes`, `md5`).
+`model.md5` is optional in `tiers.json` for a tier no BOINC deployment serves, so a Muse tier's `model.md5` and
+`draft.md5` must be in the file before a bridge serves it; until then the bridge refuses the tier at start:
+
+```json
+{"name": "muse-big", "app": "pilot_muse_big", "model": {"url": "...", "nbytes": 15686273440, "md5": "<32 hex>"},
+ "draft": {"url": "...", "nbytes": 1883980192, "md5": "<32 hex>"}}
+```
+
+Its work units take `draft_wu_template` (`templates/pilot_draft_in`): the drafter is a second remote sticky file after
+the model (open name `drafter.gguf`), and the disk bound covers both. `job.xml` hands every pilot
+`--drafter boinc_resolve(drafter.gguf)`; where the work unit has no such file the wrapper passes the name unchanged
+(BOINC's `boinc_resolve_filename` returns a name it cannot open as is), and a tier without a drafter ignores it. The
+bridge refuses at start a tier whose file has no MD5, a `draft` on a tier without a drafter, a drafted tier
+without its `draft`, and a `draft` whose URL or size is not the embedded `tiers.json`'s.
 
 The gateway's demand then says how many pilots each tier needs, and the bridge creates each tier's pilots
 (with the tier's name) as work units of that tier's app, with that tier's model. The apps' plan classes

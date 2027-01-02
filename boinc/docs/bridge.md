@@ -68,7 +68,7 @@ stays the same.
 Optional: `pilot_gateway` (legacy, `wss://host/v1/node/connect`: repeated on each work unit's
 command line for app versions before 1.04, whose `job.xml` names no gateway; remove it once those
 are deprecated), `app` (`pilot`), `wu_template` and `result_template` (`templates/pilot_in`,
-`templates/pilot_out`), `target_host`, `deadline_hours` (60: the pilot's deadline at the gateway, after which its credential is refused),
+`templates/pilot_out`), `draft_wu_template` (`templates/pilot_draft_in`: a tier with a drafter, [tiers](bridge-tiers.md)), `target_host`, `deadline_hours` (60: the pilot's deadline at the gateway, after which its credential is refused),
 `min_runway_hours` (54: the work unit's 48 h delay bound, a 4 h pilot and 2 h), `unconnected_minutes` (120, at least
 10: how long after BOINC sent a pilot to a host that ran a task of its app before it may take to connect before the
 bridge cancels it), `first_unconnected_minutes` (360, at least `unconnected_minutes`: the same for a host that never

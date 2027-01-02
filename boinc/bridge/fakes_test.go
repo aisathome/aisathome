@@ -268,6 +268,7 @@ type fakeBOINC struct {
 	staged        map[string][]byte
 	works         map[string]string // work unit → credential file
 	models        map[string]string // work unit → its model's URL
+	drafts        map[string]string // work unit → its drafter's URL (a tier with a drafter)
 	targets       map[string]int64  // work unit → the BOINC host it is assigned to (0: any)
 	validatedApps []string          // Validate's apps
 	validatedFor  map[int64]string  // Validate's app by work unit id
@@ -523,6 +524,12 @@ func (f *fakeBOINC) CreateWork(_ context.Context, name, cred string, t Tier, tar
 	}
 	f.works[name] = cred
 	f.models[name] = t.Model.URL
+	if t.Draft != nil {
+		if f.drafts == nil {
+			f.drafts = map[string]string{}
+		}
+		f.drafts[name] = t.Draft.URL
+	}
 	f.putJob(name, Job{App: t.App}) // the transitioner has not made the result yet
 	return nil
 }

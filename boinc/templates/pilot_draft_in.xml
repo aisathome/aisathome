@@ -1,0 +1,54 @@
+<input_template>
+    <!--
+      The input template of a tier with its own drafter (muse-big: DFlash), the bridge's draft_wu_template:
+      pilot_in.xml with the drafter as a second remote sticky file after the model (each a remote file of
+      create_work, then the credential), and a disk bound that covers both. Every other value is
+      pilot_in.xml's, and its comments say why (boinc/bridge/muse_test.go holds the two together).
+    -->
+    <file_info>
+        <number>0</number>
+        <sticky/>
+        <no_delete/>
+        <report_on_rpc/>
+    </file_info>
+    <file_info>
+        <number>1</number>
+        <sticky/>
+        <no_delete/>
+        <report_on_rpc/>
+    </file_info>
+    <file_info>
+        <number>2</number>
+    </file_info>
+    <workunit>
+        <file_ref>
+            <file_number>0</file_number>
+            <open_name>model.gguf</open_name>
+        </file_ref>
+        <file_ref>
+            <file_number>1</file_number>
+            <open_name>drafter.gguf</open_name>
+        </file_ref>
+        <file_ref>
+            <file_number>2</file_number>
+            <open_name>credential</open_name>
+        </file_ref>
+        <rsc_fpops_est>1.4e14</rsc_fpops_est>
+        <rsc_fpops_bound>1e22</rsc_fpops_bound>
+        <rsc_memory_bound>6442450944</rsc_memory_bound>
+        <!--
+          rsc_disk_bound: what a first task needs on the disk, the model and the drafter (muse-big: 15.69 GB and
+          1.88 GB, node/setup/tiers.json) plus the headroom pilot_in.xml leaves above its largest model (3.25 GB
+          over 14.25 GB). The scheduler's disk check (boinc/server/files/scheduler/check_disk_aihome.cpp) takes
+          off the job's sticky files the host already has, so a host that kept both needs only the headroom
+          for its next pilot, and one that kept the model only, the drafter and the headroom.
+        -->
+        <rsc_disk_bound>21e9</rsc_disk_bound>
+        <delay_bound>172800</delay_bound>
+        <min_quorum>1</min_quorum>
+        <target_nresults>1</target_nresults>
+        <max_error_results>1</max_error_results>
+        <max_total_results>1</max_total_results>
+        <max_success_results>1</max_success_results>
+    </workunit>
+</input_template>

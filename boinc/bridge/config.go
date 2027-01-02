@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aisathome/aisathome/node/setup"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -46,6 +47,10 @@ type Config struct {
 	// templates/pilot_out).
 	WUTemplate     string `json:"wu_template,omitempty"`
 	ResultTemplate string `json:"result_template,omitempty"`
+	// DraftWUTemplate, relative to ProjectDir (default templates/pilot_draft_in): the input template of
+	// the work units of a tier with its own drafter (Tier.Draft), whose files are the model, the drafter
+	// and the credential, with a disk bound that covers both models.
+	DraftWUTemplate string `json:"draft_wu_template,omitempty"`
 	// Model is the pilot's model, a remote sticky file (create_work --remote_file), without Tiers.
 	Model RemoteFile `json:"model"`
 	// Tiers, if set, replaces App and Model: one entry per pilot tier of the gateway's connector
@@ -136,10 +141,16 @@ type Tier struct {
 	Name  string     `json:"name"`
 	App   string     `json:"app"`
 	Model RemoteFile `json:"model"`
-	// NodeTier is the node's engine tier for the model (the pilot's --tier, node/setup: "standard" or
-	// "big"); default Name. The work unit's command line names it, so the pilot runs the model with
-	// its own tier's context and model name whatever the app version's job.xml says.
+	// NodeTier is the node's engine tier for the model (the pilot's --tier, node/setup/tiers.json's
+	// name: "standard", "big", "muse-std" ...); default Name. The work unit's command line names it, so
+	// the pilot runs the model with its own tier's context and model name whatever the app version's
+	// job.xml says.
 	NodeTier string `json:"node_tier,omitempty"`
+	// Draft is the tier's own draft model, set exactly when the node's tier has one (tiers.json's
+	// draft: url, size, md5; muse-big's DFlash drafter): a second remote sticky file of the tier's work
+	// units, after the model (open name drafter.gguf, which job.xml hands the pilot as --drafter).
+	// Their input template is DraftWUTemplate.
+	Draft *RemoteFile `json:"draft,omitempty"`
 }
 
 // nodeTier is the pilot's --tier for t ("" without tiers: job.xml's).
@@ -215,14 +226,18 @@ func (c *Config) check() error {
 				bad("tiers[%d].app: a BOINC app name", i)
 			}
 			if t.NodeTier != "" && !protocol.ValidTierName(t.NodeTier) { // the node's tiers have the same form
-				bad("tiers[%d].node_tier: the node's tier (standard or big)", i)
+				bad("tiers[%d].node_tier: the node's tier (node/setup/tiers.json's name)", i)
 			}
 			// BOINC's database compares app names without case: Pilot and pilot are one app.
 			if names[t.Name] || apps[strings.ToLower(t.App)] {
 				bad("tiers[%d]: every tier has its own name and app", i)
 			}
 			names[t.Name], apps[strings.ToLower(t.App)] = true, true
-			checkModel(fmt.Sprintf("tiers[%d].model", i), t.Model, bad)
+			checkModel(fmt.Sprintf("tiers[%d] (%s).model", i, t.Name), t.Model, bad)
+			if t.Draft != nil {
+				checkModel(fmt.Sprintf("tiers[%d] (%s).draft", i, t.Name), *t.Draft, bad)
+			}
+			checkDraft(i, t, bad)
 		}
 	} else {
 		if c.App == "" {
@@ -242,10 +257,13 @@ func (c *Config) check() error {
 	if c.ResultTemplate == "" {
 		c.ResultTemplate = "templates/pilot_out"
 	}
+	if c.DraftWUTemplate == "" {
+		c.DraftWUTemplate = "templates/pilot_draft_in"
+	}
 	if (c.Validator != "" || c.GrantUnreported != "") && c.MaxGrantedCredit <= 0 {
 		bad("max_granted_credit: needed with validator and grant_unreported, more than 0")
 	}
-	for _, t := range []string{c.WUTemplate, c.ResultTemplate, c.Validator, c.GrantUnreported} {
+	for _, t := range []string{c.WUTemplate, c.ResultTemplate, c.DraftWUTemplate, c.Validator, c.GrantUnreported} {
 		if t == "" {
 			continue
 		}
@@ -325,9 +343,50 @@ func checkModel(field string, m RemoteFile, bad func(string, ...any)) {
 	if u, err := url.Parse(m.URL); err != nil || u.Scheme != "https" || u.Host == "" {
 		bad("%s.url: https", field)
 	}
-	if m.NBytes <= 0 || !md5Re.MatchString(m.MD5) {
+	switch {
+	case m.MD5 == "":
+		// BOINC's remote files need an MD5 (create_work --remote_file); a tier without one cannot be served.
+		bad("%s.md5: missing; BOINC needs each remote file's MD5 (node/setup/tiers.json's md5 for this file)", field)
+	case m.NBytes <= 0 || !md5Re.MatchString(m.MD5):
 		bad("%s: nbytes and md5 (32 lower-case hex digits)", field)
 	}
+}
+
+// checkDraft holds tier i's draft to the node's tier (node/setup/tiers.json, embedded): a node tier with
+// its own drafter needs the tier's draft, the same file, since the pilot refuses such a tier's work unit
+// without it; one without a drafter takes none. A node tier this code does not know is not checked.
+func checkDraft(i int, t Tier, bad func(string, ...any)) {
+	nt, ok := nodeTier(t.nodeTier())
+	if !ok {
+		return
+	}
+	switch {
+	case nt.Draft == nil && t.Draft != nil:
+		bad("tiers[%d] (%s).draft: the node's tier %s has no drafter (node/setup/tiers.json)", i, t.Name, nt.Name)
+	case nt.Draft != nil && t.Draft == nil:
+		bad("tiers[%d] (%s).draft: missing; the node's tier %s speculates with its own drafter, "+
+			"a second file of its work units (url, nbytes and md5 from node/setup/tiers.json's draft)", i, t.Name, nt.Name)
+	case nt.Draft != nil && (t.Draft.URL != nt.Draft.Model.URL || t.Draft.NBytes != nt.Draft.Model.Size):
+		bad("tiers[%d] (%s).draft: url and nbytes must be node/setup/tiers.json's draft of tier %s", i, t.Name, nt.Name)
+	}
+}
+
+// nodeTier is the node's tier called name, of any family (tier names are unique across families).
+func nodeTier(name string) (setup.Tier, bool) {
+	for _, t := range setup.AllTiers {
+		if t.Name == name {
+			return t, true
+		}
+	}
+	return setup.Tier{}, false
+}
+
+// wuTemplate is the input template of tier t's work units.
+func (c *Config) wuTemplate(t Tier) string {
+	if t.Draft != nil {
+		return c.DraftWUTemplate
+	}
+	return c.WUTemplate
 }
 
 // tiers is the bridge's tiers: Tiers, or without them one unnamed tier of App and Model (a
