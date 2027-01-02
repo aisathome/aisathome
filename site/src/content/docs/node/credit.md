@@ -25,18 +25,26 @@ one token of the 27-billion-parameter model takes about 54 billion operations, w
 | New prompt | 0.0125 | Reading a prompt goes about ten times as fast per token or more |
 | Cached prompt | 0.00125 | Your node just read it for the same person and keeps it in memory |
 
-A node that generates one answer at a time, all day without a pause (about 46 tokens a
-second on an RTX 3090), would earn roughly 500,000 credit a day. Real nodes earn far less:
-they wait for requests most of the time.
+These are the base rates. The network multiplies a model's credit by its **credit factor**:
+2 for the Qwen models, 1.94 for the 24 GB and 16 GB Muse tiers and 1.16 for the 12 GB Muse
+tier. When a factor changes, it applies to answers from then on; credit already granted stays
+as it is.
+
+A node that generates one answer at a time without a pause earns about its tokens a second ×
+86,400 × 0.125 × the model's factor in a day, plus its prompts: an RTX 3090 writing about 46
+tokens a second at factor 1 would earn roughly 500,000. Real nodes earn far less: they wait
+for requests most of the time.
 
 Credit is not comparable between projects; BOINC says the same about its own projects.
 
 ## Who counts it
 
-The **gateway** counts every token itself, with the model's own tokenizer: the prompt it sent
-your node and the answer it passed on. What a node reports about itself is not used. A
-prompt counts as cached up to the part your node served the same person within the last ten
-minutes; the node's own claim about its cache is ignored.
+For most models the **gateway** counts every token itself, with the model's own tokenizer:
+the prompt it sent your node and the answer it passed on. For models whose tokenizer the
+gateway does not have (Muse-Glimmer), it takes the node's own count, but never more than one
+and a half times its own estimate, plus a few tokens for the model's chat template (256 on the
+prompt, 32 on the answer). A prompt counts as cached up to the part your node served
+the same person within the last ten minutes; the node's own claim about its cache is ignored.
 
 Credit is for what reached the person who asked: **no credit if no value is delivered.**
 
@@ -91,7 +99,7 @@ an hour. BOINC statistics sites could read them; none does yet.
 Credit is for work the gateway saw pass through. Some of it is also checked:
 
 - **Replay checks** (since v0.9.0). The gateway sends some science requests a node already
-  answered again, to one of our own trusted nodes with the same model, and compares the first
+  answered again, to other volunteers' nodes with the same model, and compares the first
   32 tokens of the two answers by their probabilities. The results feed the node's model-check
   verdict. People's chats and API requests are never replayed, and the checked node gets no
   extra request.
@@ -140,7 +148,7 @@ against the computer's daily task limit, as it does for any failed task.
 
 Same formula, same count: the gateway meters a pilot's answers exactly as a node's, into the
 pilot's own record. When it is final, the validator grants exactly the gateway's number to your
-BOINC host; BOINC computes none of its own. A task gets at most 150,000.
+BOINC host; BOINC computes none of its own. A task gets at most 600,000.
 
 You see it in BOINC Manager, on the BOINC project's pages and on BOINC statistics sites. If
 you linked your BOINC account on your [account page](/account), **Your nodes** lists each

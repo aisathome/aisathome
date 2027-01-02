@@ -11,10 +11,10 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
 | new prompt token | 0.0125 |
 | cached prompt token | 0.00125 |
 
-- **Counted by the gateway.** It renders the forwarded request with Qwen3.8's chat template
+- **Counted by the gateway** (Qwen models). It renders the forwarded request with Qwen3.8's chat template
   (`gateway/internal/count`) and counts it with its own byte-level BPE tokenizer
-  (`gateway/internal/tokenizer`); the output from the text and tool calls it relayed. Node-reported
-  counts are kept in the usage log (`usage`) but not used: each line has `counted`
+  (`gateway/internal/tokenizer`); the output from the text and tool calls it relayed. For these models
+  the node-reported counts are kept in the usage log (`usage`) but not used: each line has `counted`
   (`"gateway"`, or `"node"` without a tokenizer or for a model counted by its nodes, below, when
   the node's counts are used, clamped as for budgets), `tokens` and `credit`.
 - **Models the tokenizer does not fit are counted by their nodes.** The gateway's tokenizer and
@@ -37,7 +37,11 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   before rounding to a millionth. It is applied in the one place credit is computed, so it covers
   answers, pilots' answers and replay checks alike, and before the caps and checks that follow. A
   usage record whose model has a factor other than 1 says so (`credit_factor`); `credit` is after
-  the factor. A model the block does not name is counted and credited as it always was.
+  the factor. A model the block does not name is counted and credited as it always was. So a
+  network's live rate for a model is the base rate in the table times the model's factor. A changed
+  factor applies to answers from then on; credit already granted stays as it is. The public network
+  credits at twice the base: factor 2 for the Qwen models; the Muse models have base factors of their
+  own (0.97 for the 24 GB and 16 GB tiers, 0.58 for the 12 GB tier), so 1.94, 1.94 and 1.16.
 - **As the engine renders it.** Prompts are counted as the installed llama-server renders
   them (`--no-reasoning-preserve`): earlier turns' reasoning counts only when the request sets
   `chat_template_kwargs.preserve_thinking: true` (or llama.cpp's `preserve_reasoning`).
@@ -119,7 +123,7 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
 **Pilots** (connector pilots such as BOINC work units, `docs/gateway/connectors.md` "Connectors and pilots"):
 
 - **Same formula, its own record first.** Each answer a pilot serves is metered exactly as above
-  (counted by the gateway, cache decided by it, nothing for self-served, failed, blocked or
+  (counted by the gateway, or from the node's clamped counts for a model counted by its nodes, cache decided by it, nothing for self-served, failed, blocked or
   undelivered answers, nor in enforce mode for answers that fail a check) into **the pilot's record**
   in `state_dir/science.db`, never answer by answer into the ledger behind `/v1/stats/credit` and
   `/stats/`. The record keeps `metered_credit` (the formula) and `credit` (after the caps), with the
@@ -157,9 +161,15 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   recent averages decayed to the same time), and its hosts move with it.
 - **Caps.** Per pilot `max_credit_per_pilot` (default 150,000) and per account and UTC day
   `max_credit_per_account_day` (default 1,800,000, over all its pilots), set per connector; `-1`
-  turns one off. The defaults are about 1.3 times what a pilot busy for its whole 4 hours, and two
-  such GPUs all day, earn at the rate measured on a 3090 on our science traffic (about 28,750 an
-  hour, 2026-11-18, one measurement); they are to be tuned once the first pilots are measured.
+  turns one off. The defaults were sized for the base rates above (factor 1): about 1.3 times what
+  a pilot busy for its whole 4 hours, and two such GPUs all day, earn at one early measurement on a
+  3090. A network whose models have a factor above 1 sets its own in its connector config; the
+  public network's BOINC connector uses 600,000 per pilot and 10,000,000 per account and day. A
+  per-pilot cap above the BOINC validator's `--max_granted_credit` (the bridge's
+  `max_granted_credit`; 150,000 in the example in [boinc/docs/validator.md](../boinc/docs/validator.md))
+  needs that raised with it: the bridge keeps a result above its own cap pending and retries it,
+  and grants only the cap to one that is still above it, failed or unreported on the last day of
+  its retry window. The public network's bridge uses 600,000.
   When a cap first keeps credit from one of a pilot's answers, the gateway logs it once for that
   connection (`pilot credit capped`: the pilot, which cap, the cap and the credit dropped); the pilot's
   record keeps the whole of it (`metered` against `credit`).
@@ -190,7 +200,7 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   project's `daily_result_quota`, and the project's pages list it as invalid. (BOINC cuts a host's
   quota hard only for results that fail on the host; an invalid one counts less, so the gateway's
   hold on the host is what stops its next pilots.) A pilot that earned nothing without being withheld
-  (idle) stays valid with 0. The 150,000 cap per result and the grant-once claim apply as before
+  (idle) stays valid with 0. The cap per result (the bridge's `max_granted_credit`, above) and the grant-once claim apply as before
   ([boinc/docs/validator.md](../boinc/docs/validator.md), "The validator").
 - **Idle earns nothing**: credit comes only from metered answers.
 - **Replay checks** ([modelcheck.md](modelcheck.md), "Replay checks"). The checked node's original
