@@ -229,6 +229,9 @@ func New(cfg Config, log *slog.Logger) (*Gateway, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.GuardHold, err = guardHoldMode(cfg.GuardHold); err != nil {
+		return nil, err
+	}
 	// Startup order (refactor review 2026-11-17, finding 4): every step that can fail comes first,
 	// and what it opens is closed again when a later one fails; background work starts last, once
 	// nothing can fail any more, so a gateway that does not start leaves no goroutine or file behind.

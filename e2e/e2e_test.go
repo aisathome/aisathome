@@ -135,6 +135,9 @@ func newRigCfg(t *testing.T, mod func(*gateway.Config), engines ...*httptest.Ser
 		// requests; chatrules_test.go turns them on and tests them.
 		ChatRulesOff:  true,
 		KeysFileCheck: keysCheck,
+		// The guard tests check what a hold does end to end; TestGuardObserveHoldsNothing tests the
+		// default, observe.
+		GuardHold: gateway.GuardHoldHold,
 	}
 	if mod != nil {
 		mod(&cfg)

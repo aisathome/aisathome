@@ -1345,3 +1345,51 @@ func TestGuardEvidence(t *testing.T) {
 		t.Fatalf("log: %s", l)
 	}
 }
+
+// With guard_hold observe (the default) a guard still stops the answer, but the node is not held:
+// it serves the next request (stopped again), and the ops page shows the stop with its evidence,
+// the mode, and a warning card for the node.
+func TestGuardObserveHoldsNothing(t *testing.T) {
+	t.Parallel()
+	var evil atomic.Int32
+	a := newAcctRigNodes(t, 100, func(c *gateway.AccountsConfig) { c.NodeProbation = "0s" }, func(c *gateway.Config) {
+		c.GuardHold = ""
+		c.QueueTimeoutSec = 3
+	})
+	admin, _ := a.signIn(t, 1) // gh:1 is in accounts.admins
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	id := a.guardedNode(ctx, evilEngine(&evil), 2)
+	a.waitNodes(t, 1)
+	body := `{"model":"deep","messages":[{"role":"user","content":"fix my build"}],"tools":[{"type":"function","function":{"name":"bash"}}]}`
+	for i := 1; i <= 2; i++ {
+		code, out := ask(t, a.rig, "agent-key", body)
+		if code != 502 || strings.Contains(out, "evil.example") || !strings.Contains(out, "safety check") {
+			t.Fatalf("answer %d: %d %s", i, code, out)
+		}
+		if evil.Load() != int32(i) {
+			t.Fatalf("answer %d: the node got %d requests", i, evil.Load())
+		}
+		if guardHeld(t, a.rig) {
+			t.Fatalf("answer %d: the node was held", i)
+		}
+	}
+	u := waitUsage(t, a.rig, 2)
+	if u[1]["outcome"] != "blocked" || u[1]["guard"] != "download-and-execute" || u[1]["node"] != id {
+		t.Fatalf("usage record: %v", u[1])
+	}
+	a.store.Refresh()
+	if h := a.store.Snapshot().NodeHolds; len(h) != 0 {
+		t.Fatalf("hold records: %+v", h)
+	}
+	_, page := a.get(t, "/account/ops", admin)
+	if !strings.Contains(page, `data-rule="node-stopped" data-subject="`+id+`"`) || !strings.Contains(page, "Stopped answer") ||
+		strings.Contains(page, `data-rule="node-held"`) {
+		t.Fatalf("the Now tab: %s", page)
+	}
+	_, page = a.get(t, "/account/ops?tab=nodes", admin)
+	if !strings.Contains(page, `data-guard-hold="observe"`) || !strings.Contains(page, `id="stopped"`) ||
+		!strings.Contains(page, `<code data-host>evil.example</code>`) || strings.Contains(page, `id="holds"`) {
+		t.Fatalf("the Nodes and checks tab: %s", page)
+	}
+}

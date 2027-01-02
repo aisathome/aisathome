@@ -112,8 +112,13 @@ type Config struct {
 	// shell still stops a node's answer but does not hold the node: "host" (and its
 	// subdomains) or "host/path" (that path and below), https only, as guard_known_addresses.
 	// Absent or null: the built-in list (rustup, uv, ruff, nvm, Deno, Bun, Homebrew, elan, Poetry);
-	// [] turns it off (every such answer holds its node again); a list replaces it.
+	// [] turns it off (every such answer then holds its node, with guard_hold "hold"); a list replaces it.
 	GuardOfficialInstallers []string `json:"guard_official_installers"`
+	// GuardHold is what a guard stop does to the node (relay.go, block): "observe" (the default, also
+	// when empty) stops the answer only and records that the node would have been held; "hold" also
+	// holds the node, withholds its pilot's credit and holds the pilot's connector host or user.
+	// Official installers never hold. Any other value is a config error.
+	GuardHold string `json:"guard_hold,omitempty"`
 	// Projects are operator-run workloads (science) with their own keys, quota
 	// and the lowest priority (project.go).
 	Projects []Project `json:"projects,omitempty"`

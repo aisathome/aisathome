@@ -44,6 +44,31 @@ type opsHold struct {
 	Evidence                       *GuardEvidence
 }
 
+// opsStopped is one guard stop that, with guard_hold observe, did not hold its node (GuardObserved).
+type opsStopped struct {
+	Node, Rule, Reason, Since, Ago string
+	Req                            string
+	Evidence                       *GuardEvidence
+	at                             time.Time
+}
+
+// stoppedNeedAge is how long a stopped answer (opsStopped) raises a card under "Needs you".
+const stoppedNeedAge = 7 * 24 * time.Hour
+
+// opsStoppedOf are the guard log's GuardObserved events, newest first.
+func opsStoppedOf(es []GuardEvent, now time.Time) []opsStopped {
+	var out []opsStopped
+	for _, e := range slices.Backward(es) {
+		if e.Action != GuardObserved {
+			continue
+		}
+		ev := e.GuardEvidence
+		out = append(out, opsStopped{Node: e.Node, Rule: e.Rule, Reason: e.Reason, Since: e.At.UTC().Format("01-02 15:04"),
+			Ago: ago(now.Sub(e.At)), Req: e.Req, Evidence: &ev, at: e.At})
+	}
+	return out
+}
+
 // opsHostHold is one held connector host or user.
 type opsHostHold struct {
 	Connector, Kind, ID, Rule, Pilot, Since, Until string
@@ -70,6 +95,8 @@ type opsData struct {
 	HelloDenied int64         // node connections refused by it since the start
 	Holds       []opsHold     // every hold on record, connected or not
 	HostHolds   []opsHostHold // connector hosts and users held after a pilot's hold (hostholds.go)
+	GuardHold   string        // guard_hold: observe (a guard stop holds no node) or hold
+	Stopped     []opsStopped  // guard stops that held no node under guard_hold observe, newest first
 	Now         string
 	Tasks       []opsTask // the gateway's task queue: open, then recent finished
 	TaskCounts  string
@@ -373,6 +400,11 @@ func (g *Gateway) opsData(project, tab string, now time.Time) opsData {
 			d.HostHolds = append(d.HostHolds, o)
 		}
 	}
+	d.GuardHold = g.cfg.GuardHold
+	if d.GuardHold == "" { // a gateway made without New (tests)
+		d.GuardHold = GuardHoldObserve
+	}
+	d.Stopped = opsStoppedOf(g.glog.list(now), now)
 	d.CheckMode = g.cfg.Verify.Mode
 	checks := g.checks.snapshot()
 	var mcState *ModelCheckState
@@ -406,7 +438,7 @@ func (g *Gateway) opsData(project, tab string, now time.Time) opsData {
 		d.Funnel = g.opsFunnel(now)
 	}
 	d.Flags, d.Observed = opsFlags(&d, connected)
-	d.Needs = opsNeeds(&d)
+	d.Needs = opsNeeds(&d, now)
 	d.Tabs = opsTabs(&d)
 	return d
 }
@@ -571,7 +603,7 @@ func opsFlags(d *opsData, connected map[string]bool) (flags, observed []opsFlag)
 
 // opsNeed is one card of "Needs you" on the Now tab.
 type opsNeed struct {
-	Rule     string // node-held, host-held, node-flagged, or a health warning's rule
+	Rule     string // node-held, host-held, node-flagged, node-stopped, or a health warning's rule
 	Tab      string // the tab its subject is on: that tab's label counts it
 	Label    string // the badge: what kind of thing it is
 	Bad      bool   // something is held (else: a warning)
@@ -587,9 +619,10 @@ type opsNeed struct {
 
 // opsNeeds lists what needs the operator, most serious first: a card per held node (by what held
 // it: a guard, the model check or the replay checks), per held connector host or user, per node with
-// a failed model check, replay check or capacity probe (opsFlags), and per health warning (the
+// a failed model check, replay check or capacity probe (opsFlags), per node with an answer a guard
+// stopped in the last stoppedNeedAge without holding it (guard_hold observe), and per health warning (the
 // warning of a hold is its card). Nothing is detected here: all of it is on the page's cards already.
-func opsNeeds(d *opsData) []opsNeed {
+func opsNeeds(d *opsData, now time.Time) []opsNeed {
 	var out []opsNeed
 	for i := range d.Holds {
 		h := &d.Holds[i]
@@ -643,6 +676,20 @@ func opsNeeds(d *opsData) []opsNeed {
 		}
 		n.Detail += "It still serves."
 		out = append(out, n)
+	}
+	seen := map[string]bool{}
+	for _, h := range d.Holds { // a node held since (by the model check, say) has its held card above
+		seen[h.Node] = true
+	}
+	for _, st := range d.Stopped { // newest first: a card per node, for its latest stop
+		if seen[st.Node] || now.Sub(st.at) > stoppedNeedAge {
+			continue
+		}
+		seen[st.Node] = true
+		out = append(out, opsNeed{Rule: "node-stopped", Tab: opsTabNodes, Label: "Stopped answer", Subject: st.Node, Name: st.Node,
+			Text:   "had an answer stopped by a guard (rule " + st.Rule + "); with guard holds observe-only it was not held.",
+			Detail: "Last stopped " + st.Since + " UTC, " + st.Ago + ". It was not held for it.",
+			Link:   d.NodesURL + "#stopped", LinkText: "See the evidence"})
 	}
 	for _, w := range d.Warnings {
 		n := opsNeed{Rule: w.Rule, Tab: opsTabNodes, Label: "Warning", Text: w.Text, Link: d.NodesURL + "#nodes", LinkText: "See the nodes"}
@@ -885,7 +932,7 @@ var opsTmpl = newPage("ops", template.FuncMap{
 {{if eq .Tab "nodes"}}<section aria-labelledby="nodes-title"><h2 id="nodes-title" class="sr-only">Nodes and checks</h2>
 <p class="card {{if or .Holds .HostHolds .Flags}}err{{else}}ok{{end}}" id="flag-summary">{{if or .Holds .HostHolds .Flags}}<strong>{{len .Holds}}</strong> nodes held, <strong>{{len .HostHolds}}</strong> connector hosts or users held, <strong>{{len .Flags}}</strong> with a failed check, of {{len .Nodes}} connected. They come first; then the nodes online and every check and rule.{{else}}No node is held and none has a failed check, of {{len .Nodes}} connected.{{end}}{{if .Observed}} <span class="mut" data-observed>Not counted: {{len .Observed}} with failed answer checks since the gateway started, listed below.</span>{{end}}</p>
 {{if .Holds}}<div class="card" id="holds"><h2>Held nodes ({{len .Holds}})</h2>
-<p class="mut small">A guard (or, when it withholds, the model check) stopped them: they serve nothing until cleared, here after reading the rule and what it matched, or with <code>aisathome-gateway accounts node-clear &lt;node&gt;</code>. What matched is a piece of the node's answer, secrets redacted, kept 14 days (<code>accounts guard-log</code> lists recent stops and flags).</p>
+<p class="mut small">A guard stopped one of their answers while guard holds were on, or the model check or the replay checks held them while withholding: they serve nothing until cleared, here after reading the rule and what it matched, or with <code>aisathome-gateway accounts node-clear &lt;node&gt;</code>. What matched is a piece of the node's answer, secrets redacted, kept 14 days (<code>accounts guard-log</code> lists recent stops and flags).</p>
 <div class="table-wrap"><table><tr><th>Node</th><th>Rule</th><th>What matched</th><th>Held since</th><th></th></tr>
 {{range .Holds}}<tr data-hold="{{.Node}}"><td data-label="Node"><code>{{.Node}}</code>{{if not .Connected}} <span class="badge offline">offline</span>{{end}}</td><td data-label="Rule">{{.Rule}}{{if .Reason}}<br><span class="mut small" data-reason>{{.Reason}}</span>{{end}}</td>
 <td data-label="What matched"><div class="ev">{{with .Evidence}}{{with .Fragment}}<code class="frag" data-fragment>{{.}}</code>{{end}}<span class="mut small">{{.Where}}{{with .Host}} · host <code data-host>{{.}}</code>{{end}}</span>{{else}}<span class="mut small">not kept (older than 14 days, or held before evidence was kept)</span>{{end}}{{with .Req}}<br><span class="mut small">request <code data-req>{{.}}</code></span>{{end}}</div></td>
@@ -895,6 +942,13 @@ var opsTmpl = newPage("ops", template.FuncMap{
 <p class="mut small">A held pilot holds the machine it ran on (and, with the connector's <code>hold_users</code>, its user): a pilot bound to it ends at once, its credit withheld. Clearing the pilot's hold above lifts these too, or <code>aisathome-gateway accounts host-clear &lt;connector&gt; host|user &lt;id&gt;</code>.</p>
 <div class="table-wrap"><table><tr><th>Connector</th><th>Host or user</th><th>Rule</th><th>Pilot</th><th>Held since</th><th>Until</th></tr>
 {{range .HostHolds}}<tr data-host-hold="{{.Connector}}/{{.Kind}}/{{.ID}}"><td data-label="Connector">{{.Connector}}</td><td data-label="Host or user">{{.Kind}} <code>{{.ID}}</code></td><td data-label="Rule">{{.Rule}}</td><td data-label="Pilot"><code>{{.Pilot}}</code></td><td data-label="Held since">{{.Since}} UTC</td><td data-label="Until">{{.Until}}</td></tr>{{end}}</table></div></div>{{end}}
+<p class="mut small" id="guard-hold" data-guard-hold="{{.GuardHold}}">{{if eq .GuardHold "hold"}}Guard holds: <strong>on</strong>. A guard that stops a node's answer also holds the node (and its pilot's connector host), except for an official installer.{{else}}Guard holds: <strong>observe only</strong>. A guard still stops the answer, but a stopped answer does not hold its node; the stops are listed below.{{end}}</p>
+{{if .Stopped}}<div class="card" id="stopped"><h2>Stopped answers, node not held ({{len .Stopped}})</h2>
+<p class="mut small">A guard stopped these answers; with guard holds observe-only their node was not held for them. A requester's own task can ask for what a rule matches, so read what matched before acting. What matched is a piece of the node's answer, secrets redacted, kept 14 days (<code>aisathome-gateway accounts guard-log</code>).</p>
+<div class="table-wrap"><table><tr><th>Node</th><th>Rule</th><th>What matched</th><th>Stopped</th></tr>
+{{range .Stopped}}<tr data-stopped="{{.Node}}"><td data-label="Node"><code>{{.Node}}</code></td><td data-label="Rule">{{.Rule}}{{if .Reason}}<br><span class="mut small" data-reason>{{.Reason}}</span>{{end}}</td>
+<td data-label="What matched"><div class="ev">{{with .Evidence}}{{with .Fragment}}<code class="frag" data-fragment>{{.}}</code>{{end}}<span class="mut small">{{.Where}}{{with .Host}} · host <code data-host>{{.}}</code>{{end}}</span>{{end}}{{with .Req}}<br><span class="mut small">request <code data-req>{{.}}</code></span>{{end}}</div></td>
+<td data-label="Stopped">{{.Since}} UTC, {{.Ago}}</td></tr>{{end}}</table></div></div>{{end}}
 {{if .Flags}}<div class="card" id="flagged"><h2>Failed checks ({{len .Flags}})</h2>
 <p class="mut small">Connected nodes without a hold on record that fail the model check, the replay checks or the capacity probe: the result is the node's current one, and each line names its latest check. A node that left with a failed check stays in its check's card only. Nothing is judged here: each line is a result from the card it links to.</p>
 <ul class="flags">{{range .Flags}}<li data-flag="{{.Node}}"><p><code>{{.Node}}</code> <span class="badge paused">still serving</span></p>
@@ -977,6 +1031,7 @@ Windows and Linux bundle downloads: on <a href="{{.Releases}}">GitHub's release 
 <div class="need-acts"><a class="btn ghost sm" href="{{.Link}}">{{.LinkText}}</a>{{with .Hold}}{{if .Recorded}}<form method="post" action="/account/ops/clear"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="at" value="{{.At}}"><input type="hidden" name="tab" value="now">{{with $.PQ}}<input type="hidden" name="project" value="{{.}}">{{end}}<button class="btn sm" aria-label="Clear the {{.Rule}} hold of {{.Node}}">Clear hold</button></form>{{end}}{{end}}{{with .Note}}<span class="mut small" data-note>{{.}}</span>{{end}}</div></li>{{end}}</ul>
 {{else}}<h2 id="needs-title" class="sr-only">Needs you</h2><p class="card ok">Nothing needs you: no node is held or has a failed check, and there is no warning.</p>{{end}}</section>
 <p class="card moved" id="holds" role="status">Held nodes, with what matched and the button that clears a hold, are on the <a href="{{.NodesURL}}#holds">Nodes and checks tab</a>.</p>
+<p class="card moved" id="stopped" role="status">Stopped answers that held no node are on the <a href="{{.NodesURL}}#stopped">Nodes and checks tab</a>.</p>
 <p class="card moved" id="host-holds" role="status">Held connector hosts are on the <a href="{{.NodesURL}}#host-holds">Nodes and checks tab</a>.</p>
 <p class="card moved" id="nodes" role="status">The nodes online are on the <a href="{{.NodesURL}}#nodes">Nodes and checks tab</a>.</p>
 <p class="card moved" id="rules" role="status">Checks and rules are on the <a href="{{.NodesURL}}#rules">Nodes and checks tab</a>.</p>
