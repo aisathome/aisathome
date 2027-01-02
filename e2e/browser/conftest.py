@@ -48,7 +48,8 @@ class _Quiet(SimpleHTTPRequestHandler):
 @pytest.fixture(scope="session")
 def dist_url():
     """The site build (site/dist) on a local port. CI builds it first (.github/workflows/ci.yml, job browser);
-    locally: cd site && npm ci && P2M_RECORDS=tests/fixtures/prove2me-records-2026-11-18.json npm run build"""
+    locally: cd site && npm ci && P2M_RECORDS=tests/fixtures/prove2me-records-2026-11-18.json \
+      BOARDS_FEED=tests/fixtures/boards-feed.json npm run build"""
     if not (DIST / "index.html").exists():
         if os.environ.get("CI"):
             pytest.fail(f"no site build in {DIST}")

@@ -153,6 +153,16 @@ else {
 	for (const href of [boards, '/discord/', 'https://github.com/aisathome/aisathome/issues', 'https://www.reddit.com/r/aisathome/', 'mailto:contact@aisathome.org']) {
 		if (!page.includes(`<a href="${href}"`)) errors.push(`community/index.html: no link to ${href}`);
 	}
+	// Teams are BOINC's: the page links the BOINC project's team pages. The preview of the boards, when the build has
+	// one (src/data/boards.ts), says when it was read, and its threads and boards link to the BOINC site only.
+	if (!/<section data-community-teams[^>]*>(?:(?!<\/section>).)*<a href="https:\/\/boinc\.aisathome\.org\/aisathome\/team\.php"/s.test(page)) errors.push('community/index.html: the team block does not link the BOINC project’s teams');
+	const preview = page.match(/<section[^>]*data-community-preview[^>]*>.*?<\/section>/s)?.[0];
+	if (preview) {
+		if (!/data-generated="\d{4}-\d\d-\d\dT[\d:.]+Z"/.test(preview) || !preview.includes('a copy from the site’s last build')) errors.push('community/index.html: the boards’ preview does not say when it was read');
+		for (const [, href] of preview.matchAll(/<(?:ul|table)\b.*?<\/(?:ul|table)>/gs).flatMap((m) => [...m[0].matchAll(/<a href="([^"]*)"/g)])) {
+			if (!/^https:\/\/boinc\.aisathome\.org\/aisathome\/forum_(thread|forum)\.php\?id=\d+$/.test(href)) errors.push(`community/index.html: the boards’ preview links ${href}`);
+		}
+	} else if (!page.includes('There are three')) errors.push('community/index.html: neither a preview of the message boards nor the three boards by name');
 }
 const homeLinks = home.match(/<p[^>]*data-home-community[^>]*>.*?<\/p>/s)?.[0] ?? '';
 for (const href of [boards, '/community/', '/leaderboard/']) {

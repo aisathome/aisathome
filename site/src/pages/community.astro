@@ -1,13 +1,19 @@
 ---
 // /community/: the places where people around AIs@home talk, ask and report, and which one to use for what. Each
 // place stays where it is (the message boards on the BOINC site, Discord through the site's own /discord/); nothing
-// here is loaded live. The links are src/data/home.ts's. SPDX-License-Identifier: Apache-2.0
+// here is loaded live. The preview of the boards (the newest threads, each board's threads and last post) is a copy the
+// build read from the BOINC project's feeds (src/data/boards.ts), shown with its date; a build that could not read
+// them names the boards and links to them instead. Teams are BOINC's and stay there. The links are src/data/home.ts's.
+// SPDX-License-Identifier: Apache-2.0
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { boardURL, buildBoards, dayText, threadURL } from '../data/boards';
 import { discordPath } from '../data/discord';
 import { feed } from '../data/devlog';
 import { links } from '../data/home';
 
 const contributing = `${links.github}/blob/main/CONTRIBUTING.md`;
+const preview = await buildBoards();
+const hhmm = (d: Date) => `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
 ---
 
 <StarlightPage
@@ -23,6 +29,56 @@ const contributing = `${links.github}/blob/main/CONTRIBUTING.md`;
 		Where people around AIs@home talk, ask and report. Each place stays where it is; this page tells you which one to
 		use.
 	</p>
+
+	{
+		preview && (
+			<section class="com-preview" data-community-preview data-source="build" data-generated={preview.at.toISOString()}>
+				<h2 id="latest">Latest on the message boards</h2>
+				{preview.latest.length > 0 ? (
+					<ul class="com-threads not-content" data-community-threads>
+						{preview.latest.map((t) => (
+							<li>
+								<a href={threadURL(t.id)}>{t.title}</a>
+								<span>
+									{t.board.name}, last post {dayText(t.at)}
+								</span>
+							</li>
+						))}
+					</ul>
+				) : (
+					<p data-community-quiet>No threads yet. The first one can be yours.</p>
+				)}
+				<p class="com-asof" data-community-asof>
+					As of {dayText(preview.at)}, {hhmm(preview.at)} UTC: a copy from the site’s last build.{' '}
+					<a href={links.boards}>Open the boards on the BOINC site</a>
+				</p>
+
+				<h3 id="all-boards">All three boards</h3>
+				<table class="com-boards" data-community-boards>
+					<thead>
+						<tr><th>Board</th><th class="n">Threads</th><th>Last post</th></tr>
+					</thead>
+					<tbody>
+						{preview.boards.map((b) => (
+							<tr data-board={b.board.id}>
+								<th scope="row">
+									<a href={boardURL(b.board.id)}>{b.board.name}</a>
+									<span>{b.board.about}</span>
+								</th>
+								<td class="n">{b.threads}</td>
+								<td>{b.last ? dayText(b.last) : 'No posts yet'}</td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+				<p class="com-note" data-community-note>
+					This is a read-only preview. The boards are part of our <a href={links.boincProject}>BOINC project</a>, and you
+					read and post there. Posting needs an account on the BOINC project; an aisathome.org account does not work.{' '}
+					<a href={links.boinc}>Join the BOINC project</a>
+				</p>
+			</section>
+		)
+	}
 
 	<h2 id="where-to-go">Where to go for what</h2>
 	<table class="com-places" data-community-places>
@@ -63,13 +119,19 @@ const contributing = `${links.github}/blob/main/CONTRIBUTING.md`;
 		</tbody>
 	</table>
 
-	<h2 id="message-boards">The message boards</h2>
-	<p>
-		The <a href={links.boards}>message boards</a> are part of our <a href={links.boincProject}>BOINC project</a>, and you read
-		and post there, not here. There are three: <strong>News</strong> (new app versions, outages, changes announced in
-		advance), <strong>Number crunching</strong> (credit, performance, GPUs and settings) and{' '}
-		<strong>Problems and questions</strong> (attaching, tasks that fail, anything that does not work).
-	</p>
+	{
+		!preview && (
+			<Fragment>
+				<h2 id="message-boards">The message boards</h2>
+				<p>
+					The <a href={links.boards}>message boards</a> are part of our <a href={links.boincProject}>BOINC project</a>, and you read
+					and post there, not here. There are three: <strong>News</strong> (new app versions, outages, changes announced in
+					advance), <strong>Number crunching</strong> (credit, performance, GPUs and settings) and{' '}
+					<strong>Problems and questions</strong> (attaching, tasks that fail, anything that does not work).
+				</p>
+			</Fragment>
+		)
+	}
 
 	<h2 id="who-runs-this">Who runs this</h2>
 	<p>
@@ -78,17 +140,51 @@ const contributing = `${links.github}/blob/main/CONTRIBUTING.md`;
 	</p>
 	<p data-community-leaderboard>
 		The volunteers who chose a username are on the <a href={links.leaderboard}>leaderboard</a>, by the credit their
-		GPUs earned. Teams are a BOINC feature and stay on the BOINC project: <a href={links.boincTeams}>BOINC teams</a>.
+		GPUs earned.
 	</p>
 
-	<h2 id="help-without-a-gpu">Help without a GPU</h2>
-	<p>
-		Test the installer, improve the docs, or read the proofs and tell us where a statement looks wrong.{' '}
-		<a href={contributing}>How to contribute code and docs</a>
-	</p>
+	<div class="com-cards not-content">
+		<section data-community-teams aria-labelledby="crunch-with-a-team">
+			<h2 id="crunch-with-a-team">Crunch with a team</h2>
+			<p>
+				Teams are a BOINC feature and stay on the BOINC project: join one, or start one for your forum or club. The
+				credit your computers earn in BOINC counts for you and for your team.
+			</p>
+			<p><a href={links.boincTeams}>Browse teams</a></p>
+		</section>
+		<section data-community-help aria-labelledby="help-without-a-gpu">
+			<h2 id="help-without-a-gpu">Help without a GPU</h2>
+			<p>Test the installer, improve the docs, or read the proofs and tell us where a statement looks wrong.</p>
+			<p><a href={contributing}>How to contribute code and docs</a></p>
+		</section>
+	</div>
 </StarlightPage>
 
 <style is:global>
+	/* Global: the page's HTML is the slot of StarlightPage. The boards' preview: the newest threads as a list (title, then
+	   board and date), the boards as a table, and the note that it is a copy. */
+	.sl-markdown-content .com-preview { margin-top: 2.5rem; }
+	.sl-markdown-content .com-preview > * + * { margin-top: 1rem; }
+	.sl-markdown-content .com-preview > h3 { margin-top: 2rem; }
+	.com-threads { margin: 1rem 0 0; padding: 0; list-style: none; }
+	.com-threads li { padding: 0.7rem 0; border-top: 1px solid var(--sl-color-gray-5); }
+	.com-threads li:last-child { border-bottom: 1px solid var(--sl-color-gray-5); }
+	.com-threads a { font-weight: 600; color: var(--sl-color-accent-high); text-underline-offset: 3px; overflow-wrap: anywhere; }
+	.com-threads span { display: block; font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); }
+	.sl-markdown-content .com-asof { font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); }
+	.sl-markdown-content table.com-boards th[scope='row'] { font-weight: 400; text-align: start; }
+	.sl-markdown-content table.com-boards th[scope='row'] a { font-weight: 600; }
+	.sl-markdown-content table.com-boards th[scope='row'] span { display: block; font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); }
+	.sl-markdown-content table.com-boards .n { text-align: end; font-variant-numeric: tabular-nums; }
+	.sl-markdown-content table.com-boards td { white-space: nowrap; }
+	.sl-markdown-content .com-note { padding: 0.9rem 1.1rem; border-radius: 0.4rem; background: var(--b-surface); font-size: 0.95rem; }
+	/* The two cards at the end, as the leaderboard's. */
+	.com-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: 1rem; margin-top: 2rem; }
+	.com-cards section { padding: 1.1rem 1.25rem 1.25rem; border-top: 4px solid var(--sl-color-accent); border-radius: 0.4rem; background: var(--b-surface); }
+	.com-cards h2 { margin: 0 0 0.5rem; font: 800 1.4rem/1.1 var(--font-display); text-transform: uppercase; color: var(--sl-color-white); }
+	.com-cards p { margin: 0; font-size: 0.95rem; line-height: 1.55; color: var(--sl-color-gray-2); }
+	.com-cards p + p { margin-top: 0.6rem; }
+	.com-cards a { font-weight: 600; color: var(--sl-color-accent-high); text-underline-offset: 3px; }
 	/* Phones: each row of "Where to go for what" as a small block (what you want, the place, the note), as the proved
 	   theorems' table does; the headings are clipped out of sight, not removed. Global: the page's HTML is the slot of StarlightPage. */
 	@media (max-width: 40rem) {
