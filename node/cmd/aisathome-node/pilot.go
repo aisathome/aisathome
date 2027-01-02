@@ -27,7 +27,7 @@ import (
 // mark the pilot takes only workUnitFlags: the tier (one of the signed tier table's, whose pinned
 // SHA-256 the model file must then have) and the prompt cache's size (a volunteer's setting,
 // documented in boinc/docs/files.md, capped by the work unit's declared memory bound). Everything that
-// names a file, a program or a host (the gateway, the model, the engine, its bundle and folder, the
+// names a file, a program or a host (the gateway, the model and the drafter, the engine, its bundle and folder, the
 // credential and the project folder it may link into, the summary, the checkpoint and log files,
 // the client's folder) and the other limits come from job.xml alone; any other argument after the
 // mark is refused, and the pilot starts nothing. The one exception is --gateway with exactly
@@ -67,7 +67,9 @@ func runPilot(args []string, stderr io.Writer) int {
 		"job-windows.xml): no absolute path on the command line, which BOINC shows on the public result page. "+
 		"--engine-dir defaults to its engine folder")
 	fs.StringVar(&o.Model, "model", "", "the GGUF model file")
-	fs.StringVar(&o.Tier, "tier", pilot.TierAuto, "engine settings tier: standard, big, or auto (the model file's tier, else the card's)")
+	fs.StringVar(&o.Drafter, "drafter", "", "the tier's own draft model file, for a tier that has one (muse-big); ignored for the others")
+	fs.StringVar(&o.Tier, "tier", pilot.TierAuto, "engine settings tier: a tier of node/setup/tiers.json of any family (standard, big, muse-std...), "+
+		"or auto (the model file's tier, else the card's)")
 	fs.StringVar(&o.EngineArchive, "engine-archive", "", "the node's Linux bundle (.tar.xz), unpacked once under --engine-dir")
 	fs.StringVar(&o.EngineDir, "engine-dir", "", "where the bundle is unpacked (the BOINC project folder)")
 	fs.StringVar(&o.LlamaServer, "llama-server", "", "run this llama-server instead of the bundle's")

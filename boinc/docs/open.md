@@ -67,6 +67,14 @@ Part of [BOINC pilot app](../README.md).
   programs hold when it was measured, and whether the task was postponed or ended.
   The next start tries the load again; nothing is remembered between tasks. After the pilot served, such a
   failure counts as any other engine failure.
+- **An engine on the CPU.** llama.cpp does not fail when CUDA does not start in it or when it puts fewer
+  layers on the card than asked: it runs on the processor. At every start of the engine the pilot reads where
+  it put the model (`load_tensors: offloaded N/M layers to GPU`, the model's buffers, `ggml_cuda_init: failed`);
+  on the CPU it serves nothing from it, with the reason `cpu`. Before it served, the task is postponed for an
+  hour as above ("Postponed: the engine ran on the processor, not on this GPU; ..."). A restart while it serves
+  that lands on the CPU pauses the pilot at once, and it leaves with `pilot: engine` and ends the task, for the
+  credit of what it served; it is never postponed then, as that close reason ends its credential
+  (`node/pilot/cpufallback.go`). The installed node does not read this yet.
 - **A card that reads slowly** passes the floor, which measures writing. The node agent gives up on a request
   whose first token takes over 300 seconds (the gateway after 330) and the gateway redoes it on another node.
   A Radeon Pro VII with Vulkan reads about 150 tokens/s, so there a new prompt of more than about 45,000

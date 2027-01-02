@@ -55,9 +55,15 @@ func TestTierTable(t *testing.T) {
 		if _, ok := TierByName(tr.Name); ok != (tr.Family == FamilyQwen) {
 			t.Errorf("TierByName(%q): found %v; only the default family's tiers", tr.Name, ok)
 		}
+		if got, ok := TierByNameAll(tr.Name); !ok || got.Name != tr.Name || got.Family != tr.Family {
+			t.Errorf("TierByNameAll(%q) = %v of %v, %v", tr.Name, got.Name, got.Family, ok)
+		}
 	}
 	if _, ok := TierByName("huge"); ok {
 		t.Error("TierByName(huge) found a tier")
+	}
+	if _, ok := TierByNameAll("huge"); ok {
+		t.Error("TierByNameAll(huge) found a tier")
 	}
 	if got := Tiers[0].Text(); got != "UD-Q3_K_XL, 80k context" {
 		t.Errorf("Text() = %q", got)
@@ -248,5 +254,24 @@ func TestDefaultFamily(t *testing.T) {
 	}
 	if len(Tiers) == 0 || Tiers[0].Family != DefaultFamily {
 		t.Fatalf("Tiers is not the default family's: %+v", Tiers)
+	}
+}
+
+func TestBuildTooOld(t *testing.T) {
+	for _, c := range []struct {
+		f     Family
+		build int
+		have  string
+		old   bool
+	}{
+		{FamilyMuse, 12774, "llama.cpp b12774", true},
+		{FamilyMuse, 0, "an unknown llama.cpp build", true},
+		{FamilyMuse, Families[FamilyMuse].MinLlamaBuild, "", false},
+		{FamilyQwen, 0, "", false},
+	} {
+		need, have, old := c.f.BuildTooOld(c.build)
+		if old != c.old || need != Families[c.f].MinLlamaBuild || (c.have != "" && have != c.have) {
+			t.Errorf("%s at %d: %d %q %v", c.f, c.build, need, have, old)
+		}
 	}
 }

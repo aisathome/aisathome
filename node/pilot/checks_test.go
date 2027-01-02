@@ -32,7 +32,7 @@ var (
 
 func tierNamed(t *testing.T, name string) setup.Tier {
 	t.Helper()
-	tr, ok := setup.TierByName(name)
+	tr, ok := setup.TierByNameAll(name)
 	if !ok {
 		t.Fatalf("no tier %s", name)
 	}
@@ -209,7 +209,7 @@ func refused(t *testing.T, r *rig, reason, says string) {
 	t.Helper()
 	res := wait(t, r.run(context.Background()), 15*time.Second)
 	code := 1
-	if (reason == ReasonSlow || reason == ReasonGPUMemory || reason == ReasonDriver) && canPostpone {
+	if (reason == ReasonSlow || reason == ReasonGPUMemory || reason == ReasonDriver || reason == ReasonCPU) && canPostpone {
 		code = 0 // the task is postponed (TestSlowPostpones, TestOutOfMemoryPostpones)
 	}
 	if res.Reason != reason || res.Code != code {

@@ -277,6 +277,29 @@ func TierByNameIn(f Family, name string) (Tier, bool) {
 	return Tier{}, false
 }
 
+// TierByNameAll is the tier called name in any family, or false: tier names are unique across
+// families (TestTierTable), so the name implies the family (the BOINC pilot's --tier).
+func TierByNameAll(name string) (Tier, bool) {
+	for _, t := range AllTiers {
+		if t.Name == name {
+			return t, true
+		}
+	}
+	return Tier{}, false
+}
+
+// BuildTooOld reports whether an engine of llama.cpp build (0: not known) is older than family f
+// needs, with the build f needs and the engine's for messages ("llama.cpp b12774", or "an unknown
+// llama.cpp build"). An unknown build is too old for a family with a requirement.
+func (f Family) BuildTooOld(build int) (need int, have string, old bool) {
+	need = Families[f].MinLlamaBuild
+	have = "an unknown llama.cpp build"
+	if build > 0 {
+		have = fmt.Sprintf("llama.cpp b%d", build)
+	}
+	return need, have, need > 0 && build < need
+}
+
 // TierForTotal is the default family's tier for a card with totalMiB of memory: the largest tier
 // whose MinTotalMiB it reaches, or false when the card is too small for any.
 func TierForTotal(totalMiB int) (Tier, bool) { return TierForTotalIn(FamilyQwen, totalMiB) }

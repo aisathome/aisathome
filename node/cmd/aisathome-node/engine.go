@@ -104,12 +104,8 @@ func engineSettings(cfg *node.Config, layout node.Layout, exeDir string) (*setup
 			return nil, fmt.Errorf("engine.model_family %s: GPU %d (%s) has %d MiB free; the %s tier needs %d MiB free. Close programs that use the GPU",
 				fam, g.Index, g.Name, g.FreeMiB, tier.Name, tier.MinFreeMiB)
 		}
-		if need := setup.Families[fam].MinLlamaBuild; need > 0 {
-			if build := llamaBuild(ec, exe); build < need {
-				have := "an unknown llama.cpp build"
-				if build > 0 {
-					have = fmt.Sprintf("llama.cpp b%d", build)
-				}
+		if setup.Families[fam].MinLlamaBuild > 0 {
+			if need, have, old := fam.BuildTooOld(llamaBuild(ec, exe)); old {
 				return nil, fmt.Errorf("engine.model_family %s needs llama.cpp b%d or newer; the engine %s is %s. Fetch one (go run ./node/packaging/windows/fetch-llama -build muse-linux-cuda -out DIR) and set engine.llama_server to its llama-server",
 					fam, need, exe, have)
 			}

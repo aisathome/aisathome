@@ -21,7 +21,14 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
   extra hash after a harmless chmod or hard link;
 - picks its tier (`--tier auto` in `job.xml`): the tier whose model file the task brought (each
   tier has its own file, `node/setup` Tiers: UD-Q3_K_XL for the standard tier, UD-IQ4_XS for the
-  big one);
+  big one). A tier of another model family (`muse-small`, `muse-std`, `muse-big`) is taken by its
+  name (`--tier muse-big`) or its file, and brings that family's settings: its model name and role
+  (`agent-muse`), its context and KV type. Such a family may need a newer llama.cpp than the
+  engine bundle's (`min_llama_build` in `tiers.json`): a bundle whose `BUILD-INFO` names an older
+  release, or none, ends the task with `engine` before the model is hashed. A tier with its own
+  drafter (`muse-big`: DFlash) needs the drafter file too (`--drafter`, from `job.xml`:
+  `boinc_resolve(drafter.gguf)`, a second sticky file of the work unit), checked against its pinned
+  SHA-256 like the model and readable in the engine's sandbox; a tier without one ignores it;
 - checks the card as the engine sees it: `llama-server --list-devices` with the task's
   environment, so on the GPU the client assigned (`CUDA_VISIBLE_DEVICES=$GPU_DEVICE_NUM`). It
   refuses a card smaller than the tier (the big tier's file on a 16 GB card) or one with less free
@@ -83,6 +90,13 @@ BOINC's stock `wrapper` is the app's main program. It reads `job.xml` and runs o
     listing cannot run there at all (the sandbox, a timeout), with the reason `sandbox` and the
     error. The stock wrapper reports any failing exit as its own (195), so the reason is told
     apart in the pilot's log (stderr) and `summary.json`, not by the result's exit status.
+    When a listing, in the sandbox or before it, gives no usable GPU, the log has one `gpu listing`
+    line before the error that says why, as far as the public result page may: the backend, the
+    kinds of devices listed and how many, the backends the engine loaded, the form of the device
+    the client assigned (`index 0`), on Windows whether the engine's and the driver's libraries
+    are in place, and up to four of the engine's own lines that a fixed list knows (CUDA's start
+    error, a library that did not load), with every file cut to its name. Every other line of the
+    engine is only counted (`withheld`); all of them stay in `engine.log`.
   - **By hand:** a `--llama-server` given by hand (not the bundle) may run only that program and a
     `lib/` beside its `bin/`.
   - **Tested** with the pinned build (b12774) on an RTX 4090 under Landlock ABI 1 (Linux 5.15),
