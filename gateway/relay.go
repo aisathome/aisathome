@@ -531,23 +531,38 @@ func (rl *relay) delivered(data []byte) {
 	}
 }
 
-// block stops an answer a guard flagged: nothing more of it reaches the client, and the
-// node gets no requests until the operator clears it, unless the hit is an official installer
-// (internal/guard/official.go), which stops the answer only. Unlike fail it records the attempt even
-// without output, as blocked and with the rule.
+// block stops an answer a guard flagged: nothing more of it reaches the client, and the node
+// is dealt with by guardStopped. Unlike fail it records the attempt even without output, as blocked
+// and with the rule.
 func (rl *relay) block(hit guard.Hit) error {
 	rl.stop()
 	rl.flag = hit.Rule
 	rl.record(outcomeBlocked, protocol.Usage{CompletionTokens: rl.relayed}, true)
-	if hit.Official {
-		rl.g.log.Warn("guard stopped a node's answer running an official installer; node not held", "node", rl.n.id,
-			"operator", rl.n.operator, "rule", hit.Rule, "reason", hit.Why, "req", rl.reqID)
-		rl.g.glog.add(guardEvent(rl.n, hit, rl.reqID, GuardStopped, time.Now().UTC()))
-	} else {
-		rl.g.holdNode(rl.n, hit, rl.reqID)
-	}
+	guardStopped(rl.g, rl.n, hit, rl.reqID)
 	rl.sseError(map[string]any{"message": "the answer was stopped by a safety check"})
 	return &guard.Error{Rule: hit.Rule}
+}
+
+// guardStopped deals with the node whose answer a guard stopped (relay.block). With guard_hold
+// "hold" the node gets no requests until the operator clears it (holdNode: and its pilot's credit is
+// withheld and its connector host held), unless the hit is an official installer
+// (internal/guard/official.go), which stops the answer only. With guard_hold "observe" (the default)
+// no node is held: a requester's own task can ask for the very file search or download a rule
+// matches, and the hold then falls on an honest node. The guard log records that it would have been
+// held (GuardObserved), with the evidence, for the ops page.
+func guardStopped(g *Gateway, n *nodeConn, hit guard.Hit, reqID string) {
+	switch {
+	case hit.Official:
+		g.log.Warn("guard stopped a node's answer running an official installer; node not held", "node", n.id,
+			"operator", n.operator, "rule", hit.Rule, "reason", hit.Why, "req", reqID)
+		g.glog.add(guardEvent(n, hit, reqID, GuardStopped, time.Now().UTC()))
+	case g.cfg.GuardHold != GuardHoldHold: // "" in a gateway made without New: observe too
+		g.log.Warn("guard stopped a node's answer; node not held (guard_hold observe)", "node", n.id,
+			"operator", n.operator, "rule", hit.Rule, "reason", hit.Why, "req", reqID)
+		g.glog.add(guardEvent(n, hit, reqID, GuardObserved, time.Now().UTC()))
+	default:
+		g.holdNode(n, hit, reqID)
+	}
 }
 
 // noteFlag keeps a flag-only rule (an unknown address, in tool calls or text: logged, not

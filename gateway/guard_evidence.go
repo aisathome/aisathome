@@ -49,7 +49,7 @@ type GuardEvent struct {
 	Req      string    `json:"req"`
 	Rule     string    `json:"rule"`
 	Reason   string    `json:"reason,omitempty"`
-	Action   string    `json:"action"` // GuardHeld, GuardStopped or GuardFlagged
+	Action   string    `json:"action"` // GuardHeld, GuardStopped, GuardObserved or GuardFlagged
 	GuardEvidence
 }
 
@@ -58,7 +58,26 @@ const (
 	GuardHeld    = "held"    // the answer was stopped and the node held
 	GuardStopped = "stopped" // the answer was stopped, the node not held (an official installer)
 	GuardFlagged = "flagged" // the answer went out; the event is only recorded
+	// GuardObserved: the answer was stopped; the node would have been held, but guard_hold is observe.
+	GuardObserved = "observed"
 )
+
+// Modes of guard_hold (Config.GuardHold).
+const (
+	GuardHoldObserve = "observe" // a guard stop stops the answer only (the default)
+	GuardHoldHold    = "hold"    // a guard stop also holds the node
+)
+
+// guardHoldMode is guard_hold checked, "" read as observe.
+func guardHoldMode(m string) (string, error) {
+	switch m {
+	case "", GuardHoldObserve:
+		return GuardHoldObserve, nil
+	case GuardHoldHold:
+		return m, nil
+	}
+	return "", fmt.Errorf("guard_hold %q: want %q or %q", m, GuardHoldObserve, GuardHoldHold)
+}
 
 const (
 	// EvidenceKeep is how long fragments are kept (GDPR, data minimisation): long enough for an

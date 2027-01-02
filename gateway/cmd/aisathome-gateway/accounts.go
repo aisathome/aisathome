@@ -82,9 +82,10 @@ const accountsUsage = `usage: aisathome-gateway accounts [-config gateway.json |
                        lift a connector's hold on a host or user (BOINC's host or user id): a
                        held pilot holds the machine it ran on for the connector's hold_hours,
                        so that its next pilots do not serve either
-  guard-log [node]     the guards' recent stops, holds and flags (at most 200, of the past 14
-                       days) with what matched: a piece of the node's answer, secrets redacted;
-                       as of the gateway's last save (every 5 s; needs -config with state_dir)
+  guard-log [node]     the guards' recent stops, holds, observed stops (guard_hold observe) and
+                       flags (at most 200, of the past 14 days) with what matched: a piece of the
+                       node's answer, secrets redacted; as of the gateway's last save (every 5 s;
+                       needs -config with state_dir)
   model-check [node]   the model check's result per node (pass, suspect, fail, unknown), with each
                        node's latest checks (KL, confident flips, the secret prompts' ids), and the
                        capacity probe's per node or pilot host (pass, fail, slow, pending: prompt

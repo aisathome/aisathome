@@ -274,6 +274,7 @@ func TestOpsRulesCardEmptyAndModelCheck(t *testing.T) {
 // sees the node, and must raise no held card and no count, the node offline (n-cleared) or back (n-back).
 func TestOpsNeedsAndFlags(t *testing.T) {
 	t.Parallel()
+	at := time.Now()
 	d := opsData{Tab: opsTabNow, CheckMode: VerifyObserve, NodesURL: opsURL(opsTabNodes, ""), ScienceURL: opsURL(opsTabScience, ""),
 		GrowthURL: opsURL(opsTabGrowth, ""), NowURL: opsURL(opsTabNow, ""),
 		Holds: []opsHold{{Node: "n-held", Rule: "file-upload", Reason: "netcat sending a file to a host and port", Since: "03-10 09:14", Ago: "2.0 h ago",
@@ -302,7 +303,7 @@ func TestOpsNeedsAndFlags(t *testing.T) {
 	}
 	connected := map[string]bool{"n-fail": true, "n-suspect": true, "n-held": true, "n-ok": true, "n-cap": true, "n-open": true, "n-fast": true}
 	d.Flags, d.Observed = opsFlags(&d, connected)
-	d.Needs = opsNeeds(&d)
+	d.Needs = opsNeeds(&d, at)
 	d.Tabs = opsTabs(&d)
 	if len(d.Observed) != 1 || d.Observed[0].Node != "n-fast" {
 		t.Fatalf("observed %+v, want n-fast alone (n-left is gone, n-ok failed nothing)", d.Observed)
@@ -411,7 +412,7 @@ func TestOpsNeedsAndFlags(t *testing.T) {
 	// Failed answer checks alone: nothing needs the operator and no tab counts them, but the tab lists them.
 	only := opsData{Tab: opsTabNow, CheckMode: VerifyObserve, Checks: d.Checks}
 	only.Flags, only.Observed = opsFlags(&only, connected)
-	only.Needs = opsNeeds(&only)
+	only.Needs = opsNeeds(&only, at)
 	only.Tabs = opsTabs(&only)
 	if page := render(only); len(only.Observed) != 1 || !strings.Contains(page, "Nothing needs you") || strings.Contains(page, "data-count") {
 		t.Errorf("failed answer checks alone raise a card or a count: %s", page)
@@ -423,7 +424,7 @@ func TestOpsNeedsAndFlags(t *testing.T) {
 	}
 	quiet := opsData{Tab: opsTabNow, Checks: []opsCheck{{Node: "n-ok", Answers: 9}}, ModelCheck: &opsModelCheck{Rows: d.ModelCheck.Rows[6:]}}
 	quiet.Flags, quiet.Observed = opsFlags(&quiet, connected)
-	quiet.Needs = opsNeeds(&quiet)
+	quiet.Needs = opsNeeds(&quiet, at)
 	quiet.Tabs = opsTabs(&quiet)
 	if page := render(quiet); !strings.Contains(page, `<p class="card ok">Nothing needs you: no node is held or has a failed check, and there is no warning.</p>`) ||
 		strings.Contains(page, "data-count") || strings.Contains(page, `<li class="card need`) || strings.Contains(page, "Needs you (") {
