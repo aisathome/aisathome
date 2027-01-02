@@ -132,12 +132,21 @@
 		if (busy === 'check') msg('card-msg', 'Checking...');
 		else msg('card-msg', st.card_error, !!st.card_error);
 		$('check').disabled = !!busy;
+		// The model family: shown when the installation can set up more than one.
+		const fams = st.families || [];
+		$('family-box').hidden = fams.length < 2;
+		for (const r of document.querySelectorAll('input[name="family"]')) {
+			r.closest('label').hidden = !fams.includes(r.value);
+			r.checked = r.value === (st.family || 'qwen');
+			r.disabled = !!busy;
+		}
 		$('check').textContent = card ? 'Check again' : 'Check the card';
 		// 2. download
 		const d = st.download || {};
 		const dlOK = cardOK && !!d.complete;
 		step('step-download', dlOK, cardOK);
 		$('model-path').textContent = st.model_path || '';
+		$('model-size').textContent = card && card.model_bytes ? gb(card.model_bytes) : (st.family && st.family !== 'qwen' ? 'its size shows after the card check' : 'about 13-14 GB');
 		const total = d.total || (card && card.model_bytes) || 0;
 		$('download-bar').style.width = total > 0 ? `${Math.min(100, (100 * (d.done || 0)) / total).toFixed(1)}%` : '0';
 		if (busy === 'download') {
@@ -212,6 +221,9 @@
 		refresh();
 	});
 	$('check').addEventListener('click', () => action('/api/setup/check', 'card-msg'));
+	for (const r of document.querySelectorAll('input[name="family"]')) {
+		r.addEventListener('change', () => r.checked && action('/api/setup/family', 'card-msg', { family: r.value }));
+	}
 	$('download').addEventListener('click', () => action('/api/setup/download', 'download-msg'));
 	$('cancel-download').addEventListener('click', () => action('/api/setup/cancel', 'download-msg'));
 	$('speed').addEventListener('click', () => action('/api/setup/speed', 'speed-msg'));

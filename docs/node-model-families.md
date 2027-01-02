@@ -3,7 +3,7 @@
 A node serves one model family. **Qwen** (Qwen3.8 27B) is the default and the network's model:
 every installer, the Windows app and the BOINC pilots serve it, and nothing in this page changes
 them. **Muse** (Muse-Glimmer-1.5-30B) is a second family a developer can run with a node built
-from source, for testing; no installer or BOINC app sets it up yet. A release also builds Muse
+from source, for testing, or choose in the Windows app's setup (below). A release also builds Muse
 bundles (below), which nothing installs yet.
 
 The families and their tiers are data, in `node/setup/tiers.json` (`default_family`, `family`, `roles`,
@@ -39,8 +39,8 @@ release without `tiers.json` (before this) is judged by its `MANIFEST`'s `model`
   7 tokens a step); the node's `speculation` setting must be left out. The other two tiers do not
   speculate.
 - **Engine:** llama.cpp b13681 or newer (the first release with Muse's tool-call parser and all of
-  the DFlash fixes). The node refuses an older or unknown build. On Windows the engine the
-  installer ships is older, so Muse needs `engine.llama_server` there too.
+  the DFlash fixes). The node refuses an older or unknown build. The Windows installer ships
+  it beside Qwen's engine, in `engine-muse\`.
 - **Bundles:** a release builds the Muse family's engine bundles beside Qwen's, with `-muse` after
   the platform: `aisathome-node-bundle-linux-amd64-muse.tar.xz` and `-linux-amd64-muse-cuda-old`
   (llama.cpp built from source by `scripts/build-llama.sh` with `LLAMA_PIN=muse`, the pin
@@ -96,3 +96,17 @@ it checked unless `engine.cuda_device` or `CUDA_VISIBLE_DEVICES` names one. The 
 with `nvidia-smi`, so a Muse node runs on NVIDIA cards only for now (the `muse-*-vulkan` builds
 are pinned for later). The CUDA 12.8 build needs NVIDIA
 driver 570.26 or newer.
+
+## The Windows app (NVIDIA)
+
+The setup page asks which model the node serves: Qwen, selected by default, or Muse. The choice
+comes before the card check, because the tier is the family's: the largest Muse tier the card
+reaches (12, 16 or 24 GB cards). The setup downloads the tier's model, and for `muse-big` its
+drafter, into the models folder under their own file names, so Qwen's `model.gguf` stays as it is,
+checks them by SHA-256, runs the speed test on the Muse engine, and writes `engine.model_family`,
+`engine.tier` and `engine.model` into `node.json`. The agent then runs `engine-muse\llama-server.exe`
+(the engine of a family other than the default has a folder of its own, `engine-<family>`; an
+installation without it is refused with the reason). Running the setup again starts from the
+family `node.json` names; choosing Qwen again writes the Qwen engine as before. The updater keeps
+`node.json`, and each release's installer carries both engines. The Windows app uses CUDA for every
+family.

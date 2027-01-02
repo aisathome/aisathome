@@ -77,7 +77,10 @@ type env struct {
 	dir    string
 	cfg    string
 	model  []byte
+	draft  []byte
 	tier   setup.Tier
+	muse   []setup.Tier // withMuse: the Muse tiers, their files on the test server
+	last   atomic.Pointer[setup.EngineSettings]
 	reload chan bool
 	starts atomic.Int32
 	tps    float64
@@ -86,26 +89,51 @@ type env struct {
 
 // newEnv is a flow over a fake card (16 GB), a tiny pinned "model" on a local TLS server
 // and a fake engine; card is nvidia-smi's CSV line.
-func newEnv(t *testing.T, card string) *env {
-	e := &env{dir: t.TempDir(), model: []byte(strings.Repeat("gguf", 4096)), reload: make(chan bool, 4), tps: 30}
-	sum := sha256.Sum256(e.model)
+func newEnv(t *testing.T, card string) *env { return newEnvFamilies(t, card, false) }
+
+// newEnvFamilies is newEnv, with withMuse the Muse tiers too (each model as the test's, the drafter
+// a file of its own) and a Muse engine, muse-llama-server.
+func newEnvFamilies(t *testing.T, card string, withMuse bool) *env {
+	e := &env{dir: t.TempDir(), model: []byte(strings.Repeat("gguf", 4096)), draft: []byte(strings.Repeat("dflash", 1000)), reload: make(chan bool, 4), tps: 30}
+	sum, dsum := sha256.Sum256(e.model), sha256.Sum256(e.draft)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.ServeContent(w, r, "m.gguf", time.Time{}, strings.NewReader(string(e.model)))
+		b := e.model
+		if strings.Contains(r.URL.Path, "draft") {
+			b = e.draft
+		}
+		http.ServeContent(w, r, "m.gguf", time.Time{}, strings.NewReader(string(b)))
 	}))
 	t.Cleanup(srv.Close)
 	e.tier = setup.Tiers[0]
 	e.tier.Model = setup.Model{URL: srv.URL + "/m.gguf", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(e.model))}
+	e.tier.Family = "" // as a caller's own table may have it: the default family's
+	tiers := []setup.Tier{e.tier}
+	var engines map[setup.Family]string
+	if withMuse {
+		for _, mt := range setup.FamilyTiers(setup.FamilyMuse) {
+			mt.Model = setup.Model{URL: srv.URL + "/" + mt.Name + ".gguf", SHA256: e.tier.Model.SHA256, Size: e.tier.Model.Size}
+			if mt.Draft != nil {
+				d := *mt.Draft
+				d.Model = setup.Model{URL: srv.URL + "/" + mt.Name + "-draft.gguf", SHA256: hex.EncodeToString(dsum[:]), Size: int64(len(e.draft))}
+				mt.Draft = &d
+			}
+			e.muse = append(e.muse, mt)
+		}
+		tiers = append(tiers, e.muse...)
+		engines = map[setup.Family]string{setup.FamilyMuse: "muse-llama-server"}
+	}
 	e.cfg = filepath.Join(e.dir, "node.json")
 	port := freePort(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	e.f = New(ctx, Deps{
 		ConfigPath: e.cfg, StateFile: filepath.Join(e.dir, "setup-state.json"),
-		Model: filepath.Join(e.dir, "models", "model.gguf"), Engine: "llama-server",
-		SMI: smi(card), Driver: setup.WindowsCUDA124, Tiers: []setup.Tier{e.tier},
+		Model: filepath.Join(e.dir, "models", "model.gguf"), Engine: "llama-server", FamilyEngines: engines,
+		SMI: smi(card), Driver: setup.WindowsCUDA124, Tiers: tiers,
 		Download: setup.DownloadOptions{Client: srv.Client(), Reserve: 1, RetryDelay: time.Millisecond},
 		Port:     port,
 		NewEngine: func(s setup.EngineSettings, onExit func(error, time.Duration)) Runner {
+			e.last.Store(&s)
 			return fakeEngine{s: s, tps: e.tps, fail: e.fail, onExit: onExit, starts: &e.starts}
 		},
 		Ready:  5 * time.Second,
@@ -156,6 +184,9 @@ func TestSetupFlow(t *testing.T) {
 	if !st.Speed.Passed || st.Speed.TPS != 30 || st.Speed.Error != "" {
 		t.Fatalf("speed %+v", st.Speed)
 	}
+	if s := e.last.Load(); s == nil || s.Exe != "llama-server" || s.Model != e.f.d.Model {
+		t.Fatalf("speed test engine %+v", s)
+	}
 	for _, bad := range []string{"", "secret", "nt-n-0000000a.se cret", "nt-xyz.abc"} {
 		if err := e.f.Start(bad, ""); err == nil {
 			t.Errorf("token %q accepted", bad)
@@ -180,7 +211,7 @@ func TestSetupFlow(t *testing.T) {
 		cfg["preset"] != "keep me" || cfg["upstream"] != nil || cfg["models"] != nil {
 		t.Fatalf("node.json %s", b)
 	}
-	if eng, _ := cfg["engine"].(map[string]any); eng["tier"] != "standard" || eng["cuda_device"] != nil {
+	if eng, _ := cfg["engine"].(map[string]any); eng["tier"] != "standard" || eng["cuda_device"] != nil || len(eng) != 1 {
 		t.Fatalf("engine %v", cfg["engine"])
 	}
 	st = e.f.State()
@@ -203,6 +234,132 @@ func TestSetupFlow(t *testing.T) {
 	if !strings.Contains(string(b), `"nt-n-0000000b.other"`) || !strings.Contains(string(b), `"tier": "standard"`) ||
 		!strings.Contains(string(b), `"token_gateway": "`+DefaultGatewayURL+`"`) {
 		t.Fatalf("after the token change: %s", b)
+	}
+}
+
+// The Muse family, chosen in the setup: the card's Muse tier (a 24 GB card: muse-big, with its
+// drafter), the model and the drafter downloaded beside the default family's model under their own
+// names, the speed test on the Muse engine with the drafter, and node.json naming the family and the
+// model. A setup run again starts from the family node.json serves.
+func TestSetupMuseFamily(t *testing.T) {
+	e := newEnvFamilies(t, "0, GPU-4090, NVIDIA GeForce RTX 4090, 24564, 23000, 566.36, 8.9\n", true)
+	st := e.f.State()
+	if st.Family != "qwen" || strings.Join(st.Families, ",") != "qwen,muse" {
+		t.Fatalf("fresh: family %q of %q", st.Family, st.Families)
+	}
+	for _, bad := range []string{"llama", "MUSE2"} {
+		if err := e.f.ChooseFamily(bad); err == nil {
+			t.Errorf("family %q accepted", bad)
+		}
+	}
+	// A Qwen check first; choosing Muse clears it.
+	if st = e.step(t, e.f.CheckCard); st.Card.Tier != "standard" {
+		t.Fatalf("qwen card %+v", st.Card)
+	}
+	if err := e.f.ChooseFamily("Muse"); err != nil {
+		t.Fatal(err)
+	}
+	if st = e.f.State(); st.Family != "muse" || st.Card != nil || st.Download != (Progress{}) {
+		t.Fatalf("after the choice: %+v", st)
+	}
+	if err := e.f.Download(); err == nil {
+		t.Fatal("download before the Muse card check")
+	}
+	st = e.step(t, e.f.CheckCard)
+	big := e.muse[len(e.muse)-1]
+	if st.CardError != "" || st.Card.Tier != "muse-big" || st.Card.Model != big.Alias || st.Card.Size != int64(len(e.model)+len(e.draft)) {
+		t.Fatalf("muse card %+v %q", st.Card, st.CardError)
+	}
+	models := filepath.Dir(e.f.d.Model)
+	model, draft := filepath.Join(models, "muse-big.gguf"), filepath.Join(models, "muse-big-draft.gguf")
+	if st.ModelPath != model {
+		t.Errorf("model path %q", st.ModelPath)
+	}
+	st = e.step(t, e.f.Download)
+	if !st.Download.Complete || st.Download.Total != int64(len(e.model)+len(e.draft)) {
+		t.Fatalf("download %+v", st.Download)
+	}
+	if b, _ := os.ReadFile(model); string(b) != string(e.model) {
+		t.Error("muse model not in place")
+	}
+	if b, _ := os.ReadFile(draft); string(b) != string(e.draft) {
+		t.Error("drafter not in place")
+	}
+	if _, err := os.Stat(e.f.d.Model); err == nil {
+		t.Error("the default family's model file was written")
+	}
+	st = e.step(t, e.f.SpeedTest)
+	s := e.last.Load()
+	if !st.Speed.Passed || s == nil || s.Exe != "muse-llama-server" || s.Model != model || s.Draft != draft || s.SpecType != "draft-dflash" || s.Alias != big.Alias {
+		t.Fatalf("speed %+v, engine %+v", st.Speed, s)
+	}
+	if err := e.f.Start("nt-n-0000000a.secret", ""); err != nil {
+		t.Fatal(err)
+	}
+	<-e.reload
+	var cfg struct {
+		Engine map[string]any `json:"engine"`
+	}
+	b, _ := os.ReadFile(e.cfg)
+	if err := json.Unmarshal(b, &cfg); err != nil || cfg.Engine["tier"] != "muse-big" || cfg.Engine["model_family"] != "muse" || cfg.Engine["model"] != model || len(cfg.Engine) != 3 {
+		t.Fatalf("node.json %s", b)
+	}
+	if !Configured(e.cfg, e.f.d.Model) {
+		t.Error("not configured")
+	}
+	// Run again: the flow starts from Muse; choosing Qwen back writes a plain Qwen engine.
+	e2 := New(context.Background(), e.f.d, "setup")
+	if st := e2.State(); st.Family != "muse" {
+		t.Errorf("setup again: family %q", st.Family)
+	}
+	if err := e2.ChooseFamily("qwen"); err != nil {
+		t.Fatal(err)
+	}
+	for _, do := range []func() error{e2.CheckCard, e2.Download, e2.SpeedTest} {
+		if err := do(); err != nil {
+			t.Fatal(err)
+		}
+		e2.Wait()
+	}
+	if err := e2.Start("nt-n-0000000a.secret", ""); err != nil {
+		t.Fatal(err)
+	}
+	<-e.reload
+	cfg.Engine = nil
+	b, _ = os.ReadFile(e.cfg)
+	if err := json.Unmarshal(b, &cfg); err != nil || cfg.Engine["tier"] != "standard" || len(cfg.Engine) != 1 {
+		t.Fatalf("back to qwen: node.json %s", b)
+	}
+}
+
+// A 12 GB card is below every Qwen tier but takes Muse's smallest; a card below Muse's too is refused
+// with the family's own minimum. Without a Muse engine the family cannot be chosen.
+func TestSetupMuseCards(t *testing.T) {
+	const card3060 = "0, GPU-x, RTX 3060, 12288, 12000, 566.36, 8.6\n"
+	e := newEnvFamilies(t, card3060, true)
+	if st := e.step(t, e.f.CheckCard); !strings.Contains(st.CardError, "16 GB or more") {
+		t.Errorf("qwen on 12 GB: %q", st.CardError)
+	}
+	if err := e.f.ChooseFamily("muse"); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.step(t, e.f.CheckCard); st.CardError != "" || st.Card.Tier != "muse-small" {
+		t.Errorf("muse on 12 GB: %+v %q", st.Card, st.CardError)
+	}
+	e = newEnvFamilies(t, "0, GPU-x, RTX 3050, 8192, 8000, 566.36, 8.6\n", true)
+	e.f.ChooseFamily("muse")
+	if st := e.step(t, e.f.CheckCard); !strings.Contains(st.CardError, "the muse model family needs a card with at least 11500 MiB") {
+		t.Errorf("muse on 8 GB: %q", st.CardError)
+	}
+	e = newEnv(t, card3060)
+	if st := e.f.State(); strings.Join(st.Families, ",") != "qwen" {
+		t.Errorf("families without a Muse engine: %q", st.Families)
+	}
+	if err := e.f.ChooseFamily("muse"); err == nil {
+		t.Error("muse chosen without its engine")
+	}
+	if err := e.f.ChooseFamily(""); err != nil {
+		t.Errorf("default family: %v", err)
 	}
 }
 

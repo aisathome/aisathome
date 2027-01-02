@@ -154,11 +154,36 @@ func TestEngineMuseFamily(t *testing.T) {
 	}
 	cardErr = nil
 
-	// Windows: the engine beside the agent is the installer's pinned release, too old for Muse.
+	// The default engine of a family with a folder of its own (the Windows installer's engine-muse): the
+	// agent runs it, not the default family's engine.
+	famLayout := node.LinuxLayout
+	famLayout.EngineProgram, famLayout.FamilyEngineDir = `engine\llama-server.exe`, "engine-"
+	museExe := filepath.Join(dir, famLayout.EngineProgramFor("muse"))
 	if runtime.GOOS == "windows" {
+		// There the build is the installer's pin for the family (b13681), read without running it; an
+		// installation without the folder (an older installer) is refused with what to do.
+		engineBuild = func(string) int { t.Error("engineBuild called for the installer's engine"); return 0 }
 		cfg := node.Config{Engine: &node.EngineConfig{ModelFamily: "muse", Model: model}}
-		if _, err := engineSettings(&cfg, winLayout, dir); err == nil || !strings.Contains(err.Error(), "needs llama.cpp b13681") {
-			t.Errorf("windows default engine: %v", err)
+		if _, err := engineSettings(&cfg, famLayout, dir); err == nil || !strings.Contains(err.Error(), "has no engine for it") {
+			t.Errorf("windows without the Muse engine: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Dir(museExe), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(museExe, []byte("exe"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg = node.Config{Engine: &node.EngineConfig{ModelFamily: "muse", Model: model}}
+	if es, err := engineSettings(&cfg, famLayout, dir); err != nil || es.Exe != museExe {
+		t.Errorf("the family's own engine: %v %+v", err, es)
+	}
+	if runtime.GOOS == "windows" {
+		if got := llamaBuild(&node.EngineConfig{ModelFamily: "muse"}, museExe); got != 13681 {
+			t.Errorf("windows muse build %d", got)
+		}
+		if got := llamaBuild(&node.EngineConfig{}, "x"); got != 12774 {
+			t.Errorf("windows qwen build %d", got)
 		}
 	}
 }

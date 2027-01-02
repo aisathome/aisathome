@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -47,13 +48,16 @@ type Runner interface {
 type Deps struct {
 	ConfigPath string // node.json, written at Start
 	StateFile  string // the flow's last state, for `aisathome-node diagnose` ("" = not kept)
-	Model      string // where the model goes (node.WindowsLayout().Model)
-	Engine     string // the llama-server program
-	Port       int    // the engine's port; default setup.EnginePort (node.json's engine.port)
-	SMI        setup.SMI
-	Driver     setup.DriverReq
-	Tiers      []setup.Tier // default setup.Tiers
-	Download   setup.DownloadOptions
+	Model      string // where the default family's model goes (node.WindowsLayout().Model); other families' files go beside it under their own names
+	Engine     string // the llama-server program of the default family
+	// FamilyEngines is the llama-server program of each other family this installation ships an engine
+	// for (node.Layout.EngineProgramFor); a family without one cannot be chosen.
+	FamilyEngines map[setup.Family]string
+	Port          int // the engine's port; default setup.EnginePort (node.json's engine.port)
+	SMI           setup.SMI
+	Driver        setup.DriverReq
+	Tiers         []setup.Tier // every family's; default setup.AllTiers (a tier without a family is the default's)
+	Download      setup.DownloadOptions
 	// NewEngine runs the tier's engine for the speed test; onExit reports that it ended on its
 	// own (it did not load).
 	NewEngine func(s setup.EngineSettings, onExit func(error, time.Duration)) Runner
@@ -149,6 +153,8 @@ type Speed struct {
 type State struct {
 	Mode       string    `json:"mode"`       // "setup" (the agent waits for the setup) or "run"
 	Configured bool      `json:"configured"` // node.json has a token and the engine's model exists
+	Family     string    `json:"family"`     // the model family the setup sets up (ChooseFamily)
+	Families   []string  `json:"families"`   // the families this installation can set up, the default first
 	Busy       string    `json:"busy,omitempty"`
 	Card       *Card     `json:"card,omitempty"`
 	CardError  string    `json:"card_error,omitempty"`
@@ -180,6 +186,7 @@ type Flow struct {
 
 	mu         sync.Mutex
 	st         State
+	fam        setup.Family
 	tier       setup.Tier
 	cancel     context.CancelFunc // the running step's
 	linkCancel context.CancelFunc // the waiting link's
@@ -191,7 +198,7 @@ type Flow struct {
 // New returns the flow; ctx bounds every step (the agent's life). mode is "setup" or "run".
 func New(ctx context.Context, d Deps, mode string) *Flow {
 	if d.Tiers == nil {
-		d.Tiers = setup.Tiers
+		d.Tiers = setup.AllTiers
 	}
 	if d.MinTPS == 0 {
 		d.MinTPS = setup.MinDecodeTPS
@@ -226,10 +233,133 @@ func New(ctx context.Context, d Deps, mode string) *Flow {
 		smi := d.SMI
 		d.LinkInfo = func(ctx context.Context) protocol.LinkInfo { return accountlink.LocalInfo(ctx, smi) }
 	}
-	f := &Flow{d: d, ctx: ctx}
+	f := &Flow{d: d, ctx: ctx, fam: setup.FamilyQwen}
 	f.st = State{Mode: mode, ModelPath: d.Model, Speed: Speed{MinTPS: d.MinTPS}}
+	for _, fam := range f.families() {
+		f.st.Families = append(f.st.Families, string(fam))
+	}
+	// A setup run again starts from the family node.json serves.
+	if cfg, err := readConfig(d.ConfigPath); err == nil && cfg.Engine != nil {
+		if fam, err := setup.NormFamily(cfg.Engine.ModelFamily); err == nil && f.canServe(fam) {
+			f.fam = fam
+		}
+	}
+	f.st.Family = string(f.fam)
 	f.refreshConfig()
 	return f
+}
+
+// families is the families the setup can set up: the default, then each other with tiers and an engine.
+func (f *Flow) families() []setup.Family {
+	var out []setup.Family
+	fams := []setup.Family{setup.FamilyQwen}
+	for _, t := range f.d.Tiers {
+		fams = append(fams, t.Family)
+	}
+	for _, fam := range fams {
+		if fam != "" && !slices.Contains(out, fam) && f.canServe(fam) {
+			out = append(out, fam)
+		}
+	}
+	return out
+}
+
+// canServe: the flow has tiers of family fam and an engine for them.
+func (f *Flow) canServe(fam setup.Family) bool {
+	return len(familyTiers(f.d.Tiers, fam)) > 0 && f.engineFor(fam) != ""
+}
+
+// engineFor is family fam's llama-server program ("" = none).
+func (f *Flow) engineFor(fam setup.Family) string {
+	if fam == "" || fam == setup.FamilyQwen { // a tier without a family is the default's
+		return f.d.Engine
+	}
+	return f.d.FamilyEngines[fam]
+}
+
+// familyTiers is the tiers of family fam in tiers (a tier without a family is the default's).
+func familyTiers(tiers []setup.Tier, fam setup.Family) []setup.Tier {
+	var out []setup.Tier
+	for _, t := range tiers {
+		if t.Family == fam || (t.Family == "" && fam == setup.FamilyQwen) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// tierFor is the largest of tiers whose MinTotalMiB a card of totalMiB reaches, or false. It reads only
+// the card's memory, whatever the card's maker or the engine's backend.
+func tierFor(tiers []setup.Tier, totalMiB int) (setup.Tier, bool) {
+	var best setup.Tier
+	ok := false
+	for _, t := range tiers {
+		if totalMiB >= t.MinTotalMiB && (!ok || t.MinTotalMiB > best.MinTotalMiB) {
+			best, ok = t, true
+		}
+	}
+	return best, ok
+}
+
+// modelPath is where tier t's model goes: the default family's at Deps.Model, as always; another
+// family's beside it under the file's own name, so that choosing it never overwrites the model a
+// configured node runs.
+func (f *Flow) modelPath(t setup.Tier) string {
+	if t.Family == "" || t.Family == setup.FamilyQwen {
+		return f.d.Model
+	}
+	return filepath.Join(filepath.Dir(f.d.Model), t.Model.File())
+}
+
+// tierFiles is what tier t downloads, with where each goes: the model, then its drafter if it has
+// one (beside the model, where Tier.Engine looks for it).
+func (f *Flow) tierFiles(t setup.Tier) (files []setup.Model, paths []string) {
+	m := f.modelPath(t)
+	files, paths = []setup.Model{t.Model}, []string{m}
+	if t.Draft != nil {
+		files = append(files, t.Draft.Model)
+		paths = append(paths, filepath.Join(filepath.Dir(m), t.Draft.Model.File()))
+	}
+	return files, paths
+}
+
+// tierBytes is the size of everything tier t downloads.
+func tierBytes(t setup.Tier) int64 {
+	n := t.Model.Size
+	if t.Draft != nil {
+		n += t.Draft.Model.Size
+	}
+	return n
+}
+
+// ChooseFamily sets the model family the setup sets up ("" or "qwen", the default, or another family
+// this installation has an engine for). Choosing another family clears the card check and what
+// followed it: the card's tier, download and speed test are the family's own.
+func (f *Flow) ChooseFamily(name string) error {
+	fam, err := setup.NormFamily(name)
+	if err != nil {
+		return err
+	}
+	if !f.canServe(fam) {
+		return fmt.Errorf("this installation cannot set up the %s model family", fam)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.st.Busy != "" {
+		return ErrBusy
+	}
+	if f.st.Mode != "setup" {
+		return errors.New("the node runs; choose \"Run the setup again\" first (it stops the node)")
+	}
+	if fam == f.fam {
+		return nil
+	}
+	f.fam, f.st.Family = fam, string(fam)
+	f.st.Card, f.tier, f.st.CardError = nil, setup.Tier{}, ""
+	f.st.Download, f.st.Speed = Progress{}, Speed{MinTPS: f.d.MinTPS}
+	f.st.ModelPath, f.st.Message = f.d.Model, ""
+	f.changedLocked()
+	return nil
 }
 
 // Configured reports whether node.json is complete: the agent can run without the setup.
@@ -387,13 +517,16 @@ func (f *Flow) checkCard(ctx context.Context) (*Card, setup.Tier, error) {
 	if err != nil {
 		return nil, setup.Tier{}, err
 	}
-	c, err := chooseCard(gpus, f.d.Tiers)
+	f.mu.Lock()
+	fam := f.fam
+	f.mu.Unlock()
+	c, err := chooseCard(gpus, familyTiers(f.d.Tiers, fam), fam)
 	card := &Card{Index: c.Index, Name: c.Name, TotalMiB: c.TotalMiB, FreeMiB: c.FreeMiB, Driver: c.Driver,
 		Cap: c.Cap, Several: c.Several, uuid: c.UUID}
 	if err != nil {
 		return card, setup.Tier{}, err
 	}
-	card.Tier, card.TierText, card.Model, card.Size = c.Tier.Name, c.Tier.Text(), c.Tier.Alias, c.Tier.Model.Size
+	card.Tier, card.TierText, card.Model, card.Size = c.Tier.Name, c.Tier.Text(), c.Tier.Alias, tierBytes(c.Tier)
 	if err := setup.CheckDriver(c.GPU, f.d.Driver); err != nil {
 		return card, c.Tier, err
 	}
@@ -403,21 +536,25 @@ func (f *Flow) checkCard(ctx context.Context) (*Card, setup.Tier, error) {
 	return card, c.Tier, nil
 }
 
-// chooseCard is setup.ChooseCard over tiers (tests use their own table).
-func chooseCard(gpus []setup.GPU, tiers []setup.Tier) (setup.Choice, error) {
+// chooseCard is setup.ChooseCard over tiers, family fam's (tests use their own table).
+func chooseCard(gpus []setup.GPU, tiers []setup.Tier, fam setup.Family) (setup.Choice, error) {
 	c, err := setup.ChooseCard(gpus, nil)
 	if err != nil && c.TotalMiB == 0 {
 		return c, err
 	}
-	var best setup.Tier
-	ok := false
-	for _, t := range tiers {
-		if c.TotalMiB >= t.MinTotalMiB && (!ok || t.MinTotalMiB > best.MinTotalMiB) {
-			best, ok = t, true
-		}
-	}
+	best, ok := tierFor(tiers, c.TotalMiB)
 	if !ok {
-		return c, setup.TooSmall(c.GPU)
+		if fam == setup.FamilyQwen || len(tiers) == 0 {
+			return c, setup.TooSmall(c.GPU)
+		}
+		small := tiers[0]
+		for _, t := range tiers {
+			if t.MinTotalMiB < small.MinTotalMiB {
+				small = t
+			}
+		}
+		return c, fmt.Errorf("GPU %d (%s) has %d MiB of memory; the %s model family needs a card with at least %d MiB (its smallest tier, %s)",
+			c.Index, c.Name, c.TotalMiB, fam, small.MinTotalMiB, small.Name)
 	}
 	c.Tier = best
 	return c, nil
@@ -431,10 +568,18 @@ func (f *Flow) checkModel() {
 	if f.st.Card == nil || f.tier.Name == "" {
 		return
 	}
-	fi, err := os.Stat(f.d.Model)
-	f.st.Download = Progress{Total: f.tier.Model.Size}
-	if err == nil && fi.Size() == f.tier.Model.Size {
-		f.st.Download.Done = f.tier.Model.Size
+	files, paths := f.tierFiles(f.tier)
+	total := tierBytes(f.tier)
+	f.st.ModelPath = paths[0]
+	f.st.Download = Progress{Total: total}
+	all := true
+	for i, m := range files {
+		if fi, err := os.Stat(paths[i]); err != nil || fi.Size() != m.Size {
+			all = false
+		}
+	}
+	if all {
+		f.st.Download.Done = total
 	}
 	f.changedLocked()
 }
@@ -450,7 +595,8 @@ func (f *Flow) readyTier() (setup.Tier, *Card, error) {
 	return f.tier, &c, nil
 }
 
-// Download fetches the tier's model (resumed from its .part, SHA-256 checked) with progress.
+// Download fetches the tier's model and its drafter, if it has one (each resumed from its .part and
+// SHA-256 checked), with progress over both.
 func (f *Flow) Download() error {
 	tier, _, err := f.readyTier()
 	if err != nil {
@@ -461,25 +607,34 @@ func (f *Flow) Download() error {
 		return err
 	}
 	go func() {
+		files, paths := f.tierFiles(tier)
+		all := tierBytes(tier)
+		var before int64 // the bytes of the files already fetched
 		o := f.d.Download
-		o.Progress = func(done, total int64) {
+		o.Progress = func(done, _ int64) {
 			f.mu.Lock()
-			f.st.Download = Progress{Done: done, Total: total}
+			f.st.Download = Progress{Done: before + done, Total: all}
 			f.mu.Unlock()
 		}
-		o.HashProgress = func(done, total int64) {
+		o.HashProgress = func(done, _ int64) {
 			f.mu.Lock()
-			f.st.Download = Progress{Done: done, Total: total, Checking: true}
+			f.st.Download = Progress{Done: before + done, Total: all, Checking: true}
 			f.mu.Unlock()
 		}
 		f.mu.Lock()
-		f.st.Download = Progress{Total: tier.Model.Size}
+		f.st.Download = Progress{Total: all}
 		f.mu.Unlock()
-		err := setup.Download(ctx, tier.Model, f.d.Model, o)
+		var err error
+		for i, m := range files {
+			if err = setup.Download(ctx, m, paths[i], o); err != nil {
+				break
+			}
+			before += m.Size
+		}
 		f.mu.Lock()
 		switch {
 		case err == nil:
-			f.st.Download = Progress{Done: tier.Model.Size, Total: tier.Model.Size, Complete: true}
+			f.st.Download = Progress{Done: all, Total: all, Complete: true}
 		case ctx.Err() != nil:
 			f.st.Download.Checking = false
 			f.st.Download.Error = "cancelled; the downloaded part is kept and the download continues from it"
@@ -546,7 +701,7 @@ func (f *Flow) phase(p string) {
 }
 
 func (f *Flow) speedTest(ctx context.Context, tier setup.Tier, card *Card) (Speed, error) {
-	s := tier.Engine(f.d.Engine, f.d.Model)
+	s := tier.Engine(f.engineFor(tier.Family), f.modelPath(tier))
 	if f.d.Port != 0 {
 		s.Port = f.d.Port
 	}
@@ -685,6 +840,11 @@ func (f *Flow) Start(token, gateway string) error {
 		return errors.New("run the speed test first")
 	}
 	eng := map[string]any{"tier": tier.Name}
+	if tier.Family != "" && tier.Family != setup.FamilyQwen {
+		// Another family: the agent takes its tiers, its engine (node.Layout.EngineProgramFor) and
+		// the model where the setup put it; the drafter is beside it, where the agent looks.
+		eng["model_family"], eng["model"] = string(tier.Family), f.modelPath(tier)
+	}
 	if card.Several {
 		eng["cuda_device"] = card.uuid
 	}
@@ -692,7 +852,7 @@ func (f *Flow) Start(token, gateway string) error {
 		"upstream", "models"); err != nil {
 		return err
 	}
-	f.d.Log.Info("setup: node.json written; starting the node", "node", id, "tier", tier.Name, "gateway", gw)
+	f.d.Log.Info("setup: node.json written; starting the node", "node", id, "family", tier.Family, "tier", tier.Name, "gateway", gw)
 	f.leave()
 	return nil
 }

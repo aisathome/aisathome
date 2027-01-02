@@ -53,7 +53,7 @@ var builds = map[string]setup.LlamaBuild{
 	"windows-vulkan": setup.WindowsVulkanLlama,
 	"linux-vulkan":   setup.LinuxVulkanLlama,
 	// The Muse model family's engine (llama.cpp b13681), for a node whose engine.model_family is
-	// muse; no installer ships these yet.
+	// muse; the Windows installer ships muse-windows-cuda, the engine bundles the others.
 	"muse-linux-cuda":     setup.MuseLinuxLlama,
 	"muse-windows-cuda":   setup.MuseWindowsLlama,
 	"muse-linux-vulkan":   setup.MuseLinuxVulkanLlama,

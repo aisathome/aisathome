@@ -25,6 +25,10 @@ type Layout struct {
 	EngineProgram string
 	Model         string
 	EngineLogFile string
+	// FamilyEngineDir, when set, is where the engine of a model family other than the default is:
+	// the folder of this name with the family's name after it, beside EngineProgram's
+	// (EngineProgramFor). Empty: every family runs EngineProgram.
+	FamilyEngineDir string
 	// Setup: the agent runs without a complete config and serves the setup page (/setup) until
 	// the volunteer has set it up (package setupflow); SetupStateFile keeps the setup's last
 	// state for `aisathome-node diagnose`. Linux: the installer sets the node up instead.
@@ -63,11 +67,13 @@ func WindowsLayout(getenv func(string) string) Layout {
 		LogFile:      winJoin(d, "logs", "node.log"),
 		// The program in the installer's engine folder beside the agent (Program Files); the
 		// model with the data, which the service account may write (the setup downloads it there).
-		EngineProgram:  `engine\llama-server.exe`,
-		Model:          winJoin(d, "models", "model.gguf"),
-		EngineLogFile:  winJoin(d, "logs", "engine.log"),
-		Setup:          true,
-		SetupStateFile: winJoin(d, "setup-state.json"),
+		EngineProgram: `engine\llama-server.exe`,
+		// Another family's engine: engine-muse\llama-server.exe (the installer's folders).
+		FamilyEngineDir: "engine-",
+		Model:           winJoin(d, "models", "model.gguf"),
+		EngineLogFile:   winJoin(d, "logs", "engine.log"),
+		Setup:           true,
+		SetupStateFile:  winJoin(d, "setup-state.json"),
 	}
 }
 
@@ -90,4 +96,15 @@ func winJoin(base string, elem ...string) string {
 		s += `\` + strings.Trim(e, `\/`)
 	}
 	return s
+}
+
+// EngineProgramFor is the llama-server program of model family family, relative to the agent's
+// folder: EngineProgram for the default family ("" or "qwen") or without FamilyEngineDir, else the
+// program of the same name in the family's own folder (Windows: engine-muse\llama-server.exe).
+func (l Layout) EngineProgramFor(family string) string {
+	if family == "" || family == "qwen" || l.FamilyEngineDir == "" {
+		return l.EngineProgram
+	}
+	name := l.EngineProgram[strings.LastIndexAny(l.EngineProgram, `\/`)+1:]
+	return l.FamilyEngineDir + family + `\` + name
 }

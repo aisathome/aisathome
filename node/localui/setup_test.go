@@ -29,10 +29,11 @@ func (f *fakeSetup) do(c string) error {
 	f.calls = append(f.calls, c)
 	return nil
 }
-func (f *fakeSetup) CheckCard() error { return f.do("check") }
-func (f *fakeSetup) Download() error  { return f.do("download") }
-func (f *fakeSetup) SpeedTest() error { return setupflow.ErrBusy }
-func (f *fakeSetup) Cancel()          { f.do("cancel") }
+func (f *fakeSetup) CheckCard() error              { return f.do("check") }
+func (f *fakeSetup) ChooseFamily(fam string) error { return f.do("family " + fam) }
+func (f *fakeSetup) Download() error               { return f.do("download") }
+func (f *fakeSetup) SpeedTest() error              { return setupflow.ErrBusy }
+func (f *fakeSetup) Cancel()                       { f.do("cancel") }
 func (f *fakeSetup) Start(token, gw string) error {
 	if _, err := setupflow.CheckToken(token); err != nil {
 		return err
@@ -129,7 +130,7 @@ func TestSetupRedirect(t *testing.T) {
 func TestSetupActions(t *testing.T) {
 	e, fs := newSetupEnv(t, setupflow.State{Mode: "setup", Gateway: setupflow.DefaultGatewayURL})
 	for _, p := range []string{"/api/setup/check", "/api/setup/download", "/api/setup/start", "/api/setup/enter", "/api/stop-engine",
-		"/api/setup/link", "/api/setup/link/cancel", "/api/setup/anonymous"} {
+		"/api/setup/link", "/api/setup/link/cancel", "/api/setup/anonymous", "/api/setup/family"} {
 		if resp := e.req(t, "POST", p, `{}`, nil); resp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("%s without a session: %d", p, resp.StatusCode)
 		}
@@ -140,6 +141,12 @@ func TestSetupActions(t *testing.T) {
 	}
 	if resp := e.req(t, "POST", "/api/setup/check", `{}`, nil, c); resp.StatusCode != 200 {
 		t.Errorf("check: %d %s", resp.StatusCode, body(resp))
+	}
+	if resp := e.req(t, "POST", "/api/setup/family", `{"family":"muse"}`, map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}, c); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("cross-site family: %d", resp.StatusCode)
+	}
+	if resp := e.req(t, "POST", "/api/setup/family", `{"family":"muse"}`, nil, c); resp.StatusCode != 200 || fs.calls[len(fs.calls)-1] != "family muse" {
+		t.Errorf("family: %d %v", resp.StatusCode, fs.calls)
 	}
 	if resp := e.req(t, "POST", "/api/setup/speed", `{}`, nil, c); resp.StatusCode != http.StatusConflict {
 		t.Errorf("busy: %d", resp.StatusCode)
