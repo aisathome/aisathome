@@ -4,7 +4,8 @@
 ; passes:
 ;   /DAppVersion=<version> /DFileVersion=<n.n.n> /DNodeExe=<aisathome-node.exe>
 ;   /DTrayExe=<aisathome-tray.exe> /DOutDir=<dir>
-;   [/DEngineDir=<folder with llama-server.exe and its DLLs>]
+;   [/DEngineDir=<folder with llama-server.exe and its DLLs> /DMuseEngineDir=<the same, Muse's>
+;    /DCudaRuntimeDir=<the CUDA runtime DLLs both share> /DCudaRuntimeFiles=<their names, comma-separated>]
 ; Silent install: setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART. Silent uninstall:
 ; unins000.exe /VERYSILENT /SUPPRESSMSGBOXES, which keeps the data folder; add /PURGEDATA to
 ; delete it too. Setup exits with 10 when the files are installed but the service could not be
@@ -73,12 +74,21 @@ Source: "THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 ; test does not. One folder per engine: {app}\engine is the default model family's, {app}\engine-<family>
 ; another family's (node.Layout.EngineProgramFor); the agent runs the one of the family node.json names.
 ; Another backend's engine goes in a folder of its own beside these.
+; Both CUDA engines pin the same CUDA runtime zip (cudart, cuBLAS; build-installer.ps1 checks it):
+; its files are left out of each engine's entry and come from the one CudaRuntimeDir, which both
+; engine folders get. Setup stores a source file that several entries name only once, so the
+; installer carries the runtime once, and each engine folder still has it beside llama-server.exe.
 #ifdef EngineDir
-Source: "{#EngineDir}\*"; DestDir: "{app}\engine"; Flags: ignoreversion recursesubdirs createallsubdirs
+  #ifndef CudaRuntimeDir
+    #error Define CudaRuntimeDir and CudaRuntimeFiles with EngineDir (build-installer.ps1 does)
+  #endif
+Source: "{#EngineDir}\*"; Excludes: "{#CudaRuntimeFiles}"; DestDir: "{app}\engine"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#CudaRuntimeDir}\*"; DestDir: "{app}\engine"; Flags: ignoreversion
 #endif
 ; The Muse model family's engine (fetch-llama -build muse-windows-cuda: llama.cpp b13681).
 #ifdef MuseEngineDir
-Source: "{#MuseEngineDir}\*"; DestDir: "{app}\engine-muse"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#MuseEngineDir}\*"; Excludes: "{#CudaRuntimeFiles}"; DestDir: "{app}\engine-muse"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#CudaRuntimeDir}\*"; DestDir: "{app}\engine-muse"; Flags: ignoreversion
 #endif
 
 [UninstallDelete]

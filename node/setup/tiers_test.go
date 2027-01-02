@@ -243,6 +243,31 @@ func TestWindowsLlamaPins(t *testing.T) {
 	}
 }
 
+// The Windows installer carries the CUDA runtime DLLs once, for every family's engine
+// (node/packaging/windows/build-installer.ps1), which holds only while each family's CUDA build pins
+// the same runtime zip. A pin that needs another runtime must change the installer first.
+func TestWindowsFamiliesShareCUDARuntime(t *testing.T) {
+	runtime := func(b LlamaBuild) Model {
+		var rt []Model
+		for _, f := range b.Files {
+			if strings.HasPrefix(f.File(), "cudart-") {
+				rt = append(rt, f)
+			}
+		}
+		if len(rt) != 1 {
+			t.Fatalf("%s: %d CUDA runtime zips, want 1: %v", b.Name, len(rt), b.Files)
+		}
+		return rt[0]
+	}
+	want := runtime(WindowsFamilyLlama(FamilyQwen))
+	for _, f := range []Family{FamilyMuse} {
+		if got := runtime(WindowsFamilyLlama(f)); got.SHA256 != want.SHA256 || got.Size != want.Size {
+			t.Errorf("family %s: CUDA runtime %s (%s), the default family's %s (%s); the installer ships one",
+				f, got.File(), got.SHA256, want.File(), want.SHA256)
+		}
+	}
+}
+
 // The node falls back to FamilyQwen when its setting names no family; tiers.json says which family that
 // is for the release's updater. The two must agree (a move of the default changes both, and install.sh).
 func TestDefaultFamily(t *testing.T) {

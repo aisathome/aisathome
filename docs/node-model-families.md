@@ -40,7 +40,8 @@ release without `tiers.json` (before this) is judged by its `MANIFEST`'s `model`
   speculate.
 - **Engine:** llama.cpp b13681 or newer (the first release with Muse's tool-call parser and all of
   the DFlash fixes). The node refuses an older or unknown build. The Windows installer ships
-  it beside Qwen's engine, in `engine-muse\`.
+  it beside Qwen's engine, in `engine-muse\`. Both engines pin the same CUDA runtime zip
+  (cudart, cuBLAS), which the installer carries once and installs into both folders.
 - **Bundles:** a release builds the Muse family's engine bundles beside Qwen's, with `-muse` after
   the platform: `aisathome-node-bundle-linux-amd64-muse.tar.xz` and `-linux-amd64-muse-cuda-old`
   (llama.cpp built from source by `scripts/build-llama.sh` with `LLAMA_PIN=muse`, the pin

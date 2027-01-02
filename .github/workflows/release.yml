@@ -185,6 +185,7 @@ jobs:
       # bundle builds, pinned by size and SHA-256 (node/setup/llama.go); fetch-llama checks the
       # zips and unpacks them into one folder, which the installer packs as {app}\engine.
       # The Muse model family's engine (llama.cpp b13681, the same way) goes beside it, as {app}\engine-muse.
+      # Both pin the same CUDA runtime zip; build-installer.ps1 checks that and packs its DLLs once, for both.
       - name: Fetch the engines
         shell: pwsh
         run: |
