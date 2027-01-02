@@ -338,6 +338,45 @@ func TestLlamaCommitDrift(t *testing.T) {
 	}
 }
 
+// The Muse family's engine: the Linux bundles' source pin (build-llama.sh, LLAMA_PIN=muse) is the commit
+// of upstream's Windows and Vulkan builds, and the oldest build the release scripts let into a Muse
+// bundle is the family's own minimum.
+func TestMuseLlamaDrift(t *testing.T) {
+	b, err := os.ReadFile("../../scripts/build-llama.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag := regexp.MustCompile(`(?m)^MUSE_LLAMA_TAG=(b[0-9]+)$`).FindSubmatch(b)
+	commit := regexp.MustCompile(`(?m)^MUSE_LLAMA_COMMIT=([0-9a-f]{40})$`).FindSubmatch(b)
+	if tag == nil || commit == nil {
+		t.Fatal("build-llama.sh: no MUSE_LLAMA_TAG or MUSE_LLAMA_COMMIT")
+	}
+	for _, lb := range []LlamaBuild{MuseLinuxLlama, MuseWindowsLlama, MuseLinuxVulkanLlama, MuseWindowsVulkanLlama} {
+		if string(tag[1]) != lb.Tag || string(commit[1]) != lb.Commit {
+			t.Errorf("%s: %s %s, build-llama.sh pins %s %s", lb.Name, lb.Tag, lb.Commit, tag[1], commit[1])
+		}
+	}
+	want := Families[FamilyMuse].MinLlamaBuild
+	if want <= 0 {
+		t.Fatal("tiers.json: no min_llama_build for muse")
+	}
+	if n, _ := strconv.Atoi(strings.TrimPrefix(string(tag[1]), "b")); n < want {
+		t.Errorf("build-llama.sh: MUSE_LLAMA_TAG %s is older than the family's minimum %d", tag[1], want)
+	}
+	for _, f := range []string{"../../scripts/build-release.sh", "../../boinc/app-version.sh"} {
+		s, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := regexp.MustCompile(`(?m)^(?:muse=0 )?muse_min_build=([0-9]+)$`).FindSubmatch(s)
+		if m == nil {
+			t.Errorf("%s: no muse_min_build", f)
+		} else if string(m[1]) != strconv.Itoa(want) {
+			t.Errorf("%s: muse_min_build=%s, tiers.json min_llama_build %d", f, m[1], want)
+		}
+	}
+}
+
 // The prompt cache's size for the machine's RAM: install.sh's cache_ram_for and CacheRAMFor
 // must agree for every RAM size, around the cap and for an unknown (0) size.
 func TestInstallShCacheRAMDrift(t *testing.T) {

@@ -46,7 +46,18 @@ mkdir -p "$vk" "$winvk"
 printf '#!/bin/sh\n' > "$vk/llama-server"; chmod 0755 "$vk/llama-server"; : > "$vk/libllama.so.1.1.0"; ln -s libllama.so.1.1.0 "$vk/libllama.so.1"
 printf 'MZ' > "$winvk/llama-server.exe"; printf 'MZ' > "$winvk/ggml-vulkan.dll"
 
-LLAMA_DIR="$llama" LLAMA_OLD_DIR="$llamaold" WIN_LLAMA_DIR="$winllama" VULKAN_DIR="$vk" WIN_VULKAN_DIR="$winvk" ./scripts/build-release.sh v0.0.0-test "$tmp/dist" >/dev/null
+# The Muse family's stand-ins: the same, at its llama.cpp release.
+museTag="$(sed -n 's/^MUSE_LLAMA_TAG=//p' scripts/build-llama.sh)"
+museCommit="$(sed -n 's/^MUSE_LLAMA_COMMIT=//p' scripts/build-llama.sh)"
+museMin="b$(sed -n 's/^muse_min_build=//p' scripts/build-release.sh)"
+for d in llama llama-old winllama vk winvk; do cp -a "$tmp/$d" "$tmp/muse-$d"; done
+for d in llama llama-old; do
+  sed -i "s/^llama_cpp_tag=.*/llama_cpp_tag=$museTag/; s/^llama_cpp_commit=.*/llama_cpp_commit=$museCommit/" "$tmp/muse-$d/BUILD-INFO"
+done
+
+LLAMA_DIR="$llama" LLAMA_OLD_DIR="$llamaold" WIN_LLAMA_DIR="$winllama" VULKAN_DIR="$vk" WIN_VULKAN_DIR="$winvk" \
+  MUSE_LLAMA_DIR="$tmp/muse-llama" MUSE_LLAMA_OLD_DIR="$tmp/muse-llama-old" MUSE_WIN_LLAMA_DIR="$tmp/muse-winllama" \
+  MUSE_VULKAN_DIR="$tmp/muse-vk" MUSE_WIN_VULKAN_DIR="$tmp/muse-winvk" ./scripts/build-release.sh v0.0.0-test "$tmp/dist" >/dev/null
 b=aisathome-node-bundle-linux-amd64
 (cd "$tmp/dist" && sha256sum -c --quiet SHA256SUMS) || fail "SHA256SUMS does not match"
 grep -q " $b.tar.xz\$" "$tmp/dist/SHA256SUMS" || fail "no $b.tar.xz in SHA256SUMS"
@@ -95,9 +106,10 @@ if [[ "$(uname -m)" = x86_64 ]] && grep -qw avx2 /proc/cpuinfo; then
   ! out="$(PATH="$tmp/fake:$PATH" "$d/install.sh" --dry-run --node-id ci 2>&1)" || fail "$b took a V100"
   [[ "$out" == *"has compute capability 7.0; the prebuilt llama-server supports 8.6 8.9 12.0 (RTX 30, RTX 40, RTX 50). The release has a bundle for this card: download $ob.tar.xz "* ]] || fail "$b on a V100: $out"
 fi
-# The first bundle is the same bytes whether the second one is built or not.
+# The first bundle is the same bytes whether the second one (and the Muse ones) is built or not.
 LLAMA_DIR="$llama" ./scripts/build-release.sh v0.0.0-test "$tmp/dist1" >/dev/null
-cmp "$tmp/dist/$b.tar.xz" "$tmp/dist1/$b.tar.xz" || fail "$b.tar.xz differs when $ob is built too"
+cmp "$tmp/dist/$b.tar.xz" "$tmp/dist1/$b.tar.xz" || fail "$b.tar.xz differs when $ob and the Muse bundles are built too"
+[[ -z "$(compgen -G "$tmp/dist1/*-muse*")" ]] || fail "Muse bundles without MUSE_*_DIR"
 [[ ! -e "$tmp/dist1/$ob.tar.xz" ]] || fail "$ob.tar.xz without LLAMA_OLD_DIR"
 # The second bundle must hold an engine for the older cards, not the first one's again.
 ! o="$(LLAMA_DIR="$llama" LLAMA_OLD_DIR="$llama" ./scripts/build-release.sh v0.0.0-test "$tmp/dist2" 2>&1)" || fail "LLAMA_OLD_DIR took the first bundle's engine"
@@ -218,5 +230,50 @@ t="aisathome-node-bundle-linux-amd64-vulkan"
 mkdir -p "$tmp/re/$t" && echo "backend=cuda" > "$tmp/re/$t/BUILD-INFO" && tar -cJf "$tmp/dist/$t.renamed.tar.xz" -C "$tmp/re" "$t"
 ! o="$(appv amd_std x86_64-pc-linux-gnu aisathome-node-linux-amd64 "$t.renamed.tar.xz")" || fail "amd_std took a CUDA engine by its name"
 [[ "$o" == *"holds a cuda engine"* ]] || fail "renamed bundle: $o"
+
+# The Muse family's bundles: -muse after the platform, its llama.cpp release in each BUILD-INFO.
+for mb in linux-amd64-muse linux-amd64-muse-cuda-old windows-amd64-muse linux-amd64-muse-vulkan windows-amd64-muse-vulkan; do
+  mb="aisathome-node-bundle-$mb"
+  grep -q " $mb.tar.xz\$" "$tmp/dist/SHA256SUMS" || fail "no $mb.tar.xz in SHA256SUMS"
+  tar -xJOf "$tmp/dist/$mb.tar.xz" "$mb/BUILD-INFO" | grep -qx "llama_cpp_tag=$museTag" || fail "$mb BUILD-INFO lacks llama_cpp_tag=$museTag"
+done
+# A Muse bundle from the Qwen family's engine fails the build; so does the old one without 7.x code.
+! o="$(MUSE_LLAMA_DIR="$llama" ./scripts/build-release.sh v0.0.0-test "$tmp/dist3" 2>&1)" || fail "MUSE_LLAMA_DIR took the Qwen engine"
+[[ "$o" == *"the Muse family needs $museMin or newer"* ]] || fail "MUSE_LLAMA_DIR with the Qwen engine: $o"
+! o="$(MUSE_LLAMA_OLD_DIR="$tmp/muse-llama" ./scripts/build-release.sh v0.0.0-test "$tmp/dist4" 2>&1)" || fail "MUSE_LLAMA_OLD_DIR took the first Muse engine"
+[[ "$o" == *"names no compute capability from 7.0 to 8.0"* ]] || fail "MUSE_LLAMA_OLD_DIR with the first Muse engine: $o"
+# A Linux bundle with a program that needs a newer glibc than the floor fails the build (a real ELF file;
+# MAX_GLIBC stands in for a newer glibc).
+if command -v objdump >/dev/null && [[ "$(head -c4 /bin/true | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]]; then
+  cp -a "$vk" "$tmp/vk-elf" && cp /bin/true "$tmp/vk-elf/llama-server"
+  ! o="$(MAX_GLIBC=2.1 VULKAN_DIR="$tmp/vk-elf" ./scripts/build-release.sh v0.0.0-test "$tmp/dist5" 2>&1)" || fail "a bundle over the glibc floor was packed"
+  [[ "$o" == *"aisathome-node-bundle-linux-amd64-vulkan/bin/llama-server needs GLIBC_"*"must run on glibc 2.1"* ]] || fail "glibc check: $o"
+  o="$(VULKAN_DIR="$tmp/vk-elf" MAX_GLIBC=99 ./scripts/build-release.sh v0.0.0-test "$tmp/dist6" 2>&1)" || fail "glibc check, a real ELF file under the floor: $o"
+fi
+# boinc/app-version.sh: an app named for Muse takes only the Muse bundles, and only with Muse's engine;
+# the other apps never take them.
+appm() {  # appm <app> <plan class> <platform> <node> <bundle>
+  ./boinc/app-version.sh --version 1 --app "$1" --wrapper "$tmp/dist/$4" --node "$tmp/dist/$4" --bundle "$tmp/dist/$5" \
+    --out "$tmp/apps" --plan-class "$2" --platform "$3" 2>&1
+}
+for tc in cuda_big:x86_64-pc-linux-gnu:linux-amd64:linux-amd64-muse cuda_std_old:x86_64-pc-linux-gnu:linux-amd64:linux-amd64-muse-cuda-old \
+  amd_std:x86_64-pc-linux-gnu:linux-amd64:linux-amd64-muse-vulkan cuda_big:windows_x86_64:windows-amd64.exe:windows-amd64-muse \
+  amd_big:windows_x86_64:windows-amd64.exe:windows-amd64-muse-vulkan; do
+  IFS=: read -r pcn plat node mb <<<"$tc"
+  qb="${mb/-muse/}"
+  o="$(appm pilot_muse_big "$pcn" "$plat" "aisathome-node-$node" "aisathome-node-bundle-$mb.tar.xz")" || fail "pilot_muse_big $pcn on $plat: $o"
+  compgen -G "$tmp/apps/pilot_muse_big/1/${plat}__$pcn/aisathome-node-bundle-${mb}_*.tar.xz" >/dev/null || fail "pilot_muse_big $pcn on $plat: no engine bundle laid out"
+  ! o="$(appm pilot_muse_std "$pcn" "$plat" "aisathome-node-$node" "aisathome-node-bundle-$qb.tar.xz")" || fail "pilot_muse_std $pcn took $qb"
+  [[ "$o" == *"--bundle must be aisathome-node-bundle-$mb.tar.xz"* ]] || fail "pilot_muse_std $pcn, $qb: $o"
+  ! o="$(appm pilot_std "$pcn" "$plat" "aisathome-node-$node" "aisathome-node-bundle-$mb.tar.xz")" || fail "pilot_std $pcn took $mb"
+  [[ "$o" == *"--bundle must be aisathome-node-bundle-$qb.tar.xz"* ]] || fail "pilot_std $pcn, $mb: $o"
+done
+# The Qwen engine under a Muse bundle's name.
+mb=aisathome-node-bundle-linux-amd64-muse
+rm -rf "$tmp/re" && mkdir -p "$tmp/re/$mb" && tar -xJOf "$tmp/dist/$b.tar.xz" "$b/BUILD-INFO" > "$tmp/re/$mb/BUILD-INFO"
+tar -cJf "$tmp/dist/$mb.renamed.tar.xz" -C "$tmp/re" "$mb"
+! o="$(appm pilot_muse_small cuda_std x86_64-pc-linux-gnu aisathome-node-linux-amd64 "$mb.renamed.tar.xz")" || fail "pilot_muse_small took the Qwen engine by its name"
+[[ "$o" == *"needs $museMin or newer"* ]] || fail "pilot_muse_small, the renamed Qwen engine: $o"
+rm -rf "$tmp/re"
 
 echo "bundle: all tests passed ($(du -h "$tmp/dist/$b.tar.xz" | cut -f1) with a fake llama-server)"

@@ -7,14 +7,15 @@
 #
 # CI runs it inside the nvidia/cuda devel image pinned in .github/workflows/release.yml;
 # any Linux x86_64 machine with the CUDA 12 toolkit, cmake, ninja, git and g++ works too.
-# Environment: CUDA_ARCHS (default "86-real;89-real;120a-real"), JOBS (default: nproc),
+# Environment: LLAMA_PIN (qwen, the default, or muse: which pinned release to build),
+# CUDA_ARCHS (default "86-real;89-real;120a-real"), JOBS (default: nproc),
 # LLAMA_SRC (an existing llama.cpp checkout at the pinned commit, instead of cloning),
 # LLAMA_BUILD_DIR (a build directory to keep and reuse, instead of a temporary one).
 #
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
-[[ $# -eq 1 ]] || { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ $# -eq 1 ]] || { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 # The llama.cpp release the node runs (b12774 = upstream's v1.1.0, 2026-11-26: the prompt-cache restore and
 # hybrid-model fixes since b12342, the few-row MMQ fix on speculation's verify path (#32566), GGUF and grammar
@@ -22,6 +23,17 @@ set -euo pipefail
 # node ships; node/setup/llama.go pins the same commit). The commit pins the tag: a moved tag fails the build.
 LLAMA_TAG=b12774
 LLAMA_COMMIT=171527522610996f5f0acf12334e185156ca8f44
+# The Muse model family's release (LLAMA_PIN=muse): b13681, the first with Muse's tool-call parser and
+# all of the DFlash fixes (tiers.json, families.muse.min_llama_build). Its own bundles carry it; the
+# Qwen bundles stay on the pin above. node/setup/llama.go pins upstream's Windows and Vulkan builds of
+# the same commit (drift_test.go).
+MUSE_LLAMA_TAG=b13681
+MUSE_LLAMA_COMMIT=1d113fe07aaf9ab8cd2348b386df10c6df711374
+case "${LLAMA_PIN:-qwen}" in
+  qwen) ;;
+  muse) LLAMA_TAG="$MUSE_LLAMA_TAG" LLAMA_COMMIT="$MUSE_LLAMA_COMMIT" ;;
+  *) echo "LLAMA_PIN: qwen or muse, not ${LLAMA_PIN}" >&2; exit 2 ;;
+esac
 # Real (SASS) code only, no PTX: RTX 30 (8.6), RTX 40 (8.9), RTX 50 (12.0; llama.cpp turns
 # 120 into 120a anyway). Without PTX, a CUDA 12.8 build runs on any CUDA 12 driver (>= 525)
 # through minor version compatibility, which does not cover PTX; see MIN_DRIVER.
