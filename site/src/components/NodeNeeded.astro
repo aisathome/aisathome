@@ -1,9 +1,9 @@
 ---
-// "Is my GPU needed right now?" on /node/: the open science tasks and the nodes online, from the gateway's public
+// "Is my GPU needed right now?" on /node/ and under the home page's hero: the open science tasks and the nodes online, from the gateway's public
 // numbers (same origin: /v1/tasks and /v1/stats, the endpoints the science and network pages read). The page is
 // built with plain text and two links; the live line replaces it once real numbers arrive, and the plain text
 // stays (or comes back) on any failure: never dashes, zeros-by-default or error text. The line itself:
-// src/data/node-needed.ts.
+// src/data/node-needed.ts. A page may put its own links in the `links` slot.
 // SPDX-License-Identifier: Apache-2.0
 ---
 
@@ -17,7 +17,7 @@
 		</p>
 		<p data-needed-live data-needed-text hidden></p>
 	</div>
-	<p class="needed-links"><a href="/science/prove2me/">See the work</a><a href="/network/">The network</a></p>
+	<p class="needed-links"><slot name="links"><a href="/science/prove2me/">See the work</a><a href="/network/">The network</a></slot></p>
 </aside>
 
 <script>

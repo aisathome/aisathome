@@ -94,6 +94,18 @@ if (boardPage) {
 }
 if (!/<a href="\/leaderboard\/" data-home-leaderboard/.test(home)) errors.push('index.html: the top volunteers do not link the leaderboard');
 if (!/<p[^>]*data-home-new-post[^>]*>(?:(?!<\/p>).)*<time datetime="\d{4}-\d\d-\d\d"(?:(?!<\/p>).)*<a href="\/devlog\/[^"]+\/"/s.test(home)) errors.push('index.html: no line naming the newest dev log post with its date');
+// The home page's own sections: the headline, whether a GPU is needed (plain text in the build, no number), the two
+// ways to contribute with the BOINC project's address, and "Use the model" with its sentence on privacy. The long
+// installer text is on /node/.
+if (!/<h1 id="_top"[^>]*>Volunteers’ GPUs <em[^>]*>prove theorems<\/em><\/h1>/.test(home)) errors.push('index.html: the headline is not "Volunteers’ GPUs prove theorems"');
+if (!/data-home-needed[^>]*>\s*<aside[^>]*data-node-needed/.test(home)) errors.push('index.html: no "Is my GPU needed right now?" under the hero');
+if (!/<p[^>]*data-needed-verdict[^>]*\shidden/.test(home)) errors.push('index.html: the verdict on whether a GPU is needed is not hidden before data arrives');
+for (const id of ['science', 'run-a-node', 'use']) {
+	if (!new RegExp(`<section[^>]* id="${id}"`).test(home)) errors.push(`index.html: no section #${id} (the hero and older links land there)`);
+}
+if (!/data-home-boinc[^>]*>(?:(?!<\/section>).)*https:\/\/boinc\.aisathome\.org\/(?:<wbr>)?aisathome\/(?:(?!<\/section>).)*tasks of about 4 hours/s.test(home)) errors.push('index.html: the BOINC card does not give the project address and "tasks of about 4 hours"');
+if (!/data-home-privacy[^>]*>\s*<strong[^>]*>Hardened, not confidential\.<\/strong>/.test(home)) errors.push('index.html: "Use the model" does not say "Hardened, not confidential"');
+if (/What happens to your question|Contribute by running a node|Your node’s own page/.test(home)) errors.push('index.html: a section of the old home page is back');
 if (!/<section[^>]*data-live-stats[^>]*\shidden/.test(network)) errors.push('network/index.html: the live strip is not hidden before data arrives');
 
 // The dev log: unpublished posts only in a build with DEVLOG_DRAFTS=1 (staging), and the feed

@@ -589,6 +589,75 @@ def test_node_page_opens_on_the_choice_and_says_whether_a_gpu_is_needed(site_pag
     assert page.evaluate("document.documentElement.scrollWidth") <= width, "the page scrolls sideways"
 
 
+@pytest.mark.parametrize("width", [390, 1280])
+def test_home_page_sections_in_order(site_pages, dist_url, width):
+    """The home page: the headline, whether a GPU is needed right now (the box /node/ has: plain text while the gateway
+    does not answer, the live line once it does), then the proofs, "Contribute your GPU" with the two ways in side by
+    side (stacked on a phone) and three short points, the dev log, "Use the model" with "Hardened, not confidential",
+    and the community. The long installer text is on /node/, not here."""
+    page = site_pages(width=width)
+    page.goto(dist_url + "/")
+    hero = page.locator("[data-home-hero]")
+    expect(hero.locator("h1#_top")).to_have_text("Volunteers’ GPUs prove theorems")
+    expect(hero).to_contain_text("Volunteer computing · Non-commercial · Open source")
+    expect(hero).to_contain_text("You can also use the model yourself: free chat and API, with a daily limit.")
+
+    needed = page.locator("[data-home-needed] [data-node-needed]")
+    expect(needed).to_contain_text("Is my GPU needed right now?")
+    expect(needed.locator("[data-needed-plain]")).to_be_visible()   # the gateway fails: plain text, no number
+    expect(needed.locator("[data-needed-verdict]")).to_be_hidden()
+    expect(needed.get_by_role("link", name="Check my card")).to_have_attribute("href", "#run-a-node")
+    expect(page.locator("[data-node-needed]")).to_have_count(1)
+
+    science = page.locator("[data-home-science]")
+    expect(science.locator("h3")).to_have_text("Why a checked proof matters")
+    expect(science).to_contain_text("accepted by prove2me so far")
+    newest = science.locator("[data-home-p2m-newest]")   # the newest proof, as the first row of the chart's table
+    expect(newest).to_contain_text(re.compile(r"^\s*Newest, \d{1,2} [A-Z][a-z]{2}:\s*\S"))
+    first = science.locator("[data-home-p2m-chart] tbody tr").first.locator("td.lemma a")
+    assert newest.locator("a").get_attribute("href") == first.get_attribute("href")
+    assert newest.locator("a").text_content() == first.text_content()
+
+    node = page.locator("[data-home-node]")
+    cards = node.locator("[data-node-choice] h3")
+    expect(cards).to_have_text(["With BOINC", "With our own installer"])
+    boinc = node.locator("[data-home-boinc]")
+    expect(boinc).to_contain_text(BOINC_URL)
+    expect(boinc).to_contain_text("tasks of about 4 hours")
+    b, i = boinc.bounding_box(), node.locator("[data-node-choice-install]").bounding_box()
+    if width > 800:
+        assert abs(b["y"] - i["y"]) < 2 and b["x"] + b["width"] <= i["x"], f"the two ways in are not side by side: {b} {i}"
+    else:
+        assert b["y"] + b["height"] <= i["y"], f"the two ways in are not stacked on a phone: {b} {i}"
+    expect(node.locator("[data-home-facts] li strong")).to_have_text(["No open ports.", "Sandboxed.", "Science unless you choose more."])
+    expect(node.locator("[data-home-needs]")).to_contain_text(re.compile(r"24 GB or more.*16 GB", re.S))
+    for gone in ("What you need", "Your node’s own page", "Contribute by running a node"):
+        expect(page.locator("main")).not_to_contain_text(re.compile(re.escape(gone), re.I))
+
+    use = page.locator("[data-home-use]")
+    expect(use.locator("h2")).to_have_text("Use the model")
+    expect(use.get_by_role("link", name="Open the chat")).to_have_attribute("href", re.compile(r"^https://chat\."))
+    expect(use.get_by_role("link", name="API and opencode")).to_have_attribute("href", "/use/api/")
+    privacy = use.locator("[data-home-privacy]")
+    expect(privacy).to_contain_text("Hardened, not confidential.")
+    expect(privacy).to_contain_text("can technically read the conversation")
+    expect(privacy.get_by_role("link", name="How your data is handled")).to_have_attribute("href", "/about/privacy/")
+    expect(page.locator("main")).not_to_contain_text("What happens to your question")
+
+    tops = [page.locator(sel).bounding_box()["y"] for sel in (
+        "[data-home-new-post]", "[data-home-hero]", "[data-home-needed]", "[data-home-science]", "[data-home-node]",
+        "[data-home-devlog]", "[data-home-use]", "[data-home-community-block]")]
+    assert tops == sorted(tops), f"the home page's sections are out of order: {tops}"
+    assert page.evaluate("document.documentElement.scrollWidth") <= width, "the page scrolls sideways"
+
+    page.route(re.compile(r"/v1/tasks\?"), lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(OPEN_TASKS)))
+    page.route("**/v1/stats", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(STATS)))
+    page.reload()
+    needed = page.locator("[data-home-needed] [data-node-needed]")
+    expect(needed.locator("[data-needed-live]")).to_have_text("2 science tasks are waiting and 1 is running, as of 13:45 UTC. 2 nodes are online.")
+    expect(needed.locator("[data-needed-verdict]")).to_have_text("Yes")
+
+
 # ---- the footer and the about page
 
 def test_footer_docs_and_no_subreddit(site_pages, dist_url):
