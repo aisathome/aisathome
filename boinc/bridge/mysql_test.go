@@ -232,13 +232,14 @@ func TestMySQLUnreported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dl := time.Unix(in, 0)
 	want := []Unreported{
-		{ResultID: 101, WorkunitID: 1, Name: "p-000000000001", App: "pilot", Host: 9, User: 7},
-		{ResultID: 102, WorkunitID: 2, Name: "p-000000000002", App: "pilot_std", Host: 9, User: 7},
-		{ResultID: 103, WorkunitID: 3, Name: "p-000000000003", App: "pilot", Host: 9, User: 7, Claimed: true},
-		{ResultID: 106, WorkunitID: 6, Name: "p-000000000006", App: "pilot", Host: 9, User: 7, Failed: true},
-		{ResultID: 111, WorkunitID: 11, Name: "p-000000000011", App: "pilot", Host: 9, User: 7},
-		{ResultID: 112, WorkunitID: 12, Name: "p-000000000012", App: "pilot", Host: 9, User: 7, Claimed: true, Failed: true},
+		{ResultID: 101, WorkunitID: 1, Name: "p-000000000001", App: "pilot", Host: 9, User: 7, Deadline: dl},
+		{ResultID: 102, WorkunitID: 2, Name: "p-000000000002", App: "pilot_std", Host: 9, User: 7, Deadline: dl},
+		{ResultID: 103, WorkunitID: 3, Name: "p-000000000003", App: "pilot", Host: 9, User: 7, Deadline: dl, Claimed: true},
+		{ResultID: 106, WorkunitID: 6, Name: "p-000000000006", App: "pilot", Host: 9, User: 7, Deadline: dl, Failed: true},
+		{ResultID: 111, WorkunitID: 11, Name: "p-000000000011", App: "pilot", Host: 9, User: 7, Deadline: time.Unix(since.Unix(), 0)},
+		{ResultID: 112, WorkunitID: 12, Name: "p-000000000012", App: "pilot", Host: 9, User: 7, Deadline: dl, Claimed: true, Failed: true},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("unreported:\n%+v\nwant\n%+v", got, want)

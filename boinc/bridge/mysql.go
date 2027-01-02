@@ -219,7 +219,7 @@ func (m *MySQL) Unreported(ctx context.Context, since time.Time, afterID int64, 
 	// writes it last), so it is still listed as claimed.
 	args := append(ids, ServerStateOver, OutcomeNoReply, OutcomeClientDetached, ValidateStateInit,
 		OutcomeClientError, ValidateStateInvalid, since.Unix(), m.batch, afterID, limit)
-	rows, err := m.db.QueryContext(ctx, `SELECT r.id, w.id, w.name, r.appid, r.hostid, r.userid, r.opaque, r.outcome
+	rows, err := m.db.QueryContext(ctx, `SELECT r.id, w.id, w.name, r.appid, r.hostid, r.userid, r.opaque, r.outcome, r.report_deadline
 		FROM result r JOIN workunit w ON w.id = r.workunitid
 		WHERE r.appid IN (?`+strings.Repeat(",?", len(ids)-1)+`) AND r.server_state = ?
 			AND ((r.outcome IN (?, ?) AND r.validate_state = ?) OR (r.outcome = ? AND r.validate_state = ?))
@@ -235,9 +235,11 @@ func (m *MySQL) Unreported(ctx context.Context, since time.Time, afterID int64, 
 		var appID int64
 		var opaque float64
 		var outcome int
-		if err := rows.Scan(&u.ResultID, &u.WorkunitID, &u.Name, &appID, &u.Host, &u.User, &opaque, &outcome); err != nil {
+		var deadline int64
+		if err := rows.Scan(&u.ResultID, &u.WorkunitID, &u.Name, &appID, &u.Host, &u.User, &opaque, &outcome, &deadline); err != nil {
 			return nil, err
 		}
+		u.Deadline = time.Unix(deadline, 0)
 		u.App = apps[appID]
 		u.Claimed = opaque != 0
 		u.Failed = outcome == OutcomeClientError

@@ -78,6 +78,12 @@ const (
 	// unreportedRecheck: such a result the gateway gave nothing to grant for (withheld, 0, another
 	// host's pilot) is asked about again only this often.
 	unreportedRecheck = 6 * time.Hour
+	// overCapRecheck: a result whose final credit is above max_granted_credit is asked about again
+	// after this long (the cap changes only with the config, at a restart, which asks at once).
+	overCapRecheck = time.Hour
+	// overCapLastDay: a never-reported or failed result above the cap is granted the cap this long
+	// before it leaves unreportedWindow, rather than nothing at all.
+	overCapLastDay = 24 * time.Hour
 	// cleanupEvery: how often finished credit files are removed.
 	cleanupEvery = time.Hour
 	// creditFileKeep: a credit file whose work unit the bridge can no longer find is removed after
@@ -108,6 +114,7 @@ type Bridge struct {
 	creditNext   map[string]time.Time // pilot → when to ask for its credit again
 	recheckedOld map[string]bool      // pilot → its existing credit file was checked against the gateway's withheld
 	validateNext map[string]time.Time // pilot → when to run the validator on it again
+	overCapSeen  map[string]bool      // pilot → its final credit above max_granted_credit was logged (overCap)
 	// validateBudget: validator runs in one credit pass start only within this much wall-clock time,
 	// so that binds, reports and requests are not held up; the rest wait for the next pass.
 	validateBudget time.Duration
@@ -128,6 +135,7 @@ type counters struct {
 	withheld                                                                          int // credit files that say "withheld" (the validator marks those results invalid)
 	unreported                                                                        int // results never reported or failed on their host, granted their pilot's credit
 	banNotices                                                                        int // ban notices handed to the gateway
+	overCap                                                                           int // results whose final credit is above max_granted_credit: not granted, they wait (overCap)
 	wanted                                                                            int
 	open                                                                              map[string]int
 }
@@ -142,7 +150,7 @@ func New(cfg Config, key string, store Store, tools Tools, rpc RPC, log *slog.Lo
 		return nil, errors.New("no connector key")
 	}
 	return &Bridge{cfg: cfg, gw: NewGateway(cfg.Gateway, cfg.Connector, key), store: store, tools: tools, rpc: rpc,
-		log: log, pwKeys: [][]byte{[]byte(key)}, Now: time.Now, creditNext: map[string]time.Time{}, recheckedOld: map[string]bool{}, validateNext: map[string]time.Time{}, validateBudget: 2 * time.Minute,
+		log: log, pwKeys: [][]byte{[]byte(key)}, Now: time.Now, creditNext: map[string]time.Time{}, recheckedOld: map[string]bool{}, validateNext: map[string]time.Time{}, overCapSeen: map[string]bool{}, validateBudget: 2 * time.Minute,
 		reqNext: map[string]time.Time{}, banNext: map[string]time.Time{}}, nil
 }
 
@@ -209,7 +217,7 @@ func (b *Bridge) logStatus() {
 	b.log.Info("bridge status", "open", b.st.open, "wanted", b.st.wanted, "created", b.st.created,
 		"cancelled", b.st.cancelled, "bound", b.st.bound, "reported", b.st.reported, "answered", b.st.answered,
 		"credit_files", b.st.credited, "withheld", b.st.withheld, "held_hosts_binds", b.st.held, "validated", b.st.validated,
-		"unreported_granted", b.st.unreported,
+		"unreported_granted", b.st.unreported, "over_cap_waiting", b.st.overCap,
 		"stuck", b.st.stuck, "ban_notices", b.st.banNotices, "errors", b.st.errors)
 	b.st = counters{open: b.st.open}
 }
@@ -608,11 +616,22 @@ func (b *Bridge) Credit(ctx context.Context) error {
 				}
 				b.recheckedOld[name] = true
 				delete(b.creditNext, name)
+				if c.Withheld != "" {
+					raw = []byte("withheld")
+				}
+			}
+			if !row.Claimed && row.ValidateState != ValidateStateInconclusive && b.cfg.Validator != "" {
+				if v, err := strconv.ParseFloat(strings.TrimSpace(string(raw)), 64); err == nil && b.overCap(name, v) {
+					continue
+				}
 			}
 			errs = append(errs, b.validate(ctx, row, now))
 			continue
 		}
 		if t, ok := b.creditNext[name]; ok && now.Before(t) {
+			if b.overCapSeen[name] {
+				b.st.overCap++ // still waiting
+			}
 			continue
 		}
 		c, err := b.gw.Credit(ctx, name)
@@ -640,6 +659,10 @@ func (b *Bridge) Credit(ctx context.Context) error {
 		}
 		if b.cfg.ZeroCredit {
 			v = 0
+		}
+		if c.Withheld == "" && b.cfg.Validator != "" && b.overCap(name, v) {
+			b.creditNext[name] = now.Add(overCapRecheck) // no file: the validator leaves the result as it is
+			continue
 		}
 		// Withheld credit is written as "withheld" and the reason, also with zero_credit: the
 		// validator marks the result invalid, so BOINC counts it against the host.
@@ -678,6 +701,11 @@ func (b *Bridge) Credit(ctx context.Context) error {
 	for name := range b.recheckedOld {
 		if !waiting[name] {
 			delete(b.recheckedOld, name)
+		}
+	}
+	for name := range b.overCapSeen {
+		if !waiting[name] {
+			delete(b.overCapSeen, name)
 		}
 	}
 	return errors.Join(errs...)
@@ -739,6 +767,9 @@ func (b *Bridge) grantUnreported(ctx context.Context, row Unreported, now time.T
 			"twice): check by hand whether that run reached the user, team and host totals", name)
 	}
 	if t, ok := b.creditNext[name]; ok && now.Before(t) {
+		if b.overCapSeen[name] {
+			b.st.overCap++ // still waiting
+		}
 		return nil
 	}
 	if !b.passStart.IsZero() && time.Since(b.passStart) > b.validateBudget {
@@ -785,6 +816,17 @@ func (b *Bridge) grantUnreported(ctx context.Context, row Unreported, now time.T
 			"pilot", name, "boinc_host", row.Host, "boinc_user", row.User, "pilot_host", p.Host, "pilot_user", p.User)
 		return nil
 	}
+	if b.overCap(name, v) {
+		// The result leaves the bridge's window unreportedWindow after its deadline, and with it any
+		// grant: on its last day it is granted the cap rather than nothing.
+		if row.Deadline.IsZero() || now.Before(row.Deadline.Add(unreportedWindow-overCapLastDay)) {
+			b.creditNext[name] = now.Add(overCapRecheck)
+			return nil
+		}
+		b.st.overCap--
+		b.log.Error(row.what()+"; its last day in the bridge's window: granted only max_granted_credit, the rest is lost",
+			"pilot", name, "credit", v, "max_granted_credit", b.cfg.MaxGrantedCredit)
+	}
 	b.validateNext[name] = now.Add(validateRetry)
 	if b.passStart.IsZero() {
 		b.passStart = time.Now()
@@ -819,6 +861,31 @@ func (b *Bridge) grantUnreported(ctx context.Context, row Unreported, now time.T
 		why += " (" + err.Error() + ")"
 	}
 	return fmt.Errorf("grant %s: %s: %s", name, why, out)
+}
+
+// overCap says whether a pilot's final credit v is above max_granted_credit. The validator and the
+// grant program would grant only the cap and mark the result valid, and BOINC never looks at a valid
+// result again, so the rest would be lost for good (the gateway's own per-pilot cap can be the
+// higher one for a while). Such a result is left as it is, counted in the status line and asked
+// about again every overCapRecheck, so it is granted in full once the cap is raised. Logged once per
+// result (pilot, credit, cap), not every pass.
+func (b *Bridge) overCap(name string, v float64) bool {
+	limit := b.cfg.MaxGrantedCredit
+	if limit <= 0 || !(v > limit) {
+		if b.overCapSeen[name] {
+			delete(b.overCapSeen, name)
+			b.log.Info("pilot credit now within max_granted_credit; granting it", "pilot", name, "credit", v,
+				"max_granted_credit", limit)
+		}
+		return false
+	}
+	b.st.overCap++
+	if !b.overCapSeen[name] {
+		b.overCapSeen[name] = true
+		b.log.Error("pilot credit above max_granted_credit: not granted, the result waits until the cap is raised",
+			"pilot", name, "credit", v, "max_granted_credit", limit)
+	}
+	return true
 }
 
 // creditRetry is how long to wait before asking the gateway for a pilot's credit again after err: an
