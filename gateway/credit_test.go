@@ -762,3 +762,228 @@ func TestTestNodeOnAccountPage(t *testing.T) {
 		t.Errorf("the mark is not in the test node's row (test %d, plain %d, mark %d)", i, j, k)
 	}
 }
+
+// The nodes of one account share one cap a UTC day: credit above it is not granted, another account
+// and the next day are untouched, and a cap of 0 is no cap.
+func TestLedgerDayCap(t *testing.T) {
+	t.Parallel()
+	l := newCreditLedger()
+	if l.maxDay != defaultMaxCreditPerDay {
+		t.Fatalf("the default cap is %v, want the pilot accounts' %v", l.maxDay, float64(defaultMaxCreditPerDay))
+	}
+	l.maxDay = 100
+	now := time.Date(2026, 3, 4, 23, 0, 0, 0, time.UTC)
+	grant := func(node, account, operator string, c float64, at time.Time) (float64, bool, bool) {
+		return l.grant(node, account, operator, c, time.Time{}, time.Time{}, at)
+	}
+	if got, bound, _ := grant("n-1", "gh:1", "", 60, now); got != 60 || bound {
+		t.Fatalf("below the cap: granted %v, bound %v", got, bound)
+	}
+	// A second node of the account gets what is left, and the first time is reported once.
+	if got, bound, first := grant("n-2", "gh:1", "", 60, now); got != 40 || !bound || !first {
+		t.Fatalf("across the cap: granted %v, bound %v, first %v; want 40, true, true", got, bound, first)
+	}
+	if got, bound, first := grant("n-1", "gh:1", "", 60, now); got != 0 || !bound || first {
+		t.Fatalf("at the cap: granted %v, bound %v, first %v; want 0, true, false", got, bound, first)
+	}
+	if a := l.account("gh:1"); a.Total != 100 || a.TodayAt(now) != 100 {
+		t.Fatalf("the account has %v (today %v), want 100", a.Total, a.TodayAt(now))
+	}
+	if n1, n2 := l.node("n-1"), l.node("n-2"); n1.Total != 60 || n2.Total != 40 {
+		t.Fatalf("the nodes have %v and %v, want 60 and 40", n1.Total, n2.Total)
+	}
+	// A node that earned nothing under the cap gets no entry.
+	if got, _, _ := grant("n-3", "gh:1", "", 5, now); got != 0 || l.node("n-3") != nil {
+		t.Fatalf("a capped node: granted %v, entry %+v", got, l.node("n-3"))
+	}
+	// Another account has its own count.
+	if got, bound, _ := grant("n-9", "gh:2", "", 70, now); got != 70 || bound {
+		t.Fatalf("another account: granted %v, bound %v", got, bound)
+	}
+	// The next UTC day starts at 0, and its first binding is reported again.
+	next := now.Add(2 * time.Hour)
+	if got, bound, _ := grant("n-1", "gh:1", "", 90, next); got != 90 || bound {
+		t.Fatalf("the next day: granted %v, bound %v", got, bound)
+	}
+	if got, bound, first := grant("n-2", "gh:1", "", 90, next); got != 10 || !bound || !first {
+		t.Fatalf("the next day's cap: granted %v, bound %v, first %v; want 10, true, true", got, bound, first)
+	}
+	if a := l.account("gh:1"); a.Total != 200 {
+		t.Fatalf("the account's total %v, want 200: earlier credit is untouched", a.Total)
+	}
+	l.maxDay = 0
+	if got, bound, _ := grant("n-1", "gh:1", "", 1000, next); got != 1000 || bound {
+		t.Fatalf("no cap: granted %v, bound %v", got, bound)
+	}
+}
+
+// An answer metered before midnight and granted after another node of the account has moved to the
+// next day counts against that day: it finds no fresh allowance. An answer that fits exactly is
+// granted whole, whatever the sum's rounding.
+func TestLedgerDayCapLateAnswerAndExactFit(t *testing.T) {
+	t.Parallel()
+	l := newCreditLedger()
+	l.maxDay = 100
+	late := time.Date(2026, 3, 4, 23, 59, 59, 0, time.UTC)
+	next := late.Add(2 * time.Second)
+	grant := func(node string, c float64, at time.Time) (float64, bool) {
+		got, bound, _ := l.grant(node, "gh:1", "", c, time.Time{}, time.Time{}, at)
+		return got, bound
+	}
+	grant("n-1", 100, late)
+	grant("n-2", 100, next)
+	if got, bound := grant("n-1", 50, late); got != 0 || !bound {
+		t.Fatalf("a late answer after the day turned: granted %v, bound %v; want 0, true", got, bound)
+	}
+	l = newCreditLedger()
+	l.maxDay = 1_800_000
+	grant("n-1", 1799999.99875, next)
+	if got, bound := grant("n-1", 0.00125, next); got != 0.00125 || bound {
+		t.Fatalf("an answer that fits exactly: granted %v, bound %v; want 0.00125, false", got, bound)
+	}
+	if got, bound := grant("n-1", 0.00125, next); got != 0 || !bound {
+		t.Fatalf("the next one: granted %v, bound %v; want 0, true", got, bound)
+	}
+}
+
+// max_node_credit_per_account_day sets the cap: unset is the default, -1 none, other negatives refused.
+func TestNodeDayCapConfig(t *testing.T) {
+	t.Parallel()
+	for v, want := range map[float64]float64{0: defaultMaxCreditPerDay, 250: 250, -1: 0} {
+		g, err := New(Config{MaxNodeCreditPerAccountDay: v}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if err != nil {
+			t.Fatalf("%v: %v", v, err)
+		}
+		if g.credit.maxDay != want {
+			t.Errorf("%v: the cap is %v, want %v", v, g.credit.maxDay, want)
+		}
+		g.Close()
+	}
+	if _, err := New(Config{MaxNodeCreditPerAccountDay: -5}, slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
+		t.Error("a cap of -5 was accepted")
+	}
+}
+
+// Nodes of a config token have no account: the cap counts per operator name, apart from any account's.
+func TestLedgerDayCapPerOperator(t *testing.T) {
+	t.Parallel()
+	l := newCreditLedger()
+	l.maxDay = 100
+	now := time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)
+	grant := func(node, account, operator string, c float64) float64 {
+		got, _, _ := l.grant(node, account, operator, c, time.Time{}, time.Time{}, now)
+		return got
+	}
+	if a, b := grant("home-1", "", "owner", 80), grant("home-2", "", "owner", 80); a != 80 || b != 20 {
+		t.Fatalf("one operator's nodes: %v and %v, want 80 and 20", a, b)
+	}
+	if got := grant("lab-1", "", "other", 80); got != 80 {
+		t.Fatalf("another operator: %v, want 80", got)
+	}
+	// An account named like an operator is another owner.
+	if got := grant("n-1", "owner", "", 80); got != 80 {
+		t.Fatalf("an account named like the operator: %v, want 80", got)
+	}
+	if o := l.f.Operators["owner"]; o.Total != 100 {
+		t.Fatalf("the operator has %v, want 100", o.Total)
+	}
+}
+
+// The day's count is the ledger's own: after a save and a load (a restart) the cap still holds, and
+// credit granted before the cap existed stays as it was.
+func TestLedgerDayCapSurvivesRestart(t *testing.T) {
+	t.Parallel()
+	l := newCreditLedger()
+	l.path = filepath.Join(t.TempDir(), "credit.json")
+	l.maxDay = 0 // as before the cap
+	now := time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)
+	l.grant("n-1", "gh:1", "", 250, time.Time{}, time.Time{}, now.Add(-24*time.Hour))
+	l.maxDay = 100
+	l.grant("n-1", "gh:1", "", 70, time.Time{}, time.Time{}, now)
+	if err := l.save(); err != nil {
+		t.Fatal(err)
+	}
+	l2 := newCreditLedger()
+	l2.path, l2.maxDay = l.path, 100
+	l2.load(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if got, bound, _ := l2.grant("n-2", "gh:1", "", 70, time.Time{}, time.Time{}, now.Add(time.Hour)); got != 30 || !bound {
+		t.Fatalf("after a restart: granted %v, bound %v; want 30, true", got, bound)
+	}
+	if a := l2.account("gh:1"); a.Total != 350 {
+		t.Fatalf("the account's total %v, want 350 (250 from before the cap, 100 today)", a.Total)
+	}
+}
+
+// Final pilot credit in the ledger does not count against the installed nodes' cap, and the cap does
+// not cut it.
+func TestLedgerDayCapApartFromPilots(t *testing.T) {
+	t.Parallel()
+	l := newCreditLedger()
+	l.maxDay = 100
+	now := time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)
+	if !l.grantPilot("p-1", "boinc:7:gh:1", "gh:1", 500, time.Time{}, time.Time{}, now, now) {
+		t.Fatal("the pilot was not added")
+	}
+	if got, bound, _ := l.grant("n-1", "gh:1", "", 100, time.Time{}, time.Time{}, now); got != 100 || bound {
+		t.Fatalf("a node next to pilot credit: granted %v, bound %v; want 100, false", got, bound)
+	}
+	if !l.grantPilot("p-2", "boinc:7:gh:1", "gh:1", 500, time.Time{}, time.Time{}, now, now) {
+		t.Fatal("the second pilot was not added")
+	}
+	if a := l.account("gh:1"); a.Total != 1100 {
+		t.Fatalf("the account's total %v, want 1100", a.Total)
+	}
+}
+
+// grantCredit writes what was metered and what was granted into the usage record when the cap binds,
+// logs it once a day for the account, and leaves a record the cap did not cut as it was.
+func TestGrantCreditRecordsDayCap(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	g := withRoutingForTest(&Gateway{credit: newCreditLedger()})
+	g.log = slog.New(slog.NewTextHandler(&logs, nil))
+	g.credit.maxDay = 12
+	now := time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)
+	answer := func(id string) *usageRecord {
+		rec := &usageRecord{Time: now, Node: id, Outcome: "ok", Credit: 5}
+		g.grantCredit(&nodeConn{id: id, account: "gh:1", operator: "op-1"}, rec)
+		return rec
+	}
+	for range 2 {
+		if rec := answer("n-1"); rec.Credit != 5 || rec.MeteredCredit != 0 {
+			t.Fatalf("below the cap: credit %v, metered %v", rec.Credit, rec.MeteredCredit)
+		}
+	}
+	rec := answer("n-2")
+	if rec.Credit != 2 || rec.MeteredCredit != 5 {
+		t.Fatalf("across the cap: credit %v, metered %v; want 2 and 5", rec.Credit, rec.MeteredCredit)
+	}
+	raw, _ := json.Marshal(rec)
+	if !bytes.Contains(raw, []byte(`"credit":2`)) || !bytes.Contains(raw, []byte(`"metered_credit":5`)) {
+		t.Errorf("the usage record: %s", raw)
+	}
+	for range 3 {
+		if rec := answer("n-1"); rec.Credit != 0 || rec.MeteredCredit != 5 {
+			t.Fatalf("at the cap: credit %v, metered %v; want 0 and 5", rec.Credit, rec.MeteredCredit)
+		}
+	}
+	if got := g.credit.account("gh:1").Total; got != 12 {
+		t.Errorf("the account has %v, want the cap, 12", got)
+	}
+	if n := strings.Count(logs.String(), "daily credit cap reached"); n != 1 {
+		t.Errorf("%d log lines for one account on one day, want 1:\n%s", n, logs.String())
+	}
+	if strings.Contains(logs.String(), "gh:1") || !strings.Contains(logs.String(), g.pseudonym("gh:1")) {
+		t.Errorf("the log names the account by its id, not its pseudonym:\n%s", logs.String())
+	}
+	// Nothing granted: the record has metered_credit and no credit.
+	if raw, _ := json.Marshal(answer("n-1")); bytes.Contains(raw, []byte(`"credit":`)) || !bytes.Contains(raw, []byte(`"metered_credit":5`)) {
+		t.Errorf("the usage record of an answer at the cap: %s", raw)
+	}
+	// A failed answer earns nothing and is no cap record.
+	failed := &usageRecord{Time: now, Node: "n-1", Outcome: "failed", Credit: 5}
+	g.grantCredit(&nodeConn{id: "n-1", account: "gh:1"}, failed)
+	if failed.MeteredCredit != 0 {
+		t.Errorf("a failed answer has metered_credit %v", failed.MeteredCredit)
+	}
+}
