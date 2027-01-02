@@ -156,6 +156,9 @@ type Unreported struct {
 	Claimed    bool
 	// Failed: the host reported it as failed (a client error), as opposed to never reporting it.
 	Failed bool
+	// Deadline is the result's report deadline (zero: not known); the bridge looks at it for
+	// unreportedWindow after it.
+	Deadline time.Time
 }
 
 // what names the result's end for the log.
