@@ -77,13 +77,25 @@ its model's slots. Two models (roles) served by the same nodes are counted as se
 each could together lease more than those nodes' slots: name a model for tasks whose model has nodes of its own.
 
 Either model (`any_models`, a list of roles; default None, as before): a task without a `model` label that may run on
-any of these roles is counted against their combined slots, with every model task of those roles (labelled or not);
-two or more of them listed in `model_slots` make the pool (its slots and busy added up, at most the gateway's
-`nodes` totals, since a node serving two of the roles lists its slots under each), one alone is that role, none
-falls back to `default_model`. A labelled task still counts against its own role, with that role's labelled tasks only (an
-unlabelled task's role is chosen at claim time and is not in the task list). The runner picks the role for an
-unlabelled task it claims with `choose_role` (the pool's role with the most free slots in the last stats read;
-`free_roles` ranks them from any stats) and pins it for that task.
+any of these roles is counted against the pool's slots, with every model task of those roles (labelled or not); two
+or more of them listed in `model_slots` make the pool, one alone is that role, none falls back to `default_model`.
+The pool's slots are distinct node slots (`pool_nodes`): a node that serves two of the roles lists its slots under
+each in `model_slots`, so from a gateway's `node_roles` (the nodes grouped by the roles they serve) each group counts
+its nodes times the largest of the pool's roles' slots, paused nodes left out; from an older gateway, the safe lower
+bound: the pool's largest role (a node's models need not announce a role, so the nodes' total says nothing of the
+pool). A task of one of the pool's roles (labelled or pinned) is judged by its role and by the pool: the pool's tasks
+count each role's at most its slots (those beyond them wait at the gateway, not on another role's node), and every
+unlabelled one whose role is not known. With `any_models` and `node_roles`, a role's slots leave paused nodes out too.
+
+The role an unlabelled task runs on is pinned by the runner at claim time (`choose_role`, the pool's role with the
+most free slots: its slots less the larger of the gateway's busy and this project's tasks known to hold one there;
+a role with no usable slot last; `free_roles` ranks by the stats alone) and is not in its label. The gate knows it
+when `task_role(task)` reads it from the task list (the list has no spec: a label of the project's own, say), or for
+a task this gate chose it for (`choose_role` with the task, or `note_role`) while it is queued or leased by this
+worker; such a task counts as a task of that role. One whose role is not known (or no longer listed: its role went
+offline) counts against the pool, and against each of the pool's roles for a labelled task's check, as if it ran
+there: so a labelled task never takes a slot an unlabelled lease may hold. A pin to a role no longer listed is
+chosen again.
 
 `spare_capacity` counts alike for a project that sizes its next tasks by the room left (`model`: per model;
 `any_models`: an unlabelled next task against the pool).
@@ -281,36 +293,83 @@ def model_key(t: dict, roles: dict[str, dict] | None, default_model: str | None 
     return m if m in roles else None
 
 
+def node_roles(st) -> list[dict] | None:
+    """The stats' nodes grouped by the roles they serve (`node_roles`: {"roles": {role: slots}, "nodes", "busy",
+    "paused"}), or None from a gateway that has none."""
+    m = st.get("node_roles") if isinstance(st, dict) else None
+    if not isinstance(m, list):
+        return None
+    return [e for e in m if isinstance(e, dict) and isinstance(e.get("roles"), dict)]
+
+
+def _group_slots(e: dict, pool: tuple[str, ...]) -> tuple[int, int]:
+    """A `node_roles` group's (slots, busy) for the pool: its nodes times the largest of the pool's roles' slots
+    there, and its busy at most those; (0, 0) for a paused group."""
+    if e.get("paused"):
+        return 0, 0
+    per = max((int(e["roles"].get(r) or 0) for r in pool), default=0)
+    nodes, busy = int(e.get("nodes") or 0), int(e.get("busy") or 0)
+    if nodes > 0 and busy % nodes == 0:             # the gateway's groups: each node as busy as the others
+        return nodes * per, nodes * min(busy // nodes, per)
+    return nodes * per, min(busy, nodes * per)
+
+
 def pool_nodes(st, roles: dict[str, dict], pool: tuple[str, ...]) -> dict[str, int]:
-    """A pool's {"slots", "busy"}: its roles' counts added up, at most the gateway's totals (`nodes`): a node that
-    serves two of the roles lists its slots under each, and may run only its own slots at once."""
+    """A pool's {"slots", "busy"} in distinct node slots (see "Either model" at the top): from `node_roles`, each
+    group's nodes times the largest of the pool's roles' slots there, paused ones left out; else a node that serves
+    two of the roles lists its slots under each, so the slots are the safe lower bound (the pool's largest role), and
+    busy is the roles' busy added up, at most the gateway's busy and the slots."""
+    groups = node_roles(st)
+    if groups is not None:
+        both = [_group_slots(e, pool) for e in groups]
+        return {"slots": sum(n for n, _ in both), "busy": sum(b for _, b in both)}
     nodes = (st or {}).get("nodes") or {} if isinstance(st, dict) else {}
-    out = {}
-    for f in ("slots", "busy"):
-        n = sum(int(roles[r].get(f) or 0) for r in pool)
-        total = int(nodes.get(f) or 0)
-        out[f] = min(n, total) if total > 0 else n
-    return out
+    slots = max((int(roles[r].get("slots") or 0) for r in pool), default=0)
+    busy = sum(int(roles[r].get("busy") or 0) for r in pool)
+    total_busy = int(nodes.get("busy") or 0)
+    busy = min(busy, total_busy) if total_busy > 0 else busy
+    return {"slots": slots, "busy": min(busy, slots)}
+
+
+def role_nodes(st, role: str) -> dict[str, int] | None:
+    """One role's {"slots", "busy"}: from `node_roles` (paused nodes left out) when the stats have it, else its
+    `model_slots` entry; None when the stats list it in neither."""
+    groups = node_roles(st)
+    if groups is not None:
+        if not any(role in e["roles"] for e in groups):
+            return None
+        both = [_group_slots(e, (role,)) for e in groups if role in e["roles"]]
+        return {"slots": sum(n for n, _ in both), "busy": sum(b for _, b in both)}
+    listed = (model_slots(st) or {}).get(role)
+    if listed is None:
+        return None
+    return {"slots": int(listed.get("slots") or 0), "busy": int(listed.get("busy") or 0)}
 
 
 def counts_for(key: ModelKey, k: ModelKey) -> bool:
-    """Whether a task whose key is `key` is counted in model k's pool: the same key, or (k a pool) a role of it."""
-    return key == k or (isinstance(k, tuple) and isinstance(key, str) and key in k)
+    """Whether a task whose key is `key` is counted against model k: the same key; (k a pool) a role of it; or (k a
+    role) an unlabelled task of a pool with that role, whose own role is not known (see "Either model")."""
+    return (key == k or (isinstance(k, tuple) and isinstance(key, str) and key in k)
+            or (isinstance(k, str) and isinstance(key, tuple) and k in key))
 
 
-def free_roles(st, roles: list[str], only_free: bool = True) -> list[tuple[str, int]]:
-    """The roles of `roles` the stats list in `model_slots`, with their free slots (slots less busy, the gateway's
-    count over every project), most free first (a tie: in the order given); `only_free`: those with a slot free."""
-    listed = model_slots(st) or {}
-    out = []
+def free_roles(st, roles: list[str], only_free: bool = True,
+               holding: dict[str, int] | None = None, per_slot: int = 1) -> list[tuple[str, int]]:
+    """The roles of `roles` the stats list (`role_nodes`: paused nodes left out when the stats group the nodes), with
+    their free slots: slots x `per_slot` less the larger of busy (the gateway's count over every project) and
+    `holding` (role -> this project's tasks known to hold a slot there, leases still starting up included); most free
+    first (a tie: a role with slots before one with none, then the order given); `only_free`: those with a slot
+    free."""
+    out: list[tuple[str, int, bool]] = []
     for r in dict.fromkeys(roles):
-        if r in listed:
-            try:
-                out.append((r, int(listed[r].get("slots") or 0) - int(listed[r].get("busy") or 0)))
-            except (TypeError, ValueError):
-                continue
-    out.sort(key=lambda rf: -rf[1])       # stable: ties keep the order given
-    return [rf for rf in out if rf[1] > 0] if only_free else out
+        try:
+            n = role_nodes(st, r)
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if n is not None:
+            out.append((r, n["slots"] * per_slot - max(n["busy"], (holding or {}).get(r, 0)), n["slots"] > 0))
+    out.sort(key=lambda rf: (-rf[1], not rf[2]))   # stable: ties keep the order given, a role with no slot last
+    return [(r, f) for r, f, _ in out if f > 0 or not only_free]
 
 
 def claim_key(t: dict) -> tuple:
@@ -330,7 +389,7 @@ class SlotGate:
                  max_per_slot: int = MAX_PER_SLOT, startup_s: float = STARTUP_S,
                  uses_model: Callable[[dict], bool] | None = None, log: Callable[[str], None] = _stderr,
                  bootstrap: int = 0, waiting_s: float | None = WAITING_S, default_model: str | None = None,
-                 any_models: list[str] | None = None):
+                 any_models: list[str] | None = None, task_role: Callable[[dict], str | None] | None = None):
         if per_slot is not None and per_slot < 1:
             raise ValueError("per_slot: a whole number >= 1")
         if not isinstance(bootstrap, int) or bootstrap < 0:
@@ -358,7 +417,10 @@ class SlotGate:
         self.waiting_s = waiting_s
         self.default_model = default_model or None
         self.any_models = list(any_models) if any_models else None
+        self.task_role = task_role
+        self.chosen: dict[str, str] = {}         # task id -> the role choose_role (or note_role) pinned it to
         self.last_stats: dict | None = None      # the stats the last call read (choose_role), None if unread
+        self._last_tasks: list[dict] = []        # the task list the last call read (choose_role)
         self.waited_at: float | None = None      # when this worker last said it waits (clock.time())
         self._waiting_said = ""                  # the last waiting problem logged (each said once in a row)
 
@@ -370,6 +432,9 @@ class SlotGate:
         now = self.clock.time()
         tasks = body.get("tasks") or []
         uses_model = self.uses_model
+        mine = {t.get("id") for t in tasks if self._still_mine(t, now)}
+        self.chosen = {k: v for k, v in self.chosen.items() if k in mine}   # pins of tasks gone or another worker's
+        self._last_tasks = tasks
         try:
             st = self.stats() if self.per_slot else None
         except (OSError, ValueError, http.client.HTTPException) as e:  # the slot limit unknown: as without the gate
@@ -385,6 +450,12 @@ class SlotGate:
             k = self._model_key(t, roles)
             if k not in verdicts:
                 verdicts[k] = self._judge(k, roles, st, tasks, now) if st is not None else (None, False)
+                pool = model_pool(roles, self.any_models)
+                if (st is not None and verdicts[k][0] is None and isinstance(k, str) and isinstance(pool, tuple)
+                        and k in pool):
+                    if pool not in verdicts:     # a role of the pool: the pool's distinct slots too (see the top)
+                        verdicts[pool] = self._judge(pool, roles, st, tasks, now)
+                    verdicts[k] = verdicts[pool]
             return verdicts[k]
 
         mem: list[str | None] = []
@@ -434,15 +505,52 @@ class SlotGate:
             self._say_waiting(now)
         return first_why
 
+    def _still_mine(self, t: dict, now: float) -> bool:
+        """Whether a pin this gate chose still holds for t: queued (not held for another worker) or leased by this
+        worker (a worker of another name may have chosen another role)."""
+        if t.get("state") == "queued":
+            return not held_for_other(t, self.worker, now)
+        if t.get("state") == "leased":
+            w = (t.get("lease") or {}).get("worker") if isinstance(t.get("lease"), dict) else None
+            return not w or not self.worker or w == self.worker
+        return False
+
+    def pinned_role(self, t: dict) -> str | None:
+        """The role an unlabelled task was pinned to, when known (see "Either model" at the top): `task_role(t)`, else
+        the one this gate chose for it; None without `any_models`."""
+        if not self.any_models or task_model(t) is not None:
+            return None
+        r = None
+        if self.task_role is not None:
+            try:
+                r = self.task_role(t)
+            except Exception:  # noqa: BLE001 - a project's reader that fails: the role is not known
+                r = None
+        if not (isinstance(r, str) and r):
+            r = self.chosen.get(t.get("id") or "")
+        return r or None
+
     def _model_key(self, t: dict, roles: dict[str, dict] | None) -> ModelKey:
+        if roles is not None:
+            p = self.pinned_role(t)
+            if p is not None and p in roles:
+                return p
         return model_key(t, roles, self.default_model, self.any_models)
+
+    def note_role(self, task_id: str, role: str):
+        """Say that the unlabelled task `task_id` runs on `role` (a task the runner resumes with its pinned role, say),
+        so the gate counts it there while it is queued or leased."""
+        if task_id and role:
+            self.chosen[task_id] = role
 
     def choose_role(self, t: dict | None = None, st: dict | None = None) -> str | None:
         """The role to run task t on (see "Either model" at the top): its label `model` if it has one; else, with
-        `any_models`, the role of those listed in the stats (`st`, default the last call's, read now if the last call
-        read none) with the most free slots (none free: the least busy of them); else None (the runner's default
-        model)."""
-        m = task_model(t or {})
+        `any_models`, the role it was pinned to if known, else the role of those listed in the stats (`st`, default the
+        last call's, read now if the last call read none) with the most free slots, counting this project's tasks
+        known to hold a slot there (none free: the least busy of them); else None (the runner's default model). A
+        task with an `id` is then counted on that role by the gate while it is queued or leased."""
+        t = t or {}
+        m = task_model(t)
         if m is not None:
             return m
         if not self.any_models:
@@ -452,8 +560,39 @@ class SlotGate:
                 st = self.stats()
             except (OSError, ValueError, http.client.HTTPException):
                 st = None
-        ranked = free_roles(st if st is not None else self.last_stats, self.any_models, only_free=False)
-        return ranked[0][0] if ranked else None
+        st = st if st is not None else self.last_stats
+        pinned = self.pinned_role(t)
+        if pinned is not None:
+            n = role_nodes(st, pinned) if st is not None else {"slots": 1}
+            if n is not None and n["slots"] > 0:
+                return pinned           # a pin to a role with no usable slot left (offline, paused) is chosen again
+        ranked = free_roles(st, self.any_models, only_free=False, holding=self._holding(st),
+                            per_slot=self.per_slot or 1)
+        role = ranked[0][0] if ranked else None
+        if role is not None and t.get("id"):
+            self.chosen[t["id"]] = role
+        return role
+
+    def _holding(self, st) -> dict[str, int]:
+        """Per role, this project's model tasks of the last task list known to run there that hold a slot (leased and
+        `holds_slot`, or held for their worker)."""
+        roles = model_slots(st)
+        if roles is None:
+            return {}
+        now = self.clock.time()
+        used = [t for t in self._last_tasks if self.uses_model(t)]
+        known = inflight_known(used)
+        out: dict[str, int] = {}
+        for t in used:
+            k = self._model_key(t, roles)
+            if not isinstance(k, str):
+                continue
+            if t.get("state") == "leased":
+                hold = holds_slot(t, now, self.idle_s, known, self.startup_s)
+            else:
+                hold = t.get("state") == "queued" and bool(t.get("prefer_worker")) and epoch(t.get("prefer_until")) > now
+            out[k] = out.get(k, 0) + int(hold)
+        return out
 
     def _judge(self, k: ModelKey, roles: dict[str, dict] | None, st: dict, tasks: list[dict],
                now: float) -> tuple[str | None, bool]:
@@ -467,7 +606,7 @@ class SlotGate:
             what = "model slot(s)"
         else:
             slots = (pool_nodes(st, roles or {}, k)["slots"] if isinstance(k, tuple)
-                     else int((roles or {}).get(k, {}).get("slots") or 0))
+                     else self._role_slots(st, roles, k))
             mine = [t for t in tasks if uses_model(t) and counts_for(self._model_key(t, roles), k)]
             name = "+".join(k) if isinstance(k, tuple) else k
             what = f"{name} slot(s)"
@@ -475,8 +614,17 @@ class SlotGate:
                 and epoch(t.get("prefer_until")) > now]
         leased = [t for t in mine if t.get("state") == "leased"]
         known = inflight_known([t for t in tasks if uses_model(t)])   # the project's calls counted: any model's lease
-        busy = len(held) + sum(holds_slot(t, now, self.idle_s, known, self.startup_s) for t in leased)
-        idle = len(held) + len(leased) - busy
+        holding = held + [t for t in leased if holds_slot(t, now, self.idle_s, known, self.startup_s)]
+        idle = len(held) + len(leased) - len(holding)
+        busy = len(holding)
+        if isinstance(k, tuple):        # each role's tasks at most its slots; those whose role is not known, all
+            per: dict[ModelKey, int] = {}
+            for t in holding:
+                tk = self._model_key(t, roles)
+                per[tk] = per.get(tk, 0) + 1
+            busy = 0
+            for r, n in per.items():
+                busy += min(n, self._role_slots(st, roles, r) * (self.per_slot or 1)) if isinstance(r, str) else n
         cap = max(self.max_per_slot, self.per_slot)
         if busy >= slots * self.per_slot:
             none = f"no {name} slots online"
@@ -486,6 +634,14 @@ class SlotGate:
         if self.idle_s is not None and busy + idle >= slots * cap:
             return f"{busy + idle} model task(s) leased ({idle} idle) for {slots} {what} online (at most {cap} per slot)", False
         return None, False
+
+    def _role_slots(self, st, roles: dict[str, dict] | None, r: str) -> int:
+        """Role r's slots: with `any_models` and the stats' `node_roles`, paused nodes left out (`role_nodes`); else
+        its `model_slots` entry, as before."""
+        if self.any_models and node_roles(st) is not None:
+            n = role_nodes(st, r)
+            return n["slots"] if n is not None else 0
+        return int((roles or {}).get(r, {}).get("slots") or 0)
 
     def _say_waiting(self, now: float):
         """Tell the gateway this worker waits for a model slot (see the top), at most every `waiting_s`."""
@@ -535,7 +691,8 @@ def spare_capacity(client, stats: Callable[[], dict], per_slot: int = 1, idle_s:
                    max_per_slot: int = MAX_PER_SLOT, startup_s: float = STARTUP_S,
                    uses_model: Callable[[dict], bool] | None = None, exclude: str | None = None,
                    clock=time, model: str | None = None, default_model: str | None = None,
-                   any_models: list[str] | None = None) -> dict | None:
+                   any_models: list[str] | None = None,
+                   task_role: Callable[[dict], str | None] | None = None) -> dict | None:
     """The model capacity a project's next tasks would meet, {"free", "queued", "slots"}, or None when it cannot be
     read. free = slots online (/v1/stats `nodes.slots`) x `per_slot`, less the larger of the gateway's busy nodes
     (`nodes.busy`) and the project's leased model tasks (`exclude`, e.g. the task asking, not counted: its slot frees
@@ -544,7 +701,9 @@ def spare_capacity(client, stats: Callable[[], dict], per_slot: int = 1, idle_s:
     if larger) x slots, less all leased model tasks. Per model: with `model` (the model the next tasks name; None:
     `default_model`) among the stats' `model_slots`, slots and busy are that model's and only the project's tasks of
     that model count (`model_key`); otherwise every model slot and every model task, as before. With `any_models` and
-    no `model`: the pool's slots and busy added up, and the project's tasks of the pool's roles (see "Either model")."""
+    no `model`: the pool's distinct slots and busy (`pool_nodes`), and the project's tasks of the pool's roles (see
+    "Either model"; `task_role` as for the gate: an unlabelled task whose role is not known counts against the pool
+    and against each of its roles)."""
     uses_model = uses_model or every_task
     try:
         st = stats()
@@ -557,13 +716,24 @@ def spare_capacity(client, stats: Callable[[], dict], per_slot: int = 1, idle_s:
         if isinstance(k, tuple):
             nodes = pool_nodes(st, roles or {}, k)
         elif k is not None:
-            nodes = (roles or {})[k]
+            nodes = ((any_models and node_roles(st) is not None and role_nodes(st, k)) or (roles or {})[k])
         slots = int(nodes.get("slots") or 0)
     except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException):
         return None
     now = clock.time()
     every = [t for t in body.get("tasks") or [] if uses_model(t) and t.get("id") != exclude]
-    tasks = [t for t in every if k is None or counts_for(model_key(t, roles, default_model, any_models), k)]
+
+    def key(t: dict) -> ModelKey:
+        if any_models and roles is not None and task_model(t) is None and task_role is not None:
+            try:
+                p = task_role(t)
+            except Exception:  # noqa: BLE001 - a project's reader that fails: the role is not known
+                p = None
+            if isinstance(p, str) and p in roles:
+                return p
+        return model_key(t, roles, default_model, any_models)
+
+    tasks = [t for t in every if k is None or counts_for(key(t), k)]
     leased = [t for t in tasks if t.get("state") == "leased"]
     queued = sum(t.get("state") == "queued" for t in tasks)
     known = inflight_known(every)   # the project's calls counted: any model's lease

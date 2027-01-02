@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -240,6 +241,26 @@ func nodeRoleSlots(n *nodeConn) map[string]int {
 	return out
 }
 
+// nodeRoleSet is one entry in /v1/stats `node_roles`: the nodes online (not held) that serve the
+// same roles with the same slots (Roles: role -> the node's slots for it, nodeRoleSlots), alike
+// paused or not and with as many requests in flight (each node's at most its slots); Busy is their
+// requests in flight, so each node has Busy/Nodes. A runner
+// whose task may run on any of several roles counts their distinct slots from it: a node that
+// serves two of them lists its slots under each role in `model_slots`.
+type nodeRoleSet struct {
+	Roles  map[string]int `json:"roles"`
+	Nodes  int            `json:"nodes"`
+	Busy   int            `json:"busy"`
+	Paused bool           `json:"paused"`
+}
+
+// roleSetKey names a node's entry in `node_roles`: paused or not, its requests in flight, then its
+// roles and slots (JSON: sorted and escaped, so no two role maps share a key).
+func roleSetKey(rs map[string]int, paused bool, inflight int) string {
+	js, _ := json.Marshal(rs)
+	return strconv.FormatBool(paused) + "/" + strconv.Itoa(inflight) + "/" + string(js)
+}
+
 // handleStats serves GET /v1/stats without authentication.
 func (g *Gateway) handleStats(w http.ResponseWriter, _ *http.Request) {
 	// A held node gets no requests, so it counts in held and in nothing else: online, slots and
@@ -247,6 +268,7 @@ func (g *Gateway) handleStats(w http.ResponseWriter, _ *http.Request) {
 	nodes, slots, busy, paused, held := 0, 0, 0, 0, 0
 	models := map[string]bool{}
 	perRole := map[string]*roleSlots{}
+	sets := map[string]*nodeRoleSet{}
 	g.mu.Lock()
 	for _, n := range g.node {
 		if n.routing.held {
@@ -255,14 +277,26 @@ func (g *Gateway) handleStats(w http.ResponseWriter, _ *http.Request) {
 		}
 		nodes++
 		n.mu.Lock()
-		inflight := n.inflight
-		if n.paused {
+		inflight, isPaused := n.inflight, n.paused
+		if isPaused {
 			paused++
 		}
 		n.mu.Unlock()
 		busy += inflight
 		slots += nodeSlots(n) // shared by its models: the largest count, not their sum
-		for r, s := range nodeRoleSlots(n) {
+		rs := nodeRoleSlots(n)
+		if len(rs) > 0 {
+			nb := min(inflight, nodeSlots(n))
+			k := roleSetKey(rs, isPaused, nb)
+			e := sets[k]
+			if e == nil {
+				e = &nodeRoleSet{Roles: rs, Paused: isPaused}
+				sets[k] = e
+			}
+			e.Nodes++
+			e.Busy += nb
+		}
+		for r, s := range rs {
 			models[r] = true
 			c := perRole[r]
 			if c == nil {
@@ -279,6 +313,15 @@ func (g *Gateway) handleStats(w http.ResponseWriter, _ *http.Request) {
 		roles = append(roles, r)
 	}
 	sort.Strings(roles)
+	setKeys := make([]string, 0, len(sets))
+	for k := range sets {
+		setKeys = append(setKeys, k)
+	}
+	sort.Strings(setKeys)
+	roleSets := make([]nodeRoleSet, 0, len(setKeys))
+	for _, k := range setKeys {
+		roleSets = append(roleSets, *sets[k])
+	}
 
 	now := g.countsNow().UTC() // today's date; what may serve right now goes by the wall clock, as routing does
 	// What may serve whom right now (servecap.go): a network with nodes online and 0 for chat refuses
@@ -317,7 +360,10 @@ func (g *Gateway) handleStats(w http.ResponseWriter, _ *http.Request) {
 		// Per role, the slots and busy of the nodes that serve it, for a runner whose tasks name a role
 		// (a top-level key for the reason serve is one). Counts only.
 		"model_slots": perRole,
-		"today":       today,
-		"total":       total,
+		// The nodes grouped by the roles they serve, for a runner whose task may run on any of
+		// several roles (their distinct slots). Counts only.
+		"node_roles": roleSets,
+		"today":      today,
+		"total":      total,
 	})
 }

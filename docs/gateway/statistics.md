@@ -24,6 +24,11 @@ operators):
   slots. A node that serves several roles counts in each, so the roles do not add up to `nodes.slots`. Counts only.
   A runner whose tasks name a role (the harness slot gate's task label `model`) sizes its work by that role's
   entry; a role no node online serves has none.
+  `node_roles`: the same nodes grouped by what they serve, a list of `{"roles": {role: slots}, "nodes": N, "busy": M,
+  "paused": bool}`: nodes with the same roles and slots per role, alike paused or not and with as many requests in
+  flight (at most each node's slots), so each has `busy / nodes`. A runner whose task may run on any of several roles
+  counts their distinct slots from it (per entry, the largest of those roles' slots times its nodes) and leaves paused
+  entries out. Counts only.
 - `GET /v1/stats/history`: one entry per UTC day (oldest first, at most 400 days, today
   included so far): `requests`, `completed`, `prompt_tokens`, `completion_tokens`, `classes`
   (per class: `requests` and tokens), and `nodes_peak` / `nodes_avg` (nodes online, sampled

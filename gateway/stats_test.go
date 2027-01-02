@@ -43,6 +43,7 @@ func TestStatsModelSlots(t *testing.T) {
 	var st struct {
 		Nodes      map[string]int       `json:"nodes"`
 		ModelSlots map[string]roleSlots `json:"model_slots"`
+		NodeRoles  []nodeRoleSet        `json:"node_roles"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
@@ -53,6 +54,20 @@ func TestStatsModelSlots(t *testing.T) {
 	want := map[string]roleSlots{"agent": {6, 6}, "deep": {11, 8}, "agent-muse": {2, 1}}
 	if !maps.Equal(st.ModelSlots, want) {
 		t.Fatalf("model_slots %v, want %v", st.ModelSlots, want)
+	}
+	// node_roles: the same nodes grouped by their roles and slots and requests in flight (held left
+	// out; sorted by paused, in flight, then roles), so a runner can
+	// count a pool of roles by distinct slots: agent+deep is 6+3+2 = 11, not 6+11 (or the 12 of all nodes).
+	sets := []nodeRoleSet{
+		{Roles: map[string]int{"agent-muse": 1}, Nodes: 1},
+		{Roles: map[string]int{"deep": 2}, Nodes: 1},
+		{Roles: map[string]int{"agent": 2, "deep": 2}, Nodes: 3, Busy: 6},
+		{Roles: map[string]int{"agent-muse": 1, "deep": 3}, Nodes: 1, Busy: 2},
+	}
+	if !slices.EqualFunc(st.NodeRoles, sets, func(a, b nodeRoleSet) bool {
+		return maps.Equal(a.Roles, b.Roles) && a.Nodes == b.Nodes && a.Busy == b.Busy && a.Paused == b.Paused
+	}) {
+		t.Fatalf("node_roles %+v, want %+v", st.NodeRoles, sets)
 	}
 }
 
