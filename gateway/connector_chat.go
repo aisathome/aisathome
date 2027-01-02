@@ -167,9 +167,24 @@ func chatHosts(g *Gateway, c *connector, now time.Time) (int, []chatHost, error)
 	}
 	hosts = slices.DeleteFunc(hosts, func(h chatHost) bool {
 		_, held := heldHost(g, c.ID, h.user, h.host, now)
-		return held
+		return held || !c.ranFirstFamily(h)
 	})
 	return n, hosts, nil
+}
+
+// ranFirstFamily reports whether host h may run a chat pilot, which is of c's first family: some pilot of
+// it was of a first-family tier, of no tier or of one c no longer has. A host that ran only another
+// family's tiers (a smaller card, test applications) is left out.
+func (c *connector) ranFirstFamily(h chatHost) bool {
+	if c.nfam <= 1 {
+		return true
+	}
+	for _, name := range h.tiers {
+		if i := slices.IndexFunc(c.tiers, func(t PilotTier) bool { return t.Name == name }); i < 0 || c.fam[i] == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // pickChatHost picks the target of a new chat pilot of c (see the file's comment), or fails with 409
@@ -197,13 +212,14 @@ func pickChatHost(g *Gateway, c *connector, now time.Time) (chatHost, error) {
 }
 
 // chatTier is the tier of a new chat pilot of c for host h when the connector asked for tier: the largest
-// of c's tiers that one of h's pilots connected with (its card ran that tier's model: a pilot connects only
-// after its own check of the card), if larger than the one asked for. A tier c no longer has, or ""
-// (a pilot from before tiers), says nothing about the card.
+// of c's first family's tiers that one of h's pilots connected with (its card ran that tier's model: a
+// pilot connects only after its own check of the card), if larger than the one asked for. A tier c no
+// longer has, or "" (a pilot from before tiers), says nothing about the card.
 func (c *connector) chatTier(h chatHost, tier string) string {
 	best := slices.IndexFunc(c.tiers, func(t PilotTier) bool { return t.Name == tier })
 	for _, name := range h.tiers {
-		if i := slices.IndexFunc(c.tiers, func(t PilotTier) bool { return t.Name == name }); i > best {
+		// Only the first family's tiers: a chat pilot serves the network's ordinary roles.
+		if i := slices.IndexFunc(c.tiers, func(t PilotTier) bool { return t.Name == name }); i > best && c.fam[i] == 0 {
 			best = i
 		}
 	}

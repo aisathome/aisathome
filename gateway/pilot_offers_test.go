@@ -221,7 +221,9 @@ func TestPilotDemandBigNeedOnlyBig(t *testing.T) {
 // Reach with tiers: big pilots left unsent while no 24 GB card asks for work say nothing about the
 // standard pilots machines take; the connector brings no pilot only while no tier's are taken.
 func TestPressureReachOneTierLeftUnsent(t *testing.T) {
-	r, now := reachRig(t, func(c *Connector) { c.PilotTiers = []PilotTier{{"standard", 81920}, {"big", 196608}} })
+	r, now := reachRig(t, func(c *Connector) {
+		c.PilotTiers = []PilotTier{{Name: "standard", Ctx: 81920}, {Name: "big", Ctx: 196608}}
+	})
 	r.openTasks(29)
 	r.asks()
 	r.createTier("big")

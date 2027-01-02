@@ -925,6 +925,12 @@ type Load struct {
 func (s *Store) LoadOf(project string) Load {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.loadOfLocked(project, nil)
+}
+
+// loadOfLocked is LoadOf, and when byModel is not nil, it counts there the open tasks (queued or leased) by
+// their label "model" ("" for none). Caller holds s.mu.
+func (s *Store) loadOfLocked(project string, byModel map[string]int) Load {
 	var l Load
 	p, err := s.load(project)
 	if err != nil {
@@ -941,6 +947,11 @@ func (s *Store) LoadOf(project string) Load {
 			if t.Lease != nil {
 				leasing[t.Lease.Worker] = true
 			}
+		default:
+			continue
+		}
+		if byModel != nil {
+			byModel[t.Labels["model"]]++
 		}
 	}
 	l.Leasing = len(leasing)
@@ -962,6 +973,16 @@ func (s *Store) LoadOf(project string) Load {
 func (s *Store) ScienceLoad(project string) (open, workers, waiting int) {
 	l := s.LoadOf(project)
 	return l.Queued + l.Leased, l.Workers, l.Waiting
+}
+
+// ScienceLoadByModel is ScienceLoad with the open tasks split by the model their label "model" asks for
+// ("" for none: the runner's default, or either model): byModel sums to ScienceLoad's open.
+func (s *Store) ScienceLoadByModel(project string) (byModel map[string]int, workers, waiting int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	byModel = map[string]int{}
+	l := s.loadOfLocked(project, byModel)
+	return byModel, l.Workers, l.Waiting
 }
 
 // OpenCount is the number of a project's tasks queued or running; its queue is read from the disk
