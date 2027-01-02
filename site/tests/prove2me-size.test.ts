@@ -63,19 +63,20 @@ test('the prove2me page: a row per trial and a point per proof more with twice t
 	assert.ok(two.trials >= 5 && two.leaves >= 50, `the doubled records add ${two.trials} trials, ${two.leaves} leaves`);
 	assert.ok(b.proofs > a.proofs, 'the doubled records have more proofs accepted');
 	// a trial's row is about 650 bytes, a point of the chart about 260; nothing else may grow with the work (a few
-	// bytes for longer numbers and a second running campaign's capped block aside)
-	const allowed = two.trials * 800 + (b.proofs - a.proofs) * 320 + NOW_CAP * 450 + 3000;
+	// bytes for longer numbers and a second running campaign's capped block aside: a row of its table, with the leaf's
+	// id, its title and its Lean name, each also as its tooltip, is about 1,250 bytes)
+	const allowed = two.trials * 800 + (b.proofs - a.proofs) * 320 + NOW_CAP * 1300 + 3000;
 	assert.ok(b.size - a.size <= allowed, `grew ${b.size - a.size} bytes (${a.size} -> ${b.size}) for ${two.trials} trials, ${two.leaves} leaves, ${b.proofs - a.proofs} proofs; at most ${allowed}`);
 	// and per leaf: far under one short line (a few hundred bytes) each
-	assert.ok(b.size - a.size < two.leaves * 400, `grew ${b.size - a.size} bytes for ${two.leaves} leaves`);
+	assert.ok(b.size - a.size < two.leaves * 450, `grew ${b.size - a.size} bytes for ${two.leaves} leaves`);
 	// "Working on now": at most NOW_CAP lines a campaign, the rest one link
-	for (const block of b.now.split('<div class="now-trial"').slice(1)) assert.ok((block.match(/<li [^>]*data-current-leaf=/g) ?? []).length <= NOW_CAP);
+	for (const block of b.now.split('<details class="now-trial"').slice(1)) assert.ok((block.match(/<tr [^>]*data-current-leaf=/g) ?? []).length <= NOW_CAP);
 });
 
 test('"Working on now" on the prove2me page: a line per leaf linking to its page, which has its runs', () => {
 	const p = computeFrom(recordsOf(nov27)!, 'file');
 	const now = overviewParts(p).now;
-	const lines = [...now.matchAll(/<li [^>]*data-leaf-id="(p2m-[0-9a-f]+)"[^>]*>([\s\S]*?)<\/li>/g)];
+	const lines = [...now.matchAll(/<tr [^>]*data-leaf-id="(p2m-[0-9a-f]+)"[^>]*>([\s\S]*?)<\/tr>/g)];
 	assert.ok(lines.length > 0);
 	for (const [, id, line] of lines) {
 		assert.ok(line.includes(`<a href="/science/prove2me/theorems/${id}/" data-leaf-link>${id}</a>`), `${id}: links its page`);
@@ -101,12 +102,12 @@ test('a leaf id links its page only when the build made one: a leaf of a campaig
 		],
 		submissions: [],
 	})!;
-	const line = (html: string, id: string) => html.match(new RegExp(`<li [^>]*data-leaf-id="${id}"[^>]*>([\\s\\S]*?)</li>`))?.[1] ?? '';
+	const line = (html: string, id: string) => html.match(new RegExp(`<tr [^>]*data-leaf-id="${id}"[^>]*>([\\s\\S]*?)</tr>`))?.[1] ?? '';
 	setLeafPages(p.leafPages);
 	try {
 		const html = nowBlocksHTML([doc], { updated: '2026-11-30T10:00:00Z', tasks: [] }, { ...p.nowCtx, compact: true });
 		assert.ok(line(html, known).includes(`<a href="/science/prove2me/theorems/${known}/" data-leaf-link>${known}</a>`), 'a leaf with a page links it');
-		assert.ok(line(html, unknown).includes(`<span class="leaf">${unknown}</span>`), 'a leaf without a page is its id in plain text');
+		assert.ok(line(html, unknown).includes(`<th scope="row" class="leaf">${unknown}<span class="sub" data-alias`), 'a leaf without a page is its id in plain text');
 		assert.ok(!line(html, unknown).includes('<a '), 'a leaf without a page links nothing');
 		assert.equal(leafPagePath(unknown), null);
 		assert.equal(leafIdHTML(unknown), unknown);

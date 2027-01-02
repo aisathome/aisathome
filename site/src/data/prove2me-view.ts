@@ -20,6 +20,22 @@ const link = (url: string | null | undefined, text: string, attrs = '') => (safe
 
 /** A prove2me title as plain text, its TeX written in Unicode (tex-text.ts; the site has no TeX renderer). */
 export const plainTitle = (t: string) => texText(t);
+
+/** A leaf's theorem cell in a trial's list and in "Working on now" (one design for both): prove2me's title first, in
+ * the text's own weight, at most two lines (the whole of it in its tooltip); under it the Lean name, small, on one
+ * line, cut with an ellipsis (the whole of it in its tooltip and to a screen reader), linking to prove2me. A leaf
+ * without a title has its Lean name as the first line. `hook`: attributes for the line a reader reads first. */
+export function thmCellHTML(url: string | null | undefined, theorem: string, title: string | undefined, hook = ''): string {
+	const t = title ? plainTitle(title).replace(/\s+/g, ' ').trim() : '';
+	const titled = !!t && t !== theorem;
+	const lean = `class="thm-lean" title="${esc(theorem)}"${titled ? '' : hook}`;
+	return (
+		`<td class="thm">` +
+		(titled ? `<span class="thm-title" title="${esc(t)}"${hook}>${esc(t)}</span>` : '') +
+		(safe(url) ? `<a href="${esc(url)}" ${lean}>${esc(theorem)}</a>` : `<span ${lean}>${esc(theorem)}</span>`) +
+		`</td>`
+	);
+}
 /** A trial's dates: "7 November 2026", "9 to 12 November 2026", "since 16 November 2026" while it runs. */
 export function span(t: { start: string; end: string | null }) {
 	if (!t.end) return `since ${day(t.start)}`;
@@ -176,27 +192,35 @@ const capCell = (t: TrialSum) => {
 };
 const overProofs = (accepted: number) => (accepted ? ` over ${plural(accepted, 'accepted proof')}` : ', no proof accepted');
 
-/** A trial's row (its list's summary): trial, dates, scaffold, cap per leaf, leaves tried, accepted proofs, output
+/** What a trial's count of leaves holds, for the cell's tooltip: every leaf it ran, its calibration leaf among them. */
+const leavesTitle = (t: TrialSum) =>
+	t.calibration.runs && t.open.runs
+		? `Every leaf the trial ran: ${t.open.runs} open and ${t.calibration.runs} calibration. Only a proof of an open leaf is submitted.`
+		: '';
+
+/** A trial's row (its list's summary): trial, dates, scaffold, cap per leaf, leaves run (the calibration leaf among
+ * them), the proofs from it that prove2me accepted (a leaf closed by reuse among them, as in the headline), output
  * tokens per accepted proof (all its runs' over them; – when none was accepted, its tokens in the tooltip). */
 export function trialSummaryHTML(t: TrialSum, accepted: number, reused = 0): string {
 	// a leaf closed by reuse is accepted without a run: the row's leaves are its runs, so the cell says where the rest is from
 	const byReuse = reused ? ` title="${esc(`${reused} of them closed by reusing a theorem already proved on prove2me: no run, so not among the trial’s leaves`)}"` : '';
+	const ran = leavesTitle(t);
 	const state = t.status === 'running' ? ' <span class="tr-run">running</span>' : t.status === 'preparing' ? ' <span class="tr-run">being prepared</span>' : '';
 	return (
 		`<span class="tr-name">Trial ${t.number}${state}</span>` +
 		`<span class="tr-c tr-dates" data-cell="dates">${rowDates(t) || '–'}</span>` +
 		cell('scaffold', esc(t.scaffold || '–'), 'scaffold', '', true) +
 		capCell(t) +
-		cell('leaves', String(t.all.runs), t.all.runs === 1 ? 'leaf' : 'leaves') +
-		cell('accepted', String(accepted), 'accepted', byReuse) +
+		cell('leaves', String(t.all.runs), t.all.runs === 1 ? 'leaf run' : 'leaves run', ran ? ` title="${esc(ran)}"` : '') +
+		cell('accepted', String(accepted), accepted === 1 ? 'proof accepted' : 'proofs accepted', byReuse) +
 		cell('per-proof', accepted ? esc(tokCount(t.output / accepted)) : '–', accepted ? 'output tokens per proof' : 'output tokens per proof:', ` data-output="${t.output}" title="${esc(`${tokWords(t.output, t.prompt, !t.exact)}${overProofs(accepted)}`)}"`, !accepted)
 	);
 }
 
 /** The list's head on a wide screen: the columns' names (the rows say them themselves to a screen reader). */
 export const trialsHeadHTML = () =>
-	`<span class="tr-name">Trial</span><span class="tr-c">Dates</span><span class="tr-c">Scaffold</span><span class="tr-c tr-cap">Cap per leaf</span><span class="tr-c">Leaves</span>` +
-	`<span class="tr-c">Accepted</span><span class="tr-c tr-per-proof">Output tokens per proof</span>`;
+	`<span class="tr-name">Trial</span><span class="tr-c">Dates</span><span class="tr-c">Scaffold</span><span class="tr-c tr-cap">Cap per leaf</span><span class="tr-c">Leaves run</span>` +
+	`<span class="tr-c">Proofs accepted</span><span class="tr-c tr-per-proof">Output tokens per proof</span>`;
 
 /** Output tokens and, after them, prompt tokens, in a line of counts. */
 const tokLine = (output: number, prompt: number, exactCount: boolean) =>
@@ -247,8 +271,8 @@ export function trialsFootHTML(v: ScienceView): string {
 		`<span class="tr-name">All</span>` +
 		cell('trials', String(trials.length), trials.length === 1 ? 'trial' : 'trials') +
 		`<span class="tr-c tr-scaffold"></span><span class="tr-c tr-cap"></span>` +
-		cell('leaves', String(k.runs), k.runs === 1 ? 'leaf' : 'leaves') +
-		cell('accepted', String(proofs), 'accepted') +
+		cell('leaves', String(k.runs), k.runs === 1 ? 'leaf run' : 'leaves run') +
+		cell('accepted', String(proofs), proofs === 1 ? 'proof accepted' : 'proofs accepted') +
 		cell('per-proof', proofs ? esc(tokCount(output / proofs)) : '–', 'output tokens per proof', ` data-output="${output}" title="${esc(`${tokWords(output, prompt, !k.exact)}, outline probes included${proofs ? `, over ${plural(proofs, 'accepted proof')}` : ''}`)}"`) +
 		`<span class="tr-more" data-trials-numbers>${runCounts({ proved: k.proved, runs: k.runs }, { proved: k.calibrationProved, runs: k.calibrationRuns }, open, output, prompt, k.exact, ', outline probes included')}</span>`
 	);
@@ -301,7 +325,7 @@ export function trialListHTML(d: TrialDetail, plans = true): string {
 			return (
 				`<tr data-leaf="${esc(l.alias)}" data-leaf-id="${esc(l.id)}" data-outcome="${res}">` +
 				`<th scope="row">${leafIdHTML(l.id)}${l.alias && l.alias !== l.id ? `<span class="sub" data-alias title="The id the trials used">${esc(l.alias)}</span>` : ''}</th>` +
-				`<td class="thm">${link(l.url, l.theorem)}${l.title ? `<span class="sub">${esc(plainTitle(l.title))}</span>` : ''}</td>` +
+				thmCellHTML(l.url, l.theorem, l.title) +
 				`<td data-label="Kind">${esc(leafRoleLabel[l.role] ?? 'Open')}${l.earlier.length ? `<span class="sub">tried before in trial${l.earlier.length > 1 ? 's' : ''} ${esc(andList(l.earlier.map(String)))}</span>` : ''}</td>` +
 				`<td data-label="Result" class="result ${res === 'proved' ? 'proved' : res === 'not_proved' ? 'failed' : ''}" data-cell="result">${esc(word)}<span class="sub" data-leaf-line>${esc(l.summary)}</span>${nums.map((n) => `<span class="sub" data-leaf-now>${n}</span>`).join('')}</td>` +
 				`<td data-label="Tasks" class="num">${l.detail.rows.length}<span class="sub">${outlines === 1 ? '1 outline' : `${outlines} outlines`}</span></td>` +
@@ -432,19 +456,52 @@ export function frozenTrialHTML(f: FrozenTrial, t: TrialSum, accepted: number, l
 	);
 }
 
+/** The finished trials the prove2me page lists before the fold of the older ones. */
+export const TRIALS_SHOWN = 10;
+
+/** The list's rows in two parts (given newest first, kept in that order): shown are the trials not finished and the
+ * newest TRIALS_SHOWN finished ones, `older` the rest, which the page folds under one line. A probe round goes with
+ * its trial. */
+export function foldTrials<T extends { number: number; probe: boolean; status: string }>(ts: T[], shown = TRIALS_SHOWN): { shown: T[]; older: T[] } {
+	const old = new Set<number>();
+	let finished = 0;
+	for (const t of ts) {
+		if (t.probe || t.status !== 'finished') continue;
+		if (finished++ >= shown) old.add(t.number);
+	}
+	const kept = new Set(ts.filter((t) => !t.probe && !old.has(t.number)).map((t) => t.number));
+	const top = Math.max(0, ...old);
+	const isOld = (t: T) => (t.probe ? old.has(t.number) || (!kept.has(t.number) && t.number <= top) : old.has(t.number));
+	return { shown: ts.filter((t) => !isOld(t)), older: ts.filter(isOld) };
+}
+
+/** The fold's line: "Trials 1 to 42". */
+export function olderTrialsLabel(older: { number: number; probe: boolean }[]): string {
+	const ns = older.filter((t) => !t.probe).map((t) => t.number);
+	const [a, b] = [Math.min(...ns), Math.max(...ns)];
+	return a === b ? `Trial ${a}` : `Trials ${a} to ${b}`;
+}
+
+/** The fold of the older trials: closed, every row in it (a #trial-N address of one opens it: the page's script, and a
+ * browser that opens a folded part for the address it is sent to). */
+export const olderTrialsHTML = (label: string, rows: string) =>
+	`<details class="p2m-trials-older" data-p2m-trials-older><summary>${esc(label)}</summary>${rows}</details>`;
+
 /** Every trial's row, newest first (trialsNewestFirst): trials 1 to 5 from the history (`frozen`), the later ones from
  * their records (`details`), a trial with neither and a probe round as a plain row. Their lists drawn with `list`
- * (the record page; the page draws a list when it opens), and open with `open`. */
-export function trialRowsHTML(v: ScienceView, frozen: FrozenTrial[], details: TrialDetail[], list: boolean, open = false): string {
-	return trialsNewestFirst(v)
-		.map((t) => {
-			if (t.probe) return trialPlainRowHTML(t);
-			const built = details.find((d) => d.sum.number === t.number);
-			if (built) return trialDetailHTML(built, list, open);
-			const f = t.number <= FROZEN_THROUGH ? frozen.find((x) => x.trial === t.number) : undefined;
-			return f ? frozenTrialHTML(f, t, acceptedOf(v, t.number), list, open) : trialPlainRowHTML(t, acceptedOf(v, t.number), reusedOf(v, t.number));
-		})
-		.join('');
+ * (the record page; the page draws a list when it opens), and open with `open`. With `fold` (the prove2me page) the
+ * trials past the newest ones are under one line (foldTrials). */
+export function trialRowsHTML(v: ScienceView, frozen: FrozenTrial[], details: TrialDetail[], list: boolean, open = false, fold = false): string {
+	const row = (t: TrialSum) => {
+		if (t.probe) return trialPlainRowHTML(t);
+		const built = details.find((d) => d.sum.number === t.number);
+		if (built) return trialDetailHTML(built, list, open);
+		const f = t.number <= FROZEN_THROUGH ? frozen.find((x) => x.trial === t.number) : undefined;
+		return f ? frozenTrialHTML(f, t, acceptedOf(v, t.number), list, open) : trialPlainRowHTML(t, acceptedOf(v, t.number), reusedOf(v, t.number));
+	};
+	const all = trialsNewestFirst(v);
+	const parts = fold ? foldTrials(all) : { shown: all, older: [] };
+	return parts.shown.map(row).join('') + (parts.older.length ? olderTrialsHTML(olderTrialsLabel(parts.older), parts.older.map(row).join('')) : '');
 }
 
 /** A frozen trial's list: a row per leaf and, from trial 5 with `plans` (see trialListHTML), each leaf's outlines and tasks. */
@@ -455,7 +512,7 @@ export function frozenListHTML(f: FrozenTrial, plans = true): string {
 			return (
 				`<tr data-leaf="${esc(r.leaf)}" data-outcome="${esc(r.outcome)}" data-scored="${r.scored}">` +
 				`<th scope="row">${r.id ? leafIdHTML(r.id) : esc(r.leaf)}${r.id ? `<span class="sub" data-alias title="The id the trials used">${esc(r.leaf)}</span>` : ''}</th>` +
-				`<td class="thm">${link(r.url, r.theorem)}<span class="sub">${esc(plainTitle(r.title))}</span></td>` +
+				thmCellHTML(r.url, r.theorem, r.title) +
 				`<td data-label="Kind">${esc(groupLabel[r.group] ?? r.group)}${e.length ? `<span class="sub">tried before in trial${e.length > 1 ? 's' : ''} ${esc(e.join(' and '))}</span>` : ''}</td>` +
 				`<td data-label="Result" class="result ${r.outcome === 'proved' ? 'proved' : r.scored ? 'failed' : 'unscored'}">${esc(r.result)}${!r.scored && r.why ? `<span class="sub">${esc(r.why)}</span>` : ''}</td>` +
 				(r.tasks

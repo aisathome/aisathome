@@ -61,7 +61,7 @@ test('a leaf’s own cap: its class’s in a trial capped in tokens; none withou
 });
 
 test('the trials table: a "Cap per leaf" column, in the trial’s own unit, a dash without one', () => {
-	assert.match(trialsHeadHTML(), /<span class="tr-c">Scaffold<\/span><span class="tr-c tr-cap">Cap per leaf<\/span><span class="tr-c">Leaves<\/span>/);
+	assert.match(trialsHeadHTML(), /<span class="tr-c">Scaffold<\/span><span class="tr-c tr-cap">Cap per leaf<\/span><span class="tr-c">Leaves run<\/span>/);
 	const cell = (text: string) => /<span class="tr-c tr-cap" data-cell="cap"[^>]*>(.*?)<\/span>(?=<span class="tr-c tr-leaves")/.exec(trialSummaryHTML(t8(records(text)), 1))![1].replace(/<[^>]+>/g, '');
 	assert.equal(cell(TOKENS), 'cap per leaf: 360,000 or 450,000 output tokens');
 	assert.equal(cell(GPU_H), 'cap per leaf: 2.0 or 2.5 GPU-hours');
@@ -118,12 +118,15 @@ test('a trial’s list: a leaf still going shows its line’s numbers, its token
 	const html = list(r);
 	const row = (alias: string, of = html) => new RegExp(`<tr data-leaf="${alias}" .*?</tr>`, 's').exec(of)![0];
 	const now = nowBlocksHTML(nowDocs(null, r), r.tasks, { compact: true });
-	const line = (alias: string) => new RegExp(`<li[^>]*data-current-leaf="${alias}".*?</li>`, 's').exec(now)![0];
+	const line = (alias: string) => new RegExp(`<tr[^>]*data-current-leaf="${alias}".*?</tr>`, 's').exec(now)![0];
 	// the same span as the leaf's line in "Working on now", under the leaf's line; the row says its output tokens once,
 	// and its tokens' column keeps the prompt tokens
 	for (const alias of ['N14', 'N13']) {
-		const span = /<span class="now-cap".*?<\/i><\/span><\/span>/.exec(line(alias))![0];
-		assert.ok(row(alias).includes(`<span class="sub" data-leaf-now>${span}</span></td>`), alias);
+		// (the table of "Working on now" keeps the words its column's head says for a screen reader: the same text)
+		const span = (html: string) => /<span class="now-cap".*?<\/i><\/span><\/span>/.exec(html)![0];
+		const said = (html: string) => [/^<span class="now-cap" [^>]*>/.exec(html)![0], html.replace(/<[^>]+>/g, '')];
+		assert.deepEqual(said(span(row(alias))), said(span(line(alias))), alias);
+		assert.ok(row(alias).includes(`<span class="sub" data-leaf-now>${span(row(alias))}</span></td>`), alias);
 		assert.equal((row(alias).match(/output tokens/g) ?? []).length, 1, `${alias}: its tokens once`);
 		assert.match(row(alias), /<td data-label="Tokens" class="num" data-cell="tokens"><span class="sub" data-prompt="\d+">[\d,.]+( M)? prompt<\/span><\/td><\/tr>$/);
 	}
@@ -152,4 +155,75 @@ test('no cap per task: a task’s own budget label shows nowhere', () => {
 	for (const t of r.tasks.tasks) if (t.labels.trial === 't8') t.labels.budget_tokens = '123456';
 	const html = nowBlocksHTML(nowDocs(null, r), r.tasks, { full: () => true });
 	assert.doesNotMatch(html, /123,456|123456|123k|data-budget/);
+});
+
+// ---- one cap for every leaf ("each with a hard cap of ..."), and the wordings the page does not read
+
+const EACH_HARD = 'Trial 59 runs scaffold v28 on 30 hard leaves (hand-picked, one per source), each with a hard cap of 450,000 completion tokens (case_cap 2.5 GPU-h, converted at 3,000 completion tokens a budget-minute).\n\nTrial 59 also runs the calibration leaf on scaffold v22 at 1.5 GPU-h, the control across trials.';
+const EACH_FALSE = 'Trial 57 runs 12 leaves on scaffold v28 whose statements a check judged false as written, each with a hard cap of 450,000 completion tokens (case_cap 2.5 GPU-h, converted at 3,000 completion tokens a budget-minute). A disproof our full check verifies is submitted to prove2me as a disproof.\n\nTrial 57 also runs the calibration leaf on scaffold v22 at 1.5 GPU-h, the control across trials.';
+const BOTH_HARD = 'Trial 56 runs 30 leaves on scaffold v28, filled easy first, then moderate, then moderate-hard: 12 easy or moderate with a hard cap of 360,000 completion tokens a leaf and 18 moderate-hard or hard with a hard cap of 450,000 (case_cap 2.0 and 2.5 GPU-h, converted at 3,000 completion tokens a budget-minute).';
+const CASE_CAPS = 'Trial 60 runs 30 leaves on scaffold v28: 15 new leaves from the theorem catalog, filled easy first, then moderate, then moderate-hard, and 15 leaves an earlier trial failed, still open, retried with carry in the continuation lane. Case caps: 0 easy or moderate at 2.0 GPU-h, the others at 2.5 GPU-h.\n\nTrial 60 also runs the calibration leaf on scaffold v22 at 1.5 GPU-h, the control across trials.';
+
+test('“each with a hard cap of N completion tokens”: one cap for every leaf of the trial', () => {
+	for (const text of [EACH_HARD, EACH_FALSE]) {
+		const c = capOf(text);
+		assert.deepEqual(c, { unit: 'tokens', low: { n: 0, cap: 450000 }, high: { n: 0, cap: 450000 }, hard: true, each: true }, text);
+		assert.equal(capText(c), '450,000 output tokens');
+		assert.equal(capWords(c), '450,000 output tokens');
+		// every leaf with a class has it; the calibration leaf's tasks name none, and its cap is its own
+		assert.deepEqual(['easy', 'moderate', 'moderate-hard', 'hard'].map((k) => leafCap(c, k)), [450000, 450000, 450000, 450000]);
+		assert.equal(leafCap(c, undefined), null);
+	}
+	// the sentence as the earlier trials wrote it still reads as it did
+	assert.deepEqual(capOf(BOTH_HARD), { unit: 'tokens', low: { n: 12, cap: 360000 }, high: { n: 18, cap: 450000 }, hard: true });
+	// strict: "each" must be the leaves of the same sentence, and the cap a count of completion tokens
+	for (const other of [
+		'Each with a hard cap of 450,000 completion tokens.',
+		'Trial 59 runs 30 hard leaves. Its tasks run in lanes, each with a hard cap of 450,000 completion tokens.',
+		'Trial 59 runs 30 hard leaves, each with a hard cap of 2.5 GPU-h.',
+		'Trial 59 runs 30 hard leaves, each with a cap of 450,000 completion tokens.',
+	])
+		assert.equal(capOf(other), null, other);
+});
+
+test('“Case caps: N easy or moderate at 2.0 GPU-h, the others at 2.5 GPU-h” is not read: the trial shows no cap', () => {
+	assert.equal(capOf(CASE_CAPS), null);
+	assert.equal(capText(capOf(CASE_CAPS)), '');
+	const r = records(CASE_CAPS, { 'p2m-527634': 'moderate-hard' });
+	assert.match(trialSummaryHTML(t8(r), 0), /data-cell="cap" title="[^"]*"><span class="u">cap per leaf: <\/span>–</);
+	assert.doesNotMatch(nowBlocksHTML(nowDocs(null, r), r.tasks, { compact: true }), /data-now-cap/);
+});
+
+test('a trial with one cap for every leaf: its row, and each leaf’s output tokens against it in “Working on now”', () => {
+	const t8leaves = [...new Set(fixture.tasks.tasks.filter((t) => t.labels.trial === 't8' && t.labels.group !== 'calibration').map((t) => t.labels.leaf))];
+	assert.ok(t8leaves.length > 1);
+	const r = records(EACH_HARD, Object.fromEntries(t8leaves.map((l) => [l, 'hard'])));
+	assert.match(trialSummaryHTML(t8(r), 0), /<span class="u">cap per leaf: <\/span>450,000 output tokens</);
+	const caps = leafCaps(capOf(EACH_HARD), 't8', r.tasks.tasks);
+	assert.deepEqual([...caps.keys()].sort(), [...t8leaves].sort());
+	assert.ok([...caps.values()].every((v) => v === 450000));
+	const now = nowBlocksHTML(nowDocs(null, r), r.tasks, { compact: true });
+	assert.equal((now.match(/data-now-cap="450000"/g) ?? []).length, (now.match(/data-now-cap=/g) ?? []).length);
+	assert.ok((now.match(/data-now-cap="450000"/g) ?? []).length > 0);
+});
+
+test('the case-cap sentences of a trial posted by itself: one cap for every leaf, or a cap per class; a third class is not read', () => {
+	const ONE = 'Trial 70 runs 30 leaves on scaffold v28: 15 new leaves from the theorem catalog and 15 leaves an earlier trial failed. Case cap: all 30 leaves, each with a hard cap of 450,000 completion tokens. A leaf close to a full proof may go on past its cap, to 630,000 in all.';
+	const one = capOf(ONE);
+	assert.deepEqual(one, { unit: 'tokens', low: { n: 0, cap: 450000 }, high: { n: 0, cap: 450000 }, hard: true, each: true });
+	// what a leaf may use past its cap is not a cap: it is shown nowhere
+	assert.deepEqual([capText(one), capWords(one)], ['450,000 output tokens', '450,000 output tokens']);
+	assert.deepEqual(['moderate', 'moderate-hard', 'hard', undefined].map((k) => leafCap(one, k)), [450000, 450000, 450000, null]);
+	const TWO = 'Case caps: 5 easy or moderate with a hard cap of 360,000 completion tokens a leaf and 25 moderate-hard with a hard cap of 450,000.';
+	assert.deepEqual(capOf(TWO), { unit: 'tokens', low: { n: 5, cap: 360000 }, high: { n: 25, cap: 450000 }, hard: false });
+	assert.equal(capText(capOf(TWO)), '360,000 or 450,000 output tokens');
+	const two = capOf(TWO.replace('25 moderate-hard with', '25 moderate-hard or hard with'));
+	assert.deepEqual(two, { unit: 'tokens', low: { n: 5, cap: 360000 }, high: { n: 25, cap: 450000 }, hard: true });
+	assert.equal(leafCap(two, 'hard'), 450000);
+	// a third class with its own cap: the two-class sentence would leave it out, so the trial shows no cap
+	for (const three of [
+		'Case caps: 5 easy or moderate with a hard cap of 360,000 completion tokens a leaf and 20 moderate-hard with a hard cap of 450,000 and 5 hard with a hard cap of 540,000.',
+		'Case caps: 5 easy or moderate with a hard cap of 360,000 completion tokens a leaf and 20 moderate-hard with a hard cap of 450,000, and 5 hard with a hard cap of 540,000.',
+	])
+		assert.equal(capOf(three), null, three);
 });

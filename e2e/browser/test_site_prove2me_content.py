@@ -1287,7 +1287,7 @@ def test_every_trial_and_every_run(site_pages, dist_url, data):
         (p, n), (cp, cn), (op, on) = _counts(tr["leaves"])
         row = _trial(page, tr["trial"])
         expect(row).to_have_attribute("data-source", "build")
-        expect(row.locator(":scope > summary [data-cell=leaves]")).to_have_text(f"{n} leaves")
+        expect(row.locator(":scope > summary [data-cell=leaves]")).to_have_text(f"{n} leaves run")
         nums = row.locator("[data-trial-numbers]")
         expect(nums.locator("[data-cell=proved]")).to_have_text(f"{p} of {n}")
         if cn:
@@ -1414,16 +1414,16 @@ def test_working_on_now_names_the_current_trial(site_pages, dist_url, data):
                       r"|Bench \S+(, since \d+ \w+ \d{4})? · scaffold \S*)$")
     for b in blocks.all():
         expect(b.locator("[data-now-head]")).to_have_text(head)
-        assert b.locator("li[data-current-leaf]").count() <= 8, b.get_attribute("data-now-trial")
-        for more in b.locator("li[data-now-more]").all():
+        assert b.locator("[data-current-leaf]").count() <= 8, b.get_attribute("data-now-trial")
+        for more in b.locator("[data-now-more]").all():
             expect(more.locator("a")).to_have_text(re.compile(r"^\+\d+ more (leaf|leaves) in (trial \d+|bench \S+) →$"))
     expect(box.locator("[data-now-about], [data-now-budget]")).to_have_count(0)
     assert "Budget:" not in box.inner_text()
-    expect(box.locator("li[data-current-leaf] :is(details, [data-leaf-plan], .meta)")).to_have_count(0)
+    expect(box.locator("[data-current-leaf] :is(details, [data-leaf-plan], .meta)")).to_have_count(0)
     shown = {}
-    for li in box.locator("li[data-current-leaf]").all():
+    for li in box.locator("[data-current-leaf]").all():
         assert li.get_attribute("data-state") in ("running", "queued", "finished", "failed", "cancelled", "planned"), li.get_attribute("data-state")
-        link = li.locator(":scope > .now-line .leaf a[data-leaf-link]")
+        link = li.locator(":scope > .leaf a[data-leaf-link]")
         expect(link).to_have_text(re.compile(r"^p2m-[0-9a-f]{6}"))
         lid = link.inner_text()
         expect(link).to_have_attribute("href", f"/science/prove2me/theorems/{lid}/")
@@ -1436,7 +1436,7 @@ def test_working_on_now_names_the_current_trial(site_pages, dist_url, data):
     assert [b.get_attribute("data-now-trial") for b in rec.locator("[data-now-trial]").all()] == trials
     rec.locator("details").evaluate_all("ds => ds.forEach((d) => (d.open = true))")
     full = {}
-    for li in rec.locator("li[data-current-leaf]").all():
+    for li in rec.locator("[data-current-leaf]").all():
         expect(li.locator(":scope > details[data-leaf-detail] > summary .leaf")).to_have_text(re.compile(r"^p2m-[0-9a-f]{6}"))
         full[(li.locator("xpath=ancestor::*[@data-now-trial]").get_attribute("data-now-trial"), li.get_attribute("data-leaf-id"))] = li.get_attribute("data-state")
         tok = li.locator(".meta [data-tokens]")
@@ -1513,7 +1513,7 @@ def test_the_page_fits_a_phone_in_both_themes(site_pages, dist_url, theme):
     trial = page.locator("select[data-tt-filter='label:trial']")
     if trial.count():
         trial.first.select_option("")
-    sels = [TRIAL_ROWS, "details[data-p2m-trial] tbody tr", "[data-p2m-submissions] tbody tr", "[data-p2m-now] .now-row", "[data-p2m-headline]",
+    sels = [TRIAL_ROWS, "details[data-p2m-trial] tbody tr", "[data-p2m-submissions] tbody tr", "[data-p2m-now] .now-line", "[data-p2m-headline]",
             "[data-p2m-scorecard] tbody tr", "[data-p2m-leaf-table] tbody tr", "[data-tt-table] tbody tr"]
     for sel in sels:
         box = page.locator(f"{sel} >> visible=true").first.bounding_box()

@@ -147,11 +147,11 @@ test('the headline numbers, the submissions and the trials table as HTML: escape
 	assert.match(t7row, /<span class="tr-name">Trial 7<\/span>/);
 	assert.match(t7row, /data-cell="dates"><time datetime="2026-11-15">15–17 Nov<\/time>/);
 	assert.match(t7row, /data-cell="scaffold"><span class="u">scaffold <\/span>v8</);
-	assert.match(t7row, /data-cell="leaves">4<span class="u"> leaves<\/span>/);
-	assert.match(t7row, /data-cell="accepted">2<span class="u"> accepted<\/span>/);
+	assert.match(t7row, /data-cell="leaves" title="Every leaf the trial ran: 3 open and 1 calibration\. Only a proof of an open leaf is submitted\.">4<span class="u"> leaves run<\/span>/);
+	assert.match(t7row, /data-cell="accepted">2<span class="u"> proofs accepted<\/span>/);
 	assert.match(t7row, new RegExp(`data-cell="per-proof" data-output="${t7.output}" title="[^"]+ over 2 accepted proofs">${tokCount(t7.output / 2)}<span class="u"> output tokens per proof</span>`));
 	assert.match(t7row, /data-cell="cap" title="The trial’s record states no cap per leaf in words this page reads"><span class="u">cap per leaf: <\/span>–</);
-	assert.deepEqual([...trialsHeadHTML().matchAll(/<span class="tr-c[^"]*">([^<]+)</g)].map((m) => m[1]), ['Dates', 'Scaffold', 'Cap per leaf', 'Leaves', 'Accepted', 'Output tokens per proof']);
+	assert.deepEqual([...trialsHeadHTML().matchAll(/<span class="tr-c[^"]*">([^<]+)</g)].map((m) => m[1]), ['Dates', 'Scaffold', 'Cap per leaf', 'Leaves run', 'Proofs accepted', 'Output tokens per proof']);
 	const t8row = trialSummaryHTML(row(v, '8'), 1);
 	assert.match(t8row, /Trial 8 <span class="tr-run">running<\/span>/);
 	assert.match(t8row, /16 Nov–<\/time>/);
@@ -229,8 +229,12 @@ test('a trial’s list: generated facts, the campaign’s own text as plain text
 	for (const alias of ['N11', 'N13', 'N14', 'N15']) {
 		const row = rowOf(l8, alias);
 		const nums = [...row.matchAll(/<span class="sub" data-leaf-now>(.*?<\/span>)<\/span>/g)].map((m) => m[1]);
-		const line = new RegExp(`<li[^>]*data-current-leaf="${alias}".*?</li>`, 's').exec(now)![0];
-		assert.equal(/<span class="now-nums">(.*?)<\/span><\/p>/.exec(line)![1], nums.join(''), alias);
+		// in the table the holes' cell says its count ("0 of 7", the words for a screen reader); the tokens are the same span
+		const line = new RegExp(`<tr[^>]*data-current-leaf="${alias}".*?</tr>`, 's').exec(now)![0];
+		const holes = /data-now-holes="(\d+)\/(\d+)"/.exec(row);
+		assert.equal(/data-now-holes="(\d+\/\d+)"/.exec(line)?.[1], holes ? `${holes[1]}/${holes[2]}` : undefined, alias);
+		const hooks = (x: string) => /data-now-output="\d+"( data-now-cap="\d+")?( data-over)?/.exec(x)![0];
+		assert.equal(hooks(/<td class="num" data-cell="tokens">(.*?)<\/td><\/tr>/.exec(line)![1]), hooks(nums.at(-1)!), alias);
 		assert.match(tokOf(l8, alias), /^<span class="sub" data-prompt="\d+">[\d,.]+( M)? prompt<\/span>$/, alias);
 		assert.match(row, /<td data-label="Tokens" class="num" data-cell="tokens">/, alias);
 		assert.equal((row.match(/data-now-output=|data-output=/g) ?? []).length, 1, alias);

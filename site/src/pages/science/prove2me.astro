@@ -34,8 +34,9 @@ import '../../styles/prove2me.css';
 
 const page = await prove2mePage();
 const { rec, knownFile, view, lv, st } = page;
-// What comes from the records (prove2me-page.ts overviewParts): the headline, "Working on now" (one line per leaf, at
-// most eight a campaign, each linking to the leaf's page), the numbers, the submissions, the trials (one row each), the
+// What comes from the records (prove2me-page.ts overviewParts): the headline, "Working on now" (a table per trial, at
+// most eight leaves each, each linking to the leaf's page), the numbers, the submissions, the trials (one row each,
+// the older ones under one line), the
 // leaves' scorecard and the chart of the proofs prove2me accepted, counted up over time (as on the home page).
 const parts = overviewParts(page);
 const acceptedOverTime = parts.series;
@@ -121,8 +122,8 @@ const stRows = String(statusRows(st));
 		{/* When the blocks are from: first, so a reader knows before the rows (until the first read, the line after it). */}
 		<p class="meta p2m-asof" data-now-asof>As of {day(rec.updated)}, {hhmm(rec.updated)}: a copy from the site’s last build.</p>
 		<p class="meta p2m-asof p2m-pending" data-p2m-pending role="status" set:html={builtLabelHTML(rec.updated)} />
-		{/* One block per open benchmark and per trial not finished (prove2me-now.ts), one row per leaf that opens to its
-		    outlines, holes and tasks; the outline probes sit under the newest trial's head. */}
+		{/* One block per open benchmark and per trial not finished (prove2me-now.ts): a group that folds, with a table
+		    of its leaves in the cells of a trial's own list; the outline probes sit under the newest trial's head. */}
 		<div class="probes" data-now-probes hidden>
 			<p class="probes-head" data-probes-head></p>
 			<ul data-probes-list></ul>
@@ -306,7 +307,7 @@ const stRows = String(statusRows(st));
 	import { CAMPAIGNS_URL, RESULTS_URL, allRuns, getJSON, leavesView, parseCampaigns, parseResults, scienceView, trialDetails, type History, type Records } from '../../data/prove2me-records';
 	import {
 		RECORD_JSON, RECORD_PATH, acceptedLeaves, acceptedOf, reusedOf, showBuiltDays, frozenListHTML, headlineStripHTML, kpisHTML, leafFiltersHTML, leafListHTML, leafRowsHTML, leafScoreHTML, leafScoreNote, smallNumbersHTML,
-		SUBS_SHOWN, setLeafPages, submissionRowsHTML, submissionsAllHTML, trialDetailHTML, trialInnerHTML, trialPlainRowHTML, trialsFootHTML, trialsNewestFirst,
+		SUBS_SHOWN, foldTrials, olderTrialsHTML, olderTrialsLabel, setLeafPages, submissionRowsHTML, submissionsAllHTML, trialDetailHTML, trialInnerHTML, trialPlainRowHTML, trialsFootHTML, trialsNewestFirst,
 	} from '../../data/prove2me-view';
 	import type { Prove2meRecord } from '../../data/prove2me-page';
 	import type { CurrentDoc, TasksView } from '../../data/prove2me-current';
@@ -651,9 +652,10 @@ const stRows = String(statusRows(st));
 			const details = new Map(trialDetails([], live, h).map((d) => [d.sum.number, d]));
 			// a trial's row the reader is on keeps the focus
 			const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-p2m-trials] summary')?.parentElement?.dataset.p2mTrial;
-			const rows = trialsNewestFirst(v).map((t) => {
+			const order = trialsNewestFirst(v);
+			const rows = order.map((t) => {
 				if (t.probe) return fromHTML(trialPlainRowHTML(t));
-				const old = rowsBox.querySelector<HTMLElement>(`:scope > [data-p2m-trial="${t.number}"]`);
+				const old = rowsBox.querySelector<HTMLElement>(`[data-p2m-trial="${t.number}"]`);
 				const d = details.get(t.number);
 				if (!d) return old ?? fromHTML(trialPlainRowHTML(t, acceptedOf(v, t.number), reusedOf(v, t.number)));
 				// an open trial's list is drawn with it; a closed one's when it opens
@@ -666,8 +668,28 @@ const stRows = String(statusRows(st));
 				}
 				return fresh;
 			});
-			rowsBox.replaceChildren(...rows);
-			if (focused) rowsBox.querySelector<HTMLElement>(`:scope > [data-p2m-trial="${focused}"] > summary`)?.focus({ preventScroll: true });
+			// the older trials stay under their one line (foldTrials), which stays open when the reader opened it
+			const older = new Set(foldTrials(order).older);
+			let fold = rowsBox.querySelector<HTMLDetailsElement>(':scope > [data-p2m-trials-older]');
+			const onFold = !!fold && document.activeElement === fold.querySelector(':scope > summary');
+			if (older.size) {
+				const label = olderTrialsLabel([...older]);
+				fold ??= fromHTML(olderTrialsHTML(label, '')) as HTMLDetailsElement;
+				const line = fold.querySelector<HTMLElement>(':scope > summary')!;
+				line.textContent = label;
+				fold.replaceChildren(line, ...rows.filter((_, i) => older.has(order[i])));
+				rowsBox.replaceChildren(...rows.filter((_, i) => !older.has(order[i])), fold);
+				if (onFold) line.focus({ preventScroll: true });
+			} else rowsBox.replaceChildren(...rows);
+			if (focused) {
+				// the row the reader is on, under the older trials' line since this read: the line opens, so the row stays
+				const on = rowsBox.querySelector<HTMLElement>(`[data-p2m-trial="${focused}"] > summary`);
+				const under = on?.closest<HTMLDetailsElement>('[data-p2m-trials-older]');
+				const hid = !!under && !under.open;
+				if (under) under.open = true;
+				on?.focus({ preventScroll: true });
+				if (hid) on?.scrollIntoView({ block: 'start' });
+			}
 			const all = trialsBox.querySelector<HTMLElement>('[data-p2m-trials-all]');
 			if (all) setHTML(all, trusted(trialsFootHTML(v))); // escaped (prove2me-view.ts)
 			trialsBox.dataset.source = 'live';
@@ -691,6 +713,9 @@ const stRows = String(statusRows(st));
 	// The blocks whose leaves past the first lines a reader asked for ("+N more leaves in trial X"), by the trial's id:
 	// they are drawn in place as the same lines, from the same records, and stay shown over the minute's refresh.
 	const nowRest = new Set<string>();
+	// The blocks a reader opened or closed, by the trial's id: they stay so over the minute's refresh (a block not
+	// touched is open while it has a task running).
+	const nowOpen = new Map<string, boolean>();
 	let nowShown: [Records | null, TasksView] | null = null;
 	const showNow = (live: Records | null, tasks: TasksView) => {
 		const docs = nowAll(null, live);
@@ -702,7 +727,7 @@ const stRows = String(statusRows(st));
 		const runs = live && recordsKnown ? allRuns(recordsKnown.history, live) : [];
 		const earlier = (leaf: string, n: number) => [...new Set(runs.filter((r) => r.leaf === leaf && r.trial < n).map((r) => r.trial))].sort((a, b) => a - b);
 		const tpl = document.createElement('template');
-		const ctx: NowCtx = { theorems: known.theorems, reuses: known.reuses, titles: titlesOf(live), earlier, accepted: acceptedNow, rest: (trial) => nowRest.has(trial) };
+		const ctx: NowCtx = { theorems: known.theorems, reuses: known.reuses, titles: titlesOf(live), earlier, accepted: acceptedNow, rest: (trial) => nowRest.has(trial), open: (trial) => nowOpen.get(trial) };
 		// the leaf's link the reader is on keeps the focus, and so does a block's button for the rest of its leaves
 		const focusKey = (() => {
 			const a = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-p2m-now] a[data-leaf-link]');
@@ -719,7 +744,7 @@ const stRows = String(statusRows(st));
 		else nowBox.append(...blocks);
 		old.forEach((b) => b.remove());
 		const home = blocks.find((b) => b.dataset.nowTrial === newest?.trial.id) ?? blocks[blocks.length - 1];
-		home.querySelector('[data-now-head]')!.after(probes);
+		(home.querySelector(':scope > summary') ?? home.querySelector('[data-now-head]'))!.after(probes);
 		if (newest) showProbes(newest, tasks);
 		if (focusKey)
 			nowBox.querySelectorAll<HTMLElement>('a[data-leaf-link]').forEach((a) => {
@@ -740,6 +765,9 @@ const stRows = String(statusRows(st));
 	// A block's button for the rest of its leaves: shows them under the first lines, or hides them again (the blocks are
 	// drawn again from the records they were last drawn from). Until the first read the rest is a link to the trial's row.
 	nowBox?.addEventListener('click', (e) => {
+		// a block's head: what the reader chose (the click comes before the block opens or closes)
+		const block = (e.target as Element | null)?.closest('.now-sum')?.parentElement;
+		if (block instanceof HTMLDetailsElement && block.dataset.nowTrial) nowOpen.set(block.dataset.nowTrial, !block.open);
 		const b = (e.target as Element | null)?.closest<HTMLElement>('[data-now-toggle]');
 		const trial = b?.dataset.nowToggle;
 		if (!b || trial === undefined || !nowShown) return;
@@ -825,13 +853,20 @@ const stRows = String(statusRows(st));
 		}
 		return live !== null;
 	};
-	// #leaf-<id> or #leaf-<alias>: that leaf's line is marked (the alias is the line's own anchor); the first time for an
+	// #leaf-<id> or #leaf-<alias>: that leaf's row is marked (the alias is the line's own anchor); the first time for an
 	// address the reader is taken there, its link gets the focus
 	let focusedFor = '';
 	const markLeaf = () => {
-		const li = location.hash.startsWith('#leaf-') ? document.getElementById(location.hash.slice(1))?.closest('li') : null;
-		document.querySelectorAll('[data-p2m-now] li.target').forEach((x) => x !== li && x.classList.remove('target'));
+		const li = location.hash.startsWith('#leaf-') ? document.getElementById(location.hash.slice(1))?.closest<HTMLElement>('[data-p2m-now] [data-current-leaf]') : null;
+		document.querySelectorAll('[data-p2m-now] .target').forEach((x) => x !== li && x.classList.remove('target'));
 		li?.classList.add('target');
+		// a leaf in a closed block: the block opens (and stays open over the minute's refresh)
+		const block = li?.closest<HTMLDetailsElement>('details[data-now-trial]');
+		if (block && !block.open) {
+			block.open = true;
+			nowOpen.set(block.dataset.nowTrial ?? '', true);
+			li?.scrollIntoView({ block: 'center' });
+		}
 		if (li && focusedFor !== location.hash) {
 			li.querySelector<HTMLElement>('a[data-leaf-link]')?.focus({ preventScroll: true });
 			focusedFor = location.hash;
@@ -897,8 +932,13 @@ const stRows = String(statusRows(st));
 	// its row. #<table>-task-<id> opens every task at that task.
 	const openTrial = (focus: boolean) => {
 		const d = location.hash.startsWith('#trial-') ? document.getElementById(location.hash.slice(1)) : null;
-		if (!(d instanceof HTMLDetailsElement)) return;
-		d.open = true;
+		if (!d || !d.matches('[data-p2m-trial]')) return;
+		// a trial under the older trials' line: the line opens too, and the reader is taken to the row it hid
+		const fold = d.closest<HTMLDetailsElement>('[data-p2m-trials-older]');
+		const hidden = !!fold && !fold.open;
+		if (fold) fold.open = true;
+		if (d instanceof HTMLDetailsElement) d.open = true;
+		if (hidden) d.scrollIntoView({ block: 'start' });
 		if (focus) d.querySelector<HTMLElement>(':scope > summary')?.focus({ preventScroll: true });
 	};
 	const openTaskAt = () => {
@@ -923,7 +963,7 @@ const stRows = String(statusRows(st));
 	const focusTarget = () =>
 		setTimeout(() => {
 			if (location.hash.startsWith('#trial-')) openTrial(true);
-			else if (location.hash.startsWith('#leaf-')) document.getElementById(location.hash.slice(1))?.closest('li')?.querySelector<HTMLElement>('a[data-leaf-link]')?.focus({ preventScroll: true });
+			else if (location.hash.startsWith('#leaf-')) document.getElementById(location.hash.slice(1))?.closest('[data-current-leaf]')?.querySelector<HTMLElement>('a[data-leaf-link]')?.focus({ preventScroll: true });
 		}, 0);
 	if (document.readyState === 'complete') focusTarget();
 	else window.addEventListener('load', focusTarget, { once: true });
