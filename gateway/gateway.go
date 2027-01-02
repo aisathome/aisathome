@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -150,6 +151,9 @@ func New(cfg Config, log *slog.Logger) (*Gateway, error) {
 	if cfg.MaxNodesPerToken == 0 {
 		cfg.MaxNodesPerToken = 8
 	}
+	if v := cfg.MaxNodeCreditPerAccountDay; math.IsNaN(v) || math.IsInf(v, 0) || (v < 0 && v != -1) {
+		return nil, fmt.Errorf("max_node_credit_per_account_day is positive, 0 (default) or -1 (none)")
+	}
 	// The hello limit's defaults: 8 per connection a token may hold, for the rate (a minute) and the
 	// burst. The node agent reconnects after 1, 2, 4, 8 s and then every 15 s at most (±20% jitter),
 	// so a node whose sessions keep failing connects at most about 8 times in its first minute and 5
@@ -233,6 +237,12 @@ func New(cfg Config, log *slog.Logger) (*Gateway, error) {
 		hist: newHistory(), press: newPressure(), fails: failures.New(), avoid: newAvoids(), bodyBy: map[string]int64{}, counting: make(chan struct{}, countSlots), lim: newLimiter(), start: time.Now(),
 		budget: newBudgets(), stop: make(chan struct{}), pcache: newPrefixCache(), binds: newSessionBinds(), discards: newDiscardTracker(), credit: newCreditLedger(), knownSrc: known, installs: installs, models: models}
 	g.fails.Now = cfg.Now
+	switch v := cfg.MaxNodeCreditPerAccountDay; {
+	case v > 0:
+		g.credit.maxDay = v
+	case v < 0: // -1: none
+		g.credit.maxDay = 0
+	}
 	g.lim.hellos = hellolimit.New(hellolimit.Options{PerMinute: float64(cfg.NodeHellosPerMinute), Burst: cfg.NodeHelloBurst})
 	g.tasks = taskq.New(cfg.StateDir, log, taskq.Options{Now: cfg.TasksNow, ValidProject: projectID.MatchString,
 		CompactAge:     g.taskCompactAge,

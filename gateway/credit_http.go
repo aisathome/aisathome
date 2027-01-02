@@ -85,7 +85,20 @@ func (g *Gateway) grantCredit(n *nodeConn, rec *usageRecord) {
 	if n.account != "" {
 		operator = ""
 	}
-	g.credit.grant(n.id, n.account, operator, rec.Credit, acctSince, nodeSince, rec.Time)
+	granted, bound, first := g.credit.grant(n.id, n.account, operator, rec.Credit, acctSince, nodeSince, rec.Time)
+	if !bound {
+		return
+	}
+	// The daily cap bound: the record keeps what the formula gave and what was granted.
+	rec.MeteredCredit, rec.Credit = rec.Credit, granted
+	if first {
+		who := operator // a config token's operator name; an account is named as in the other node logs
+		if n.account != "" {
+			who = g.pseudonym(n.account)
+		}
+		g.log.Warn("daily credit cap reached; no more credit for these nodes today", "operator", who,
+			"day", utcDay(rec.Time), "cap", g.credit.maxDay)
+	}
 }
 
 // delivered is the part of an answer that reached the client: what a cancelled answer earns

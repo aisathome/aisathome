@@ -88,6 +88,14 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   kept apart from accounts): today (UTC), total and BOINC's `expavg_credit`
   (`update_average` from `lib/util.cpp`, 7-day half-life; the first grant is spread over the
   time since the account or node was created, at least a day).
+- **Daily cap for installed nodes.** The nodes of one account that connect to the gateway themselves
+  (not BOINC pilots) are granted at most `max_node_credit_per_account_day` credit together per UTC
+  day (default 1,800,000; `-1`: no cap; [gateway/config.md](gateway/config.md)); nodes of a config
+  token are capped the same way per operator name. Credit above the cap is not granted: the usage
+  record then has `metered_credit` (the formula) next to `credit` (what was granted; absent when
+  nothing was), and the gateway logs it once a day per account. The count is the nodes' credit today
+  in `credit.json`, so it survives a restart. It is apart from the pilots' cap per account and day
+  (Pilots, below).
 - **Corrections, not rewrites.** Credit granted or withheld by mistake (a counting bug) is
   corrected with a signed entry: `aisathome-gateway accounts credit-adjust <node> <credit>
   "<reason>"` writes a request to `credit-corrections.json` in the state dir; the gateway applies

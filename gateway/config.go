@@ -47,6 +47,10 @@ type Config struct {
 	MaxQueued int `json:"max_queued"`
 	// MaxNodesPerToken caps simultaneous node connections per node token. Default 8.
 	MaxNodesPerToken int `json:"max_nodes_per_token"`
+	// MaxNodeCreditPerAccountDay caps the credit the installed nodes of one account (or of one
+	// config-token operator) are granted per UTC day (credit.go, creditLedger.grant). 0: the default, that
+	// of a connector's max_credit_per_account_day; -1: none.
+	MaxNodeCreditPerAccountDay float64 `json:"max_node_credit_per_account_day,omitempty"`
 	// NodeHellosPerMinute and NodeHelloBurst limit how often one node token (a config token, an
 	// account's node token, a node without an account's token, a pilot's credential: each its own)
 	// may connect: a token bucket per token, refilled at NodeHellosPerMinute and holding at most

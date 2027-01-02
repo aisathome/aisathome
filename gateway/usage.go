@@ -63,6 +63,9 @@ type usageRecord struct {
 	Tokens       *creditTokens `json:"tokens,omitempty"`
 	Credit       float64       `json:"credit,omitempty"`
 	CreditFactor float64       `json:"credit_factor,omitempty"`
+	// MeteredCredit: what the formula gave, only when the daily cap of the node's account or operator
+	// cut Credit below it (creditLedger.grant).
+	MeteredCredit float64 `json:"metered_credit,omitempty"`
 	// Task is the task a project's request named (X-Aisathome-Task, nodework.go requestTask).
 	Task string `json:"task,omitempty"`
 	// Checks are the answer checks it failed (verify.go); Voided the credit it would have earned,

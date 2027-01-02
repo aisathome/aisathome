@@ -179,23 +179,80 @@ type creditLedger struct {
 	saveMu sync.Mutex
 	// syncDir syncs the ledger's directory after the rename; nil: syncDir (tests make it fail).
 	syncDir func(dir string) error
+	// maxDay caps what grant adds for one account's (or one operator's) nodes on a UTC day (0: no cap):
+	// Config.MaxNodeCreditPerAccountDay, set in New.
+	maxDay float64
+	// capDay and capSeen: the owners whose cap has bound on capDay, so that each is logged once a day.
+	capDay  string
+	capSeen map[string]bool
 }
 
 func newCreditLedger() *creditLedger {
 	return &creditLedger{f: creditFile{Accounts: map[string]*creditEntry{}, Operators: map[string]*creditEntry{},
-		Nodes: map[string]*creditEntry{}, PilotHosts: map[string]*creditEntry{}, NextUserID: 1, NextHostID: 1, Pilots: map[string]time.Time{}}}
+		Nodes: map[string]*creditEntry{}, PilotHosts: map[string]*creditEntry{}, NextUserID: 1, NextHostID: 1, Pilots: map[string]time.Time{}},
+		maxDay: defaultMaxCreditPerDay}
 }
 
 // grant adds credit c for an answer by node nodeID, to its account (a volunteer) or, for a
 // config token, its operator. accountSince and nodeSince are when they were created (zero
 // if unknown).
-func (l *creditLedger) grant(nodeID, account, operator string, c float64, accountSince, nodeSince, now time.Time) {
+//
+// At most maxDay on now's UTC day over all the nodes of the account (or, without one, of the operator):
+// the part of c above it is not granted. The cap has the value and the day of a pilot account's
+// (defaultMaxCreditPerDay, utcDay) and a count of its own: pilot credit is capped in the pilots'
+// records when it is metered and reaches the ledger days later, so it does not count here, nor this
+// there. The day's count is the sum of the nodes' credit today, which the ledger already keeps and
+// saves: it survives a restart, follows an account merge, and counts what was granted earlier that day.
+//
+// granted is what was added; bound says the cap cut it, and first that it is the first time on that day
+// for this account or operator (for one log line a day).
+func (l *creditLedger) grant(nodeID, account, operator string, c float64, accountSince, nodeSince, now time.Time) (granted float64, bound, first bool) {
 	if c <= 0 || math.IsNaN(c) || math.IsInf(c, 0) {
-		return
+		return 0, false, false
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.grantLocked(l.f.Nodes, nodeID, account, operator, c, accountSince, nodeSince, now, now)
+	if l.maxDay > 0 {
+		// An answer that fits to within the record's precision is granted whole; else what is left,
+		// rounded down to that precision: never above it.
+		if left := max(0, l.maxDay-l.nodesTodayLocked(account, operator, now)); c > left+1e-6 {
+			c, bound = math.Floor(left*1e6)/1e6, true
+			day, key := utcDay(now), "account:"+account
+			if account == "" {
+				key = "operator:" + operator
+			}
+			if l.capDay != day {
+				l.capDay, l.capSeen = day, map[string]bool{}
+			}
+			first = !l.capSeen[key]
+			l.capSeen[key] = true
+		}
+	}
+	if c > 0 {
+		l.grantLocked(l.f.Nodes, nodeID, account, operator, c, accountSince, nodeSince, now, now)
+	}
+	return c, bound, first
+}
+
+// nodesTodayLocked is the credit granted on now's UTC day to the nodes of account, or with no account
+// to those of operator: installed nodes only (pilot hosts are kept apart). If one of them is already
+// on a later day (an answer metered before midnight and granted after the day turned), that day's
+// credit counts: a late answer never finds a fresh allowance. One pass over the nodes the ledger
+// knows, a few thousand at most.
+func (l *creditLedger) nodesTodayLocked(account, operator string, now time.Time) float64 {
+	day, sum := utcDay(now), 0.0
+	for _, n := range l.f.Nodes {
+		if n.Account != account || (account == "" && n.Operator != operator) {
+			continue
+		}
+		switch {
+		case n.Day > day:
+			day, sum = n.Day, n.Today
+		case n.Day == day:
+			sum += n.Today
+		}
+	}
+	return sum
 }
 
 // grantPilot adds pilot id's final credit c as grant does, unless the ledger has it already; false then.
