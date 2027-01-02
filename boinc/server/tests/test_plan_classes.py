@@ -9,7 +9,10 @@ import xml.etree.ElementTree as ET
 from helpers import FILES, REPO, TEMPLATES
 
 TIER_OF = {"cuda_std": "standard", "cuda_std_bw": "standard", "cuda_std_old": "standard", "amd_std": "standard",
-           "cuda_big": "big", "cuda_big_bw": "big", "cuda_big_old": "big", "amd_big": "big"}
+           "cuda_big": "big", "cuda_big_bw": "big", "cuda_big_old": "big", "amd_big": "big",
+           # The 12 GB classes, for the Muse family's pilot_muse_small (its other two apps use the big and std ones).
+           "cuda_small": "muse-small", "cuda_small_bw": "muse-small", "cuda_small_old": "muse-small",
+           "amd_small": "muse-small"}
 
 
 def test_each_plan_class_admits_exactly_the_cards_of_its_tier():
@@ -34,7 +37,8 @@ def test_every_staging_app_has_its_production_app():
     # an app, and each staging app mirrors a production one.
     xml = re.sub(r"\{#.*?#\}", "", (TEMPLATES / "project.xml.j2").read_text(), flags=re.S)
     apps = [a.findtext("name") for a in ET.fromstring(xml).iter("app")]
-    assert {"pilot", "pilot_std"} <= set(apps) and len(apps) == len(set(apps))
+    assert {"pilot", "pilot_std", "pilot_muse_big", "pilot_muse_std", "pilot_muse_small"} <= set(apps)
+    assert len(apps) == len(set(apps))
     for app in apps:
         if app.endswith("_staging"):
             assert app.removesuffix("_staging") in apps, app

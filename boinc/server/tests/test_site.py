@@ -276,11 +276,15 @@ def test_plan_classes_are_what_the_page_says():
     # cuda_big_old and cuda_std_old (compute capability 7.0 to 8.0) are not on the page: no such card has served.
     assert pcs == {"cuda_big": (23000, 806, 52560), "cuda_big_bw": (23000, 1200, 57026),
                    "cuda_std": (15500, 806, 52560), "cuda_std_bw": (15500, 1200, 57026),
-                   "cuda_big_old": (23000, 700, 52560), "cuda_std_old": (15500, 700, 52560)}, "change about.php.j2 with it"
+                   "cuda_big_old": (23000, 700, 52560), "cuda_std_old": (15500, 700, 52560),
+                   # The 12 GB classes: their only app versions are the Muse family's betas, which only hosts that run
+                   # test applications get; the page's "16 GB or more" stays true for everyone else.
+                   "cuda_small": (11500, 806, 52560), "cuda_small_bw": (11500, 1200, 57026),
+                   "cuda_small_old": (11500, 700, 52560)}, "change about.php.j2 with it"
     # AMD's have the two tiers' memory and no driver minimum: the page says "16 GB or more" and "no minimum version".
     amd = {pc.findtext("name"): (int(pc.findtext("min_gpu_ram_mb")), pc.findtext("min_driver_version"))
            for pc in spec if pc.findtext("gpu_type") != "nvidia"}
-    assert amd == {"amd_big": (23000, None), "amd_std": (15500, None)}, "change about.php.j2 with it"
+    assert amd == {"amd_big": (23000, None), "amd_std": (15500, None), "amd_small": (11500, None)}, "change about.php.j2 with it"
     # Only the cuda classes need AVX2 and what comes with it (the Linux CUDA engine's baseline); the page says so.
     feats = {pc.findtext("name"): [f.text for f in pc.findall("cpu_feature")] for pc in spec}
     assert feats == {**{n: ["avx2", "fma", "f16c", "bmi2"] for n in pcs}, **{n: [] for n in amd}}, "change about.php.j2 with it"

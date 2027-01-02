@@ -64,6 +64,23 @@ class BoincHost {
 class BoincUser {
     static function lookup_id($id) { $u = aihome_fixture("users", $id); if ($u) $u->id = $id; return $u; }
 }
+// The project's app versions: fixture.json's "app_versions" (rows with plan_class, beta, deprecated), else the
+// project's as the test's APP_VERSIONS has them. NO_APP_VERSIONS leaves the class out (the helper without BOINC's
+// database).
+if (!getenv("NO_APP_VERSIONS")) {
+    class BoincAppVersion {
+        static function enum($clause) {
+            if (getenv("DB_DOWN")) aihome_fixture("app_versions", 0);
+            if (getenv("APP_VERSIONS_FAIL")) return null;   // BoincDb::enum() after a failed query
+            $f = json_decode(file_get_contents(project_dir()."/fixture.json"), true);
+            $rows = array_key_exists("app_versions", $f) ? $f["app_versions"] : json_decode('%APP_VERSIONS%', true);
+            if ($clause !== "deprecated=0") { echo "unexpected app_version clause: $clause\n"; exit(1); }
+            $out = [];
+            foreach ($rows as $r) { if (!$r["deprecated"]) $out[] = (object)$r; }
+            return $out;
+        }
+    }
+}
 // The host's results: fixture.json's "results" (hostid => count); each clause is kept for the test to read.
 class BoincResult {
     static function count($clause) {
@@ -121,9 +138,21 @@ PILOT_IN = """<input_template>
 CONFIG_XML = "<boinc>\n<config>\n<long_name>AIs@home</long_name>\n</config>\n<daemons/>\n</boinc>\n"
 
 
+def av(plan_class, beta=0, deprecated=0):
+    return {"plan_class": plan_class, "beta": str(beta), "deprecated": str(deprecated)}
+
+
+# The project's app versions as the stand-in gives them by default: every plan class released except the 12 GB ones
+# (the Muse family's pilot_muse_small, beta only), and a deprecated beta row beside a released one.
+APP_VERSIONS = ([av(c) for c in ("cuda_big", "cuda_big_bw", "cuda_std", "cuda_std_bw", "cuda_big_old", "cuda_std_old",
+                                 "amd_big", "amd_std")]
+                + [av(c, beta=1) for c in ("cuda_small", "cuda_small_bw", "cuda_small_old", "amd_small")]
+                + [av("cuda_std", beta=1, deprecated=1)])
+
+
 def php_tree(tmp_path, hosts=None, users=None):
     """A project tree: the stand-ins, the two real files, the plan classes and a fixture."""
-    for rel, text in {"html/inc/util.inc": UTIL_INC.replace("%MASTER%", MASTER), "html/inc/boinc_db.inc": BOINC_DB_INC,
+    for rel, text in {"html/inc/util.inc": UTIL_INC.replace("%MASTER%", MASTER), "html/inc/boinc_db.inc": BOINC_DB_INC.replace("%APP_VERSIONS%", json.dumps(APP_VERSIONS)),
                       "html/inc/notify.inc": NOTIFY_INC, "html/user/decide.php": DECIDE_PHP,
                       "fixture.json": json.dumps({"hosts": hosts or {}, "users": users or {}})}.items():
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -276,7 +305,66 @@ def test_plan_classes_have_the_types_the_helper_reads():
     mins = {c.findtext("gpu_type").strip(): set() for c in root.iter("plan_class")}
     for c in root.iter("plan_class"):
         mins[c.findtext("gpu_type").strip()].add(int(c.findtext("min_gpu_ram_mb")))
-    assert mins == {"nvidia": {15500, 23000}, "amd": {15500, 23000}}, "the lead's 16 GB is ceil(15500 / 1024)"
+    # The lead's 16 GB is ceil(15500 / 1024) while the 11500 classes have beta app versions only (APP_VERSIONS).
+    assert mins == {"nvidia": {11500, 15500, 23000}, "amd": {11500, 15500, 23000}}
+
+
+# ------------------------------------------------------------------ plan classes without an app version the host may get
+BETA_PREFS = "<project_preferences>\n<allow_beta_work>1</allow_beta_work>\n</project_preferences>\n"
+OWNERS = {"1": {"project_prefs": ""}, "2": {"project_prefs": BETA_PREFS},
+          "3": {"project_prefs": "<project_preferences><allow_beta_work>0</allow_beta_work></project_preferences>"},
+          "4": {"project_prefs": "<project_preferences><allow_beta_work/></project_preferences>"},
+          # Test applications at work only: BOINC reads the host's venue's section, else what is outside all sections.
+          "5": {"project_prefs": "<project_preferences>\n<allow_beta_work>0</allow_beta_work>\n<venue name=\"work\">\n"
+                                 "<allow_beta_work>1</allow_beta_work>\n</venue>\n</project_preferences>\n"}}
+
+
+def decide_with(tmp_path, cases, app_versions=None, env=None):
+    tree = php_tree(tmp_path, users=OWNERS)
+    if app_versions is not None:
+        f = json.loads((tree / "fixture.json").read_text())
+        (tree / "fixture.json").write_text(json.dumps({**f, "app_versions": app_versions}))
+    (tree / "cases.json").write_text(json.dumps(cases))
+    return json.loads(php(tree, "decide.php", env))
+
+
+def test_12_gb_classes_with_beta_versions_only_count_for_owners_who_run_test_applications(tmp_path):
+    """The 12 GB classes (cuda_small, amd_small) have beta app versions only: a 12 GB card whose owner does not run
+    test applications gets nothing from them and keeps today's notice; one whose owner does gets none."""
+    nv12, amd12, nv8 = HOSTS["nvidia_12gb"], {"misc": misc(gpu("amd", "AMD Radeon RX 6700 XT", 12272)), "serialnum": ""}, HOSTS["nvidia_8gb"]
+    cases = {"no_owner": nv12, "no_prefs": {**nv12, "userid": 1}, "beta": {**nv12, "userid": 2},
+             "beta_0": {**nv12, "userid": 3}, "beta_empty_tag": {**nv12, "userid": 4}, "amd_beta": {**amd12, "userid": 2},
+             "amd_no_beta": {**amd12, "userid": 1}, "venue_work": {**nv12, "userid": 5, "venue": "work"},
+             "venue_home": {**nv12, "userid": 5, "venue": "home"}, "venue_none": {**nv12, "userid": 5}, "small_beta": {**nv8, "userid": 2}, "unknown_owner": {**nv12, "userid": 99}}
+    got = decide_with(tmp_path, cases)
+    for name in ("no_owner", "no_prefs", "beta_0", "unknown_owner", "venue_home", "venue_none"):
+        assert got[name]["text"] == TOO_SMALL_12, name
+    assert got["amd_no_beta"]["kind"] == "too_small" and got["amd_no_beta"]["text"].startswith(LEAD)
+    for name in ("beta", "beta_empty_tag", "amd_beta", "venue_work"):
+        assert got[name] is None, name
+    # An 8 GB card of an owner who runs test applications is told the smallest minimum it could get: 12 GB.
+    assert got["small_beta"]["text"].startswith("AIs@home needs a GPU with at least 12 GB of memory (NVIDIA, or AMD through Vulkan).")
+
+
+def test_released_deprecated_and_missing_versions(tmp_path):
+    nv12 = {**HOSTS["nvidia_12gb"], "userid": 1}
+    released = [r for r in APP_VERSIONS if "_small" not in r["plan_class"]]
+    # Released 12 GB versions: every 12 GB card counts.
+    got = decide_with(tmp_path / "a", {"h": nv12}, released + [av("cuda_small")])
+    assert got["h"] is None
+    # Only deprecated ones, or none at all: as if the class were not there.
+    got = decide_with(tmp_path / "b", {"h": nv12, "b": {**nv12, "userid": 2}},
+                      released + [av("cuda_small", deprecated=1), av("cuda_small", beta=1, deprecated=1)])
+    assert got["h"]["text"] == TOO_SMALL_12 and got["b"]["text"] == TOO_SMALL_12
+    # No app version at all: nothing fits, nothing is said rather than something wrong.
+    got = decide_with(tmp_path / "c", {"h": nv12, "big": {**HOSTS["nvidia_24gb"], "userid": 1}}, [])
+    assert got["h"] is None and got["big"] is None
+    # A failed app_version query counts as no database, not as no versions.
+    got = decide_with(tmp_path / "e", {"h": nv12}, env={"APP_VERSIONS_FAIL": "1"})
+    assert got["h"] is None
+    # Without BOINC's database (no BoincAppVersion), every plan class counts.
+    got = decide_with(tmp_path / "d", {"h": nv12}, env={"NO_APP_VERSIONS": "1"})
+    assert got["h"] is None
 
 
 # CPU flags as a Linux client sends them (/proc/cpuinfo), cut down; made up, not read from a host.
@@ -679,9 +767,9 @@ def test_the_generation_follows_the_plan_classes(tmp_path):
     tree = php_tree(tmp_path)
     (tree / "fixture.json").write_text(json.dumps({"hosts": {}, "users": {}, "results": {}}))
     (tree / "cases.json").write_text(json.dumps(cases))
-    # Without cuda_big_old and cuda_std_old (the file before them): compute capability 7.0 to 8.0 is outside every class.
+    # Without cuda_big_old, cuda_std_old and cuda_small_old (the file before them): 7.0 to 8.0 is outside every class.
     spec, n = re.subn(r"    <plan_class>\s*<name>cuda_\w+_old</name>.*?</plan_class>\n", "", real, flags=re.S)
-    assert n == 2 and "_old</name>" not in spec
+    assert n == 3 and "_old</name>" not in spec
     (tree / "before.xml").write_text(spec)
     got = json.loads(php(tree, "decide.php", {"SPEC": "../../before.xml"}))
     for k in ("v100_x2", "titan_rtx", "a100", "h100", "v100_ivy", "tesla_p100", "tesla_p40", "quadro_rtx_5000"):

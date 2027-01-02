@@ -4,7 +4,11 @@
      two (boinc/README.md, "Files": "The gateway is the app version's"): an app version's signed
      job.xml names its gateway and a work unit picks its app, never its app version, so the staging bridge's
      tiers name pilot_staging and pilot_std_staging (the bridge's tier_apps), and staging and
-     production never share an app. Same plan classes (plan_class_spec.xml is by name, not by app). -->
+     production never share an app. Same plan classes (plan_class_spec.xml is by name, not by app).
+     The Muse family's three tiers have apps of their own, with staging twins alike: pilot_muse_big (24 GB),
+     pilot_muse_std (16 GB), pilot_muse_small (12 GB). An app without an app version sends nothing, so the apps
+     may come first. A Muse app version needs a pilot that verifies the Muse tiers' models (node/pilot) and the
+     Muse engine bundles (boinc/app-version.sh); an app version built before both would fail on every host. -->
 <boinc>
     <platform>
         <name>x86_64-pc-linux-gnu</name>
@@ -29,5 +33,29 @@
     <app>
         <name>pilot_std_staging</name>
         <user_friendly_name>AIs@home pilot (staging, 16 GB cards)</user_friendly_name>
+    </app>
+    <app>
+        <name>pilot_muse_big</name>
+        <user_friendly_name>AIs@home Muse</user_friendly_name>
+    </app>
+    <app>
+        <name>pilot_muse_std</name>
+        <user_friendly_name>AIs@home Muse (16 GB cards)</user_friendly_name>
+    </app>
+    <app>
+        <name>pilot_muse_small</name>
+        <user_friendly_name>AIs@home Muse (12 GB cards)</user_friendly_name>
+    </app>
+    <app>
+        <name>pilot_muse_big_staging</name>
+        <user_friendly_name>AIs@home Muse (staging)</user_friendly_name>
+    </app>
+    <app>
+        <name>pilot_muse_std_staging</name>
+        <user_friendly_name>AIs@home Muse (staging, 16 GB cards)</user_friendly_name>
+    </app>
+    <app>
+        <name>pilot_muse_small_staging</name>
+        <user_friendly_name>AIs@home Muse (staging, 12 GB cards)</user_friendly_name>
     </app>
 </boinc>

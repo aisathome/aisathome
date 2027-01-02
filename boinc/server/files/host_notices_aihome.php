@@ -6,7 +6,8 @@
 // database shows (its system, its GPU's memory or generation, its processor's features, or too little free disk for a
 // first task), none
 // otherwise. The notice is html/project/gpu_notice_aihome.inc's, the same as on the computer's page. Two row lookups,
-// and a third (the host's results, by index) only when the disk is short.
+// the project's app versions (not deprecated; a few rows), the owner's row again only when a plan class has beta
+// versions alone, and the host's results (by index) only when the disk is short.
 //
 // Auth as BOINC's html/user/notices.php: <rss_auth/> is "<userid>_<notify_rss_auth(user)>" (sched/sched_types.cpp
 // get_rss_auth()), here for the host's owner, so a host id with another account's auth, or a wrong one, gets an XML
