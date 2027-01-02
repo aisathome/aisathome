@@ -111,8 +111,11 @@ node_bundle() {
   install -m 0755 node/packaging/linux/install.sh node/packaging/linux/uninstall.sh node/packaging/linux/rollback.sh "$stage/$bundle/"
   install -m 0644 LICENSE node/packaging/linux/README.md node/packaging/linux/THIRD_PARTY_NOTICES.md "$stage/$bundle/"
   # One aisathome_version line, also when the folder is an unpacked older bundle (which has one).
-  sed -i '/^aisathome_version=/d' "$stage/$bundle/BUILD-INFO"
+  sed -i '/^aisathome_version=/d; /^model_family=/d' "$stage/$bundle/BUILD-INFO"
   echo "aisathome_version=$version" >> "$stage/$bundle/BUILD-INFO"
+  # A Muse bundle says so: site/public/node.sh reads it in the installed BUILD-INFO to update such a node
+  # from its family's bundle.
+  [[ "$bundle" != *-muse* ]] || echo "model_family=muse" >> "$stage/$bundle/BUILD-INFO"
   pack "$bundle"
 }
 if [[ -n "${LLAMA_DIR:-}" ]]; then

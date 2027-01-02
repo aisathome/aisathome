@@ -237,6 +237,13 @@ for mb in linux-amd64-muse linux-amd64-muse-cuda-old windows-amd64-muse linux-am
   grep -q " $mb.tar.xz\$" "$tmp/dist/SHA256SUMS" || fail "no $mb.tar.xz in SHA256SUMS"
   tar -xJOf "$tmp/dist/$mb.tar.xz" "$mb/BUILD-INFO" | grep -qx "llama_cpp_tag=$museTag" || fail "$mb BUILD-INFO lacks llama_cpp_tag=$museTag"
 done
+# The Linux node bundles name their family (node.sh reads it on an update); the Qwen ones name none.
+for mb in linux-amd64-muse linux-amd64-muse-cuda-old; do
+  mb="aisathome-node-bundle-$mb"
+  [[ "$(tar -xJOf "$tmp/dist/$mb.tar.xz" "$mb/BUILD-INFO" | grep '^model_family=')" = model_family=muse ]] ||
+    fail "$mb BUILD-INFO needs one model_family=muse line"
+done
+! grep -q '^model_family=' "$d/BUILD-INFO" || fail "$b BUILD-INFO names a model family"
 # A Muse bundle from the Qwen family's engine fails the build; so does the old one without 7.x code.
 ! o="$(MUSE_LLAMA_DIR="$llama" ./scripts/build-release.sh v0.0.0-test "$tmp/dist3" 2>&1)" || fail "MUSE_LLAMA_DIR took the Qwen engine"
 [[ "$o" == *"the Muse family needs $museMin or newer"* ]] || fail "MUSE_LLAMA_DIR with the Qwen engine: $o"

@@ -82,7 +82,7 @@ func TestInstallShPickTierDrift(t *testing.T) {
 		{"three cards", []card{{"GPU-a", 16376, 16000}, {"GPU-b", 24576, 20000}, {"GPU-c", 32607, 1000}}, ""},
 	}
 	var sb strings.Builder
-	sb.WriteString("set -eu\n" + installShFuncs(t, "trim", "tier_ctx", "tier_model", "tier_text", "tier_for_total", "pick_tier"))
+	sb.WriteString("set -eu\n" + installShFuncs(t, "trim", "tier_ctx", "tier_model", "tier_text", "tier_for_total", "family_too_small", "pick_tier") + "family=qwen\n")
 	for i, c := range cases {
 		var csv strings.Builder
 		for j, k := range c.cards {

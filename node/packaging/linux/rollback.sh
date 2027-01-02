@@ -26,5 +26,18 @@ dir="$opt/$prev"
 [[ -f "$dir/install.sh" && -x "$dir/bin/llama-server" && -f "$dir/BUILD-INFO" ]] ||
   die "the previous release (${prev#releases/}) has no installer of its own (installed before rollbacks, or from your own build): reinstall it from its bundle"
 [[ "$prev" != "$(readlink "$opt/current" 2>/dev/null)" ]] || die "no previous release to roll back to (previous is the one that runs)"
+# A rollback across a model family change goes back to the previous release's family, as its bundle's
+# BUILD-INFO names it, unless the options name one: a Muse release's installer is told --family muse; before a
+# default-family release the node's other family setting is dropped, so that installer (also one from before
+# families) serves the default family, as the node did then.
+fam_file=/etc/aisathome-node/model-family
+fam="$(sed -n 's/^model_family=//p' "$dir/BUILD-INFO" | head -n 1)"
+if [[ " $* " != *" --family "* ]]; then
+  if [[ -n "$fam" ]]; then
+    set -- "$@" --family "$fam"
+  elif [[ -e "$fam_file" && "$(head -c 16 "$fam_file" | tr -dc '[:lower:]')" != qwen ]]; then
+    rm -f "$fam_file"
+  fi
+fi
 echo "Rolling back to ${prev#releases/} (now: $(readlink "$opt/current" | sed 's|^releases/||'))."
 exec bash "$dir/install.sh" "$@"

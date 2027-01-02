@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,7 +27,9 @@ import (
 
 // Features is what `aisathome-node -features` prints, one per line: what an installer may ask of this
 // binary. An older binary refuses the flag (exit 2) and runs nothing, so the installer can ask safely.
-var Features = []string{"config-preflight", "updater"}
+// model-family: config preflight gives a tier's model name that tier's roles (modelRoles), and the
+// updater keeps the family the installer records beside node.json (familyFile).
+var Features = []string{"config-preflight", "updater", "model-family"}
 
 const preflightUsage = `usage: aisathome-node config preflight [flags]
 
@@ -278,7 +281,7 @@ func (e preflightEnv) preflight(o preflightOpts, msg io.Writer) (preflightResult
 			say("node.json: node id %s, gateway %s", r.NodeID, gw)
 		}
 		supplied = map[string]any{"node_id": r.NodeID, "gateway_url": gw, "upstream": o.upstream,
-			"models": []any{map[string]any{"name": o.model, "roles": setup.EngineRoles, "slots": o.slots, "ctx": o.ctx}}}
+			"models": []any{map[string]any{"name": o.model, "roles": modelRoles(o.model), "slots": o.slots, "ctx": o.ctx}}}
 	}
 
 	// A dry run's node.json is only shown (on a terminal, in a log): without credentials.
@@ -658,4 +661,15 @@ func encodeConfig(m map[string]any) ([]byte, error) {
 		return nil, err
 	}
 	return b.Bytes(), nil
+}
+
+// modelRoles is the roles a generated node.json announces for the model name: the roles of the tier
+// that answers under it (a Muse tier's are not the default family's), else EngineRoles (a test alias).
+func modelRoles(model string) []string {
+	for _, t := range setup.AllTiers {
+		if t.Alias == model && len(t.Roles) > 0 {
+			return slices.Clone(t.Roles)
+		}
+	}
+	return setup.EngineRoles
 }

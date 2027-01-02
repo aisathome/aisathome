@@ -10,9 +10,10 @@
 #        (--node-bin <aisathome-node> | --node-release <latest|vX.Y.Z>) [options]
 # Options: --model <file.gguf>, --node-config <node.json>, --gateway-url <wss://...>,
 #   --enable-at-boot, --link, --anonymous, --keep-token, --token-stdin, --dry-run,
-#   --download-only <dir> [--tier standard|big],
-#   --speculation off|mtp|dflash2 (default: mtp on 24 GB cards, or what an earlier install chose;
-#   off, or none, turns it off and is remembered).
+#   --download-only <dir> [--tier standard|big|muse-small|muse-std|muse-big],
+#   --family qwen|muse (the model family; default: what an earlier install chose, else qwen),
+#   --speculation off|mtp|dflash2 (qwen only; default: mtp on 24 GB cards, or what an earlier install
+#   chose; off, or none, turns it off and is remembered).
 #
 # Without --model, the tier's pinned model is downloaded from Hugging Face, resumed if
 # interrupted and checked against its SHA-256 (a --model file must be that same file).
@@ -27,7 +28,10 @@
 # SHA-256 the release's MANIFEST names, signed by a release key (checked with ssh-keygen).
 # Tier, from the card's size: standard (16 GB cards: UD-Q3_K_XL, 80k context, room for a light
 # desktop) or big (24 GB+: UD-IQ4_XS, 192k); see README.md. A short speed test runs after the
-# install.
+# install. --family muse serves Muse-Glimmer 1.5 30B instead, from its own bundles (the -muse ones, whose
+# llama.cpp is new enough for it): muse-small (12 GB cards: IQ2_XXS, 80k), muse-std (16 GB: UD-IQ3_M,
+# 80k) or muse-big (24 GB+: INT4-Q4_K, 192k, always with its DFlash drafter). The family is kept in
+# /etc/aisathome-node/model-family, so an update (by hand or by the updater) keeps it.
 # --dry-run runs the checks, prints the plan and the llama-server command, and exits
 # without installing (no root needed). Your account: at a terminal the installer asks "Link
 # this node to your account? [Y/n]". y (or Enter): the install ends by linking the node to
@@ -63,6 +67,7 @@ die() { echo "$1" >&2; exit "${2:-1}"; }
 here="$(cd "$(dirname "$0")" && pwd)"
 llama_build="" model="" node_bin="" node_release="" node_config="" at_boot=0 dry_run=0
 node_id="" gateway_url="" download_only="" keep_token=0 link=0 anonymous=0 token_stdin=0 want_tier="" want_spec=""
+want_family=""
 conf=/etc/aisathome-node
 preset="${PRESET:-}" alias="${MODEL_ALIAS:-}"
 while [[ $# -gt 0 ]]; do
@@ -77,6 +82,7 @@ while [[ $# -gt 0 ]]; do
     --download-only) download_only="$2"; shift 2 ;;
     --tier) want_tier="$2"; shift 2 ;;
     --speculation) want_spec="$2"; shift 2 ;;
+    --family) want_family="$2"; shift 2 ;;
     --preset) preset="$2"; shift 2 ;;
     --enable-at-boot) at_boot=1; shift ;;
     --keep-token) keep_token=1; shift ;;
@@ -124,11 +130,15 @@ case "$preset" in
   *) die "unknown preset '$preset'; presets are gone: the tier follows the card (standard: 80k on 16 GB cards, big: 192k on 24 GB+)" 2 ;;
 esac
 case "$want_tier" in
-  ""|standard|big) ;;
-  *) die "--tier must be standard (16 GB cards) or big (24 GB and more)" 2 ;;
+  ""|standard|big|muse-small|muse-std|muse-big) ;;
+  *) die "--tier must be standard (16 GB cards) or big (24 GB and more), or for the muse family muse-small (12 GB), muse-std (16 GB) or muse-big (24 GB and more)" 2 ;;
 esac
 [[ -z "$want_tier" || -n "$download_only" ]] ||
   die "--tier is for --download-only; an install takes the tier from the card" 2
+case "$want_family" in
+  ""|qwen|muse) ;;
+  *) die "--family must be qwen or muse" 2 ;;
+esac
 [[ "$want_spec" != none ]] || want_spec=off
 case "$want_spec" in
   ""|off|mtp|dflash2) ;;
@@ -137,15 +147,57 @@ esac
 # The tier table's source is node/setup/tiers.json (the Windows node embeds it, deployments read
 # it); node/setup/drift_test.go runs these tier_* functions and fails until they agree with it.
 # Change both together.
-tier_ctx() { case "$1" in standard) echo 81920 ;; big) echo 196608 ;; esac; }
-tier_kv() { echo q4_0; }
-tier_min_free() { case "$1" in standard) echo 14300 ;; big) echo 18500 ;; esac; }
+# The muse family's tiers (muse-small, muse-std, muse-big; KV q8_0) take their numbers from tiers.json.
+tier_ctx() { case "$1" in standard|muse-small|muse-std) echo 81920 ;; big|muse-big) echo 196608 ;; esac; }
+tier_kv() { case "$1" in muse-*) echo q8_0 ;; *) echo q4_0 ;; esac; }
+tier_min_free() {
+  case "$1" in standard) echo 14300 ;; big) echo 18500 ;; muse-small) echo 8800 ;; muse-std) echo 13300 ;; muse-big) echo 18900 ;; esac
+}
 # tier_alias: the model name the tier's nodes answer under (llama-server's --alias and the
 # node's "models" entry). MODEL_ALIAS replaces it (testing).
-tier_alias() { case "$1" in standard) echo qwen3.8-27b-q3 ;; big) echo qwen3.8-27b ;; esac; }
-# tier_for_total <MiB>: the tier for a card with this much memory, or "" (too small).
+tier_alias() {
+  case "$1" in
+    standard) echo qwen3.8-27b-q3 ;; big) echo qwen3.8-27b ;;
+    muse-small) echo muse-glimmer-1.5-30b-iq2 ;; muse-std) echo muse-glimmer-1.5-30b-iq3 ;; muse-big) echo muse-glimmer-1.5-30b ;;
+  esac
+}
+# tier_family <tier>: the model family the tier serves (tier names are unique across families).
+tier_family() { case "$1" in muse-*) echo muse ;; *) echo qwen ;; esac; }
+# tier_for_total <MiB> [family]: the family's tier (default qwen) for a card with this much memory, or ""
+# (too small). It reads the card's memory only, whichever kind of card and engine gives it.
 tier_for_total() {
-  if (( $1 >= 23000 )); then echo big; elif (( $1 >= 15500 )); then echo standard; fi
+  case "${2:-qwen}" in
+    qwen) if (( $1 >= 23000 )); then echo big; elif (( $1 >= 15500 )); then echo standard; fi ;;
+    muse) if (( $1 >= 23000 )); then echo muse-big; elif (( $1 >= 15500 )); then echo muse-std; elif (( $1 >= 11500 )); then echo muse-small; fi ;;
+  esac
+}
+# family_min_build <family>: the oldest llama.cpp release (b<N>) the family's files run on (0: none).
+family_min_build() { case "$1" in muse) echo 13681 ;; *) echo 0 ;; esac; }
+# The node's family: --family, else the one an earlier install kept in $conf/model-family, else none (the
+# default family, qwen, which a node without a setting follows).
+family_file="$conf/model-family"
+family_setting() {
+  local v=""
+  [[ -z "$want_family" ]] || { echo "$want_family"; return; }
+  [[ -r "$family_file" ]] && v="$(head -c 16 "$family_file" | tr -dc '[:lower:]')"
+  case "$v" in qwen|muse) echo "$v" ;; esac
+}
+family_set="$(family_setting)"
+family="${family_set:-qwen}"
+if [[ -n "$want_tier" ]]; then
+  # --download-only --tier: the tier names its family.
+  [[ -z "$want_family" || "$want_family" = "$(tier_family "$want_tier")" ]] ||
+    die "--tier $want_tier is a tier of the $(tier_family "$want_tier") family, not of --family $want_family" 2
+  family="$(tier_family "$want_tier")"
+fi
+[[ "$family" = qwen || -z "$want_spec" ]] ||
+  die "--speculation is for the qwen family: the muse-big tier always runs its own drafter, the other muse tiers none" 2
+# family_too_small <family>: what the family needs of the card, for the refusal.
+family_too_small() {
+  case "$1" in
+    muse) echo "the muse family needs a card with 12 GB or more (muse-small: 80k context on 12 GB cards; muse-std: 80k on 16 GB; muse-big: 192k on 24 GB and more)" ;;
+    *) echo "the network needs a card with 16 GB or more (standard tier: 80k context on 16 GB cards; big tier: 192k on 24 GB and more)" ;;
+  esac
 }
 custom=0
 [[ -z "${SLOTS:-}${CTX_PER_SLOT:-}${KV_TYPE:-}" ]] || custom=1
@@ -199,11 +251,22 @@ release_base="${AISATHOME_RELEASE_URL:-https://github.com/aisathome/aisathome/re
 # close quants apart reliably (IQ4_XS against the Q4_K_M reference was caught on 71-84% of
 # checks), so a tier never mixes files: one file, one model name, one reference.
 # tier_model <tier>: "<url> <sha256> <bytes>" of the tier's file.
+# The muse family's files (Muse-Glimmer 1.5 30B), pinned the same way: tiers.json has them with their MD5s.
 tier_model() {
   local base=https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/4ca720788d1e01f1bff70c033e0d0028fd02e502
   case "$1" in
     standard) echo "$base/Qwen3.8-27B-UD-Q3_K_XL.gguf 8c2a45ff85e7674ca185ec8eb6cdeab0e617ed9d8018caed0b64380eb2a67a5e 13146393504" ;;
     big) echo "$base/Qwen3.8-27B-UD-IQ4_XS.gguf 40fac4050e940397dbf13087afd50f4734a11805bf9d65ef8ddd7483470e6199 14252845984" ;;
+    muse-small) echo "https://huggingface.co/magnitudedev/Muse-Glimmer-1.5-30B-GGUF/resolve/a0b873f58bfa56735dbf948ca50f84178e1c7754/IQ2_XXS/Muse-Glimmer-1.5-30B-IQ2_XXS.gguf 2d4db48ba22cf7182cb9933c182e950f9e4d90fc034c7b83c5ae41be34a92d49 8625695136" ;;
+    muse-std) echo "https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/resolve/3fd47b689ebdc2e160b537717cae869a85e1811a/Muse-Glimmer-1.5-30B-UD-IQ3_M.gguf 35f3b01dde6e168d973ce8af4b6a7495acd92c4d05eb116af53f991168e71595 13354025248" ;;
+    muse-big) echo "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91 15686273440" ;;
+  esac
+}
+# tier_draft <tier>: "<url> <sha256> <bytes> <spec type> <draft max>" of the tier's own drafter, which the
+# tier always runs (its tier_min_free includes it), or nothing. --speculation does not apply to such a tier.
+tier_draft() {
+  case "$1" in
+    muse-big) echo "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2 1883980192 draft-dflash 7" ;;
   esac
 }
 # Speculative decoding (--speculation): llama-server drafts tokens with a small model and checks
@@ -246,9 +309,13 @@ if [[ -n "${DRAFT_URL:-}${DRAFT_SHA256:-}${DRAFT_SIZE:-}" ]] &&
    ! [[ "${DRAFT_URL:-}" =~ ^(https|file)://[^[:space:]]+$ && "${DRAFT_SHA256:-}" =~ ^[0-9a-f]{64}$ && "${DRAFT_SIZE:-}" =~ ^[1-9][0-9]{0,14}$ ]]; then
   die "set DRAFT_URL (https:// or file://), DRAFT_SHA256 and DRAFT_SIZE together" 2
 fi
-# set_draft <mode>: the draft model's file for the mode.
+# set_draft <mode> [tier]: the draft model's file for the mode, or with a tier the tier's own drafter.
 set_draft() {
-  read -r draft_url draft_sha draft_size <<<"$(spec_model "$1")"
+  if [[ -n "${2:-}" ]]; then
+    read -r draft_url draft_sha draft_size _ <<<"$(tier_draft "$2")"
+  else
+    read -r draft_url draft_sha draft_size <<<"$(spec_model "$1")"
+  fi
   [[ -z "${DRAFT_URL:-}" ]] || draft_url="$DRAFT_URL" draft_sha="$DRAFT_SHA256" draft_size="$DRAFT_SIZE"
 }
 model_url="" model_sha="" model_size=0 model_name=""
@@ -285,8 +352,12 @@ set_engine() {
   --reasoning-budget-message \"(Thinking budget reached; answering now.)\" --no-reasoning-preserve \\
   -ctk $kv_type -ctv $kv_type --cache-prompt --cache-ram $cache_ram --metrics"
   if [[ "${spec:-off}" != off ]]; then
+    local st dm
+    # A tier with its own drafter (tier_draft) runs it; else the mode's (spec_*).
+    read -r _ _ _ st dm <<<"$(tier_draft "$tier")"
+    [[ -n "${st:-}" ]] || st="$(spec_type "$spec")" dm="$(spec_draft_max "$spec")"
     llama_exec="$llama_exec \\
-  --spec-type $(spec_type "$spec") -md $draft_target --spec-draft-n-max $(spec_draft_max "$spec")"
+  --spec-type $st -md $draft_target --spec-draft-n-max $dm"
     tier_label="$tier_label, speculation $spec"
   fi
 }
@@ -462,15 +533,15 @@ pick_tier() {
     fi
   done <<<"$out"
   [[ $gpu_count -gt 0 ]] || die "nvidia-smi lists no GPU"
-  tier="$(tier_for_total "$gpu_total")"
+  tier="$(tier_for_total "$gpu_total" "$family")"
   [[ -n "$tier" ]] ||
-    die "GPU $gpu_idx ($gpu_name) has $gpu_total MiB of memory; the network needs a card with 16 GB or more (standard tier: 80k context on 16 GB cards; big tier: 192k on 24 GB and more)."
+    die "GPU $gpu_idx ($gpu_name) has $gpu_total MiB of memory; $(family_too_small "$family")."
   [[ $gpu_count -eq 1 ]] || gpu_pin="Environment=CUDA_VISIBLE_DEVICES=$gpu_uuid"
   echo "GPU $gpu_idx: $gpu_name, $gpu_total MiB: the $tier tier ($(tier_text "$tier"))${gpu_pin:+; llama-server uses only this GPU}" >&2
 }
 
 # tier_text <tier>: the tier's model file and context, for messages.
-tier_text() { local f; f="$(tier_model "$1")"; f="${f%% *}"; f="${f##*/Qwen3.8-27B-}"; echo "${f%.gguf}, $(( $(tier_ctx "$1") / 1024 ))k context"; }
+tier_text() { local f; f="$(tier_model "$1")"; f="${f%% *}"; f="${f##*/}"; f="${f#Qwen3.8-27B-}"; f="${f#Muse-Glimmer-1.5-30B-}"; echo "${f%.gguf}, $(( $(tier_ctx "$1") / 1024 ))k context"; }
 
 # fit_advice: what to do when the tier does not fit in the card's free memory.
 fit_advice() {
@@ -529,9 +600,20 @@ spec_choice() {
 # draft_target and the draft file.
 spec=off draft_target="" draft_url="" draft_sha="" draft_size=0
 pick_spec() {
-  local want build need min what
-  want="$(spec_choice)" what=""
+  local want build need min what st
   spec=off
+  # A tier with its own drafter always runs it (the tier's free memory includes it, and its family's
+  # llama.cpp minimum covers it: check_family_build); another family's tier without one runs none.
+  read -r _ _ _ st _ <<<"$(tier_draft "$tier")"
+  if [[ -n "${st:-}" ]]; then
+    spec="${st#draft-}"
+    set_draft "$spec" "$tier"
+    draft_target="/var/lib/aisathome-node/models/${draft_url##*/}"
+    echo "speculation: $spec, the $tier tier's own drafter ${draft_url##*/}" >&2
+    return 0
+  fi
+  [[ "$family" = qwen ]] || return 0
+  want="$(spec_choice)" what=""
   [[ "$want" != none ]] || return 0
   if [[ "$want" = default ]]; then
     want="$(spec_default)" what=" (the default on 24 GB cards; --speculation off turns it off)"
@@ -550,6 +632,21 @@ pick_spec() {
     draft_target="/var/lib/aisathome-node/models/${draft_url##*/}"
     echo "speculation: $spec$what (llama.cpp b$build, $gpu_free MiB free, $need needed), draft model ${draft_url##*/}" >&2
   fi
+}
+
+# check_family_build: the llama-server this install uses must be a build the family's files run on. A dry
+# run without one (no bundle, no --llama-build) says what the install will need.
+check_family_build() {
+  local need build
+  need="$(family_min_build "$family")"
+  (( need > 0 )) || return 0
+  if [[ $dry_run = 1 && -z "$llama_build" ]]; then
+    echo "llama.cpp: the $family family needs b$need or newer (the -muse bundles have it)" >&2; return 0
+  fi
+  build="$(llama_build_number)"
+  (( build >= need )) ||
+    die "the $family family needs llama.cpp b$need or newer, and this llama-server is $( (( build > 0 )) && echo "b$build" || echo "an unknown build"). Use the release's -muse bundle (aisathome-node-bundle-linux-amd64-muse, or -muse-cuda-old for cards before the RTX 30 series; the one-line install takes it with --family muse), or --llama-build with a newer llama.cpp."
+  echo "llama.cpp: b$build, new enough for the $family family (b$need)" >&2
 }
 
 # fetch_draft <file>: download the draft model to <file> and verify it, as fetch_model does for
@@ -609,7 +706,7 @@ check_model_file() {
   local size got other t
   size="$(stat -c %s "$1")"
   if [[ "$size" != "$model_size" ]]; then
-    for t in standard big; do
+    for t in standard big muse-small muse-std muse-big; do
       [[ "$t" != "${tier:-}" ]] || continue
       read -r _ _ other <<<"$(tier_model "$t")"
       [[ "$size" = "$other" ]] &&
@@ -1321,6 +1418,12 @@ release_passed() { : > "$opt/current/.passed"; }
 # grep reads the whole list (no -q): stopping at the match could end the writer with SIGPIPE, a failure
 # under pipefail.
 preflight_ok() { "$node_bin" -features 2>/dev/null | grep -x config-preflight >/dev/null; }
+# family_ok: a family other than qwen needs a node binary whose config preflight gives the tier's model entry
+# its own roles (feature model-family), and whose updater keeps the family.
+family_ok() { [[ $family = qwen ]] || "$node_bin" -features 2>/dev/null | grep -x model-family >/dev/null; }
+family_too_old() {
+  die "$node_bin does not know model families (it is older than this installer): use the bundle's own aisathome-node, or a --node-bin built from the same source as this install.sh" 2
+}
 preflight_too_old() {
   die "$node_bin has no 'config preflight' (it is older than this installer): use the bundle's own aisathome-node, --node-release with a release from v0.7.0 on, or a --node-bin built from the same source as this install.sh" 2
 }
@@ -1447,25 +1550,30 @@ link_node() {
 if [[ -n "$download_only" ]]; then
   [[ -d "$download_only" ]] || die "--download-only: no directory $download_only" 2
   [[ -z "$model" ]] || die "use --download-only or --model, not both" 2
-  # The tier's file: --tier, else the tier of this machine's card.
+  # The tier's file: --tier, else the tier of this machine's card (in the family of --family, or of the
+  # installed node).
   if [[ -n "$want_tier" ]]; then
     tier="$want_tier"
   else
     command -v nvidia-smi >/dev/null ||
-      die "--download-only: no NVIDIA card here to choose the model by; add --tier standard (16 GB cards) or --tier big (24 GB and more)" 2
+      die "--download-only: no NVIDIA card here to choose the model by; add --tier standard (16 GB cards) or --tier big (24 GB and more), or a muse tier (muse-small, muse-std, muse-big)" 2
     pick_tier
   fi
   set_model "$tier"
   echo "model: the $tier tier's $model_name" >&2
   fetch_model "$download_only/$model_name"
-  # The draft model too, when the install would run one: --speculation, else the default on the big tier.
+  # The draft model too, when the install would run one: the tier's own, else (qwen) --speculation, else
+  # the default on the big tier.
   dl_spec="$want_spec"
   [[ -n "$dl_spec" || "$tier" != big ]] || dl_spec="$(spec_default)"
-  if [[ -n "$dl_spec" && "$dl_spec" != off ]]; then
+  if [[ -n "$(tier_draft "$tier")" ]]; then
+    set_draft "" "$tier"
+    fetch_draft "$download_only/${draft_url##*/}"
+  elif [[ -n "$dl_spec" && "$dl_spec" != off ]]; then
     set_draft "$dl_spec"
     fetch_draft "$download_only/${draft_url##*/}"
   fi
-  echo "Downloaded. Install with --model $download_only/$model_name (the file is moved)." >&2
+  echo "Downloaded. Install with --model $download_only/$model_name$([[ $family = qwen ]] || echo " --family $family") (the file is moved)." >&2
   exit 0
 fi
 
@@ -1473,6 +1581,7 @@ fi
 [[ $dry_run = 1 || -n "$llama_build" ]] ||
   die "no llama-server: run install.sh from the prebuilt bundle, or pass --llama-build <llama.cpp/build>" 2
 [[ $bundle = 0 ]] || check_bundle
+check_family_build
 pick_tier
 check_fit
 pick_spec
@@ -1510,6 +1619,7 @@ if [[ $dry_run = 1 ]]; then
   # run without the node binary cannot show them.
   if [[ -n "$node_bin" && -x "$node_bin" ]]; then
     preflight_ok || preflight_too_old
+    family_ok || family_too_old
     preflight -dry-run
     echo "node.json ($([[ -n "$node_config" ]] && echo "from --node-config, canonical" || echo generated)):"; cat "$work/node.json"
   else
@@ -1527,10 +1637,15 @@ fi
 [[ -x "$llama_build/bin/llama-server" ]] || die "no llama-server in $llama_build/bin"
 [[ -x "$node_bin" ]] || usage
 preflight_ok || preflight_too_old
+family_ok || family_too_old
 
 # The installed node.json and token are judged (config preflight, under the writers' lock) before the install
 # changes anything; it writes the node.json and token.env to install into $work.
 take_lock
+# The family was read before the lock: an install that changed it meanwhile (another --family) wins, and this
+# one stops rather than switch the node back.
+[[ "$(family_setting)" = "$family_set" ]] ||
+  die "the node's model family changed while this install waited for another one: run the installer again"
 preflight
 
 # An update (the node's unit is installed) or a first install, and which services run, before anything changes:
@@ -1566,12 +1681,8 @@ done
 install -d -o aisathome -g aisathome -m 0751 /var/lib/aisathome-node
 engine_models_dir
 engine_files=(setpriv --reuid=aisathome-llama --regid=aisathome-llama --clear-groups --)
-if [[ -z "$model" ]]; then
-  fetch_model "$target"
-elif [[ "$(readlink -f "$model")" != "$target" ]]; then
-  check_model_file "$model" 1
-  place_file "$model" "${target##*/}"
-fi
+# The draft model first: it has a name of its own, so a failed download leaves the running node as it was,
+# while the model's place is the running engine's (a family or tier change replaces the file it loads).
 if [[ $spec != off ]]; then
   # A draft downloaded with --download-only beside the --model file is moved along (fetch_draft
   # then checks it and keeps it), instead of downloading it again.
@@ -1579,6 +1690,12 @@ if [[ $spec != off ]]; then
     place_file "$(dirname "$model")/${draft_target##*/}" "${draft_target##*/}"
   fi
   fetch_draft "$draft_target"
+fi
+if [[ -z "$model" ]]; then
+  fetch_model "$target"
+elif [[ "$(readlink -f "$model")" != "$target" ]]; then
+  check_model_file "$model" 1
+  place_file "$model" "${target##*/}"
 fi
 
 # 4. Config and token.
@@ -1599,6 +1716,13 @@ fi
 # The speculation chosen (not what ran: a later update on a card with room may turn it on): mtp, dflash2,
 # none (--speculation off), or default (spec_default).
 printf '%s\n' "$(spec_choice)" > /etc/aisathome-node/speculation; chmod 0644 /etc/aisathome-node/speculation
+# The model family chosen (--family, or kept from an earlier install): the next install keeps it, and the
+# updater takes that family's bundle. A node that never chose one has none and follows the default family.
+if [[ -n "$family_set" ]]; then
+  printf '%s\n' "$family_set" > /etc/aisathome-node/model-family; chmod 0644 /etc/aisathome-node/model-family
+else
+  rm -f /etc/aisathome-node/model-family
+fi
 [[ ! -e /etc/aisathome-node/token.env ]] || { chown root:root /etc/aisathome-node/token.env; chmod 0600 /etc/aisathome-node/token.env; }
 
 # 5. The staged release becomes current (switch_release), then the systemd units (the sandbox and
