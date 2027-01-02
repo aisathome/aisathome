@@ -152,7 +152,7 @@ the pick, but it is a clear weak spot for coding work.
 ## Credit with Muse
 
 The switch to Muse rolls out over the next two weeks, and credit changes with it. Credit stays per token, with a
-factor for each model, but credit per token doubles for every model, and so do the caps. The factors are set so a card earns roughly in line with the work its tier does. The new credit system better reflects the actual value of the tokens the model produces, both because we are moving
+factor for each model, but credit per token doubles for every model, and the caps go up. The factors are set so a card earns roughly in line with the work its tier does. The new credit system better reflects the actual value of the tokens the model produces, both because we are moving
 to a much stronger model, and because the higher-end cards complete holes quicker (fewer tokens) and have higher
 throughput (tokens/s).
 
@@ -167,7 +167,8 @@ The 12 GB factor is lower because the 2-bit build does less per token. On top of
 faster than Qwen, so a card should earn noticeably more per hour. Rough estimates: a 16 GB card goes from about 7,000
 credit an hour on Qwen to about 28,000 to 41,000 on Muse, and an RTX 4090 from about 27,000 to about 70,000.
 
-The caps double too: 300,000 credit per task (now 150,000) and 3.6 million per account per day (now 1.8 million).
+The caps go up too: 600,000 credit per task (now 150,000) and 10 million per account per day (now 1.8 million).
+Nodes installed with the installer also get a daily cap, which they didn't have before.
 
 Credit you have already earned doesn't change; the new rates count only from the switch.
 
