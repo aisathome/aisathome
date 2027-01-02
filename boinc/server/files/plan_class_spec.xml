@@ -43,7 +43,7 @@
   RX 7600 XT, about 1.1e13 with AMD's OpenCL (3.7e12 and 7.0e12 with another OpenCL). Computed from the
   published clocks, not read from a host yet. A Strix Halo (Radeon 8060S, about 1.5e13) passes; the pilot refuses it.
 
-  cpu_feature avx2, fma, f16c and bmi2 on the six cuda classes: the Linux CUDA engine is our own build
+  cpu_feature avx2, fma, f16c and bmi2 on the nine cuda classes: the Linux CUDA engine is our own build
   (scripts/build-llama.sh, GGML_NATIVE=OFF, whose baseline is AVX2 with FMA, F16C and BMI2; real CPUs with AVX2 have
   the other three, a virtual machine may hide one), and on a CPU without AVX2 it dies listing the GPUs ("signal: illegal
   instruction", exit 195, seen on a Xeon E5 v2 host), as the node installer says (install.sh refuses such CPUs).
@@ -52,6 +52,19 @@
   platforms, so Windows NVIDIA hosts without AVX2 are kept out too, although upstream's Windows CUDA build carries CPU
   variants and would run there; so do the Vulkan builds, which is why the amd classes have no cpu_feature. Lift it
   when the Linux bundle is built with CPU variants (GGML_BACKEND_DL, GGML_CPU_ALL_VARIANTS).
+  The Muse family (node/setup/tiers.json, family muse; docs/node-model-families.md) has three apps, one per tier:
+  pilot_muse_big (muse-big, 24 GB), pilot_muse_std (muse-std, 16 GB) and pilot_muse_small (muse-small, 12 GB)
+  (templates/project.xml.j2). Plan classes are by name, not by app: pilot_muse_big's app versions use the big classes
+  above and pilot_muse_std's the std ones, whose floors are those tiers' min_total_mib too. The four *_small classes
+  are the 12 GB tier for pilot_muse_small only: 11500 is muse-small's min_total_mib. 12 GB cards report about
+  12,280 MiB (an RTX 3060 12 GB 12,287, an RX 6700 XT 12,272), so they pass with room; 11 GB cards (GTX 1080 Ti,
+  RTX 2080 Ti: 11,264 MiB) and 10 GB ones stay out, as the node refuses them. Same compute capability, driver, CUDA,
+  CPU-feature and flops values as the std classes: the Muse bundles are the same builds at another llama.cpp release
+  (boinc/app-version.sh takes only -muse bundles for an app named *muse*). Until an app version of pilot_muse_small
+  exists in one of them, nothing is sent to a 12 GB card; while its versions are beta, only hosts that run test
+  applications get one. The no-tasks notice (gpu_notice_aihome.inc) counts a plan class only when the host may get
+  one of its app versions (not deprecated; released, or beta for an owner who runs test applications), so 12 GB hosts
+  without test applications are still told they need 16 GB.
 -->
 <plan_classes>
     <plan_class>
@@ -170,6 +183,66 @@
         <gpu_type>amd</gpu_type>
         <min_gpu_ram_mb>15500</min_gpu_ram_mb>
         <gpu_ram_used_mb>15500</gpu_ram_used_mb>
+        <min_gpu_peak_flops>6.5e12</min_gpu_peak_flops>
+        <ngpus>1</ngpus>
+        <cpu_frac>0.1</cpu_frac>
+    </plan_class>
+    <plan_class>
+        <name>cuda_small</name>
+        <gpu_type>nvidia</gpu_type>
+        <cuda/>
+        <cpu_feature>avx2</cpu_feature>
+        <cpu_feature>fma</cpu_feature>
+        <cpu_feature>f16c</cpu_feature>
+        <cpu_feature>bmi2</cpu_feature>
+        <min_nvidia_compcap>806</min_nvidia_compcap>
+        <max_nvidia_compcap>809</max_nvidia_compcap>
+        <min_cuda_version>12000</min_cuda_version>
+        <min_driver_version>52560</min_driver_version>
+        <min_gpu_ram_mb>11500</min_gpu_ram_mb>
+        <gpu_ram_used_mb>11500</gpu_ram_used_mb>
+        <ngpus>1</ngpus>
+        <cpu_frac>0.1</cpu_frac>
+    </plan_class>
+    <plan_class>
+        <name>cuda_small_bw</name>
+        <gpu_type>nvidia</gpu_type>
+        <cuda/>
+        <cpu_feature>avx2</cpu_feature>
+        <cpu_feature>fma</cpu_feature>
+        <cpu_feature>f16c</cpu_feature>
+        <cpu_feature>bmi2</cpu_feature>
+        <min_nvidia_compcap>1200</min_nvidia_compcap>
+        <max_nvidia_compcap>1209</max_nvidia_compcap>
+        <min_cuda_version>12080</min_cuda_version>
+        <min_driver_version>57026</min_driver_version>
+        <min_gpu_ram_mb>11500</min_gpu_ram_mb>
+        <gpu_ram_used_mb>11500</gpu_ram_used_mb>
+        <ngpus>1</ngpus>
+        <cpu_frac>0.1</cpu_frac>
+    </plan_class>
+    <plan_class>
+        <name>cuda_small_old</name>
+        <gpu_type>nvidia</gpu_type>
+        <cuda/>
+        <cpu_feature>avx2</cpu_feature>
+        <cpu_feature>fma</cpu_feature>
+        <cpu_feature>f16c</cpu_feature>
+        <cpu_feature>bmi2</cpu_feature>
+        <min_nvidia_compcap>700</min_nvidia_compcap>
+        <max_nvidia_compcap>800</max_nvidia_compcap>
+        <min_cuda_version>12000</min_cuda_version>
+        <min_driver_version>52560</min_driver_version>
+        <min_gpu_ram_mb>11500</min_gpu_ram_mb>
+        <gpu_ram_used_mb>11500</gpu_ram_used_mb>
+        <ngpus>1</ngpus>
+        <cpu_frac>0.1</cpu_frac>
+    </plan_class>
+    <plan_class>
+        <name>amd_small</name>
+        <gpu_type>amd</gpu_type>
+        <min_gpu_ram_mb>11500</min_gpu_ram_mb>
+        <gpu_ram_used_mb>11500</gpu_ram_used_mb>
         <min_gpu_peak_flops>6.5e12</min_gpu_peak_flops>
         <ngpus>1</ngpus>
         <cpu_frac>0.1</cpu_frac>
