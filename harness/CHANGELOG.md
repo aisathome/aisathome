@@ -7,6 +7,33 @@ releases are `v<version>` in the repository's own CHANGELOG.md). The format foll
 
 ## [Unreleased]
 
+## [0.5.5] - unreleased
+
+### Fixed
+
+- **Either model: distinct slots.** The pool of `any_models` roles counts distinct node slots: a node that serves
+  two of the roles is counted once, and a slot of an unrelated role no longer makes room in the pool. With a
+  gateway that groups its nodes by role (`/v1/stats` `node_roles`, added with this release) the count is exact and
+  leaves paused nodes out (of a single listed pool role's slots too); with an older gateway it is a safe lower
+  bound, the pool's largest role. A task of a pool role (labelled or pinned) is judged by the pool as well, which
+  counts each role's tasks at most its slots.
+- **Either model: unlabelled leases count for labelled tasks.** An unlabelled task whose role is not known now
+  counts against each of the pool's roles when a labelled task of one of them is judged, so a labelled task no
+  longer takes a slot such a lease may hold. `spare_capacity` for one role counts them alike.
+
+### Added
+
+- `SlotGate(task_role=...)` (and `spare_capacity(task_role=...)`): reads an unlabelled task's pinned role from the
+  task list (which has no spec: a label of the project's own, say); such a task counts on that role only.
+  `SlotGate.note_role(task_id, role)` says the same for a task the runner claims or resumes on a pinned role;
+  `choose_role(task)` with a task id records its choice alike. A pin is kept while the task is queued or leased by
+  this worker; `choose_role` chooses again for a pin to a role with no usable slot (offline, paused).
+- `choose_role` ranks the roles by free slots less the larger of the gateway's busy and this project's tasks known
+  to hold a slot there, so leases still starting up are seen, and puts a role with no usable slot last;
+  `free_roles` takes `holding` and `per_slot`.
+- `pool_nodes`, `role_nodes` and `node_roles` read the gateway's `node_roles`; a paused node's slots are left out
+  of the pool and of `choose_role`.
+
 ## [0.5.4] - unreleased
 
 ### Added

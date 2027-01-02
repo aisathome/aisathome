@@ -738,9 +738,18 @@ class AnyModel(unittest.TestCase):
     def gate(self, tasks, st, **kw):
         return PerModel.gate(self, tasks, st, **kw)
 
+    @staticmethod
+    def stats(**kw):
+        """PerModel.stats from a gateway that groups its nodes by role (`node_roles`): each role's nodes its own,
+        one slot each."""
+        st = PerModel.stats(**kw)
+        st["node_roles"] = [{"roles": {r: 1}, "nodes": v["slots"], "busy": v["busy"], "paused": False}
+                            for r, v in st["model_slots"].items()]
+        return st
+
     def test_the_default_is_unchanged(self):
         tasks = [leased("d1"), leased("d2"), task("q1")]
-        st = PerModel.stats(agent=2, muse=2, agent_busy=2)
+        st = self.stats(agent=2, muse=2, agent_busy=2)
         for kw in ({}, {"any_models": None}, {"any_models": []}, {"any_models": ["agent"]}):
             g, _ = self.gate(tasks, st, default_model="agent", **kw)
             self.assertEqual((g(), g.pick), ("2 task(s) running for 2 agent slot(s) online (1 per slot)", None), kw)
@@ -755,41 +764,52 @@ class AnyModel(unittest.TestCase):
 
     def test_an_unlabelled_task_counts_against_the_pool(self):
         tasks = [leased("d1"), leased("d2"), task("q1")]
-        g, _ = self.gate(tasks, PerModel.stats(agent=2, muse=2, agent_busy=2), default_model="agent",
+        g, _ = self.gate(tasks, self.stats(agent=2, muse=2, agent_busy=2), default_model="agent",
                          any_models=self.POOL)
         self.assertEqual((g(), g.pick), (None, "q1"))
         # labelled leases of the pool's roles count too: 2 unlabelled + 1 muse + 1 agent fill the 4 slots
         full = tasks + [PerModel.leased_muse("m0"), dict(leased("a0"), labels={"model": "agent"})]
-        g, c = self.gate(full, PerModel.stats(agent=2, muse=2, agent_busy=2, muse_busy=2), any_models=self.POOL)
+        g, c = self.gate(full, self.stats(agent=2, muse=2, agent_busy=2, muse_busy=2), any_models=self.POOL)
         self.assertEqual((g(), g.pick, c.said),
                          ("4 task(s) running for 4 agent+agent-muse slot(s) online (1 per slot)", None, ["r-1"]))
         # a labelled lease of a role outside the pool does not count
         other = dict(leased("o0"), labels={"model": "other"})
-        st = PerModel.stats(agent=2, muse=1, agent_busy=2)
+        st = self.stats(agent=2, muse=1, agent_busy=2)
         st["model_slots"]["other"] = {"slots": 1, "busy": 1}
+        st["node_roles"].append({"roles": {"other": 1}, "nodes": 1, "busy": 1, "paused": False})
+        st["nodes"]["slots"] += 1
         g, _ = self.gate(tasks + [other], st, any_models=self.POOL)
         self.assertEqual((g(), g.pick), (None, "q1"))
 
     def test_a_labelled_task_counts_against_its_own_role(self):
         # the pool has room, but the muse slots are taken by muse tasks: a muse task waits
         tasks = [leased("d1"), PerModel.leased_muse("m0"), PerModel.leased_muse("m1"), PerModel.muse("mq")]
-        g, _ = self.gate(tasks, PerModel.stats(agent=4, muse=2, agent_busy=1, muse_busy=2), any_models=self.POOL)
+        on_agent = {"task_role": lambda t: "agent" if t["id"].startswith("d") else None}
+        g, _ = self.gate(tasks, self.stats(agent=4, muse=2, agent_busy=1, muse_busy=2), any_models=self.POOL,
+                         **on_agent)
         self.assertEqual((g(), g.pick), ("2 task(s) running for 2 agent-muse slot(s) online (1 per slot)", None))
-        # the pool full of unlabelled tasks does not hold back a labelled task with room in its own role
+        # unlabelled tasks pinned to agent, one more than its slots, do not hold back the free muse slot: the pool
+        # counts agent's at most its 2 (the third waits at the gateway), so q1 (first in claim order) and mq have room
         tasks = [leased(f"d{i}") for i in range(3)] + [PerModel.leased_muse("m0"), task("q1", seq=1),
                                                        PerModel.muse("mq", seq=2)]
-        g, _ = self.gate(tasks, PerModel.stats(agent=2, muse=2), any_models=self.POOL)
+        g, _ = self.gate(tasks, self.stats(agent=2, muse=2), any_models=self.POOL, **on_agent)
+        self.assertEqual((g(), g.pick), (None, "q1"))
+        g, _ = self.gate([t for t in tasks if t["id"] != "q1"], self.stats(agent=2, muse=2), any_models=self.POOL,
+                         **on_agent)
         self.assertEqual((g(), g.pick), (None, "mq"))
+        # their role not known: they may run on muse, so the muse task waits too (the reason: the first, q1)
+        g, _ = self.gate(tasks, self.stats(agent=2, muse=2), any_models=self.POOL)
+        self.assertEqual((g(), g.pick), ("4 task(s) running for 4 agent+agent-muse slot(s) online (1 per slot)", None))
         # and it is judged the same without the setting (per model, as before)
-        g, _ = self.gate(tasks, PerModel.stats(agent=3, muse=2), default_model="agent")
+        g, _ = self.gate(tasks, self.stats(agent=3, muse=2), default_model="agent")
         self.assertEqual((g(), g.pick), (None, "mq"))
 
     def test_choosing_the_role(self):
-        st = PerModel.stats(agent=3, muse=2, agent_busy=2, muse_busy=0)
+        st = self.stats(agent=3, muse=2, agent_busy=2, muse_busy=0)
         self.assertEqual(G.free_roles(st, self.POOL), [(self.MUSE, 2), ("agent", 1)])
-        self.assertEqual(G.free_roles(PerModel.stats(agent=2, muse=2, agent_busy=1, muse_busy=1), self.POOL),
+        self.assertEqual(G.free_roles(self.stats(agent=2, muse=2, agent_busy=1, muse_busy=1), self.POOL),
                          [("agent", 1), (self.MUSE, 1)])                                   # a tie: the order given
-        full = PerModel.stats(agent=2, muse=1, agent_busy=2, muse_busy=1)
+        full = self.stats(agent=2, muse=1, agent_busy=2, muse_busy=1)
         self.assertEqual(G.free_roles(full, self.POOL), [])
         self.assertEqual(G.free_roles(full, self.POOL, only_free=False), [("agent", 0), (self.MUSE, 0)])
         self.assertEqual(G.free_roles({"nodes": {"slots": 3}}, self.POOL), [])             # an older gateway
@@ -801,20 +821,24 @@ class AnyModel(unittest.TestCase):
         self.assertEqual(g.choose_role(PerModel.muse("m")), self.MUSE)                     # a label: its own
         lab = task("a")
         lab["labels"]["model"] = "agent"
-        self.assertEqual(g.choose_role(lab, PerModel.stats(agent=1, muse=4, agent_busy=1)), "agent")
-        self.assertEqual(g.choose_role(task("q1"), PerModel.stats(agent=4, muse=2, agent_busy=1, muse_busy=2)), "agent")
-        self.assertEqual(g.choose_role(task("q1"), full), "agent")                         # none free: the first least busy
+        self.assertEqual(g.choose_role(lab, self.stats(agent=1, muse=4, agent_busy=1)), "agent")
+        self.assertEqual(g.choose_role(task("q2"), self.stats(agent=4, muse=2, agent_busy=1, muse_busy=2)), "agent")
+        self.assertEqual(g.choose_role(task("q3"), full), "agent")                         # none free: the first least busy
+        self.assertEqual(g.choose_role(task("q1"), full), self.MUSE)                       # chosen before: kept
         g, _ = self.gate([task("q1")], st, default_model="agent")
         g()
         self.assertIsNone(g.choose_role(task("q1")))                                       # no pool: the runner's default
 
     def test_spare_capacity_of_the_pool(self):
         tasks = [leased("d1"), PerModel.leased_muse("m0"), task("q1"), PerModel.muse("mq")]
-        st = lambda: PerModel.stats(agent=2, muse=2, agent_busy=1, muse_busy=1)
+        st = lambda: self.stats(agent=2, muse=2, agent_busy=1, muse_busy=1)
         cap = lambda **kw: G.spare_capacity(FakeList(tasks), st, clock=Clock(), **kw)
         self.assertEqual(cap(any_models=self.POOL), {"free": 2, "queued": 2, "slots": 4})
         self.assertEqual(cap(default_model="agent"), {"free": 1, "queued": 1, "slots": 2})   # as before
-        self.assertEqual(cap(model=self.MUSE, any_models=self.POOL), {"free": 1, "queued": 1, "slots": 2})
+        # an unlabelled task whose role is not known counts against muse too; known to run on agent, it does not
+        self.assertEqual(cap(model=self.MUSE, any_models=self.POOL), {"free": 0, "queued": 2, "slots": 2})
+        self.assertEqual(cap(model=self.MUSE, any_models=self.POOL, task_role=lambda t: "agent"),
+                         {"free": 1, "queued": 1, "slots": 2})
 
     def test_nodes_serving_both_roles_count_once(self):
         # 2 nodes with 1 slot each serve both roles: model_slots lists 2 under each, the nodes 2 in all
@@ -825,8 +849,144 @@ class AnyModel(unittest.TestCase):
         self.assertEqual(G.spare_capacity(FakeList([leased("d1"), task("q1")]), lambda: dict(shared, nodes={"slots": 2,
                          "busy": 1}), any_models=self.POOL, clock=Clock()), {"free": 1, "queued": 1, "slots": 2})
 
+    @staticmethod
+    def shared_stats():
+        """Node A serves both roles with 1 slot (1 request in flight), node B an unrelated role with 1 slot."""
+        return {"nodes": {"slots": 2, "busy": 1},
+                "model_slots": {"agent": {"slots": 1, "busy": 1}, PerModel.MUSE: {"slots": 1, "busy": 1},
+                                "deep": {"slots": 1, "busy": 0}}}
+
+    def test_a_shared_slot_is_not_counted_twice(self):
+        # one pooled task leased on A: the pool's one distinct slot is taken (0.5.4 counted 2, capped at the nodes')
+        tasks = [leased("d1"), task("q1")]
+        g, _ = self.gate(tasks, self.shared_stats(), any_models=self.POOL)
+        self.assertEqual((g(), g.pick), ("1 task(s) running for 1 agent+agent-muse slot(s) online (1 per slot)", None))
+        # the same from a gateway that groups the nodes by role
+        st = dict(self.shared_stats(), node_roles=[
+            {"roles": {"agent": 1, self.MUSE: 1}, "nodes": 1, "busy": 1, "paused": False},
+            {"roles": {"deep": 1}, "nodes": 1, "busy": 0, "paused": False}])
+        g, _ = self.gate(tasks, st, any_models=self.POOL)
+        self.assertEqual((g(), g.pick), ("1 task(s) running for 1 agent+agent-muse slot(s) online (1 per slot)", None))
+        self.assertEqual(G.spare_capacity(FakeList(tasks), lambda: st, any_models=self.POOL, clock=Clock()),
+                         {"free": 0, "queued": 1, "slots": 1})
+
+    def test_pool_slots_from_node_groups(self):
+        groups = [{"roles": {"agent": 1}, "nodes": 2, "busy": 1, "paused": False},
+                  {"roles": {self.MUSE: 1}, "nodes": 1, "busy": 0, "paused": False},
+                  {"roles": {"deep": 3, "agent": 1}, "nodes": 1, "busy": 3, "paused": False},   # agent: 1 of its 3
+                  {"roles": {self.MUSE: 2}, "nodes": 1, "busy": 0, "paused": True}]             # paused: none
+        st = {"nodes": {"slots": 9, "busy": 4}, "node_roles": groups,
+              "model_slots": {"agent": {"slots": 3, "busy": 2}, self.MUSE: {"slots": 3, "busy": 0},
+                              "deep": {"slots": 3, "busy": 3}}}
+        self.assertEqual(G.pool_nodes(st, G.model_slots(st), ("agent", self.MUSE)), {"slots": 4, "busy": 2})
+        self.assertEqual(G.free_roles(st, self.POOL), [("agent", 1), (self.MUSE, 1)])   # muse: the paused node left out
+        # without the groups: the safe lower bound, the pool's largest role (a roleless model's slots may be the rest)
+        del st["node_roles"]
+        self.assertEqual(G.pool_nodes(st, G.model_slots(st), ("agent", self.MUSE)), {"slots": 3, "busy": 2})
+
+    def test_an_unlabelled_lease_holds_a_labelled_roles_slot(self):
+        # one agent node and one muse node; an unlabelled task leased, its role not known; an agent task queued
+        st = self.stats(agent=1, muse=1, agent_busy=0, muse_busy=0)
+        agent = task("a1")
+        agent["labels"]["model"] = "agent"
+        tasks = [leased("d1"), agent]
+        g, _ = self.gate(tasks, st, any_models=self.POOL)
+        self.assertEqual((g(), g.pick), ("1 task(s) running for 1 agent slot(s) online (1 per slot)", None))
+        # its role known from the task list (a label of the project's own, say; the list has no spec): muse
+        child = dict(leased("d1"), labels={"runs-on": self.MUSE})
+        g, _ = self.gate([child, agent], st, any_models=self.POOL,
+                         task_role=lambda t: (t.get("labels") or {}).get("runs-on"))
+        self.assertEqual((g(), g.pick), (None, "a1"))
+        # or from this gate: chosen for it, or said by the runner
+        g, _ = self.gate(tasks, st, any_models=self.POOL)
+        g.note_role("d1", self.MUSE)
+        self.assertEqual((g(), g.pick), (None, "a1"))
+        g, _ = self.gate(tasks, st, any_models=self.POOL)
+        g.note_role("d1", "agent")
+        self.assertEqual(g(), "1 task(s) running for 1 agent slot(s) online (1 per slot)")
+        # a task no longer queued or leased loses its pin
+        g, c = self.gate(tasks, st, any_models=self.POOL)
+        g.note_role("gone", "agent")
+        g()
+        self.assertNotIn("gone", g.chosen)
+        # default behaviour: without any_models, an unlabelled lease counts against the default model only
+        g, _ = self.gate(tasks, st, default_model=self.MUSE)
+        self.assertEqual((g(), g.pick), (None, "a1"))
+
+    def test_choose_role_counts_leases_still_starting_up(self):
+        # two unlabelled tasks this gate put on muse, leased, no request in flight at the gateway yet
+        st = self.stats(agent=1, muse=2, agent_busy=0, muse_busy=0)
+        tasks = [leased("d1"), leased("d2"), task("q1")]
+        g, _ = self.gate(tasks, st, any_models=self.POOL)
+        g.note_role("d1", self.MUSE)
+        g.note_role("d2", self.MUSE)
+        g()
+        self.assertEqual(g.pick, "q1")
+        self.assertEqual(g.choose_role(task("q1")), "agent")       # by the stats alone: muse, 2 free
+        self.assertEqual(g.chosen["q1"], "agent")
+
+    def test_paused_nodes_and_offline_pins(self):
+        paused = {"nodes": {"slots": 2, "busy": 1}, "model_slots": {"agent": {"slots": 1, "busy": 1},
+                                                                   self.MUSE: {"slots": 1, "busy": 0}},
+                  "node_roles": [{"roles": {"agent": 1}, "nodes": 1, "busy": 1, "paused": False},
+                                 {"roles": {self.MUSE: 1}, "nodes": 1, "busy": 0, "paused": True}]}
+        # one role of the pool listed, its only node paused: no slot, though model_slots counts it
+        only = {"nodes": {"slots": 1}, "model_slots": {self.MUSE: {"slots": 1, "busy": 0}},
+                "node_roles": [{"roles": {self.MUSE: 1}, "nodes": 1, "busy": 0, "paused": True}]}
+        g, _ = self.gate([task("q1")], only, any_models=self.POOL)
+        self.assertEqual((g(), g.pick), ("no agent-muse slots online (1 per slot)", None))
+        self.assertEqual(G.spare_capacity(FakeList([task("q1")]), lambda: only, any_models=self.POOL, clock=Clock()),
+                         {"free": 0, "queued": 1, "slots": 0})
+        # a full role and a paused-only one tie at 0 free: the role that has slots first, whatever the order given
+        g, _ = self.gate([task("q1")], paused, any_models=[self.MUSE, "agent"])
+        self.assertEqual(g.choose_role(task("q1")), "agent")
+        # a pin to a role with no usable slot (paused, or offline) is chosen again
+        g, _ = self.gate([task("q1")], paused, any_models=self.POOL)
+        g.note_role("q1", self.MUSE)
+        self.assertEqual(g.choose_role(task("q1")), "agent")
+        g.note_role("q2", "gone")
+        self.assertEqual(g.choose_role(task("q2")), "agent")
+
+    def test_a_pool_role_task_is_judged_by_the_pool_too(self):
+        # one node with one slot serves both roles; an agent lease holds it: a muse task waits
+        st = {"nodes": {"slots": 1, "busy": 1}, "model_slots": {"agent": {"slots": 1, "busy": 1},
+                                                               self.MUSE: {"slots": 1, "busy": 1}},
+              "node_roles": [{"roles": {"agent": 1, self.MUSE: 1}, "nodes": 1, "busy": 1, "paused": False}]}
+        tasks = [dict(leased("a0"), labels={"model": "agent"}), PerModel.muse("mq")]
+        g, _ = self.gate(tasks, st, any_models=self.POOL)
+        self.assertEqual((g(), g.pick), ("1 task(s) running for 1 agent+agent-muse slot(s) online (1 per slot)", None))
+        # the same lease unlabelled, pinned to agent by this gate
+        g, _ = self.gate([leased("a0"), PerModel.muse("mq")], st, any_models=self.POOL)
+        g.note_role("a0", "agent")
+        self.assertEqual(g(), "1 task(s) running for 1 agent+agent-muse slot(s) online (1 per slot)")
+        # without any_models: per model, as before
+        g, _ = self.gate(tasks, st)
+        self.assertEqual((g(), g.pick), (None, "mq"))
+
+    def test_a_pin_is_dropped_when_another_worker_leases_the_task(self):
+        st = self.stats(agent=1, muse=1)
+        mine = dict(leased("d1"), lease={"since": "2026-11-14T19:30:00Z", "worker": "r-1"})
+        other = dict(leased("d1"), lease={"since": "2026-11-14T19:30:00Z", "worker": "r-2"})
+        for t, kept in ((mine, True), (other, False)):
+            g, _ = self.gate([t], st, any_models=self.POOL)
+            g.note_role("d1", self.MUSE)
+            g()
+            self.assertEqual("d1" in g.chosen, kept)
+
+    def test_node_groups_by_requests_in_flight(self):
+        # two like nodes, one with 2 requests in flight on its 3-slot model: the gateway lists them apart, and the
+        # pool (one agent slot each) has the idle node's slot free
+        groups = [{"roles": {"agent": 1, "deep": 3}, "nodes": 1, "busy": 2, "paused": False},
+                  {"roles": {"agent": 1, "deep": 3}, "nodes": 1, "busy": 0, "paused": False}]
+        st = {"nodes": {"slots": 6, "busy": 2}, "node_roles": groups,
+              "model_slots": {"agent": {"slots": 2, "busy": 1}, "deep": {"slots": 6, "busy": 2}}}
+        self.assertEqual(G.pool_nodes(st, G.model_slots(st), ("agent", self.MUSE)), {"slots": 2, "busy": 1})
+        # a group of several alike nodes: each as busy as the others
+        st["node_roles"] = [{"roles": {"agent": 1, "deep": 3}, "nodes": 2, "busy": 4, "paused": False}]
+        self.assertEqual(G.pool_nodes(st, G.model_slots(st), ("agent", self.MUSE)), {"slots": 2, "busy": 2})
+
     def test_choose_role_reads_the_stats_when_the_gate_did_not(self):
-        st = PerModel.stats(agent=2, muse=2, agent_busy=2)
+        st = self.stats(agent=2, muse=2, agent_busy=2)
         g, _ = self.gate([task("q1")], st, any_models=self.POOL, per_slot=None)
         g()
         self.assertEqual(g.choose_role(task("q1")), self.MUSE)

@@ -8,6 +8,24 @@
 	"models": [
 		"deep"
 	],
+	"node_roles": [
+		{
+			"roles": {
+				"deep": 1
+			},
+			"nodes": 1,
+			"busy": 1,
+			"paused": false
+		},
+		{
+			"roles": {
+				"deep": 1
+			},
+			"nodes": 1,
+			"busy": 0,
+			"paused": true
+		}
+	],
 	"nodes": {
 		"busy": 1,
 		"held": 1,
