@@ -44,7 +44,13 @@ func TestBuiltins(t *testing.T) {
 				break
 			}
 		}
-		tier, ok := setup.TierByName(r.Server.Tier)
+		var tier setup.Tier
+		ok := false
+		for _, t := range setup.AllTiers { // every family's
+			if t.Name == r.Server.Tier {
+				tier, ok = t, true
+			}
+		}
 		if !ok || tier.Model.File() != r.Model.File || tier.Model.SHA256 != r.Model.SHA256 || tier.KV != r.Server.KV {
 			t.Errorf("%s: model %+v server %+v is not a tier's pinned file and KV", b.Name, r.Model, r.Server)
 		}

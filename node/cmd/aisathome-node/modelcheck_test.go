@@ -281,6 +281,20 @@ func TestModelcheckRecord(t *testing.T) {
 		t.Errorf("check against the recorded reference: %d\n%s", code, out)
 	}
 
+	// Another family's tier file: the reference names that tier and its KV cache (the tiers of
+	// every family are searched, not only the default's).
+	fake.props = strings.Replace(bigProps, "Qwen3.8-27B-UD-IQ4_XS.gguf", "Muse-Glimmer-1.5-30B-IQ2_XXS.gguf", 1)
+	muse := filepath.Join(t.TempDir(), "muse.json.gz")
+	if code, out, errs := runMC(t, env, "record", "-server", srv.URL, "-out", muse, "-limit", "4"); code != mcPass {
+		t.Fatalf("record a Muse file: exit %d\n%s\n%s", code, out, errs)
+	}
+	if m, err := modelcheck.LoadFile(muse, ""); err != nil {
+		t.Errorf("a Muse file's reference: %v", err)
+	} else if m.Server.Tier != "muse-small" || m.Server.KV != "q8_0" {
+		t.Errorf("a Muse file's reference: %+v", m.Server)
+	}
+	fake.props = bigProps
+
 	// An engine that names no release needs -engine-build; a wrong one is refused.
 	fake.props = strings.Replace(bigProps, "b12342-0fb8f15", "b1-0fb8f15", 1)
 	if code, _, errs := runMC(t, env, "record", "-server", srv.URL, "-out", path); code != mcCannot || !strings.Contains(errs, "-engine-build") {

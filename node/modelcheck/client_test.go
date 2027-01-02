@@ -165,6 +165,14 @@ func TestPick(t *testing.T) {
 	if _, err := Pick(refs, Props{ModelPath: "/m/other.gguf", ModelFtype: "Q8_0"}); err == nil {
 		t.Error("picked a reference for another model")
 	}
+	// Two files of one type: a renamed one is not guessed; either file by its name is still found.
+	two := append(refs, mk("int4.gguf", "Q4_K - Small", "b13681"), mk("iq2.gguf", "Q4_K - Small", "b13681"))
+	if r, err := Pick(two, Props{ModelPath: "/m/renamed.gguf", ModelFtype: "Q4_K - Small"}); err == nil || !strings.Contains(err.Error(), "-ref") {
+		t.Errorf("a renamed file of an ambiguous type: %v %v", r, err)
+	}
+	if r, err := Pick(two, Props{ModelPath: "/m/iq2.gguf", ModelFtype: "Q4_K - Small"}); err != nil || r.Name != "iq2.ggufb13681" {
+		t.Errorf("by name: %v %v", r, err)
+	}
 }
 
 // TestChunkTokensRealStream parses a streamed answer of llama-server b12342 (UD-IQ4_XS, a rented

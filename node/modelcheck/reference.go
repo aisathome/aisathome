@@ -342,6 +342,12 @@ type Builtin struct {
 // Builtins are the references this release ships. Add one per llama.cpp build and model file
 // at release time (docs/modelcheck.md); a test checks every pin and the metadata.
 var Builtins = []Builtin{
+	{Name: "muse-glimmer-1.5-30b-int4-q4k-b13681-rtx4090", File: "muse-glimmer-1.5-30b-int4-q4k-b13681-rtx4090.json.gz",
+		SHA256: "fe300a680ebdf574e8b7bce15f2781f8208c3b387b64a52d1d92d93c775eb844"},
+	{Name: "muse-glimmer-1.5-30b-iq3m-b13681-rtx4090", File: "muse-glimmer-1.5-30b-iq3m-b13681-rtx4090.json.gz",
+		SHA256: "0ef6986f8a005f2698efc59b54cdb23ddc681f048d2593eb847ed5d867a8ae50"},
+	{Name: "muse-glimmer-1.5-30b-iq2xxs-b13681-rtx4090", File: "muse-glimmer-1.5-30b-iq2xxs-b13681-rtx4090.json.gz",
+		SHA256: "9fd1d5cc6f129759cd60cce297830dd8c011a8d20bd46c7fb144d844d0d3d61a"},
 	{Name: "qwen3.8-27b-iq4xs-b12774-rtx4090", File: "qwen3.8-27b-iq4xs-b12774-rtx4090.json.gz",
 		SHA256: "cae8a7674ddfa48a88bae910e14f4706a01d341c1ba4d8181b80d097d54d9315"},
 	{Name: "qwen3.8-27b-iq4xs-b12342-rtx4090", File: "qwen3.8-27b-iq4xs-b12342-rtx4090.json.gz",

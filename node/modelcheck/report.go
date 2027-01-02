@@ -27,6 +27,14 @@ func Pick(refs []*Reference, p Props) (*Reference, error) {
 				cands = append(cands, r)
 			}
 		}
+		// Two model files of one file type (the Muse IQ2_XXS and INT4 files both say Q4_K - Small): the
+		// type does not tell which, so none is guessed.
+		for _, r := range cands {
+			if !strings.EqualFold(r.Model.File, cands[0].Model.File) {
+				return nil, fmt.Errorf("the model %q (%s) is not a built-in reference's file, and its type fits several (%s, %s). Name one with -ref",
+					p.ModelFile(), p.ModelFtype, cands[0].Model.File, r.Model.File)
+			}
+		}
 	}
 	if len(cands) == 0 {
 		var names []string

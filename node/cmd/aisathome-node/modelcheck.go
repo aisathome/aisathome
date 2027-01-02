@@ -464,7 +464,7 @@ func (e mcEnv) record(ctx context.Context, args []string, stdout, stderr io.Writ
 		return mcCannot
 	}
 	srv := modelcheck.Server{Tier: *tierName, Ctx: p.Gen.NCtx, Slots: p.TotalSlots, Speculation: sp}
-	for _, t := range setup.Tiers {
+	for _, t := range setup.AllTiers { // every family's: a Muse reference names its Muse tier
 		if (srv.Tier == "" && strings.EqualFold(t.Model.File(), p.ModelFile())) || srv.Tier == t.Name {
 			srv.Tier, srv.KV = t.Name, t.KV
 			if !strings.EqualFold(t.Model.SHA256, sha) {
