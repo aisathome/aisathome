@@ -1021,9 +1021,9 @@ def _live_strip(page, url):
 def test_live_tokens_stat_and_its_note(site_pages, dist_url):
     """The live strip's token count reads "Tokens processed", with one muted line under that stat only saying
     where (consumer GPUs, open models). The three numbers stay on one line on a desktop; on a phone the note wraps inside the screen.
-    Home and network pages."""
+    The home page; the network page's strip has its own five numbers (test_site_network.py)."""
     page = site_pages()
-    for path in ("/", "/network/"):
+    for path in ("/",):
         strip = _live_strip(page, dist_url + path)
         item = strip.locator(".live-item").filter(has=page.locator('[data-stat="tokens"]'))
         expect(item.locator('[data-stat="tokens"]')).to_have_text("5.25M")
@@ -1041,7 +1041,7 @@ def test_live_tokens_stat_and_its_note(site_pages, dist_url):
         tops = [round(b["y"]) for b in (d.bounding_box() for d in strip.locator("dd[data-stat]").all())]
         assert max(tops) - min(tops) <= 1, f"{path}: the numbers are not on one line: {tops}"
     page.set_viewport_size({"width": 390, "height": 844})
-    for path in ("/", "/network/"):
+    for path in ("/",):
         strip = _live_strip(page, dist_url + path)
         assert page.evaluate("document.documentElement.scrollWidth") <= 390, f"{path}: the page scrolls sideways"
         box = strip.locator("[data-stat-note]").bounding_box()

@@ -236,7 +236,6 @@ def test_home_network_now_shows_tokens(site_pages, dist_url):
     page.route("**/v1/stats", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(STATS)))
     page.goto(dist_url + "/network/")
     expect(page.locator("[data-live-stats]")).to_be_visible()
-    expect(page.locator('[data-stat="tokens_today"]')).to_have_count(0)
     expect(page.locator(".live-group")).to_have_count(0)
 
 

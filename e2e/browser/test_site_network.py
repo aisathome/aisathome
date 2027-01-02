@@ -1,7 +1,8 @@
-"""The network page's daily history ("Day by day", from /v1/stats/history) and its "Pressure" section (from
-/v1/stats/pressure) in a browser, from the build in site/dist (conftest.py: dist_url, site_pages), each with fixed
-gateway answers (page.route): the charts, their hover titles and tables, the line that says what limits the network
-in words, the range picker, and that missing, broken or too little data hides the section.
+"""The network page's live strip (from /v1/stats), its daily history ("Day by day", from /v1/stats/history) and its
+"How busy is it" section (from /v1/stats/pressure) in a browser, from the build in site/dist (conftest.py: dist_url,
+site_pages), each with fixed gateway answers (page.route): the strip's five numbers, the charts, their hover titles and
+tables, the block of further measurements that opens with its charts drawn at their width, the line that says what
+limits the network in words, the period menu, and that missing, broken or too little data hides the section.
 
   cd e2e/browser && uv run --with-requirements requirements.txt pytest -q test_site_network.py
 
@@ -13,9 +14,62 @@ import re
 import time
 
 import pytest
+from conftest import gateway_answer
 from playwright.sync_api import expect
 
 HISTORY = "**/v1/stats/history"
+
+STATS = gateway_answer("stats.json", {
+    "updated": "2026-11-13T16:10:23Z", "nodes.online": 9, "nodes.busy": 8, "nodes.slots": 9, "total.tokens": 6_370_000_000,
+    "total.since": "2026-10-06", "today.completed": 4_433, "today.prompt_tokens": 150_000_000, "today.completion_tokens": 3_000_000})
+
+
+def strip_page(site_pages, dist_url, stats: dict, width: int = 1400):
+    page = site_pages()
+    page.set_viewport_size({"width": width, "height": 900})
+    page.route("**/v1/stats", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(stats)))
+    page.goto(dist_url + "/network/")
+    return page
+
+
+def test_live_strip_has_the_networks_five_numbers(site_pages, dist_url):
+    """The strip on the network page: nodes online, GPU slots busy ("8 of 9"), requests and tokens today, and the
+    tokens since the day the counting started, in that order and on one line on a wide screen; on a phone nothing
+    scrolls sideways. The first lines say what the page is and link the leaderboard."""
+    page = strip_page(site_pages, dist_url, STATS)
+    strip = page.locator("[data-live-stats]")
+    expect(strip).to_be_visible()
+    items = strip.locator(".live-item")
+    expect(items.locator("dt")).to_have_text(
+        ["Nodes online", "GPU slots busy", "Requests today", "Tokens today", "Tokens since 6 October 2026"])
+    expect(items.locator("dd[data-stat]")).to_have_text(["9", "8 of 9", "4.43K", "153M", "6.37B"])
+    expect(strip.locator("time")).to_have_text("16:10")
+    tops = [round(d.bounding_box()["y"]) for d in strip.locator("dd[data-stat]").all()]
+    assert max(tops) - min(tops) <= 1, f"the numbers are not on one line: {tops}"
+    lead = page.locator(".sl-markdown-content > p").first
+    expect(lead).to_contain_text("How much work the volunteers’ GPUs do, and how busy they are.")
+    expect(lead).to_contain_text("on the leaderboard.")  # a space before the link
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(200)
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390, "the page scrolls sideways on a phone"
+    for d in strip.locator("dd[data-stat]").all():
+        b = d.bounding_box()
+        assert b["x"] >= 0 and b["x"] + b["width"] <= 390, f"a number leaves the screen on a phone: {b}"
+
+
+def test_live_strip_leaves_out_what_the_gateway_does_not_send(site_pages, dist_url):
+    """An answer without today's numbers, the slots or the start day: those items are left out (no dash, no zero) and
+    the total keeps its plain label."""
+    old = {k: v for k, v in STATS.items() if k != "today"}
+    old["nodes"] = {"online": 9}
+    old["total"] = {k: v for k, v in STATS["total"].items() if k != "since"}
+    page = strip_page(site_pages, dist_url, old)
+    strip = page.locator("[data-live-stats]")
+    expect(strip).to_be_visible()
+    expect(strip.locator(".live-item:visible dt")).to_have_text(["Nodes online", "Tokens processed"])
+    text = strip.inner_text()
+    for bad in ("NaN", "undefined", " of "):
+        assert bad not in text, f"the strip shows {bad!r}"
 
 
 def fixture_days(n: int = 12, classes_from: int = 5, nodes_from: int = 8) -> list[dict]:
@@ -98,8 +152,13 @@ def test_history_charts_draw_the_days(site_pages, dist_url):
     assert all(abs(x - per_token[-1]) <= 1e-9 * per_token[-1] for x in per_token), \
         f"stack heights not in proportion to the day's tokens: {list(zip(totals, drawn))}"
     nodes = box.locator('[data-chart="nodes"]')
+    expect(nodes.locator("figcaption")).to_have_text("Nodes online a day")
+    expect(nodes.locator(".legend li")).to_have_text(["Most at once", "Average"])
+    expect(nodes.locator("[data-node-means]")).to_have_text(
+        "A node is a computer whose GPU serves the network, through BOINC or our installer.")
     expect(nodes.locator("polyline")).to_have_count(2)
     expect(nodes.locator("g.day")).to_have_count(4)  # only the days with node samples
+    expect(nodes.locator("g.day").last.locator("title")).to_have_text(f"{last['date']}: at most {last['nodes_peak']}, on average 2.5 nodes online")
     rows = box.locator("[data-history-rows] tr")
     expect(rows).to_have_count(len(days))
     expect(rows.first.locator("th")).to_have_text(last["date"])
@@ -147,7 +206,7 @@ def test_history_nodes_chart_hidden_without_samples(site_pages, dist_url):
         expect(box.locator(f'[data-chart="{name}"] [data-legend-earlier]')).to_be_visible()
 
 
-# ---- the Pressure section
+# ---- "How busy is it" (the gateway's pressure numbers)
 
 PRESSURE = "**/v1/stats/pressure*"
 HOURS, GAP = 48, range(20, 23)  # 48 hours with three missing (the gateway was down)
@@ -213,15 +272,30 @@ def pressure_page(site_pages, dist_url, body: str | None, status: int = 200, wid
 
 
 def test_pressure_draws_the_hours(site_pages, dist_url):
-    """With hours of data the section says what limits the network now, in words, and draws four charts on a gap-free
-    hourly grid (a missing hour is a gap, not joined across): slots busy, the wait for a slot and the time to the first
-    token (p95 per class, with a legend), and science's demand against its slots; a hover title per hour; the table
-    lists the hours with data, newest first; on a phone nothing scrolls sideways and the charts are redrawn at their
-    width."""
+    """With hours of data the section opens in plain words and draws three charts on a gap-free hourly grid (a missing
+    hour is a gap, not joined across): slots busy, the wait for a slot and the time to the first token (per class, with
+    a legend, and one sentence saying that 19 of 20 requests were faster than the line: no "p95" outside the folded
+    block). One closed block holds the rest: the line on what limits the network, science's demand against its slots,
+    the runners, the Lean checks, the prompt cache and the table of the hours with data, newest first. A hover title
+    per hour; on a phone nothing scrolls sideways and the charts are redrawn at their width."""
     page = pressure_page(site_pages, dist_url, json.dumps(fixture()))
     box = page.locator("[data-pressure]")
     expect(box).to_be_visible()
-    expect(box.locator("h2")).to_have_text("Pressure")
+    expect(box.locator("h2")).to_have_text("How busy is it")
+    expect(box.locator("h2")).to_have_attribute("id", "pressure-title")
+    expect(box.locator(".intro")).to_contain_text("When every slot is busy, new work waits. More nodes make these waits shorter. Contribute your GPU")
+    expect(box.locator('.intro a[href="/node/"]')).to_have_count(1)
+    more = box.locator("[data-pressure-more]")
+    expect(more.locator("> summary")).to_have_text("More measurements: science demand, proof checks, prompt cache")
+    assert more.evaluate("e => e.open") is False, "the further measurements start open"
+    assert "p95" not in box.inner_text(), "p95 is named outside the folded block"
+    expect(box.locator("[data-pressure-faster]")).to_have_text(
+        "19 of 20 requests were faster than the line. Science gives way to people, so it waits longer.")
+    expect(box.locator("> figure:visible, > .chart-pair > figure:visible")).to_have_count(3)  # three charts above the fold
+    for name in ("demand", "runner", "lean", "node"):
+        expect(more.locator(f'[data-pchart="{name}"]')).to_be_hidden()
+    expect(more.locator("[data-pressure-line]")).to_be_hidden()
+    more.locator("> summary").click()
     expect(box.locator("[data-pressure-line]")).to_have_text(
         "GPU slots are the limit now: GPU slots were 92% busy in the last 24 h; science waited p95 3 min for a slot; "
         "12 of 1,012 requests found no node to take them; runners were 40% busy (CPU), Lean checks waited p95 4 s for a slot.")
@@ -238,31 +312,37 @@ def test_pressure_draws_the_hours(site_pages, dist_url):
     expect(wait.locator(".legend li")).to_have_text(["Chat", "API and agents", "Science"])
     expect(wait.locator("polyline.s-science")).to_have_count(2)  # broken at the gap
     expect(wait.locator("polyline.s-agent")).to_have_count(0)  # no agent waited
+    expect(wait.locator("figcaption")).to_have_text("Wait for a free slot")
+    expect(wait.locator("g.day").first.locator("title")).to_contain_text("wait for a slot, chat 2 s (5 requests), science 1 min (40 requests)")
+    assert "19 of 20 requests were faster" in wait.locator("svg").get_attribute("aria-label")
     ttft = box.locator('[data-pchart="ttft"]')
     expect(ttft).to_be_visible()
     expect(ttft.locator("polyline.s-chat")).to_have_count(2)
     expect(ttft.locator("circle.point.s-agent")).not_to_have_count(0)  # lone hours are dots
-    dem = box.locator('[data-pchart="demand"]')
+    expect(ttft.locator("figcaption")).to_have_text("Time to the first token")
+    dem = more.locator('[data-pchart="demand"]')
     expect(dem).to_be_visible()
     expect(dem.locator("polyline")).to_have_count(4)  # demand and slots, each broken at the gap
     # Part 2: the runners' CPU and memory (shares, three lines), their Lean checks, the nodes' prefill and cache hits.
-    run = box.locator('[data-pchart="runner"]')
+    run = more.locator('[data-pchart="runner"]')
     expect(run).to_be_visible()
     expect(run.locator(".legend li")).to_have_text(["CPU busy", "Memory used by programs", "Memory caching files (Lean's library)"])
     expect(run.locator("polyline")).to_have_count(6)
     expect(run.locator("text.tick").nth(2)).to_have_text("100%")
     expect(run.locator("g.day").first.locator("title")).to_contain_text("CPU 40% busy")
     expect(box.locator('[data-pchart="lean"] polyline')).to_have_count(4)
-    nd = box.locator('[data-pchart="node"]')
+    nd = more.locator('[data-pchart="node"]')
     expect(nd).to_be_visible()
     expect(nd.locator("g.day").first.locator("title")).to_contain_text("of prompt tokens from the cache")
-    expect(box.locator("[data-range]")).to_have_text(["24 h", "48 h", "7 days", "14 days", "30 days", "90 days"])
-    expect(box.locator('[data-range="7d"]')).to_have_attribute("aria-pressed", "true")
-    rows = box.locator("[data-pressure-rows] tr")
+    picker = box.locator("select[data-pressure-ranges]")
+    expect(picker.locator("option")).to_have_text(["24 hours", "48 hours", "7 days", "14 days", "30 days", "90 days"])
+    expect(picker).to_have_value("7d")
+    expect(box.locator("button")).to_have_count(0)  # one menu, no row of buttons
+    rows = more.locator("[data-pressure-rows] tr")
     expect(rows).to_have_count(HOURS - len(GAP))
     expect(rows.first.locator("th, td")).to_have_count(13)
     expect(rows.first.locator("td").nth(8)).to_have_text("40%")  # runner CPU
-    box.locator("summary").click()
+    more.locator("details > summary").click()
     expect(rows.first).to_be_visible()
     text = page.locator("main").inner_text()
     for bad in ("NaN", "undefined", "Infinity"):
@@ -275,6 +355,41 @@ def test_pressure_draws_the_hours(site_pages, dist_url):
     assert 240 <= float(vb[2]) <= 390, f"chart not drawn at its width on a phone: {vb}"
 
 
+@pytest.mark.parametrize("width", [1200, 390])
+def test_pressure_folded_charts_are_drawn_at_their_width_when_opened(site_pages, dist_url, width):
+    """When the block of further measurements opens, each of its charts has a size on the page and is drawn at that
+    width (its viewBox), not at the fallback width or stretched; closing and opening again, and a new width while
+    open, keep it so. (Some browsers give a chart in a closed block no width to measure; the page draws again when
+    the block opens.)"""
+    page = pressure_page(site_pages, dist_url, json.dumps(fixture()), width=width)
+    more = page.locator("[data-pressure] [data-pressure-more]")
+
+    def check():
+        for name in ("demand", "runner", "lean", "node"):
+            svg = more.locator(f'[data-pchart="{name}"] svg')
+            expect(svg).to_be_visible()
+            box = svg.bounding_box()
+            assert box["width"] > 200 and box["height"] > 100, f"{name}: no size when opened: {box}"
+            vb = [float(x) for x in svg.get_attribute("viewBox").split()]
+            assert abs(vb[2] - box["width"]) <= 1, f"{name}: drawn at {vb[2]}, shown at {box['width']}"
+            assert svg.locator("polyline").count() > 0, f"{name}: nothing drawn"
+            line = svg.locator("line.base").bounding_box()
+            assert line["width"] > box["width"] * 0.7, f"{name}: the plot does not span the chart: {line} in {box}"
+
+    expect(more.locator('[data-pchart="demand"] svg')).to_be_hidden()
+    more.locator("> summary").click()
+    page.wait_for_timeout(200)  # drawn again on the toggle
+    check()
+    more.locator("> summary").click()
+    more.locator("> summary").click()
+    page.wait_for_timeout(200)
+    check()
+    page.set_viewport_size({"width": 800, "height": 900})
+    page.wait_for_timeout(400)  # redrawn at the new width
+    check()
+    assert page.evaluate("document.documentElement.scrollWidth") <= 800, "the page scrolls sideways"
+
+
 def test_pressure_one_hour_is_a_line_without_charts(site_pages, dist_url):
     """One hour of data: the line says it all; no chart, which needs two hours. An idle network says the slots are not
     the limit."""
@@ -284,6 +399,9 @@ def test_pressure_one_hour_is_a_line_without_charts(site_pages, dist_url):
     box = page.locator("[data-pressure]")
     expect(box.locator("[data-pressure-line]")).to_have_text(
         "GPU slots are not the limit now: they were 20% busy in the last 24 h; no request waited for one.")
+    expect(box.locator("[data-pressure-faster]")).to_be_hidden()  # no line to explain
+    box.locator("[data-pressure-more] > summary").click()
+    expect(box.locator("[data-pressure-line]")).to_be_visible()
     for name in ("util", "wait", "ttft", "demand", "runner", "lean", "node"):
         expect(box.locator(f'[data-pchart="{name}"]')).to_be_hidden()
 
@@ -310,9 +428,9 @@ def test_pressure_runner_verdict(site_pages, dist_url, more, line):
 
 
 def test_pressure_range_picker(site_pages, dist_url):
-    """The range buttons ask the gateway for that range: a daily range draws days (the note, the table's first column),
-    the address keeps the choice (?range=30d) and a reload opens it; an older answer that arrives late does not replace
-    a newer one."""
+    """The period menu asks the gateway for that range: a daily range draws days (the note, the table's first column),
+    the address keeps the choice (?range=30d) and a reload opens it with the menu on it; a range that fails goes back
+    to the one shown."""
     asked = []
 
     def answer(route):
@@ -328,10 +446,11 @@ def test_pressure_range_picker(site_pages, dist_url):
     box = page.locator("[data-pressure]")
     expect(box).to_be_visible()
     expect(box.locator("[data-pressure-range]")).to_have_text("the last 24 hours")
+    picker = box.locator("select[data-pressure-ranges]")
+    expect(picker).to_have_value("7d")
     with page.expect_response(lambda r: "range=30d" in r.url):
-        box.locator('[data-range="30d"]').click()
-    expect(box.locator('[data-range="30d"]')).to_have_attribute("aria-pressed", "true")
-    expect(box.locator('[data-range="7d"]')).to_have_attribute("aria-pressed", "false")
+        picker.select_option("30d")
+    expect(picker).to_have_value("30d")
     expect(box.locator("[data-pressure-unit]")).to_have_text("day")
     expect(box.locator("[data-pressure-range]")).to_have_text("the last 30 days")
     expect(box.locator("[data-pressure-th]")).to_have_text("Day (UTC)")
@@ -339,20 +458,21 @@ def test_pressure_range_picker(site_pages, dist_url):
     assert page.url.endswith("/network/?range=30d"), page.url
     page.reload()
     expect(box.locator("[data-pressure-range]")).to_have_text("the last 30 days")
+    expect(picker).to_have_value("30d")
     assert asked == ["7d", "30d", "30d"], asked
     with page.expect_response(lambda r: "range=48h" in r.url):
-        box.locator('[data-range="48h"]').click()
+        picker.select_option("48h")
     expect(box.locator("[data-pressure-unit]")).to_have_text("hour")
     with page.expect_response(lambda r: "range=7d" in r.url):
-        box.locator('[data-range="7d"]').click()
+        picker.select_option("7d")
     assert page.url.endswith("/network/"), page.url  # the default range needs no ?range=
     # A picked range that fails goes back to the one shown: the section and its buttons stay.
     page.unroute(PRESSURE)
     page.route(PRESSURE, lambda r: answer(r) if "range=7d" in r.request.url else r.fulfill(status=500, body="oops"))
     with page.expect_response(lambda r: "range=90d" in r.url):
-        box.locator('[data-range="90d"]').click()
+        picker.select_option("90d")
     expect(box).to_be_visible()
-    expect(box.locator('[data-range="7d"]')).to_have_attribute("aria-pressed", "true")
+    expect(picker).to_have_value("7d")
     assert page.url.endswith("/network/"), page.url
 
 

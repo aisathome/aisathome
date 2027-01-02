@@ -1,10 +1,13 @@
 ---
-// The network page: the live strip, the daily history, the network's pressure and the credit totals. All read
+// The network page: the live strip, the daily history, how busy the network is and the credit totals. All read
 // the gateway's public statistics (same origin: /v1/stats, /v1/stats/history, /v1/stats/pressure and /v1/stats/credit)
 // and stay hidden until real numbers arrive; on any failure they hide again: never dashes,
 // zeros-by-default or error text. A history chart needs at least two days with its numbers.
 // Totals only: the volunteers by name are on /leaderboard/ (pages/leaderboard.astro). What the gateway sends as text
 // (a correction's reason) is written with textContent, never as HTML.
+// Above the fold of "How busy is it": slots busy, the wait for a slot and the time to the first token. The
+// measurements an operator reads (science demand, the runners, Lean checks, the prompt cache, the numbers per hour)
+// are in one closed <details>; its charts are drawn again when it opens, at the width they then have.
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import LiveStats from '../components/LiveStats.astro';
 ---
@@ -17,12 +20,12 @@ import LiveStats from '../components/LiveStats.astro';
 	}}
 >
 	<p>
-		Volunteers’ GPUs earn <a href="/node/credit/">credit</a> for the answers they compute for
-		other people: recognition in BOINC’s unit, not money. This page has the network’s totals; the
-		volunteers by name are on the <a href="/leaderboard/" data-network-leaderboard="lead">leaderboard</a>.
+		How much work the volunteers’ GPUs do, and how busy they are. Totals only: nothing here points to a
+		person or a node; the volunteers by name are on the{' '}
+		<a href="/leaderboard/" data-network-leaderboard="lead">leaderboard</a>.
 	</p>
 
-	<LiveStats class="net-live" />
+	<LiveStats class="net-live" network />
 
 	<section class="history not-content" data-history hidden aria-labelledby="history-title">
 		<h2 id="history-title">Day by day</h2>
@@ -37,8 +40,9 @@ import LiveStats from '../components/LiveStats.astro';
 			</ul>
 			<svg role="img"></svg>
 		</figure>
+		<div class="chart-pair">
 		<figure class="chart" data-chart="tokens" hidden>
-			<figcaption>Tokens a day (prompt and answer)</figcaption>
+			<figcaption>Tokens a day</figcaption>
 			<ul class="legend" aria-hidden="true">
 				<li><span class="swatch" style="background: var(--h-chat)"></span>Chat</li>
 				<li><span class="swatch" style="background: var(--h-agent)"></span>API and agents</li>
@@ -46,15 +50,18 @@ import LiveStats from '../components/LiveStats.astro';
 				<li data-legend-earlier hidden><span class="swatch" style="background: var(--h-other)"></span>Before classes were counted</li>
 			</ul>
 			<svg role="img"></svg>
+			<p class="chart-note">Read and written, prompt and answer together.</p>
 		</figure>
 		<figure class="chart" data-chart="nodes" hidden>
-			<figcaption>Nodes online</figcaption>
+			<figcaption>Nodes online a day</figcaption>
 			<ul class="legend" aria-hidden="true">
-				<li><span class="swatch line" style="background: var(--h-peak)"></span>Peak</li>
+				<li><span class="swatch line" style="background: var(--h-peak)"></span>Most at once</li>
 				<li><span class="swatch line" style="background: var(--h-avg)"></span>Average</li>
 			</ul>
 			<svg role="img"></svg>
+			<p class="chart-note" data-node-means>A node is a computer whose GPU serves the network, through BOINC or our installer.</p>
 		</figure>
+		</div>
 		<details class="history-table">
 			<summary>The numbers</summary>
 			<div class="board-wrap">
@@ -67,8 +74,8 @@ import LiveStats from '../components/LiveStats.astro';
 							<th scope="col" class="num">API and agents</th>
 							<th scope="col" class="num">Science</th>
 							<th scope="col" class="num">Tokens</th>
-							<th scope="col" class="num">Nodes peak</th>
-							<th scope="col" class="num">Nodes average</th>
+							<th scope="col" class="num">Nodes, most</th>
+							<th scope="col" class="num">Nodes, average</th>
 						</tr>
 					</thead>
 					<tbody data-history-rows></tbody>
@@ -78,29 +85,32 @@ import LiveStats from '../components/LiveStats.astro';
 	</section>
 
 	<section class="history pressure not-content" data-pressure hidden aria-labelledby="pressure-title">
-		<h2 id="pressure-title">Pressure</h2>
-		<p class="limit-line" data-pressure-line></p>
-		<p class="limit-now" data-pressure-now hidden></p>
-		<div class="range-picker" role="group" aria-label="Time range" data-pressure-ranges>
-			<button type="button" data-range="24h">24 h</button>
-			<button type="button" data-range="48h">48 h</button>
-			<button type="button" data-range="7d">7 days</button>
-			<button type="button" data-range="14d">14 days</button>
-			<button type="button" data-range="30d">30 days</button>
-			<button type="button" data-range="90d">90 days</button>
+		<div class="sec-head">
+			<h2 id="pressure-title">How busy is it</h2>
+			<label class="range-select">
+				<span>Period</span>
+				<select data-pressure-ranges>
+					<option value="24h">24 hours</option>
+					<option value="48h">48 hours</option>
+					<option value="7d" selected>7 days</option>
+					<option value="14d">14 days</option>
+					<option value="30d">30 days</option>
+					<option value="90d">90 days</option>
+				</select>
+			</label>
 		</div>
-		<p class="history-note">
-			Per UTC <span data-pressure-unit>hour</span>, <span data-pressure-range></span>, as the gateway sees it: GPU
-			slots on the nodes that serve (held and paused nodes left out), sampled every 10 seconds; the science runners
-			report their machines every minute. Waits and times count from when a request reached the gateway. The line
-			above is always the last 24 hours. Totals only, never a node, a runner or a person.
+		<p class="intro">
+			When every slot is busy, new work waits. More nodes make these waits shorter.{' '}
+			<a href="/node/">Contribute your GPU <span aria-hidden="true">→</span></a>
 		</p>
+		<p class="history-note">Per UTC <span data-pressure-unit>hour</span>, <span data-pressure-range></span>.</p>
 		<figure class="chart" data-pchart="util" hidden>
 			<figcaption>GPU slots busy</figcaption>
 			<svg role="img"></svg>
 		</figure>
+		<div class="chart-pair">
 		<figure class="chart" data-pchart="wait" hidden>
-			<figcaption>Wait for a free slot, p95</figcaption>
+			<figcaption>Wait for a free slot</figcaption>
 			<ul class="legend" aria-hidden="true">
 				<li><span class="swatch line" style="background: var(--h-chat)"></span>Chat</li>
 				<li><span class="swatch line" style="background: var(--h-agent)"></span>API and agents</li>
@@ -109,7 +119,7 @@ import LiveStats from '../components/LiveStats.astro';
 			<svg role="img"></svg>
 		</figure>
 		<figure class="chart" data-pchart="ttft" hidden>
-			<figcaption>Time to the first token, p95</figcaption>
+			<figcaption>Time to the first token</figcaption>
 			<ul class="legend" aria-hidden="true">
 				<li><span class="swatch line" style="background: var(--h-chat)"></span>Chat</li>
 				<li><span class="swatch line" style="background: var(--h-agent)"></span>API and agents</li>
@@ -117,69 +127,88 @@ import LiveStats from '../components/LiveStats.astro';
 			</ul>
 			<svg role="img"></svg>
 		</figure>
-		<figure class="chart" data-pchart="demand" hidden>
-			<figcaption>Science: demand and the slots it may use</figcaption>
-			<ul class="legend" aria-hidden="true">
-				<li><span class="swatch line" style="background: var(--h-avg)"></span>Demand (open tasks those slots could run)</li>
-				<li><span class="swatch line" style="background: var(--h-peak)"></span>Slots science may use</li>
-			</ul>
-			<svg role="img"></svg>
-		</figure>
-		<figure class="chart" data-pchart="runner" hidden>
-			<figcaption>Science runners: CPU and memory</figcaption>
-			<ul class="legend" aria-hidden="true">
-				<li><span class="swatch line" style="background: var(--h-peak)"></span>CPU busy</li>
-				<li><span class="swatch line" style="background: var(--h-avg)"></span>Memory used by programs</li>
-				<li><span class="swatch line" style="background: var(--h-science)"></span>Memory caching files (Lean's library)</li>
-			</ul>
-			<svg role="img"></svg>
-		</figure>
-		<figure class="chart" data-pchart="lean" hidden>
-			<figcaption>Lean checks on the runners, p95</figcaption>
-			<ul class="legend" aria-hidden="true">
-				<li><span class="swatch line" style="background: var(--h-peak)"></span>Run time</li>
-				<li><span class="swatch line" style="background: var(--h-avg)"></span>Wait for a build slot</li>
-			</ul>
-			<svg role="img"></svg>
-		</figure>
-		<figure class="chart" data-pchart="node" hidden>
-			<figcaption>Nodes: time reading prompts, and prompt-cache hits</figcaption>
-			<ul class="legend" aria-hidden="true">
-				<li><span class="swatch line" style="background: var(--h-avg)"></span>Share of node time reading the prompt</li>
-				<li><span class="swatch line" style="background: var(--h-science)"></span>Prompt tokens from the cache</li>
-			</ul>
-			<svg role="img"></svg>
-		</figure>
-		<details class="history-table" data-pressure-table hidden>
-			<summary>The numbers</summary>
-			<div class="board-wrap">
-				<table>
-					<thead>
-						<tr>
-							<th scope="col" data-pressure-th>Hour (UTC)</th>
-							<th scope="col" class="num">Slots</th>
-							<th scope="col" class="num">Busy</th>
-							<th scope="col" class="num">Waiting, peak</th>
-							<th scope="col" class="num">Wait p95</th>
-							<th scope="col" class="num">First token p95</th>
-							<th scope="col" class="num">Demand</th>
-							<th scope="col" class="num">Requests</th>
-							<th scope="col" class="num">Refused</th>
-							<th scope="col" class="num">Runner CPU</th>
-							<th scope="col" class="num">Files cached</th>
-							<th scope="col" class="num">Lean wait p95</th>
-							<th scope="col" class="num">Cache hits</th>
-						</tr>
-					</thead>
-					<tbody data-pressure-rows></tbody>
-				</table>
-			</div>
+		</div>
+		<p class="history-note" data-pressure-faster hidden>
+			19 of 20 requests were faster than the line. Science gives way to people, so it waits longer.
+		</p>
+		<details class="more" data-pressure-more>
+			<summary>More measurements: science demand, proof checks, prompt cache</summary>
+			<p class="limit-line" data-pressure-line></p>
+			<p class="limit-now" data-pressure-now hidden></p>
+			<p class="history-note">
+				As the gateway sees it: GPU slots on the nodes that serve (held and paused nodes left out), sampled every
+				10 seconds; the science runners report their machines every minute. Waits and times count from when a request
+				reached the gateway. The line above is always the last 24 hours. “p95” is the time 19 of 20 were faster
+				than. Totals only, never a node, a runner or a person.
+			</p>
+			<figure class="chart" data-pchart="demand" hidden>
+				<figcaption>Science: demand and the slots it may use</figcaption>
+				<ul class="legend" aria-hidden="true">
+					<li><span class="swatch line" style="background: var(--h-avg)"></span>Demand (open tasks those slots could run)</li>
+					<li><span class="swatch line" style="background: var(--h-peak)"></span>Slots science may use</li>
+				</ul>
+				<svg role="img"></svg>
+			</figure>
+			<figure class="chart" data-pchart="runner" hidden>
+				<figcaption>Science runners: CPU and memory</figcaption>
+				<ul class="legend" aria-hidden="true">
+					<li><span class="swatch line" style="background: var(--h-peak)"></span>CPU busy</li>
+					<li><span class="swatch line" style="background: var(--h-avg)"></span>Memory used by programs</li>
+					<li><span class="swatch line" style="background: var(--h-science)"></span>Memory caching files (Lean's library)</li>
+				</ul>
+				<svg role="img"></svg>
+			</figure>
+			<figure class="chart" data-pchart="lean" hidden>
+				<figcaption>Lean checks on the runners, p95</figcaption>
+				<ul class="legend" aria-hidden="true">
+					<li><span class="swatch line" style="background: var(--h-peak)"></span>Run time</li>
+					<li><span class="swatch line" style="background: var(--h-avg)"></span>Wait for a build slot</li>
+				</ul>
+				<svg role="img"></svg>
+			</figure>
+			<figure class="chart" data-pchart="node" hidden>
+				<figcaption>Nodes: time reading prompts, and prompt-cache hits</figcaption>
+				<ul class="legend" aria-hidden="true">
+					<li><span class="swatch line" style="background: var(--h-avg)"></span>Share of node time reading the prompt</li>
+					<li><span class="swatch line" style="background: var(--h-science)"></span>Prompt tokens from the cache</li>
+				</ul>
+				<svg role="img"></svg>
+			</figure>
+			<details class="history-table" data-pressure-table hidden>
+				<summary>The numbers</summary>
+				<div class="board-wrap">
+					<table>
+						<thead>
+							<tr>
+								<th scope="col" data-pressure-th>Hour (UTC)</th>
+								<th scope="col" class="num">Slots</th>
+								<th scope="col" class="num">Busy</th>
+								<th scope="col" class="num">Waiting, peak</th>
+								<th scope="col" class="num">Wait p95</th>
+								<th scope="col" class="num">First token p95</th>
+								<th scope="col" class="num">Demand</th>
+								<th scope="col" class="num">Requests</th>
+								<th scope="col" class="num">Refused</th>
+								<th scope="col" class="num">Runner CPU</th>
+								<th scope="col" class="num">Files cached</th>
+								<th scope="col" class="num">Lean wait p95</th>
+								<th scope="col" class="num">Cache hits</th>
+							</tr>
+						</thead>
+						<tbody data-pressure-rows></tbody>
+					</table>
+				</div>
+			</details>
 		</details>
 		<p class="history-note">Updated <time data-pressure-updated></time> UTC.</p>
 	</section>
 
 	<section class="board not-content" data-credit-board hidden aria-labelledby="credit-title">
 		<h2 id="credit-title">Credit</h2>
+		<p class="board-lead">
+			Volunteers’ GPUs earn <a href="/node/credit/">credit</a> for the answers they compute for other people:
+			recognition in BOINC’s unit, not money.
+		</p>
 		<dl class="board-sums">
 			<div><dt>Credit in total</dt><dd data-sum="total"></dd></div>
 			<div><dt>Credit today (UTC)</dt><dd data-sum="today"></dd></div>
@@ -325,7 +354,7 @@ import LiveStats from '../components/LiveStats.astro';
 				});
 				const nodes = days.filter((x) => ok(x.nodes_peak) && ok(x.nodes_avg)).map((x) => ({
 					date: x.date, parts: { peak: x.nodes_peak, avg: x.nodes_avg },
-					tip: `${x.date}: peak ${full.format(x.nodes_peak)}, average ${full.format(x.nodes_avg)} nodes online`,
+					tip: `${x.date}: at most ${full.format(x.nodes_peak)}, on average ${full.format(x.nodes_avg)} nodes online`,
 				}));
 				const range = (xs) => `${xs.length} days, ${xs[0].date} to ${xs[xs.length - 1].date}`;
 				const hasReq = req.length >= 2 && req.some((x) => x.parts.chat + x.parts.agent + x.parts.science + x.parts.other > 0);
@@ -344,7 +373,7 @@ import LiveStats from '../components/LiveStats.astro';
 				};
 				if (hasReq) split('requests', req, `Requests a day, ${range(req)}`);
 				if (hasTok) split('tokens', tok, `Tokens a day, ${range(tok)}`);
-				if (hasNodes) lines(box.querySelector('[data-chart="nodes"]'), nodes, ['peak', 'avg'], `Nodes online, peak and average, ${range(nodes)}`);
+				if (hasNodes) lines(box.querySelector('[data-chart="nodes"]'), nodes, ['peak', 'avg'], `Nodes online a day, the most at once and the average, ${range(nodes)}`);
 				box.querySelector('[data-history-range]').textContent = `, the last ${range(days)}`;
 				const cell = (v) => (ok(v) ? full.format(v) : '');
 				box.querySelector('[data-history-rows]').replaceChildren(
@@ -379,9 +408,10 @@ import LiveStats from '../components/LiveStats.astro';
 </script>
 
 <script>
-	// Pressure: how full the network was, per hour or day, from /v1/stats/pressure (gateway pressure.go), with one line
-	// on what limits it now (GPU slots or the science runners). Hidden until real numbers arrive, and again on any
-	// failure, like the sections above. The range buttons pick the endpoint's range (?range= in the address keeps it).
+	// How busy it is: how full the network was, per hour or day, from /v1/stats/pressure (gateway pressure.go), with one
+	// line on what limits it now (GPU slots or the science runners) among the further measurements. Hidden until real
+	// numbers arrive, and again on any failure, like the sections above. The period menu picks the endpoint's range
+	// (?range= in the address keeps it).
 	import {
 		CLASSES, CLASS_LABEL, DEFAULT_RANGE, bucketLabel, fmtDuration, isRange, limitLine, nowLimitLine, onGrid, parsePressure, rangeWords,
 		type Bucket, type PressureView, type Range,
@@ -389,6 +419,8 @@ import LiveStats from '../components/LiveStats.astro';
 	import { barChart, lineChart, type Point } from '../data/pressure-chart';
 
 	const box = document.querySelector<HTMLElement>('[data-pressure]');
+	const picker = box?.querySelector<HTMLSelectElement>('[data-pressure-ranges]') ?? null;
+	const more = box?.querySelector<HTMLDetailsElement>('[data-pressure-more]') ?? null;
 	const full = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 	const pct = (v: number) => `${Math.round(v * 100)}%`;
 	const secs = (v: number) => (v <= 0 ? '0' : v < 60 ? `${full.format(v)} s` : v < 3600 ? `${full.format(v / 60)} min` : `${full.format(v / 3600)} h`);
@@ -421,7 +453,7 @@ import LiveStats from '../components/LiveStats.astro';
 		box.querySelector('[data-pressure-unit]')!.textContent = unit;
 		box.querySelector('[data-pressure-range]')!.textContent = rangeWords(unit, n);
 		box.querySelector('[data-pressure-th]')!.textContent = unit === 'hour' ? 'Hour (UTC)' : 'Day (UTC)';
-		for (const btn of box.querySelectorAll<HTMLButtonElement>('[data-range]')) btn.setAttribute('aria-pressed', String(btn.dataset.range === v.range));
+		if (picker) picker.value = v.range;
 		const t = box.querySelector<HTMLTimeElement>('[data-pressure-updated]')!;
 		t.textContent = `${String(v.updated.getUTCHours()).padStart(2, '0')}:${String(v.updated.getUTCMinutes()).padStart(2, '0')}`;
 		t.dateTime = v.updated.toISOString();
@@ -443,18 +475,22 @@ import LiveStats from '../components/LiveStats.astro';
 		if (show('util', enough && util.some((p) => p.values.util !== null))) barChart(svgOf('util'), util, 'util', pct, `GPU slots busy ${per}`, 1);
 
 		const byClass = (kind: 'wait' | 'firstToken', what: string): Point[] => grid.map(({ start, b }) => {
-			const parts = CLASSES.filter((k) => p95(b, kind, k) !== null).map((k) => `${CLASS_LABEL[k]} ${fmtDuration(p95(b, kind, k)!)} (${b![kind][k]!.count})`);
+			const parts = CLASSES.filter((k) => p95(b, kind, k) !== null).map((k) => `${CLASS_LABEL[k]} ${fmtDuration(p95(b, kind, k)!)} (${b![kind][k]!.count} request${b![kind][k]!.count === 1 ? '' : 's'})`);
 			return {
 				label: label(start), values: Object.fromEntries(CLASSES.map((k) => [k, p95(b, kind, k)])),
-				tip: `${label(start)}: ${what} p95 ${parts.length ? parts.join(', ') : 'no requests'}`,
+				tip: `${label(start)}: ${what}, ${parts.length ? parts.join(', ') : 'no requests'}`,
 			};
 		});
-		for (const [name, kind, what] of [['wait', 'wait', 'wait for a slot'], ['ttft', 'firstToken', 'first token']] as const) {
+		// The line of each class is the time 19 of 20 of its requests were faster than (the endpoint's p95).
+		let timed = false;
+		for (const [name, kind, what] of [['wait', 'wait', 'wait for a slot'], ['ttft', 'firstToken', 'time to the first token']] as const) {
 			const pts = byClass(kind, what);
 			if (show(name, enough && pts.some((p) => CLASSES.some((k) => p.values[k] !== null)))) {
-				lineChart(svgOf(name), pts, [...CLASSES], secs, `${what}, p95 by class ${per}`);
+				timed = true;
+				lineChart(svgOf(name), pts, [...CLASSES], secs, `${what[0].toUpperCase()}${what.slice(1)} by class, 19 of 20 requests were faster, ${per}`);
 			}
 		}
+		box.querySelector<HTMLElement>('[data-pressure-faster]')!.hidden = !timed;
 
 		const dem: Point[] = grid.map(({ start, b }) => ({
 			label: label(start), values: { demand: b ? b.demand.avg : null, sslots: b ? b.scienceSlots.avg : null },
@@ -567,12 +603,19 @@ import LiveStats from '../components/LiveStats.astro';
 			fail();
 		}
 	};
-	box?.querySelector('[data-pressure-ranges]')?.addEventListener('click', (e) => {
-		const btn = (e.target as Element).closest<HTMLButtonElement>('[data-range]');
-		if (!btn || !isRange(btn.dataset.range) || btn.dataset.range === range) return;
-		setRange(btn.dataset.range);
-		for (const b of box.querySelectorAll<HTMLButtonElement>('[data-range]')) b.setAttribute('aria-pressed', String(b === btn));
+	picker?.addEventListener('change', () => {
+		const r = picker.value;
+		if (!isRange(r) || r === range) return;
+		setRange(r);
 		load();
+	});
+	// Not every browser gives a chart inside the closed block a width to be drawn at: drawn again when the block opens.
+	more?.addEventListener('toggle', () => {
+		try {
+			if (more.open && last) draw(last);
+		} catch {
+			hide();
+		}
 	});
 	load();
 	setInterval(() => document.visibilityState === 'visible' && load(), 300000);
@@ -686,7 +729,7 @@ import LiveStats from '../components/LiveStats.astro';
 	.chart :global(.hit) { fill: transparent; }
 	.chart :global(.day:hover .bar) { opacity: 0.8; }
 	.chart :global(.day:hover .dot) { opacity: 1; }
-	.history-table summary { cursor: pointer; font-size: 0.9rem; color: var(--sl-color-gray-2); }
+	.history-table > summary { cursor: pointer; font-size: 0.9rem; color: var(--sl-color-gray-2); }
 	.history-table table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin-top: 0.5rem; }
 	.history-table :global(:is(th, td)) { padding: 0.35rem 0.75rem 0.35rem 0; border-bottom: 1px solid var(--sl-color-gray-5); text-align: left; white-space: nowrap; }
 	.history-table thead th { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--sl-color-gray-3); }
@@ -705,14 +748,26 @@ import LiveStats from '../components/LiveStats.astro';
 	.chart :global(:is(.dot, .point):is(.s-cpu, .s-leanrun)) { fill: var(--h-peak); }
 	.chart :global(:is(.dot, .point):is(.s-mem, .s-leanwait, .s-prefill)) { fill: var(--h-avg); }
 	.chart :global(:is(.dot, .point):is(.s-cache, .s-hits)) { fill: var(--h-science); }
-	.range-picker { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 0.75rem; }
-	.range-picker button {
-		font: inherit; font-size: 0.85rem; padding: 0.3rem 0.7rem; border-radius: 999px; cursor: pointer;
-		border: 1px solid var(--sl-color-gray-4); background: transparent; color: var(--sl-color-gray-2);
+	/* A section's heading with its period menu beside it. */
+	.sec-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.25rem 1rem; margin: 0 0 0.25rem; }
+	.sec-head h2 { margin: 0; }
+	.range-select { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; color: var(--sl-color-gray-3); }
+	.range-select select {
+		font: inherit; padding: 0.25rem 0.5rem; border-radius: 0.4rem; cursor: pointer;
+		border: 1px solid var(--sl-color-gray-4); background: var(--b-surface); color: var(--sl-color-white);
 	}
-	.range-picker button:hover { border-color: var(--sl-color-gray-2); color: var(--sl-color-white); }
-	.range-picker button[aria-pressed='true'] { background: var(--sl-color-text-accent); border-color: var(--sl-color-text-accent); color: var(--sl-color-black); font-weight: 600; }
-	.range-picker button:focus-visible { outline: 2px solid var(--sl-color-text-accent); outline-offset: 2px; }
+	.range-select select:hover { border-color: var(--sl-color-gray-2); }
+	.range-select select:focus-visible { outline: 2px solid var(--sl-color-text-accent); outline-offset: 2px; }
+	.intro { margin: 0 0 0.75rem; max-width: 56rem; }
+	.intro a { font-weight: 600; color: var(--sl-color-accent-high); text-underline-offset: 3px; white-space: nowrap; }
+	/* Two charts side by side where there is room; each is drawn at the width it gets. */
+	.chart-pair { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 2.5rem; }
+	@media (min-width: 64rem) { .chart-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+	.chart-note { margin: 0.4rem 0 0; font-size: 0.9rem; color: var(--sl-color-gray-3); }
+	.more { margin: 0 0 1rem; }
+	.more > summary { cursor: pointer; font-size: 0.95rem; font-weight: 600; color: var(--sl-color-accent-high); }
+	.more[open] > summary { margin-bottom: 1rem; }
+	.more .history-table { margin-bottom: 1rem; }
 	.chart :global(.line.s-sslots) { stroke: var(--h-peak); }
 	.chart :global(:is(.dot, .point).s-demand) { fill: var(--h-avg); }
 	.chart :global(:is(.dot, .point).s-sslots) { fill: var(--h-peak); }
@@ -727,9 +782,11 @@ import LiveStats from '../components/LiveStats.astro';
 		border-radius: 0.5rem;
 		background: var(--b-band);
 	}
-	:global(.net-live .live-list) { display: flex; flex-wrap: wrap; gap: 0.5rem 2rem; }
-	:global(.net-live .live-item) { display: flex; flex-direction: column-reverse; }
-	:global(.net-live dd[data-stat]) { font: 800 1.8rem/1 var(--font-display); color: var(--sl-color-white); }
+	/* Five numbers in one row where the column has room for them, in even columns below that. */
+	:global(.net-live .live-list) { flex: 1 1 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr)); gap: 0.75rem 1rem; }
+	:global(.net-live .live-item) { display: flex; flex-direction: column-reverse; justify-content: flex-end; }
+	:global(.net-live dd[data-stat]) { font: 800 1.9rem/1 var(--font-display); color: var(--sl-color-white); white-space: nowrap; }
+	:global(.net-live dt) { margin-top: 0.3rem; line-height: 1.3; }
 	:global(.net-live dt), :global(.net-live .live-head), :global(.net-live .live-updated) {
 		font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--sl-color-gray-3);
 	}
@@ -762,6 +819,7 @@ import LiveStats from '../components/LiveStats.astro';
 	}
 	.board-sums dt { margin-top: 0.35rem; font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--sl-color-gray-3); }
 	.board h2 { font-family: var(--font-display); text-transform: uppercase; color: var(--sl-color-white); margin: 0 0 0.75rem; }
+	.board-lead { margin: 0 0 1rem; }
 	/* The daily and pressure tables scroll sideways inside this, never the page. */
 	.board-wrap { overflow-x: auto; }
 	.board-note { margin: 0.75rem 0 0; font-size: 0.9rem; color: var(--sl-color-gray-3); }

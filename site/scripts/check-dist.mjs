@@ -108,6 +108,41 @@ if (!/data-home-boinc[^>]*>(?:(?!<\/section>).)*https:\/\/boinc\.aisathome\.org\
 if (!/data-home-privacy[^>]*>\s*<strong[^>]*>Hardened, not confidential\.<\/strong>/.test(home)) errors.push('index.html: "Use the model" does not say "Hardened, not confidential"');
 if (/What happens to your question|Contribute by running a node|Your node’s own page/.test(home)) errors.push('index.html: a section of the old home page is back');
 if (!/<section[^>]*data-live-stats[^>]*\shidden/.test(network)) errors.push('network/index.html: the live strip is not hidden before data arrives');
+// The network page's sections: the day-by-day history and "How busy is it" (hidden until their numbers arrive), with the
+// operator's measurements in one closed block under the three main charts, and one period menu in place of a row of
+// buttons. The ids are what older links and the sections' labels use.
+for (const [attr, id] of [['data-history', 'history-title'], ['data-pressure', 'pressure-title']]) {
+	const sec = network.match(new RegExp(`<section[^>]*\\s${attr}[\\s=>][^>]*>`));
+	if (!sec) errors.push(`network/index.html: no section ${attr}`);
+	else if (!/\shidden(\s|>|=)/.test(sec[0])) errors.push(`network/index.html: the section ${attr} is not hidden before data arrives`);
+	if (!network.includes(`id="${id}"`)) errors.push(`network/index.html: no #${id}`);
+}
+for (const id of ['credit-title']) if (!network.includes(`id="${id}"`)) errors.push(`network/index.html: no #${id}`);
+if (!/<h2 id="pressure-title"[^>]*>How busy is it<\/h2>/.test(network)) errors.push('network/index.html: the section on how busy the network is has another heading');
+{
+	// The block holds one <details> of its own (the numbers), so it ends at the second closing tag.
+	const from = network.search(/<details[^>]*data-pressure-more/);
+	const inner = from < 0 ? -1 : network.indexOf('</details>', from);
+	const to = inner < 0 ? -1 : network.indexOf('</details>', inner + 1);
+	const more = to < 0 ? '' : network.slice(from, to);
+	if (!more) errors.push('network/index.html: no block of further measurements');
+	else {
+		if (/\sopen[\s=>]/.test(more.slice(0, more.indexOf('>') + 1))) errors.push('network/index.html: the further measurements are open');
+		for (const name of ['demand', 'runner', 'lean', 'node']) {
+			if (!more.includes(`data-pchart="${name}"`)) errors.push(`network/index.html: the ${name} chart is not in the block of further measurements`);
+		}
+		for (const name of ['util', 'wait', 'ttft']) {
+			if (more.includes(`data-pchart="${name}"`)) errors.push(`network/index.html: the ${name} chart is in the block of further measurements`);
+			if (!network.includes(`data-pchart="${name}"`)) errors.push(`network/index.html: no ${name} chart`);
+		}
+		if (!more.includes('data-pressure-rows')) errors.push('network/index.html: the numbers per hour are not in the block of further measurements');
+	}
+	const above = more ? network.slice(0, from) + network.slice(to) : network;
+	if (/p95/.test(above.replace(/<script[\s\S]*?<\/script>/g, ''))) errors.push('network/index.html: "p95" outside the block of further measurements (say it in words)');
+	if (!/<select[^>]*data-pressure-ranges/.test(network)) errors.push('network/index.html: no period menu');
+	if (/data-range=/.test(network)) errors.push('network/index.html: the row of range buttons is back');
+	if (!network.includes('A node is a computer whose GPU serves the network, through BOINC or our installer.')) errors.push('network/index.html: no sentence on what a node is');
+}
 
 // The dev log: unpublished posts only in a build with DEVLOG_DRAFTS=1 (staging), and the feed
 // lists exactly the posts of the list page, each of which exists.
