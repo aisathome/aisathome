@@ -7,8 +7,12 @@ import assert from 'node:assert/strict';
 import fixture from './fixtures/prove2me-records-2026-11-18.json';
 import type { PublicTask } from '../src/data/prove2me-current';
 import { parseCampaigns, parseResults, type Records } from '../src/data/prove2me-records';
-import { NOW_CAP, benchDocs, nowAll, nowBlocksHTML, nowHead, shortTitle } from '../src/data/prove2me-now';
+import { NOW_CAP, NOW_COLS, benchDocs, nowAll, nowBlocksHTML, nowCount, nowHead, shortTitle } from '../src/data/prove2me-now';
 import { holesDone } from '../src/data/prove2me-outlines';
+import { thmCellHTML, trialListHTML } from '../src/data/prove2me-view';
+import { historyOf, trialDetails } from '../src/data/prove2me-records';
+import raw from '../src/data/science/prove2me.json';
+import type { Prove2me } from '../src/data/prove2me';
 
 const records = (): Records => ({
 	updated: fixture.tasks.updated,
@@ -127,16 +131,16 @@ test('the leaves past the first lines: a link in the build, in the browser a but
 	const extra = Array.from({ length: 5 }, (_, i) => ({ id: `p2m-0000a${i}`, alias: `X0${i}`, role: 'open' as const, theorem: `E2e.<extra>_${i}`, url: '' }));
 	const big = { ...doc, leaves: [...doc.leaves, ...extra] };
 	const more = big.leaves.length - NOW_CAP;
-	const lines = (html: string) => [...html.matchAll(/<li [^>]*data-current-leaf="([^"]+)"[^>]*>.*?<\/li>/gs)];
-	const ctl = (html: string) => /<li class="now-more-leaves".*?<\/li>/.exec(html)![0];
+	const lines = (html: string) => [...html.matchAll(/<(?:li|tr) [^>]*data-current-leaf="([^"]+)"[^>]*>.*?<\/(?:li|tr)>/gs)];
+	const ctl = (html: string) => /<tr class="now-more-leaves".*?<\/tr>/.exec(html)![0];
 	// the build: the first lines and a link to the trial's row
 	const built = nowBlocksHTML([big], live.tasks, { compact: true });
 	assert.equal(lines(built).length, NOW_CAP);
-	assert.equal(ctl(built), `<li class="now-more-leaves" data-now-more="${more}"><a href="#trial-8">+${more} more leaves in trial 8 →</a></li>`);
+	assert.equal(ctl(built), `<tr class="now-more-leaves" data-now-more="${more}"><td colspan="5"><a href="#trial-8">+${more} more leaves in trial 8 →</a></td></tr>`);
 	// the browser, not asked: the same lines, the link a button
 	const closed = nowBlocksHTML([big], live.tasks, { compact: true, rest: () => false });
 	assert.deepEqual(lines(closed).map((m) => m[0]), lines(built).map((m) => m[0]));
-	assert.equal(ctl(closed), `<li class="now-more-leaves" data-now-more="${more}"><button type="button" data-now-toggle="t8" aria-expanded="false">+${more} more leaves in trial 8</button></li>`);
+	assert.equal(ctl(closed), `<tr class="now-more-leaves" data-now-more="${more}"><td colspan="5"><button type="button" data-now-toggle="t8" aria-expanded="false">+${more} more leaves in trial 8</button></td></tr>`);
 	// asked for this trial: the first lines as they were, then the rest in the trial's order, each the same line it
 	// would have among the first; the button hides them again
 	const asked: string[] = [];
@@ -146,8 +150,8 @@ test('the leaves past the first lines: a link in the build, in the browser a but
 	const first = new Set(lines(built).map((m) => m[1]));
 	assert.deepEqual(lines(open).slice(NOW_CAP).map((m) => m[1]), big.leaves.map((l) => l.alias).filter((a) => !first.has(a)));
 	assert.equal(lines(open).length, big.leaves.length);
-	for (const m of lines(open).slice(NOW_CAP)) assert.match(m[0], /^<li [^>]*><p class="now-row now-line"[^>]*><span class="leaf">.*<span class="now-nums">.*<\/span><\/p><\/li>$/s);
-	assert.equal(ctl(open), `<li class="now-more-leaves" data-now-more="${more}" data-now-rest><button type="button" data-now-toggle="t8" aria-expanded="true">Show the first ${NOW_CAP} leaves only</button></li>`);
+	for (const m of lines(open).slice(NOW_CAP)) assert.match(m[0], /^<tr [^>]*class="now-line"[^>]*><th scope="row" class="leaf">.*<td class="num" data-cell="tokens">.*<\/td><\/tr>$/s);
+	assert.equal(ctl(open), `<tr class="now-more-leaves" data-now-more="${more}" data-now-rest><td colspan="5"><button type="button" data-now-toggle="t8" aria-expanded="true">Show the first ${NOW_CAP} leaves only</button></td></tr>`);
 	assert.ok(open.indexOf('now-more-leaves') > open.lastIndexOf('data-current-leaf='), 'the button is under the last line');
 	// every value escaped, in the lines shown on request too
 	assert.ok(open.includes('E2e.&lt;extra&gt;_4') && !open.includes('<extra>'));
@@ -174,4 +178,56 @@ test('the leaves shown on request: their cap as the first lines’, and the foot
 	const open = nowBlocksHTML([big], live.tasks, { compact: true, rest: () => true });
 	assert.match(open, /data-current-leaf="N12".*?data-now-output="652148" data-now-cap="450000" data-over>/s);
 	assert.equal((open.match(/data-now-over/g) ?? []).length, 1);
+});
+
+test('the prove2me page’s blocks: a group that folds, its head with the tasks running and waiting, its leaves a table', () => {
+	const live = withBench();
+	const docs = nowAll(null, live);
+	const html = nowBlocksHTML(docs, live.tasks, { compact: true });
+	const blocks = html.split('<details class="now-trial"').slice(1);
+	assert.equal(blocks.length, docs.length);
+	for (const [i, b] of blocks.entries()) {
+		const d = docs[i];
+		const own = live.tasks.tasks.filter((t) => t.labels.trial === d.trial.id);
+		const [running, waiting] = [own.filter((t) => t.state === 'leased').length, own.filter((t) => t.state === 'queued').length];
+		assert.deepEqual([nowCount(d, live.tasks).running, nowCount(d, live.tasks).waiting], [running, waiting]);
+		// open while it has a task running
+		assert.match(b, new RegExp(`^ data-now-trial="${d.trial.id}" data-status="running" data-running="${running}"${running ? ' open' : ''}>`));
+		assert.ok(b.includes(`<span class="now-count" data-now-count>${nowCount(d, live.tasks).text}</span></summary>`));
+		// the table of a trial's own list, with these columns
+		assert.ok(b.includes(`<table class="p2m-table p2m-leaves p2m-now-table"><thead><tr>${NOW_COLS.map((c, k) => `<th scope="col"${k > 2 ? ' class="num"' : ''}>${c}</th>`).join('')}</tr></thead><tbody data-now-leaves>`));
+		for (const row of b.split('<tr ').slice(1).filter((r) => r.includes('data-current-leaf=')))
+			assert.match(row, /^(id="leaf-[^"]+" )?class="now-line" data-current-leaf="[^"]+"( data-leaf-id="[^"]+")? data-state="[a-z_]+"><th scope="row" class="leaf">.*<\/th><td class="thm">.*<\/td><td data-label="Now" class="result" data-cell="now"><span class="state state-[a-z_]+" [^>]*data-leaf-summary[^>]*>[^<]+<\/span><\/td><td[^>]* class="num" data-cell="holes">.*<\/td><td class="num" data-cell="tokens">.*<\/td><\/tr>/s);
+	}
+	// the words of the count
+	const count = (running: number, waiting: number) =>
+		nowCount(docs[0], { updated: live.tasks.updated, tasks: [...Array(running).fill('leased'), ...Array(waiting).fill('queued'), 'done'].map((state, k) => ({ ...live.tasks.tasks[0], id: `x${k}`, state, labels: { trial: docs[0].trial.id } })) as typeof live.tasks.tasks }).text;
+	assert.deepEqual([count(10, 4), count(1, 0), count(0, 31), count(0, 1), count(0, 0)], ['10 tasks running, 4 waiting', '1 task running', '31 tasks waiting', '1 task waiting', 'no task running or waiting']);
+	// no block with a task running: every block open; a reader's choice (the browser) comes first
+	const idle = { updated: live.tasks.updated, tasks: live.tasks.tasks.map((t) => (t.state === 'leased' ? { ...t, state: 'queued' as const } : t)) };
+	assert.equal((nowBlocksHTML(docs, idle, { compact: true }).match(/<details class="now-trial"[^>]* open>/g) ?? []).length, docs.length);
+	assert.equal((nowBlocksHTML(docs, live.tasks, { compact: true, open: () => false }).match(/<details class="now-trial"[^>]* open>/g) ?? []).length, 0);
+	assert.equal((nowBlocksHTML(docs, idle, { compact: true, open: (t) => (t === docs[0].trial.id ? false : undefined) }).match(/<details class="now-trial"[^>]* open>/g) ?? []).length, docs.length - 1);
+	// the record page keeps its rows that open
+	assert.doesNotMatch(nowBlocksHTML(docs, live.tasks, {}), /<table class="p2m-table|<details class="now-trial"|data-now-count/);
+});
+
+test('the theorem cell, one design for "Working on now" and a trial’s list: the title first, the Lean name under it on one line', () => {
+	const url = 'https://prove2.me/theorems/3ad60fc3-1bed-4725-aaf6-264d650d407f';
+	// the title, whole in its tooltip; the Lean name the link to prove2me, whole in its tooltip
+	assert.equal(
+		thmCellHTML(url, 'Some.Long.lean_name', 'Lemma 3 — a  <b> bound', ' data-now-title'),
+		`<td class="thm"><span class="thm-title" title="Lemma 3 — a &lt;b&gt; bound" data-now-title>Lemma 3 — a &lt;b&gt; bound</span><a href="${url}" class="thm-lean" title="Some.Long.lean_name">Some.Long.lean_name</a></td>`,
+	);
+	// no title (or one that is the Lean name): the Lean name is the first line; a url that is not prove2me's links nothing
+	assert.equal(thmCellHTML(url, 'Some.lean_name', undefined, ' data-now-title'), `<td class="thm"><a href="${url}" class="thm-lean" title="Some.lean_name" data-now-title>Some.lean_name</a></td>`);
+	assert.equal(thmCellHTML('javascript:alert(1)', 'Some.lean_name', 'Some.lean_name'), '<td class="thm"><span class="thm-lean" title="Some.lean_name">Some.lean_name</span></td>');
+	// both tables draw a leaf's cell with it: the same cell, but for the hook of "Working on now"
+	const live = records();
+	const now = nowBlocksHTML(nowAll(null, live), live.tasks, { compact: true, titles: Object.fromEntries(live.campaigns.flatMap((c) => c.items.map((i) => [i.id, i.title]))) });
+	const list = trialListHTML(trialDetails([], live, historyOf(raw as unknown as Prove2me)).find((d) => d.sum.number === 8)!, false);
+	const cells = (html: string) => [...html.matchAll(/<td class="thm">.*?<\/td>/g)].map((m) => m[0].replace(/ data-now-title/g, '')).sort();
+	assert.ok(cells(now).length > 0);
+	assert.deepEqual(cells(now), cells(list));
+	assert.ok(cells(now).every((c) => /^<td class="thm">(<span class="thm-title" title="[^"]+">[^<]+<\/span>)?<a href="https:\/\/prove2\.me\/[^"]+" class="thm-lean" title="[^"]+">[^<]+<\/a><\/td>$/.test(c)));
 });

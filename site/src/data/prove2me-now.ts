@@ -2,6 +2,10 @@
 // 2026-11-23, a trial or a bench): every trial that has not finished (prove2me-records.ts nowDocs), then every bench with
 // open tasks (prove2me-status.ts isBench; no campaign, its tasks name it), shown as a trial is.
 //
+// On the prove2me page (compact) a block is a group that folds: its head with the tasks running and waiting, and a table
+// of its leaves in the cells of a trial's own list (prove2me-view.ts trialListHTML): Leaf, Theorem, Now, Holes solved,
+// Output tokens. The record page keeps the rows that open, described next.
+//
 // A block names the trial or bench, its start and scaffold, then one row per leaf (2026-11-28: the block had grown to
 // every outline, hole and task of every leaf at once): the leaf, a short title, its line in words, holes solved of its
 // newest outline's and the output tokens its tasks wrote so far, against the leaf's cap where the records give one
@@ -12,12 +16,13 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 import { esc } from './html';
+import { tokCount } from './prove2me-trials';
 import { day, submissionText, theoremURL, trialQueue, type CurrentDoc, type TasksView } from './prove2me-current';
 import { leafTokensText, liveLeaves, taskTableHTML, type LiveLeaf } from './prove2me-live';
-import { OVER_CAP_NOTE, leafNumsHTML, leafPlan, leafPlanHTML, type LeafPlan } from './prove2me-outlines';
+import { OVER_CAP_NOTE, holesDone, leafNumsHTML, leafPlan, leafPlanHTML, type LeafPlan } from './prove2me-outlines';
 import { capOf, leafCaps } from './prove2me-caps';
 import { texText } from './tex-text';
-import { lazyHTML, leafIdHTML } from './prove2me-view';
+import { lazyHTML, leafIdHTML, thmCellHTML } from './prove2me-view';
 import { nowDocs, type Records } from './prove2me-records';
 import { benchName, isBench } from './prove2me-status';
 
@@ -97,6 +102,38 @@ export interface NowCtx {
 	 * block of this trial's id. The link to the rest is then a button that shows or hides them. Without it (the build)
 	 * the rest is a link. */
 	rest?: (trial: string) => boolean;
+	/** In the browser, with compact: whether a reader opened or closed the block of this trial's id (undefined: not
+	 * touched, so the block is open when it has a task running, or when no block has one). */
+	open?: (trial: string) => boolean | undefined;
+}
+
+/** The compact table's columns (its head, and each cell's name on a phone, where a row is stacked). */
+export const NOW_COLS = ['Leaf', 'Theorem', 'Now', 'Holes solved', 'Output tokens'] as const;
+
+/** A block's tasks running and waiting, for its head: "10 tasks running, 4 waiting". */
+export function nowCount(doc: CurrentDoc, tasks: TasksView): { running: number; waiting: number; text: string } {
+	const own = tasks.tasks.filter((t) => t.labels.trial === doc.trial.id);
+	const running = own.filter((t) => t.state === 'leased').length, waiting = own.filter((t) => t.state === 'queued').length;
+	const text = running
+		? `${running} ${running === 1 ? 'task' : 'tasks'} running${waiting ? `, ${waiting} waiting` : ''}`
+		: waiting
+			? `${waiting} ${waiting === 1 ? 'task' : 'tasks'} waiting`
+			: 'no task running or waiting';
+	return { running, waiting, text };
+}
+
+/** A leaf's output tokens for its cell of the compact table, as leafTokensHTML says them (prove2me-outlines.ts: the
+ * same hooks, text and bar), with the words the column's head already says kept for a screen reader and a phone, where
+ * a row is stacked: "388,000 of 450,000", "388,000". */
+function tokensCellHTML(output: number, cap: number | null, going: boolean): string {
+	if (cap === null) return `<span data-now-output="${output}">${esc(tokCount(output))}<span class="u"> output tokens${going ? ' so far' : ''}</span></span>`;
+	const over = output > cap;
+	const pct = Math.min(100, Math.round((100 * output) / cap));
+	return (
+		`<span class="now-cap" data-now-output="${output}" data-now-cap="${cap}"${over ? ' data-over' : ''}>${esc(tokCount(output))} ` +
+		`<span class="of">of ${esc(tokCount(cap))}<span class="u"> output tokens</span></span>${over ? '<span class="over" aria-hidden="true">*</span><span class="u"> (above its cap)</span>' : ''}` +
+		`<span class="cap-bar" aria-hidden="true"><i style="width: ${pct}%"></i></span></span>`
+	);
 }
 
 /** A leaf's short title for its row: prove2me's title in plain text, cut to `max` characters; else its Lean name. */
@@ -143,17 +180,21 @@ function leafHTML(doc: CurrentDoc, l: CurrentDoc['leaves'][number] | undefined, 
 	const nums = leafNumsHTML(plan, d, state === 'running' || state === 'queued', cap);
 	const title = shortTitle(ctx.titles?.[leafID], theorem || leafID);
 	if (ctx.compact) {
+		// a row of the block's table, in the cells of a trial's list: the id (linking to the leaf's page) with the id the
+		// trials used under it, the theorem (its title, its Lean name under it: thmCellHTML), the leaf's line, and its
+		// two numbers
 		const done = bench ? ctx.accepted?.[leafID] : undefined;
 		const line = done ? `Already proved (trial ${done}) · ${words}` : words;
+		const holes = holesDone(plan);
+		const going = state === 'running' || state === 'queued';
 		return (
-			`<li${id(`leaf-${leafID}`)} data-current-leaf="${esc(alias)}"${l ? ` data-leaf-id="${esc(l.id)}"` : ''} data-state="${esc(state)}">` +
-			`<p class="now-row now-line"${l && alias !== leafID ? id(`leaf-${alias}`) : ''}>` +
-			`<span class="leaf">${leafIdHTML(leafID)}</span>` +
-			`<span class="now-title" data-now-title${title !== theorem ? ` title="${esc(theorem)}"` : ''}>${esc(title)}</span>` +
-			`<span class="state state-${esc(state)}" data-progress="${esc(plan?.summary ?? '')}" data-leaf-summary${done ? ` data-already="${done}"` : ''}>${esc(line)}</span>` +
-			`<span class="now-nums">` +
-			nums.join('') +
-			`</span></p></li>`
+			`<tr${id(`leaf-${leafID}`)} class="now-line" data-current-leaf="${esc(alias)}"${l ? ` data-leaf-id="${esc(l.id)}"` : ''} data-state="${esc(state)}">` +
+			`<th scope="row" class="leaf">${leafIdHTML(leafID)}${l && alias !== leafID ? `<span class="sub" data-alias title="The id the trials used"${id(`leaf-${alias}`)}>${esc(alias)}</span>` : ''}</th>` +
+			thmCellHTML(url, theorem || leafID, ctx.titles?.[leafID], ' data-now-title') +
+			`<td data-label="${NOW_COLS[2]}" class="result" data-cell="now"><span class="state state-${esc(state)}" data-progress="${esc(plan?.summary ?? '')}" data-leaf-summary${done ? ` data-already="${done}"` : ''}>${esc(line)}</span></td>` +
+			`<td${holes ? ` data-label="${NOW_COLS[3]}"` : ''} class="num" data-cell="holes">${holes ? `<span data-now-holes="${holes.solved}/${holes.total}">${holes.solved} of ${holes.total}<span class="u"> ${holes.total === 1 ? 'hole' : 'holes'} solved</span></span>` : ''}</td>` +
+			`<td class="num" data-cell="tokens">${d && d.rows.length ? tokensCellHTML(d.output, cap, going) : ''}</td>` +
+			`</tr>`
 		);
 	}
 	// the row: what a reader scans; the rest opens under it
@@ -182,7 +223,7 @@ function leafHTML(doc: CurrentDoc, l: CurrentDoc['leaves'][number] | undefined, 
 	);
 }
 
-function blockHTML(doc: CurrentDoc, tasks: TasksView, ctx: NowCtx, taken: Set<string>): string {
+function blockHTML(doc: CurrentDoc, tasks: TasksView, ctx: NowCtx, taken: Set<string>, shown = true): string {
 	const t = doc.trial;
 	const live = liveOf(doc, tasks);
 	let rows = [
@@ -209,36 +250,51 @@ function blockHTML(doc: CurrentDoc, tasks: TasksView, ctx: NowCtx, taken: Set<st
 		const c = capFor(l);
 		return c !== null && !!x && x.detail.output > c;
 	});
-	if (more) {
-		const href = isBenchDoc(doc) ? '/science/prove2me/record/#working-on-now' : `#trial-${t.number}`;
-		const where = isBenchDoc(doc) ? benchName(t.id) : `trial ${t.number}`;
-		const text = `+${more} more ${more === 1 ? 'leaf' : 'leaves'} in ${where}`;
-		items.push(
-			`<li class="now-more-leaves" data-now-more="${more}"${open ? ' data-now-rest' : ''}>` +
-				(ctx.rest
-					? `<button type="button" data-now-toggle="${esc(t.id)}" aria-expanded="${open}">${esc(open ? `Show the first ${NOW_CAP} leaves only` : text)}</button>`
-					: `<a href="${esc(href)}">${esc(text)} →</a>`) +
-				`</li>`,
-		);
-	}
 	// the trial's submissions of leaves it does not list (a leaf closed by reuse while the trial was prepared)
 	const others = doc.submissions.filter((s) => !doc.leaves.some((l) => l.id === s.leaf));
 	const subs = others.map((s) => `${s.leaf} (${s.alias}), ${submissionText(s)} on ${day(s.verdict_at ?? s.submitted_at, false)}`).join('; ');
+	const foot =
+		(over ? `<p class="meta" data-now-over>${esc(OVER_CAP_NOTE)}</p>` : '') +
+		`<p class="meta" data-now-subs${others.length ? '' : ' hidden'}>${others.length ? esc(`Also from this trial: ${subs}.`) : ''}</p>`;
+	const href = isBenchDoc(doc) ? '/science/prove2me/record/#working-on-now' : `#trial-${t.number}`;
+	const where = isBenchDoc(doc) ? benchName(t.id) : `trial ${t.number}`;
+	const text = `+${more} more ${more === 1 ? 'leaf' : 'leaves'} in ${where}`;
+	const moreHTML = !more
+		? ''
+		: ctx.rest
+			? `<button type="button" data-now-toggle="${esc(t.id)}" aria-expanded="${open}">${esc(open ? `Show the first ${NOW_CAP} leaves only` : text)}</button>`
+			: `<a href="${esc(href)}">${esc(text)} →</a>`;
+	if (ctx.compact) {
+		// the prove2me page: a group that folds, its leaves as a table in the cells of the trial's own list
+		const count = nowCount(doc, tasks);
+		const head = NOW_COLS.map((c, i) => `<th scope="col"${i > 2 ? ' class="num"' : ''}>${c}</th>`).join('');
+		return (
+			`<details class="now-trial" data-now-trial="${esc(t.id)}" data-status="${esc(t.status)}" data-running="${count.running}"${shown ? ' open' : ''}>` +
+			`<summary class="now-sum"><span class="head" data-now-head>${esc(nowHead(doc))}</span><span class="now-count" data-now-count>${esc(count.text)}</span></summary>` +
+			`<div class="p2m-wrap"><table class="p2m-table p2m-leaves p2m-now-table"><thead><tr>${head}</tr></thead>` +
+			`<tbody data-now-leaves>${items.join('')}` +
+			(more ? `<tr class="now-more-leaves" data-now-more="${more}"${open ? ' data-now-rest' : ''}><td colspan="${NOW_COLS.length}">${moreHTML}</td></tr>` : '') +
+			`</tbody></table></div>` +
+			foot +
+			`</details>`
+		);
+	}
 	return (
 		`<div class="now-trial" data-now-trial="${esc(t.id)}" data-status="${esc(t.status)}">` +
 		`<p class="head" data-now-head>${esc(nowHead(doc))}</p>` +
 		`<ul data-now-leaves>${items.join('')}</ul>` +
-		(over ? `<p class="meta" data-now-over>${esc(OVER_CAP_NOTE)}</p>` : '') +
-		`<p class="meta" data-now-subs${others.length ? '' : ' hidden'}>${others.length ? esc(`Also from this trial: ${subs}.`) : ''}</p>` +
+		foot +
 		`</div>`
 	);
 }
 
 /** Every block in `docs`' order. A leaf's #leaf-<id> and #leaf-<alias> anchors go to its first row (the oldest trial's;
- * the benches come last). */
+ * the benches come last). With compact a block is open when it has a task running, and every block when none has
+ * (ctx.open: what a reader chose instead). */
 export function nowBlocksHTML(docs: CurrentDoc[], tasks: TasksView, ctx: NowCtx = {}): string {
 	const taken = new Set<string>();
-	return docs.map((d) => blockHTML(d, tasks, ctx, taken)).join('');
+	const anyRunning = docs.some((d) => nowCount(d, tasks).running > 0);
+	return docs.map((d) => blockHTML(d, tasks, ctx, taken, ctx.open?.(d.trial.id) ?? (!anyRunning || nowCount(d, tasks).running > 0))).join('');
 }
 
 /** A leaf's outlines and task table, drawn when its row opens: the block of trial `trial`, the leaf `alias`; null when

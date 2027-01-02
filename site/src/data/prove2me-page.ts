@@ -188,8 +188,8 @@ export function overviewParts(p: Prove2mePage) {
 		// the newest few, and all of them as a line linking to the record page
 		submissions: submissionRowsHTML(p.view, SUBS_SHOWN),
 		submissionsAll: submissionsAllHTML(p.view),
-		// one row per trial; what a row opens to is drawn when it opens
-		trials: trialRowsHTML(p.view, p.frozen, p.builtDetails, false),
+		// one row per trial, the older ones under one line; what a row opens to is drawn when it opens
+		trials: trialRowsHTML(p.view, p.frozen, p.builtDetails, false, false, true),
 		trialsFoot: trialsFootHTML(p.view),
 		score,
 		scoreNote: leafScoreNote(p.lv),

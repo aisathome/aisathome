@@ -224,37 +224,39 @@ def test_working_on_now_is_live_from_the_campaign_and_the_tasks(pages, site, rec
     box = page.locator("[data-p2m-now][data-source=live][data-trial=t96]")
     expect(box).to_be_visible()
     expect(box.locator("[data-now-head]")).to_have_text("Trial 96, since 15 November 2026")
-    # one line per leaf (2026-11-29): its id (linking to its page when the build made one), short title, state, holes
-    # solved, output tokens; nothing opens under it
-    expect(box.locator("details")).to_have_count(0)
-    row1 = box.locator("li[data-current-leaf=X01] .now-row")
-    expect(row1.locator(".leaf")).to_have_text(ids["X01"])
+    # one row per leaf: its id (linking to its page when the build made one), theorem, state, holes solved, output
+    # tokens; nothing opens under it (the block itself folds)
+    expect(box.locator("details")).to_have_count(1)
+    expect(box.locator("[data-current-leaf] details")).to_have_count(0)
+    row1 = box.locator("[data-current-leaf=X01]")
+    expect(row1.locator(".leaf")).to_have_text(ids["X01"] + "X01")      # the id, and under it the id the trials used
     expect(row1.locator("[data-leaf-summary]")).to_have_text("Running: outline 1, hole 1")
     expect(row1.locator("[data-now-output]")).to_have_text(re.compile(r"^[\d,.]+( M)? output tokens so far$"))
-    expect(box.locator("li[data-current-leaf=X03] .now-row [data-now-output]")).to_have_count(0)
+    expect(box.locator("[data-current-leaf=X03] [data-now-output]")).to_have_count(0)
     expect(box.locator("[data-now-hours], [data-now-cap], [data-now-over]")).to_have_count(0)   # the trial's text states no cap
     # the block states what is worked on: no description of the trial, no budget
     expect(box.locator("[data-now-about], [data-now-budget]")).to_have_count(0)
     assert "no html" not in box.inner_text() and "Budget" not in box.inner_text()
-    items = box.locator("li[data-current-leaf]")
+    items = box.locator("[data-current-leaf]")
     expect(items).to_have_count(3)
     assert [i.get_attribute("data-current-leaf") for i in items.all()] == ["X01", "X02", "X03"]
     for l in leaves:
-        li = box.locator(f"li[data-current-leaf={l['alias']}]")
+        li = box.locator(f"[data-current-leaf={l['alias']}]")
         expect(li).to_have_attribute("data-leaf-id", l["id"])
         expect(li).to_have_attribute("id", f"leaf-{l['id']}")
-        expect(li.locator(".leaf")).to_have_text(l["id"])
+        expect(li.locator(".leaf")).to_have_text(l["id"] + l["alias"])    # the id, and under it the id the trials used
         expect(li.locator("a[data-leaf-link]")).to_have_count(0)     # no page of its own in this build
-        expect(li.locator(".now-title")).to_have_text(l["theorem"])    # no prove2me title known: the theorem's name
-        expect(li.locator("a[href^='https://prove2.me/']")).to_have_count(0)
-    x1 = box.locator("li[data-current-leaf=X01]")
+        expect(li.locator("[data-now-title]")).to_have_text(l["theorem"])    # no prove2me title known: the theorem's name
+        # as in a trial's own list, the theorem links to prove2me
+        expect(li.locator("td.thm a")).to_have_attribute("href", l["url"])
+    x1 = box.locator("[data-current-leaf=X01]")
     expect(x1).to_have_class(re.compile(r"\btarget\b"))
     expect(x1).to_have_attribute("data-state", "running")
     expect(x1.locator(".state")).to_have_text("Running: outline 1, hole 1")
     expect(x1.locator("[data-leaf-plan], details[data-leaf-tasks]")).to_have_count(0)
-    x2 = box.locator("li[data-current-leaf=X02]")
+    x2 = box.locator("[data-current-leaf=X02]")
     expect(x2).to_have_attribute("data-state", "running")
-    x3 = box.locator("li[data-current-leaf=X03]")
+    x3 = box.locator("[data-current-leaf=X03]")
     expect(x3).to_have_attribute("data-state", "planned")
     expect(x3.locator(".state")).to_have_text("Not started yet")
     expect(box.locator("[data-now-subs]")).to_have_text(
@@ -262,7 +264,7 @@ def test_working_on_now_is_live_from_the_campaign_and_the_tasks(pages, site, rec
     expect(box.locator("[data-now-asof]")).to_have_text("Live, updated 10:21 UTC.")
     assert "N09" not in box.inner_text() and "F01" not in box.inner_text(), "a probe's or another trial's task counts"
     page.goto(f"{site}{PAGE}#leaf-X02")
-    expect(page.locator("[data-p2m-now][data-source=live] li[data-current-leaf=X02]")).to_have_class(re.compile(r"\btarget\b"))
+    expect(page.locator("[data-p2m-now][data-source=live] [data-current-leaf=X02]")).to_have_class(re.compile(r"\btarget\b"))
 
     # X01's outline, holes and tasks are on its page: the trial's run there, from the same tasks
     page = _leaf_page(pages, site, records, "t96", leaves, live, SPARE_LEAF, move={ids["X01"]: SPARE_LEAF})
@@ -400,10 +402,10 @@ def test_the_outlines_come_from_the_tasks(pages, site, data, records):
     page.goto(site + PAGE)
     box = page.locator("[data-p2m-now][data-source=live][data-trial=t98]")
     expect(box).to_be_visible()
-    expect(box.locator("li[data-current-leaf=N03] .state")).to_have_text("Running: outline 2, hole 1")
+    expect(box.locator("[data-current-leaf=N03] .state")).to_have_text("Running: outline 2, hole 1")
     reused = next((s["reuses"]["theorem"] for s in data["submissions"] if s["theorem"] == OUT_LEAVES[2]["theorem"] and s.get("reuses")),
                   "a theorem already proved on prove2me")
-    expect(box.locator("li[data-current-leaf=N05] .state")).to_have_text(f"Closed by reuse: imports {reused}")
+    expect(box.locator("[data-current-leaf=N05] .state")).to_have_text(f"Closed by reuse: imports {reused}")
     # N03's outlines and holes, on its page
     page, n03 = _n03_run(pages, site, records, _out_tasks())
     expect(n03.locator(".at-end")).to_have_text("Running: outline 2, hole 1")
@@ -469,7 +471,7 @@ def test_a_hole_in_place_is_decided_by_the_assembly(pages, site, records, asm_st
     tasks = _n03_finished(asm_state, asm_outcome)
     page = _page(pages, **_trial(records, "t98", OUT_LEAVES, tasks, alone=True))
     page.goto(site + PAGE)
-    row = page.locator("[data-p2m-now][data-source=live][data-trial=t98] li[data-current-leaf=N03] .now-row")
+    row = page.locator("[data-p2m-now][data-source=live][data-trial=t98] [data-current-leaf=N03]")
     expect(row.locator("[data-leaf-summary]")).to_have_text(line)
     assert "rest done" not in row.inner_text()
     page, n03 = _n03_run(pages, site, records, tasks)
@@ -494,7 +496,7 @@ def test_working_on_now_keeps_the_build_copy_when_a_source_fails(pages, site, da
     expect(box.locator("[data-now-head]")).to_have_text(built)
     cur = data["current"]
     if cur and cur.get("state") != "preparing":
-        expect(box.locator("li[data-current-leaf]")).to_have_count(len(cur["leaves"]))
+        expect(box.locator("[data-current-leaf]")).to_have_count(len(cur["leaves"]))
         expect(box.locator("[data-now-asof]")).to_contain_text("copy from the site’s last build")
 
 
@@ -506,7 +508,7 @@ def test_working_on_now_stays_live_when_only_the_results_fail(pages, site, recor
     page.goto(site + PAGE)
     box = page.locator("[data-p2m-now][data-source=live][data-trial=t96]")
     expect(box).to_be_visible()
-    expect(box.locator("li[data-current-leaf=X01] [data-leaf-summary]")).to_have_text("Running: outline 1, hole 1")
+    expect(box.locator("[data-current-leaf=X01] [data-leaf-summary]")).to_have_text("Running: outline 1, hole 1")
 
 
 @pytest.mark.parametrize("width", (1280, 390))
@@ -531,11 +533,11 @@ def test_working_on_now_shows_every_trial_not_finished(pages, site, records, wid
     expect(b8.locator("[data-now-head]")).to_have_text("Trial 8, since 16 November 2026")
     expect(b9.locator("[data-now-head]")).to_have_text("Trial 9, since 18 November 2026")
     assert "Trial nine's own text." not in now.inner_text()
-    expect(b8.locator("li[data-current-leaf]")).to_have_count(6)
-    expect(b9.locator("li[data-current-leaf]")).to_have_count(6)
-    leaf = b8.locator("li[data-current-leaf]").first.get_attribute("data-leaf-id")
+    expect(b8.locator("[data-current-leaf]")).to_have_count(6)
+    expect(b9.locator("[data-current-leaf]")).to_have_count(6)
+    leaf = b8.locator("[data-current-leaf]").first.get_attribute("data-leaf-id")
     expect(page.locator(f"#leaf-{leaf}")).to_have_count(1)
-    expect(b8.locator(f"li#leaf-{leaf}")).to_have_count(1)
+    expect(b8.locator(f"#leaf-{leaf}")).to_have_count(1)
     expect(now.locator("[data-now-asof]")).to_have_text("Live, updated 14:58 UTC.")
     assert page.evaluate("document.documentElement.scrollWidth") <= width, "the page scrolls sideways"
     # trial 8 ends: the next refresh shows trial 9 alone
@@ -548,7 +550,7 @@ def test_working_on_now_shows_every_trial_not_finished(pages, site, records, wid
     one = page.locator("[data-p2m-now][data-source=live][data-trial=t9]")
     expect(one.locator("[data-now-trial]")).to_have_count(1, timeout=15_000)
     expect(one.locator("[data-now-head]")).to_have_text("Trial 9, since 18 November 2026")
-    expect(page.locator(f"[data-now-trial=t9] li#leaf-{leaf}")).to_have_count(1)
+    expect(page.locator(f"[data-now-trial=t9] #leaf-{leaf}")).to_have_count(1)
 
 
 # ---- the gateway's records: numbers, submissions, trials
@@ -611,8 +613,8 @@ def test_the_numbers_submissions_and_trials_come_live_from_the_records(pages, si
     t7 = d7.locator(":scope > summary")
     expect(t7.locator("[data-cell=dates]")).to_have_text("15–17 Nov")
     expect(t7.locator("[data-cell=scaffold]")).to_have_text("scaffold v8")
-    expect(t7.locator("[data-cell=leaves]")).to_have_text("4 leaves")
-    expect(t7.locator("[data-cell=accepted]")).to_have_text("2 accepted")
+    expect(t7.locator("[data-cell=leaves]")).to_have_text("4 leaves run")
+    expect(t7.locator("[data-cell=accepted]")).to_have_text("2 proofs accepted")
     expect(t7.locator("[data-cell=per-proof]")).to_have_text("1.5 M output tokens per proof")
     expect(t7.locator("[data-cell=cap]")).to_have_text("cap per leaf: –")      # trial 7's record states none
     # closed, a trial's row from trial 6 on is its summary only (2026-11-29): its facts are drawn when it opens
@@ -620,16 +622,16 @@ def test_the_numbers_submissions_and_trials_come_live_from_the_records(pages, si
     d8 = table.locator("details#trial-8[data-source=live]")
     expect(d8).to_have_attribute("data-status", "running")
     expect(d8.locator(":scope > summary .tr-name")).to_have_text("Trial 8 running")
-    expect(d8.locator(":scope > summary [data-cell=accepted]")).to_have_text("1 accepted")
+    expect(d8.locator(":scope > summary [data-cell=accepted]")).to_have_text("1 proof accepted")
     expect(table.locator("[data-trial='7p']")).to_contain_text("Outline probes to choose its leaves")
     all_ = table.locator("[data-p2m-trials-all]")
-    expect(all_.locator("[data-cell=leaves]")).to_have_text("54 leaves")
-    expect(all_.locator("[data-cell=accepted]")).to_have_text("8 accepted")
+    expect(all_.locator("[data-cell=leaves]")).to_have_text("54 leaves run")
+    expect(all_.locator("[data-cell=accepted]")).to_have_text("8 proofs accepted")
     # trial 6: its accepted count is the headline's (one run's proof and two leaves closed by reuse), and says which
     # of them had no run, so are not among its leaves
     t6 = table.locator("details#trial-6 > summary")
-    expect(t6.locator("[data-cell=leaves]")).to_have_text("2 leaves")
-    expect(t6.locator("[data-cell=accepted]")).to_have_text("3 accepted")
+    expect(t6.locator("[data-cell=leaves]")).to_have_text("2 leaves run")
+    expect(t6.locator("[data-cell=accepted]")).to_have_text("3 proofs accepted")
     expect(t6.locator("[data-cell=accepted]")).to_have_attribute(
         "title", "2 of them closed by reusing a theorem already proved on prove2me: no run, so not among the trial’s leaves")
     expect(t7.locator("[data-cell=accepted][title]")).to_have_count(0)
@@ -657,7 +659,7 @@ def test_the_numbers_submissions_and_trials_come_live_from_the_records(pages, si
 
     now = page.locator("[data-p2m-now][data-source=live][data-trial=t8]")
     expect(now.locator("[data-now-head]")).to_have_text("Trial 8, since 16 November 2026")
-    expect(now.locator("li[data-current-leaf]")).to_have_count(6)
+    expect(now.locator("[data-current-leaf]")).to_have_count(6)
     # a leaf still going says in the trial's list what "Working on now" says of it, under its line, a line each: the
     # holes solved of its newest outline (none before an outline has holes) and the output tokens so far. The row says
     # its output tokens once: the tokens' column keeps the prompt tokens. One with every open task waiting reads
@@ -673,9 +675,11 @@ def test_the_numbers_submissions_and_trials_come_live_from_the_records(pages, si
         expect(cell.locator("[data-leaf-now]")).to_have_text(nums)
         expect(tr.locator("td[data-cell=tokens]")).to_have_text(re.compile(r"^[\d,.]+( M)? prompt$"))
         assert tr.inner_text().count("output tokens") == 1, tr.inner_text()
-        row = now.locator(f"li[data-current-leaf={alias}] .now-row")
+        row = now.locator(f"[data-current-leaf={alias}]")
+        # the same figures in the leaf's row of "Working on now" (its table's head says the words once; they stay for
+        # a screen reader)
         for sel in ("[data-now-holes]", "[data-now-output]"):
-            assert cell.locator(sel).all_inner_texts() == row.locator(sel).all_inner_texts(), (alias, sel)
+            assert cell.locator(sel).all_text_contents() == row.locator(sel).all_text_contents(), (alias, sel)
     expect(d8.locator("tr[data-leaf=N13] [data-now-holes]")).to_have_count(0)
     n12 = d8.locator("tr[data-leaf=N12]")
     expect(n12.locator("td[data-cell=result]")).to_have_text("ProvedProved: outline 1 assembled")
@@ -748,7 +752,7 @@ def test_without_javascript_the_page_is_the_builds(pages, site, data, records):
     expect(page.locator("[data-p2m-headline] [data-p2m-hl-n]")).to_have_text("8")
     rows = page.locator("[data-p2m-trials] [data-p2m-trial-lists] > [data-trial]")
     assert [r.get_attribute("data-trial") for r in rows.all()] == ["8", "7", "7p", "6", "6p", "5", "4", "3", "2", "1"]
-    expect(page.locator("[data-p2m-trials] .p2m-thead")).to_have_text("TrialDatesScaffoldCap per leafLeavesAcceptedOutput tokens per proof")
+    expect(page.locator("[data-p2m-trials] .p2m-thead")).to_have_text("TrialDatesScaffoldCap per leafLeaves runProofs acceptedOutput tokens per proof")
     expect(page.locator("details#trial-3 [data-trial-numbers] [data-cell=output]")).to_have_count(1)
     for n in range(1, 9):
         expect(page.locator(f"details#trial-{n}")).to_have_count(1)
@@ -757,7 +761,7 @@ def test_without_javascript_the_page_is_the_builds(pages, site, data, records):
     expect(page.locator("[data-p2m-subs-all]")).to_have_text("All 8 submissions (8 accepted) →")
     now = page.locator("[data-p2m-now][data-source=build][data-trial=t8]")
     expect(now.locator("[data-now-head]")).to_have_text("Trial 8, since 16 November 2026")
-    expect(now.locator("li[data-current-leaf]")).to_have_count(6)
+    expect(now.locator("[data-current-leaf]")).to_have_count(6)
     # what starts closed is not in the page (2026-11-28): each closed part links its place on the record page, which
     # has it all as of the build
     t8 = page.locator("details#trial-8")
@@ -797,7 +801,7 @@ _ROWS = """() => {
         ]])),
         leaves: q('[data-p2m-leaf-table] tbody tr').map((r) => [r.dataset.leafId, r.dataset.outcome, ...cells(r)]),
         tasks: q('[data-p2m-alltasks] tbody tr').map((r) => [r.dataset.taskId, r.dataset.show, ...cells(r)]),
-        now: q('[data-p2m-now] li[data-current-leaf]').map((li) => [li.dataset.currentLeaf, li.dataset.leafId, li.dataset.state, txt(li.querySelector('[data-leaf-summary]'))]),
+        now: q('[data-p2m-now] [data-current-leaf]').map((li) => [li.dataset.currentLeaf, li.dataset.leafId, li.dataset.state, txt(li.querySelector('[data-leaf-summary]'))]),
         plans: q('[data-trial-leaf], [data-leaf-plan], details[data-leaf-tasks]').length,
     };
 }"""
@@ -893,12 +897,12 @@ def test_an_address_opens_and_draws_its_section(pages, site, records):
         # the reader's focus is on its row (to_be_focused also needs the window to have it, which a new page may not)
         assert page.evaluate("document.activeElement?.matches('details > summary') && document.activeElement.parentElement.id") == f"trial-{n}"
     page = _records_page(pages, records, site=site)
-    leaf = page.locator("[data-p2m-now] li[data-current-leaf]").first.get_attribute("data-leaf-id")
+    leaf = page.locator("[data-p2m-now] [data-current-leaf]").first.get_attribute("data-leaf-id")
     page.goto(f"{site}{PAGE}#leaf-{leaf}")
-    li = page.locator(f"[data-p2m-now][data-source=live] li#leaf-{leaf}")
+    li = page.locator(f"[data-p2m-now][data-source=live] #leaf-{leaf}")
     expect(li).to_have_class(re.compile(r"\btarget\b"))
     expect(li.locator("a[data-leaf-link]")).to_have_attribute("href", LEAF_PAGE.format(leaf))
-    page.wait_for_function("id => document.activeElement?.matches('a[data-leaf-link]') && document.activeElement.closest('li')?.id === `leaf-${id}`", arg=leaf)
+    page.wait_for_function("id => document.activeElement?.matches('a[data-leaf-link]') && document.activeElement.closest('tr')?.id === `leaf-${id}`", arg=leaf)
     task = "t8-p2m-03d4b4-s1-h02-a2"
     page.goto(f"{site}{PAGE}#p2m-task-{task}")
     expect(page.locator("details[data-p2m-alltasks]")).to_have_attribute("open", "")
@@ -911,7 +915,7 @@ def test_a_leaf_line_links_the_leafs_own_page(pages, site, records):
     outlines, holes and tasks; kept out of search engines (noindex) while prove2me has not accepted a proof of it. With the gateway's
     records, and as built without JavaScript."""
     page = _records_page(pages, records, site=site)
-    link = page.locator("[data-p2m-now][data-source=live] li[data-current-leaf=N13] a[data-leaf-link]")
+    link = page.locator("[data-p2m-now][data-source=live] [data-current-leaf=N13] a[data-leaf-link]")
     expect(link).to_have_text("p2m-03d4b4")
     link.click()
     expect(page).to_have_url(re.compile(r"/science/prove2me/theorems/p2m-03d4b4/$"))
@@ -1387,11 +1391,11 @@ def test_a_capped_trial_shows_its_cap_per_leaf(pages, site, records):
     box = page.locator("[data-p2m-status][data-source=live][data-trials=t8]")
     expect(box.locator("[data-st=cap]")).to_have_text("Each leaf may use up to 360,000 output tokens (450,000 for a moderate-hard one).")
     now = page.locator("[data-p2m-now][data-source=live]")
-    n12 = now.locator("li[data-current-leaf=N12] .now-row .now-cap")
+    n12 = now.locator("[data-current-leaf=N12] .now-cap")
     expect(n12).to_have_attribute("data-now-cap", "360000")
     expect(n12).to_have_attribute("data-over", "")
     expect(n12).to_contain_text("652,000 of 360,000 output tokens")
-    n14 = now.locator("li[data-current-leaf=N14] .now-row .now-cap")
+    n14 = now.locator("[data-current-leaf=N14] .now-cap")
     expect(n14).to_have_text("283,000 of 450,000 output tokens")
     assert n14.get_attribute("data-over") is None
     bar, fill = n14.locator(".cap-bar").bounding_box(), n14.locator(".cap-bar i").bounding_box()
@@ -1399,7 +1403,7 @@ def test_a_capped_trial_shows_its_cap_per_leaf(pages, site, records):
     # the "of" part is muted
     assert n14.locator(".of").evaluate("e => getComputedStyle(e).color") != n14.evaluate("e => getComputedStyle(e).color")
     expect(now.locator("[data-now-cap]")).to_have_count(2)       # the other leaves: no class named, so no cap figure
-    expect(now.locator("li[data-current-leaf=N13] [data-now-output]")).to_have_text("1.1 M output tokens so far")
+    expect(now.locator("[data-current-leaf=N13] [data-now-output]")).to_have_text("1.1 M output tokens so far")
     expect(now.locator("[data-now-over]")).to_have_text("* Above its cap: a leaf’s cap can be extended so that it can finish.")
     assert "was extended" not in now.inner_text()
     trials = page.locator("[data-p2m-trials][data-source=live]")
@@ -1426,7 +1430,7 @@ def test_a_trials_list_sets_a_going_leaf_against_its_cap(pages, site, records, w
     page = _records_page(pages, rec, site=site, width=width)
     page.evaluate("t => { document.documentElement.dataset.theme = t }", theme)
     now = page.locator("[data-p2m-now][data-source=live]")
-    expect(now.locator("li[data-current-leaf=N14] .now-cap")).to_have_text("283,000 of 450,000 output tokens")
+    expect(now.locator("[data-current-leaf=N14] .now-cap")).to_have_text("283,000 of 450,000 output tokens")
     trials = page.locator("[data-p2m-trials][data-source=live]")
     d8 = trials.locator("details#trial-8")
     d8.locator(":scope > summary").click()
@@ -1436,7 +1440,10 @@ def test_a_trials_list_sets_a_going_leaf_against_its_cap(pages, site, records, w
         expect(cap).to_have_text(text)
         expect(cap).to_have_attribute("data-now-cap", "450000")
         assert (cap.get_attribute("data-over") is not None) == over, alias
-        assert cap.inner_html() == now.locator(f"li[data-current-leaf={alias}] .now-cap").inner_html(), alias
+        # the same figures in the leaf's row of "Working on now" (its table's head says "output tokens" once)
+        line = now.locator(f"[data-current-leaf={alias}] .now-cap")
+        expect(line).to_have_text(text)
+        assert [cap.get_attribute(a) for a in ("data-now-output", "data-now-cap", "data-over")] == [line.get_attribute(a) for a in ("data-now-output", "data-now-cap", "data-over")], alias
         expect(tr.locator("[data-now-output]")).to_have_count(1)
         expect(tr.locator("td[data-cell=tokens]")).to_have_text(re.compile(r"^[\d,.]+( M)? prompt$"))
         bar, fill = cap.locator(".cap-bar").bounding_box(), cap.locator(".cap-bar i").bounding_box()
@@ -1482,10 +1489,10 @@ def test_the_rest_of_a_trials_leaves_show_in_place(pages, site, records, width, 
     page.goto(site + PAGE)
     page.evaluate("t => { document.documentElement.dataset.theme = t }", theme)
     block = page.locator("[data-p2m-now][data-source=live] [data-now-trial=t8]")
-    lines = block.locator("li[data-current-leaf]")
+    lines = block.locator("[data-current-leaf]")
     expect(lines).to_have_count(8)
     first = [li.get_attribute("data-current-leaf") for li in lines.all()]
-    more = block.locator("li[data-now-more]")
+    more = block.locator("[data-now-more]")
     expect(more).to_have_attribute("data-now-more", "3")
     expect(more.locator("a")).to_have_count(0)
     button = more.get_by_role("button")
@@ -1498,8 +1505,8 @@ def test_the_rest_of_a_trials_leaves_show_in_place(pages, site, records, width, 
     shown = [li.get_attribute("data-current-leaf") for li in lines.all()]
     assert shown[:8] == first and shown[8:] == [a for a in ("C07", "N11", "N12", "N13", "N14", "N15", "X00", "X01", "X02", "X03", "X04") if a not in first], shown
     for li in lines.all():
-        expect(li.locator(":scope > p.now-row.now-line > .leaf")).to_have_count(1)
-        expect(li.locator(":scope > p.now-row.now-line > [data-leaf-summary]")).to_have_count(1)
+        expect(li.locator(":scope > th.leaf")).to_have_count(1)
+        expect(li.locator(":scope > td[data-cell=now] > [data-leaf-summary]")).to_have_count(1)
     expect(lines.last.locator("[data-now-title]")).to_have_text("An added leaf <4>")
     expect(lines.last.locator("[data-leaf-summary]")).to_have_text("Not started yet")
     expect(more).to_have_attribute("data-now-rest", "")
@@ -1519,6 +1526,7 @@ def test_the_rest_of_a_trials_leaves_show_in_place(pages, site, records, width, 
     expect(button).to_have_attribute("aria-expanded", "true")
     expect(button).to_be_focused()
     # hidden again: the first lines only, and the button where the reader's pointer is
+    button.scroll_into_view_if_needed()      # the rows above it may have pushed it out of a phone's window
     y = button.bounding_box()["y"]
     button.click()
     expect(lines).to_have_count(8)
@@ -1537,7 +1545,7 @@ def test_the_rest_of_a_trials_leaves_is_a_link_in_the_build_copy(pages, site, re
     page.wait_for_timeout(1000)
     expect(page.locator("[data-p2m-now][data-source=build] [data-now-toggle]")).to_have_count(0)
     live = _records_page(pages, records, site=site)
-    expect(live.locator("[data-p2m-now][data-source=live] li[data-current-leaf]")).to_have_count(6)
+    expect(live.locator("[data-p2m-now][data-source=live] [data-current-leaf]")).to_have_count(6)
     expect(live.locator("[data-p2m-now] :is([data-now-toggle], [data-now-more])")).to_have_count(0)
 
 
@@ -1597,9 +1605,9 @@ def test_a_bench_is_shown_as_a_trial(pages, site, records):
     expect(now).to_be_visible()
     bench = now.locator("[data-now-trial=bench-v13]")
     expect(bench.locator("[data-now-head]")).to_have_text("Bench v13, since 18 November 2026 · scaffold v13")
-    expect(bench.locator("li[data-current-leaf]")).to_have_count(2)
-    expect(bench.locator("li[data-current-leaf=N11]")).to_have_attribute("data-state", "running")
-    expect(now.locator("[data-now-trial=t8] li#leaf-p2m-754bbc")).to_have_count(1)
+    expect(bench.locator("[data-current-leaf]")).to_have_count(2)
+    expect(bench.locator("[data-current-leaf=N11]")).to_have_attribute("data-state", "running")
+    expect(now.locator("[data-now-trial=t8] #leaf-p2m-754bbc")).to_have_count(1)
     expect(page.locator("[data-p2m-kpis][data-source=live] [data-kpi=runs] dd")).to_have_text("17")
     expect(page.locator("[data-p2m-trials] [data-trial^=bench]")).to_have_count(0)
     page.locator("[data-p2m-alltasks] > summary").click()
@@ -2080,3 +2088,133 @@ def test_a_leafs_page_counts_the_proof_tasks_waiting(pages, site, records):
     state["fail"] = True
     page.clock.run_for(61_000)
     expect(line).to_be_hidden()
+
+
+def _many_trials(records, upto=20):
+    """The records with trials 9 to `upto` beside them, each finished and without tasks: more finished trials than the
+    list shows before its fold."""
+    rec = json.loads(json.dumps(records))
+    t7 = next(c for c in rec["campaigns"]["campaigns"] if c["id"] == "t7")
+    for n in range(9, upto + 1):
+        rec["campaigns"]["campaigns"].insert(0, dict(t7, id=f"t{n}", title=f"Trial {n}", status="finished", items=[],
+                                                      started_at="2026-11-19T08:00:00Z", ended_at="2026-11-19T20:00:00Z"))
+    return rec
+
+
+@pytest.mark.parametrize("width", (1280, 390))
+def test_the_older_trials_are_under_one_line_and_an_address_opens_it(pages, site, records, width):
+    """The trials list shows the trials not finished and the newest ten finished ones; the older ones are under one
+    line, closed, every row still in the page, and the All row stays in sight. The line opens on a click and for a
+    #trial-N address of a trial under it, which opens that trial too and draws its list, the reader's focus on its row.
+    A reader's open fold stays open over the minute's refresh. Nothing scrolls sideways."""
+    rec = _many_trials(records)
+    page = _page(pages, width=width, live=rec["tasks"], records={"campaigns": rec["campaigns"], "results": rec["results"]})
+    page.clock.install()
+    page.goto(site + PAGE)
+    box = page.locator("[data-p2m-trials][data-source=live]")
+    expect(box).to_be_visible()
+    lists = box.locator("[data-p2m-trial-lists]")
+    shown = [r.get_attribute("data-trial") for r in lists.locator(":scope > [data-trial]").all()]
+    assert shown == ["20", "19", "18", "17", "16", "15", "14", "13", "12", "11", "8"], shown    # trial 8 still runs
+    fold = lists.locator(":scope > details[data-p2m-trials-older]")
+    expect(fold).to_have_count(1)
+    assert fold.get_attribute("open") is None
+    expect(fold.locator(":scope > summary")).to_have_text("Trials 1 to 10")
+    older = [r.get_attribute("data-trial") for r in fold.locator(":scope > [data-trial]").all()]
+    assert older == ["10", "9", "7", "7p", "6", "6p", "5", "4", "3", "2", "1"], older
+    expect(fold.locator("#trial-3")).to_be_hidden()
+    expect(box.locator("[data-p2m-trials-all]")).to_be_visible()
+    fold.locator(":scope > summary").click()
+    expect(fold.locator("#trial-3")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth") <= width, "the page scrolls sideways"
+    # open, it stays open over the minute's refresh
+    page.clock.run_for(61_000)
+    expect(fold).to_have_attribute("open", "")
+    # an address of a trial under the line: the line and the trial open, its list is drawn, its row has the focus
+    for n in ("3", "7"):
+        page = _page(pages, width=width, live=rec["tasks"], records={"campaigns": rec["campaigns"], "results": rec["results"]})
+        page.goto(f"{site}{PAGE}#trial-{n}")
+        d = page.locator(f"[data-p2m-trials][data-source=live] details[data-p2m-trials-older] details#trial-{n}")
+        expect(page.locator("details[data-p2m-trials-older]")).to_have_attribute("open", "")
+        expect(d).to_have_attribute("open", "")
+        expect(d.locator("table.p2m-leaves tbody tr").first).to_be_visible()
+        expect(d.locator(":scope > summary")).to_be_in_viewport()
+        page.wait_for_function("n => document.activeElement?.matches('details > summary') && document.activeElement.parentElement.id === `trial-${n}`", arg=n)
+    # a link on the page to a trial under the line (as a theorem's page links its trial) does the same
+    page = _page(pages, width=width, live=rec["tasks"], records={"campaigns": rec["campaigns"], "results": rec["results"]})
+    page.goto(site + PAGE)
+    expect(page.locator("[data-p2m-trials][data-source=live]")).to_be_visible()
+    page.evaluate("location.hash = '#trial-2'")
+    expect(page.locator("details[data-p2m-trials-older]")).to_have_attribute("open", "")
+    expect(page.locator("details#trial-2")).to_have_attribute("open", "")
+
+
+def test_the_older_trials_fold_without_javascript(pages, site, records):
+    """Without JavaScript the build's list is as it is with it: with the build's few trials every row is listed and
+    there is no fold; the fold, when the build has one, is a details element, which needs no script."""
+    page = _page(pages, js=False)
+    page.goto(site + PAGE)
+    lists = page.locator("[data-p2m-trials] [data-p2m-trial-lists]")
+    finished = lists.locator("[data-p2m-trial]:not([data-status])").count()
+    assert finished <= 10, "the fixture's build has a fold: check it here"
+    expect(lists.locator("[data-p2m-trials-older]")).to_have_count(0)
+
+
+@pytest.mark.parametrize("width", (1280, 390))
+def test_working_on_now_is_a_table_per_trial_that_folds(pages, site, records, width):
+    """Each block of "Working on now" is a group that folds: its head names the trial and its tasks running and
+    waiting, and under it a table in the cells of a trial's own list (Leaf, Theorem, Now, Holes solved, Output tokens),
+    stacked at 390 px. A block with a task running is open, one without is closed while another has one; a block a
+    reader closed or opened stays so over the minute's refresh; a #leaf- address opens its block."""
+    rec = _two_open(records)
+    for t in rec["tasks"]["tasks"]:                       # trial 9: nothing running, five waiting
+        if t["labels"].get("trial") == "t9" and t["state"] == "leased":
+            t["state"] = "queued"
+    page = _page(pages, width=width, live=rec["tasks"], records={"campaigns": rec["campaigns"], "results": rec["results"]})
+    page.clock.install()
+    page.goto(site + PAGE)
+    now = page.locator("[data-p2m-now][data-source=live][data-trial='t8 t9']")
+    expect(now).to_be_visible()
+    b8, b9 = now.locator("details[data-now-trial=t8]"), now.locator("details[data-now-trial=t9]")
+    running = sum(t["labels"].get("trial") == "t8" and t["state"] == "leased" for t in rec["tasks"]["tasks"])
+    waiting = sum(t["labels"].get("trial") == "t8" and t["state"] == "queued" for t in rec["tasks"]["tasks"])
+    assert running > 0
+    expect(b8.locator("[data-now-count]")).to_have_text(f"{running} task{'' if running == 1 else 's'} running" + (f", {waiting} waiting" if waiting else ""))
+    expect(b9.locator("[data-now-count]")).to_have_text("5 tasks waiting")
+    expect(b8).to_have_attribute("open", "")
+    assert b9.get_attribute("open") is None
+    # the table: a trial's own list's, with these columns
+    table = b8.locator("table.p2m-table.p2m-leaves")
+    if width > 640:
+        assert [h.inner_text().lower() for h in table.locator("thead th").all()] == ["leaf", "theorem", "now", "holes solved", "output tokens"]
+    else:
+        expect(table.locator("thead")).to_be_hidden()
+    rows = table.locator("tbody tr[data-current-leaf]")
+    expect(rows).to_have_count(6)
+    for tr in rows.all():
+        expect(tr.locator(":scope > th.leaf")).to_have_text(re.compile(r"^p2m-[0-9a-f]{6}"))
+        expect(tr.locator(":scope > td.thm")).to_be_visible()
+        expect(tr.locator(":scope > td[data-cell=now] [data-leaf-summary]")).to_be_visible()
+    box = table.bounding_box()
+    wrap = b8.locator(".p2m-wrap")
+    assert wrap.evaluate("w => w.scrollWidth <= w.clientWidth"), "the table is wider than its box"
+    if width <= 640:     # stacked: each cell under the one before, the full width
+        first = rows.first
+        ys = [first.locator(f":scope > {c}").bounding_box()["y"] for c in ("th", "td.thm", "td[data-cell=now]")]
+        assert ys == sorted(ys) and len(set(ys)) == 3, ys
+    assert box["x"] + box["width"] <= width and page.evaluate("document.documentElement.scrollWidth") <= width, "the page scrolls sideways"
+    # the reader's choice stays over the minute's refresh
+    b8.locator(":scope > summary").click()
+    b9.locator(":scope > summary").click()
+    assert b8.get_attribute("open") is None
+    expect(b9).to_have_attribute("open", "")
+    expect(b9.locator("tbody tr[data-current-leaf]")).to_have_count(6)
+    page.clock.run_for(61_000)
+    expect(now.locator("[data-now-asof]")).to_be_visible()
+    assert now.locator("details[data-now-trial=t8]").get_attribute("open") is None
+    expect(now.locator("details[data-now-trial=t9]")).to_have_attribute("open", "")
+    # an address of a leaf in a closed block opens the block
+    leaf = rows.first.get_attribute("data-leaf-id")
+    page.evaluate("id => { location.hash = `#leaf-${id}`; }", leaf)
+    expect(now.locator("details[data-now-trial=t8]")).to_have_attribute("open", "")
+    expect(now.locator(f"details[data-now-trial=t8] #leaf-{leaf}")).to_have_class(re.compile(r"\btarget\b"))

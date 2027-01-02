@@ -88,6 +88,22 @@
 .p2m-table .sub { display: block; margin-top: 0.15rem; font-size: 0.8rem; overflow-wrap: anywhere; }
 .p2m-table .proved, .p2m-table .verdict-accepted { font-weight: 600; color: var(--sl-color-accent-high); }
 .p2m-table .unscored { font-style: italic; color: var(--sl-color-gray-3); }
+/* A trial's leaves (and "Working on now"'s): six columns in the page's text column, which is about 38 rem wide beside
+   the two side bars, so the table fits its box: the theorem's column gives way (its Lean name breaks anywhere), a
+   column's head may wrap, and no cell but the leaf's id and a number keeps its words on one line.
+   The theorem's column takes the width the others leave (they keep what their words need), and is the widest: the
+   title in the text's own weight, at most two lines; the Lean name under it small, on one line, cut with an ellipsis. */
+.p2m-leaves td.thm { width: 100%; min-width: 7rem; max-width: 0; }
+.p2m-leaves .thm-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--sl-color-white); }
+.p2m-leaves .thm .thm-lean { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; overflow-wrap: normal; font: 0.75rem var(--font-mono, monospace); color: var(--sl-color-gray-3); }
+.p2m-leaves .thm .thm-lean:first-child { font-size: 0.82rem; color: var(--sl-color-accent-high); }
+.p2m-leaves .thm a.thm-lean:is(:hover, :focus-visible) { color: var(--sl-color-accent-high); }
+.p2m-leaves td.result { min-width: 7rem; }
+.p2m-leaves td[data-label='Kind'] { min-width: 4.5rem; }
+.p2m-leaves thead :is(th, th.num) { white-space: normal; vertical-align: bottom; }
+.p2m-leaves :is(th, td) { padding-right: 0.6rem; }
+.p2m-leaves td[data-cell='tokens'] { white-space: normal; }
+.p2m-leaves td[data-cell='tokens'] .tok { white-space: nowrap; }
 
 .p2m-score { font-size: 0.85rem; }
 .p2m-score thead th { white-space: normal; vertical-align: bottom; }
@@ -142,7 +158,7 @@
 /* The trials: one row per trial, newest first; a trial's row opens to its list. On a wide screen a head names the
    columns and each cell's unit is for screen readers only; on a phone the head goes and the units show. */
 .p2m-trials { margin-top: 1rem; }
-.p2m-trow { display: grid; grid-template-columns: 1rem 6.5rem 5.25rem 4.5rem minmax(6rem, 1fr) 3.25rem 4.25rem 5.5rem; gap: 0.2rem 0.6rem; align-items: baseline; margin: 0; padding: 0.5rem 0; font-size: 0.9rem; font-variant-numeric: tabular-nums; color: var(--sl-color-gray-2); }
+.p2m-trow { display: grid; grid-template-columns: 1rem 6.5rem 5rem 4.5rem minmax(5rem, 1fr) 3.25rem 4.25rem 5rem; gap: 0.2rem 0.6rem; align-items: baseline; margin: 0; padding: 0.5rem 0; font-size: 0.9rem; font-variant-numeric: tabular-nums; color: var(--sl-color-gray-2); }
 .p2m-trow > .tr-name { grid-column: 2; font-weight: 700; color: var(--sl-color-white); }
 .p2m-trow > :is(.tr-leaves, .tr-accepted, .tr-per-proof, .tr-trials) { text-align: right; }
 .p2m-trow .tr-run { font-size: 0.75rem; font-weight: 600; color: var(--sl-color-accent-high); }
@@ -151,7 +167,7 @@
 .p2m-thead { padding: 0 0 0.3rem; border-bottom: 1px solid var(--sl-color-gray-5); font-size: 0.72rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--sl-color-gray-3); }
 .p2m-thead > .tr-name { font-weight: 600; color: var(--sl-color-gray-3); }
 .p2m-thead > :nth-child(n + 4) { text-align: right; }
-.p2m-trial, .p2m-trial-rows > .p2m-trow { border-bottom: 1px solid var(--sl-color-gray-5); }
+.p2m-trial, .p2m-trial-rows > .p2m-trow, .p2m-trials-older > .p2m-trow { border-bottom: 1px solid var(--sl-color-gray-5); }
 .p2m-trial > summary { cursor: pointer; list-style: none; }
 .p2m-trial > summary::-webkit-details-marker { display: none; }
 .p2m-trial > summary::before { content: '▸'; grid-column: 1; grid-row: 1; color: var(--sl-color-accent-high); }
@@ -160,6 +176,12 @@
 .p2m-trial > summary:focus-visible { outline: 2px solid var(--sl-color-accent); outline-offset: 2px; }
 .p2m-trial > :not(summary) { margin-left: 1.6rem; }
 .p2m-trial > :last-child { margin-bottom: 1rem; }
+/* The older trials under one line, closed until a reader opens it (or an address names a trial in it). */
+.p2m-trials-older { border-bottom: 1px solid var(--sl-color-gray-5); }
+.p2m-trials-older > summary { padding: 0.5rem 0; cursor: pointer; font-size: 0.9rem; font-weight: 600; color: var(--sl-color-accent-high); }
+.p2m-trials-older > summary:focus-visible { outline: 2px solid var(--sl-color-accent); outline-offset: 2px; }
+.p2m-trials-older[open] > summary { border-bottom: 1px solid var(--sl-color-gray-5); }
+.p2m-trials-older > :last-child { border-bottom: 0; }
 .p2m-tprobe { font-size: 0.82rem; color: var(--sl-color-gray-3); }
 .p2m-tprobe > .tr-name { font-weight: 600; color: var(--sl-color-gray-2); }
 .p2m-tprobe > .tr-wide { grid-column: 4 / -1; }
@@ -191,7 +213,7 @@ main .caps { font-size: 0.85rem; }
 .p2m-now .now-trial + .now-trial { margin-top: 1.1rem; padding-top: 1rem; border-top: 1px solid var(--sl-color-gray-5); }
 .p2m-now [data-now-leaves] { margin: 0.75rem 0 0; padding: 0; list-style: none; }
 .p2m-now [data-now-leaves] > li + li { margin-top: 0.9rem; }
-.p2m-now li:target, .p2m-now li.target { outline: 2px solid var(--sl-color-accent); outline-offset: 0.3rem; border-radius: 0.2rem; }
+.p2m-now :is(li, tr):target, .p2m-now :is(li, tr).target { outline: 2px solid var(--sl-color-accent); outline-offset: 0.3rem; border-radius: 0.2rem; }
 .p2m-now .leaf { font: 700 0.9rem var(--font-mono, monospace); margin-right: 0.4rem; color: var(--sl-color-white); }
 .p2m-now .alias { margin-right: 0.5rem; font-size: 0.8rem; color: var(--sl-color-gray-3); cursor: help; }
 .p2m-now .thm-name { font: 0.82rem var(--font-mono, monospace); overflow-wrap: anywhere; color: var(--sl-color-accent-high); }
@@ -227,9 +249,24 @@ main .caps { font-size: 0.85rem; }
 .p2m-now .now-more-leaves button:hover { color: var(--sl-color-white); }
 .p2m-now .now-more-leaves button:focus-visible { outline: 2px solid var(--sl-color-accent); outline-offset: 2px; }
 .p2m-now .now-more { margin: 0 0 0.75rem 1.6rem; }
-/* One line per leaf (2026-11-29): no marker, not a button; the leaf's id links to its page. */
-.p2m-now .now-line { margin: 0; cursor: auto; }
-.p2m-now .now-line::before { content: '·'; color: var(--sl-color-gray-4); }
+/* On the prove2me page a block is a group that folds: its head (the trial, and its tasks running and waiting), and
+   its leaves as a table in the cells of a trial's own list (.p2m-table .p2m-leaves), which stacks on a phone as that
+   list does. The leaf's id links to its page. */
+.p2m-now .now-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.9rem; cursor: pointer; }
+.p2m-now .now-sum::marker { color: var(--sl-color-accent-high); }
+.p2m-now .now-sum:focus-visible { outline: 2px solid var(--sl-color-accent); outline-offset: 2px; }
+.p2m-now .now-sum .head { flex: 1 1 auto; }
+.p2m-now .now-sum:hover .head { color: var(--sl-color-accent-high); }
+.p2m-now .now-count { font-size: 0.85rem; font-variant-numeric: tabular-nums; color: var(--sl-color-gray-2); }
+.p2m-now details.now-trial > .p2m-wrap { margin-top: 0.5rem; }
+.p2m-now-table th.leaf { margin: 0; font: inherit; font-weight: 600; }
+.p2m-now-table .state { display: inline; font-size: inherit; font-weight: 500; }
+.p2m-now-table :is(th, td) { vertical-align: top; }
+.p2m-now-table td.result { min-width: 7.5rem; }
+.p2m-now-table td[data-cell='tokens'] { min-width: 5rem; white-space: normal; color: var(--sl-color-gray-2); }
+.p2m-now-table td[data-cell='tokens'] .of { white-space: nowrap; }
+.p2m-now-table :is([data-now-holes], [data-now-output]) .u { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.p2m-now-table .now-more-leaves td { padding: 0.45rem 0; border-bottom: 0; }
 .p2m-now .now-line .leaf a, .p2m-leaves th a[data-leaf-link], .p2m-table th a[data-leaf-link] { color: var(--sl-color-accent-high); }
 .p2m-now .now-id { margin: 0 !important; }
 @media (max-width: 40rem) {
@@ -297,8 +334,14 @@ main .caps { font-size: 0.85rem; }
 	.p2m-table :is(th, td) { padding: 0; border: 0; }
 	.p2m-table .num { text-align: left; }
 	.p2m-table .thm { min-width: 0; }
+	.p2m-leaves td.thm { width: auto; min-width: 0; max-width: none; }
 	.p2m-table td[data-label]::before { content: attr(data-label) ': '; color: var(--sl-color-gray-3); font-weight: 400; }
 	.p2m-leaves td[data-cell='tokens'] > .sub:only-child { display: inline; }
+	.p2m-now-table td:empty { display: none; }
+	.p2m-now-table td[data-cell='tokens'] { min-width: 0; }
+	.p2m-now-table :is([data-now-holes], [data-now-output]) .u { position: static; width: auto; height: auto; clip-path: none; }
+	.p2m-now-table td[data-cell='holes']::before { content: none; }
+	.p2m-now-table tbody tr.now-more-leaves { border-bottom: 0; }
 	.p2m-table tfoot td:empty { display: none; }
 	.p2m-lt thead { display: block; }
 	.p2m-lt thead tr { display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; padding: 0 0 0.5rem; }
