@@ -46,3 +46,12 @@ test('the gateway\'s own answers give a line', () => {
 	assert.match(v.text, /2 nodes are online\.$/);
 	assert.match(NEEDED_TASKS_URL, /state=queued,leased/);
 });
+
+test('the short line of a leaf\'s page: the proof tasks waiting, in the same counts', () => {
+	assert.equal(neededView(tasks(['queued', 'queued', 'leased']), stats(12))!.waiting, '2 proof tasks are waiting for a free GPU.');
+	assert.equal(neededView(tasks(['queued']))!.waiting, '1 proof task is waiting for a free GPU.');
+	assert.equal(neededView(tasks(['leased', 'leased']))!.waiting, 'No proof task is waiting right now; 2 are running. The next trial needs GPUs again.');
+	assert.equal(neededView(tasks(['leased']))!.waiting, 'No proof task is waiting right now; 1 is running. The next trial needs GPUs again.');
+	assert.equal(neededView(tasks([]))!.waiting, 'No proof task is waiting right now. The next trial needs GPUs again.');
+	assert.equal(neededView(tasks(['queued', 'leased', 'queued'], 'cursor'))!.waiting, '3 or more proof tasks are waiting or running.');
+});

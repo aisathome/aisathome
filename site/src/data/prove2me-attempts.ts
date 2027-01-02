@@ -33,6 +33,7 @@ import { kindOf } from './prove2me-outcomes';
 import { leafPlanHTML } from './prove2me-outlines';
 import { servedSummaryHTML } from './prove2me-proof';
 import { taskLabel } from './prove2me-tasks';
+import { factRow, factsBoxHTML, type FactsMore } from './prove2me-theorems';
 import { TOKENS_NOTE, tokCount } from './prove2me-trials';
 import { shortTime } from './task-table';
 
@@ -256,20 +257,25 @@ export function leafStatusHTML(v: AttemptsView, at?: string | null): string {
 	return state(v.state, v.state, words) + count;
 }
 
-/** The facts of a leaf without an accepted proof (the dl's children), in the proof page's box: its state, the attempts
- * and where they ran, what they took, and the leaf's id. */
-export function leafFactsHTML(v: AttemptsView, leaf: { id: string; alias?: string }): string {
-	const row = (key: string, label: string, value: string) => `<div data-fact="${key}"><dt>${esc(label)}</dt><dd>${value}</dd></div>`;
+/** The box of a leaf without an accepted proof, in the proof page's two parts (prove2me-theorems.ts factsBoxHTML): what
+ * its attempts took so far, then its state, the attempts and where they ran, and the leaf's id. */
+export function leafFactsHTML(v: AttemptsView, leaf: { id: string; alias?: string }, more: FactsMore = {}): string {
 	const runs = [...new Map(v.groups.map((g) => [g.run.campaign, g.run])).values()];
 	const going = v.state === 'running';
-	return [
-		row('state', 'State', esc(attemptsSummary(v).lead.replace(/\.$/, ''))),
-		row('attempts', 'Attempts', v.attempts ? String(v.attempts) : 'None yet'),
-		...(runs.length ? [row('trial', v.now.length && !v.attempts ? 'Listed in' : 'Tried in', runs.map((r) => `<a href="${esc(r.href)}">${esc(r.label)}</a>`).join(', '))] : []),
-		row('output', 'Output tokens', v.attempts ? `${esc(tokCount(v.output))}${going ? ' so far' : ''}` : '–'),
-		...(v.attempts ? [row('prompt', 'Prompt tokens', esc(tokCount(v.prompt)))] : []),
-		row('leaf', 'Leaf', `<code>${esc(leaf.id)}</code>${leaf.alias && leaf.alias !== leaf.id ? ` (${esc(leaf.alias)} in the trials)` : ''}`),
-	].join('');
+	return factsBoxHTML(
+		{
+			title: 'What it took so far',
+			output: v.attempts ? `${esc(tokCount(v.output))}${going ? ' so far' : ''}` : '–',
+			prompt: v.attempts ? esc(tokCount(v.prompt)) : null,
+		},
+		[
+			factRow('state', 'State', esc(attemptsSummary(v).lead.replace(/\.$/, ''))),
+			factRow('attempts', 'Attempts', v.attempts ? String(v.attempts) : 'None yet'),
+			...(runs.length ? [factRow('trial', v.now.length && !v.attempts ? 'Listed in' : 'Tried in', runs.map((r) => `<a href="${esc(r.href)}">${esc(r.label)}</a>`).join(', '))] : []),
+		],
+		leaf,
+		more,
+	);
 }
 
 /** Under "The proof" on a leaf without an accepted proof (the paragraph's text): there is none yet, and what happens

@@ -105,8 +105,9 @@ export interface TheoremsView {
 	costs: {
 		/** The median and 90th percentile of a proof's own model hours (MEDIAN_FROM on); null with no proof. `n` of the
 		 * `of` proofs: those closed by reuse (`reused`: no run, so no cost of their own), those of trials before
-		 * MEDIAN_FROM (`early`, their trials) and those without a recorded run (`noRun`) are left out. */
-		median: { value: number; p90: number; n: number; of: number; reused: number; early: { n: number; trials: number[] }; noRun: number; from: number; to: number } | null;
+		 * MEDIAN_FROM (`early`, their trials) and those without a recorded run (`noRun`) are left out.
+		 * `output`: the median of the same proofs' output tokens (null when none has a count). */
+		median: { value: number; p90: number; output: number | null; n: number; of: number; reused: number; early: { n: number; trials: number[] }; noRun: number; from: number; to: number } | null;
 		/** All-in from SELECTED_FROM on: every model hour of those trials over their accepted proofs. */
 		recent: CostLine;
 		/** All-in over every trial and outline probe round. */
@@ -157,6 +158,7 @@ export function theoremsView(h: History, live: Records | null): TheoremsView {
 
 	const counted = proofs.filter((t) => t.trial >= MEDIAN_FROM && t.hours !== null);
 	const own = counted.map((t) => t.hours!).sort((a, b) => a - b);
+	const ownOutput = counted.filter((t) => t.output !== null && Number.isFinite(t.output)).map((t) => t.output!).sort((a, b) => a - b);
 	const ownTrials = counted.map((t) => t.trial);
 	const early = proofs.filter((t) => t.trial < MEDIAN_FROM);
 	const line = (from: number): CostLine => {
@@ -186,7 +188,7 @@ export function theoremsView(h: History, live: Records | null): TheoremsView {
 		costs: {
 			median: own.length
 				? {
-						value: quantile(own, 0.5), p90: quantile(own, 0.9), n: own.length, of: theorems.length, reused: theorems.length - proofs.length,
+						value: quantile(own, 0.5), p90: quantile(own, 0.9), output: ownOutput.length ? quantile(ownOutput, 0.5) : null, n: own.length, of: theorems.length, reused: theorems.length - proofs.length,
 						early: { n: early.length, trials: [...new Set(early.map((t) => t.trial))].sort((a, b) => a - b) },
 						noRun: proofs.length - own.length - early.length, from: Math.min(...ownTrials), to: Math.max(...ownTrials),
 					}
@@ -507,20 +509,59 @@ export const trialBarRowsHTML = (bars: TrialBar[]) =>
 
 // ---- one theorem's page
 
-/** The facts of one accepted leaf (the dl's children). */
-export function theoremFactsHTML(t: TheoremRow): string {
-	const at = t.verdict_at ?? t.submitted_at;
-	const row = (key: string, label: string, value: string) => `<div data-fact="${key}"><dt>${esc(label)}</dt><dd>${value}</dd></div>`;
-	return [
-		row('accepted', 'Accepted by prove2me', `<time datetime="${esc(at)}">${esc(day(at))}, ${esc(hhmm(at))}</time>`),
-		row('kind', 'Proof', t.kind === 'reuse' ? 'Closed by reuse of a theorem already proved on prove2me' : 'Written by the model, checked by Lean, accepted by prove2me'),
-		row('trial', 'Trial', `<a href="/science/prove2me/#trial-${t.trial}">Trial ${t.trial}</a>`),
-		row('output', 'Output tokens', t.kind === 'reuse' ? '– (no run: closed by reuse)' : t.output === null ? '–' : `${t.exact ? '' : '≥ '}${esc(tokCount(t.output))}`),
-		...(t.prompt === null ? [] : [row('prompt', 'Prompt tokens', esc(tokCount(t.prompt)))]),
-		...(t.kind === 'reuse' || t.hours === null || !(t.hours > 0) ? [] : [row('hours', 'GPU time', `about ${esc(gpuH(t.hours))} GPU-hours on the nodes that served it`)]),
-		row('leaf', 'Leaf', `<code>${esc(t.leaf)}</code>${t.alias ? ` (${esc(t.alias)} in the trials)` : ''}`),
-	].join('');
+/** What a leaf's box adds to the leaf's own numbers: the median proof's output tokens (TheoremsView costs.median),
+ * which attempt proved it, and prove2me's tags as words (prove2me-statements.ts topics). */
+export interface FactsMore {
+	median?: number | null;
+	attempts?: number | null;
+	topics?: readonly string[];
 }
+
+export const factRow = (key: string, label: string, value: string) => `<div data-fact="${key}"><dt>${esc(label)}</dt><dd>${value}</dd></div>`;
+
+/** The box of a leaf's page (the children of [data-th-facts]), the same two parts on both kinds of leaf. "What it
+ * cost": output tokens as the figure, prompt tokens second, the median proof's output tokens to set them against, and
+ * GPU-hours as one small line. "Record": the rows given, then the leaf's id and its topics. Every value escaped by the
+ * caller or here. */
+export function factsBoxHTML(cost: { output: string; prompt: string | null; hours?: number | null; title?: string }, record: string[], leaf: { id: string; alias?: string }, more: FactsMore = {}): string {
+	const median = more.median !== null && more.median !== undefined && Number.isFinite(more.median) ? more.median : null;
+	const topics = more.topics ?? [];
+	return (
+		`<h3 class="th-box-h">${esc(cost.title ?? 'What it cost')}</h3>` +
+		`<dl class="th-cost">${factRow('output', 'Output tokens', cost.output)}${cost.prompt === null ? '' : factRow('prompt', 'Prompt tokens', cost.prompt)}</dl>` +
+		(median === null ? '' : `<p class="th-cost-line" data-fact="median">The median proof took ${esc(tokCount(median))} output tokens.</p>`) +
+		(cost.hours && cost.hours > 0 ? `<p class="th-cost-line th-cost-small" data-fact="hours">About ${esc(gpuH(cost.hours))} GPU-hours on the nodes that served it.</p>` : '') +
+		`<h3 class="th-box-h">Record</h3>` +
+		`<dl class="th-record">${record.join('')}` +
+		factRow('leaf', 'Leaf', `<code>${esc(leaf.id)}</code>${leaf.alias && leaf.alias !== leaf.id ? ` (${esc(leaf.alias)} in the trials)` : ''}`) +
+		(topics.length ? factRow('topics', 'Topics', esc(topics.join(', '))) : '') +
+		`</dl>`
+	);
+}
+
+/** The box of one accepted leaf: what its proof cost and its record (factsBoxHTML). */
+export function theoremFactsHTML(t: TheoremRow, more: FactsMore = {}): string {
+	const at = t.verdict_at ?? t.submitted_at;
+	const reuse = t.kind === 'reuse';
+	const trial = `<a href="/science/prove2me/#trial-${t.trial}">${more.attempts ? 'trial' : 'Trial'} ${t.trial}</a>`;
+	return factsBoxHTML(
+		{
+			output: reuse ? '– (no run: closed by reuse)' : t.output === null ? '–' : `${t.exact ? '' : '≥ '}${esc(tokCount(t.output))}`,
+			prompt: t.prompt === null ? null : esc(tokCount(t.prompt)),
+			hours: reuse ? null : t.hours,
+		},
+		[
+			factRow('accepted', 'Accepted', `<time datetime="${esc(at)}">${esc(day(at))}, ${esc(hhmm(at))}</time>`),
+			...(reuse ? [factRow('kind', 'Proof', 'Closed by reuse of a theorem already proved on prove2me')] : []),
+			more.attempts && !reuse ? factRow('attempts', 'Attempts', `${more.attempts}, in ${trial}`) : factRow('trial', 'Trial', trial),
+		],
+		{ id: t.leaf, alias: t.alias },
+		reuse ? { ...more, median: null } : more,
+	);
+}
+
+/** The heading of a leaf page's call to contribute: to help prove this one on the page of a leaf still open. */
+export const helpHead = (open = false) => (open ? 'Help prove this one' : 'Help prove the next one');
 
 /** Where a theorem's page sits, for its visible breadcrumbs and their JSON-LD (theorems-jsonld.ts): Science, prove2me,
  * the proved theorems, the theorem. */
@@ -594,7 +635,7 @@ export function theoremsJSON(v: TheoremsView, site: string, model: string) {
 		source: v.source === 'live' ? 'gateway' : 'build',
 		definitions: {
 			gpu_hours: 'The time the model spent generating, summed over a run’s tasks (model minutes / 60). Lean checks and runner time are not counted; tasks cancelled before they finished are missing from the counts.',
-			median: `The median of each accepted proof’s own model hours (the leaf’s tasks in the trial that proved it), trial ${MEDIAN_FROM} on. A proof that closes its leaf by reuse has no run and is not in it.`,
+			median: `The median of each accepted proof’s own model hours (the leaf’s tasks in the trial that proved it), trial ${MEDIAN_FROM} on; "output" is the median of the same proofs’ output tokens. A proof that closes its leaf by reuse has no run and is not in it.`,
 			all_in: 'Every model hour of the trials in range (failed leaves, calibration leaves and outline probes included) over the proofs accepted from them, those by reuse included.',
 			selection: `From trial ${SELECTED_FROM} on, the trials ran only leaves judged easy or moderate.`,
 			reuse: 'A leaf closed by reuse: it has the same statement as a theorem already proved on prove2me, is a part of it or follows by importing it; our submission pointed to that theorem and prove2me accepted it. Counted as a proof (kind "reuse" in the list); it has no run, so no cost of its own.',

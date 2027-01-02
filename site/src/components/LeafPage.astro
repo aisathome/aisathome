@@ -3,11 +3,13 @@
 // both kinds of leaf: one prove2me accepted a proof of (`t`: its proof page, with its own share card,
 // theorems/<leaf>/og.png, and JSON, theorems/<leaf>.json) and one tried or queued that it has not. Both have the same
 // parts in the same order: breadcrumbs, a status line in plain words (proved and accepted, closed by reuse, being
-// worked on now, queued, not proved yet), the call to contribute, "Statement", "The proof" with the facts box, "Every
-// attempt on this leaf" and the links onward.
-// "Statement": the theorem as prove2me states it, from the statements' snapshot (prove2me-statements.ts: the Lean
-// statement, the plain-language one, the source paper and prove2me's tags); a theorem the snapshot lacks links its
-// statement on prove2me. "Every attempt on this leaf": every trial's work on the leaf, oldest first, each with its
+// worked on now, queued, not proved yet), the box (what it cost in output tokens, and its record) beside the call to
+// contribute, which opens with the proof's own output tokens in one sentence (a proof page with a recorded run) and has
+// the proof tasks waiting now (scripts/leaf-waiting.ts, the line of /node/'s NodeNeeded.astro), "In plain words", "The statement in Lean", "The
+// proof", "Every attempt on this leaf" and the links onward.
+// The statement is the theorem as prove2me states it, from the statements' snapshot (prove2me-statements.ts: the Lean
+// statement, the plain-language one, the source paper and prove2me's tags); a theorem the snapshot lacks says so and
+// links its statement on prove2me. Nothing is written or generated here. "Every attempt on this leaf": every trial's work on the leaf, oldest first, each with its
 // outlines, what became of every hole, and its tasks in the order they finished (prove2me-attempts.ts); the tasks are
 // listed there and nowhere else. The browser adds who served each task.
 // A leaf without an accepted proof is kept out of search engines' indexes and the sitemap (noindex; astro.config.mjs
@@ -18,7 +20,7 @@
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { p2m } from '../data/prove2me';
 import { day, hhmm } from '../data/prove2me-current';
-import { THEOREMS_PATH, ctaHTML, headTitle, headTitles, nameOf, namespaceOf, pageDescription, shortName, theoremCrumbs, theoremFactsHTML, theoremNeighbours, theoremPath, theoremReuseHTML, updatedText, type TheoremRow } from '../data/prove2me-theorems';
+import { THEOREMS_PATH, CONTRIBUTE, ctaCost, headTitle, helpHead, headTitles, nameOf, namespaceOf, pageDescription, shortName, theoremCrumbs, theoremFactsHTML, theoremNeighbours, theoremPath, theoremReuseHTML, updatedText, type TheoremRow } from '../data/prove2me-theorems';
 import { arxivURL, paperName, plainHTML, statementFor, topics } from '../data/prove2me-statements';
 import { buildTheorems } from '../data/prove2me-theorems-build';
 import { attemptsHTML, attemptsSummary, attemptsView, leafFactsHTML, leafStatusHTML, noProofText, openCta } from '../data/prove2me-attempts';
@@ -58,9 +60,11 @@ const attemptsBody = attemptsHTML(attempts, (x) => finishedAt.get(x));
 const summary = attemptsSummary(attempts);
 // what the page's script needs: a proof page's to refresh its facts (theorems-live.ts), the other's to draw its runs
 // again from the gateway's records (leaf-live.ts; no outlines or tasks: those are in the page)
+const tags = topics(s);
+const more = { median: view.costs.median?.output ?? null, attempts: attempts.proved?.n ?? null, topics: tags };
 const known = t
-	? { history, pages: pages.map((x) => x.leaf), leaf }
-	: { leaf, alias, src: page.knownFile.path, runs: runs.map(({ detail: _detail, plan: _plan, ...r }) => r) };
+	? { history, pages: pages.map((x) => x.leaf), leaf, more: { attempts: more.attempts, topics: tags } }
+	: { leaf, alias, topics: tags, src: page.knownFile.path, runs: runs.map(({ detail: _detail, plan: _plan, ...r }) => r) };
 const title = t
 	? (headTitles(pages, (x) => paperName(statementFor(x))).get(leaf) ?? headTitle(t, false, paper))
 	: `${name} (${leaf}) - prove2me leaf - AIs@home`.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -78,10 +82,11 @@ const crumbs = t ? theoremCrumbs(t) : [{ name: 'Science', path: '/science/' }, {
 const ns = namespaceOf(id);
 const near = t ? theoremNeighbours(pages, leaf) : null;
 const leanLines = s ? s.lean.split('\n').length : 0;
-const tags = topics(s);
 // the trials and benches the leaf is or was in, newest first, for the links onward
 const places = [...new Map(runs.map((r) => [r.href, r])).values()].reverse();
 const updated = t ? view.updated : page.rec.updated;
+// the call to contribute's own sentence on a proof page: what this proof took (none for a reuse or without a count)
+const proofCost = t ? ctaCost(t) : null;
 ---
 
 <StarlightPage
@@ -102,7 +107,8 @@ const updated = t ? view.updated : page.rec.updated;
 		description,
 	}}
 	headings={[
-		{ depth: 2, slug: 'statement', text: 'Statement' },
+		{ depth: 2, slug: 'plain', text: 'In plain words' },
+		{ depth: 2, slug: 'statement', text: 'The statement in Lean' },
 		{ depth: 2, slug: 'proof', text: 'The proof' },
 		{ depth: 2, slug: 'attempts', text: 'Every attempt on this leaf' },
 		{ depth: 2, slug: 'more', text: t ? 'More proved theorems' : 'More from prove2me' },
@@ -122,7 +128,6 @@ const updated = t ? view.updated : page.rec.updated;
 			<p class="th-kicker" data-th-status data-lf-status data-source="build" set:html={leafStatusHTML(attempts)} />
 		)
 	}
-	<aside class="th-cta not-content" data-th-cta data-source="build" set:html={t ? ctaHTML(t) : ctaHTML(undefined, openCta(attempts))} />
 	<p class="th-updated" data-th-updated data-source="build">{t ? updatedText(view, 'build') : `As of the site’s build, ${day(updated)}, ${hhmm(updated)}.`}</p>
 	{/* until the browser's first read of the gateway, in place of the line above (styles/theorems.css) */}
 	<p class="th-updated th-pending" data-th-pending role="status" set:html={builtLabelHTML(updated)} />
@@ -134,17 +139,49 @@ const updated = t ? view.updated : page.rec.updated;
 		)
 	}
 
-	<h2 id="statement">Statement</h2>
+	{/* the box and the call to contribute; the browser draws the box again (theorems-live.ts, leaf-live.ts) */}
+	<div class="th-top not-content">
+		<div class="th-box" data-th-facts data-source="build" set:html={t ? theoremFactsHTML(t, more) : leafFactsHTML(attempts, { id: leaf, alias }, more)} />
+		<aside class="th-cta th-help" data-th-cta aria-labelledby="th-help">
+			<h3 class="th-box-h" id="th-help" data-th-cta-head>{helpHead(!t && openCta(attempts).proved !== true)}</h3>
+			{proofCost && <p class="th-cta-hours" data-th-cta-cost>{proofCost}</p>}
+			<p class="th-waiting" data-th-waiting hidden />
+			<p class="th-cta-go">
+				<a href={CONTRIBUTE.url} data-th-contribute>{CONTRIBUTE.label}</a> <span class="th-cta-req">{CONTRIBUTE.requirement}</span>
+			</p>
+		</aside>
+	</div>
+	<p class="th-note" data-th-note>
+		The tokens are those of the leaf’s own tasks in {t ? 'the trial that proved it' : 'the attempts counted'}. {TOKENS_NOTE} The median is
+		over the accepted proofs’ own tasks. What the proofs cost across all trials, failed leaves included, is on the{' '}
+		<a href={THEOREMS_PATH + '#cost'}>list of proved theorems</a>.
+	</p>
+
+	<h2 id="plain">In plain words</h2>
+	{
+		s?.plain ? (
+			<div class="th-plain not-content" data-th-plain set:html={plainHTML(s.plain)} />
+		) : (
+			<p class="th-absent" data-th-plain="none">
+				This leaf has no statement in plain words here yet. {s ? 'The Lean statement below is the exact one.' : 'Its statement is on prove2me.'}
+			</p>
+		)
+	}
+	<p class="th-context">
+		{(paper || s?.arxiv) && (
+			<span data-th-paper>
+				From {paper ? <cite>{paper}</cite> : 'a paper'}
+				{s?.arxiv && <Fragment>{' '}(<a href={arxivURL(s.arxiv)}>arXiv:{s.arxiv}</a>)</Fragment>}.{' '}
+			</span>
+		)}
+		This is a leaf of prove2me: one piece of a theorem from a research paper, stated in Lean 4 by a prove2me user, not by AIs@home. It
+		is one step toward the paper’s result, not the result itself.
+	</p>
+
+	<h2 id="statement">The statement in Lean</h2>
 	{
 		s ? (
 			<div class="th-statement not-content" data-th-statement>
-				{(paper || s.arxiv) && (
-					<p class="th-source" data-th-paper>
-						From {paper ? <cite>{paper}</cite> : 'a paper'}
-						{s.arxiv && <Fragment>{' '}(<a href={arxivURL(s.arxiv)}>arXiv:{s.arxiv}</a>)</Fragment>}.
-					</p>
-				)}
-				{s.plain && <div class="th-plain" data-th-plain set:html={plainHTML(s.plain)} />}
 				{
 					leanLines > 24 ? (
 						<details class="th-lean-box">
@@ -155,28 +192,20 @@ const updated = t ? view.updated : page.rec.updated;
 						<pre class="th-lean" data-th-lean><code>{s.lean}</code></pre>
 					)
 				}
-				{tags.length > 0 && <p class="th-tags" data-th-tags>Topics on prove2me: {tags.join(', ')}.</p>}
 				<p class="th-note">
 					The statement as prove2me states it, comments left out, by its prove2me author under the Apache License 2.0; its
 					definitions and imports are on prove2me. <a href={id.url} data-statement>Statement on prove2me →</a>
 				</p>
 			</div>
 		) : (
-			<div class="th-statement not-content">
+			<div class="th-statement th-statement-none not-content">
 				<p>
-					<code>{id.theorem || leaf}</code>
-				</p>
-				<p>
-					A plain-English statement is not written yet.{' '}
+					Its Lean name is <code>{id.theorem || leaf}</code>. The Lean text of the statement is not on this page yet.{' '}
 					{id.url ? <a href={id.url} data-statement>Statement on prove2me →</a> : 'The statement is on prove2me.'}
 				</p>
 			</div>
 		)
 	}
-	<p>
-		This is a leaf of prove2me: one piece of a theorem from a research paper, stated in Lean 4 by a prove2me user, not by AIs@home. It
-		is one step toward the paper’s result, not the result itself.
-	</p>
 
 	<h2 id="proof">The proof</h2>
 	{
@@ -195,17 +224,11 @@ const updated = t ? view.updated : page.rec.updated;
 			</p>
 		)
 	}
-	<dl class="th-facts not-content" data-th-facts data-source="build" set:html={t ? theoremFactsHTML(t) : leafFactsHTML(attempts, { id: leaf, alias })} />
 	{
-		t ? (
-			<p class="th-note" data-th-note>
-				The tokens are those of the leaf’s own tasks in the trial that proved it. {TOKENS_NOTE} What the proofs cost across all
-				trials, failed leaves included, is on the <a href={THEOREMS_PATH + '#cost'}>list of proved theorems</a>.
-			</p>
-		) : (
-			<p class="th-note" data-th-note>
-				The tokens are those of the leaf’s own tasks in the attempts counted. {TOKENS_NOTE} What the proofs cost across all
-				trials, failed leaves included, is on the <a href={THEOREMS_PATH + '#cost'}>list of proved theorems</a>.
+		t && (
+			<p class="th-note" data-th-proof-links>
+				{!reuse && 'The proof’s Lean code is not on this page. '}
+				<a href={`${THEOREMS_PATH}${leaf}.json`} data-th-json>This leaf as JSON</a>
 			</p>
 		)
 	}
@@ -271,7 +294,9 @@ const updated = t ? view.updated : page.rec.updated;
 <script>
 	import { liveTheorems } from '../scripts/theorems-live';
 	import { liveLeaf } from '../scripts/leaf-live';
+	import { liveWaiting } from '../scripts/leaf-waiting';
 	// a proof page refreshes its facts; the page of a leaf without an accepted proof draws its attempts again
 	if (document.querySelector('[data-th-known]')) liveTheorems();
 	else liveLeaf();
+	liveWaiting();
 </script>

@@ -6,15 +6,16 @@ import { setHTML, trusted } from '../data/html';
 import { mountAcceptedChart } from '../data/prove2me-chart';
 import { fetchRecords, getJSON, type History, type Records } from '../data/prove2me-records';
 import { fillServed } from './attempts-served';
+import { showProofCost } from './leaf-waiting';
 import { showBuiltDays } from '../data/prove2me-view';
 import {
-	costsHTML, ctaHTML, headlineHTML, listCountText, reuseText, selectionText, theoremFactsHTML, theoremKpisHTML, theoremRowsHTML, theoremsView, trialBarRowsHTML,
+	costsHTML, ctaCost, headlineHTML, listCountText, reuseText, selectionText, theoremFactsHTML, theoremKpisHTML, theoremRowsHTML, theoremsView, trialBarRowsHTML,
 	trialBarsSVG, updatedText, type TrialBar, type TheoremsView,
 } from '../data/prove2me-theorems';
 
 /** What the build left in the page for the script: the history (trials 1 to 5), the leaves with a page, the model's name,
- * this page's leaf. */
-type Known = { history: History; pages: string[]; model?: string; leaf?: string };
+ * this page's leaf and, for its box, which attempt proved it and its topics. */
+type Known = { history: History; pages: string[]; model?: string; leaf?: string; more?: { attempts: number | null; topics: string[] } };
 
 /** "Every attempt on this leaf" on a proof page (prove2me-attempts.ts) is the build's: a proved leaf's attempts do not
  * change. The browser adds who served each task, which the build's HTML never holds (attempts-served.ts). */
@@ -75,8 +76,8 @@ function draw(v: TheoremsView, known: Known) {
 	if (known.leaf) {
 		const t = v.theorems.find((x) => x.leaf === known.leaf);
 		if (t) {
-			set('[data-th-facts]', theoremFactsHTML(t));
-			set('[data-th-cta]', ctaHTML(t));
+			set('[data-th-facts]', theoremFactsHTML(t, { ...known.more, median: v.costs.median?.output ?? null }));
+			showProofCost(ctaCost(t));
 		}
 	}
 	const up = document.querySelector<HTMLElement>('[data-th-updated]');

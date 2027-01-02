@@ -1762,7 +1762,7 @@ def test_the_theorems_page_says_what_the_count_is(site_pages, dist_url):
 
 def test_a_proof_page_says_what_it_took(site_pages, dist_url):
     """Every accepted proof in the list links a page of its own; the newest renders: its title, "Proved and
-    accepted by prove2me", its leaf, the output tokens in its call to action the same as its facts', its statement on prove2me, its own
+    accepted by prove2me", its leaf, what it cost in its box, its statement on prove2me, its own
     share card (built), and its tasks under "Every attempt on this leaf" with a "Served by" column."""
     page = _page(site_pages)
     page.goto(dist_url + THEOREMS)
@@ -1779,10 +1779,15 @@ def test_a_proof_page_says_what_it_took(site_pages, dist_url):
     facts = proof.locator("[data-th-facts]")
     output = facts.locator("[data-fact=output] dd").inner_text()
     assert re.fullmatch(r"(≥ )?[\d,.]+( M)?", output), output
+    # output tokens lead, prompt tokens after them, then the median proof; GPU-hours are one small line
+    cost = "[data-fact=output], [data-fact=prompt], [data-fact=median], [data-fact=hours]"
+    assert facts.locator(cost).evaluate_all("es => es.map(e => e.dataset.fact)") == ["output", "prompt", "median", "hours"]
+    expect(facts.locator("[data-fact=median]")).to_have_text(re.compile(r"^The median proof took [\d,.]+( M)? output tokens\.$"))
+    expect(facts.locator("[data-fact=hours]")).to_have_text(re.compile(r"^About \d+(\.\d+)? GPU-hours on the nodes that served it\.$"))
+    expect(proof.locator("[data-th-cta] [data-th-cta-head]")).to_have_text("Help prove the next one")
+    # the call to contribute opens with the box's own figure in one sentence, and names no GPU-hours
     expect(proof.locator("[data-th-cta] [data-th-cta-cost]")).to_have_text(f"This proof took {output.replace('≥ ', 'at least ')} output tokens.")
-    # output tokens lead, prompt tokens after them; GPU-hours are one small line
-    assert facts.locator("[data-fact=output], [data-fact=prompt], [data-fact=hours]").evaluate_all("es => es.map(e => e.dataset.fact)") == ["output", "prompt", "hours"]
-    expect(facts.locator("[data-fact=hours] dd")).to_have_text(re.compile(r"^about \d+(\.\d+)? GPU-hours on the nodes that served it$"))
+    expect(proof.locator("[data-th-cta]")).not_to_contain_text("GPU-hours")
     expect(proof.locator("[data-th-note]")).to_contain_text("without the text the cache served again")
     expect(proof.locator("[data-statement]").first).to_have_attribute("href", THEOREM)
     og = proof.locator("meta[property='og:image']").get_attribute("content")

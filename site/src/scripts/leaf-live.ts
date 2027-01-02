@@ -10,12 +10,13 @@ import { setHTML, trusted } from '../data/html';
 import { fetchRecords, getJSON, type History } from '../data/prove2me-records';
 import { leafRuns, type LeafRun } from '../data/prove2me-leaf';
 import { attemptsHTML, attemptsView, leafFactsHTML, leafStatusHTML, noProofText, openCta } from '../data/prove2me-attempts';
-import { ctaHTML, theoremFactsHTML, theoremsView } from '../data/prove2me-theorems';
+import { ctaCost, helpHead, theoremFactsHTML, theoremsView } from '../data/prove2me-theorems';
 import { hhmm } from '../data/prove2me-current';
 import { showBuiltDays } from '../data/prove2me-view';
 import { fillServed } from './attempts-served';
+import { showProofCost } from './leaf-waiting';
 
-type Known = { leaf: string; alias: string; src: string; runs: Omit<LeafRun, 'detail' | 'plan'>[] };
+type Known = { leaf: string; alias: string; topics?: string[]; src: string; runs: Omit<LeafRun, 'detail' | 'plan'>[] };
 
 export function liveLeaf() {
 	let known: Known | null = null;
@@ -46,13 +47,17 @@ export function liveLeaf() {
 			// the build's runs the records do not have, and the records' runs, oldest first
 			const runs: LeafRun[] = [...k.runs.filter((r) => !liveIds.has(r.campaign)), ...mine].sort((a, b) => (a.start ?? '').localeCompare(b.start ?? '') || a.trial - b.trial);
 			// accepted since the build: the attempts up to the proof, as its proof page will have them
-			const t = theoremsView(history, live).theorems.find((x) => x.leaf === k.leaf) ?? null;
+			const view = theoremsView(history, live);
+			const t = view.theorems.find((x) => x.leaf === k.leaf) ?? null;
 			const task = t && live.results.find((r) => r.item === k.leaf && r.state === 'accepted' && r.labels.kind !== 'reuse')?.task;
 			const at = t ? (t.verdict_at ?? t.submitted_at) : null;
 			const v = attemptsView(runs, t ? { kind: t.kind, trial: t.trial, task } : null);
 			set('[data-lf-status]', leafStatusHTML(v, at));
-			set('[data-th-facts]', t ? theoremFactsHTML(t) : leafFactsHTML(v, { id: k.leaf, alias: k.alias }));
-			set('[data-th-cta]', t ? ctaHTML(t) : ctaHTML(undefined, openCta(v)));
+			const more = { median: view.costs.median?.output ?? null, attempts: v.proved?.n ?? null, topics: k.topics ?? [] };
+			set('[data-th-facts]', t ? theoremFactsHTML(t, more) : leafFactsHTML(v, { id: k.leaf, alias: k.alias }, more));
+			const head = document.querySelector<HTMLElement>('[data-th-cta-head]');
+			if (head) head.textContent = helpHead(!t && openCta(v).proved !== true);
+			showProofCost(t ? ctaCost(t) : null);
 			const none = document.querySelector<HTMLElement>('[data-lf-noproof]');
 			if (none) none.textContent = noProofText(at, v.calibration);
 			const box = document.querySelector<HTMLElement>('[data-th-attempts]');
