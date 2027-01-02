@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { liveNumber, sinceLabel, slotsBusy } from '../src/data/live-stats';
+import { liveNumber, sinceLabel, slotsBusy, tokensSince } from '../src/data/live-stats';
 
 test('under 1000 a number stays plain; from 1000 on it is short with three digits', () => {
 	const want: [number, string][] = [
@@ -26,4 +26,9 @@ test('the totals are headed by the day they start, when the answer names it', ()
 	for (const bad of [undefined, null, '', 'yesterday', '2026-13-01', '2026-10-00', 20261006, '2026-10-06T00:00:00Z']) {
 		assert.equal(sinceLabel(bad), 'Since the network started', String(bad));
 	}
+});
+
+test('the tokens total standing alone is labelled with its first day, or plainly without one', () => {
+	assert.equal(tokensSince('2026-10-06'), 'Tokens since 6 October 2026');
+	for (const bad of [undefined, null, '', '2026-13-01']) assert.equal(tokensSince(bad), 'Tokens processed', String(bad));
 });

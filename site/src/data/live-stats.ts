@@ -26,3 +26,10 @@ export function sinceLabel(since: unknown): string {
 	const day = m ? Number(m[3]) : 0;
 	return m && month && day >= 1 && day <= 31 ? `Since ${day} ${month} ${m[1]}` : 'Since the network started';
 }
+
+/** The label of the tokens total where it stands alone: "Tokens since 6 October 2026", or "Tokens processed" when the
+ * answer names no first day. */
+export function tokensSince(since: unknown): string {
+	const s = sinceLabel(since);
+	return s === sinceLabel(undefined) ? 'Tokens processed' : `Tokens since ${s.slice('Since '.length)}`;
+}
