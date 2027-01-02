@@ -160,6 +160,15 @@ cobblestone for decode: one output token of a 27B model is about 2 × 27e9 FLOPs
   turns one off. The defaults are about 1.3 times what a pilot busy for its whole 4 hours, and two
   such GPUs all day, earn at the rate measured on a 3090 on our science traffic (about 28,750 an
   hour, 2026-11-18, one measurement); they are to be tuned once the first pilots are measured.
+  When a cap first keeps credit from one of a pilot's answers, the gateway logs it once for that
+  connection (`pilot credit capped`: the pilot, which cap, the cap and the credit dropped); the pilot's
+  record keeps the whole of it (`metered` against `credit`).
+- **Its tier's model.** An answer is priced by the model name its node announced, so a pilot must
+  announce its tier's model (`alias` in `node/setup/tiers.json`; the connector tier's `node_tier`
+  when it names another) and nothing else: a pilot of the
+  `muse-small` tier announcing `muse-glimmer-1.5-30b-iq3` is refused at connect (`pilot refused:
+  announced model is not its tier's` in the log). The pilot announces exactly that. A pilot of no tier,
+  or of a tier `tiers.json` does not name, is not checked.
 - **Final after a hold.** A pilot's credit becomes final a day after its last disconnect, once
   it has ended (`GET /v1/connectors/{id}/pilots/{pid}/credit` says `final` and `final_at`; the
   connector passes the final number on). Until then it can still be withheld. A connector's

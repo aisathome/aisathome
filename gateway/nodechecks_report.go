@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/aisathome/aisathome/gateway/internal/hostclass"
-	"github.com/aisathome/aisathome/node/setup"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -355,8 +354,8 @@ func HostModelChecks(st *ModelCheckState) []hostclass.ModelCheck {
 func pilotReport(p *Pilot) hostclass.Report {
 	r := hostclass.Report{Node: p.ID, Connector: p.Connector, Host: p.Host, Agent: p.Agent}
 	if p.Tier != "" {
-		if t, ok := setup.TierByName(p.Tier); ok {
-			r.Model = t.Alias
+		if alias, ok := tierAlias(p.Tier); ok {
+			r.Model = alias
 		}
 	}
 	return withPilotMachine(r, p)

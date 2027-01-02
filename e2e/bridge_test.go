@@ -27,6 +27,7 @@ import (
 
 	"github.com/aisathome/aisathome/boinc/bridge"
 	"github.com/aisathome/aisathome/gateway"
+	"github.com/aisathome/aisathome/node/setup"
 )
 
 // boincSim is the BOINC project as the bridge sees it.
@@ -943,7 +944,11 @@ func TestBridgeChatPilotsEndToEnd(t *testing.T) {
 		out := a.connector(t, "POST", "/pilots", map[string]any{"deadline": time.Now().Add(48 * time.Hour), "tier": tier})
 		pid, cred := out["pilot"].(map[string]any)["id"].(string), out["credential"].(string)
 		a.connector(t, "POST", "/pilots/"+pid+"/bind", map[string]any{"user": "42", "host": "7"})
-		a.runPilot(actx, cred, engine.URL)
+		nt, ok := setup.TierByName(tier)
+		if !ok {
+			t.Fatalf("no node tier %q", tier)
+		}
+		a.runPilotAs(actx, cred, engine.URL, nt.Alias) // as the real pilot of that tier
 		waitUntil(t, "the pilot to connect", func() bool { return a.g.NodeCount() == 1 })
 		a.connector(t, "POST", "/pilots/"+pid+"/reported", map[string]any{"outcome": "success"})
 		cancel()

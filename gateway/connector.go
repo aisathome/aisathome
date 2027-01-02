@@ -156,6 +156,10 @@ type PilotTier struct {
 	// against the other families' tiers of the same context. Unset: 1 for the first family's tiers,
 	// 0 for the others', so all of it goes to the first family. 0 to maxUnlabelledWeight.
 	UnlabelledWeight *int `json:"unlabelled_weight,omitempty"`
+	// NodeTier: the node's tier (node/setup tiers.json) its pilots run, when its bridge names one
+	// other than Name (the bridge's node_tier). Unset: Name. Its model name is the one its pilots
+	// must announce (pilot_nodes.go, pilotModelRefusal).
+	NodeTier string `json:"node_tier,omitempty"`
 }
 
 // maxPilotTiers caps a connector's pilot tiers; maxTierRoles a tier's roles; maxUnlabelledWeight its
@@ -305,6 +309,9 @@ func (c *connector) checkTiers() error {
 			}
 			roleFam[r] = f
 		}
+		if pt.NodeTier != "" && !protocol.ValidTierName(pt.NodeTier) {
+			return fmt.Errorf("%q: node_tier %q: 1-32 lower-case letters, digits, '_' or '-'", pt.Name, pt.NodeTier)
+		}
 		if w := pt.UnlabelledWeight; w != nil && (*w < 0 || *w > maxUnlabelledWeight) {
 			return fmt.Errorf("%q: unlabelled_weight: 0 to %d", pt.Name, maxUnlabelledWeight)
 		}
@@ -327,7 +334,7 @@ func (c *connector) checkTiers() error {
 		if pt.UnlabelledWeight != nil {
 			w = *pt.UnlabelledWeight
 		}
-		c.tiers = append(c.tiers, PilotTier{Name: pt.Name, Ctx: pt.Ctx, Family: pt.Family, Roles: slices.Clone(pt.Roles), UnlabelledWeight: pt.UnlabelledWeight})
+		c.tiers = append(c.tiers, PilotTier{Name: pt.Name, Ctx: pt.Ctx, Family: pt.Family, Roles: slices.Clone(pt.Roles), UnlabelledWeight: pt.UnlabelledWeight, NodeTier: pt.NodeTier})
 		c.fam = append(c.fam, fam[i])
 		c.weight = append(c.weight, w)
 	}

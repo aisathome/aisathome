@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -78,6 +80,12 @@ func (r *pilotRig) optIn(id, user string, terms bool) {
 
 func newPilotRig(t *testing.T, mod func(*Config)) *pilotRig {
 	t.Helper()
+	return newPilotRigLog(t, mod, io.Discard)
+}
+
+// newPilotRigLog is newPilotRig with the gateway's log written to log.
+func newPilotRigLog(t *testing.T, mod func(*Config), log io.Writer) *pilotRig {
+	t.Helper()
 	dir := t.TempDir()
 	r := &pilotRig{t: t, now: time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)}
 	cfg := Config{StateDir: filepath.Join(dir, "state"),
@@ -92,7 +100,11 @@ func newPilotRig(t *testing.T, mod func(*Config)) *pilotRig {
 	if mod != nil {
 		mod(&cfg)
 	}
-	r.g = newTestGateway(t, cfg)
+	g, err := New(cfg, slog.New(slog.NewTextHandler(log, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.g = g
 	t.Cleanup(func() { r.g.Close() })
 	return r
 }

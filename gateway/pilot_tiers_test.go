@@ -2,14 +2,21 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
+	"github.com/aisathome/aisathome/internal/testkit"
+	"github.com/aisathome/aisathome/node/setup"
 	"github.com/aisathome/aisathome/protocol"
 )
 
@@ -841,4 +848,169 @@ func TestPilotDemandFamilies(t *testing.T) {
 			t.Fatalf("chat pilot tier %v", tier)
 		}
 	})
+}
+
+// The model a real pilot announces (node/pilot: its tier's engine settings' one model) is the one the
+// gateway holds a pilot of that tier to, for every tier of every family.
+func TestPilotModelRefusalTiers(t *testing.T) {
+	t.Parallel()
+	for _, tier := range setup.AllTiers {
+		announced := []protocol.ModelInfo{tier.Engine("llama-server", "model.gguf").ModelInfo()}
+		if why := pilotModelRefusal(tier.Name, announced); why != "" {
+			t.Errorf("%s: the real pilot's hello %v is refused: %s", tier.Name, announced, why)
+		}
+		if why := pilotModelRefusal(tier.Name, append(announced, protocol.ModelInfo{Name: "other", Slots: 1})); why == "" {
+			t.Errorf("%s: a second model is accepted", tier.Name)
+		}
+		for _, other := range setup.AllTiers {
+			if other.Alias != tier.Alias {
+				if why := pilotModelRefusal(tier.Name, []protocol.ModelInfo{{Name: other.Alias, Slots: 1}}); why == "" {
+					t.Errorf("%s: %s's model %s is accepted", tier.Name, other.Name, other.Alias)
+				} else if len(why) > 123 {
+					t.Errorf("%s: the reason does not fit a close frame: %q", tier.Name, why)
+				}
+			}
+		}
+	}
+	// No tier (a connector without tiers), or one the node's tiers do not know: nothing to hold it to.
+	for _, tier := range []string{"", "mid"} {
+		if why := pilotModelRefusal(tier, []protocol.ModelInfo{{Name: "m", Slots: 1}}); why != "" {
+			t.Errorf("tier %q: refused: %s", tier, why)
+		}
+	}
+}
+
+// dialPilotAs connects a raw pilot announcing models.
+func dialPilotAs(t *testing.T, ctx context.Context, srv *httptest.Server, id, cred string, models ...string) *websocket.Conn {
+	t.Helper()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/node/connect",
+		&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + cred}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var infos []protocol.ModelInfo
+	for _, m := range models {
+		infos = append(infos, protocol.ModelInfo{Name: m, Roles: []string{"agent"}, Slots: 1, Ctx: 81920})
+	}
+	hello, _ := json.Marshal(protocol.Msg{Type: protocol.TypeHello, NodeID: id, Protocol: protocol.LegacyVersion, Models: infos})
+	c.Write(ctx, websocket.MessageText, hello)
+	return c
+}
+
+// A pilot connects only announcing its own tier's model: an honest Qwen or Muse pilot registers, one
+// announcing a larger tier's model (which its answers would be priced by) is refused, and logged.
+func TestPilotHelloMustAnnounceItsTierModel(t *testing.T) {
+	t.Parallel()
+	logs := &lockedBuf{}
+	r := newPilotRigLog(t, func(c *Config) {
+		c.Connectors[0].MaxPilots, c.Connectors[0].MintPerHour = 20, 100
+		c.Connectors[0].PilotTiers = append(museTiers(nil), PilotTier{Name: "mid", Ctx: 131072, NodeTier: "big"})
+	}, logs)
+	srv := httptest.NewServer(r.g.Handler())
+	defer srv.Close()
+	alias := func(tier string) string {
+		a, ok := tierAlias(tier)
+		if !ok {
+			t.Fatalf("no node tier %q", tier)
+		}
+		return a
+	}
+	create := func(tier string) (string, string) {
+		out := r.want(201, "POST", pilotsPath, testConnectorKey, map[string]any{"deadline": r.clock().Add(48 * time.Hour), "tier": tier})
+		id, cred := out["pilot"].(map[string]any)["id"].(string), out["credential"].(string)
+		r.bind(id, "5")
+		return id, cred
+	}
+	for _, tc := range []struct {
+		tier     string
+		announce []string
+		ok       bool
+	}{
+		{"standard", []string{alias("standard")}, true},
+		{"muse-small", []string{alias("muse-small")}, true},
+		{"muse-std", []string{alias("muse-std")}, true},
+		{"muse-small", []string{alias("muse-big")}, false},
+		{"standard", []string{alias("big")}, false},
+		{"muse-std", []string{alias("muse-std"), alias("muse-big")}, false},
+		{"mid", []string{alias("big")}, true}, // its node_tier's model
+		{"mid", []string{alias("standard")}, false},
+	} {
+		t.Run(tc.tier+" as "+strings.Join(tc.announce, "+"), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			id, cred := create(tc.tier)
+			c := dialPilotAs(t, ctx, srv, id, cred, tc.announce...)
+			defer c.CloseNow()
+			if !tc.ok {
+				if err := readClose(ctx, c); !strings.Contains(err.Error(), "announces its tier's model "+alias(nodeTierOf(r.g.connector("boinc"), tc.tier))+" alone") {
+					t.Fatalf("closed with %v", err)
+				}
+				logged := false
+				for _, l := range strings.Split(logs.String(), "\n") {
+					logged = logged || strings.Contains(l, "pilot refused: announced model is not its tier's") && strings.Contains(l, "pilot="+id)
+				}
+				if !logged {
+					t.Fatalf("no refusal logged for %s: %s", id, logs.String())
+				}
+				if p, _ := r.g.sci.pilot("boinc", id); p.First != nil {
+					t.Fatal("the refused pilot's record was marked connected")
+				}
+				return
+			}
+			go readClose(ctx, c)
+			testkit.Eventually(t, "the honest pilot to register", func() bool {
+				var n *nodeConn
+				r.g.editRoutingForTest(func(rs *routingView) { n = rs.node[id] })
+				return n != nil
+			})
+		})
+	}
+}
+
+// When a pilot's cap or its account's day cap keeps credit from an answer, the gateway logs it once
+// per connection: the pilot, the cap and what it dropped, no account.
+func TestPilotCapBindsLoggedOnce(t *testing.T) {
+	t.Parallel()
+	logs := &lockedBuf{}
+	r := newPilotRigLog(t, nil, logs) // caps: 10 a pilot, 15 an account's day
+	a, _ := r.create()
+	b, _ := r.create()
+	serve := func(n *nodeConn, credit float64) {
+		r.g.pilotServed(n, &usageRecord{Time: r.clock(), Outcome: "ok", Credit: credit})
+	}
+	capped := func() []string {
+		var out []string
+		for _, l := range strings.Split(logs.String(), "\n") {
+			if strings.Contains(l, "pilot credit capped") {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+	na := &nodeConn{id: a, pilot: a, connector: "boinc", account: "gh:5"}
+	serve(na, 6)
+	if l := capped(); len(l) != 0 {
+		t.Fatalf("logged below the cap: %v", l)
+	}
+	serve(na, 6) // 4 of 6 fit under the pilot's 10
+	serve(na, 6) // none fits
+	l := capped()
+	if len(l) != 1 || !strings.Contains(l[0], "pilot="+a) || !strings.Contains(l[0], "cap=pilot") ||
+		!strings.Contains(l[0], "limit=10") || !strings.Contains(l[0], "dropped=2") || strings.Contains(l[0], "gh:5") {
+		t.Fatalf("pilot cap: %v", l)
+	}
+	nb := &nodeConn{id: b, pilot: b, connector: "boinc", account: "gh:5"}
+	serve(nb, 6) // the account has 10 today: 5 of 6 fit under its 15
+	serve(nb, 6)
+	l = capped()
+	if len(l) != 2 || !strings.Contains(l[1], "pilot="+b) || !strings.Contains(l[1], "cap=account-day") ||
+		!strings.Contains(l[1], "limit=15") || !strings.Contains(l[1], "dropped=1") {
+		t.Fatalf("account-day cap: %v", l)
+	}
+	if p, _ := r.g.sci.pilot("boinc", a); p.Credit != 10 {
+		t.Fatalf("pilot a's credit %v, want 10", p.Credit)
+	}
+	if p, _ := r.g.sci.pilot("boinc", b); p.Credit != 5 {
+		t.Fatalf("pilot b's credit %v, want 5", p.Credit)
+	}
 }

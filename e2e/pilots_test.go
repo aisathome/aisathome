@@ -73,9 +73,15 @@ func (a *acctRig) pilotRecord(t *testing.T, id string) map[string]any {
 
 // runPilot runs a node agent with only the pilot's credential, as `aisathome-node pilot` does.
 func (a *acctRig) runPilot(ctx context.Context, cred string, engine string) *node.Agent {
+	return a.runPilotAs(ctx, cred, engine, "qwen3.8-27b-q4")
+}
+
+// runPilotAs is runPilot announcing model: a pilot of a node tier announces that tier's model name
+// (the gateway refuses any other).
+func (a *acctRig) runPilotAs(ctx context.Context, cred, engine, model string) *node.Agent {
 	ag := node.New(node.Config{Token: cred, GatewayURL: "ws" + strings.TrimPrefix(a.gw.URL, "http") + "/v1/node/connect",
 		Upstream: engine, HealthInterval: 50 * time.Millisecond,
-		Models: []protocol.ModelInfo{{Name: "qwen3.8-27b-q4", Roles: []string{"deep"}, Slots: 1, Ctx: 32768}}}, a.logger())
+		Models: []protocol.ModelInfo{{Name: model, Roles: []string{"deep"}, Slots: 1, Ctx: 32768}}}, a.logger())
 	go ag.Run(ctx)
 	return ag
 }
