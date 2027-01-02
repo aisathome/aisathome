@@ -10,6 +10,7 @@ checked here, next to the pages, so a change of wording changes its test in the 
 SPDX-License-Identifier: Apache-2.0
 """
 import json
+import os
 import re
 import xml.etree.ElementTree as ET
 
@@ -22,7 +23,8 @@ GRIDCOIN = "/devlog/1-bringing-ai-into-the-boinc-gridcoin-environment/"
 TAUCETI = "/devlog/3-ais-at-home-contributions-to-tau-ceti/"
 STOPPING = "/devlog/4-stopping-the-tau-ceti-experiments/"
 REDDIT = "https://www.reddit.com/r/aisathome/"
-BOARDS = "https://boinc.aisathome.org/aisathome/forum_index.php"
+BOINC = "https://boinc.aisathome.org/aisathome/"
+BOARDS = BOINC + "forum_index.php"
 
 
 def list_items(page):
@@ -807,10 +809,13 @@ def test_community_page_links_every_place(site_pages, dist_url):
         assert a.get_attribute("href") == BOARDS
     expect(main.locator('a[href*="discord.gg"], a[href*="discord.com"]')).to_have_count(0)
     expect(main).to_contain_text("no token")
-    # The words around the bold board names keep their spaces (one was lost before "Problems and questions").
-    boards = main.locator("p", has_text="There are three")
-    expect(boards).to_contain_text("and settings) and Problems and questions (attaching")
-    assert not re.search(r"[a-z][A-Z]|\)[A-Za-z]", boards.inner_text()), boards.inner_text()
+    # The two cards at the end: teams are BOINC's, and how to help without a GPU.
+    teams = main.locator("[data-community-teams]")
+    expect(teams.get_by_role("heading", name="Crunch with a team")).to_be_visible()
+    expect(teams).to_contain_text("Teams are a BOINC feature and stay on the BOINC project")
+    expect(teams.get_by_role("link", name="Browse teams")).to_have_attribute("href", BOINC + "team.php")
+    expect(main.locator("[data-community-help]").get_by_role("link", name="How to contribute code and docs")).to_have_attribute(
+        "href", "https://github.com/aisathome/aisathome/blob/main/CONTRIBUTING.md")
     expect(page.locator("header nav.top-links a[aria-current=page]")).to_have_count(0)
     # The docs sidebar's About group lists it after the FAQ, and marks it here.
     about = [a.inner_text().strip() for a in page.locator("nav.sidebar ul.top-level details", has_text="Mission").locator("a").all()]
@@ -818,6 +823,81 @@ def test_community_page_links_every_place(site_pages, dist_url):
     expect(page.locator("nav.sidebar ul.top-level a[href='/community/']")).to_have_attribute("aria-current", "page")
     elsewhere = [u for u in asked if not u.startswith((dist_url, "data:", "blob:"))]
     assert not elsewhere, elsewhere
+
+
+def boards_preview(page, dist_url):
+    """/community/ with the boards' preview of the tests' fixed feeds (site/tests/fixtures/boards-feed.json, which CI
+    builds from: BOARDS_FEED). A local build from the live feeds, or without a preview, skips."""
+    page.goto(dist_url + "/community/")
+    box = page.locator("[data-community-preview]")
+    if not os.environ.get("CI") and (box.count() == 0 or box.get_attribute("data-generated") != "2026-12-05T12:00:00.000Z"):
+        pytest.skip("site/dist was not built with BOARDS_FEED=tests/fixtures/boards-feed.json")
+    expect(box).to_have_attribute("data-generated", "2026-12-05T12:00:00.000Z")
+    return box
+
+
+def test_community_previews_the_message_boards(site_pages, dist_url):
+    """Above "Where to go for what": the five threads with the newest posts (title as text, board, date of the last
+    post), each linking to its thread on the BOINC site; when the copy was read; the three boards with their threads
+    and last post, a board without a thread saying so; and the note that reading and posting happen on the BOINC
+    site. Nothing of a post's text, no reply or post counts (the feeds have none), nothing loaded from elsewhere."""
+    page = site_pages(width=1400)
+    asked = []
+    page.on("request", lambda r: asked.append(r.url))
+    box = boards_preview(page, dist_url)
+    expect(box.get_by_role("heading", name="Latest on the message boards")).to_be_visible()
+    items = box.locator("[data-community-threads] li")
+    got = [(li.locator("a").inner_text(), li.locator("a").get_attribute("href"), li.locator("span").inner_text()) for li in items.all()]
+    assert got == [
+        ("Test thread: a task & its log", BOINC + "forum_thread.php?id=106", "Problems and questions, last post 5 Dec 2026"),
+        ("Test thread: app version 9.99", BOINC + "forum_thread.php?id=102", "News, last post 4 Dec 2026"),
+        ("Test thread: first task stays at 0%", BOINC + "forum_thread.php?id=103", "Problems and questions, last post 3 Dec 2026"),
+        ("Test thread: can't attach", BOINC + "forum_thread.php?id=105", "Problems and questions, last post 2 Dec 2026"),
+        ("Test thread: welcome", BOINC + "forum_thread.php?id=101", "News, last post 1 Dec 2026"),
+    ], got
+    expect(items.locator("b")).to_have_count(0)  # a title is text, never HTML
+    asof = box.locator("[data-community-asof]")
+    expect(asof).to_contain_text("As of 5 Dec 2026, 12:00 UTC: a copy from the site’s last build.")
+    expect(asof.get_by_role("link", name="Open the boards on the BOINC site")).to_have_attribute("href", BOARDS)
+    expect(box.get_by_role("heading", name="All three boards")).to_be_visible()
+    heads = [th.inner_text() for th in box.locator("[data-community-boards] thead th").all()]
+    assert heads == ["Board", "Threads", "Last post"], heads
+    rows = [[c.inner_text().replace("\n", " | ") for c in tr.locator("th, td").all()] for tr in box.locator("[data-community-boards] tbody tr").all()]
+    assert rows == [
+        ["News | New app versions, outages, changes announced in advance", "2", "4 Dec 2026"],
+        ["Number crunching | Credit, performance, GPUs and settings", "0", "No posts yet"],
+        ["Problems and questions | Attaching, tasks that fail, anything that does not work", "4", "5 Dec 2026"],
+    ], rows
+    for n in (1, 2, 3):
+        expect(box.locator(f'[data-community-boards] tr[data-board="{n}"] a')).to_have_attribute("href", f"{BOINC}forum_forum.php?id={n}")
+    note = box.locator("[data-community-note]")
+    expect(note).to_contain_text("This is a read-only preview.")
+    expect(note).to_contain_text("you read and post there")
+    expect(note.get_by_role("link", name="Join the BOINC project")).to_have_attribute("href", "/node/boinc/")
+    expect(box).not_to_contain_text("never shows")
+    expect(box).not_to_contain_text(re.compile("repl(y|ies)", re.I))
+    # The preview comes first; with it, the three boards are not listed a second time in words.
+    order = page.locator(".sl-markdown-content :is(h2, h3)").all_inner_texts()
+    assert order[:3] == ["Latest on the message boards", "All three boards", "Where to go for what"], order
+    expect(page.locator(".sl-markdown-content p", has_text="There are three")).to_have_count(0)
+    elsewhere = [u for u in asked if not u.startswith((dist_url, "data:", "blob:"))]
+    assert not elsewhere, elsewhere
+
+
+@pytest.mark.parametrize("js", [True, False])
+@pytest.mark.parametrize("width", [390, 1400])
+def test_community_preview_fits_and_needs_no_script(site_pages, dist_url, width, js):
+    """The preview and the two cards at 390 px and on a desktop, with and without JavaScript: all there, and nothing
+    scrolls sideways."""
+    page = site_pages(width=width, height=844, js=js)
+    box = boards_preview(page, dist_url)
+    expect(box.locator("[data-community-threads] li")).to_have_count(5)
+    expect(box.locator("[data-community-boards] tbody tr")).to_have_count(3)
+    expect(page.locator("[data-community-teams]")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"the page scrolls sideways at {width} px"
+    for sel in ("[data-community-boards]", "[data-community-threads]", ".com-cards"):
+        b = page.locator(sel).bounding_box()
+        assert b["x"] >= 0 and b["x"] + b["width"] <= width + 1, (sel, b)
 
 
 @pytest.mark.parametrize("width", [390, 1400])

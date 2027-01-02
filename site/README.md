@@ -55,7 +55,13 @@ expires) makes it send visitors on to the server. `npm run check` checks both.
 
 Community (`/community/`, `src/pages/community.astro`): the places to ask, talk and report, and which one to use for
 what: the BOINC project's message boards (`links.boards` in `src/data/home.ts`; they stay on the BOINC site), Discord
-through `/discord/`, GitHub, the subreddit and the contact address. Nothing on it is loaded live. It is in the docs
+through `/discord/`, GitHub, the subreddit and the contact address. Nothing on it is loaded live. Its preview of the
+boards (the threads with the newest posts, and each board's thread count and last post) is a copy the build reads from
+the BOINC project's RSS feeds (`forum_rss.php`, one per board; `src/data/boards.ts`), shown with the time of the build:
+the feeds send no CORS headers, so a browser cannot read them, and they carry no reply or post counts. When a feed does
+not answer the build goes on, says so in its log, and the page names the three boards and links to them instead.
+`BOARDS_FEED=<file>` builds from a file of the feeds without the network (the tests and CI:
+`tests/fixtures/boards-feed.json`), `BOARDS_FEED=off` without a preview. It is in the docs
 sidebar and, with the dev log and About, in every page's footer, not in the header's links (`src/data/nav.json`);
 `npm run check` checks its links and the footer's.
 
@@ -85,7 +91,8 @@ the about page, the live strip, the menu, the credit tiles), `test_site_tauceti.
 home page's network, top volunteers and community blocks). A change of a page's wording or structure changes its
 test in the same pull request:
 
-    cd site && npm ci && P2M_RECORDS=tests/fixtures/prove2me-records-2026-11-18.json npm run build
+    cd site && npm ci && P2M_RECORDS=tests/fixtures/prove2me-records-2026-11-18.json \
+      BOARDS_FEED=tests/fixtures/boards-feed.json npm run build
     cd ../e2e/browser && uv run --with-requirements requirements.txt pytest -q
 
 Leaderboard (`/leaderboard/`, `src/pages/leaderboard.astro`): the volunteers with an aisathome.org username, ranked by

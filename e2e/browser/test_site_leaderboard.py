@@ -306,7 +306,7 @@ def test_other_pages_link_the_leaderboard(site_pages, dist_url):
     page.goto(dist_url + "/community/")
     line = page.locator("[data-community-leaderboard]")
     expect(line.get_by_role("link", name="leaderboard")).to_have_attribute("href", "/leaderboard/")
-    expect(line.get_by_role("link", name="BOINC teams")).to_have_attribute("href", BOINC + "team.php")
+    expect(page.locator("[data-community-teams]").get_by_role("link", name="Browse teams")).to_have_attribute("href", BOINC + "team.php")
     page.goto(dist_url + "/about/privacy/")
     expect(page.locator(".sl-markdown-content").get_by_role("link", name="leaderboard", exact=True)).to_have_attribute("href", "/leaderboard/")
     assert "https://aisathome.org/leaderboard/" in page.request.get(dist_url + "/llms.txt").text()
