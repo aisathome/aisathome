@@ -173,16 +173,18 @@ def test_stop_and_remove_live_on_the_operate_page(open_page):
 
 @pytest.mark.parametrize("js", [True, False])
 def test_home_page_has_the_one_command_and_the_windows_button(open_page, js):
-    """The home page's node block: the one-line start without an account, a link to the script's source, the Windows
-    button to the latest release, and the hero's "Run a node" goes to it, with or without JavaScript."""
+    """The home page's "Contribute your GPU": the one-line start without an account, a link to the script's source, the
+    Windows button to the latest release, and the hero's "Contribute your GPU" goes to it, with or without JavaScript."""
     page = open_page(path="/", js=js)
     block = page.locator("[data-home-node]")
-    expect(block.locator("pre")).to_contain_text(ONE_LINER)
+    expect(block.locator("h2")).to_have_text("Contribute your GPU")
+    expect(block.locator("[data-node-choice-install] pre")).to_contain_text(ONE_LINER)
     expect(block.get_by_role("link", name="Read the script first")).to_have_attribute(
         "href", "https://github.com/aisathome/aisathome/blob/main/site/public/node.sh")
     expect(block.locator("[data-dl-windows]")).to_have_attribute("href", RELEASES + "latest/download/AIsAtHome-node-setup.exe")
     expect(block).to_contain_text("science only")
-    expect(page.locator(".hero").get_by_role("link", name="Run a node")).to_have_attribute("href", "#run-a-node")
+    expect(page.locator(".hero").get_by_role("link", name="Contribute your GPU")).to_have_attribute("href", "#run-a-node")
+    assert block.get_attribute("id") == "run-a-node"
 
 
 def test_home_page_phone_width_no_sideways_scroll(open_page):
@@ -191,27 +193,21 @@ def test_home_page_phone_width_no_sideways_scroll(open_page):
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
-def test_home_page_shows_the_node_page_picture_for_its_theme(open_page):
-    """One picture of the node's own page per theme: the light one in a light browser, and it loads."""
-    page = open_page(path="/")
-    light, dark = page.locator('.node-shot-light[data-node-shot="top"]'), page.locator('.node-shot-dark[data-node-shot="top"]')
-    light.scroll_into_view_if_needed()
-    expect(light).to_be_visible()
-    expect(dark).to_be_hidden()
-    assert "example data" in light.get_attribute("alt")
-    page.wait_for_function("document.querySelector('.node-shot-light[data-node-shot=top]').naturalWidth > 0")
-
-
 def test_home_page_links_say_where_they_go(open_page):
-    """Link texts name their destination; the hero links the mission page; the node block's first step links the
-    latest release; the footer's Docs opens the docs index and the footer has no subreddit link."""
+    """Link texts name their destination; the hero's second button goes to the proofs and its last line to "Use the
+    model"; the footer's Docs opens the docs index and the footer has no subreddit link."""
     page = open_page(path="/")
-    expect(page.locator(".hero a[data-home-why]")).to_have_attribute("href", "/about/")
+    hero = page.locator(".hero")
+    expect(hero.get_by_role("link", name="See the proofs")).to_have_attribute("href", "#science")
+    expect(hero.get_by_role("link", name="free chat and API")).to_have_attribute("href", "#use")
+    for frag in ("science", "use", "run-a-node"):
+        expect(page.locator(f"section#{frag}")).to_have_count(1)
     for name, href in [("The proved theorems", "/science/prove2me/theorems/"), ("prove2me, live", "/science/prove2me/"),
                        ("All science projects", "/science/"), ("All dev log posts", "/devlog/")]:
         expect(page.get_by_role("link", name=name)).to_have_attribute("href", href)
-    expect(page.locator("[data-home-node]").get_by_role("link", name="the latest release")).to_have_attribute(
-        "href", RELEASES + "latest")
+    node = page.locator("[data-home-node]")
+    expect(node.get_by_role("link", name="Everything about running a node")).to_have_attribute("href", "/node/")
+    expect(node.get_by_role("link", name="Everything it needs")).to_have_attribute("href", "/node/#what-you-need")
     footer = page.locator(".site-footer")
     expect(footer.get_by_role("link", name="Docs")).to_have_attribute("href", "/docs/")
     expect(footer.locator('a[href*="reddit.com"]')).to_have_count(0)

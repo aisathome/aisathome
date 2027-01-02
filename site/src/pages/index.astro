@@ -1,29 +1,28 @@
 ---
-// The home page ("volunteer science" design, 2026-10-10; node first, 2026-11-25): bold condensed
-// headlines, a warm accent and a drawn network of home GPUs. Order: the newest dev log post in a line, what it is
-// (hero), what the GPUs do (science, with the prove2me chart), the network now, the top volunteers, run a node, the dev
-// log (what is new), use it, what happens to a question, the community. Science comes before the ask: what the network
-// does, then how small it is and who carries it, then join it.
+// The home page ("volunteer science" design): bold condensed headlines, a warm accent and a drawn network of home
+// GPUs. Order: the newest dev log post in a line, what it is (hero) with whether a GPU is needed right now, the proofs
+// (with the prove2me chart), the network now, the top volunteers, contribute your GPU (the BOINC project or our
+// installer), the dev log, use the model, the community. Science comes before the ask: what the network does, then how
+// small it is and who carries it, then join it. The detail of running a node is on /node/.
 // Its theme tokens live in styles/global.css and brand.css for the whole site.
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { Icon } from '@astrojs/starlight/components';
 import LiveStats from '../components/LiveStats.astro';
 import VolunteerBoard from '../components/VolunteerBoard.astro';
-import { cards, guarantees, hero, links, nodeBlock, steps } from '../data/home';
-import NodeStart from '../components/NodeStart.astro';
-import NodePageShot from '../components/NodePageShot.astro';
+import NodeNeeded from '../components/NodeNeeded.astro';
+import NodeChoice from '../components/NodeChoice.astro';
+import { guarantees, hero, links, nodeBlock, use } from '../data/home';
 import { posts, postURL, shortDate, isoDate } from '../data/devlog';
 import { discordPath } from '../data/discord';
 import { p2m } from '../data/prove2me';
 import { historyOf, scienceView } from '../data/prove2me-records';
 import { buildRecords } from '../data/prove2me-build';
 import { homeLine } from '../data/prove2me-view';
-import { acceptedSeries } from '../data/prove2me-chart';
+import { acceptedSeries, shortDay } from '../data/prove2me-chart';
 import AcceptedChart from '../components/AcceptedChart.astro';
 import { homeDescription, homeJsonLd, homeTitle, jsonLdScript } from '../data/seo';
 
-// The newest dev log posts (design C of three), with the dev log's own publish
-// filter: drafts only in a build with DEVLOG_DRAFTS=1.
+// The newest dev log posts, with the dev log's own publish filter: drafts only in a build with DEVLOG_DRAFTS=1.
 const latest = (await posts()).slice(0, 3);
 
 // The prove2me line: the records as the build fetched them (prove2me-build.ts); the browser redoes them with the
@@ -35,18 +34,14 @@ const p2mView = scienceView(p2mHistory, (await buildRecords()).records);
 const p2mSeries = acceptedSeries(p2mView);
 // The chart's table on the home page: the newest proofs only, with a link to every one (the proved theorems list).
 const HOME_ROWS = 10;
+// The newest accepted proof, in a line under the chart.
+const newest = p2mSeries?.accepted.at(-1);
 
 // Home GPUs around the gateway: [x, y, scale]. Coordinates in the 560 x 460 viewBox.
 const hub = { x: 280, y: 228 };
 const homes: [number, number, number][] = [
 	[92, 92, 1], [280, 52, 0.9], [468, 96, 1], [500, 300, 0.85], [292, 404, 1], [72, 318, 0.9],
 ];
-const icons: Record<string, string> = {
-	'No open ports': 'M4 12h11M11 7l5 5-5 5M20 4v16',
-	Sandboxed: 'M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10',
-	'Users stay anonymous': 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c1-4 4-6 8-6s7 2 8 6M3 3l18 18',
-	'Open source': 'M8 6l-6 6 6 6M16 6l6 6-6 6M14 4l-4 16',
-};
 ---
 
 <StarlightPage
@@ -71,19 +66,17 @@ const icons: Record<string, string> = {
 				<a href={postURL(latest[0])}>{latest[0].data.title} <span aria-hidden="true">→</span></a>
 			</p>
 		)}
-		<section class="hero grid items-center gap-8 lg:grid-cols-[1.15fr_1fr] lg:gap-12">
+		<section class="hero grid items-center gap-8 lg:grid-cols-[1.2fr_1fr] lg:gap-12" data-home-hero>
 			<div>
-				<p class="pill">{hero.pill}</p>
-				<h1 id="_top"><span class="nowrap">Open-weight</span> AI on <em>volunteers’</em> GPUs</h1>
+				<p class="kicker">{hero.pill}</p>
+				<h1 id="_top">Volunteers’ GPUs <em>prove theorems</em></h1>
 				<p class="lead">{hero.lead}</p>
-				<p class="why"><a href={links.mission} data-home-why>Why we do this <span aria-hidden="true">→</span></a></p>
 				<div class="mt-8 flex flex-wrap gap-3">
-					<a class="btn btn-primary" href={links.nodeAnchor}>Run a node</a>
-					<a class="btn btn-secondary" href={links.chat}>Start chatting</a>
+					<a class="btn btn-primary" href={links.nodeAnchor}>Contribute your GPU</a>
+					<a class="btn btn-secondary" href={links.scienceAnchor}>See the proofs</a>
 				</div>
-				<p class="privacy">
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z" /></svg>
-					<span><strong>{hero.privacyTitle}.</strong>{' '}{hero.privacyText} <a href={links.privacy}>{hero.privacyLink}</a></span>
+				<p class="alt" data-home-use-line>
+					You can also use the model yourself: <a href={links.useAnchor}>free chat and API</a>, with a daily limit.
 				</p>
 			</div>
 
@@ -111,26 +104,43 @@ const icons: Record<string, string> = {
 			</svg>
 		</section>
 
-		<section class="sci" aria-labelledby="b-sci" data-home-science>
-			<p class="kicker">What the GPUs do</p>
-			<h2 id="b-sci">Our GPUs prove theorems</h2>
-			<div class="sci-body">
-				<div class="sci-words">
-					{/* One number (the proofs prove2me accepted, as on the proved theorems page), one line on prove2me, the
-					    two ways in. Tau Ceti is finished: it is on /science/, not here. */}
-					<p class="sci-text sci-lead" data-home-prove2me data-source="build">
-						<strong class="sci-count" data-home-p2m-accepted>{p2mView.kpis.proofs}</strong>{' '}
-						<span data-home-p2m-text>{homeLine(p2mView, p2m.model)}</span>
-					</p>
-					<p class="sci-text">prove2me states theorems from research papers in Lean 4 and checks every proof by machine.</p>
-					<p class="sci-links">
-						<a href="/science/prove2me/theorems/" data-home-theorems-link>The proved theorems <span aria-hidden="true">→</span></a>
-						<a href="/science/prove2me/" data-home-p2m-link>prove2me, live <span aria-hidden="true">→</span></a>
-					</p>
-					<script is:inline type="application/json" data-home-p2m-known set:html={JSON.stringify({ history: p2mHistory, model: p2m.model }).replace(/</g, '\\u003c')} />
-					<a class="more" href="/science/" data-home-science-all>All science projects <span aria-hidden="true">→</span></a>
+		{/* Whether a GPU is needed right now: the box /node/ has (plain text until the gateway's numbers arrive). */}
+		<div class="need" data-home-needed>
+			<NodeNeeded>
+				<a slot="links" href={links.nodeAnchor}>Check my card</a>
+			</NodeNeeded>
+		</div>
+
+		<section class="sci" id="science" aria-labelledby="b-sci" data-home-science>
+			{/* One number (the proofs prove2me accepted, as on the proved theorems page) and what it counts; what a
+			    checked proof is worth; the ways in. Tau Ceti is finished: it is on /science/, not here. */}
+			<div data-home-prove2me data-source="build">
+				<h2 id="b-sci"><span data-home-p2m-accepted>{p2mView.kpis.proofs}</span> <span data-home-p2m-noun>{p2mView.kpis.proofs === 1 ? 'proof' : 'proofs'}</span> accepted so far</h2>
+				<div class="sci-body">
+					<div class="sci-words">
+						<p class="sci-text"><span data-home-p2m-text>{homeLine(p2mView, p2m.model)}</span></p>
+						<p class="sci-text">prove2me takes theorems from research papers and splits them into small pieces, the leaves.</p>
+						<h3>Why a checked proof matters</h3>
+						<p class="sci-text">
+							Each statement is written in Lean 4, a language in which a computer can check a proof line by line. A proof
+							that passes is correct for the statement as written, whoever or whatever wrote it. Others can build on it
+							without redoing it.
+						</p>
+						<p class="sci-links">
+							<a href="/science/prove2me/theorems/" data-home-theorems-link>The proved theorems <span aria-hidden="true">→</span></a>
+							<a href="/science/prove2me/" data-home-p2m-link>prove2me, live <span aria-hidden="true">→</span></a>
+							<a href="/science/" data-home-science-all>All science projects <span aria-hidden="true">→</span></a>
+						</p>
+						<script is:inline type="application/json" data-home-p2m-known set:html={JSON.stringify({ history: p2mHistory, model: p2m.model }).replace(/</g, '\\u003c')} />
+					</div>
+					<div class="sci-chart">
+						<AcceptedChart series={p2mSeries} rows={HOME_ROWS} data-home-p2m-chart />
+						<p class="sci-newest" data-home-p2m-newest hidden={!newest}>
+							<span class="sci-newest-k">Newest, <span data-home-p2m-newest-day>{newest ? shortDay(newest.at) : ''}</span>:</span>{' '}
+							<a data-home-p2m-newest-link href={newest?.url || '/science/prove2me/theorems/'}>{newest?.title ?? ''}</a>
+						</p>
+					</div>
 				</div>
-				<AcceptedChart series={p2mSeries} rows={HOME_ROWS} data-home-p2m-chart />
 			</div>
 		</section>
 
@@ -140,7 +150,7 @@ const icons: Record<string, string> = {
 				<h2 id="b-now">The network now</h2>
 				<a href={links.network}>The whole network, day by day <span aria-hidden="true">→</span></a>
 			</div>
-			<LiveStats class="live" today />
+			<LiveStats class="live" groups />
 		</section>
 
 		<section class="top" aria-labelledby="b-top" data-home-top>
@@ -158,53 +168,35 @@ const icons: Record<string, string> = {
 		</section>
 
 		<section class="node" id="run-a-node" aria-labelledby="b-node" data-home-node>
-			<p class="kicker">{nodeBlock.kicker}</p>
 			<h2 id="b-node">{nodeBlock.title}</h2>
 			<p class="node-intro">{nodeBlock.intro}</p>
-			<p class="node-intro node-boinc" data-home-boinc>
-				<strong>{nodeBlock.boincLead}</strong> {nodeBlock.boincText} <code>{nodeBlock.boincURL}</code>, on Linux or Windows.{' '}
-				<a href={links.boinc}>{nodeBlock.boincLink} <span aria-hidden="true">→</span></a>
+			<p class="node-intro node-needs" data-home-needs>
+				An NVIDIA GPU with <strong>24 GB or more</strong> (RTX 3090, 4090, 5090 class), or <strong>16 GB</strong> (RTX 4080,
+				5070 Ti class) with at most a light desktop on it. An RTX 5060 Ti with 16 GB just passes the speed test;
+				slower cards do not. <a href={`${links.node}#what-you-need`}>Everything it needs</a>
 			</p>
 
-			<NodeStart />
+			<NodeChoice home />
 
-			<div class="node-facts">
-				<div class="node-facts-text">
-					<h3>What you need</h3>
-					<p>
-						An NVIDIA GPU with <strong>24 GB or more</strong> (RTX 3090, 4090, 5090 class), or <strong>16 GB</strong> (RTX 4080,
-						5070 Ti class) with at most a light desktop on it. An RTX 5060 Ti with 16 GB just passes the speed test;
-						slower cards do not. <a href={`${links.node}#what-you-need`}>Everything it needs</a>
-					</p>
-					<h3>Your node’s own page</h3>
-					<p>
-						Once it runs, the node has a page on your computer at <code>http://127.0.0.1:7381/</code> (Windows opens it; on Linux
-						the installer prints it): its status and what it served; <b>Pause</b>, <b>Restart</b>, <b>Stop</b> and, on Linux,{' '}
-						<b>Uninstall</b> behind a local password; and how to link it to an account. <a href={`${links.nodeOperate}#stop-start-remove`}>Stop, remove or link a node</a>
-					</p>
-				</div>
-				<div class="node-facts-shot">
-					<NodePageShot variant="top" />
-				</div>
-			</div>
-
-			<ul class="guar grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
+			<ul class="guar grid gap-6 md:grid-cols-3" data-home-facts>
 				{
 					guarantees.map((g) => (
-						<li>
-							<svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons[g.title]} /></svg>
-							<h3>{g.title}</h3>
-							<p>{g.text}</p>
-						</li>
+						<li><strong>{g.title}.</strong> {g.text}</li>
 					))
 				}
 			</ul>
-			<a class="more" href={links.node}>Everything about running a node <span aria-hidden="true">→</span></a>
+			<p class="log-c-links">
+				<a class="log-c-all" href={links.node}>Everything about running a node <span aria-hidden="true">→</span></a>
+				<a class="log-c-all" href={`${links.nodeOperate}#stop-start-remove`}>Stop, remove or link a node <span aria-hidden="true">→</span></a>
+			</p>
 		</section>
 
 		{latest.length > 0 && (
 			<section class="block log-c" aria-labelledby="b-log" data-home-devlog>
-				<h2 id="b-log">Dev log</h2>
+				<div class="head">
+					<h2 id="b-log">Dev log</h2>
+					<a href="/devlog/">All dev log posts <span aria-hidden="true">→</span></a>
+				</div>
 				<ol>
 					{latest.slice(0, 3).map((p) => (
 						<li data-home-post {...(!p.data.publish ? { 'data-devlog-draft': '' } : {})}>
@@ -217,51 +209,36 @@ const icons: Record<string, string> = {
 						</li>
 					))}
 				</ol>
-				<p class="log-c-links">
-					<a class="log-c-all" href="/devlog/">All dev log posts <span aria-hidden="true">→</span></a>
-				</p>
 			</section>
 		)}
 
-		<section class="block" aria-labelledby="b-use">
-			<h2 id="b-use">Use it</h2>
-			<ul class="cards grid gap-5 md:grid-cols-3">
-				{
-					cards.map((c) => (
-						<li>
-							<a href={c.href}>
-								<h3>{c.title} <span aria-hidden="true">→</span></h3>
-								<p>{c.text}</p>
-							</a>
-						</li>
-					))
-				}
-			</ul>
+		<section class="block use" id="use" aria-labelledby="b-use" data-home-use>
+			<h2 id="b-use">{use.title}</h2>
+			<div class="use-body">
+				<div>
+					<p class="use-text">{use.text}</p>
+					<div class="use-acts">
+						<a class="btn btn-secondary" href={links.chat}>Open the chat</a>
+						<a class="log-c-all" href={links.api}>API and opencode <span aria-hidden="true">→</span></a>
+					</div>
+				</div>
+				<p class="use-privacy" data-home-privacy>
+					<strong>{use.privacyTitle}.</strong> {use.privacyText}{' '}
+					<a href={links.privacy}>{use.privacyLink}</a>
+				</p>
+			</div>
 		</section>
 
-		<section class="block" aria-labelledby="b-how">
-			<h2 id="b-how">What happens to your question</h2>
-			<ol class="steps grid gap-8 md:grid-cols-3 md:gap-10">
-				{
-					steps.map((s, i) => (
-						<li>
-							<span class="num" aria-hidden="true">{i + 1}</span>
-							<h3>{s.title}</h3>
-							<p>{s.text}</p>
-						</li>
-					))
-				}
-			</ol>
-		</section>
-
-		<section class="block com" aria-labelledby="b-com" data-home-community-block>
-			<h2 id="b-com">Community</h2>
-			<p class="com-text">One maintainer runs AIs@home, with volunteers who lend their GPUs. Questions, bug reports and odd results are welcome.</p>
-			<p class="log-c-links" data-home-community>
-				<a class="log-c-all" href={links.boards}>Message boards <span aria-hidden="true">→</span></a>
-				<a class="log-c-all" href={discordPath} data-home-discord><Icon name="discord" size="1.15em" /> Discord <span aria-hidden="true">→</span></a>
-				<a class="log-c-all" href={links.leaderboard}>Leaderboard <span aria-hidden="true">→</span></a>
-				<a class="log-c-all" href={links.community}>All community places <span aria-hidden="true">→</span></a>
+		<section class="com" aria-labelledby="b-com" data-home-community-block>
+			<div>
+				<h2 id="b-com">Community</h2>
+				<p class="com-text">One maintainer runs AIs@home, with volunteers who lend their GPUs. Questions, bug reports and odd results are welcome.</p>
+			</div>
+			<p class="com-links" data-home-community>
+				<a class="chip chip-on" href={links.boards}>Message boards</a>
+				<a class="chip" href={discordPath} data-home-discord><Icon name="discord" size="1.15em" /> Discord</a>
+				<a class="chip" href={links.leaderboard}>Leaderboard</a>
+				<a class="chip" href={links.community}>All community places</a>
 			</p>
 		</section>
 
@@ -269,11 +246,11 @@ const icons: Record<string, string> = {
 </StarlightPage>
 
 <script>
-	// The prove2me line, live: the build's history with the gateway's records (prove2me-records.ts), on load and every
-	// minute while the page is visible (as the live strip); without them the line keeps what it shows.
+	// The prove2me numbers, live: the build's history with the gateway's records (prove2me-records.ts), on load and every
+	// minute while the page is visible (as the live strip); without them the section keeps what it shows.
 	import { liveSummary, type History } from '../data/prove2me-records';
 	import { homeLine } from '../data/prove2me-view';
-	import { mountAcceptedChart } from '../data/prove2me-chart';
+	import { acceptedSeries, mountAcceptedChart, shortDay } from '../data/prove2me-chart';
 
 	// The chart: drawn again at its real width (the build's copy is scaled), on resize and with live records.
 	const chart = mountAcceptedChart(document.querySelector<HTMLElement>('[data-home-p2m-chart]'));
@@ -287,11 +264,22 @@ const icons: Record<string, string> = {
 			const v = await liveSummary(known.history);
 			if (!v) return;
 			box.querySelector<HTMLElement>('[data-home-p2m-accepted]')!.textContent = String(v.kpis.proofs);
+			box.querySelector<HTMLElement>('[data-home-p2m-noun]')!.textContent = v.kpis.proofs === 1 ? 'proof' : 'proofs';
 			box.querySelector<HTMLElement>('[data-home-p2m-text]')!.textContent = homeLine(v, known.model);
 			box.dataset.source = 'live';
 			chart.update(v);
+			// The newest proof's line, from the same series the chart draws (text and an address only, never HTML).
+			const last = acceptedSeries(v)?.accepted.at(-1);
+			const line = box.querySelector<HTMLElement>('[data-home-p2m-newest]')!;
+			line.hidden = !last;
+			if (last) {
+				line.querySelector<HTMLElement>('[data-home-p2m-newest-day]')!.textContent = shortDay(last.at);
+				const a = line.querySelector<HTMLAnchorElement>('[data-home-p2m-newest-link]')!;
+				a.textContent = last.title;
+				a.setAttribute('href', last.url || '/science/prove2me/theorems/');
+			}
 		} catch {
-			// keep what the line shows
+			// keep what the section shows
 		}
 	};
 	load();
@@ -308,34 +296,26 @@ const icons: Record<string, string> = {
 		line-height: 0.95;
 	}
 	ol, ul { list-style: none; margin: 0; padding: 0; }
+	.vb strong { color: var(--sl-color-white); }
 
-	.hero { padding-block: clamp(2rem, 5vw, 4.5rem) clamp(2.5rem, 5vw, 4rem); }
-	.pill {
-		display: inline-block;
-		padding: 0.35rem 0.75rem;
-		border: 1px solid var(--sl-color-gray-5);
-		border-radius: 999px;
-		font-size: 0.78rem;
-		font-weight: 600;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-		color: var(--sl-color-gray-2);
-	}
+	/* Hero */
+	.hero { padding-block: clamp(2rem, 5vw, 4rem) clamp(2rem, 4vw, 3rem); }
 	h1 {
-		margin: 1.25rem 0 0;
+		margin: 1rem 0 0;
 		font-size: clamp(3rem, 7.6vw, 5.6rem);
 		font-weight: 900;
 		letter-spacing: -0.005em;
 		text-wrap: balance;
 	}
 	h1 em { font-style: normal; color: var(--sl-color-accent); }
-	.lead { margin-top: 1.5rem !important; max-width: 33rem; font-size: 1.15rem; line-height: 1.6; }
-	.why { margin-top: 0.6rem !important; font-size: 0.95rem; }
-	.why a { font-weight: 600; color: var(--sl-color-accent-high); text-underline-offset: 3px; }
+	.lead { margin-top: 1.5rem !important; max-width: 35rem; font-size: 1.15rem; line-height: 1.6; }
+	.alt { margin-top: 1.4rem !important; max-width: 35rem; font-size: 0.98rem; }
+	.alt a, .use-privacy a, .node-intro a { color: var(--sl-color-accent-high); text-underline-offset: 3px; }
 	.btn {
 		display: inline-flex;
 		align-items: center;
-		padding: 0.85rem 1.6rem;
+		padding: 0.85rem 1.5rem;
+		border: 2px solid transparent;
 		border-radius: 0.4rem;
 		font: 800 1.25rem/1 var(--font-display);
 		letter-spacing: 0.04em;
@@ -343,62 +323,149 @@ const icons: Record<string, string> = {
 		text-decoration: none;
 		transition: background-color 0.15s, color 0.15s, border-color 0.15s;
 	}
-	.btn-primary { background: var(--sl-color-accent); color: #1c0d02; }
-	.btn-primary:hover { background: var(--sl-color-accent-high); }
+	.btn-primary { background: var(--sl-color-accent); border-color: var(--sl-color-accent); color: #1c0d02; }
+	.btn-primary:hover { background: var(--sl-color-accent-high); border-color: var(--sl-color-accent-high); }
 	:global([data-theme='light']) .btn-primary { color: #fff; }
-	.btn-secondary { border: 2px solid var(--sl-color-white); color: var(--sl-color-white); }
+	.btn-secondary { border-color: var(--sl-color-white); color: var(--sl-color-white); }
 	.btn-secondary:hover { border-color: var(--sl-color-accent); color: var(--sl-color-accent); }
-	.privacy {
-		display: flex;
-		gap: 0.75rem;
-		align-items: flex-start;
-		margin-top: 2rem !important;
-		max-width: 33rem;
-		font-size: 0.92rem;
-		line-height: 1.55;
-	}
-	.privacy svg { flex: none; width: 1.4rem; margin-top: 0.05rem; fill: none; stroke: var(--sl-color-accent); stroke-width: 2; stroke-linejoin: round; }
-	.privacy strong { color: var(--sl-color-white); }
-	.privacy a { color: var(--sl-color-accent-high); text-underline-offset: 3px; }
 
-	/* Science (after the node block) */
-	.sci {
-		margin-top: clamp(2.5rem, 6vw, 4rem);
-		padding: 1.5rem clamp(1.25rem, 3vw, 2.5rem);
-		border-left: 5px solid var(--sl-color-accent);
-		border-radius: 0.5rem;
-		background: var(--b-surface);
+	/* Is my GPU needed right now? (NodeNeeded.astro): its verdict larger here, under the hero. */
+	.need :global(.needed) { margin-block: 0; padding: 1.1rem clamp(1.1rem, 3vw, 1.6rem); gap: 0.6rem 1.6rem; }
+	.need :global(.needed-verdict) { font-size: clamp(1.9rem, 4vw, 2.6rem); font-weight: 900; }
+	.need :global(.needed-links a) {
+		padding: 0.5rem 0.85rem;
+		border: 1.5px solid var(--sl-color-accent);
+		border-radius: 0.4rem;
+		background: var(--sl-color-accent);
+		color: #1c0d02;
+		font-weight: 650;
+		text-decoration: none;
 	}
-	.sci h2 { margin: 0.4rem 0 0.75rem; font-size: clamp(1.6rem, 3.2vw, 2.2rem); font-weight: 850; text-wrap: balance; }
+	.need :global(.needed-links a:hover) { background: var(--sl-color-accent-high); border-color: var(--sl-color-accent-high); }
+	:global([data-theme='light']) .need :global(.needed-links a) { color: #fff; }
+
+	/* Sections: a heading, with its link beside it where it has one. */
+	.sci, .now, .top, .node, .block, .com { margin-top: clamp(2.75rem, 6vw, 4rem); scroll-margin-top: 5rem; }
+	.vb h2 { margin: 0; font-size: clamp(1.8rem, 3.5vw, 2.2rem); font-weight: 850; text-wrap: balance; }
+	.vb h3 { margin: 0 0 0.6rem; font-size: 1.4rem; font-weight: 800; letter-spacing: 0.01em; }
+	.head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.25rem 1.5rem; margin-bottom: 1rem; }
+	.head a { font-weight: 600; color: var(--sl-color-accent-high); white-space: nowrap; text-underline-offset: 3px; }
+	.kicker { font-size: 0.8rem; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--sl-color-accent-high); }
+
+	/* The proofs: the words beside the chart (below them on a phone), on a card. */
+	.sci { padding: clamp(1.4rem, 3vw, 2.2rem) clamp(1.25rem, 3vw, 2.4rem); border-radius: 0.5rem; background: var(--b-surface); }
+	.sci h2 { margin-bottom: 1.3rem; font-size: clamp(2rem, 4.4vw, 2.8rem); }
+	.sci-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 1.5rem 3rem; align-items: start; }
+	@media (max-width: 56rem) { .sci-body { grid-template-columns: minmax(0, 1fr); } }
+	.sci-body:has(.p2m-chart[hidden]) { grid-template-columns: minmax(0, 1fr); }
 	.sci-text { max-width: 44rem; font-size: 1rem; line-height: 1.6; }
 	.sci-text + .sci-text { margin-top: 0.75rem; }
-	.sci-text a { font-weight: 600; color: var(--sl-color-gray-2); white-space: nowrap; }
-	.sci-lead { font-size: 1.1rem; }
-	.sci-links { display: flex; flex-wrap: wrap; gap: 0.35rem 1.5rem; margin-top: 0.75rem !important; }
-	.sci-links a { font-weight: 700; color: var(--sl-color-accent-high); white-space: nowrap; }
-	.sci-count { font: 900 1.6rem/1 var(--font-display); color: var(--sl-color-white); }
+	.sci h3 { margin: 1.5rem 0 0.6rem; }
+	.sci-links { display: flex; flex-wrap: wrap; gap: 0.35rem 1.4rem; margin-top: 1.2rem !important; }
+	.sci-links a { font-weight: 650; color: var(--sl-color-accent-high); white-space: nowrap; text-underline-offset: 3px; }
+	.sci-chart { min-width: 0; }
+	.sci :global(.p2m-chart) { --chart-bg: var(--b-surface); }
+	.sci-newest { margin-top: 0.9rem !important; font-size: 0.9rem; }
+	.sci-newest[hidden] { display: none; }
+	.sci-newest-k { color: var(--sl-color-gray-3); }
+	.sci-newest a { color: var(--sl-color-accent-high); text-underline-offset: 3px; }
 
-	/* Dev log (last) */
-	.log-c h2 { margin: 0 0 1.25rem; font-size: clamp(1.8rem, 3.5vw, 2.4rem); font-weight: 850; }
+	/* The newest dev log post, in a line above the hero. */
+	.newline { margin-top: clamp(1rem, 3vw, 1.6rem) !important; padding: 0.6rem 1rem; border-radius: 0.4rem; background: var(--b-band); font-size: 0.95rem; line-height: 1.4; }
+	.newline-label { color: var(--sl-color-gray-3); }
+	.newline a { font-weight: 650; color: var(--sl-color-accent-high); text-underline-offset: 3px; }
+	.newline + .hero { padding-top: clamp(1.5rem, 3vw, 2.4rem); }
+
+	/* The network now and the top volunteers: each shows itself only with real numbers (LiveStats.astro,
+	   VolunteerBoard.astro). The numbers stand in three groups between two rules. */
+	.now:has(> :global([data-live-stats][hidden])) { display: none; }
+	.top:has(> :global(.vboard[hidden])) { display: none; }
+	.vb :global(.live) {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 1.5rem 2.5rem;
+		padding-block: 1.5rem;
+		border-block: 1px solid var(--sl-color-hairline-light);
+	}
+	.vb :global(.live .live-k) { margin: 0 0 0.8rem; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--sl-color-accent-high); }
+	.vb :global(.live .live-list) { display: flex; flex-wrap: wrap; gap: 1rem 2.2rem; }
+	.vb :global(.live .live-item) { display: flex; flex-direction: column-reverse; }
+	.vb :global(.live dd[data-stat]) { font: 900 clamp(2.1rem, 4.5vw, 2.7rem)/1 var(--font-display); color: var(--sl-color-white); white-space: nowrap; }
+	.vb :global(.live dt) { margin-top: 0.3rem; font-size: 0.88rem; color: var(--sl-color-gray-3); }
+	.vb :global(.live .live-updated) { flex-basis: 100%; margin: 0; font-size: 0.85rem; color: var(--sl-color-gray-3); }
+	.top :global(.vboard-note) { margin-top: 0.75rem !important; }
+	.top :global(.vboard-note a) { white-space: nowrap; }
+
+	/* Contribute your GPU: the two ways in as cards (NodeChoice.astro), then three short points. */
+	.node h2 { font-size: clamp(2rem, 4.4vw, 2.8rem); }
+	.node-intro { max-width: 46rem; margin-top: 0.9rem !important; font-size: 1.02rem; line-height: 1.6; }
+	.node-needs { font-size: 0.95rem; }
+	.node-needs a { white-space: nowrap; }
+	.node :global(.choice) { gap: 1.5rem; margin-block: 1.6rem 0; }
+	.guar { margin-top: 1.6rem; font-size: 0.95rem; line-height: 1.55; }
+	.node .log-c-links { margin-top: 1.25rem !important; }
+
+	/* Dev log */
 	.log-c li {
 		display: grid;
 		grid-template-columns: 2.75rem 7.5rem 1fr;
 		gap: 0.25rem 1rem;
 		align-items: baseline;
-		padding-block: 0.85rem;
+		padding-block: 0.9rem;
 		border-top: 1px solid var(--sl-color-hairline-light);
 	}
 	.log-c-num { font: 800 1.1rem/1 var(--font-display); color: var(--sl-color-accent-high); }
-	.log-c time { font-size: 0.85rem; color: var(--sl-color-gray-3); }
-	.log-c li a { font: 700 1.25rem/1.2 var(--font-display); letter-spacing: 0.01em; color: var(--sl-color-white); text-decoration: none; }
+	.log-c time { font-size: 0.88rem; color: var(--sl-color-gray-3); }
+	.log-c li a { font: 750 1.35rem/1.15 var(--font-display); letter-spacing: 0.01em; color: var(--sl-color-white); text-decoration: none; }
 	.log-c li a:hover { color: var(--sl-color-accent-high); text-decoration: underline; text-underline-offset: 3px; }
-	.log-c li p { margin-top: 0.2rem !important; font-size: 0.9rem; line-height: 1.5; color: var(--sl-color-gray-3); }
-	.log-c-links { display: flex; flex-wrap: wrap; gap: 0 1.75rem; margin-top: 0.75rem !important; }
-	.log-c-all { display: inline-flex; align-items: center; gap: 0.4rem; font-weight: 600; color: var(--sl-color-gray-2); }
+	.log-c li p { margin-top: 0.25rem !important; font-size: 0.9rem; line-height: 1.5; color: var(--sl-color-gray-3); }
+	.log-c-links { display: flex; flex-wrap: wrap; gap: 0.25rem 1.75rem; }
+	.log-c-all { display: inline-flex; align-items: center; gap: 0.4rem; font-weight: 600; color: var(--sl-color-accent-high); text-underline-offset: 3px; }
 	@media (max-width: 40rem) {
 		.log-c li { grid-template-columns: 2.25rem 1fr; }
 		.log-c li div { grid-column: 1 / -1; }
 	}
+
+	/* Use the model: the words and the two ways in, beside what to know before typing. */
+	.use-body { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 1.5rem 3rem; align-items: start; margin-top: 1.2rem; }
+	@media (max-width: 50rem) { .use-body { grid-template-columns: minmax(0, 1fr); } }
+	.use-text { max-width: 40rem; font-size: 1.02rem; line-height: 1.6; }
+	.use-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.8rem 1.25rem; margin-top: 1.25rem; }
+	.use-privacy { padding: 1.4rem 1.6rem; border-radius: 0.5rem; background: var(--b-surface); font-size: 0.95rem; line-height: 1.55; }
+	.use-privacy a { white-space: nowrap; }
+
+	/* Community: a band, the words beside the places. */
+	.com {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1.25rem 3rem;
+		margin-bottom: clamp(2rem, 5vw, 3.5rem);
+		padding: clamp(1.25rem, 3vw, 1.8rem) clamp(1.25rem, 3vw, 2rem);
+		border-radius: 0.5rem;
+		background: var(--b-band);
+	}
+	.com > div { flex: 1 1 18rem; }
+	.com-text { max-width: 34rem; margin-top: 0.6rem !important; line-height: 1.6; }
+	.com-links { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+	.chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.5rem 0.85rem;
+		border: 1.5px solid var(--sl-color-gray-4);
+		border-radius: 0.4rem;
+		font-size: 0.9rem;
+		font-weight: 650;
+		color: var(--sl-color-gray-2);
+		text-decoration: none;
+		white-space: nowrap;
+	}
+	.chip:hover { border-color: var(--sl-color-accent); color: var(--sl-color-white); }
+	.chip-on, .chip-on:hover { border-color: var(--sl-color-accent); background: var(--sl-color-accent); color: #1c0d02; }
+	:global([data-theme='light']) .chip-on { color: #fff; }
 
 	/* Illustration */
 	.net { width: 100%; max-width: 34rem; justify-self: center; overflow: visible; }
@@ -418,154 +485,7 @@ const icons: Record<string, string> = {
 	.net .hub circle { fill: var(--sl-color-accent); }
 	.net .hub text { font: 800 46px var(--font-mono); fill: var(--sl-color-black); }
 	.net .hub-label { font: 600 15px var(--font-mono); fill: var(--sl-color-gray-3); letter-spacing: 0.08em; }
-
-	/* Live counters */
-	.vb :global(.live) {
-		margin-top: clamp(2rem, 5vw, 3rem);
-		display: grid;
-		grid-template-columns: auto 1fr auto;
-		align-items: center;
-		gap: 1rem 2.5rem;
-		padding: 1.5rem clamp(1.25rem, 3vw, 2.5rem);
-		border-radius: 0.75rem;
-		background: var(--b-band);
-	}
-	.vb :global(.live .live-head) {
-		display: flex; align-items: center; gap: 0.5rem;
-		font: 800 1.35rem/1 var(--font-display); text-transform: uppercase; letter-spacing: 0.06em;
-		color: var(--sl-color-accent-high);
-	}
-	.vb :global(.live .live-list) { display: flex; flex-wrap: wrap; gap: 1rem 3rem; }
-	.vb :global(.live .live-item) { display: flex; flex-direction: column-reverse; }
-	.vb :global(.live dd[data-stat]) {
-		font: 900 clamp(2.4rem, 5vw, 3.4rem)/1 var(--font-display);
-		color: var(--sl-color-white);
-	}
-	.vb :global(.live dt) { margin-top: 0.3rem; font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
-	.vb :global(.live .live-updated) { font-size: 0.85rem; color: var(--sl-color-gray-3); align-self: end; }
-	@media (max-width: 50rem) {
-		.vb :global(.live) { grid-template-columns: 1fr; }
-	}
-
-	/* The newest dev log post, in a line above the hero. */
-	.newline { padding-top: clamp(1rem, 3vw, 1.75rem); font-size: 0.92rem; line-height: 1.4; }
-	.newline-label { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--sl-color-accent-high); }
-	.newline a { font-weight: 600; color: var(--sl-color-white); text-underline-offset: 3px; }
-	.newline a:hover { color: var(--sl-color-accent-high); }
-	.newline + .hero { padding-top: clamp(1.25rem, 3vw, 2.5rem); }
-
-	/* The network now and the top volunteers: a heading with its link beside it, then the live numbers. Each shows
-	   itself only with real numbers (LiveStats.astro, VolunteerBoard.astro). */
-	.now, .top { margin-top: clamp(2.5rem, 6vw, 4rem); }
-	.now:has(> :global([data-live-stats][hidden])) { display: none; }
-	.head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.25rem 1.5rem; margin-bottom: 1rem; }
-	.head h2 { margin: 0; font-size: clamp(1.8rem, 3.5vw, 2.4rem); font-weight: 850; }
-	.head a { font-weight: 600; color: var(--sl-color-gray-2); white-space: nowrap; }
-	.now :global(.live) { margin-top: 0; }
-	.top:has(> :global(.vboard[hidden])) { display: none; }
-	.top :global(.vboard-note) { margin-top: 0.75rem !important; }
-	.top :global(.vboard-note a) { white-space: nowrap; }
-	.com { padding-bottom: clamp(2rem, 5vw, 3.5rem); }
-	.com h2 { margin-bottom: 1rem; }
-	.com-text { max-width: 44rem; font-size: 1.05rem; line-height: 1.6; }
-
-	/* Sections */
-	.block { padding-top: clamp(3.5rem, 8vw, 6rem); }
-	.block h2 { margin: 0 0 2.25rem; font-size: clamp(2.4rem, 5vw, 3.5rem); font-weight: 850; }
-	.vb h3 { margin: 0 0 0.6rem; font-size: 1.7rem; font-weight: 800; letter-spacing: 0.01em; }
-	.steps li, .cards p, .guar p { font-size: 0.98rem; line-height: 1.6; }
-	.num {
-		display: block;
-		margin-bottom: 0.75rem;
-		font: 900 5rem/0.8 var(--font-display);
-		color: transparent;
-		-webkit-text-stroke: 2px var(--sl-color-accent);
-	}
-	.cards a {
-		display: block;
-		height: 100%;
-		padding: 1.6rem 1.5rem 1.8rem;
-		border-top: 5px solid var(--sl-color-accent);
-		border-radius: 0.5rem;
-		background: var(--b-surface);
-		color: inherit;
-		text-decoration: none;
-		transition: background-color 0.15s;
-	}
-	.cards a:hover { background: var(--b-band); }
-	.cards a:hover h3 span { color: var(--sl-color-accent); }
-	.guar svg {
-		width: 2.25rem;
-		margin-bottom: 1rem;
-		fill: none;
-		stroke: var(--sl-color-accent);
-		stroke-width: 1.8;
-		stroke-linecap: round;
-		stroke-linejoin: round;
-	}
-
 	@media (prefers-reduced-motion: reduce) {
 		.net .links line { animation: none; }
 	}
-	/* Shared */
-	.nowrap { white-space: nowrap; }
-	.kicker { font-size: 0.8rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--sl-color-accent-high); }
-	.more { display: inline-block; margin-top: 1.25rem; font-weight: 600; color: var(--sl-color-gray-2); }
-	.vb code {
-		padding: 0.05rem 0.3rem;
-		border-radius: 0.25rem;
-		background: var(--b-band);
-		font: 0.85em/1.4 var(--font-mono);
-		color: var(--sl-color-white);
-		overflow-wrap: anywhere;
-	}
-
-	/* Run a node: the one command, the Windows download, what it needs and how to stop it */
-	.node {
-		margin-top: clamp(2.5rem, 6vw, 4rem);
-		padding: clamp(1.25rem, 3vw, 2.5rem);
-		border-top: 5px solid var(--sl-color-accent);
-		border-radius: 0.5rem;
-		background: var(--b-surface);
-		scroll-margin-top: 5rem;
-	}
-	.node h2 { margin: 0.4rem 0 0.75rem; font-size: clamp(2rem, 4.5vw, 3.2rem); font-weight: 850; text-wrap: balance; }
-	.node-intro { max-width: 46rem; font-size: 1.05rem; line-height: 1.6; }
-	.node-boinc { margin-top: 0.75rem !important; font-size: 0.98rem; }
-	.node-boinc strong { color: var(--sl-color-white); }
-	.node a:not(.more) { color: var(--sl-color-accent-high); text-underline-offset: 3px; }
-	.node-facts {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 1.5rem 2.5rem;
-		margin-top: 2rem;
-		padding-top: 1.75rem;
-		border-top: 1px solid var(--sl-color-hairline-light);
-		font-size: 0.92rem;
-		line-height: 1.55;
-	}
-	.node-facts h3 { margin-bottom: 0.75rem; font-size: 1.35rem; }
-	/* The words on the left, the picture of the node's page on the right (below them on a phone). */
-	.node-facts-text h3 + p + h3 { margin-top: 1.75rem; }
-	.node-facts-shot :global(.node-shot) { margin-top: 0; max-width: 32rem; }
-	.node-facts strong, .node-facts b { color: var(--sl-color-white); }
-	.node-facts a { white-space: nowrap; }
-	.node .guar { margin-top: 2.25rem; padding-top: 1.75rem; border-top: 1px solid var(--sl-color-hairline-light); }
-	.node .guar h3 { font-size: 1.35rem; }
-	@media (max-width: 50rem) {
-		.node-facts { grid-template-columns: minmax(0, 1fr); }
-	}
-	@media (max-width: 40rem) {
-		/* The four promises as a compact list on a phone: the icon beside its heading. */
-		.node .guar li { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); gap: 0 0.75rem; }
-		.node .guar svg { grid-row: span 2; width: 1.75rem; margin: 0; }
-		.node .guar h3 { margin-bottom: 0.25rem; font-size: 1.2rem; }
-	}
-
-	/* The prove2me chart beside the words (below them on a phone), in the network page's chart style. */
-	.sci-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 1.5rem 2.5rem; align-items: start; }
-	@media (max-width: 56rem) { .sci-body { grid-template-columns: minmax(0, 1fr); } }
-	.sci-body:has(> .p2m-chart[hidden]) { grid-template-columns: minmax(0, 1fr); }
-	.sci :global(.p2m-chart) { --chart-bg: var(--b-surface); }
 </style>
-

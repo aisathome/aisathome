@@ -169,7 +169,8 @@ def test_a_wide_list_is_a_table(site_pages, dist_url):
 # ---- the home page
 
 STATS = gateway_answer("stats.json", {"updated": "2026-11-13T16:10:23Z", "nodes.online": 9, "total.completed": 167_159, "total.tokens": 6_370_000_000,
-                                       "today.prompt_tokens": 150_000_000, "today.completion_tokens": 3_000_000})
+                                       "today.prompt_tokens": 150_000_000, "today.completion_tokens": 3_000_000,
+                                       "today.completed": 4_433, "nodes.slots": 9, "nodes.busy": 8, "total.since": "2026-10-06"})
 
 
 def test_home_top_volunteers(site_pages, dist_url):
@@ -196,9 +197,10 @@ def test_home_top_volunteers(site_pages, dist_url):
 
 
 def test_home_network_now_shows_tokens(site_pages, dist_url):
-    """"The network now": a heading with a link to the network page over the live strip, which on the home page also
-    has the tokens processed today (prompt and answer together). Without numbers the heading is gone with the strip;
-    the network page's strip has no such number."""
+    """"The network now": a heading with a link to the network page over the live numbers, which on the home page stand
+    in three groups: right now (nodes online, GPU slots busy), today (tokens, prompt and answer together, and requests)
+    and since the network's first day. A number the gateway does not send is left out; without numbers the heading is
+    gone with the strip; the network page's strip has no groups."""
     page = site_pages()
     page.route("**/v1/stats", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(STATS)))
     page.goto(dist_url + "/")
@@ -207,20 +209,26 @@ def test_home_network_now_shows_tokens(site_pages, dist_url):
     expect(block.get_by_role("link", name=re.compile("The whole network, day by day"))).to_have_attribute("href", "/network/")
     strip = block.locator("[data-live-stats]")
     expect(strip).to_be_visible()
-    today = strip.locator(".live-item").filter(has=page.locator('[data-stat="tokens_today"]'))
-    expect(today.locator("dt")).to_have_text("Tokens today")
-    expect(today.locator("dd")).to_have_text("153M")
-    expect(strip.locator('[data-stat="tokens"]')).to_have_text("6.37B")
+    groups = strip.locator(".live-group")
+    assert [g.locator(".live-k").text_content() for g in groups.all()] == ["Right now", "Today", "Since 6 October 2026"]
+    stats = lambda g: [(i.locator("dt").text_content(), i.locator("dd[data-stat]").text_content()) for i in g.locator(".live-item").all()]
+    assert stats(groups.nth(0)) == [("Nodes online", "9"), ("GPU slots busy", "8 of 9")]
+    assert stats(groups.nth(1)) == [("Tokens processed", "153M"), ("Requests served", "4.43K")]
+    assert stats(groups.nth(2)) == [("Tokens processed", "6.37B"), ("Requests served", "167K")]
     top = page.locator("[data-home-top]")
     science, node = page.locator("[data-home-science]").bounding_box(), page.locator("[data-home-node]").bounding_box()
     assert science["y"] < block.bounding_box()["y"] < node["y"], "the network is not between the science and the node blocks"
     assert top.evaluate("e => e.previousElementSibling.matches('[data-home-network]')"), "the top volunteers do not follow the network"
-    # An answer without today's numbers: the strip without that one stat.
+    # An answer without today's numbers, the slots or the first day: the strip without them.
     old = {k: v for k, v in STATS.items() if k != "today"}
+    old["nodes"] = {"online": 9}
+    old["total"] = {k: v for k, v in STATS["total"].items() if k != "since"}
     page.route("**/v1/stats", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(old)))
     page.goto(dist_url + "/")
     expect(page.locator("[data-home-network] [data-live-stats]")).to_be_visible()
     expect(page.locator("[data-home-network] [data-stat-today]")).to_be_hidden()
+    expect(page.locator("[data-home-network] [data-stat-slots]")).to_be_hidden()
+    expect(page.locator("[data-home-network] .live-group").last.locator(".live-k")).to_have_text("Since the network started")
     page.unroute("**/v1/stats")
     page.goto(dist_url + "/")
     page.wait_for_timeout(300)
@@ -229,6 +237,7 @@ def test_home_network_now_shows_tokens(site_pages, dist_url):
     page.goto(dist_url + "/network/")
     expect(page.locator("[data-live-stats]")).to_be_visible()
     expect(page.locator('[data-stat="tokens_today"]')).to_have_count(0)
+    expect(page.locator(".live-group")).to_have_count(0)
 
 
 @pytest.mark.parametrize("width", [390, 1400])

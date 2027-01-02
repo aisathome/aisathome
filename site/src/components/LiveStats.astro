@@ -1,27 +1,58 @@
 ---
 // Live network strip: fetches the gateway's public /v1/stats (same origin) and shows nodes
 // online, and requests and tokens processed since the network started. It stays hidden until real numbers arrive and
-// hides again on any failure: never dashes, zeros-by-default or error text. With `today` (the home page) it also shows
-// the tokens processed today (UTC), when the gateway sends them.
-interface Props { class?: string; today?: boolean }
-const { class: cls, today = false } = Astro.props;
+// hides again on any failure: never dashes, zeros-by-default or error text. With `groups` (the home page) the numbers
+// stand in three groups: right now (nodes online, and the GPU slots in use when the gateway sends them), today (UTC:
+// tokens and requests, when the gateway sends them) and since the network started (headed by its first day when the
+// gateway names it), with the same line under the total's tokens.
+interface Props { class?: string; groups?: boolean }
+const { class: cls, groups = false } = Astro.props;
 ---
-<section class:list={['live-stats not-content', cls]} data-live-stats hidden aria-label="The network right now">
-	<p class="live-head"><span class="live-dot" aria-hidden="true"></span><span>Live</span></p>
-	<dl class="live-list">
-		<div class="live-item"><dt>Nodes online</dt><dd data-stat="nodes"></dd></div>
-		<div class="live-item"><dt>Requests served</dt><dd data-stat="requests"></dd></div>
-		{today && <div class="live-item" data-stat-today hidden><dt>Tokens today</dt><dd data-stat="tokens_today"></dd></div>}
-		<div class="live-item">
-			<dt>Tokens processed</dt><dd data-stat="tokens"></dd>
-			<dd class="live-note" data-stat-note>on consumer GPUs with open models, not OpenAI, Anthropic or Google</dd>
+{groups ? (
+	<section class:list={['live-stats live-groups not-content', cls]} data-live-stats hidden aria-label="The network right now">
+		<div class="live-group" role="group" aria-labelledby="live-g-now">
+			<p class="live-k" id="live-g-now">Right now</p>
+			<dl class="live-list">
+				<div class="live-item"><dt>Nodes online</dt><dd data-stat="nodes"></dd></div>
+				<div class="live-item" data-stat-slots hidden><dt>GPU slots busy</dt><dd data-stat="slots"></dd></div>
+			</dl>
 		</div>
-	</dl>
-	<p class="live-updated">Updated <time data-stat="updated"></time> UTC</p>
-</section>
+		<div class="live-group" role="group" aria-labelledby="live-g-today" data-stat-today hidden>
+			<p class="live-k" id="live-g-today">Today</p>
+			<dl class="live-list">
+				<div class="live-item"><dt>Tokens processed</dt><dd data-stat="tokens_today"></dd></div>
+				<div class="live-item" data-stat-today-requests hidden><dt>Requests served</dt><dd data-stat="requests_today"></dd></div>
+			</dl>
+		</div>
+		<div class="live-group" role="group" aria-labelledby="live-g-total">
+			<p class="live-k" id="live-g-total" data-stat="since">Since the network started</p>
+			<dl class="live-list">
+				<div class="live-item">
+					<dt>Tokens processed</dt><dd data-stat="tokens"></dd>
+					<dd class="live-note" data-stat-note>on consumer GPUs with open models, not OpenAI, Anthropic or Google</dd>
+				</div>
+				<div class="live-item"><dt>Requests served</dt><dd data-stat="requests"></dd></div>
+			</dl>
+		</div>
+		<p class="live-updated">Updated <time data-stat="updated"></time> UTC</p>
+	</section>
+) : (
+	<section class:list={['live-stats not-content', cls]} data-live-stats hidden aria-label="The network right now">
+		<p class="live-head"><span class="live-dot" aria-hidden="true"></span><span>Live</span></p>
+		<dl class="live-list">
+			<div class="live-item"><dt>Nodes online</dt><dd data-stat="nodes"></dd></div>
+			<div class="live-item"><dt>Requests served</dt><dd data-stat="requests"></dd></div>
+			<div class="live-item">
+				<dt>Tokens processed</dt><dd data-stat="tokens"></dd>
+				<dd class="live-note" data-stat-note>on consumer GPUs with open models, not OpenAI, Anthropic or Google</dd>
+			</div>
+		</dl>
+		<p class="live-updated">Updated <time data-stat="updated"></time> UTC</p>
+	</section>
+)}
 
 <script>
-	import { liveNumber } from '../data/live-stats';
+	import { liveNumber, sinceLabel, slotsBusy } from '../data/live-stats';
 	import { poll } from '../data/poll';
 
 	(() => {
@@ -41,14 +72,24 @@ const { class: cls, today = false } = Astro.props;
 				const at = new Date(d?.updated);
 				if (![nodes, req, tok].every(ok) || Number.isNaN(at.getTime())) return hide();
 				const hhmm = `${String(at.getUTCHours()).padStart(2, '0')}:${String(at.getUTCMinutes()).padStart(2, '0')}`;
-				// Today so far (UTC), prompt and answer together, as the total counts them; shown only where a page asks.
+				// Today so far (UTC), prompt and answer together, as the total counts them, and the requests completed today;
+				// the slots in use now. Shown only where a page has a place for them (the home page's groups).
 				const day = [d?.today?.prompt_tokens, d?.today?.completion_tokens];
 				const dayTok = day.every(ok) ? day[0] + day[1] : null;
-				const vals: Record<string, string> = { nodes: liveNumber(nodes), requests: liveNumber(req), tokens: liveNumber(tok), updated: hhmm, tokens_today: dayTok === null ? '' : liveNumber(dayTok) };
+				const dayReq = ok(d?.today?.completed) ? d.today.completed : null;
+				const slots = slotsBusy(d?.nodes);
+				const vals: Record<string, string> = {
+					nodes: liveNumber(nodes), requests: liveNumber(req), tokens: liveNumber(tok), updated: hhmm,
+					tokens_today: dayTok === null ? '' : liveNumber(dayTok), requests_today: dayReq === null ? '' : liveNumber(dayReq),
+					slots, since: sinceLabel(d?.total?.since),
+				};
+				const shown: [string, boolean][] = [['[data-stat-today]', dayTok !== null], ['[data-stat-today-requests]', dayReq !== null], ['[data-stat-slots]', slots !== '']];
 				boxes.forEach((b) => {
 					b.querySelectorAll<HTMLElement>('[data-stat]').forEach((el) => (el.textContent = vals[el.dataset.stat ?? ''] ?? ''));
-					const t = b.querySelector<HTMLElement>('[data-stat-today]');
-					if (t) t.hidden = dayTok === null;
+					for (const [sel, on] of shown) {
+						const el = b.querySelector<HTMLElement>(sel);
+						if (el) el.hidden = !on;
+					}
 					b.querySelector('time')!.dateTime = at.toISOString();
 					b.hidden = false;
 				});

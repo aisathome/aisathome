@@ -850,7 +850,7 @@ def test_home_page_science_section(site_pages, dist_url):
     page = site_pages()
     page.goto(dist_url + "/")
     section = page.locator("[data-home-science]")
-    expect(section.locator("h2")).to_have_text("Our GPUs prove theorems")
+    expect(section.locator("h2")).to_have_text(re.compile(r"^\d+ proofs? accepted so far$"))
     hero = page.locator("h1#_top").bounding_box()
     box = section.bounding_box()
     assert box["y"] > hero["y"] + hero["height"], "the section is not after the hero"
