@@ -27,23 +27,32 @@ which is recognition, not money. [How the two ways differ](/node/boinc/#boinc-or
 
 <div class="need-table both">
 
-| Your card | In BOINC | Our installer | Good to know |
-|---|---|---|---|
-| **NVIDIA, 24 GB or more**<br/>RTX 3090, 4090, 5090 class | Yes | Yes | The model at about 4 bits, with 192k context |
-| **NVIDIA, 16 GB**<br/>RTX 4080, 5070 Ti class | Yes | Yes | About 3 bits, with 80k context, and at most a light desktop on the card (about 1.5 GB). The slowest card that passes is the RTX 5060 Ti: about 14 tokens/s, just above the floor |
-| **Older NVIDIA, 16 GB or more**<br/>Tesla V100, TITAN RTX, Quadro RTX, A100 | New, Linux only | New | Cards of compute capability 7.0, 7.5 or 8.0. Not yet run through the installer, on Linux or Windows |
-| **AMD, 16 GB or more** | New | No | On Linux and Windows. [What AMD cards need](/node/boinc/#what-you-need) |
-| **Under 16 GB, Intel, Apple** | No | No | The model does not fit, or the card is not supported yet |
+| Your card | BOINC on Linux | BOINC on Windows | Linux installer | Windows app |
+|---|---|---|---|---|
+| **NVIDIA RTX 30 or 40, 16 GB or more**<br/>RTX 3090, 4080, 4090 class | Yes | Yes | Yes | Yes |
+| **NVIDIA RTX 50, 16 GB or more**<br/>RTX 5070 Ti, 5090 class | Yes, driver {needs.linuxDriverRTX50} or newer | Yes, driver {needs.windowsDriverRTX50} or newer | Yes, driver {needs.linuxDriverRTX50} or newer | Yes, driver {needs.windowsDriverRTX50} or newer |
+| **Older NVIDIA, 16 GB or more**<br/>TITAN RTX, Quadro RTX, Tesla V100, A100 class | Yes, but no such card has run here yet | No | Yes, untested | Yes, untested |
+| **NVIDIA GTX 10 and older** | No | No | No | No |
+| **AMD Radeon, 16 GB or more**<br/>a discrete card | Yes | Yes, but no card has been confirmed yet | No | No |
+| **AMD integrated graphics, Intel Arc, Apple, CPU only** | No | No | No | No |
 
 </div>
 
+- **Card memory:** two sizes are served today. A card with 24 GB or more runs the model at about
+  4 bits, with 192k context. A 16 GB card runs it at about 3 bits, with 80k context, and has room
+  for at most a light desktop (about 1.5 GB). Smaller cards get no work today: an RTX 2080 Ti
+  (11 GB) or a Tesla T4 (15 GB) fits neither size.
+- **Untested** means the software accepts the card and none has run a node yet. Tell us how
+  yours does.
 - **Speed:** at least 12 tokens/s after a 32,000-token prompt. The card is tested once, by the
-  installer or by its first BOINC task; slower cards cannot join.
-- **System:** Linux (x86_64, systemd, glibc 2.35 or newer: Ubuntu 22.04, Debian 12 or newer) or
-  64-bit Windows 10 or 11. BOINC's own needs are on [its page](/node/boinc/#what-you-need).
-- **NVIDIA driver:** on Linux {needs.linuxDriver} or newer ({needs.linuxDriverRTX50} for an RTX 50); on
-  Windows {needs.windowsDriver} or newer ({needs.windowsDriverRTX50} for an RTX 50,
-  {needs.windowsDriverOlder} for a card older than the RTX 30 series). `nvidia-smi` must work.
+  installer or by its first BOINC task; slower cards cannot join. The slowest card that passes is
+  the RTX 5060 Ti with 16 GB: about 14 tokens/s, just above the floor.
+- **System:** Linux (x86_64 with AVX2, systemd, glibc 2.35 or newer: Ubuntu 22.04, Debian 12 or
+  newer) or 64-bit Windows 10 or 11. BOINC's own needs, and what an AMD card needs, are on
+  [its page](/node/boinc/#what-you-need).
+- **NVIDIA driver:** on Linux {needs.linuxDriver} or newer; on Windows {needs.windowsDriver} or
+  newer, and {needs.windowsDriverOlder} for a card older than the RTX 30 series. An RTX 50 needs
+  the driver in the table. `nvidia-smi` must work.
 - **Disk:** on Linux about 17 GB free in `/var/lib` (18 GB on 24 GB cards); on Windows about
   17 GB on the system drive.
 - **You:** 18 or older. Running a node means you accept the [terms](/about/terms/); the

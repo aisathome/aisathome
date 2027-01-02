@@ -52,22 +52,36 @@ when BOINC suspends it, so your other projects get the GPU back.
 
 <div class="need-table">
 
-| Your card | In BOINC | Good to know |
+| Your card | BOINC on Linux | BOINC on Windows |
 |---|---|---|
-| **NVIDIA, 24 GB or more**<br/>RTX 3090, 4090, 5090 class | Yes | The model at 4 bits, with long context |
-| **NVIDIA, 16 GB**<br/>RTX 4080, 5070 Ti class | Yes | The model at 3 bits, with about 80,000 tokens of context. The slowest card that passes is the RTX 5060 Ti |
-| **Older NVIDIA, 16 GB or more**<br/>Tesla V100, TITAN RTX, Quadro RTX, A100 | New, Linux only | Not on Windows so far |
-| **AMD, 16 GB or more** | New | Since app version 1.13, in BOINC only, on Linux and Windows; the first card to pass the speed test was a Radeon Pro VII on Linux. The model runs through Vulkan, and BOINC must find the card, which it does through OpenCL. Several AMD cards in one machine run tasks only when they are identical (the same model and memory); integrated graphics do not count |
-| **Under 16 GB, Intel, Apple** | No | The model does not fit, or the card is not supported yet. macOS is not supported yet |
+| **NVIDIA RTX 30 or 40, 16 GB or more**<br/>RTX 3090, 4080, 4090 class | Yes | Yes |
+| **NVIDIA RTX 50, 16 GB or more**<br/>RTX 5070 Ti, 5090 class | Yes, driver 570.26 or newer | Yes, driver 570.65 or newer |
+| **Older NVIDIA, 16 GB or more**<br/>TITAN RTX, Quadro RTX, Tesla V100, A100 class | Yes, but no such card has run here yet | No |
+| **NVIDIA GTX 10 and older** | No | No |
+| **AMD Radeon, 16 GB or more**<br/>a discrete card | Yes | Yes, but no card has been confirmed yet |
+| **AMD integrated graphics, Intel Arc, Apple, CPU only** | No | No |
 
 </div>
 
+The same table with our installers: [what you need to run a node](/node/#what-you-need).
+
+- **Card memory:** two sizes are served today. A card with 24 GB or more runs the model at
+  4 bits, with long context. A 16 GB card runs it at 3 bits, with about 80,000 tokens of context.
+  Smaller cards get no work today.
 - **Speed:** a card must pass a speed test once: at least 12 tokens a second after a 32,000-token
-  prompt.
+  prompt. The slowest card that passes is the RTX 5060 Ti with 16 GB.
+- **AMD cards:** the model runs through Vulkan, and BOINC must find the card, which it does
+  through OpenCL, so the driver needs both. Several AMD cards in one machine run tasks only when
+  they are identical (the same model and memory).
+- **NVIDIA driver:** 525.60.13 or newer on Linux, 527.41 or newer on Windows. An RTX 50 needs the
+  driver in the table.
+- **Processor:** with an NVIDIA card, a CPU with AVX2 (Intel Core from the 4th generation on, AMD
+  Ryzen). Without it BOINC sends the computer no NVIDIA tasks. AMD cards do not need it.
 - **BOINC 7.20 or newer.** Older clients read every NVIDIA card as 4 GB and get no work. Ubuntu
   22.04's own package is too old: install a current release from boinc.berkeley.edu.
-- **System:** 64-bit Linux (x86_64, glibc 2.34 or newer: Ubuntu 22.04, Debian 12 or newer) or
-  64-bit Windows 10 or 11.
+- **System:** 64-bit Linux (x86_64; glibc 2.35 or newer with an NVIDIA card, 2.34 or newer with
+  an AMD card: Ubuntu 22.04, Debian 12 or newer) or 64-bit Windows 10 or 11. macOS is not
+  supported yet.
 - **Disk:** the first task downloads the app (about 0.5 GB) and the model (about 14.3 GB for the
   24 GB tier, 13.1 GB for the 16 GB tier); leave about 17.5 GB free.
 
@@ -89,8 +103,8 @@ The same model and the same network, through two pieces of software. You need on
 | | In BOINC | The standalone node |
 |---|---|---|
 | Software | the BOINC client (7.20 or newer) you may already run | the AIs@home node: [one command on Linux](/node/install/) or [an installer on Windows](/node/windows/) |
-| System | 64-bit Linux (glibc 2.34+) or Windows 10/11 | Linux (x86_64, systemd, glibc 2.35+) or Windows 10/11 |
-| GPU | NVIDIA, 16 GB or more; AMD, 16 GB or more (new) | NVIDIA, 16 GB or more |
+| System | 64-bit Linux (glibc 2.35+; 2.34+ with an AMD card) or Windows 10/11 | Linux (x86_64, systemd, glibc 2.35+) or Windows 10/11 |
+| GPU | NVIDIA or AMD, 16 GB or more: [which cards work](#what-you-need) | NVIDIA, 16 GB or more: [which cards work](/node/#what-you-need) |
 | When it runs | tasks of about 4 hours, when BOINC schedules them; shares the GPU with your other projects | while the node runs, until you stop it |
 | Account | a BOINC account on the project | none to start (science only); link one for chats and credit |
 | Credit | BOINC credit with a cross-project id, also counted on this site | this site's credit, no cross-project id |

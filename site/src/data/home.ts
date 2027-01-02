@@ -10,6 +10,8 @@ export const links = {
 	account: accountURL,
 	node: '/node/',
 	nodeAnchor: '#run-a-node',
+	// The table of cards on /node/: which cards work, with which software.
+	nodeNeeds: '/node/#what-you-need',
 	scienceAnchor: '#science',
 	useAnchor: '#use',
 	api: '/use/api/',

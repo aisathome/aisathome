@@ -432,9 +432,16 @@ def test_boinc_page(site_pages, dist_url):
     assert tops == sorted(tops), f"the steps do not come first: {tops}"
     cards, compare = content.locator("table").nth(0), content.locator("table").nth(1)
     expect(content.locator("table")).to_have_count(2)
-    expect(cards.locator("th")).to_have_text(["Your card", "In BOINC", "Good to know"])
-    expect(cards.locator("tr", has_text="AMD, 16 GB or more")).to_contain_text("on Linux and Windows")
-    expect(cards.locator("tr", has_text="Older NVIDIA")).to_contain_text("Linux only")
+    expect(cards.locator("th")).to_have_text(["Your card", "BOINC on Linux", "BOINC on Windows"])
+    expect(cards.locator("tbody tr")).to_have_count(6)
+    expect(cards.locator("tr", has_text="AMD Radeon").locator("td")).to_have_text(
+        [re.compile("16 GB or more"), "Yes", "Yes, but no card has been confirmed yet"])
+    expect(cards.locator("tr", has_text="Older NVIDIA").locator("td")).to_have_text(
+        [re.compile("16 GB or more"), "Yes, but no such card has run here yet", "No"])
+    expect(content.get_by_role("link", name="what you need to run a node")).to_have_attribute("href", "/node/#what-you-need")
+    needs = content.locator("ul", has_text="BOINC 7.20 or newer")
+    expect(needs).to_contain_text("a CPU with AVX2")
+    expect(needs).to_contain_text(re.compile(r"glibc 2\.35 or newer with an NVIDIA card, 2\.34 or newer with\s+an AMD card"))
     expect(compare.locator("tr")).to_have_count(8)
     expect(page.locator("nav.sidebar a[href='/node/boinc/']")).to_have_attribute("aria-current", "page")
     hrefs = sorted({h for h in content.locator("a").evaluate_all("els => els.map(e => e.getAttribute('href'))")
@@ -582,10 +589,70 @@ def test_node_page_opens_on_the_choice_and_says_whether_a_gpu_is_needed(site_pag
 
     table = page.locator(".sl-markdown-content table")
     expect(table).to_have_count(1)
-    expect(table.locator("th")).to_have_text(["Your card", "In BOINC", "Our installer", "Good to know"])
-    expect(table.locator("tr").nth(2)).to_contain_text(re.compile(r"NVIDIA, 16 GB.*RTX 5060 Ti", re.S))
+    compat_table(page, table, width)
+    sizes = page.locator(".sl-markdown-content li", has_text="Card memory")
+    expect(sizes).to_contain_text(re.compile(r"24 GB or more.*16 GB card.*Smaller cards get no work today", re.S))
+    expect(page.locator(".sl-markdown-content li", has_text="Speed")).to_contain_text("RTX 5060 Ti")
     expect(page.locator("main")).not_to_contain_text("4060")
     expect(page.locator("main")).not_to_contain_text("A node is a computer")   # "node" is defined once, at the top
+    assert page.evaluate("document.documentElement.scrollWidth") <= width, "the page scrolls sideways"
+
+
+COMPAT_COLUMNS = ["BOINC on Linux", "BOINC on Windows", "Linux installer", "Windows app"]
+# The table of cards on /node/, row by row: the card, then one answer per software column.
+COMPAT_ROWS = [
+    ("NVIDIA RTX 30 or 40", ["Yes", "Yes", "Yes", "Yes"]),
+    ("NVIDIA RTX 50", ["Yes, driver 570.26 or newer", "Yes, driver 570.65 or newer", "Yes, driver 570.26 or newer", "Yes, driver 570.65 or newer"]),
+    ("Older NVIDIA", ["Yes, but no such card has run here yet", "No", "Yes, untested", "Yes, untested"]),
+    ("NVIDIA GTX 10 and older", ["No", "No", "No", "No"]),
+    ("AMD Radeon", ["Yes", "Yes, but no card has been confirmed yet", "No", "No"]),
+    ("AMD integrated graphics, Intel Arc, Apple, CPU only", ["No", "No", "No", "No"]),
+]
+
+
+def compat_table(page, table, width):
+    """/node/'s table of cards: the card and the four software columns, every answer as published, and no size or model
+    the site does not serve. On a phone each answer stands under its column's name and nothing reaches past the window."""
+    expect(table.locator("th")).to_have_text(["Your card", *COMPAT_COLUMNS])
+    rows = table.locator("tbody tr")
+    expect(rows).to_have_count(len(COMPAT_ROWS))
+    for row, (card, answers) in zip(rows.all(), COMPAT_ROWS):
+        expect(row.locator("td").first).to_contain_text(card)
+        expect(row.locator("td:not(:first-child)")).to_have_text(answers)
+    expect(table).not_to_contain_text("12 GB")
+    cells = rows.nth(1).locator("td")
+    labels = [cells.nth(i).evaluate("e => getComputedStyle(e, '::before').content") for i in range(1, 5)]
+    if width < 960:   # stacked until the table has room beside the sidebar
+        assert labels == [f'"{c}"' for c in COMPAT_COLUMNS], labels
+        expect(table.locator("thead")).to_be_hidden()
+    else:
+        assert labels == ["none"] * 4, labels
+        expect(table.locator("thead")).to_be_visible()
+    for cell in table.locator("tbody td").all():
+        box = cell.bounding_box()
+        assert box["x"] >= 0 and box["x"] + box["width"] <= width, f"a cell reaches past the window at {width} px: {box}"
+
+
+def test_which_cards_work_leads_to_the_table(site_pages, dist_url):
+    """The home page's "Which cards work", in the box that asks whether a GPU is needed, opens /node/ at "What you
+    need", where the table of cards is."""
+    page = site_pages()
+    page.goto(dist_url + "/")
+    page.locator("[data-home-needed]").get_by_role("link", name="Which cards work").click()
+    page.wait_for_url(re.compile(r"/node/#what-you-need$"))
+    heading = page.locator("#what-you-need")
+    expect(heading).to_have_text("What you need")
+    expect(heading).to_be_in_viewport()
+    expect(page.locator(".need-table th")).to_have_text(["Your card", *COMPAT_COLUMNS])
+
+
+@pytest.mark.parametrize("width", [390, 820, 1024, 1280])
+def test_node_page_table_of_cards(site_pages, dist_url, width):
+    """/node/ "What you need": one table with the four software columns (BOINC on Linux and on Windows, the Linux
+    installer, the Windows app), readable from a phone up, and the page never scrolls sideways."""
+    page = site_pages(width=width)
+    page.goto(dist_url + "/node/")
+    compat_table(page, page.locator(".need-table table"), width)
     assert page.evaluate("document.documentElement.scrollWidth") <= width, "the page scrolls sideways"
 
 
@@ -606,7 +673,10 @@ def test_home_page_sections_in_order(site_pages, dist_url, width):
     expect(needed).to_contain_text("Is my GPU needed right now?")
     expect(needed.locator("[data-needed-plain]")).to_be_visible()   # the gateway fails: plain text, no number
     expect(needed.locator("[data-needed-verdict]")).to_be_hidden()
-    expect(needed.get_by_role("link", name="Check my card")).to_have_attribute("href", "#run-a-node")
+    which = needed.get_by_role("link", name="Which cards work")   # to the table of cards, not a scroll down this page
+    expect(which).to_have_attribute("href", "/node/#what-you-need")
+    expect(needed.get_by_role("link")).to_have_count(1)
+    expect(hero.get_by_role("link", name="Contribute your GPU")).to_have_attribute("href", "#run-a-node")
     expect(page.locator("[data-node-needed]")).to_have_count(1)
 
     science = page.locator("[data-home-science]")

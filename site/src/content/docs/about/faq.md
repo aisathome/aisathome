@@ -43,10 +43,11 @@ After SETI@home and Einstein@Home. In web addresses it is written â€œaisathomeâ€
 ### What do I need to contribute a GPU?
 
 An NVIDIA GPU with 16 GB of memory or more that passes a speed test, on Linux or Windows 10 or 11.
-AMD cards with 16 GB or more run in BOINC, on Linux and Windows; the installers are NVIDIA only.
+AMD cards with 16 GB or more run in BOINC, on Linux and Windows (no AMD card has been confirmed
+on Windows yet); the installers are NVIDIA only.
 Older NVIDIA cards (Tesla V100, TITAN RTX, Quadro RTX, A100) are new: in BOINC on Linux only
 so far, and supported by the installer, which has not yet run on one. Intel and Apple GPUs are not supported yet.
-[What you need](/node/#what-you-need).
+[Which cards work](/node/#what-you-need).
 
 ### Can I run a node on Windows or a smaller GPU?
 

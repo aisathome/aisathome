@@ -99,6 +99,7 @@ if (!/<p[^>]*data-home-new-post[^>]*>(?:(?!<\/p>).)*<time datetime="\d{4}-\d\d-\
 // installer text is on /node/.
 if (!/<h1 id="_top"[^>]*>Volunteers’ GPUs <em[^>]*>prove theorems<\/em><\/h1>/.test(home)) errors.push('index.html: the headline is not "Volunteers’ GPUs prove theorems"');
 if (!/data-home-needed[^>]*>\s*<aside[^>]*data-node-needed/.test(home)) errors.push('index.html: no "Is my GPU needed right now?" under the hero');
+if (!/data-home-needed(?:(?!<\/aside>).)*<a href="\/node\/#what-you-need"[^>]*>Which cards work<\/a>/s.test(home)) errors.push('index.html: "Which cards work" does not lead to the table of cards on /node/');
 if (!/<p[^>]*data-needed-verdict[^>]*\shidden/.test(home)) errors.push('index.html: the verdict on whether a GPU is needed is not hidden before data arrives');
 for (const id of ['science', 'run-a-node', 'use']) {
 	if (!new RegExp(`<section[^>]* id="${id}"`).test(home)) errors.push(`index.html: no section #${id} (the hero and older links land there)`);
@@ -383,6 +384,18 @@ if (existsSync(join(theoremsDir, 'index.html'))) {
 	}
 }
 const command = (text) => text.match(/data-node-start-linux[\s\S]*?<pre[\s\S]*?<\/pre>/)?.[0].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+// The table of cards: the card and the four software columns on /node/, BOINC's two on /node/boinc/.
+{
+	const columns = (html) => [...(/<div class="need-table[^"]*">\s*<table>\s*<thead>(.*?)<\/thead>/s.exec(html)?.[1] ?? '').matchAll(/<th[^>]*>(.*?)<\/th>/gs)].map((m) => m[1]).join(' | ');
+	const boincPage = existsSync(join(dist, 'node/boinc/index.html')) ? readFileSync(join(dist, 'node/boinc/index.html'), 'utf8') : '';
+	for (const [name, html, want] of [
+		['node/index.html', nodePage, 'Your card | BOINC on Linux | BOINC on Windows | Linux installer | Windows app'],
+		['node/boinc/index.html', boincPage, 'Your card | BOINC on Linux | BOINC on Windows'],
+	]) {
+		if (columns(html) !== want) errors.push(`${name}: the table of cards has the columns "${columns(html)}" (expected "${want}")`);
+	}
+	if (!/<h2 id="what-you-need">/.test(nodePage)) errors.push('node/index.html: no "What you need" at #what-you-need');
+}
 if (!command(nodePage)?.includes('node.sh | sh')) errors.push('node/index.html: the start does not show the one-line install');
 else if (command(nodePage) !== command(home)) errors.push('node/index.html: the one-line install differs from the home page\'s');
 

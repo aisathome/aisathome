@@ -56,18 +56,21 @@
 	overflow-x: clip;
 }
 
-/* The table of cards on /node/ and /node/boinc/ (a Markdown table inside <div class="need-table">; `both` when it
-   has the installer's column too). On a phone each row is a block of its own, the answers labelled, so that four
-   columns never share 22rem. */
-.need-table td:first-child { min-width: 9rem; }
-.need-table td:not(:first-child):not(:last-child) { white-space: nowrap; }
-@media (max-width: 40rem) {
+/* The table of cards on /node/ and /node/boinc/ (a Markdown table inside <div class="need-table">: the card, then
+   BOINC on Linux and on Windows; `both` when it has the two installers' columns too). On a phone each row is a block
+   of its own, the card first and the answers two by two, each under its column's name, so that five columns never
+   share 22rem. */
+.need-table td:first-child { min-width: 10rem; }
+@media (max-width: 60rem) {
 	.need-table table { display: block; }
 	.need-table thead { display: none; }
 	.need-table tbody { display: block; }
-	.need-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.15rem 1rem; padding-block: 0.7rem; border-bottom: 1px solid var(--sl-color-hairline); }
-	.need-table td { display: block; padding: 0; border: 0; white-space: normal !important; }
-	.need-table td:first-child, .need-table td:last-child, .need-table:not(.both) td { grid-column: 1 / -1; }
-	.need-table td:nth-child(2)::before { content: 'In BOINC: '; color: var(--sl-color-gray-3); }
-	.need-table.both td:nth-child(3)::before { content: 'Our installer: '; color: var(--sl-color-gray-3); }
+	.need-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem 1rem; padding-block: 0.8rem; border-bottom: 1px solid var(--sl-color-hairline); }
+	.need-table td { display: block; padding: 0; border: 0; }
+	.need-table td:first-child { grid-column: 1 / -1; }
+	.need-table td:not(:first-child)::before { display: block; font-size: var(--sl-text-xs); color: var(--sl-color-gray-3); }
+	.need-table td:nth-child(2)::before { content: 'BOINC on Linux'; }
+	.need-table td:nth-child(3)::before { content: 'BOINC on Windows'; }
+	.need-table td:nth-child(4)::before { content: 'Linux installer'; }
+	.need-table td:nth-child(5)::before { content: 'Windows app'; }
 }
