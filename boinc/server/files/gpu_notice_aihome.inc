@@ -115,23 +115,41 @@ function aihome_class_versions() {
     if (!class_exists("BoincAppVersion")) {
         return $out = null;
     }
+    $rows = BoincAppVersion::enum("deprecated=0");
+    if (!is_array($rows)) {
+        return $out = null;   // a failed query: as without the database, not as no versions (which says nothing)
+    }
     $out = [];
-    foreach (BoincAppVersion::enum("deprecated=0") ?: [] as $av) {
+    foreach ($rows as $av) {
         $pc = (string)$av->plan_class;
         $out[$pc] = ($out[$pc] ?? false) || !(int)$av->beta;
     }
     return $out;
 }
 
-// Whether the host's owner runs test applications: their project preferences' allow_beta_work, as the scheduler
-// parses it (sched/sched_types.cpp PROJECT_PREFS::parse, parse_bool: <allow_beta_work/> or a number other than 0).
-// False when the owner cannot be found.
+// The project preferences of the host's venue, as the scheduler takes them (lib/parse.cpp extract_venue()): the
+// <venue name="..."> section of the host's venue when there is one, else the preferences without any venue section.
+function aihome_venue_prefs($prefs, $venue) {
+    $venue = (string)$venue;
+    $open = "<venue name=\"$venue\">";
+    $p = $venue !== "" ? strpos($prefs, $open) : false;
+    if ($p !== false) {
+        $rest = substr($prefs, $p + strlen($open));
+        $e = strpos($rest, "</venue");
+        return $e === false ? $rest : substr($rest, 0, $e);
+    }
+    return preg_replace('#<venue.*?</venue>#s', '', $prefs);
+}
+
+// Whether the host's owner runs test applications on this host: allow_beta_work in the preferences of the host's
+// venue, as the scheduler parses it (sched/sched_types.cpp PROJECT_PREFS::parse, parse_bool: <allow_beta_work/> or a
+// number other than 0). False when the owner cannot be found.
 function aihome_allows_beta($host) {
     if (!class_exists("BoincUser") || !isset($host->userid)) {
         return false;
     }
     $u = BoincUser::lookup_id((int)$host->userid);
-    $prefs = $u ? (string)($u->project_prefs ?? "") : "";
+    $prefs = $u ? aihome_venue_prefs((string)($u->project_prefs ?? ""), $host->venue ?? "") : "";
     return (bool)preg_match('#<allow_beta_work\s*/>|<allow_beta_work>\s*-?0*[1-9]#', $prefs);
 }
 

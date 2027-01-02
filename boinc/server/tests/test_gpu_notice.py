@@ -71,6 +71,7 @@ if (!getenv("NO_APP_VERSIONS")) {
     class BoincAppVersion {
         static function enum($clause) {
             if (getenv("DB_DOWN")) aihome_fixture("app_versions", 0);
+            if (getenv("APP_VERSIONS_FAIL")) return null;   // BoincDb::enum() after a failed query
             $f = json_decode(file_get_contents(project_dir()."/fixture.json"), true);
             $rows = array_key_exists("app_versions", $f) ? $f["app_versions"] : json_decode('%APP_VERSIONS%', true);
             if ($clause !== "deprecated=0") { echo "unexpected app_version clause: $clause\n"; exit(1); }
@@ -312,7 +313,10 @@ def test_plan_classes_have_the_types_the_helper_reads():
 BETA_PREFS = "<project_preferences>\n<allow_beta_work>1</allow_beta_work>\n</project_preferences>\n"
 OWNERS = {"1": {"project_prefs": ""}, "2": {"project_prefs": BETA_PREFS},
           "3": {"project_prefs": "<project_preferences><allow_beta_work>0</allow_beta_work></project_preferences>"},
-          "4": {"project_prefs": "<project_preferences><allow_beta_work/></project_preferences>"}}
+          "4": {"project_prefs": "<project_preferences><allow_beta_work/></project_preferences>"},
+          # Test applications at work only: BOINC reads the host's venue's section, else what is outside all sections.
+          "5": {"project_prefs": "<project_preferences>\n<allow_beta_work>0</allow_beta_work>\n<venue name=\"work\">\n"
+                                 "<allow_beta_work>1</allow_beta_work>\n</venue>\n</project_preferences>\n"}}
 
 
 def decide_with(tmp_path, cases, app_versions=None, env=None):
@@ -330,12 +334,13 @@ def test_12_gb_classes_with_beta_versions_only_count_for_owners_who_run_test_app
     nv12, amd12, nv8 = HOSTS["nvidia_12gb"], {"misc": misc(gpu("amd", "AMD Radeon RX 6700 XT", 12272)), "serialnum": ""}, HOSTS["nvidia_8gb"]
     cases = {"no_owner": nv12, "no_prefs": {**nv12, "userid": 1}, "beta": {**nv12, "userid": 2},
              "beta_0": {**nv12, "userid": 3}, "beta_empty_tag": {**nv12, "userid": 4}, "amd_beta": {**amd12, "userid": 2},
-             "amd_no_beta": {**amd12, "userid": 1}, "small_beta": {**nv8, "userid": 2}, "unknown_owner": {**nv12, "userid": 99}}
+             "amd_no_beta": {**amd12, "userid": 1}, "venue_work": {**nv12, "userid": 5, "venue": "work"},
+             "venue_home": {**nv12, "userid": 5, "venue": "home"}, "venue_none": {**nv12, "userid": 5}, "small_beta": {**nv8, "userid": 2}, "unknown_owner": {**nv12, "userid": 99}}
     got = decide_with(tmp_path, cases)
-    for name in ("no_owner", "no_prefs", "beta_0", "unknown_owner"):
+    for name in ("no_owner", "no_prefs", "beta_0", "unknown_owner", "venue_home", "venue_none"):
         assert got[name]["text"] == TOO_SMALL_12, name
     assert got["amd_no_beta"]["kind"] == "too_small" and got["amd_no_beta"]["text"].startswith(LEAD)
-    for name in ("beta", "beta_empty_tag", "amd_beta"):
+    for name in ("beta", "beta_empty_tag", "amd_beta", "venue_work"):
         assert got[name] is None, name
     # An 8 GB card of an owner who runs test applications is told the smallest minimum it could get: 12 GB.
     assert got["small_beta"]["text"].startswith("AIs@home needs a GPU with at least 12 GB of memory (NVIDIA, or AMD through Vulkan).")
@@ -354,6 +359,9 @@ def test_released_deprecated_and_missing_versions(tmp_path):
     # No app version at all: nothing fits, nothing is said rather than something wrong.
     got = decide_with(tmp_path / "c", {"h": nv12, "big": {**HOSTS["nvidia_24gb"], "userid": 1}}, [])
     assert got["h"] is None and got["big"] is None
+    # A failed app_version query counts as no database, not as no versions.
+    got = decide_with(tmp_path / "e", {"h": nv12}, env={"APP_VERSIONS_FAIL": "1"})
+    assert got["h"] is None
     # Without BOINC's database (no BoincAppVersion), every plan class counts.
     got = decide_with(tmp_path / "d", {"h": nv12}, env={"NO_APP_VERSIONS": "1"})
     assert got["h"] is None

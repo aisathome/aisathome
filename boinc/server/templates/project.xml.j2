@@ -6,8 +6,9 @@
      tiers name pilot_staging and pilot_std_staging (the bridge's tier_apps), and staging and
      production never share an app. Same plan classes (plan_class_spec.xml is by name, not by app).
      The Muse family's three tiers have apps of their own, with staging twins alike: pilot_muse_big (24 GB),
-     pilot_muse_std (16 GB), pilot_muse_small (12 GB). Their app versions carry the Muse engine bundles
-     (boinc/app-version.sh). -->
+     pilot_muse_std (16 GB), pilot_muse_small (12 GB). An app without an app version sends nothing, so the apps
+     may come first. A Muse app version needs a pilot that verifies the Muse tiers' models (node/pilot) and the
+     Muse engine bundles (boinc/app-version.sh); an app version built before both would fail on every host. -->
 <boinc>
     <platform>
         <name>x86_64-pc-linux-gnu</name>
