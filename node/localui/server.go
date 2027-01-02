@@ -77,6 +77,8 @@ type Agent interface {
 // (Windows); nil elsewhere, and then /setup does not exist.
 type Setup interface {
 	State() setupflow.State
+	// ChooseFamily sets the model family the setup sets up (the default until the person chooses another).
+	ChooseFamily(family string) error
 	CheckCard() error
 	Download() error
 	SpeedTest() error

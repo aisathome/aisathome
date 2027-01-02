@@ -38,6 +38,17 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 			s.setupResult(w, do(body.Token, body.Gateway))
 		})
 	}
+	// The model family to set up (the default unless the person chooses another).
+	mux.HandleFunc("POST /api/setup/family", s.control(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Family string `json:"family"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "send {\"family\": \"...\"}"})
+			return
+		}
+		s.setupResult(w, f.ChooseFamily(body.Family))
+	}))
 	mux.HandleFunc("POST /api/setup/start", token(f.Start))
 	mux.HandleFunc("POST /api/setup/token", token(f.ChangeToken))
 	// Linking to an account: the answer's state carries the code and the approval page's link; the

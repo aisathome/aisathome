@@ -71,9 +71,10 @@ var (
 )
 
 // The Muse family's engine: upstream's release b13681, the first with all of the DFlash fixes and
-// Muse's tool-call parser (FamilyReq.MinLlamaBuild). No installer or bundle ships it yet: a developer
-// fetches one with fetch-llama (-build muse-linux-cuda and the others below) and names its
-// llama-server in node.json (engine.llama_server). Checked 2026-12-27: the release's target commit
+// Muse's tool-call parser (FamilyReq.MinLlamaBuild). The Windows installer ships its CUDA build beside
+// the default family's engine (WindowsFamilyLlama); elsewhere a developer fetches one with fetch-llama
+// (-build muse-linux-cuda and the others below) and names its llama-server in node.json
+// (engine.llama_server). Checked 2026-12-27: the release's target commit
 // and the sizes and SHA-256 digests GitHub lists for its assets.
 const (
 	museLlamaTag    = "b13681"
@@ -142,3 +143,12 @@ var (
 		}},
 	}
 )
+
+// WindowsFamilyLlama is the CUDA build the Windows installer ships for model family f: each family's
+// engine in a folder of its own (node.Layout.EngineProgramFor).
+func WindowsFamilyLlama(f Family) LlamaBuild {
+	if f == FamilyMuse {
+		return MuseWindowsLlama
+	}
+	return WindowsLlama
+}

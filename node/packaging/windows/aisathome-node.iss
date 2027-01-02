@@ -68,11 +68,17 @@ Source: "{#TrayExe}"; DestDir: "{app}"; DestName: "aisathome-tray.exe"; Flags: i
 Source: "aisathome.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
-; The engine: the pinned upstream llama.cpp release (llama-server.exe, its DLLs and the CUDA
-; runtime), unpacked by fetch-llama; release builds pass EngineDir, CI's installer test does not.
-; The agent runs {app}\engine\llama-server.exe (node.WindowsLayout).
+; The engines: pinned upstream llama.cpp releases (llama-server.exe, its DLLs and the CUDA
+; runtime), unpacked by fetch-llama; release builds pass EngineDir and MuseEngineDir, CI's installer
+; test does not. One folder per engine: {app}\engine is the default model family's, {app}\engine-<family>
+; another family's (node.Layout.EngineProgramFor); the agent runs the one of the family node.json names.
+; Another backend's engine goes in a folder of its own beside these.
 #ifdef EngineDir
 Source: "{#EngineDir}\*"; DestDir: "{app}\engine"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
+; The Muse model family's engine (fetch-llama -build muse-windows-cuda: llama.cpp b13681).
+#ifdef MuseEngineDir
+Source: "{#MuseEngineDir}\*"; DestDir: "{app}\engine-muse"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
 
 [UninstallDelete]

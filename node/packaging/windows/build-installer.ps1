@@ -3,7 +3,10 @@
 # Inno Setup 6 (preinstalled on GitHub's windows-2025 image). Writes
 # aisathome-node-windows-amd64.exe and AIsAtHome-node-setup-<Version>.exe into OutDir.
 #
-#   pwsh node/packaging/windows/build-installer.ps1 -Version <version> -OutDir <dir> [-EngineDir <dir>]
+#   pwsh node/packaging/windows/build-installer.ps1 -Version <version> -OutDir <dir> [-EngineDir <dir> -MuseEngineDir <dir>]
+#
+# EngineDir is the default model family's engine (fetch-llama), MuseEngineDir the Muse family's
+# (fetch-llama -build muse-windows-cuda); a release passes both, or neither (CI's installer test).
 #
 # Check out with core.autocrlf false: the agent embeds its page's files, and CRLF line ends
 # would make a different binary from the release's.
@@ -12,10 +15,12 @@
 param(
   [Parameter(Mandatory)][string]$Version,
   [Parameter(Mandatory)][string]$OutDir,
-  [string]$EngineDir = ''
+  [string]$EngineDir = '',
+  [string]$MuseEngineDir = ''
 )
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^[A-Za-z0-9._-]+$') { throw "bad version: $Version" }
+if ([bool]$EngineDir -ne [bool]$MuseEngineDir) { throw 'pass both -EngineDir and -MuseEngineDir, or neither' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path
@@ -55,6 +60,10 @@ if (-not $iscc) { throw 'Inno Setup 6 (ISCC.exe) not found' }
 
 $defs = @("/DAppVersion=$Version", "/DFileVersion=$num", "/DNodeExe=$nodeExe", "/DTrayExe=$trayExe", "/DOutDir=$OutDir")
 if ($EngineDir) { $defs += "/DEngineDir=$((Resolve-Path $EngineDir).Path)" }
+if ($MuseEngineDir) {
+  if (-not (Test-Path (Join-Path $MuseEngineDir 'llama-server.exe'))) { throw "no llama-server.exe in $MuseEngineDir" }
+  $defs += "/DMuseEngineDir=$((Resolve-Path $MuseEngineDir).Path)"
+}
 & $iscc /Qp @defs (Join-Path $PSScriptRoot 'aisathome-node.iss')
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
 Get-ChildItem $OutDir -Filter '*.exe' | Format-Table Name, Length

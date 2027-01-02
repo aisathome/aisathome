@@ -165,7 +165,7 @@ jobs:
   # that the two are the same bytes.
   node-setup:
     runs-on: windows-2025
-    timeout-minutes: 60 # lzma2 over the engine (about 1.5 GB unpacked) takes a while
+    timeout-minutes: 90 # lzma2 over the two engines (about 1.5 GB unpacked each) takes a while
     permissions:
       contents: read
     env:
@@ -184,17 +184,22 @@ jobs:
       # The engine: upstream llama.cpp's Windows CUDA 12.4 release of the commit the Linux
       # bundle builds, pinned by size and SHA-256 (node/setup/llama.go); fetch-llama checks the
       # zips and unpacks them into one folder, which the installer packs as {app}\engine.
-      - name: Fetch the engine
+      # The Muse model family's engine (llama.cpp b13681, the same way) goes beside it, as {app}\engine-muse.
+      - name: Fetch the engines
         shell: pwsh
         run: |
           go run ./node/packaging/windows/fetch-llama -out (Join-Path $env:RUNNER_TEMP 'engine')
           if ($LASTEXITCODE -ne 0) { throw 'fetch-llama failed' }
           if (-not (Test-Path (Join-Path $env:RUNNER_TEMP 'engine\llama\llama-server.exe'))) { throw 'no llama-server.exe' }
+          go run ./node/packaging/windows/fetch-llama -build muse-windows-cuda -out (Join-Path $env:RUNNER_TEMP 'engine-muse')
+          if ($LASTEXITCODE -ne 0) { throw 'fetch-llama (muse) failed' }
+          if (-not (Test-Path (Join-Path $env:RUNNER_TEMP 'engine-muse\llama\llama-server.exe'))) { throw 'no Muse llama-server.exe' }
       - name: Build the installer
         shell: pwsh
         run: |
           $version = if ($env:IS_TAG -eq 'true') { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0, 12))" }
-          ./node/packaging/windows/build-installer.ps1 -Version $version -OutDir win-dist -EngineDir (Join-Path $env:RUNNER_TEMP 'engine\llama')
+          ./node/packaging/windows/build-installer.ps1 -Version $version -OutDir win-dist -EngineDir (Join-Path $env:RUNNER_TEMP 'engine\llama') `
+            -MuseEngineDir (Join-Path $env:RUNNER_TEMP 'engine-muse\llama')
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: AIsAtHome-node-setup

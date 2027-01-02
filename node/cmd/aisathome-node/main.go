@@ -259,7 +259,8 @@ func (r *runner) withSetup(ctx context.Context) int {
 	}
 	flow := setupflow.New(ctx, setupflow.Deps{
 		ConfigPath: r.cfgPath, StateFile: r.layout.SetupStateFile, Model: r.layout.Model,
-		Engine: filepath.Join(dir, r.layout.EngineProgram), SMI: setup.ExecSMI{}, Driver: setup.WindowsLlama.Driver,
+		Engine: filepath.Join(dir, r.layout.EngineProgram), FamilyEngines: familyEngines(dir, r.layout),
+		SMI: setup.ExecSMI{}, Driver: setup.WindowsLlama.Driver,
 		NewEngine: func(s setup.EngineSettings, onExit func(error, time.Duration)) setupflow.Runner {
 			return newEngine(&s, r.engineOut, log, onExit)
 		},
@@ -372,4 +373,23 @@ func ownDir() (string, error) {
 		return "", err
 	}
 	return filepath.Dir(exe), nil
+}
+
+// familyEngines is the engine of each model family other than the default that this installation
+// ships (an older installer ships none), for the setup's family choice.
+func familyEngines(dir string, l node.Layout) map[setup.Family]string {
+	m := map[setup.Family]string{}
+	for fam := range setup.Families {
+		if fam == setup.FamilyQwen || len(setup.FamilyTiers(fam)) == 0 {
+			continue
+		}
+		p := filepath.Join(dir, l.EngineProgramFor(string(fam)))
+		if p == filepath.Join(dir, l.EngineProgram) {
+			continue // no folder of its own on this platform
+		}
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			m[fam] = p
+		}
+	}
+	return m
 }

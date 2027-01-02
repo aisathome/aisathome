@@ -60,13 +60,18 @@
 		<li class="step" id="step-card">
 			<h2>Graphics card</h2>
 			<p class="muted">Finds the NVIDIA card, its driver and how much memory is free. Close games and other programs that use the card first.</p>
+			<div id="family-box" role="radiogroup" aria-labelledby="family-h" hidden>
+				<p id="family-h">Which model this node serves (one at a time):</p>
+				<label class="check"><input type="radio" name="family" value="qwen"> Qwen3.8 27B, the network's main model. Cards with 16 GB or more. Keep this one unless you want Muse.</label>
+				<label class="check"><input type="radio" name="family" value="muse"> Muse Glimmer 1.5 30B instead, a second model you can choose to serve. Cards with 12 GB or more.</label>
+			</div>
 			<p class="facts-line" id="card-line"></p>
 			<p class="msg" id="card-msg" role="status"></p>
 			<div class="row"><button class="btn btn-primary" id="check" type="button">Check the card</button></div>
 		</li>
 		<li class="step" id="step-download">
 			<h2>Model</h2>
-			<p class="muted" id="download-note">Downloads the model for your card (about 13-14 GB) into <code id="model-path"></code>. An interrupted download continues where it stopped.</p>
+			<p class="muted" id="download-note">Downloads the model for your card (<span id="model-size">about 13-14 GB</span>) into <code id="model-path"></code>. An interrupted download continues where it stopped.</p>
 			<div class="bar" aria-hidden="true"><span id="download-bar"></span></div>
 			<p class="facts-line" id="download-line"></p>
 			<p class="msg" id="download-msg" role="status"></p>

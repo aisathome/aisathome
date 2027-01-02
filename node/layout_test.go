@@ -33,18 +33,32 @@ func TestWindowsDataDir(t *testing.T) {
 func TestWindowsLayout(t *testing.T) {
 	l := WindowsLayout(env(map[string]string{"ProgramData": `C:\ProgramData`}))
 	want := Layout{
-		Config:         `C:\ProgramData\AIsAtHome\node.json`,
-		StateFile:      `C:\ProgramData\AIsAtHome\state.json`,
-		PasswordFile:   `C:\ProgramData\AIsAtHome\ui-password`,
-		LogFile:        `C:\ProgramData\AIsAtHome\logs\node.log`,
-		EngineProgram:  `engine\llama-server.exe`,
-		Model:          `C:\ProgramData\AIsAtHome\models\model.gguf`,
-		EngineLogFile:  `C:\ProgramData\AIsAtHome\logs\engine.log`,
-		Setup:          true,
-		SetupStateFile: `C:\ProgramData\AIsAtHome\setup-state.json`,
+		Config:          `C:\ProgramData\AIsAtHome\node.json`,
+		StateFile:       `C:\ProgramData\AIsAtHome\state.json`,
+		PasswordFile:    `C:\ProgramData\AIsAtHome\ui-password`,
+		LogFile:         `C:\ProgramData\AIsAtHome\logs\node.log`,
+		EngineProgram:   `engine\llama-server.exe`,
+		FamilyEngineDir: "engine-",
+		Model:           `C:\ProgramData\AIsAtHome\models\model.gguf`,
+		EngineLogFile:   `C:\ProgramData\AIsAtHome\logs\engine.log`,
+		Setup:           true,
+		SetupStateFile:  `C:\ProgramData\AIsAtHome\setup-state.json`,
 	}
 	if l != want {
 		t.Fatalf("layout:\n%+v\nwant\n%+v", l, want)
+	}
+}
+
+// The default family runs the installer's engine folder as before; another family its own folder.
+func TestEngineProgramFor(t *testing.T) {
+	w := WindowsLayout(env(map[string]string{"ProgramData": `C:\ProgramData`}))
+	for fam, want := range map[string]string{"": `engine\llama-server.exe`, "qwen": `engine\llama-server.exe`, "muse": `engine-muse\llama-server.exe`} {
+		if got := w.EngineProgramFor(fam); got != want {
+			t.Errorf("windows %q: %q, want %q", fam, got, want)
+		}
+	}
+	if got := LinuxLayout.EngineProgramFor("muse"); got != "llama-server" {
+		t.Errorf("linux muse: %q", got)
 	}
 }
 

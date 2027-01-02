@@ -71,7 +71,7 @@ func engineSettings(cfg *node.Config, layout node.Layout, exeDir string) (*setup
 		}
 	}
 	if exe == "" {
-		exe = filepath.Join(exeDir, layout.EngineProgram)
+		exe = filepath.Join(exeDir, layout.EngineProgramFor(string(fam)))
 	}
 	if model == "" {
 		model = layout.Model
@@ -103,6 +103,11 @@ func engineSettings(cfg *node.Config, layout node.Layout, exeDir string) (*setup
 		if g.FreeMiB < tier.MinFreeMiB {
 			return nil, fmt.Errorf("engine.model_family %s: GPU %d (%s) has %d MiB free; the %s tier needs %d MiB free. Close programs that use the GPU",
 				fam, g.Index, g.Name, g.FreeMiB, tier.Name, tier.MinFreeMiB)
+		}
+		if ec.LlamaServer == "" && runtime.GOOS == "windows" {
+			if _, err := os.Stat(exe); err != nil {
+				return nil, fmt.Errorf("engine.model_family %s: this installation has no engine for it (%s); install the current node release, or set engine.llama_server", fam, exe)
+			}
 		}
 		if setup.Families[fam].MinLlamaBuild > 0 {
 			if need, have, old := fam.BuildTooOld(llamaBuild(ec, exe)); old {
@@ -186,10 +191,12 @@ func engineSettings(cfg *node.Config, layout node.Layout, exeDir string) (*setup
 }
 
 // llamaBuild is the llama.cpp build number of the engine node.json runs: on Windows the default one
-// (no llama_server) is the installer's pinned upstream release, else engineBuild's reading of exe.
+// (no llama_server) is the installer's pinned upstream release of the config's family, else
+// engineBuild's reading of exe.
 func llamaBuild(ec *node.EngineConfig, exe string) int {
 	if ec.LlamaServer == "" && runtime.GOOS == "windows" {
-		build, _ := setup.LlamaBuildNumber(setup.WindowsLlama.Tag)
+		fam, _ := setup.NormFamily(ec.ModelFamily) // checked by engineSettings; an unknown one reads as qwen's
+		build, _ := setup.LlamaBuildNumber(setup.WindowsFamilyLlama(fam).Tag)
 		return build
 	}
 	return engineBuild(exe)
