@@ -2,7 +2,10 @@
 package gateway
 
 import (
+	"encoding/json"
 	"fmt"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,24 +36,24 @@ func TestConnectorPilotTiersChecked(t *testing.T) {
 	}
 	var many []PilotTier
 	for i := range maxPilotTiers + 1 {
-		many = append(many, PilotTier{fmt.Sprintf("t%d", i), 1000 + i})
+		many = append(many, PilotTier{Name: fmt.Sprintf("t%d", i), Ctx: 1000 + i})
 	}
 	for name, tiers := range map[string][]PilotTier{
-		"empty name":      {{"", 81920}},
-		"upper case":      {{"Big", 81920}},
-		"zero ctx":        {{"big", 0}},
-		"negative ctx":    {{"big", -1}},
-		"same name":       {{"big", 81920}, {"big", 196608}},
-		"same ctx":        {{"standard", 81920}, {"big", 81920}},
+		"empty name":      {{Name: "", Ctx: 81920}},
+		"upper case":      {{Name: "Big", Ctx: 81920}},
+		"zero ctx":        {{Name: "big", Ctx: 0}},
+		"negative ctx":    {{Name: "big", Ctx: -1}},
+		"same name":       {{Name: "big", Ctx: 81920}, {Name: "big", Ctx: 196608}},
+		"same ctx":        {{Name: "standard", Ctx: 81920}, {Name: "big", Ctx: 81920}},
 		"too many":        many,
-		"too long a name": {{strings.Repeat("a", 33), 81920}},
+		"too long a name": {{Name: strings.Repeat("a", 33), Ctx: 81920}},
 	} {
 		if mk(tiers...) == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
 	ct, err := newConnectorTable([]Connector{{ID: "boinc", KeySHA256: []string{keyHash(testConnectorKey)}, MaxPilots: 1,
-		PilotTiers: []PilotTier{{"big", 196608}, {"standard", 81920}}}}, nil)
+		PilotTiers: []PilotTier{{Name: "big", Ctx: 196608}, {Name: "standard", Ctx: 81920}}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +120,9 @@ func TestMinNodeCtxRouting(t *testing.T) {
 // floor; without tiers, as before.
 func TestPilotTiersMayServe(t *testing.T) {
 	t.Parallel()
-	s := pilotModelsRig(t, func(c *Connector) { c.PilotTiers = []PilotTier{{"standard", 81920}, {"big", 196608}} })
+	s := pilotModelsRig(t, func(c *Connector) {
+		c.PilotTiers = []PilotTier{{Name: "standard", Ctx: 81920}, {Name: "big", Ctx: 196608}}
+	})
 	for floor, want := range map[int]bool{0: true, 131072: true, 196608: true, 300000: false} {
 		if got := s.g.pilotsMayServe(sciRoute("deep").forProject(&Project{ID: "lab", MinNodeCtx: floor})); got != want {
 			t.Errorf("floor %d: %v, want %v", floor, got, want)
@@ -134,7 +139,7 @@ func TestPilotTiersMayServe(t *testing.T) {
 func pilotTierRig(t *testing.T, mod func(*Config)) *pilotRig {
 	return newPilotRig(t, func(c *Config) {
 		c.Connectors[0].MaxPilots, c.Connectors[0].MintPerHour, c.Connectors[0].UnsentBuffer = 20, 100, 10
-		c.Connectors[0].PilotTiers = []PilotTier{{"standard", 81920}, {"big", 196608}}
+		c.Connectors[0].PilotTiers = []PilotTier{{Name: "standard", Ctx: 81920}, {Name: "big", Ctx: 196608}}
 		c.Projects[0].MinNodeCtx = 131072
 		// short first in the config: the floor, not the order, decides who takes a slot first.
 		c.Projects = append([]Project{{ID: "short", KeySHA256: []string{keyHash(shortProjectKey)}, AgentOK: true}}, c.Projects...)
@@ -482,7 +487,7 @@ func TestPilotDemandTierlessConnector(t *testing.T) {
 func TestPilotDemandSurplusToLargerNeedFirst(t *testing.T) {
 	t.Parallel()
 	r := pilotTierRig(t, func(c *Config) {
-		c.Connectors[0].PilotTiers = []PilotTier{{"standard", 81920}, {"mid", 131072}, {"big", 196608}}
+		c.Connectors[0].PilotTiers = []PilotTier{{Name: "standard", Ctx: 81920}, {Name: "mid", Ctx: 131072}, {Name: "big", Ctx: 196608}}
 		c.Projects[1].MinNodeCtx = 100000 // lab: mid
 	})
 	r.sessions("lab", testProjectKey, "p2m-v7", 2)
@@ -492,4 +497,348 @@ func TestPilotDemandSurplusToLargerNeedFirst(t *testing.T) {
 	if tierNum(t, d, "mid", "pilots_wanted") != 0 || tierNum(t, d, "standard", "pilots_wanted") != 1 {
 		t.Fatalf("%v", d)
 	}
+}
+
+func weightOf(n int) *int { return &n }
+
+// museTiers is a connector's tiers with a second model family: Qwen's standard and big (the first
+// family, no name), and three Muse tiers, two of them at the standard context.
+func museTiers(smallWeight *int) []PilotTier {
+	return []PilotTier{
+		{Name: "standard", Ctx: 81920},
+		{Name: "big", Ctx: 196608},
+		{Name: "muse-small", Ctx: 81920, Family: "muse", Roles: []string{"agent-muse"}, UnlabelledWeight: smallWeight},
+		{Name: "muse-std", Ctx: 81920, Family: "muse", Roles: []string{"agent-muse"}},
+		{Name: "muse-big", Ctx: 196608, Family: "muse", Roles: []string{"agent-muse"}},
+	}
+}
+
+// pilot_tiers with families: shared contexts only where a family is named, a role in one family, weights
+// in range; kept smallest first in the config's order on a tie, with the first family's largest and
+// smallest tiers for pilots without a tier and for chat.
+func TestConnectorPilotTierFamiliesChecked(t *testing.T) {
+	t.Parallel()
+	mk := func(tiers ...PilotTier) (*connector, error) {
+		ct, err := newConnectorTable([]Connector{{ID: "boinc", KeySHA256: []string{keyHash(testConnectorKey)}, MaxPilots: 1, PilotTiers: tiers}}, nil)
+		if err != nil {
+			return nil, err
+		}
+		return ct.byID["boinc"], nil
+	}
+	std := PilotTier{Name: "standard", Ctx: 81920}
+	for name, tiers := range map[string][]PilotTier{
+		"same ctx, no family":    {std, {Name: "other", Ctx: 81920}},
+		"bad family":             {std, {Name: "m", Ctx: 81920, Family: "Muse"}},
+		"bad role":               {std, {Name: "m", Ctx: 81920, Family: "muse", Roles: []string{"Agent"}}},
+		"a role in two families": {{Name: "standard", Ctx: 81920, Roles: []string{"agent"}}, {Name: "m", Ctx: 81920, Family: "muse", Roles: []string{"agent"}}},
+		"weight below 0":         {std, {Name: "m", Ctx: 81920, Family: "muse", UnlabelledWeight: weightOf(-1)}},
+		"weight above the most":  {std, {Name: "m", Ctx: 81920, Family: "muse", UnlabelledWeight: weightOf(maxUnlabelledWeight + 1)}},
+		"same name, families":    {std, {Name: "standard", Ctx: 196608, Family: "muse"}},
+	} {
+		if _, err := mk(tiers...); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	c, err := mk(museTiers(nil)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, pt := range c.tiers {
+		names = append(names, pt.Name)
+	}
+	if !slices.Equal(names, []string{"standard", "muse-small", "muse-std", "big", "muse-big"}) || !slices.Equal(c.fam, []int{0, 1, 1, 0, 1}) ||
+		!slices.Equal(c.weight, []int{1, 0, 0, 1, 0}) || c.nfam != 2 {
+		t.Fatalf("tiers %v, families %v, weights %v, %d families", names, c.fam, c.weight, c.nfam)
+	}
+	if c.largestTier() != "big" || c.tierIndex("") != 3 || c.tierIndex("gone") != 3 {
+		t.Fatalf("a pilot without a tier is not the first family's largest: %q %d", c.largestTier(), c.tierIndex(""))
+	}
+	if c.familyOfRole("agent-muse") != 1 || c.familyOfRole("agent") != 0 || c.familyOfRole("") != 0 {
+		t.Fatal("familyOfRole")
+	}
+	if !c.mayClear("agent-muse", 196608) || c.mayClear("agent-muse", 200000) || !c.mayClear("deep", 196608) || !c.mayClear("muse-glimmer-1.5-30b", 196608) {
+		t.Fatal("mayClear")
+	}
+	// A family listed first is the first family, whatever its name.
+	if c, err = mk(PilotTier{Name: "q", Ctx: 81920, Family: "qwen"}, PilotTier{Name: "m", Ctx: 81920, Family: "muse"}); err != nil || !slices.Equal(c.fam, []int{0, 1}) {
+		t.Fatalf("named first family: %v %v", c, err)
+	}
+}
+
+func TestApportion(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		total   int
+		weights []int
+		want    []int
+	}{
+		{4000, []int{1, 1}, []int{2000, 2000}},
+		{5, []int{1, 1}, []int{3, 2}},
+		{5, []int{0, 1, 0}, []int{0, 5, 0}},
+		{10, []int{1, 2}, []int{3, 7}},
+		{7, []int{3, 3, 3}, []int{3, 2, 2}},
+		{0, []int{1, 1}, []int{0, 0}},
+		{4, []int{0, 0}, nil},
+	} {
+		if got := apportion(tc.total, tc.weights); !slices.Equal(got, tc.want) {
+			t.Errorf("apportion(%d, %v) = %v, want %v", tc.total, tc.weights, got, tc.want)
+		}
+	}
+}
+
+// With every tier in one family, offerPilots answers as it did before families.
+func TestOfferPilotsOneFamilyUnchanged(t *testing.T) {
+	t.Parallel()
+	rng := rand.New(rand.NewPCG(1, 2))
+	for range 2000 {
+		nt := 1 + rng.IntN(4)
+		target, out, unsent, waiting := make([]int, nt), make([]int, nt), make([]int, nt), make([]int, nt)
+		for i := range nt {
+			target[i] = rng.IntN(5)
+			unsent[i] = rng.IntN(4)
+			out[i] = unsent[i] + rng.IntN(4)
+			waiting[i] = rng.IntN(unsent[i] + 1)
+		}
+		room := rng.IntN(6)
+		w1, c1, u1 := offerPilots(target, out, unsent, waiting, room, nil)
+		w2, c2, u2 := offerPilots(target, out, unsent, waiting, room, make([]int, nt))
+		if !slices.Equal(w1, w2) || !slices.Equal(c1, c2) || u1 != u2 {
+			t.Fatalf("target %v out %v unsent %v waiting %v room %d: %v %v %d against %v %v %d", target, out, unsent, waiting, room, w1, c1, u1, w2, c2, u2)
+		}
+	}
+}
+
+// One family's pilots never cover or take another's need.
+func TestOfferPilotsFamiliesApart(t *testing.T) {
+	t.Parallel()
+	// tiers: standard, muse-small, big, muse-big; a big surplus and an unsent muse-big pilot.
+	fam := []int{0, 1, 0, 1}
+	wanted, cancel, _ := offerPilots([]int{0, 2, 0, 0}, []int{0, 0, 1, 1}, []int{0, 0, 0, 1}, []int{0, 0, 0, 0}, 10, fam)
+	// muse-small's need of 2: the unsent muse-big covers one, the taken big one none; one more is offered
+	// in muse-small (its own family, fewest offers).
+	if !slices.Equal(wanted, []int{0, 1, 0, 0}) || !slices.Equal(cancel, []int{0, 0, 0, 0}) {
+		t.Fatalf("wanted %v cancel %v", wanted, cancel)
+	}
+	// A standard need with only an unsent muse pilot: the muse pilot is cancelled, the need offered in Qwen's tiers.
+	wanted, cancel, _ = offerPilots([]int{2, 0, 0, 0}, []int{0, 1, 0, 0}, []int{0, 1, 0, 0}, []int{0, 0, 0, 0}, 10, fam)
+	if !slices.Equal(wanted, []int{1, 0, 1, 0}) || !slices.Equal(cancel, []int{0, 1, 0, 0}) {
+		t.Fatalf("wanted %v cancel %v", wanted, cancel)
+	}
+}
+
+// sessionsLabelled gives project n open tasks labelled model (none for "") and n more workers.
+func (r *pilotRig) sessionsLabelled(project, key, kind, model string, n int) {
+	r.t.Helper()
+	tr := &taskRig{t: r.t, g: r.g}
+	for i := range n {
+		task := newTask(fmt.Sprintf("%s-%s-%d", project, model, i), kind)
+		if model != "" {
+			task["labels"] = map[string]string{"model": model}
+		}
+		if w, _ := tr.call("POST", "/v1/projects/"+project+"/tasks", key, task); w.Code != 201 {
+			r.t.Fatalf("create: HTTP %d %s", w.Code, w.Body)
+		}
+		r.g.tasks.SawWorker(project, fmt.Sprintf("%s-%s-w%d", project, model, i), r.clock())
+	}
+}
+
+// demandJSON is the demand answer without its time, for comparing two gateways'.
+func demandJSON(t *testing.T, r *pilotRig) string {
+	t.Helper()
+	d := r.demandNow()
+	delete(d, "at")
+	b, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// One family, named or not, with roles and weights set and labelled tasks: the demand is the same as
+// before families.
+func TestPilotDemandOneFamilyUnchanged(t *testing.T) {
+	t.Parallel()
+	load := func(r *pilotRig) {
+		r.sessionsLabelled("short", shortProjectKey, "other", "", 3)
+		r.sessionsLabelled("short", shortProjectKey, "other", "agent-muse", 2)
+		r.sessionsLabelled("lab", testProjectKey, "p2m-v7", "agent", 3)
+		r.createTier("standard")
+	}
+	plain := pilotTierRig(t, nil)
+	load(plain)
+	named := pilotTierRig(t, func(c *Config) {
+		c.Connectors[0].PilotTiers = []PilotTier{{Name: "standard", Ctx: 81920, Family: "qwen", Roles: []string{"agent"}, UnlabelledWeight: weightOf(3)},
+			{Name: "big", Ctx: 196608, Family: "qwen", Roles: []string{"agent", "deep"}, UnlabelledWeight: weightOf(0)}}
+	})
+	load(named)
+	if a, b := demandJSON(t, plain), demandJSON(t, named); a != b {
+		t.Fatalf("one named family changed the demand:\n%s\n%s", a, b)
+	}
+}
+
+// museRig is a pilot tier rig with the Muse tiers beside Qwen's (museTiers).
+func museRig(t *testing.T, smallWeight *int, mod func(*Config)) *pilotRig {
+	return pilotTierRig(t, func(c *Config) {
+		c.Connectors[0].PilotTiers = museTiers(smallWeight)
+		if mod != nil {
+			mod(c)
+		}
+	})
+}
+
+func checkFamilySums(t *testing.T, d map[string]any) {
+	t.Helper()
+	for _, k := range []string{"pilots_wanted", "cancel_unsent", "target"} {
+		sum := 0
+		for _, tier := range []string{"standard", "big", "muse-small", "muse-std", "muse-big"} {
+			sum += tierNum(t, d, tier, k)
+		}
+		if sum != dnum(d, k) {
+			t.Fatalf("%s: tiers sum to %d, top level %d: %v", k, sum, dnum(d, k), d)
+		}
+	}
+}
+
+// tierNums reads one number of every tier, as standard, big, muse-small, muse-std, muse-big.
+func tierNums(t *testing.T, d map[string]any, k string) []int {
+	t.Helper()
+	var out []int
+	for _, tier := range []string{"standard", "big", "muse-small", "muse-std", "muse-big"} {
+		out = append(out, tierNum(t, d, tier, k))
+	}
+	return out
+}
+
+func TestPilotDemandFamilies(t *testing.T) {
+	t.Parallel()
+	t.Run("default weights: unlabelled work stays with the first family", func(t *testing.T) {
+		r := museRig(t, nil, nil)
+		r.sessionsLabelled("short", shortProjectKey, "other", "", 8)
+		d := r.demandNow()
+		if got := tierNums(t, d, "target"); !slices.Equal(got, []int{4, 0, 0, 0, 0}) {
+			t.Fatalf("targets %v: %v", got, d)
+		}
+		if got := tierNums(t, d, "pilots_wanted"); !slices.Equal(got, []int{2, 2, 0, 0, 0}) {
+			t.Fatalf("wanted %v: %v", got, d)
+		}
+		checkFamilySums(t, d)
+	})
+	t.Run("weights split unlabelled work between same-context tiers", func(t *testing.T) {
+		r := museRig(t, weightOf(1), nil)
+		r.sessionsLabelled("short", shortProjectKey, "other", "", 8)
+		d := r.demandNow()
+		// Half to standard, half to muse-small; each offered within its family, big tiers included.
+		if got := tierNums(t, d, "target"); !slices.Equal(got, []int{2, 0, 2, 0, 0}) {
+			t.Fatalf("targets %v: %v", got, d)
+		}
+		if got := tierNums(t, d, "pilots_wanted"); !slices.Equal(got, []int{1, 1, 1, 1, 0}) {
+			t.Fatalf("wanted %v: %v", got, d)
+		}
+		checkFamilySums(t, d)
+	})
+	t.Run("a 3:1 weight", func(t *testing.T) {
+		r := museRig(t, weightOf(1), func(c *Config) { c.Connectors[0].PilotTiers[0].UnlabelledWeight = weightOf(3) })
+		r.sessionsLabelled("short", shortProjectKey, "other", "", 8)
+		if got := tierNums(t, r.demandNow(), "target"); !slices.Equal(got, []int{3, 0, 1, 0, 0}) {
+			t.Fatalf("targets %v", got)
+		}
+	})
+	t.Run("labelled Muse work reaches only Muse tiers", func(t *testing.T) {
+		r := museRig(t, nil, nil)
+		r.sessionsLabelled("short", shortProjectKey, "other", "agent-muse", 6)
+		r.sessionsLabelled("lab", testProjectKey, "p2m-v7", "agent-muse", 2) // lab's floor: muse-big
+		d := r.demandNow()
+		if got := tierNums(t, d, "target"); !slices.Equal(got, []int{0, 0, 3, 0, 1}) {
+			t.Fatalf("targets %v: %v", got, d)
+		}
+		w := tierNums(t, d, "pilots_wanted")
+		if w[0] != 0 || w[1] != 0 || w[2]+w[3]+w[4] != 4 || w[4] == 0 {
+			t.Fatalf("wanted %v: %v", w, d)
+		}
+		checkFamilySums(t, d)
+	})
+	t.Run("labelled Qwen work stays with Qwen whatever the weights", func(t *testing.T) {
+		r := museRig(t, weightOf(1000), nil)
+		r.sessionsLabelled("short", shortProjectKey, "other", "agent", 4)
+		if got := tierNums(t, r.demandNow(), "target"); !slices.Equal(got, []int{2, 0, 0, 0, 0}) {
+			t.Fatalf("targets %v", got)
+		}
+	})
+	t.Run("a family's work takes only its own nodes' slots", func(t *testing.T) {
+		r := museRig(t, nil, func(c *Config) { c.NodeTokens = map[string]NodeToken{"home-token": {Operator: "owner"}} })
+		r.sessionsLabelled("short", shortProjectKey, "other", "agent-muse", 2)
+		r.g.addNodeForTest(&nodeConn{id: "home-qwen", token: "home-token", operator: "owner",
+			models: []protocol.ModelInfo{{Name: "qwen3.8-27b-q3", Roles: []string{"deep", "agent"}, Slots: 1, Ctx: 81920}}})
+		if got := tierNums(t, r.demandNow(), "target"); !slices.Equal(got, []int{0, 0, 1, 0, 0}) {
+			t.Fatalf("a Qwen node covered Muse work: %v", got)
+		}
+		r.g.addNodeForTest(&nodeConn{id: "home-muse", token: "home-token", operator: "owner",
+			models: []protocol.ModelInfo{{Name: "muse-glimmer-1.5-30b-iq3", Roles: []string{"agent-muse"}, Slots: 1, Ctx: 81920}}})
+		if d := r.demandNow(); dnum(d, "target") != 0 {
+			t.Fatalf("a Muse node did not cover Muse work: %v", d)
+		}
+	})
+	t.Run("unlabelled work takes another family's slots only with a weight", func(t *testing.T) {
+		tok := func(c *Config) { c.NodeTokens = map[string]NodeToken{"home-token": {Operator: "owner"}} }
+		muse := func(r *pilotRig) {
+			r.g.addNodeForTest(&nodeConn{id: "home-muse", token: "home-token", operator: "owner",
+				models: []protocol.ModelInfo{{Name: "muse-glimmer-1.5-30b-iq3", Roles: []string{"agent-muse"}, Slots: 1, Ctx: 81920}}})
+		}
+		r := museRig(t, nil, tok)
+		muse(r)
+		r.sessionsLabelled("short", shortProjectKey, "other", "", 2)
+		if got := tierNums(t, r.demandNow(), "target"); !slices.Equal(got, []int{1, 0, 0, 0, 0}) {
+			t.Fatalf("a Muse node covered unlabelled work at the default weights: %v", got)
+		}
+		r = museRig(t, weightOf(1), tok)
+		muse(r)
+		r.sessionsLabelled("short", shortProjectKey, "other", "", 2)
+		if d := r.demandNow(); dnum(d, "target") != 0 {
+			t.Fatalf("with a Muse weight a Muse node did not cover unlabelled work: %v", d)
+		}
+	})
+	t.Run("a model's slots count for each family whose role it announces", func(t *testing.T) {
+		r := museRig(t, nil, func(c *Config) { c.NodeTokens = map[string]NodeToken{"home-token": {Operator: "owner"}} })
+		r.g.addNodeForTest(&nodeConn{id: "home-both", token: "home-token", operator: "owner",
+			models: []protocol.ModelInfo{{Name: "x", Roles: []string{"agent-muse", "agent"}, Slots: 1, Ctx: 81920}}})
+		r.sessionsLabelled("short", shortProjectKey, "other", "agent", 2)
+		if d := r.demandNow(); dnum(d, "target") != 0 {
+			t.Fatalf("a model announcing agent after agent-muse did not cover Qwen work: %v", d)
+		}
+	})
+	t.Run("a Muse pilot covers no Qwen need", func(t *testing.T) {
+		r := museRig(t, nil, nil)
+		r.sessionsLabelled("short", shortProjectKey, "other", "", 2) // one standard pilot
+		r.createTier("muse-std")
+		d := r.demandNow()
+		if tierNum(t, d, "muse-std", "cancel_unsent") != 1 || tierNum(t, d, "standard", "pilots_wanted") != 1 {
+			t.Fatalf("%v", d)
+		}
+		checkFamilySums(t, d)
+	})
+	t.Run("chat and tierless pilots are the first family's", func(t *testing.T) {
+		r := museRig(t, nil, func(c *Config) { c.Connectors[0].PilotsChatEnabled, c.Connectors[0].ChatHeadroom = true, 1 })
+		if tier := r.demandNow()["chat"].(map[string]any)["tier"]; tier != "standard" {
+			t.Fatalf("chat tier %v", tier)
+		}
+		id := r.createTier("-")
+		if p, _ := r.g.sci.pilot("boinc", id); p.Tier != "big" {
+			t.Fatalf("a pilot without a tier: %q", p.Tier)
+		}
+		// A host that ran only a Muse tier gets no chat pilot; one that ran a Qwen tier does.
+		r.optIn("gh:6", "6", true)
+		r.ranPilotOf("6", "muse-small")
+		if w, _ := r.call("POST", pilotsPath, testConnectorKey, map[string]any{"deadline": r.clock().Add(time.Hour), "chat": true}, ""); w.Code != 409 {
+			t.Fatalf("a chat pilot for a Muse-only host: HTTP %d %s", w.Code, w.Body)
+		}
+		r.ranPilotOf("6", "standard")
+		if w, _ := r.call("POST", pilotsPath, testConnectorKey, map[string]any{"deadline": r.clock().Add(time.Hour), "chat": true, "tier": "muse-std"}, ""); w.Code != 400 {
+			t.Fatalf("a chat pilot in a Muse tier: HTTP %d %s", w.Code, w.Body)
+		}
+		out := r.want(201, "POST", pilotsPath, testConnectorKey, map[string]any{"deadline": r.clock().Add(time.Hour), "chat": true, "tier": "standard"})
+		if tier := out["pilot"].(map[string]any)["tier"]; tier != "standard" {
+			t.Fatalf("chat pilot tier %v", tier)
+		}
+	})
 }

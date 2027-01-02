@@ -84,7 +84,10 @@ type Connector struct {
 	// at 81,920, "big" 24 GB cards at 196,608). A pilot is created for one tier (POST .../pilots
 	// "tier"), and the demand says how many of each are wanted (connector_demand.go): a project's
 	// sessions need a tier whose context clears its min_node_ctx. None: one kind, as before tiers. At
-	// most maxPilotTiers, names and contexts distinct.
+	// most maxPilotTiers, names distinct. A tier may name the model family it runs (PilotTier.Family);
+	// the family of the first tier listed is the first family, which gets all work no other family
+	// claims. Tiers of no named family have distinct contexts; a named family's tiers may share one
+	// with each other and with other families' (cards of different sizes, or another model).
 	PilotTiers []PilotTier `json:"pilot_tiers,omitempty"`
 	// LegacyTrustedUsers is the removed "trusted_users" (removed.go): accepted and ignored.
 	LegacyTrustedUsers []string `json:"trusted_users,omitempty"`
@@ -137,14 +140,31 @@ type Connector struct {
 }
 
 // PilotTier is one kind of pilot a connector brings: its name and the context (tokens per request)
-// its model serves.
+// its model serves, and with a second model family, which family and work it serves
+// (connector_demand.go, "Model families").
 type PilotTier struct {
 	Name string `json:"name"`
 	Ctx  int    `json:"ctx"`
+	// Family: the model family its pilots run ("qwen", "muse"); "" is a family too. The first tier's
+	// family is the first family.
+	Family string `json:"family,omitempty"`
+	// Roles: the model roles its pilots announce that a task may ask for by its label "model"
+	// ("agent-muse"). A role belongs to one family; a task labelled with a role no family lists is the
+	// first family's work, as is every task while there is one family.
+	Roles []string `json:"roles,omitempty"`
+	// UnlabelledWeight: this tier's share of the work no label assigns (either family may run it),
+	// against the other families' tiers of the same context. Unset: 1 for the first family's tiers,
+	// 0 for the others', so all of it goes to the first family. 0 to maxUnlabelledWeight.
+	UnlabelledWeight *int `json:"unlabelled_weight,omitempty"`
 }
 
-// maxPilotTiers caps a connector's pilot tiers.
-const maxPilotTiers = 8
+// maxPilotTiers caps a connector's pilot tiers; maxTierRoles a tier's roles; maxUnlabelledWeight its
+// unlabelled_weight.
+const (
+	maxPilotTiers       = 8
+	maxTierRoles        = 8
+	maxUnlabelledWeight = 1000
+)
 
 // ConnectorAccounts is what the account page offers for a connector's users. Nothing in it is
 // specific to BOINC: the BOINC project's values are in boinc/docs/bridge.md.
@@ -193,7 +213,16 @@ type connector struct {
 	allow  []netip.Prefix
 	noChat map[string]bool
 	models map[string]bool // Models
-	tiers  []PilotTier     // PilotTiers, smallest context first; nil: no tiers
+	tiers  []PilotTier     // PilotTiers, smallest context first (the config's order on a tie); nil: no tiers
+	// fam is each tier's family (as tiers), 0 the first family; nfam the families (1 without tiers);
+	// roleFam the family of each role a tier lists; weight each tier's unlabelled weight (as tiers).
+	fam     []int
+	nfam    int
+	roleFam map[string]int
+	weight  []int
+	// unlabelled: whether each family's pilots run unlabelled work (the first family, and a family with a
+	// positive unlabelled_weight on some tier); nil without tiers.
+	unlabelled []bool
 }
 
 // tier returns c's tier called name, or false.
@@ -206,13 +235,108 @@ func (c *connector) tier(name string) (PilotTier, bool) {
 	return PilotTier{}, false
 }
 
-// largestTier is the name of c's tier with the most context ("" without tiers): the tier of a pilot
-// created without one (a connector from before tiers).
+// largestTier is the name of c's first family's tier with the most context ("" without tiers): the tier
+// of a pilot created without one (a connector from before tiers).
 func (c *connector) largestTier() string {
 	if len(c.tiers) == 0 {
 		return ""
 	}
-	return c.tiers[len(c.tiers)-1].Name
+	return c.tiers[c.largestFirst()].Name
+}
+
+// largestFirst is the index in c.tiers of the first family's tier with the most context (0 without tiers).
+func (c *connector) largestFirst() int {
+	for i := len(c.tiers) - 1; i > 0; i-- {
+		if c.fam[i] == 0 {
+			return i
+		}
+	}
+	return 0
+}
+
+// familyOfRole is the family whose pilots serve work labelled with model role: the family that lists it,
+// else the first (0), also for "" (the first family: a role that is no label, or no role).
+func (c *connector) familyOfRole(role string) int {
+	if f, ok := c.roleFam[role]; ok {
+		return f
+	}
+	return 0
+}
+
+// checkTiers checks c's PilotTiers and sets tiers, fam, nfam, roleFam and weight.
+func (c *connector) checkTiers() error {
+	c.nfam = 1
+	if len(c.PilotTiers) > maxPilotTiers {
+		return fmt.Errorf("at most %d", maxPilotTiers)
+	}
+	famIdx := map[string]int{}
+	roleFam := map[string]int{}
+	fam := make([]int, len(c.PilotTiers))
+	for i, pt := range c.PilotTiers {
+		if !protocol.ValidTierName(pt.Name) || pt.Ctx <= 0 {
+			return fmt.Errorf("%q: a name of 1-32 lower-case letters, digits, '_' or '-', and ctx > 0", pt.Name)
+		}
+		if pt.Family != "" && !protocol.ValidTierName(pt.Family) {
+			return fmt.Errorf("%q: family %q: 1-32 lower-case letters, digits, '_' or '-'", pt.Name, pt.Family)
+		}
+		f, ok := famIdx[pt.Family]
+		if !ok {
+			f = len(famIdx)
+			famIdx[pt.Family] = f
+		}
+		fam[i] = f
+		for _, o := range c.PilotTiers[:i] {
+			if o.Name == pt.Name {
+				return fmt.Errorf("%q: names must differ", pt.Name)
+			}
+			if o.Ctx == pt.Ctx && o.Family == "" && pt.Family == "" {
+				return fmt.Errorf("%q: contexts must differ among tiers that name no family", pt.Name)
+			}
+		}
+		if len(pt.Roles) > maxTierRoles {
+			return fmt.Errorf("%q: roles: at most %d", pt.Name, maxTierRoles)
+		}
+		for _, r := range pt.Roles {
+			if !protocol.ValidTierName(r) {
+				return fmt.Errorf("%q: role %q: 1-32 lower-case letters, digits, '_' or '-'", pt.Name, r)
+			}
+			if g, ok := roleFam[r]; ok && g != f {
+				return fmt.Errorf("%q: role %q: listed by two families", pt.Name, r)
+			}
+			roleFam[r] = f
+		}
+		if w := pt.UnlabelledWeight; w != nil && (*w < 0 || *w > maxUnlabelledWeight) {
+			return fmt.Errorf("%q: unlabelled_weight: 0 to %d", pt.Name, maxUnlabelledWeight)
+		}
+	}
+	if len(c.PilotTiers) == 0 {
+		return nil
+	}
+	order := make([]int, len(c.PilotTiers))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return c.PilotTiers[a].Ctx - c.PilotTiers[b].Ctx })
+	c.nfam, c.roleFam = len(famIdx), roleFam
+	for _, i := range order {
+		pt := c.PilotTiers[i]
+		w := 0
+		if fam[i] == 0 {
+			w = 1
+		}
+		if pt.UnlabelledWeight != nil {
+			w = *pt.UnlabelledWeight
+		}
+		c.tiers = append(c.tiers, PilotTier{Name: pt.Name, Ctx: pt.Ctx, Family: pt.Family, Roles: slices.Clone(pt.Roles), UnlabelledWeight: pt.UnlabelledWeight})
+		c.fam = append(c.fam, fam[i])
+		c.weight = append(c.weight, w)
+	}
+	c.unlabelled = make([]bool, c.nfam)
+	c.unlabelled[0] = true
+	for i, w := range c.weight {
+		c.unlabelled[c.fam[i]] = c.unlabelled[c.fam[i]] || w > 0
+	}
+	return nil
 }
 
 // maxConnectorModels caps a connector's models: a handful of names and roles, not a catalogue.
@@ -344,22 +468,8 @@ func newConnectorTable(cs []Connector, projects *projectTable) (*connectorTable,
 			}
 			cc.models[m] = true
 		}
-		if len(c.PilotTiers) > maxPilotTiers {
-			return nil, fmt.Errorf("connector %q: pilot_tiers: at most %d", c.ID, maxPilotTiers)
-		}
-		for i, pt := range c.PilotTiers {
-			if !protocol.ValidTierName(pt.Name) || pt.Ctx <= 0 {
-				return nil, fmt.Errorf("connector %q: pilot_tiers: %q: a name of 1-32 lower-case letters, digits, '_' or '-', and ctx > 0", c.ID, pt.Name)
-			}
-			for _, o := range c.PilotTiers[:i] {
-				if o.Name == pt.Name || o.Ctx == pt.Ctx {
-					return nil, fmt.Errorf("connector %q: pilot_tiers: %q: names and contexts must differ", c.ID, pt.Name)
-				}
-			}
-		}
-		if len(c.PilotTiers) > 0 {
-			cc.tiers = slices.Clone(c.PilotTiers)
-			slices.SortFunc(cc.tiers, func(a, b PilotTier) int { return a.Ctx - b.Ctx })
+		if err := cc.checkTiers(); err != nil {
+			return nil, fmt.Errorf("connector %q: pilot_tiers: %w", c.ID, err)
 		}
 		if a := c.Accounts; a != nil {
 			if err := a.check(); err != nil {
@@ -496,6 +606,10 @@ func (g *Gateway) handlePilotCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	var target chatHost
 	if body.Chat {
+		if i := slices.IndexFunc(c.tiers, func(t PilotTier) bool { return t.Name == tier }); i >= 0 && c.fam[i] != 0 {
+			apiError(w, http.StatusBadRequest, "tier: a chat pilot is of the first family's tiers")
+			return
+		}
 		var err error
 		if target, err = pickChatHost(g, c, now); err != nil {
 			taskError(w, err)

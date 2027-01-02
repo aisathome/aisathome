@@ -108,6 +108,33 @@ the largest. So a connector that names no tier gets the largest kind for the who
 (they serve every tier's need), and its `cancel_unsent` is only surplus of that kind. A node's
 slots count for a project with a floor only as far as its models with that much context have them.
 
+**With model families** (a tier names a second `family` in `pilot_tiers`, such as a second model
+offered to test hosts only) a task's label `model` (a role, `agent-muse`) says which family's pilots
+can run it: the family whose tiers list that role in `roles`, else the first family (the first
+tier's). A task without the label may run on either. With one family nothing below applies.
+
+- A project's sessions are split by class in proportion to its open tasks of each: each family's
+  labelled ones, and the unlabelled ones.
+- In each project's turn (the highest floor first), its labelled classes take the slots online first,
+  each only on models that announce a role of its family (a role no family lists, or none, counts
+  as the first family's); its unlabelled class takes the slots left of the families
+  that run unlabelled work: the first, and one with a positive `unlabelled_weight` on some tier
+  (runners run a task without the label on their default model unless set up to run it on either).
+- A labelled class's need goes to its family's smallest tier whose context clears the floor.
+- The unlabelled need goes to the first family's smallest tier whose context clears the floor, split
+  with the other families' tiers of that same context by `unlabelled_weight` (largest remainder, in
+  thousandths of a session). The default weights keep all of it with the first family; with
+  `"unlabelled_weight": 1` on a second family's 81,920 tier and the first family's default, half of
+  the unlabelled standard need goes to each.
+- Covers and offers stay within a family: one family's pilot never covers another's need, and a
+  need is offered in its own family's tiers of its context or larger (a family's big tier still gets
+  its share for 24 GB cards). Tiers of one family with the same context (cards of different sizes)
+  keep the config's order: the first takes the need, the next get its offers in turn.
+- The caps (`max_pilots`, the spend cap, `unsent_buffer`, `mint_per_hour`) are shared across
+  families as across tiers. Chat pilots, and pilots created without a tier, are the first family's:
+  a chat pilot asked for in another family's tier is refused (400), and a host that ran only other
+  families' tiers gets none.
+
 Open tasks are queued or leased; a runner worker counts once it claims (a task or none), renews a
 lease or says it waits at its slot gate, and the distinct workers holding leases count after a restart.
 

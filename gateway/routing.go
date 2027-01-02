@@ -768,17 +768,32 @@ func (g *Gateway) pilotsMayServe(rt *route) bool {
 	}
 	now := time.Now()
 	for _, c := range t.byID {
-		if c.MaxPilots > 0 && c.models[rt.want] && c.mayClear(rt.minCtx) && rt.allows(c.pilotProbe(now, c.pilotsMayChat(g.accounts, rt.rules)), now) {
+		if c.MaxPilots > 0 && c.models[rt.want] && c.mayClear(rt.want, rt.minCtx) && rt.allows(c.pilotProbe(now, c.pilotsMayChat(g.accounts, rt.rules)), now) {
 			return true
 		}
 	}
 	return false
 }
 
-// mayClear reports whether c may bring a pilot with at least floor context (a project's min_node_ctx):
-// one of its pilot_tiers has it, or it has no tiers (the context of its pilots is not known ahead).
-func (c *connector) mayClear(floor int) bool {
-	return len(c.tiers) == 0 || c.tiers[len(c.tiers)-1].Ctx >= floor
+// mayClear reports whether c may bring a pilot for model or role want with at least floor context (a
+// project's min_node_ctx): one of the pilot_tiers of the family whose roles list want has it (any tier
+// for a model name or a role no family lists), or it has no tiers (the context of its pilots is not
+// known ahead).
+func (c *connector) mayClear(want string, floor int) bool {
+	if len(c.tiers) == 0 {
+		return true
+	}
+	f, ok := c.roleFam[want]
+	if !ok {
+		// A model name, or a role no family lists: any family's pilot might serve it.
+		return c.tiers[len(c.tiers)-1].Ctx >= floor
+	}
+	for i := len(c.tiers) - 1; i >= 0; i-- {
+		if c.fam[i] == f {
+			return c.tiers[i].Ctx >= floor
+		}
+	}
+	return false
 }
 
 // pilotProbe is a pilot c may bring, as route.allows sees one that has connected and registered:

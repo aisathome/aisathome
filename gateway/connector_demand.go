@@ -91,8 +91,36 @@
 // counts as the largest tier. So a connector that names no tier creates only largest-tier pilots for
 // the whole pilots_wanted, which serve every tier's need, and its cancel_unsent is only largest-tier
 // surplus. The answer's top-level numbers are the sums; "tiers" has each tier's.
-// Without pilot_tiers there is one kind of pilot and the answer has no "tiers". The answer is
-// protocol.Demand.
+// Without pilot_tiers there is one kind of pilot and the answer has no "tiers".
+//
+// Model families: tiers may run different model families (PilotTier.Family, connector.go), such as a
+// second model that only hosts which opted in to test applications get. With one family (no tier names a
+// second) all of the above holds as it is. With more, a task's label "model" (a role, "agent-muse") says
+// which family's pilots can run it: the family whose tiers list that role, else the first family (that of
+// the first tier listed). A task without the label may run on either. Then:
+//
+//   - a project's sessions are split by class, in proportion to its open tasks of each: each family's
+//     labelled ones, and the unlabelled ones;
+//   - in each project's turn (the highest floor first, as above), its labelled classes take the slots
+//     online first, each only on models that announce a role of its family (a role no family lists, or
+//     none, counts as the first family's); its unlabelled class takes the slots left of the
+//     families that run unlabelled work (the first, and one with a positive unlabelled_weight: the
+//     runners run a task without the label on their default model unless told otherwise);
+//   - a labelled class's need goes to its family's smallest tier whose ctx clears the floor;
+//   - the unlabelled need goes to the first family's smallest tier whose ctx clears the floor, and is split
+//     with the other families' tiers of that same context by their unlabelled_weight (largest remainder,
+//     in thousandths of a session); with the default weights (1 for the first family's tiers, 0 for the
+//     others') all of it stays with the first family, as with one family;
+//   - covers and offers stay within a family: one family's pilot never covers another's need, and a need
+//     is offered only in its own family's tiers of its context or larger (so a family's big tier still
+//     gets a share of the smaller tier's need, for its 24 GB cards). Tiers of one family with the same
+//     context (cards of different sizes) are in the config's order, the first taking the need and the
+//     next ones its offers in turn;
+//   - the caps (max_pilots, the spend cap, unsent_buffer, mint_per_hour) are shared, as between tiers;
+//   - chat pilots, and pilots created without a tier, are the first family's; a host that ran only other
+//     families' tiers gets no chat pilot (connector_chat.go).
+//
+// The answer is protocol.Demand.
 //
 // SPDX-License-Identifier: Apache-2.0
 package gateway
@@ -138,9 +166,15 @@ func (g *Gateway) scienceDemand(c *connector, now time.Time, publicOnly bool) (d
 	r := g.press.reading()
 	d = protocol.DemandScience{SessionsPerSlot: c.SessionsPerSlot, SessionsPerSlotMode: c.SessionsPerSlotMode,
 		SessionsPerSlotMeasured: math.Round(capacity.Measured(r, c.SessionsPerSlot)*1000) / 1000, SessionsPerSlotUsed: c.spsUsed(r)}
-	type proj struct {
-		rt       *route
+	// A project's sessions by class (Model families, above): with one family one class, any slot and the
+	// first family's tiers; with more, each family's labelled sessions, then the unlabelled ones.
+	type class struct {
+		fam      int // -1: unlabelled (any family)
 		sessions int
+	}
+	type proj struct {
+		rt      *route
+		classes []class
 	}
 	var projs []proj
 	ownOnly := g.accounts != nil && g.accounts.Settings().OwnOnly()
@@ -150,12 +184,35 @@ func (g *Gateway) scienceDemand(c *connector, now time.Time, publicOnly bool) (d
 			if !p.AgentOK || (publicOnly && !p.PublicQueue) {
 				continue // its agents never reach a pilot; or not counted in public
 			}
-			open, workers, waiting := g.tasks.ScienceLoad(p.ID)
+			byModel, workers, waiting := g.tasks.ScienceLoadByModel(p.ID)
+			open := 0
+			count := make([]int, c.nfam+1) // open tasks per family's label, the unlabelled last
+			for label, n := range byModel {
+				open += n
+				if label == "" {
+					count[c.nfam] += n
+				} else {
+					count[c.familyOfRole(label)] += n
+				}
+			}
 			d.OpenTasks += open
 			d.Workers += workers
 			d.Waiting += waiting
 			d.Sessions += min(open, workers)
-			projs = append(projs, proj{scienceRoute(p, ownOnly), min(open, workers)})
+			if c.nfam <= 1 {
+				projs = append(projs, proj{scienceRoute(p, ownOnly), []class{{-1, min(open, workers)}}})
+				continue
+			}
+			// The sessions the workers feed, in proportion to each class's open tasks.
+			split := apportion(min(open, workers), count)
+			pr := proj{rt: scienceRoute(p, ownOnly)}
+			for f, n := range split {
+				if f == c.nfam {
+					f = -1
+				}
+				pr.classes = append(pr.classes, class{f, n})
+			}
+			projs = append(projs, pr)
 		}
 	}
 	// The slots online, each node once: one that some project's agents may use, with the context that
@@ -205,35 +262,34 @@ func (g *Gateway) scienceDemand(c *connector, now time.Time, publicOnly bool) (d
 		used := make([]int, len(slots))
 		gap := make([]int, nt)
 		for _, p := range projs {
-			need := p.sessions * 1000
-			for i := range slots {
-				if need == 0 {
-					break
-				}
-				fs := 0 // the node's slots this project can use (floorSlots, on the copy taken under g.mu)
-				for _, m := range slots[i].models {
-					if ctxClears(m.Ctx, p.rt.minCtx) {
-						fs = max(fs, m.Slots)
+			for _, cl := range p.classes {
+				need := cl.sessions * 1000
+				for i := range slots {
+					if need == 0 {
+						break
+					}
+					fs := 0 // the node's slots this project can use (floorSlots, on the copy taken under g.mu)
+					for _, m := range slots[i].models {
+						if ctxClears(m.Ctx, p.rt.minCtx) && c.modelServes(m, cl.fam) {
+							fs = max(fs, m.Slots)
+						}
+					}
+					if k := min(need, min(fs, slots[i].slots)*sps-used[i]); k > 0 {
+						used[i] += k
+						need -= k
 					}
 				}
-				if k := min(need, min(fs, slots[i].slots)*sps-used[i]); k > 0 {
-					used[i] += k
-					need -= k
+				uncovered += (need + 999) / 1000
+				// Not under the emergency switch: a pilot is nobody's own node.
+				if need == 0 || !p.rt.allows(probe, now) {
+					continue
 				}
-			}
-			uncovered += (need + 999) / 1000
-			// Not under the emergency switch: a pilot is nobody's own node.
-			if need == 0 || !p.rt.allows(probe, now) {
-				continue
-			}
-			t := 0
-			if len(c.tiers) > 0 {
-				t = slices.IndexFunc(c.tiers, func(pt PilotTier) bool { return pt.Ctx >= p.rt.minCtx })
-				if t < 0 {
-					continue // no tier has the context this project asks of a node
+				if len(c.tiers) == 0 {
+					gap[0] += need
+					continue
 				}
+				c.placeNeed(gap, cl.fam, p.rt.minCtx, need)
 			}
-			gap[t] += need
 		}
 		pilots = make([]int, nt)
 		for i, s := range gap {
@@ -249,6 +305,112 @@ func (g *Gateway) scienceDemand(c *connector, now time.Time, publicOnly bool) (d
 	return d, pilots, uncovered
 }
 
+// modelServes reports whether model m may serve sessions of class fam: of family fam when m announces a
+// role that family lists (the first family also for a role no family lists, or no role); unlabelled sessions
+// (fam < 0) on a model of any family that runs unlabelled work (c.unlabelled). With one family, every model.
+func (c *connector) modelServes(m protocol.ModelInfo, fam int) bool {
+	if c.nfam <= 1 {
+		return true
+	}
+	of := func(f int) bool {
+		for _, r := range m.Roles {
+			if g, ok := c.roleFam[r]; ok && g == f || !ok && f == 0 {
+				return true
+			}
+		}
+		return f == 0 && len(m.Roles) == 0
+	}
+	if fam >= 0 {
+		return of(fam)
+	}
+	for f, ok := range c.unlabelled {
+		if ok && of(f) {
+			return true
+		}
+	}
+	return false
+}
+
+// placeNeed adds need (thousandths of a session) of a project with floor minCtx to gap (per tier of c, which
+// has tiers): for family fam's labelled work, to that family's smallest tier whose ctx clears the floor; for
+// unlabelled work (fam < 0), to the first family's smallest such tier, or with more families and a weight
+// on their tiers of that same context, split by the weights (Model families, above). No tier of the family
+// clears the floor: nothing.
+func (c *connector) placeNeed(gap []int, fam, minCtx, need int) {
+	first := func(f int, ok func(PilotTier) bool) int {
+		for i, t := range c.tiers {
+			if c.fam[i] == f && ok(t) {
+				return i
+			}
+		}
+		return -1
+	}
+	clears := func(t PilotTier) bool { return t.Ctx >= minCtx }
+	if fam >= 0 {
+		if t := first(fam, clears); t >= 0 {
+			gap[t] += need
+		}
+		return
+	}
+	t0 := first(0, clears)
+	if t0 < 0 {
+		return // no tier has the context this project asks of a node
+	}
+	if c.nfam <= 1 {
+		gap[t0] += need
+		return
+	}
+	ctx := c.tiers[t0].Ctx
+	entry, w := make([]int, c.nfam), make([]int, c.nfam)
+	for f := range c.nfam {
+		entry[f] = first(f, func(t PilotTier) bool { return t.Ctx == ctx })
+	}
+	for i, t := range c.tiers {
+		if t.Ctx == ctx {
+			w[c.fam[i]] += c.weight[i]
+		}
+	}
+	share := apportion(need, w)
+	if share == nil {
+		gap[t0] += need
+		return
+	}
+	for f, n := range share {
+		if n > 0 {
+			gap[entry[f]] += n
+		}
+	}
+}
+
+// apportion splits total in proportion to weights, by the largest remainder (the lowest index on a tie), so
+// the parts sum to total; nil when the weights sum to 0.
+func apportion(total int, weights []int) []int {
+	sum := 0
+	for _, w := range weights {
+		sum += w
+	}
+	if sum <= 0 {
+		return nil
+	}
+	out, rem := make([]int, len(weights)), make([]int, len(weights))
+	left := total
+	for i, w := range weights {
+		out[i], rem[i] = total*w/sum, total*w%sum
+		left -= out[i]
+	}
+	for ; left > 0; left-- {
+		best := -1
+		for i := range weights {
+			if weights[i] > 0 && (best < 0 || rem[i] > rem[best]) {
+				best = i
+			}
+		}
+		out[best]++
+		rem[best] = -1
+	}
+	return out
+}
+
 // spsUsed is the sessions per slot c counts now, by its mode (internal/capacity), from the gateway's
 // measurement r: in its demand, and for reach (below), so that both count by the same number.
 func (c *connector) spsUsed(r capacity.Reading) float64 {
@@ -261,7 +423,7 @@ func (c *connector) tierIndex(name string) int {
 	if i := slices.IndexFunc(c.tiers, func(t PilotTier) bool { return t.Name == name }); i >= 0 {
 		return i
 	}
-	return max(len(c.tiers)-1, 0)
+	return c.largestFirst()
 }
 
 // demandMore is what the binding limit (internal/capacity, publicNow) reads beside a demand answer: per tier (as
@@ -326,7 +488,7 @@ func (g *Gateway) demand(c *connector, now time.Time, publicOnly bool) (*protoco
 	d.Science, sci, more.uncovered = g.scienceDemand(c, now, publicOnly)
 	d.Chat = protocol.DemandChat{Enabled: c.PilotsChatEnabled, Headroom: c.ChatHeadroom}
 	if len(c.tiers) > 0 {
-		d.Chat.Tier = c.tiers[0].Name // chat: the smallest tier
+		d.Chat.Tier = c.tiers[slices.Index(c.fam, 0)].Name // chat: the first family's smallest tier
 	}
 	var hosts []chatHost
 	if d.Chat.OptIns, hosts, err = chatHosts(g, c, now); err != nil {
@@ -364,7 +526,7 @@ func (g *Gateway) demand(c *connector, now time.Time, publicOnly bool) (*protoco
 	for name, n := range waitingBy {
 		waiting[c.tierIndex(name)] += n
 	}
-	wanted, cancel, unmet := offerPilots(target, out, unsent, waiting, room)
+	wanted, cancel, unmet := offerPilots(target, out, unsent, waiting, room, c.fam)
 	for i := range nt {
 		d.Wanted += wanted[i]
 		d.CancelUnsent += cancel[i]
@@ -395,8 +557,10 @@ func (g *Gateway) demand(c *connector, now time.Time, publicOnly bool) (*protoco
 // waited pilotUnsentStale (waiting) and the new pilots the caps allow (room); unmet is the need room left
 // unoffered. Without tiers it is the one
 // tier's numbers, as the file's formula has them.
-func offerPilots(target, out, unsent, waiting []int, room int) (wanted, cancel []int, unmet int) {
+func offerPilots(target, out, unsent, waiting []int, room int, fam []int) (wanted, cancel []int, unmet int) {
 	nt := len(target)
+	// same: tier j's pilots may serve tier i's need only in the same family (fam nil: one family).
+	same := func(i, j int) bool { return fam == nil || fam[i] == fam[j] }
 	// The pilots a machine took cover their own tier's target, then a larger tier's surplus covers a
 	// smaller tier's need, never the reverse.
 	left, need := make([]int, nt), make([]int, nt)
@@ -407,6 +571,9 @@ func offerPilots(target, out, unsent, waiting []int, room int) (wanted, cancel [
 	}
 	for i := nt - 1; i >= 0; i-- { // the larger needs first: a big surplus goes where only it can serve
 		for j := i + 1; j < nt && need[i] > 0; j++ {
+			if !same(i, j) {
+				continue
+			}
 			k := min(need[i], left[j])
 			need[i] -= k
 			left[j] -= k
@@ -424,7 +591,7 @@ func offerPilots(target, out, unsent, waiting []int, room int) (wanted, cancel [
 	for i := nt - 1; i >= 0; i-- {
 		offers[i] = make([]int, nt)
 		for j := i; j < nt && need[i] > 0; j++ {
-			if j > i && waiting[j] > 0 {
+			if j > i && (waiting[j] > 0 || !same(i, j)) {
 				continue
 			}
 			k := min(need[i], cancel[j])
@@ -445,7 +612,7 @@ func offerPilots(target, out, unsent, waiting []int, room int) (wanted, cancel [
 		for ; need[i] > 0 && room > 0; need[i], room = need[i]-1, room-1 {
 			j := i
 			for k := i + 1; k < nt; k++ {
-				if offers[i][k] < offers[i][j] {
+				if same(i, k) && offers[i][k] < offers[i][j] {
 					j = k
 				}
 			}
