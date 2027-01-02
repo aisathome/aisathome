@@ -7,6 +7,196 @@ and **(site)** are live on aisathome.org once deployed.
 
 ## [Unreleased]
 
+## [v0.14.0] — 2027-01-02
+
+This release adds a second model family for volunteers: Muse-Glimmer 1.5 30B, in three sizes for cards with 12, 16
+and 24 GB of memory (the 24 GB one with a speculative drafter). A node installed with the Linux installer
+(`--family muse`) or the Windows app (the setup page's model choice) can serve it, and BOINC volunteers who allow test
+applications get it as new beta apps. Qwen stays the default everywhere; nothing changes for a node that does not
+choose Muse. The node ships model-check references for the three Muse files, a BOINC task no longer serves from the
+CPU when its engine could not use the GPU, automatic updates follow the node's own model family, and installed nodes
+get a daily credit cap. The site gets a new home page, a shorter header and one table of which cards work. The Qwen
+model files are the same as in v0.13.0, so an update of a Qwen node downloads nothing large.
+
+### Added
+
+- **BOINC apps and 12 GB plan classes for the Muse family.** The project template lists three apps,
+  `pilot_muse_big`, `pilot_muse_std` and `pilot_muse_small`, with staging twins, and four plan classes
+  for 12 GB cards (`cuda_small`, `cuda_small_bw`, `cuda_small_old`, `amd_small`, from 11,500 MiB). The
+  no-tasks notice now counts a plan class only when the host may get one of its app versions: not
+  deprecated, and released, or beta for an owner who runs test applications. A 12 GB card whose owner
+  does not is still told it needs 16 GB while the 12 GB versions are beta. No Muse app version
+  exists yet: it needs a pilot that serves the Muse family. (boinc)
+- **BOINC pilots for the Muse tiers.** The bridge can run the Muse tiers, each in its own app like the
+  Qwen tiers. A muse-big work unit carries the model and its DFlash drafter as two files kept on the
+  volunteer's disk, with a disk need raised to 21 GB. The job files pass the drafter to the pilot,
+  which ignores it for tiers without one. Qwen work units are unchanged. A tier with no MD5 for a
+  file, or a muse-big tier without its drafter, stops the bridge at start with the reason. (BOINC)
+- **The community page previews the message boards.** It lists the threads with the newest posts
+  and, for each of the three boards, its number of threads and the date of its last post, with
+  links to the BOINC project, where reading and posting still happen. The preview is a copy from
+  the site's last build and says when it was read. A new block points to BOINC's team pages. (site)
+- **Installed nodes have a daily credit cap.** The nodes of one account that connect to the gateway
+  themselves are granted at most `max_node_credit_per_account_day` credit together per UTC day
+  (default 1,800,000, the default of the pilots' cap per account and day; `-1`: no cap). Credit above
+  it is not granted, and the usage record then keeps `metered_credit` next to `credit`. Credit
+  already granted is unchanged. (gateway)
+- **The Muse family in the Linux installer and its updater.** `install.sh --family muse` (and the one-line
+  install, `sh -s -- --family muse`) installs a node that serves Muse-Glimmer 1.5 30B: the Muse tier for the
+  card (muse-small from 12 GB, muse-std from 16 GB, muse-big from 24 GB with its DFlash drafter), from the
+  release's `-muse` bundles, whose llama.cpp the installer checks. The generated `node.json` announces the
+  tier's own roles, and the family is kept in `/etc/aisathome-node/model-family`, so updates by hand, by the
+  one-line install and by the updater keep it; the updater takes the family's bundle and model pins. Muse
+  bundles name their family in `BUILD-INFO`. Qwen installs are unchanged. (node)
+- **Model-check references for the Muse model family.** The node ships a public reference for each
+  Muse tier file (the 12 GB, 16 GB and 24 GB ones) on llama.cpp b13681, recorded on an RTX 4090, so
+  `aisathome-node modelcheck` can check a Muse engine as it checks a Qwen one. (node)
+- **Engine bundles for the Muse model family.** The release also builds llama.cpp b13681, the
+  release Muse needs, as bundles of its own (`-muse` in the file name) for Linux (CUDA, older NVIDIA
+  cards, Vulkan) and Windows (CUDA, Vulkan); the Qwen bundles keep their engine. Nothing installs
+  them yet. (node)
+- **A BOINC task can serve the Muse tiers, and never serves from the CPU.** The pilot takes any
+  tier of `tiers.json` by its name or its file, with that tier's model name, role and context; a
+  tier with its own drafter takes it from `--drafter`, checked against its pinned SHA-256 like the
+  model. A Muse tier on an engine bundle older than the family's llama.cpp release is refused. At
+  every start of the engine the pilot reads where it put the model: an engine that runs on the
+  processor (CUDA did not start, or too few layers on the card) serves nothing. Before the task
+  served it is postponed for an hour, with the reason; while it serves, a restart that lands on
+  the processor pauses it at once and ends the task, for the credit of what it served. (node)
+- **`/v1/stats` counts slots per role.** `model_slots` gives, for each role the nodes online announce,
+  the slots and busy of the nodes that serve it, so a queue worker whose tasks ask for a second model
+  can see that model's free node while the default model's slots are full. Counts only; every
+  existing field is unchanged. (gateway)
+- **Muse in the Windows app.** The setup page can set up the Muse family instead of Qwen (Qwen stays
+  the default): the card's Muse tier (12, 16 or 24 GB cards), its model and, for `muse-big`, the
+  drafter, each checked by SHA-256 and kept beside Qwen's model under its own name, then the speed
+  test on the Muse engine. The installer ships llama.cpp b13681 for Muse in `engine-muse\` beside
+  Qwen's engine, so an update keeps a Muse node's engine current. NVIDIA (CUDA) only. (node)
+
+### Changed
+
+- **Replay checks run on a busy network.** A replay took only a free slot that no waiting request
+  could use, so with every node busy it almost never went out. Now, when too few reference nodes are
+  free, the rest wait up to 5 minutes for the next slot their node frees, ahead of the requests
+  waiting for a node, and keep it, as a model-check probe that stays does. One check waits on a node
+  at a time. Failures filed by the earlier check that a node's probabilities spell its text, which
+  wrongly failed answers that reason and then call a tool, are dropped once from the saved results.
+  (gateway)
+- **Guard holds are observe-only by default.** A guard still stops a node's answer that, for
+  example, reads credential paths or pipes a download into a shell: the flagged call never reaches
+  the requester. But a requester's own agent task can ask for the very file search a rule matches, and
+  the hold then fell on an honest node: its pilot's credit withheld and its BOINC host held. With
+  the new `guard_hold` key at `"observe"` (the default) a stop no longer holds the node, its pilot's
+  credit or its host; the guard log records it as `observed`, and the ops page lists it under
+  "Stopped answers" with a warning card for the node. `"hold"` restores the holds. (gateway)
+- **Shorter header.** The header's links are now six, in this order: Science, Run a node, Network,
+  Docs, Chat, Account. Community, Dev log and About moved to the footer of every page (the docs
+  sidebar lists them as before). The links show in the header from 1200 px on docs pages (was
+  1568 px) and from 1024 px on the home page and the account pages (was 1152 px); narrower windows
+  keep the Menu button. (site, gateway)
+- **A new home page.** It opens with "Volunteers’ GPUs prove theorems" and says whether a GPU is
+  needed right now. Then: the proofs accepted so far and why a checked proof matters, the network in
+  three groups (right now with the GPU slots busy, today, and since its first day), the top
+  volunteers, "Contribute your GPU" as two cards (the BOINC project or our own installer), the dev
+  log, "Use the model" and the community. The long installer text is on the Run a node page, as
+  before. (site)
+- **The network page is simpler.** The live strip shows nodes online, GPU slots busy, requests and
+  tokens today, and the tokens since the day the counting started. "Pressure" is now "How busy is
+  it": three charts (slots busy, the wait for a slot, the time to the first token) with one sentence
+  in place of "p95", and one period menu in place of six buttons. The other measurements (science
+  demand, the runners, Lean checks, the prompt cache, the numbers per hour) are all still there, in
+  one block that opens on a click. (site)
+- **Automatic updates follow the node's own model family.** A release now carries its tier table
+  (`tiers.json`, covered by the signed manifest), and a node's updater compares only the models of the
+  family it serves. When a release changes the network's default model, a node that never chose a family
+  moves to it on its own if its card and disk fit; otherwise it waits for an update by hand. (node)
+- **The operations page says its serve counts are nodes.** The line above the table of nodes now
+  reads "Nodes allowed to serve: chats and API requests 4 · agents (tools) 4 ·
+  science 10. Allowed, not free: a busy node still counts.", and the Nodes tile on the Now tab
+  "Nodes allowed: chat 4 · agents 4 · science 10". They replace "May serve: 4 people's chats and
+  API requests, ...", which read as a number of people or requests. The counts, `/v1/stats` and the
+  page's `id="serve"` and `data-serve-*` attributes are unchanged. (gateway)
+- **A BOINC task that finds no usable GPU says why in its log.** The task's log, which the result
+  page shows, had only "the engine lists no GPU": the engine's own messages stay on the machine,
+  as they name local folders. It now has one `gpu listing` line with what is safe to show: the
+  kinds of devices the engine listed, the backends it loaded, the form of the device the client
+  assigned, on Windows whether the engine's and the driver's libraries are in place, and the
+  engine's own error when it is one of a fixed list (CUDA could not start, a library did not
+  load), with files cut to their names. Nothing else changes: the task ends as before. (node)
+- **`now.reach` counts the pilots on their way and a headroom, no longer every pilot the limits
+  allow.** A runner pool sized by `reach` grew to `max_pilots` as soon as tasks were open, whoever
+  took pilots: runners waited for GPUs that did not come. `now.pilot_slots` of
+  `GET /v1/stats/pressure` is now the pilots created, bound and not connected yet, or disconnected,
+  plus a connector's new `reach_headroom` (default 7, at least `unsent_buffer`) less the unsent
+  ones, within the old limits; `reach` follows, one slot per pilot a machine takes. Every pilot the
+  limits still allow is the new `now.pilot_slots_max`. `pilot_slots` is still 0 exactly when no
+  pilot can come, and the pilots' demand is unchanged. (gateway)
+- **Site polish.** The home page, the model settings and the Windows install page name the same
+  16 GB example cards as the node overview (RTX 4080, 5070 Ti class); a sub-heading directly under
+  a section heading in the docs gets more room above it; on the docs overview a short block beside
+  a longer one ends under its own links instead of being stretched. (site)
+- **One table of which cards work.** "What you need" on the node page now says, card by card,
+  whether it runs in BOINC on Linux, BOINC on Windows, the Linux installer and the Windows app,
+  with "untested" where no such card has run yet. The BOINC page has the same rows for BOINC, and
+  now names the CPU (AVX2 with an NVIDIA card) and glibc (2.35 with an NVIDIA card, 2.34 with an
+  AMD card) it needs. The home page's "Check my card" is now "Which cards work" and opens that
+  table. (site)
+- **A theorem's page leads with what it cost.** The page of a prove2me leaf opens with a box: the
+  output tokens as the figure, the prompt tokens after them, the median proof's output tokens to
+  set them against and GPU-hours as one small line, then its record (when prove2me accepted it,
+  which attempt proved it and in which trial, the leaf's id and its topics). Under it, "Help prove
+  the next one" says what this proof took and how many proof tasks are waiting for a free GPU right
+  now. The statement is in two sections, "In plain words" and "The statement in Lean", and a page
+  without one says so plainly. `theorems.json` gains the median proof's output tokens (`costs.median.output`). (site)
+- **More proved theorems show their statement.** The stored statements now cover every proved
+  theorem the site lists, 84 more than before: the Lean statement for all of them, and the statement
+  in plain words and the topics where prove2me gives them. (site)
+
+### Fixed
+
+- **BOINC credit above the bridge's cap is no longer cut.** A pilot whose final credit is above
+  `max_granted_credit` used to be granted only the cap, and the rest was lost. Such a result now
+  waits ungranted, is logged once and counted as `over_cap_waiting` in the bridge's status line, and
+  is granted in full once the cap is raised; a never-reported result is granted the cap on its last
+  day in the bridge's window rather than nothing. (BOINC)
+
+### Known issues
+
+- **Muse on the installers is for NVIDIA cards.** The Linux installer and the Windows app support NVIDIA cards only,
+  for either family; AMD cards run Muse (and Qwen) in BOINC. (node)
+- **The Windows installer is about twice its old size** (about 800 MB): it carries the engines of both families, each
+  with its own copy of the CUDA runtime. (node)
+- **`aisathome-node diagnose` does not know the Muse engine yet.** On a Muse node its report names the Qwen engine
+  folder and version. (node)
+- **No card older than the RTX 30 series has run a node yet.** As in v0.13.0: the builds for them are packed, their
+  speed is unknown, and on Windows they need NVIDIA driver 551.78 or newer. (node)
+- **The Windows installer is still not code-signed.** SmartScreen, Defender or the browser may warn when you
+  download or start it. Check its SHA-256 against `SHA256SUMS`, then choose **More info → Run anyway**. (node)
+- **Muse on BOINC is a test application.** Only hosts whose project preferences allow test applications get the Muse
+  apps; results and credit count like any other. (node)
+
+### Updating a node
+
+A node installed with v0.13.0 updates itself within about 10 hours of the release; nothing to do. A node that should
+serve Muse instead of Qwen:
+
+**Linux:** run the one-line install with the family:
+
+```
+curl -fsSL https://aisathome.org/node.sh | sh -s -- --family muse
+```
+
+It keeps the node's settings, token and start at boot, and downloads the Muse file for the card (and the drafter on
+a 24 GB card), each checked by SHA-256. Updates keep the family; `--family qwen` goes back.
+
+**Windows:** on the node's setup page, choose Muse as the model; it downloads the Muse files beside Qwen's model and
+runs the speed test on the Muse engine. To install fresh, download
+`AIsAtHome-node-setup-v0.14.0.exe` (or `AIsAtHome-node-setup.exe`, the same file) and `SHA256SUMS`, check the hash
+(`Get-FileHash AIsAtHome-node-setup-v0.14.0.exe` in PowerShell), and run it.
+
+**BOINC volunteers** have nothing to install: the project publishes the new app versions and the BOINC client fetches
+them. To get Muse tasks, allow test applications in the project preferences.
+
 ## [v0.13.0] — 2026-12-27
 
 From this release on, a node installed with the Linux or the Windows installer updates itself: it
@@ -2640,7 +2830,8 @@ https://aisathome.org/node/
 
 **Full changelog:** https://github.com/aisathome/aisathome/commits/v0.1.0
 
-[Unreleased]: https://github.com/aisathome/aisathome/compare/v0.13.0...main
+[Unreleased]: https://github.com/aisathome/aisathome/compare/v0.14.0...main
+[v0.14.0]: https://github.com/aisathome/aisathome/compare/v0.13.0...v0.14.0
 [v0.13.0]: https://github.com/aisathome/aisathome/compare/v0.12.0...v0.13.0
 [v0.12.0]: https://github.com/aisathome/aisathome/compare/v0.11.0...v0.12.0
 [v0.11.0]: https://github.com/aisathome/aisathome/compare/v0.10.0...v0.11.0
