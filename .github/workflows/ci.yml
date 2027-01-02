@@ -693,9 +693,10 @@ jobs:
     # answering), the data folder's permissions and the tray (file, autostart, Start menu, its
     # sign-in over the agent's pipe, closed by an update and an uninstall), updates it in place,
     # updates it to a later version and rolls back and forward (`aisathome-node rollback`), and
-    # uninstalls it silently, once keeping the data folder and once with /PURGEDATA.
+    # uninstalls it silently, once keeping the data folder and once with /PURGEDATA; then
+    # engine_runtime_test.ps1 builds one with stand-in engines and checks their shared CUDA runtime.
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       # The agent embeds its page's files: LF as in the repo, so the build matches the release's.
       - name: git keeps LF line ends
@@ -715,6 +716,9 @@ jobs:
       - name: silent install, update, rollback, uninstall and a fresh install
         shell: pwsh
         run: ./node/packaging/windows/installer_test.ps1 -Setup "$env:RUNNER_TEMP\installer\AIsAtHome-node-setup-v0.0.0-ci.exe" -SetupNext "$env:RUNNER_TEMP\installer-next\AIsAtHome-node-setup-v0.0.1-ci.exe"
+      - name: the engines' shared CUDA runtime (stand-in engines; carried once, installed beside each)
+        shell: pwsh
+        run: ./node/packaging/windows/engine_runtime_test.ps1 -Baseline "$env:RUNNER_TEMP\installer\AIsAtHome-node-setup-v0.0.0-ci.exe"
       - name: save the Go caches (main only)
         if: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
