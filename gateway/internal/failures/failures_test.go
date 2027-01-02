@@ -19,6 +19,7 @@ func TestFailureCountsKeepAndBound(t *testing.T) {
 	now := time.Date(2026, 11, 28, 23, 59, 0, 0, time.UTC)
 	f := New()
 	f.path = filepath.Join(dir, File)
+	f.Now = func() time.Time { return now } // Save prunes by this clock, not the real one
 	f.Add("n-a", "qwen3.8-27b-q3", 81920, now, "ok", "bad_tool_calls")
 	f.Add("n-a", "qwen3.8-27b-q3", 81920, now, "failed:context_length_exceeded")
 	f.Add("n-a", "qwen3.8-27b-q3", 81920, now.Add(2*time.Minute), "ok") // the next UTC day
