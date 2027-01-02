@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="506" viewBox="0 0 900 506" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>Lean proof steps solved out of 100</title>
+<rect width="900" height="506" fill="#ffffff"/>
+<text x="24.0" y="34.0" font-size="18" fill="#191919" text-anchor="start" font-weight="bold">How many of 100 Lean proof steps each model solves</text>
+<text x="24.0" y="58.0" font-size="13" fill="#666666" text-anchor="start" font-weight="normal">Up to three tries per step, checked by the Lean compiler. Higher is better.</text>
+<line x1="290.0" y1="88" x2="290.0" y2="436" stroke="#e6e6e6"/>
+<text x="290.0" y="454.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="normal">0</text>
+<line x1="422.5" y1="88" x2="422.5" y2="436" stroke="#e6e6e6"/>
+<text x="422.5" y="454.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="normal">25</text>
+<line x1="555.0" y1="88" x2="555.0" y2="436" stroke="#e6e6e6"/>
+<text x="555.0" y="454.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="normal">50</text>
+<line x1="687.5" y1="88" x2="687.5" y2="436" stroke="#e6e6e6"/>
+<text x="687.5" y="454.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="normal">75</text>
+<line x1="820.0" y1="88" x2="820.0" y2="436" stroke="#e6e6e6"/>
+<text x="820.0" y="454.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="normal">100</text>
+<text x="276.0" y="111.0" font-size="13" fill="#191919" text-anchor="end" font-weight="normal">Claude Sonnet 5.5</text>
+<text x="276.0" y="126.0" font-size="11.5" fill="#666666" text-anchor="end" font-weight="normal">cloud</text>
+<path d="M290,103.0 H752.4 Q756.4,103.0 756.4,107.0 V119.0 Q756.4,123.0 752.4,123.0 H290 Z" fill="#9c9c9c"><title>Claude Sonnet 5.5 (cloud): 88 of 100</title></path>
+<text x="764.4" y="118.0" font-size="13" fill="#191919" text-anchor="start" font-weight="normal">88</text>
+<text x="276.0" y="145.0" font-size="13" fill="#191919" text-anchor="end" font-weight="bold">Muse-Glimmer 1.5 30B</text>
+<text x="276.0" y="160.0" font-size="11.5" fill="#666666" text-anchor="end" font-weight="normal">24 GB</text>
+<path d="M290,137.0 H667.6 Q671.6,137.0 671.6,141.0 V153.0 Q671.6,157.0 667.6,157.0 H290 Z" fill="#f47230"><title>Muse-Glimmer 1.5 30B (24 GB): 72 of 100</title></path>
+<text x="679.6" y="152.0" font-size="13" fill="#191919" text-anchor="start" font-weight="bold">72</text>
+<text x="276.0" y="179.0" font-size="13" fill="#191919" text-anchor="end" font-weight="normal">Claude Haiku 5.5</text>
+<text x="276.0" y="194.0" font-size="11.5" fill="#666666" text-anchor="end" font-weight="normal">cloud</text>
+<path d="M290,171.0 H593.4 Q597.4,171.0 597.4,175.0 V187.0 Q597.4,191.0 593.4,191.0 H290 Z" fill="#9c9c9c"><title>Claude Haiku 5.5 (cloud): 58 of 100</title></path>
+<text x="605.4" y="186.0" font-size="13" fill="#191919" text-anchor="start" font-weight="normal">58</text>
+<text x="276.0" y="213.0" font-size="13" fill="#191919" text-anchor="end" font-weight="bold">Muse-Glimmer 1.5 30B</text>
+<text x="276.0" y="228.0" font-size="11.5" fill="#666666" text-anchor="end" font-weight="normal">16 GB</text>
+<path d="M290,205.0 H551.0 Q555.0,205.0 555.0,209.0 V221.0 Q555.0,225.0 551.0,225.0 H290 Z" fill="#f47230"><title>Muse-Glimmer 1.5 30B (16 GB): 50 of 100</title></path>
+<text x="563.0" y="220.0" font-size="13" fill="#191919" text-anchor="start" font-weight="bold">50</text>
+<text x="276.0" y="247.0" font-size="13" fill="#191919" text-anchor="end" font-weight="normal">Qwen4 35B A3B</text>
+<text x="276.0" y="262.0" font-size="11.5" fill="#666666" text-anchor="end" font-weight="normal">16 GB</text>
+<path d="M290,239.0 H476.8 Q480.8,239.0 480.8,243.0 V255.0 Q480.8,259.0 476.8,259.0 H290 Z" fill="#257de0"><title>Qwen4 35B A3B (16 GB): 36 of 100</title></path>
+<text x="488.8" y="254.0" font-size="13" fill="#191919" text-anchor="start" font-weight="normal">36</text>
+<text x="276.0" y="281.0" font-size="13" fill="#191919" text-anchor="end" font-weight="bold">Muse-Glimmer 1.5 30B</text>
+<text x="276.0" y="296.0" font-size="11.5" fill="#666666" text-anchor="end" font-weight="normal">12 GB</text>
+<path d="M290,273.0 H445.0 Q449.0,273.0 449.0,277.0 V289.0 Q449.0,293.0 445.0,293.0 H290 Z" fill="#f47230"><title>Muse-Glimmer 1.5 30B (12 GB): 30 of 100</title></path>
+<text x="457.0" y="288.0" font-size="13" fill="#191919" text-anchor="start" font-weight="bold">30</text>
+<text x="276.0" y="315.0" font-size="13" fill="#191919" text-anchor="end" font-weight="normal">Inkling-2 Mini</text>
+<text x="276.0" y="330.0" font-size="11.5" fill="#666666" text-anchor="end" font-weight="normal">12 GB</text>
+<path d="M290,307.0 H397.3 Q401.3,307.0 401.3,311.0 V323.0 Q401.3,327.0 397.3,327.0 H290 Z" fill="#257de0"><title>Inkling-2 Mini (12 GB): 21 of 100</title></path>
+<text x="409.3" y="322.0" font-size="13" fill="#191919" text-anchor="start" font-weight="normal">21</text>
+<text x="276.0" y="349.0" font-size="13" fill="#191919" text-anchor="end" font-weight="normal">Qwen3.8 27B, today&#x27;s model</text>
+<text x="276.0" y="364.0" font-size="11.5" fill="#666666" text-anchor="end" font-weight="normal">16 and 24 GB</text>
+<path d="M290,341.0 H365.5 Q369.5,341.0 369.5,345.0 V357.0 Q369.5,361.0 365.5,361.0 H290 Z" fill="#257de0"><title>Qwen3.8 27B, today&#x27;s model (16 and 24 GB): 15 of 100</title></path>
+<text x="377.5" y="356.0" font-size="13" fill="#191919" text-anchor="start" font-weight="normal">15</text>
+<text x="276.0" y="383.0" font-size="13" fill="#191919" text-anchor="end" font-weight="normal">AREX-2</text>
+<text x="276.0" y="398.0" font-size="11.5" fill="#666666" text-anchor="end" font-weight="normal">16 GB</text>
+<path d="M290,375.0 H328.4 Q332.4,375.0 332.4,379.0 V391.0 Q332.4,395.0 328.4,395.0 H290 Z" fill="#257de0"><title>AREX-2 (16 GB): 8 of 100</title></path>
+<text x="340.4" y="390.0" font-size="13" fill="#191919" text-anchor="start" font-weight="normal">8</text>
+<text x="276.0" y="417.0" font-size="13" fill="#191919" text-anchor="end" font-weight="normal">Nemotron 3.5 Bolt</text>
+<text x="276.0" y="432.0" font-size="11.5" fill="#666666" text-anchor="end" font-weight="normal">24 GB</text>
+<path d="M290,409.0 H323.1 Q327.1,409.0 327.1,413.0 V425.0 Q327.1,429.0 323.1,429.0 H290 Z" fill="#257de0"><title>Nemotron 3.5 Bolt (24 GB): 7 of 100</title></path>
+<text x="335.1" y="424.0" font-size="13" fill="#191919" text-anchor="start" font-weight="normal">7</text>
+<line x1="290" y1="88" x2="290" y2="436" stroke="#666666"/>
+<rect x="24" y="475" width="14" height="14" rx="3" fill="#f47230"/>
+<text x="44.0" y="486.0" font-size="12.5" fill="#191919" text-anchor="start" font-weight="normal">Muse-Glimmer, the new pick</text>
+<rect x="250" y="475" width="14" height="14" rx="3" fill="#257de0"/>
+<text x="270.0" y="486.0" font-size="12.5" fill="#191919" text-anchor="start" font-weight="normal">other open models</text>
+<rect x="413" y="475" width="14" height="14" rx="3" fill="#9c9c9c"/>
+<text x="433.0" y="486.0" font-size="12.5" fill="#191919" text-anchor="start" font-weight="normal">Claude, for reference (runs in the cloud)</text>
+</svg>
