@@ -51,6 +51,19 @@
     "k-convexity"
    ]
   },
+  "p2m-04ae9e": {
+   "url": "https://prove2.me/theorems/04ae9e48-4c84-4a3d-b354-d36061ed896b",
+   "published": "2026-10-14",
+   "statement": "namespace MarketInterference.FiniteSample\n\ntheorem lemma_1 {nd ns : ℕ} {I E : Type} [Fintype E] [DecidableEq I]\n    (N : MarketInterference.FluidBias.Network nd ns I E) (τ : ℝ) (hτ : 0 < τ) (d : Fin nd → ℕ) (s : Fin ns → ℕ) :\n    (1 / τ) * MarketInterference.FluidBias.Phi N τ (fun i => (d i : ℝ)) (fun j => (s j : ℝ)) =\n        MarketInterference.FluidBias.Phi N 1 (fun i => (1 / τ) * (d i : ℝ)) (fun j => (1 / τ) * (s j : ℝ)) ∧\n      ∀ x : E → ℝ,\n        MarketInterference.FluidBias.IsOptimal N 1 (fun i => (1 / τ) * (d i : ℝ)) (fun j => (1 / τ) * (s j : ℝ)) x ↔\n          MarketInterference.FluidBias.IsOptimal N τ (fun i => (d i : ℝ)) (fun j => (s j : ℝ)) (fun e => τ * x e)\n\nend MarketInterference.FiniteSample",
+   "plain": null,
+   "paper": "Reducing Marketplace Interference Bias Via Shadow Prices",
+   "arxiv": "2205.02274",
+   "tags": [
+    "linear-programming",
+    "network-flow",
+    "scaling"
+   ]
+  },
   "p2m-0559e2": {
    "url": "https://prove2.me/theorems/0559e2e8-f802-472c-ab9e-b6bb12243586",
    "published": "2026-10-07",
@@ -101,6 +114,19 @@
     "platform-competition"
    ]
   },
+  "p2m-0869f0": {
+   "url": "https://prove2.me/theorems/0869f048-cd75-49f9-a5c5-ac38e6dee320",
+   "published": "2026-11-15",
+   "statement": "namespace TwoMasterRoommates.Capped.Supplement\n\ntheorem lemma_C_3 {N : ℕ} (I : OneMasterInstance N) (o : Fin N) (ho : I.isOut o = true)\n    (hlarge : I.s + 2 ≤ (I.Fplus o).card) (M : Fin N → Fin N) (hM : I.IsStable M) :\n    I.row o (M o) ≤ I.theta o\n\nend TwoMasterRoommates.Capped.Supplement",
+   "plain": "In a one-master-plus-outliers instance with $s$ outliers, let $o$ be an outlier, $F_o^+$ the followers strictly later than $o$ in the master, and suppose $|F_o^+|\\ge s+2$. Let $\\theta_o$ be the $(s+2)$-nd smallest value of the multiset $\\{r_o(f):f\\in F_o^+\\}$, counted with multiplicity. Then every weakly stable perfect matching $M$ satisfies\n\n$$r_o(M(o))\\le\\theta_o.$$\n\nThis bounds the quality of a remote outlier by a menu $T_o$ of at most $s+2$ values, which the algorithm of Theorem C.1 guesses exactly.",
+   "paper": null,
+   "arxiv": null,
+   "tags": [
+    "algorithmic-game-theory",
+    "operations-research",
+    "theoretical-computer-science"
+   ]
+  },
   "p2m-08796c": {
    "url": "https://prove2.me/theorems/08796ca0-9f0f-4da9-b9cc-25d1e65d634a",
    "published": "2026-11-07",
@@ -116,6 +142,19 @@
     "orthogonal-vectors"
    ]
   },
+  "p2m-0a0980": {
+   "url": "https://prove2.me/theorems/0a09807f-765a-4e91-a593-27b4b9a8c141",
+   "published": "2026-10-08",
+   "statement": "namespace GenericBudgets.AlmostEqual\n\ntheorem lemma_5_5 {m : ℕ} (v : Fin 2 → Finset (Fin m) → ℝ)\n    (hv : ∀ i, IsStandardValuation (v i))\n    (b : Fin 2 → ℝ) (hb : ∀ i, 0 < b i) (hsum : b 0 + b 1 = 1)\n    (hnoBP : ∀ σ, ¬ IsBudgetProportional v b σ)\n    (hnoAP : ∀ σ, IsPO v σ → ¬ IsAntiProportional v b σ)\n    (i k : Fin 2) (hik : i ≠ k) :\n    (∃ σ, IsAugMinimizer v b i σ) ∧ ∀ σ, IsAugMinimizer v b i σ → IsTruncMaximizer v b k σ\nend GenericBudgets.AlmostEqual",
+   "plain": "Consider two agents $i\\ne k$ with additive, normalized, non-negative, monotone and strict valuations on $m$ indivisible items, and positive budgets with $b_i+b_k=1$. Assume that no allocation is budget-proportional and no Pareto optimal allocation is anti-proportional. Then:\n1. agent $i$'s augmented-share minimizer $\\check{\\mathcal S}^i$ exists: some PO allocation minimizes $v_i(\\mathcal S_i)$ among PO allocations with $v_i(\\mathcal S_i)\\ge b_i$;\n2. every such minimizer is agent $k$'s truncated-share maximizer:\n$$\\check{\\mathcal S}^i=\\hat{\\mathcal S}^k,$$\nthat is, $\\check{\\mathcal S}^i$ gives agent $i$ the share $b_i^+$ and agent $k$ the share $b_k^-$.\n\nThe lemma reduces the four \"as fair as possible\" PO allocations $\\hat{\\mathcal S}^1,\\hat{\\mathcal S}^2,\\check{\\mathcal S}^1,\\check{\\mathcal S}^2$ to two, each giving both agents at least their truncated share. These are the candidate CE allocations of Lemma 6.3.\n\n**Formalization Note** The existence part makes explicit what the page presupposes when it speaks of \"the PO allocation $\\check{\\mathcal S}^i$\". Budgets are normalized, as the paper assumes throughout. Strictness is taken as plain injectivity of each valuation on bundles; the paper's single exception for identical items (p. 6) is dropped, so markets with identical items are excluded. The paper's agents 1 and 2 are the indices 0 and 1 of `Fin 2`.",
+   "paper": "Competitive Equilibrium with Indivisible Goods and Generic Budgets",
+   "arxiv": "1703.08150",
+   "tags": [
+    "competitive-equilibrium",
+    "fair-division",
+    "indivisible-goods"
+   ]
+  },
   "p2m-0a7395": {
    "url": "https://prove2.me/theorems/0a7395ff-2205-4c9d-a391-48bb4009fc9f",
    "published": "2026-10-20",
@@ -128,6 +167,18 @@
     "market-equilibrium",
     "market-making",
     "sniping"
+   ]
+  },
+  "p2m-0af1a6": {
+   "url": "https://prove2.me/theorems/0af1a6b9-0ee2-592e-81fe-16a911582078",
+   "published": "2026-12-08",
+   "statement": "namespace WellCondMPF\n\ntheorem display_below_eq_9 (m : ℕ) (hm : 1 ≤ m) (j : Fin m) :\n    |eq5Coef (halfK m) j| ≤\n        |eq5Coef (halfK m) j *\n          ∏ q ∈ Finset.Icc (m + 1) (2 * m),\n            1 / (1 - chebX (2 * m) ((j : ℕ) + 1) / chebX (2 * m) q)| ∧\n      |eq5Coef (halfK m) j *\n          ∏ q ∈ Finset.Icc (m + 1) (2 * m),\n            1 / (1 - chebX (2 * m) ((j : ℕ) + 1) / chebX (2 * m) q)| =\n        |eq5Coef (chebK (2 * m)) (Fin.castLE (by omega) j)|\n\nend WellCondMPF",
+   "plain": "Let $m\\ge1$ and $x_q=x_q^{(2m)}=\\sin^2(\\pi(2q-1)/(8m))$, $q\\in[2m]$. Let $a'_j$ be the Eq. (5) coefficients of the first $m$ points, $k'_q=1/\\sqrt{x_q}$, $q\\in[m]$, and $a''^{(2m)}_j$ those of all $2m$ Chebyshev exponents of order $4m$. Then for every $j\\in[m]$\n\n$$|a'_j|\\le\\Big|a'_j\\prod_{q=m+1}^{2m}\\frac{1}{1-x_j/x_q}\\Big|=|a''^{(2m)}_j|,$$\n\nbecause $x_q$ increases in $q$, so each factor exceeds $1$.",
+   "paper": "Well-conditioned multiproduct Hamiltonian simulation",
+   "arxiv": "1907.11679",
+   "tags": [
+    "chebyshev",
+    "multiproduct-formulas"
    ]
   },
   "p2m-0b42ff": {
@@ -261,6 +312,18 @@
     "tropical-geometry"
    ]
   },
+  "p2m-157cfa": {
+   "url": "https://prove2.me/theorems/157cfa93-1d44-46d0-ad50-5957b01e0d59",
+   "published": "2026-10-09",
+   "statement": "namespace KAdaptability.Bilinear\n\nopen Problem\n\ntheorem deltaK_form {N M L nQ R K : ℕ} (P : Problem N M L nQ R) (ε : ℝ) (hε : 0 < ε)\n    (x : Fin N → ℝ) (y : Fin K → Fin M → ℝ) (hd : P.IsDecision x y) :\n    P.obj6Eps ε x y =\n      (⨆ ℓ : Fin K → Fin (L + 1), ⨆ ξ ∈ P.XiEps ε x y ℓ,\n        (((P.firstCost ξ x : ℝ) : EReal) +\n          ⨅ lam ∈ DeltaK ℓ, ((∑ k, lam k * P.secondCost ξ (y k) : ℝ) : EReal))) ∧\n    ∀ ℓ : Fin K → Fin (L + 1), DeltaK ℓ = ∅ ↔ ℓ ∈ LPlus K L\n\nend KAdaptability.Bilinear",
+   "plain": "Consider an instance of the two-stage robust binary program with uncertainty set $\\Xi=\\{\\xi:A\\xi\\le b\\}$ nonempty and bounded, $\\epsilon>0$, and a decision $(x,\\{y^k\\}_{k\\in\\mathcal K})\\in\\mathcal X\\times\\mathcal Y^K$. Let $\\Xi_\\epsilon(\\ell)$ be the approximate uncertainty sets of problem $(6_\\epsilon)$ and $\\Delta_K(\\ell)=\\{\\lambda\\in\\mathbb R^K_+:e^\\top\\lambda=1,\\ \\lambda_k=0\\ \\forall k:\\ell_k\\neq0\\}$. Then the objective function of $(6_\\epsilon)$ satisfies\n$$\\varphi_\\epsilon(x,\\{y^k\\})=\\sup_{\\ell\\in\\mathcal L}\\ \\sup_{\\xi\\in\\Xi_\\epsilon(\\ell)}\\Big[\\xi^\\top Cx+\\inf_{\\lambda\\in\\Delta_K(\\ell)}\\sum_{k\\in\\mathcal K}\\lambda_k\\,\\xi^\\top Qy^k\\Big],$$\nand $\\Delta_K(\\ell)=\\emptyset$ if and only if $\\ell>0$, i.e. $\\ell\\in\\mathcal L_+$.\n\nThe step replaces the minimum over the policies that satisfy all constraints by a minimum of a linear function over a face of the simplex, the first move toward a min-max exchange.\n\n**Formalization Note** Values are in the extended reals; an infimum over the empty set is $+\\infty$ (matching the paper's convention for $\\ell\\in\\mathcal L_+$), a supremum over the empty set is $-\\infty$.",
+   "paper": "K-Adaptability in Two-Stage Robust Binary Programming",
+   "arxiv": null,
+   "tags": [
+    "minimax",
+    "robust-optimization"
+   ]
+  },
   "p2m-1606b7": {
    "url": "https://prove2.me/theorems/1606b723-9496-49b2-b91e-432c0fd4819f",
    "published": "2026-11-07",
@@ -376,6 +439,19 @@
     "doubling-dimension"
    ]
   },
+  "p2m-1e476d": {
+   "url": "https://prove2.me/theorems/1e476deb-32fc-5829-a741-4bb83ce54250",
+   "published": "2026-12-16",
+   "statement": "namespace ParticleGR\ntheorem em_field_is_exterior_derivative (M : Metric) (A : ST → Fin 4 → ℝ) (x : ST) (α β : Fin 4) :\n    covD M A x α β - covD M A x β α = pd (fun x => A x β) x α - pd (fun x => A x α) x β\nend ParticleGR",
+   "plain": null,
+   "paper": null,
+   "arxiv": null,
+   "tags": [
+    "differential-geometry",
+    "general-relativity",
+    "mathematical-physics"
+   ]
+  },
   "p2m-21afc9": {
    "url": "https://prove2.me/theorems/21afc9ba-1b24-48be-b710-aad4e80576ee",
    "published": "2026-11-10",
@@ -417,6 +493,32 @@
     "supermodularity"
    ]
   },
+  "p2m-25bcae": {
+   "url": "https://prove2.me/theorems/25bcaef6-0364-4bb1-9d98-6cdcb1bb9542",
+   "published": "2026-10-08",
+   "statement": "namespace UnitCapMCF.Excess\n\ntheorem lemma5_small_band_cube {V : Type*} [Fintype V] [DecidableEq V]\n    (N : CostScaling.Refine.Network V) (hN : IsUnitCapacity N)\n    (ε : ℝ) (f' f : V → V → ℝ) (p' p : V → ℝ)\n    (hf' : CostScaling.Refine.IsEpsOptimal N (2 * ε) f' p')\n    (hf : CostScaling.Refine.IsEpsOptimal N ε f p)\n    (lam : ℕ) (hlampos : 0 < lam) (h6 : 6 ∣ lam)\n    (hlam : (lam : ℝ) = (Fintype.card V : ℝ) ^ ((2 : ℝ) / 3)) :\n    ∃ i : ℕ, 1 ≤ i ∧ 6 * i ≤ lam ∧\n      ((bandVerts ε p' p i).card : ℝ) ≤\n        6 * (Fintype.card V : ℝ) ^ ((1 : ℝ) / 3) ∧\n      ((bandArcs N f' f ε p' p (2 * i)).card : ℝ) ≤\n        36 * (Fintype.card V : ℝ) ^ ((2 : ℝ) / 3)\n\nend UnitCapMCF.Excess",
+   "plain": null,
+   "paper": "Minimum Cost Flows in Graphs with Unit Capacities",
+   "arxiv": null,
+   "tags": [
+    "excess",
+    "minimum-cost-flow",
+    "unit-capacity"
+   ]
+  },
+  "p2m-26604b": {
+   "url": "https://prove2.me/theorems/26604be4-286a-4e3f-ba0e-1e923548d8ad",
+   "published": "2026-11-06",
+   "statement": "namespace ContractionLemma\n\nopen Polynomial\n\ntheorem lemma_A_7_shift_curve {E : Type*} [DecidableEq E] (a : ℕ) (pl : Placement E a) :\n    (∀ t ∈ gridS a, (pl.wiring.map fun p => p.eval (t : ℚ)) = shiftConst a t • pl.shiftMat t ∧\n      shiftConst a t ≠ 0) ∧\n    (pl.wiring.map fun p => p.eval 0) = 1 ∧\n    (∀ e f, (pl.wiring e f).natDegree ≤ 2 * 2 ^ a - 1)\n\nend ContractionLemma",
+   "plain": null,
+   "paper": "The Contraction Lemma Beyond ETH",
+   "arxiv": null,
+   "tags": [
+    "exact-counting",
+    "fine-grained-complexity",
+    "tensor-networks"
+   ]
+  },
   "p2m-2665fc": {
    "url": "https://prove2.me/theorems/2665fc0b-684d-42ab-a428-4acbfd49ab7f",
    "published": "2026-10-08",
@@ -440,6 +542,20 @@
    "tags": [
     "combinatorics",
     "fourier-analysis"
+   ]
+  },
+  "p2m-269dcf": {
+   "url": "https://prove2.me/theorems/269dcfef-2227-42a7-ab6b-0685619c46a5",
+   "published": "2026-11-08",
+   "statement": "namespace CSPSubsample\n\ntheorem lemma_5_1 {n k q T : ℕ} (I : Instance n k q) (b : Fin n → Fin T) (U : Finset (Fin n))\n    (ϕ : Fin n → Fin q) (t : Fin T) :\n    valbal I b U ϕ = 1 / (U.card : ℝ) ^ k * sumBal I b (blockCompl b U t) ϕ +\n      1 / (U.card : ℝ) ^ k * ∑ i ∈ blockPart b U t, Hval I b i (blockCompl b U t) (ϕ i) ϕ\n\nend CSPSubsample",
+   "plain": null,
+   "paper": "A Subsampling Theorem for Constraint Satisfaction Problems with Large Arity",
+   "arxiv": "2608.00203",
+   "tags": [
+    "concentration-inequalities",
+    "constraint-satisfaction",
+    "max-csp",
+    "subsampling"
    ]
   },
   "p2m-284fb7": {
@@ -495,6 +611,33 @@
     "stoc-2027"
    ]
   },
+  "p2m-2aa659": {
+   "url": "https://prove2.me/theorems/2aa65903-0e62-41b6-b452-284b2a7111c4",
+   "published": "2026-10-20",
+   "statement": "namespace HetImpatient.FluidSplit\n\ntheorem lemma_2 {m : ℕ} (D : ClassData m) (hD : D.Standing) (hc : D.CostNonneg) (i : Fin m) :\n    AntitoneOn (C D i) (Set.Ici 0) ∧ ConvexOn ℝ (Set.Ici 0) (C D i)\n\nend HetImpatient.FluidSplit",
+   "plain": "Let $C_i(n)$ be the value of the within-class program (6) of class $i$ at capacity $n$:\n$$C_i(n) = \\inf\\Big\\{\\sum_{j=1}^{J} \\lambda_{j}\\,\\bar c_i(w_{j}) \\;:\\; J\\ge 1,\\ \\lambda_j, n_j \\ge 0,\\ \\sum_j \\lambda_j = \\Lambda_i,\\ \\lambda_j\\,\\bar F_i(w_j) \\le n_j\\,\\mu_i,\\ \\sum_j n_j \\le n\\Big\\}.$$\nUnder the standing assumptions of the model ($\\Lambda_i>0$, $\\mu_i>0$, $\\bar F_i$ a survival function with $\\bar F_i(\\infty)=0$) and with nonnegative costs $\\bar c_i \\ge 0$, the function $C_i$ is nonincreasing and convex on $[0,\\infty)$:\n$$0 \\le n \\le n' \\implies C_i(n') \\le C_i(n),\\qquad C_i\\big(\\theta n + (1-\\theta) n'\\big) \\le \\theta\\, C_i(n) + (1-\\theta)\\, C_i(n') \\quad (n,n'\\ge 0,\\ \\theta\\in[0,1]).$$\n\nThis is the first sentence of the paper's Lemma 2. Convexity of every $C_i$ makes the across-class program (2) a convex resource-allocation problem, which the paper uses to read the optimality conditions of Proposition 2 as sufficient.\n\n**Formalization Note.** $C_i$ is a real infimum. On $[0,\\infty)$ the feasible set is nonempty (one never-served subclass with $w=\\infty$ and no capacity) and, with $\\bar c_i\\ge 0$, the costs are bounded below by $0$; this is why the statement is posed on $[0,\\infty)$ and carries the hypothesis $\\bar c_i \\ge 0$, which the paper's cost functions (abandonment and queue-length costs) satisfy. The second sentence of Lemma 2 (differentiability of $C_i$ for $n < \\Lambda_i/\\mu_i$) is not part of this statement: it needs regularity of $F_i$ and of the cost that the paper does not state and fails for a general $\\bar c_i$.",
+   "paper": "Optimally scheduling heterogeneous impatient customers",
+   "arxiv": null,
+   "tags": [
+    "convexity",
+    "fluid-model",
+    "impatient-customers",
+    "queueing"
+   ]
+  },
+  "p2m-2ae528": {
+   "url": "https://prove2.me/theorems/2ae52814-6818-4d45-a84a-75e9fa095fe2",
+   "published": "2026-10-16",
+   "statement": "namespace RobustSpecClust.Est\n\ntheorem eq_E10 {Ω : Type*} [MeasurableSpace Ω] {d n r : ℕ} (hr : 2 ≤ r) (P : Measure Ω)\n    [IsProbabilityMeasure P] (φ : Fin n → Fin r) (μ : Fin r → E d) (σ : Fin r → ℝ)\n    (ξ : Fin n → Ω → E d) (hξ : IsSGMMNoise P φ σ ξ)\n    (i j : Fin n) (hφ : φ i ≠ φ j) (ρ : ℝ) (hρnonneg : 0 ≤ ρ)\n    (hρ : ρ < sep μ (φ i) (φ j) ^ 2) :\n    P {ω | ‖(μ (φ i) + ξ i ω) - (μ (φ j) + ξ j ω)‖ ^ 2 < ρ} ≤\n      ENNReal.ofReal (Real.exp (-((sep μ (φ i) (φ j) ^ 2 - ρ) ^ 2) /\n        (16 * σmax σ (by omega) ^ 2 * sep μ (φ i) (φ j) ^ 2)))\n\nend RobustSpecClust.Est",
+   "plain": "In the sub-gaussian mixture model with fixed labels ($r \\ge 2$), let $i, j$ be inliers in different clusters $k = \\varphi_i \\ne l = \\varphi_j$, with $y_i = \\mu_k + \\xi_i$ and $y_j = \\mu_l + \\xi_j$, and let $0 \\le \\rho < \\Delta_{kl}^2$. Then\n$$\\mathbb P\\big(\\|y_i - y_j\\|^2 < \\rho\\big) \\le \\exp\\Big(-\\frac{(\\Delta_{kl}^2 - \\rho)^2}{16\\,\\sigma^2_{\\max}\\,\\Delta^2_{kl}}\\Big).$$\n\nHere $\\rho$ plays the role of $r^{kl\\,2}_{\\mathrm{out}}$. With $\\rho = \\Delta^2_{kl}/2$ the bound is $\\exp(-\\Delta^2_{kl}/64\\sigma^2_{\\max})$ ((E.17)(iv)). It bounds the probability $p_{kl}$ that an off-diagonal kernel entry exceeds its threshold.\n\n**Formalization Note** The event is in distance form; under the corrected $\\tau^{(k,l)}_{\\mathrm{out}} = \\exp(-\\Delta^2_{kl}/4\\theta^2)$, $\\{K_{ij} > \\tau^{(k,l)}_{\\mathrm{out}}\\} = \\{\\|y_i - y_j\\|^2 < \\Delta^2_{kl}/2\\}$. The page's step \"$= \\mathbb P(2(\\mu_k-\\mu_l)^\\top(\\xi_i-\\xi_j) > \\Delta^2_{kl} - r^2)$\" uses a symmetry the model does not provide; the bound holds anyway through the lower tail of the sub-gaussian variable, and no symmetry is assumed. The nonnegative squared radius and the strict upper bound ensure $\\Delta_{kl}>0$, so the denominator expresses the paper's quantity without a zero-division value.",
+   "paper": null,
+   "arxiv": "1912.07546",
+   "tags": [
+    "concentration",
+    "kernel-matrix",
+    "sub-gaussian"
+   ]
+  },
   "p2m-2bb3a4": {
    "url": "https://prove2.me/theorems/2bb3a4fe-b23c-4744-8693-a3b91c1e4477",
    "published": "2026-11-06",
@@ -506,6 +649,19 @@
     "convergence-rates",
     "fictitious-play",
     "zero-sum-games"
+   ]
+  },
+  "p2m-2ca092": {
+   "url": "https://prove2.me/theorems/2ca09277-7f48-4a53-95ce-13bcaed22a23",
+   "published": "2026-11-06",
+   "statement": "namespace BoolCSPDel\n\ntheorem integer_gap {k : ℕ} {Γ : Lang k} {n d : ℕ} (B : Matrix (Con Γ (Fin n)) (Mono n d) ℤ)\n    (hB : IsPolyRep B) (f : Con Γ (Fin n) → ℤ) (hf : ∀ C, 0 ≤ f C) (S : Finset (Con Γ (Fin n)))\n    (hS : ∀ C ∈ S, 0 < f C) (w : Con Γ (Fin n) → ℝ) (hw : ∀ C ∈ S, 0 < w C)\n    (hG : LoewnerLE (gramR B f)\n      (weightedSum B S w + (1 / (4 * (Fintype.card (Mono n d) : ℝ))) • (1 : Matrix _ _ ℝ))) :\n    SatSet S = Sat f\n\nend BoolCSPDel",
+   "plain": null,
+   "paper": "A New Characterization of Streaming Decidability of Boolean CSPs Under Deletions",
+   "arxiv": null,
+   "tags": [
+    "constraint-satisfaction",
+    "sparsification",
+    "streaming-algorithms"
    ]
   },
   "p2m-2d4c00": {
@@ -634,6 +790,32 @@
     "positivity"
    ]
   },
+  "p2m-35e0ca": {
+   "url": "https://prove2.me/theorems/35e0caac-9c62-4f25-aca9-08d3bdcda894",
+   "published": "2026-10-22",
+   "statement": "namespace PrivacyParadox.Alloc\n\ntheorem lemma_2 (P : Prog) (hP : P.Standing) (A : ℕ → ℝ)\n    (hA : ∀ k ∈ Finset.Icc 1 P.K, 0 < A k) (p : ℕ → ℝ) (hp : P.AdmP p) :\n    (∀ p' : ℕ → ℝ, P.AdmP p' → P.U A p' ≤ P.U A p) ↔\n      ∀ k ∈ Finset.Icc 1 P.K,\n        (p k = 1 ∧ 0 < P.Gk A p k) ∨ (p k = 0 ∧ P.Gk A p k < 0) ∨\n          (0 ≤ p k ∧ p k ≤ 1 ∧ P.Gk A p k = 0)\n\nend PrivacyParadox.Alloc",
+   "plain": null,
+   "paper": null,
+   "arxiv": "2105.14262",
+   "tags": [
+    "best-response",
+    "kkt-conditions",
+    "minimax"
+   ]
+  },
+  "p2m-3607dc": {
+   "url": "https://prove2.me/theorems/3607dc71-5b1b-4250-9cac-4253212628f8",
+   "published": "2026-10-31",
+   "statement": "namespace FairFlows\n\ntheorem claim_5_4 {V A : Type} [Fintype V] [DecidableEq V] [Fintype A] [DecidableEq A]\n    (D : Digraph V A) (f : A → WithBot ℤ) (g : A → WithTop ℤ) (m : V → ℤ) (F : Finset A)\n    (hS : Setting51 D f g m F) (C : Finset (Finset V)) (hC : IsDualOptimalChain D f g m F C) :\n    (Lprime D g F C).Nonempty\n\nend FairFlows",
+   "plain": "Assume (5.1) and let $\\mathcal C'$ be a dual optimal chain. Then the set $L'$ of those elements of $L=\\{e\\in F: g(e)=\\beta\\}$ that enter at least one member of $\\mathcal C'$ is non-empty.\n\nConsequently $F':=F-L'$ is a proper subset of $F$, which drives the induction on $|F|$.",
+   "paper": "Fair integral network flows",
+   "arxiv": "1907.02673",
+   "tags": [
+    "combinatorial-optimization",
+    "decreasing-minimality",
+    "network-flows"
+   ]
+  },
   "p2m-361afc": {
    "url": "https://prove2.me/theorems/361afca6-9de2-4ad4-bec6-9f3090500ab9",
    "published": "2026-10-20",
@@ -730,6 +912,19 @@
     "rounding"
    ]
   },
+  "p2m-3a2c43": {
+   "url": "https://prove2.me/theorems/3a2c4394-4474-4b0c-97c9-6d14bac45e97",
+   "published": "2026-11-08",
+   "statement": "namespace EuclideanCRHardness.Covering\n\ntheorem lemma_2_2 {n : ℕ} (D : Vec n) (Q : RMat n)\n    (hD : ∀ i, 0 < D i) (hQ : SPD Q) (hk : kappa D Q < 1/3)\n    (x : Vec n) (z : Fin n → ℤ) (hz : Closest Q x z) :\n    vecMax (residual x z) ≤ (1+kappa D Q)/(2*(1-kappa D Q)) ∧\n    (1+kappa D Q)/(2*(1-kappa D Q)) < 1\n\nend EuclideanCRHardness.Covering",
+   "plain": null,
+   "paper": null,
+   "arxiv": null,
+   "tags": [
+    "complexity-theory",
+    "discrete-geometry",
+    "lattices"
+   ]
+  },
   "p2m-3aaa7a": {
    "url": "https://prove2.me/theorems/3aaa7a73-2387-499a-b4ad-e37de83fa026",
    "published": "2026-10-21",
@@ -766,6 +961,19 @@
    "tags": [
     "dual-theory",
     "risk-premium"
+   ]
+  },
+  "p2m-3b837d": {
+   "url": "https://prove2.me/theorems/3b837d94-dc41-485a-9826-cb73e31416c9",
+   "published": "2026-10-08",
+   "statement": "namespace TwoSidedMatching.Statics\n\ntheorem fraction_served_d (E : Environment) (T : ℝ)\n    (hcontB : ContinuousOn E.fB (Set.Icc E.loB E.hiB))\n    (hcontS : ContinuousOn E.fS (Set.Icc E.loS E.hiS))\n    (hreg : E.Regular) (hcross : E.loS ≤ E.hiB)\n    (hT : 0 < T) :\n    ∀ lamS lamD₁ lamD₂ : ℝ, 0 < lamS → 0 < lamD₁ → lamD₁ ≤ lamD₂ →\n      nuStarD E lamD₂ lamS T ≤ nuStarD E lamD₁ lamS T\n\nend TwoSidedMatching.Statics",
+   "plain": null,
+   "paper": "Pricing and Matching with Forward-looking Buyers and Sellers",
+   "arxiv": null,
+   "tags": [
+    "comparative-statics",
+    "market-size",
+    "two-sided-market"
    ]
   },
   "p2m-3e845b": {
@@ -818,6 +1026,18 @@
     "reconfiguration"
    ]
   },
+  "p2m-404539": {
+   "url": "https://prove2.me/theorems/40453944-87b1-4a10-996f-624e9ed2d936",
+   "published": "2026-10-06",
+   "statement": "namespace LenstraIP.Hyperplanes\n\ntheorem radius_lt_of_disjoint (k : ℕ) (b : Fin (k + 1) → EuclideanSpace ℝ (Fin (k + 1)))\n    (hb : LinearIndependent ℝ b) (hmax : ∀ i, ‖b i‖ ≤ ‖b (Fin.last k)‖)\n    (X : Set (EuclideanSpace ℝ (Fin (k + 1)))) (p : EuclideanSpace ℝ (Fin (k + 1))) (r : ℝ)\n    (hr : 0 < r) (hball : Metric.closedBall p r ⊆ X) (hX : ∀ y ∈ lattice b, y ∉ X) :\n    r < (1 / 2 : ℝ) * Real.sqrt ((k : ℝ) + 1) * ‖b (Fin.last k)‖\n\nend LenstraIP.Hyperplanes",
+   "plain": null,
+   "paper": "Integer Programming with a Fixed Number of Variables",
+   "arxiv": null,
+   "tags": [
+    "geometry-of-numbers",
+    "integer-programming"
+   ]
+  },
   "p2m-40f5c3": {
    "url": "https://prove2.me/theorems/40f5c389-47a9-4985-9f22-78fb3fa81d69",
    "published": "2026-10-30",
@@ -841,6 +1061,45 @@
     "convergence-rates",
     "fictitious-play",
     "zero-sum-games"
+   ]
+  },
+  "p2m-42fa6a": {
+   "url": "https://prove2.me/theorems/42fa6aca-cb89-577b-9475-0c9461fa6336",
+   "published": "2026-12-17",
+   "statement": "namespace AsymTradingProphets\n\ntheorem claim_D_6 (B B0 : ℕ) (hB0 : B0 ≤ B) (ξ : ℕ → ℤ) (τ : ℕ)\n    (hξ : ∀ t, 1 ≤ t → t ≤ τ → ξ t = -1 ∨ ξ t = 0 ∨ ξ t = 1) :\n    boundedWalk B B0 ξ τ ≤ freeWalk B0 ξ τ - runningMinZero (freeWalk B0 ξ) τ\n\nend AsymTradingProphets",
+   "plain": null,
+   "paper": null,
+   "arxiv": "2607.01516",
+   "tags": [
+    "online-algorithms",
+    "prophet-inequality",
+    "trading-prophets"
+   ]
+  },
+  "p2m-44125f": {
+   "url": "https://prove2.me/theorems/44125f63-f074-5f29-b374-7665db94a60d",
+   "published": "2026-12-17",
+   "statement": "namespace QuantileDisclosure\n\ntheorem proposition_3_2 (K : ℕ) (hK : 0 < K) (Γ : ℝ) (hΓ : IsGammaStar K Γ) :\n    1 + 1 / (4 * (K : ℝ)) ≤ Γ ∧ Γ ≤ 1 + 1 / (K : ℝ)\n\nend QuantileDisclosure",
+   "plain": null,
+   "paper": null,
+   "arxiv": "2602.01066",
+   "tags": [
+    "asymptotics",
+    "economics"
+   ]
+  },
+  "p2m-46e682": {
+   "url": "https://prove2.me/theorems/46e68202-d3ba-42bd-b906-546f3cdb2c4d",
+   "published": "2026-10-20",
+   "statement": "namespace BleedFeed.ControlLimit\n\ntheorem proposition_3 (P : Params) (hS : P.Standing) (h5 : Condition5 P) (hA1 : Assumption1 P)\n    (μ μ' : ℝ) (hμ : μ ∈ P.rates) (hμ' : μ' ∈ P.rates) (hle : μ ≤ μ') (n : ℕ) (hn : n < P.N)\n    (i : ℕ) (hi₁ : critAge P μ' ≤ i) (hi₂ : i ≤ P.I) :\n    v P i μ' n ≤ v P i μ n\n\nend BleedFeed.ControlLimit",
+   "plain": "In the bleed–feed model (see the definition file), assume Assumption 1 (bleed–feed is optimal in every state $(I-1,\\mu,n)$ with $\\mu\\in\\mathcal M$, $n<N$) and Condition (5):\n$$\n\\frac{r_{i-1,\\mu^+}-r_{i-1,\\mu}}{r_{i\\mu^+}}\\le p_{i-1,\\mu}-p_{i-1,\\mu^+}\\qquad\\text{for all }\\tilde\\imath_{\\mu^+}<i<I,\\ \\mu\\le\\mu^+\\in\\mathcal M .\n$$\nThen for all $\\mu\\le\\mu^+$ in $\\mathcal M$, every $n<N$ and every age $i$ with $\\tilde\\imath_{\\mu^+}\\le i\\le I$,\n$$\nv(i,\\mu^+,n)\\le v(i,\\mu,n).\n$$\n\nFrom the critical age of the faster culture on, a higher growth rate is never worth more: its higher rewards are offset by a higher risk of entering the stationary phase. This is the first step towards the growth-rate threshold of Theorem 2.\n\n**Formalization Note** Two deviations from the page are disclosed. (a) Condition (5) is stated on $\\tilde\\imath_{\\mu^+}<i<I$; the page prints $\\tilde\\imath_{\\mu^+}\\le i<I$, a range on which (5) fails for every $\\mu<\\mu^+$ whenever $\\tilde\\imath_{\\mu^+}\\ge 1$, and the proof (p. 34) uses (5) only on the corrected range. (b) Assumption 1 is a hypothesis: §4.2 declares it \"valid throughout this section\" and the proof uses it in the first induction step.",
+   "paper": "Increasing biomanufacturing yield with bleed–feed: optimal policies and insights",
+   "arxiv": null,
+   "tags": [
+    "biomanufacturing",
+    "bleed-feed",
+    "control-limit-policy",
+    "markov-decision-process"
    ]
   },
   "p2m-47d545": {
@@ -893,6 +1152,20 @@
     "emission-standards"
    ]
   },
+  "p2m-4bc29e": {
+   "url": "https://prove2.me/theorems/4bc29ec3-ee82-42af-9aaa-e8d679f4c2e8",
+   "published": "2026-11-05",
+   "statement": "namespace InvMarketMaking.LOB\n\ntheorem proposition_4_3 (V : Measure (ℝ × ℝ)) [IsProbabilityMeasure V] (N : ℕ) (hN : 0 < N) :\n    ∃ b ∈ grid N, ∃ a ∈ grid N, Jstar V - 2 / N ≤ J V b a\n\nend InvMarketMaking.LOB",
+   "plain": "Let $\\mathcal V$ be a probability law of valuation pairs, with seller c.d.f. $F$ and buyer survival function $S$, and $J(b,a)=(a-b)\\min\\{F(b),S(a)\\}$. Let $N\\ge1$ and $\\mathcal G_N=\\{n/N:n=0,\\dots,N\\}$. Then\n$$\n\\max_{(b,a)\\in\\mathcal G_N\\times\\mathcal G_N}J(b,a)\\;\\ge\\;\\sup_{(b,a)\\in[0,1]^2}J(b,a)-\\frac2N .\n$$\nThe surrogate objective is thus nearly attained on a coarse grid even when $F$ and $S$ are discontinuous, which lets the learning algorithms work with finitely many prices.",
+   "paper": "No-Regret Revenue Maximization in Sequential Market Making Under Inventory Constraints",
+   "arxiv": "2610.24562",
+   "tags": [
+    "inventory-constraints",
+    "market-making",
+    "online-learning",
+    "regret-bounds"
+   ]
+  },
   "p2m-4c134c": {
    "url": "https://prove2.me/theorems/4c134ce1-8ab2-43a5-ab86-2120414fd805",
    "published": "2026-11-08",
@@ -907,6 +1180,19 @@
     "word-ram"
    ]
   },
+  "p2m-4ca2c5": {
+   "url": "https://prove2.me/theorems/4ca2c550-f4b6-48c7-92e9-a8084339c99d",
+   "published": "2026-10-07",
+   "statement": "namespace KLTNuclear.RestrictedEigen\n\ntheorem eq_2_21 {m₁ m₂ r : ℕ} {A : RealMatrix m₁ m₂} (S : SVD A r) (M B : RealMatrix m₁ m₂) :\n    matrixInner M B = matrixInner M (tangentProjection S B) + matrixInner M (normalProjection S B) ∧\n      matrixInner M B ≤\n        spectralNorm M * (nuclearNorm (tangentProjection S B) + nuclearNorm (normalProjection S B))\n\nend KLTNuclear.RestrictedEigen",
+   "plain": null,
+   "paper": "Nuclear-Norm Penalization and Optimal Rates for Noisy Low-Rank Matrix Completion",
+   "arxiv": "1011.6256",
+   "tags": [
+    "matrix-estimation",
+    "nuclear-norm",
+    "trace-duality"
+   ]
+  },
   "p2m-4ccde4": {
    "url": "https://prove2.me/theorems/4ccde402-e71a-405b-bfa8-cb2e3c7d5ee3",
    "published": "2026-11-10",
@@ -917,6 +1203,33 @@
    "tags": [
     "communication-complexity",
     "rectangles"
+   ]
+  },
+  "p2m-4d1fc8": {
+   "url": "https://prove2.me/theorems/4d1fc8b0-3730-47c3-9520-cf7dfb4600f4",
+   "published": "2026-10-20",
+   "statement": "namespace GroupBuyEq.Signup\n\ntheorem eq_7 (P : Params) (hd : 0 < P.d) (hδ : 0 ≤ P.δ) (a b : ℝ)\n    (ha : 0 ≤ a) (hb : 0 ≤ b) (hab : a + b ≤ 1) (μ : MeasureTheory.Measure ℝ)\n    [MeasureTheory.IsProbabilityMeasure μ] [MeasureTheory.NullSingletonClass μ] :\n    (μ {u | 0 ≤ V P a b u}).toReal = 1 - ProbabilityTheory.cdf μ (ubar P a b)\n\nend GroupBuyEq.Signup",
+   "plain": null,
+   "paper": null,
+   "arxiv": null,
+   "tags": [
+    "group-buying",
+    "probability",
+    "threshold-strategy"
+   ]
+  },
+  "p2m-4ebb64": {
+   "url": "https://prove2.me/theorems/4ebb6481-d21f-40e6-bda1-589a18f64137",
+   "published": "2026-10-31",
+   "statement": "namespace CompetitionComplexity\n\ntheorem proposition_3 (ε : ℝ) (hε : 0 < ε) (n m : ℕ) (hn : 2 ≤ n) (hm : 3 ≤ m)\n    (hw : WellDef ε n m) :\n    (∀ j : ℕ, 1 ≤ j → j ≤ m - 1 → Yseq ε n m (j + 1) ≤ Yseq ε n m j) ∧\n    (∀ j : ℕ, 2 ≤ j → j ≤ m - 1 →\n      Yseq ε n m j ^ 2 ≤ Yseq ε n m (j - 1) * Yseq ε n m (j + 1))\n\nend CompetitionComplexity",
+   "plain": null,
+   "paper": "The Competition Complexity of Dynamic Pricing",
+   "arxiv": null,
+   "tags": [
+    "competition-complexity",
+    "dynamic-pricing",
+    "optimal-stopping",
+    "prophet-inequality"
    ]
   },
   "p2m-4f333d": {
@@ -983,6 +1296,20 @@
     "majorana"
    ]
   },
+  "p2m-5343fa": {
+   "url": "https://prove2.me/theorems/5343fa73-3dca-57e4-b68c-e1fd1d671f0a",
+   "published": "2026-12-17",
+   "statement": "namespace PluralismPairwise.Main\n\ntheorem proposition_3_1 {N K : Type*} [Fintype N] [DecidableEq N] [Nonempty N]\n    [Fintype K] [DecidableEq K] (hN : 3 ≤ Fintype.card N)\n    (D : AllocationInput N K → ℝ)\n    (hDsum : ∑ x, D x = 1) (hDfull : ∀ x, 0 < D x)\n    (v : N → AllocationInput N K → N → ℝ)\n    (hvnonneg : ∀ i x y, 0 ≤ v i x y)\n    (hvbenefit : ∀ i x y, (y = x.1.1 ∨ y = x.1.2.1) → (0 < v i x y ↔ y = i)) :\n    ∀ q : Query (AllocationInput N K) (fun _ => Bool), q.y ≠ q.y' →\n      InseparableAt (egalitarianAllocation D v) q\n\nend PluralismPairwise.Main",
+   "plain": null,
+   "paper": null,
+   "arxiv": "2607.02672",
+   "tags": [
+    "algorithmic-game-theory",
+    "economics",
+    "machine-learning",
+    "preference-learning"
+   ]
+  },
   "p2m-53c4ef": {
    "url": "https://prove2.me/theorems/53c4efb7-c45a-4d81-bb35-05cc43a11b26",
    "published": "2026-11-09",
@@ -995,6 +1322,18 @@
     "learning-theory",
     "machine-learning",
     "multiaccuracy"
+   ]
+  },
+  "p2m-53d284": {
+   "url": "https://prove2.me/theorems/53d284f9-85a3-4894-be65-9ce68e9f1f0b",
+   "published": "2026-10-10",
+   "statement": "namespace SDDiP.LagCut\n\nopen Node\n\ntheorem validity_base {d l : ℕ} (N : Node d l) (hleaf : N.nC = 0) (hL : N.L = 0)\n    (π xa : Fin d → ℝ) (hxa : IsBinary xa) :\n    N.lag π + π ⬝ᵥ xa ∈ lowerBounds (N.trueValues (fun _ => 0) xa)\n\nend SDDiP.LagCut",
+   "plain": "Let $n$ be a last-stage node: it has no children, so its expected cost-to-go is $0$ and $\\psi^i_n \\equiv 0$; correspondingly the lower bound is $L_n = 0$. Then for every multiplier $\\pi \\in \\mathbb R^d$ and every binary parent state $x_a \\in \\{0,1\\}^d$,\n\n$$Q_n(x_a) = \\min\\big\\{ f_n(x,y) : (z,x,y) \\in X_n,\\ z = x_a,\\ x \\in \\{0,1\\}^d\\big\\} \\;\\ge\\; \\mathcal L^i_n(\\pi) + \\pi^\\top x_a .$$\n\nIn particular, for an optimal multiplier $\\hat\\pi$ of (4.3), the Lagrangian cut $(\\mathcal L^i_n(\\hat\\pi), \\hat\\pi)$ is valid for $Q_n$ in the sense of (3.4). This is the base case of the induction over the stages in the proof of Theorem 3.\n\n**Formalization Note** The inequality is stated as: $\\mathcal L^i_n(\\pi) + \\pi^\\top x_a$ is a lower bound of every objective value $f_n(x,y)$ of a feasible point; when there is none, $Q_n(x_a) = +\\infty$ in the paper's convention and the statement is vacuous. The paper uses the optimal multiplier, but its argument and the statement hold for every $\\pi$; the Lean statement is the stronger one. The last-stage node is encoded by `nC = 0` and `L = 0`.",
+   "paper": "Stochastic dual dynamic integer programming",
+   "arxiv": null,
+   "tags": [
+    "cutting-planes",
+    "lagrangian-duality"
    ]
   },
   "p2m-542269": {
@@ -1037,6 +1376,19 @@
     "financial-networks"
    ]
   },
+  "p2m-5a6d86": {
+   "url": "https://prove2.me/theorems/5a6d862c-0cf3-4e3d-988a-2d9bb6a866b0",
+   "published": "2026-10-24",
+   "statement": "namespace BalancedGames.Comb\n\ntheorem theorem_9 (n : ℕ) (hn : 1 ≤ n) (D : Finset (Finset (Fin n)))\n    (hD : ∀ S ∈ D, S ≠ ∅ ∧ S ≠ Finset.univ) :\n    gameOf D ∈ Set.extremePoints ℝ (BGplus n) ↔ D = ∅ ∨ ∃ i, ∀ S ∈ D, i ∈ S\n\nend BalancedGames.Comb",
+   "plain": "Let $n\\ge1$ and let $\\mathcal D$ be a family of coalitions with $\\varnothing\\neq S\\neq N$ for every $S\\in\\mathcal D$. Let $v_{\\mathcal D}$ be the game with $v_{\\mathcal D}(S)=1$ if $S\\in\\mathcal D$ or $S=N$, and $v_{\\mathcal D}(S)=0$ otherwise. Then\n\n$$v_{\\mathcal D}\\ \\text{is a vertex of } \\mathcal{BG}_+(n) \\iff \\mathcal D=\\varnothing \\ \\text{ or }\\ \\bigcap\\mathcal D\\neq\\varnothing .$$\n\nTogether with Theorem 8 this lists the vertices of $\\mathcal{BG}_+(n)$: they are the games $v_{\\mathcal D}$ of the families with a common player, plus the unanimity game $u_N=v_\\varnothing$.\n\n**Formalization Note** $\\bigcap\\mathcal D\\neq\\varnothing$ (for $\\mathcal D\\neq\\varnothing$) is written \"some player $i$ belongs to every member of $\\mathcal D$\". The hypothesis $n\\ge1$ is the paper's domain and is needed: at $n=0$ the polytope is empty while $\\mathcal D=\\varnothing$.",
+   "paper": "On the set of balanced games",
+   "arxiv": "2501.14341",
+   "tags": [
+    "balanced-games",
+    "polytope",
+    "vertices"
+   ]
+  },
   "p2m-5aaea5": {
    "url": "https://prove2.me/theorems/5aaea52c-260f-4661-ab82-57ad222a0d6e",
    "published": "2026-10-01",
@@ -1062,6 +1414,32 @@
     "game-theory",
     "multi-objective-optimization",
     "nash-equilibrium"
+   ]
+  },
+  "p2m-5d5a27": {
+   "url": "https://prove2.me/theorems/5d5a27ec-f3a4-4c4d-b73f-56dfc8bea574",
+   "published": "2026-10-20",
+   "statement": "namespace BonusSeason.Periodic\n\ntheorem lemma_5 (P : Params) (hP : P.Standing) (m : ℝ → ℝ → ℝ) (hm : MatchingA1 m)\n    (L : MarketState) (hL : L.Solves P m) (X : Values) (hX : X.Solves P L m) :\n    ∃ c : PeriodicContract, IncentiveCompatible P X c ∧ pvOdd P c = X.P₁ ∧ pvEven P c = X.P₂\nend BonusSeason.Periodic",
+   "plain": null,
+   "paper": "Bonus season: A theory of periodic labor markets and coordinated bonuses",
+   "arxiv": null,
+   "tags": [
+    "compensation",
+    "incentive-compatibility",
+    "labor-search"
+   ]
+  },
+  "p2m-5d7ea9": {
+   "url": "https://prove2.me/theorems/5d7ea923-54b9-41cf-9308-fc1d0aa6ef02",
+   "published": "2026-10-20",
+   "statement": "namespace CollatNet.Termination\n\nopen Finset\n\ntheorem eq_67_68 {ι : Type*} [Fintype ι] [DecidableEq ι] (X : Network ι)\n    (hX : X.Standing) (p : ℕ → ι → ι → ℝ) (hp : ClearsFT X p) (q2 : ι → ι → ℝ)\n    (hq2 : q2 ∈ round2ST X (p 1)) :\n    shortfallST X (p 1) q2 - shortfallFT X p =\n      ∑ i ∈ D1 X (p 1), (∑ l ∈ Icc 2 (numRounds ι), ∑ j, p l i j - ∑ j, q2 i j) -\n        ∑ i ∈ Df X p \\ D1 X (p 1),\n          (vTot X i - ∑ l ∈ Icc 2 (numRounds ι), ∑ j, p l i j)\n\nend CollatNet.Termination",
+   "plain": null,
+   "paper": null,
+   "arxiv": null,
+   "tags": [
+    "contract-termination",
+    "financial-networks",
+    "payment-shortfall"
    ]
   },
   "p2m-5dc51d": {
@@ -1129,6 +1507,20 @@
     "zero-knowledge"
    ]
   },
+  "p2m-615bc4": {
+   "url": "https://prove2.me/theorems/615bc45e-7d20-5a2e-842b-05a4cdc30366",
+   "published": "2026-12-17",
+   "statement": "namespace PluralismPairwise.Main\n\ntheorem lemma_C_1 {d : ℕ} {R : Type*} (u : Fin d → R → ℝ)\n    (hnorm : ∀ j F G, |u j F - u j G| ≤ 1) (S : Set R)\n    (what wstar : Fin d → ℝ) (epsilon : ℝ)\n    (hclose : ∑ j, |what j - wstar j| ≤ epsilon) (Fhat Fstar : R)\n    (hhat : Fhat ∈ argMaxOn S (fun F => ∑ j, what j * u j F))\n    (hstar : Fstar ∈ argMaxOn S (fun F => ∑ j, wstar j * u j F)) :\n    (∑ j, wstar j * u j Fhat) ≥ (∑ j, wstar j * u j Fstar) - 2 * epsilon\n\nend PluralismPairwise.Main",
+   "plain": null,
+   "paper": null,
+   "arxiv": "2607.02672",
+   "tags": [
+    "algorithmic-game-theory",
+    "economics",
+    "machine-learning",
+    "preference-learning"
+   ]
+  },
   "p2m-61b151": {
    "url": "https://prove2.me/theorems/61b15194-82d2-43c2-a4fc-e00d7a9f3e40",
    "published": "2026-10-21",
@@ -1153,6 +1545,18 @@
     "circuit-complexity",
     "constant-depth-circuits",
     "symmetric-functions"
+   ]
+  },
+  "p2m-62c35e": {
+   "url": "https://prove2.me/theorems/62c35e65-0038-48ad-af82-4fca18c6bcab",
+   "published": "2026-11-10",
+   "statement": "namespace SwapDisk.Main\n\ntheorem lemma_B_1 (T ell : ℕ) (hT : 2 ≤ T) (hell : ell ≤ Nat.log 2 T)\n    (X : Fin (ell + 1) → Finset E2) (hX : NetsOK ell X) :\n    (Fintype.card (Tag ell X) : ℝ) ≤\n        1 + 256 / (1 - (2 : ℝ) ^ (-(1 / 2 : ℝ))) * gam ell ^ (-(1 / 2 : ℝ)) ∧\n    ∑ k : Fin (ell + 1), ((X k).card : ℝ) / scale ell k ≤\n        256 / (1 - (2 : ℝ) ^ (-(1 / 2 : ℝ))) / gam ell\n\nend SwapDisk.Main",
+   "plain": null,
+   "paper": "Minimax Realized Full Swap Regret on the Euclidean Disk",
+   "arxiv": null,
+   "tags": [
+    "covering",
+    "online-learning"
    ]
   },
   "p2m-62f961": {
@@ -1229,6 +1633,17 @@
     "permutations"
    ]
   },
+  "p2m-66b127": {
+   "url": "https://prove2.me/theorems/66b12773-db28-4953-8fef-55b33c83d3dc",
+   "published": "2026-10-31",
+   "statement": "namespace QAlgorithms.Papers.Independent.Intakenext100.P71\n\nopen CategoryTheory Opposite\n\nuniverse u v w\n\nvariable {C : Type u} [Category.{v} C]\n\nvariable {J : GrothendieckTopology C}\n\ntheorem targetBraiding_unique [J.Subcanonical]\n    {H G : RightCrossedModule.{u, v, w} J}\n    (E Eprime : Butterfly H G) (cH : Braiding H) (cG cGprime : Braiding G)\n    (hE : E.IsBraided cH cG) (hEprime : Eprime.IsBraided cH cGprime)\n    (e : ButterflyIso E Eprime) (hlocal : IsLocalEpi E.j) :\n    cG.bracket = cGprime.bracket\n\nend QAlgorithms.Papers.Independent.Intakenext100.P71",
+   "plain": null,
+   "paper": null,
+   "arxiv": "0808.3627",
+   "tags": [
+    "prove2quantum"
+   ]
+  },
   "p2m-677c30": {
    "url": "https://prove2.me/theorems/677c3005-56b2-462f-88e1-bb6e3c344f5a",
    "published": "2026-10-21",
@@ -1240,6 +1655,17 @@
     "geometric-deep-learning",
     "polynomial-filter",
     "spectral-filter"
+   ]
+  },
+  "p2m-67f6cc": {
+   "url": "https://prove2.me/theorems/67f6cc24-ccfd-442e-b09c-d6ffd359d2d7",
+   "published": "2026-10-31",
+   "statement": "namespace QAlgorithms.Papers.Independent.Intakenext100.P43\n\nopen CategoryTheory CategoryTheory.Limits\n\nopen CategoryTheory.MonoidalCategory CategoryTheory.CartesianMonoidalCategory\n\nuniverse u v w\n\nsection Ordinary\n\nvariable {C : Type u} [Category.{v} C]\n\nvariable [CartesianMonoidalCategory C]\n\ntheorem proposition4_unit_from_multiplicativity\n    (S : CoverTheory (C := C)) {U B : C} (j : U ⟶ B)\n    (hj : S.covers j) (K : CechData j) (G : C) [GrpObj G]\n    (g : K.pairSpace ⟶ G) (hgamma : SatisfiesGamma K G g) :\n    cechDiagonal K ≫ g = toUnit U ≫ MonObj.one (X := G)\n\nend Ordinary\n\nend QAlgorithms.Papers.Independent.Intakenext100.P43",
+   "plain": null,
+   "paper": null,
+   "arxiv": null,
+   "tags": [
+    "prove2quantum"
    ]
   },
   "p2m-6863a9": {
@@ -1254,6 +1680,20 @@
     "circuit-complexity",
     "constant-depth-circuits",
     "symmetric-functions"
+   ]
+  },
+  "p2m-693544": {
+   "url": "https://prove2.me/theorems/6935443b-d7ab-5dbf-96d0-d4d5b06a36f2",
+   "published": "2026-12-08",
+   "statement": "namespace RightEntanglement\n\ntheorem lemma_9 {H : Type*} [NormedAddCommGroup H] [InnerProductSpace ℂ H] [CompleteSpace H]\n    {α β : Type*} [Fintype α] [Fintype β] (E : α → H →L[ℂ] H) (F : β → H →L[ℂ] H)\n    (hE : IsPOVMOp E) (hF : IsPOVMOp F) (S : Finset α) (T : Finset β)\n    (h : ∀ a b, (a ∈ S ∧ b ∉ T) ∨ (a ∉ S ∧ b ∈ T) → E a * F b = 0) :\n    ∑ a ∈ S, E a = ∑ b ∈ T, F b ∧ IsStarProjection (∑ a ∈ S, E a)\n\nend RightEntanglement",
+   "plain": null,
+   "paper": "The right entanglement for perfect nonlocality and zero-error communication",
+   "arxiv": "2610.06512",
+   "tags": [
+    "nonlocal-games",
+    "quantum-information",
+    "self-testing",
+    "zero-error-communication"
    ]
   },
   "p2m-69f9db": {
@@ -1333,6 +1773,18 @@
     "spin-chain"
    ]
   },
+  "p2m-72d154": {
+   "url": "https://prove2.me/theorems/72d1540c-35bc-4fc7-a53a-1d6bfbf66f00",
+   "published": "2026-10-31",
+   "statement": "namespace LowRankIndicator\n\ntheorem feas7_isBounded {n k : ℕ} (g : (Fin k → ℝ) → EReal) (A : Matrix (Fin k) (Fin n) ℝ)\n    (c : Fin n → ℝ) (Iplus : Set (Fin n)) {tbar : ℝ} {xbar zbar : Fin n → ℝ}\n    (hcone : recCone A Iplus = {0}) (hbar : (tbar, xbar, zbar) ∈ Q g A c Iplus) :\n    Bornology.IsBounded (feas7 A xbar)\n\nend LowRankIndicator",
+   "plain": null,
+   "paper": "Compact Extended Formulations for Low-Rank Functions with Indicator Variables",
+   "arxiv": "2110.14884",
+   "tags": [
+    "convexification",
+    "linear-programming"
+   ]
+  },
   "p2m-739169": {
    "url": "https://prove2.me/theorems/73916951-8558-4f69-9ecf-90619b8b118a",
    "published": "2026-11-06",
@@ -1345,6 +1797,18 @@
     "dynamic-algorithms",
     "randomized-algorithms",
     "temporal-aggregation"
+   ]
+  },
+  "p2m-7505b5": {
+   "url": "https://prove2.me/theorems/7505b539-125a-566c-a913-33746cba7991",
+   "published": "2026-12-17",
+   "statement": "namespace QuantileDisclosure\n\ntheorem proposition_3_3 (K : ℕ) (hK : 0 < K) (Γ : ℝ) (Q : Fin (K + 1) → ℝ)\n    (hQ : IsOptimalProfile K Γ Q) :\n    ∀ r : Fin K, ∀ hr : r.1 + 1 < K,\n      Q ⟨r.1 + 1, Nat.succ_lt_succ r.2⟩ -\n          Q ⟨r.1, Nat.lt_trans r.2 (Nat.lt_succ_self K)⟩ >\n        Q ⟨r.1 + 2, by omega⟩ - Q ⟨r.1 + 1, Nat.succ_lt_succ r.2⟩\n\nend QuantileDisclosure",
+   "plain": null,
+   "paper": null,
+   "arxiv": "2602.01066",
+   "tags": [
+    "economics",
+    "mechanism-design"
    ]
   },
   "p2m-754625": {
@@ -1480,6 +1944,19 @@
     "temporal-aggregation"
    ]
   },
+  "p2m-78e160": {
+   "url": "https://prove2.me/theorems/78e160ee-3d9d-4c34-baa7-9df05a6ec529",
+   "published": "2026-11-24",
+   "statement": "namespace GomoryGroup.Rel.Supplement\n\nopen Matrix\n\ntheorem theorem_4 {m n : ℕ} (B : Matrix (Fin m) (Fin m) ℤ) (N : Matrix (Fin m) (Fin n) ℤ)\n    (cB : Fin m → ℝ) (cN : Fin n → ℝ) (b : Fin m → ℤ) (hB : B.det ≠ 0)\n    (y : Fin n → ℕ) (hy : IsGroupOptimal B N cB cN b y)\n    (hprod : detD B < ∏ j, (y j + 1)) :\n    ∃ y' : Fin n → ℕ, y' ≠ y ∧ IsGroupOptimal B N cB cN b y'\n\nend GomoryGroup.Rel.Supplement",
+   "plain": null,
+   "paper": "On the relation between integer and noninteger solutions to linear programs",
+   "arxiv": null,
+   "tags": [
+    "group-relaxation",
+    "integer-programming",
+    "uniqueness"
+   ]
+  },
   "p2m-7919ac": {
    "url": "https://prove2.me/theorems/7919aca2-7109-49e7-9607-38fddd987524",
    "published": "2026-10-20",
@@ -1546,6 +2023,45 @@
     "probability"
    ]
   },
+  "p2m-7b336d": {
+   "url": "https://prove2.me/theorems/7b336dc6-fbf7-4f11-8afe-9a2a3c57a4cb",
+   "published": "2026-11-06",
+   "statement": "namespace UltrametricFit\n\ntheorem claim_10 {n : ℕ} (d : Fin n → Fin n → ℝ) (hd : IsPseudometric d) (δ : ℝ) (hδ : 0 ≤ δ)\n    (A₁ A₂ : Finset (Fin n)) (h₁ : IsMergeNode d δ A₁) (h₂ : IsMergeNode d δ A₂)\n    (hdisj : Disjoint A₁ A₂) (hle : avgDist d A₁ A₂ ≤ δ)\n    (t : ℝ) (ht : t ∈ Set.Icc (0 : ℝ) 1) :\n    ∑ i ∈ A₁ ∪ A₂, ∑ j ∈ A₁ ∪ A₂, interpWeight A₁ A₂ t i * interpWeight A₁ A₂ t j * d i j ≤ δ\n\nend UltrametricFit",
+   "plain": "Let $d$ be a pseudometric, $\\delta\\ge0$, and let $A$ be a non-leaf node of a $\\delta$-merge forest with children $A_1,A_2$. For each $t\\in[0,1]$, if $i,j$ are independent draws from the interpolation $\\mu_t(A)$, then\n$$\\mathbb E_{i,j\\sim\\mu_t(A)}[d(i,j)]\\le\\delta.$$\nThis extends Claim 8 from the uniform law on $A$ to every mixture of the uniform laws on the two children.",
+   "paper": "Fitting Ultrametrics under any ℓ_p Objective",
+   "arxiv": null,
+   "tags": [
+    "approximation-algorithms",
+    "hierarchical-clustering",
+    "lp-rounding",
+    "ultrametric-fitting"
+   ]
+  },
+  "p2m-7c32cd": {
+   "url": "https://prove2.me/theorems/7c32cd92-8cf5-45a7-96bd-ce912af2a246",
+   "published": "2026-10-30",
+   "statement": "noncomputable section\n\nopen MeasureTheory Filter Set\n\nopen scoped BigOperators ENNReal\n\nnamespace QAlgorithms.Papers.Independent.Intake100.P14\n\nuniverse u v w\n\ntheorem integer_coefficient_union_not_surjective (Gamma : Type u) [Group Gamma]\n    (hfg : IsFinitelyGenerated Gamma) (hwindow : FiniteWindowNontrivial Gamma) :\n    ∃ f : GroupPower Gamma 2 → IntegerDirectSum, IsAlgebraicCocycle 2 f ∧\n      ∀ n : ℕ, ∀ sigma : GroupPower Gamma 2 → IntegerDirectSum,\n        IsAlgebraicCocycle 2 sigma → HasInitialSupport n sigma →\n        ¬ IsAlgebraicBoundary 2 (fun g => f g - sigma g)\n\nend QAlgorithms.Papers.Independent.Intake100.P14\n\nend",
+   "plain": null,
+   "paper": null,
+   "arxiv": "1004.4937",
+   "tags": [
+    "prove2quantum"
+   ]
+  },
+  "p2m-7ccd8d": {
+   "url": "https://prove2.me/theorems/7ccd8d35-826e-48ff-bc85-d0b0741e9cd7",
+   "published": "2026-10-20",
+   "statement": "theorem ShorNonsmooth.NonlinEq.stage_orthDir_prefix_inline {n : ℕ}\n    (ψ : Fin n → EuclideanSpace ℝ (Fin n) → ℝ)\n    (hψ : ∀ i, ContDiff ℝ 1 (ψ i))\n    (hind : LinearIndependent ℝ fun i => gradient (ψ i) (0 : EuclideanSpace ℝ (Fin n))) :\n    ∃ η > 0, ∃ b > 0, ∀ x : ℕ → EuclideanSpace ℝ (Fin n), ∀ k : Fin n,\n      (∀ j : Fin (k.val + 1), ‖x j.val‖ < η) → b ≤ ‖orthDir ψ x k‖",
+   "plain": null,
+   "paper": "Minimization Methods for Non-Differentiable Functions",
+   "arxiv": null,
+   "tags": [
+    "ordered-direction",
+    "orthogonalization",
+    "prefix-bound",
+    "prove2me-child"
+   ]
+  },
   "p2m-7f145a": {
    "url": "https://prove2.me/theorems/7f145aaf-e97f-4d4f-bd5a-1b6d57c5d1fa",
    "published": "2026-10-30",
@@ -1559,6 +2075,18 @@
     "myerson-auction",
     "revenue-maximization",
     "sequential-posted-pricing"
+   ]
+  },
+  "p2m-7f4684": {
+   "url": "https://prove2.me/theorems/7f46847b-5ab7-460a-afca-90e7cfe5d8c8",
+   "published": "2026-10-07",
+   "statement": "namespace FastBestSubset.CDSS\n\ntheorem lemma_6 {n p : ℕ} [NeZero p] (D : Data n p) (hX : ∀ j, ∑ r, D.X r j ^ 2 = 1)\n    (hlam0 : 0 < D.lam0) (hlam1 : 0 ≤ D.lam1) (hlam2 : D.lam2 = 0)\n    (C : ℕ) (hC : 0 < C) (β0 : Fin p → ℝ)\n    (hA1 : Assumption1 D) (hA2 : n < p → Assumption2 D β0) :\n    ∀ k, l0 (iter D C β0 k) ≤ min n p\n\nend FastBestSubset.CDSS",
+   "plain": null,
+   "paper": "Fast Best Subset Selection: Coordinate Descent and Local Combinatorial Optimization Algorithms",
+   "arxiv": "1803.01454",
+   "tags": [
+    "coordinate-descent",
+    "sparse-regression"
    ]
   },
   "p2m-80ed4d": {
@@ -1608,6 +2136,19 @@
     "information-selling"
    ]
   },
+  "p2m-82be27": {
+   "url": "https://prove2.me/theorems/82be27d2-b454-4ab7-9da2-1ebe87efb17d",
+   "published": "2026-10-07",
+   "statement": "namespace PrivLearn.MaskedParity\n\ntheorem proposition_5_18 {d : ℕ} (hd : ∃ m : ℕ, d = 2 ^ m) :\n    (∀ j, 1 / (4 * (d : ℝ) + 1) ≤ (AMP d).τ₁ j) ∧\n    (∀ ans k, 1 / (4 * (d : ℝ) + 1) ≤ (AMP d).τ₂ ans k) ∧\n    ∀ (r : Fin d → ZMod 2) (a : ZMod 2) (ans₁ : Fin d → ℝ) (ans₂ : Fin 1 → ℝ),\n      (∀ j, IsLabeledSQAnswer (cMP r a) ((AMP d).q₁ j) ((AMP d).τ₁ j) (ans₁ j)) →\n      (∀ k, IsLabeledSQAnswer (cMP r a) ((AMP d).q₂ ans₁ k) ((AMP d).τ₂ ans₁ k) (ans₂ k)) →\n      rhat ans₁ = r ∧ ahat (ans₂ 0) = a ∧ (AMP d).out ans₁ ans₂ = cMP r a\n\nend PrivLearn.MaskedParity",
+   "plain": "Let $d$ be a power of two and let examples be uniform on $D=\\{0,1\\}^d\\times\\{0,1\\}^{\\log d}\\times\\{0,1\\}$. The learner $\\mathcal A_{\\mathrm{MP}}$ makes $d$ first-round queries with tolerance $\\frac1{4d+1}$ and one second-round query with tolerance $\\frac15$, so every tolerance is at least $\\frac1{4d+1}$. For every target $c_{r,a}$, every valid answers $\\mathit{answer}_1,\\dots,\\mathit{answer}_d$ of the SQ oracle to the first-round queries, and every valid answer $\\mathit{answer}_{d+1}$ to the second-round query (the one built from those first-round answers),\n$$\\hat r=r,\\qquad \\hat a=a,\\qquad \\mathcal A_{\\mathrm{MP}}\\text{ outputs } c_{\\hat r,\\hat a}=c_{r,a}.$$\n\nThis is part (1) of Theorem 5.16 in detail: an adaptive SQ learner recovers the target exactly, with probability $1$, from $d+1$ queries in two rounds.\n\n**Formalization Note.** \"With probability 1\" is read as: for every valid answers of the oracle, which is how an SQ algorithm is analysed (the oracle is adversarial within the tolerance). \"Efficiently\" (running time $O(d)$) is not modelled. \"$d+1$ queries in 2 rounds\" is the shape of the learner ($d$ then $1$).",
+   "paper": "What Can We Learn Privately?",
+   "arxiv": "0803.0924",
+   "tags": [
+    "learning-theory",
+    "parity",
+    "statistical-query-learning"
+   ]
+  },
   "p2m-856e4d": {
    "url": "https://prove2.me/theorems/856e4d36-0ca3-4be5-8c51-515cc448f28f",
    "published": "2026-10-19",
@@ -1620,6 +2161,19 @@
     "data-combination",
     "demographic-disparity",
     "partial-identification"
+   ]
+  },
+  "p2m-867577": {
+   "url": "https://prove2.me/theorems/867577dc-496a-4cf0-9939-6cff56837424",
+   "published": "2026-10-07",
+   "statement": "namespace PrivLearn.MaskedParity\n\ntheorem counting {d : ℕ} (hd : ∃ m : ℕ, d = 2 ^ m) (g : Dom d → ℝ → ℝ)\n    (hg : ∀ u y, (y = 1 ∨ y = -1) → (g u y = 1 ∨ g u y = -1)) :\n    ((Finset.univ.filter fun ra : (Fin d → ZMod 2) × ZMod 2 =>\n        1 / (2 : ℝ) ^ ((d : ℝ) / 3) ≤ |ip (half 0 (fg g)) (half 0 (cMP ra.1 ra.2))|).card : ℝ) ≤\n      (2 : ℝ) ^ (2 * (d : ℝ) / 3 - 1)\n\nend PrivLearn.MaskedParity",
+   "plain": null,
+   "paper": "What Can We Learn Privately?",
+   "arxiv": "0803.0924",
+   "tags": [
+    "fourier-analysis",
+    "parity",
+    "statistical-query-learning"
    ]
   },
   "p2m-891300": {
@@ -1716,6 +2270,19 @@
     "stochastic-approximation"
    ]
   },
+  "p2m-8cb2d9": {
+   "url": "https://prove2.me/theorems/8cb2d982-e499-45bc-a2cc-7eca8ab4535f",
+   "published": "2026-11-15",
+   "statement": "namespace TarskiBootstrap.Dimensional.Supplement\n\ntheorem lemma_3_9 {n k : ℕ+} (F : Set (Grid n k → Grid n k))\n    (hF : ∀ f : F, Monotone f.val ∧ ∃! x, f.val x = x) :\n    ((∀ g : antichainFamily F, Monotone g.val ∧ ∃! p, g.val p = p) ∧\n      IsAntichain (· ≤ ·) (possibleAnswers (antichainFamily F))) ∧\n    (∀ f₁ f₂ : F,\n      fixedPoint (antichainConstructor f₁.val) = fixedPoint (antichainConstructor f₂.val) →\n        fixedPoint f₁.val = fixedPoint f₂.val) ∧\n    (∀ f₁ f₂ : F, ∀ x y : Grid n k,\n      antichainConstructor f₁.val (x, y) ≠ antichainConstructor f₂.val (x, y) →\n        f₁.val x ≠ f₂.val x ∨ f₁.val (gridConj y) ≠ f₂.val (gridConj y))\n\nend TarskiBootstrap.Dimensional.Supplement",
+   "plain": "Let $\\mathcal F$ be a family of monotone self-maps of $[n]^k$, each with a unique fixed point. With $\\mathcal B(f)(x,y)=(f(x),\\overline{f(\\bar y)})$:\n\n1. every function in $\\mathcal B(\\mathcal F)$ is monotone and has a unique fixed point, and the set of all possible fixed points of $\\mathcal B(\\mathcal F)$ is an antichain;\n2. $\\mathcal B$ preserves equality of answers: $\\mathcal B(f_1)^*=\\mathcal B(f_2)^*\\Rightarrow f_1^*=f_2^*$ for $f_1,f_2\\in\\mathcal F$;\n3. with $q_1(x,y)=x$ and $q_2(x,y)=\\bar y$, for any $f_1,f_2\\in\\mathcal F$ and any $(x,y)\\in[n]^{2k}$,\n$$\n\\mathcal B(f_1)(x,y)\\ne\\mathcal B(f_2)(x,y)\\ \\Longrightarrow\\ \\exists j\\in\\{1,2\\},\\ f_1(q_j(x,y))\\ne f_2(q_j(x,y)).\n$$\n\nThese are the hypotheses of the adversary reduction lemma for $\\iota=\\mathcal B$ with $c=2$.",
+   "paper": "Bootstrapping Classical and Quantum Query Lower Bounds for Finding Tarski Fixed Points",
+   "arxiv": null,
+   "tags": [
+    "adversary-method",
+    "quantum-query-complexity",
+    "tarski-fixed-points"
+   ]
+  },
   "p2m-8db8ef": {
    "url": "https://prove2.me/theorems/8db8efc3-dd19-49c2-95c1-ee60cafdc178",
    "published": "2026-10-06",
@@ -1727,6 +2294,20 @@
     "brownian-bridge",
     "simulation-output-analysis",
     "standardized-time-series"
+   ]
+  },
+  "p2m-8e60ba": {
+   "url": "https://prove2.me/theorems/8e60ba32-3d7c-41c3-9ee4-917f1fc888ef",
+   "published": "2026-10-19",
+   "statement": "namespace FairProxy.ClosedFormDD\n\ntheorem proposition_6_w {Z : Type*} [MeasurableSpace Z]\n    (M : Marginals Z) (hM : M.Valid) :\n    WPD M =\n      {w | (∀ α ŷ, Measurable (w α ŷ)) ∧\n           (∀ α z, ∑ ŷ, w α ŷ z * etaPri M ŷ z = M.etaAux α z) ∧\n           ∀ ŷ z, 0 < etaPri M ŷ z →\n             (∑ α, w α ŷ z = 1) ∧\n               ∀ α, 0 ≤ w α ŷ z ∧ w α ŷ z ≤ 1}\n\nend FairProxy.ClosedFormDD",
+   "plain": null,
+   "paper": "Assessing Algorithmic Fairness with Unobserved Protected Class Using Data Combination",
+   "arxiv": "1906.00285",
+   "tags": [
+    "algorithmic-fairness",
+    "data-combination",
+    "demographic-disparity",
+    "partial-identification"
    ]
   },
   "p2m-9114c5": {
@@ -1766,6 +2347,21 @@
     "lorentz-transformations",
     "mathematical-physics",
     "special-relativity"
+   ]
+  },
+  "p2m-97c434": {
+   "url": "https://prove2.me/theorems/97c43492-462a-4c16-90f5-9487aa1c6078",
+   "published": "2026-10-20",
+   "statement": "namespace ExtrapBias.Beliefs\n\ntheorem lemma_4 (p : Params) (F0 F1 F2 m : ℝ) :\n    ((∃ i : ℝ, ∀ φ ∈ Set.Icc (0 : ℝ) (2 * Real.pi),\n        p.r * F0 ≤ bracket25 p F0 F1 F2 m i φ) ∧\n      (∀ i : ℝ, ∃ φ ∈ Set.Icc (0 : ℝ) (2 * Real.pi),\n        bracket25 p F0 F1 F2 m i φ ≤ p.r * F0)) ↔\n    ((∃ i : ℝ, ∀ h ∈ ellipseH p,\n        p.r * F0 ≤ bracketH p F0 F1 F2 m i h) ∧\n      (∀ i : ℝ, ∃ h ∈ ellipseH p,\n        bracketH p F0 F1 F2 m i h ≤ p.r * F0))\n\nend ExtrapBias.Beliefs",
+   "plain": null,
+   "paper": null,
+   "arxiv": null,
+   "tags": [
+    "ambiguity-aversion",
+    "corporate-finance",
+    "ellipse",
+    "liquidity-management",
+    "worst-case-beliefs"
    ]
   },
   "p2m-9838bd": {
@@ -1846,6 +2442,19 @@
     "fair-division"
    ]
   },
+  "p2m-9e2955": {
+   "url": "https://prove2.me/theorems/9e29557d-b442-5bc3-8371-580dc6401a89",
+   "published": "2026-12-17",
+   "statement": "namespace AsymTradingProphets\n\ntheorem lemma_3_3 {K : ℕ} (d : FiniteTypeDist K) (T : ℕ) (y z : Fin K → ℝ)\n    (hopt : d.IIDOptimal T 1 1 y z) (h8 : Cond8 T 1 y z) :\n    d.IIDFeasible T 1 1 (ySplit1 T y) zSplit1 ∧ d.IIDFeasible T 1 1 (ySplit2 T y) (zSplit2 z)\n\nend AsymTradingProphets",
+   "plain": null,
+   "paper": null,
+   "arxiv": "2607.01516",
+   "tags": [
+    "online-algorithms",
+    "prophet-inequality",
+    "trading-prophets"
+   ]
+  },
   "p2m-9e64fe": {
    "url": "https://prove2.me/theorems/9e64fe60-01bc-4a6b-a1e2-b357f0bdfe0e",
    "published": "2026-10-20",
@@ -1858,6 +2467,18 @@
     "bleed-feed",
     "control-limit-policy",
     "markov-decision-process"
+   ]
+  },
+  "p2m-9f4ebe": {
+   "url": "https://prove2.me/theorems/9f4ebe0c-59c2-409b-b403-89ab81d5d31a",
+   "published": "2026-10-04",
+   "statement": "namespace ApproachRegret.Calibration\n\ntheorem algorithm3_oracle (m : ℕ) (hm : 1 ≤ m) (θ : ApproachRegret.ToOLO.E (m + 1)) (hθ : θ ∈ cube (m + 1)) :\n    (∃ w, IsAlg3Output m θ w) ∧\n      ∀ w, IsAlg3Output m θ w →\n        w ∈ stdSimplex ℝ (Fin (m + 1)) ∧\n          ∀ y ∈ Set.Icc (0 : ℝ) 1, inner ℝ (payoff m w y) θ ≤ eps m / 2\n\nend ApproachRegret.Calibration",
+   "plain": null,
+   "paper": null,
+   "arxiv": null,
+   "tags": [
+    "blackwell-approachability",
+    "calibration"
    ]
   },
   "p2m-9fa746": {
@@ -1886,6 +2507,19 @@
     "queueing",
     "routing",
     "stability"
+   ]
+  },
+  "p2m-a07360": {
+   "url": "https://prove2.me/theorems/a073601a-0fcb-49d5-831d-320deadfdc55",
+   "published": "2026-09-30",
+   "statement": "namespace NumStochOpt.LogConcave\n\ntheorem theorem_5_7_2_polyDist_logconcave {N n : ℕ} (hN : 0 < N)\n    (c : Fin N → ℝ) (hc : ∀ i, 0 < c i)\n    (α : Fin N → Fin n → ℝ) (hα : ∀ i j, α i j ≤ 0) (hα_sum : ∀ i, ∑ j, α i j < 0) :\n    ConvexOptimization.LogConcaveOn {z : Fin n → ℝ | ∀ j, 0 < z j ∧ z j ≤ 1}\n      (polyDistF c α)\n\nend NumStochOpt.LogConcave",
+   "plain": "Let $N \\ge 1$, let $c_1, \\dots, c_N > 0$, and let $\\alpha_{ij} \\le 0$ ($i = 1, \\dots, N$, $j = 1, \\dots, n$) with $\\alpha_{i1} + \\dots + \\alpha_{in} < 0$ for every $i$. Then the polynomial distribution function\n\n$$\nF(z_1, \\dots, z_n) = \\frac{1}{\\sum_{i=1}^{N} c_i\\, z_1^{\\alpha_{i1}} \\cdots z_n^{\\alpha_{in}}}\n$$\n\nof (5.19) is logarithmically concave on the unit cube $C = \\{z : 0 < z_1, \\dots, z_n \\le 1\\}$: for all $z, w \\in C$ and $0 < \\lambda < 1$,\n\n$$\nF(\\lambda z + (1-\\lambda) w) \\ge F(z)^{\\lambda} F(w)^{1-\\lambda}.\n$$\n\nConsequently the set of $z \\in C$ with $F(z) \\ge p$, for a fixed probability $0 < p < 1$, is convex, which is what makes probabilistic constraints of the form (5.26) tractable.\n\n**Formalization Note** Points are `Fin n → ℝ`, powers are `Real.rpow`, and log-concavity is the platform predicate `ConvexOptimization.LogConcaveOn` on the half-open cube. The conditions $c_i > 0$, $\\alpha_{ij} \\le 0$ and $\\sum_j \\alpha_{ij} < 0$ are the standing conditions of (5.19); the last one forces $n \\ge 1$ (for $n = 0$ the hypotheses cannot hold), which matches the book's setting. $N \\ge 1$ is assumed so that the sum in the denominator is not empty.",
+   "paper": "\"Numerical Solution of Probabilistic Constrained Programming Problems\", in Ermoliev & Wets (eds.)",
+   "arxiv": null,
+   "tags": [
+    "log-concavity",
+    "probability-distributions",
+    "stochastic-programming"
    ]
   },
   "p2m-a146ce": {
@@ -1984,6 +2618,17 @@
     "information-theory"
    ]
   },
+  "p2m-a7a6ee": {
+   "url": "https://prove2.me/theorems/a7a6ee87-c710-48d9-970e-bcb9fffe40c4",
+   "published": "2026-10-07",
+   "statement": "namespace LinParamBandits.PEGE\n\ntheorem small_mass_density (M₀ ρ : ℝ) (hρ : 0 < ρ) (hρ1 : ρ ≤ 1) :\n    ∃ M : ℝ, ∀ (r : ℕ), 2 ≤ r →\n      ∀ (μ : Measure (LinParamBandits.LowerBound.Vec r)), IsProbabilityMeasure μ →\n      ∀ (g : ℝ → NNReal), Measurable g →\n        μ.map (fun z => ‖z‖) = (volume.restrict (Set.Ici (0 : ℝ))).withDensity (fun x => (g x : ENNReal)) →\n        (∀ x ∈ Set.Icc (0 : ℝ) ρ, (g x : ℝ) ≤ M₀ * x ^ ρ) →\n        ∫⁻ z, ‖z‖ₑ⁻¹ ∂μ ≤ ENNReal.ofReal M\nend LinParamBandits.PEGE",
+   "plain": null,
+   "paper": null,
+   "arxiv": "0812.3465",
+   "tags": [
+    "moment-bound"
+   ]
+  },
   "p2m-a9045d": {
    "url": "https://prove2.me/theorems/a9045d55-ec67-4356-88a5-29a59fdf0e4c",
    "published": "2026-11-06",
@@ -1999,6 +2644,67 @@
     "two-party-protocols"
    ]
   },
+  "p2m-a97ba9": {
+   "url": "https://prove2.me/theorems/a97ba901-2680-4545-8646-2d3764af9757",
+   "published": "2026-10-30",
+   "statement": "namespace SlottingFees\n\ntheorem lemma_1 (ω : Params) (hω : ω.Standing) (i : Fin 2) :\n    (∀ w : ℝ, 0 ≤ w → w ≤ ω.q i →\n      (∀ p : ℝ, IsOptPrice1 ω i w p ↔ p = (ω.q i + w) / 2) ∧\n      optGross1 ω i w = (ω.q i - w) ^ 2 / (4 * ω.q i)) ∧\n    (∀ (w : Fin 2 → ℝ) (k : Fin 2), IsOptAssortment1 ω {i} w k ↔ k = i) ∧\n    (∀ w : Fin 2 → ℝ, (∀ l, 0 ≤ w l) →\n      w i ≤ ω.q i - (ω.q (other i) - w (other i)) * Real.sqrt (ω.q i / ω.q (other i)) →\n      IsOptAssortment1 ω Finset.univ w i) ∧\n    (∀ w : Fin 2 → ℝ, (∀ l, 0 ≤ w l ∧ w l ≤ ω.q l) →\n      (IsOptAssortment1 ω Finset.univ w i ↔\n        w i ≤ ω.q i - (ω.q (other i) - w (other i)) * Real.sqrt (ω.q i / ω.q (other i))))\n\nend SlottingFees",
+   "plain": "Consider the low-variety subgame, under the standing assumptions $q_1>q_2$ and $q_l>c_l\\ge0$. Let $i\\in\\{1,2\\}$ and $j\\neq i$.\n\n1. For a wholesale price $0\\le w_i\\le q_i$, the retailer's pricing problem (4) for $A=\\{i\\}$ has the unique solution\n$$\n\\tilde p_i(w_i)=\\frac{q_i+w_i}{2},\n$$\nwith optimal gross profit $(q_i-w_i)^2/(4q_i)$.\n2. If manufacturer $i$ participates and manufacturer $j$ does not, the retailer sets $A=\\{i\\}$.\n3. If both participate, with wholesale prices $w_l\\ge 0$ for $l=1,2$, then $\\{i\\}$ is an optimal assortment for the retailer if\n$$\nw_i\\le q_i-(q_j-w_j)\\sqrt{q_i/q_j};\n$$\nwhen moreover $w_l\\le q_l$ for $l=1,2$, the converse holds as well.\n\nThe threshold in part 3 is the retailer's incentive-compatibility constraint (7) that the entrant of the $|A|=1$ subgame must respect.",
+   "paper": "Retail Category Management with Slotting Fees",
+   "arxiv": null,
+   "tags": [
+    "category-management",
+    "economics",
+    "game-theory",
+    "operations-research",
+    "slotting-fees"
+   ]
+  },
+  "p2m-aa3b02": {
+   "url": "https://prove2.me/theorems/aa3b02be-c1bd-5e29-9377-88944e55afb2",
+   "published": "2026-12-21",
+   "statement": "namespace IterVickreyLP\n\ntheorem theorem_1 {N : Type*} [Fintype N] [DecidableEq N] {K : N → Type*}\n    (M : AuctionModel N K) (ρ : ∀ i, K i → ℝ) (A : ∀ i, K i)\n    (hUCE : IsUCE M ρ) (hA : Supports M none ρ A)\n    (B : N → ∀ i, K i) (hB : ∀ j, B j ∈ supplySet M (some j) ρ)\n    (i : N) (A' C : ∀ i, K i) (hA' : IsEfficient M none A') (hC : IsEfficient M (some i) C) :\n    vcgPayment M A A' C i = revenue ρ (some i) (B i) - revenue ρ (some i) A\n\nend IterVickreyLP",
+   "plain": "Let $(k_1,\\dots,k_n)$ be an allocation of the main economy and $\\rho$ UCE prices supporting it, and let $(k^{-j}_1,\\dots,k^{-j}_n)\\in S^{-j}(\\rho)$, $j\\in N$, be revenue-maximizing allocations of the marginal economies. Then for every agent $i$ the VCG payment with respect to $(k_1,\\dots,k_n)$ is\n$$g_i=\\sum_{\\ell\\in N^{-i}}\\rho_\\ell(k^{-i}_\\ell)-\\sum_{\\ell\\in N^{-i}}\\rho_\\ell(k_\\ell),$$\nwhere $g_i=v_i(k_i)-[V(N)-V(N^{-i})]$ with $V(N)$, $V(N^{-i})$ the maximum welfares of the main and the marginal economy.",
+   "paper": "Iterative Vickrey Auctions via Linear Programming",
+   "arxiv": "2507.03252",
+   "tags": [
+    "competitive-equilibrium",
+    "mechanism-design",
+    "vcg"
+   ]
+  },
+  "p2m-aaa508": {
+   "url": "https://prove2.me/theorems/aaa508fe-ae64-5fb3-9f96-e89f70b3fa8b",
+   "published": "2026-12-16",
+   "statement": "namespace ParticleGR\ntheorem G_eq_christoffel_antisymm (M : Metric) (x : ST) (α β γ : Fin 4) :\n    Gtensor M x α β γ = christoffelLower M x β α γ - christoffelLower M x α β γ\nend ParticleGR",
+   "plain": null,
+   "paper": null,
+   "arxiv": null,
+   "tags": [
+    "differential-geometry",
+    "mathematical-physics"
+   ]
+  },
+  "p2m-aab913": {
+   "url": "https://prove2.me/theorems/aab9134c-6895-4474-b346-ca737fafb5b6",
+   "published": "2026-10-29",
+   "statement": "namespace RobustMarkovAssort.Duality\n\ntheorem proposition_4 {n : ℕ} {α : Type*} (G : GeneralModel n α)\n    (h3 : Assumption3 G) (h4 : Assumption4 G) (u : α) (hu : u ∈ G.U) :\n    ∃ z : ℝ,\n      IsGreatest {t | ∃ (S : Assortment n) (v : Vec n),\n        Balance G.r (G.A u) (G.b u) S v ∧ t = ∑ i, G.lam u i * v i} z ∧\n      IsLeast {t | ∃ v : Vec n, DualFeasible G u v ∧ t = ∑ i, G.lam u i * v i} z\n\nend RobustMarkovAssort.Duality",
+   "plain": "Under Assumptions 3 and 4, fix any admissible parameter u. There exists a real z which is both the greatest value of lambda(u) dot v over all assortments S and their balance-feasible vectors v, and the least value over v>=r satisfying A(u)v>=b(u). Thus the attained values of (9) and (10) agree. The vector b(u) is arbitrary real data.",
+   "paper": "Robust Assortment Optimization Under the Markov Chain Choice Model",
+   "arxiv": null,
+   "tags": [
+    "minimax",
+    "robust-assortment"
+   ]
+  },
+  "p2m-ab4387": {
+   "url": "https://prove2.me/theorems/ab438724-98b3-41a5-80a6-e31a3e5f0694",
+   "published": "2026-11-09",
+   "statement": "theorem AlgSemNondet.Main.theorem_4_5_any_property {Q Γ : Type*} [Fintype Q] [DecidableEq Q]\n    [Fintype Γ] [DecidableEq Γ] {B : Γ} (hΓ : 2 ≤ Fintype.card {c : Γ // c ≠ B})\n    (M : AlgSemNondet.Main.TuringMachine Q Γ B)\n    (P : AlgSemNondet.Main.TuringMachine Q Γ B → List Γ → Prop) :\n    ∃ (ε : AlgSemNondet.Main.AlgebraicEncoding Γ B) (w : List Γ), w ≠ [] ∧ (∀ c ∈ w, c ≠ B) ∧\n      ¬ (P M w ↔ ε.AssociatesIncommensurable w)",
+   "plain": null,
+   "paper": "An Algebraic Semantic Framework for Nondeterministic Computation",
+   "arxiv": null,
+   "tags": []
+  },
   "p2m-ab6d91": {
    "url": "https://prove2.me/theorems/ab6d913c-bf8b-4a9b-adf1-99f0567fc270",
    "published": "2026-11-10",
@@ -2009,6 +2715,20 @@
    "tags": [
     "data-dependent-estimation",
     "probability-simplex"
+   ]
+  },
+  "p2m-acc792": {
+   "url": "https://prove2.me/theorems/acc792e7-53bc-4310-84dd-91c025906815",
+   "published": "2026-10-22",
+   "statement": "namespace PrivacyParadox.Alloc\n\ntheorem lemma_3 (P : Prog) (hP : P.Standing) (p : ℕ → ℝ) :\n    ((∀ k ∈ Finset.Icc 1 P.K, p k = 0) →\n        ∀ A : ℕ → ℝ, P.FeasA A → ∀ A' : ℕ → ℝ, P.FeasA A' → P.U A p ≤ P.U A' p) ∧\n      ((∀ k ∈ Finset.Icc 1 P.K, 0 < p k ∧ p k ≤ 1) → ∀ lam : ℝ, 0 < lam →\n        ∑ k ∈ Finset.Icc 1 P.K, P.pr k * P.phi k * P.clipA p lam k + P.l = P.B / P.s →\n        P.FeasA (P.clipA p lam) ∧\n          ∀ A : ℕ → ℝ, P.FeasA A → P.U (P.clipA p lam) p ≤ P.U A p)\n\nend PrivacyParadox.Alloc",
+   "plain": null,
+   "paper": null,
+   "arxiv": "2105.14262",
+   "tags": [
+    "best-response",
+    "kkt-conditions",
+    "minimax",
+    "square-root-allocation"
    ]
   },
   "p2m-ad6e4f": {
@@ -2059,6 +2779,18 @@
    "arxiv": null,
    "tags": [
     "probability"
+   ]
+  },
+  "p2m-aef580": {
+   "url": "https://prove2.me/theorems/aef5805e-8513-5200-ada1-e6543e5c6ee7",
+   "published": "2026-12-16",
+   "statement": "namespace ParticleGR\ntheorem christoffelUpper_symm (M : Metric) (x : ST) (γ α β : Fin 4) :\n    christoffelUpper M x γ α β = christoffelUpper M x γ β α\nend ParticleGR",
+   "plain": null,
+   "paper": null,
+   "arxiv": null,
+   "tags": [
+    "differential-geometry",
+    "mathematical-physics"
    ]
   },
   "p2m-afc990": {
@@ -2149,6 +2881,32 @@
     "sublinear-algorithms"
    ]
   },
+  "p2m-b824b6": {
+   "url": "https://prove2.me/theorems/b824b6c8-85c5-4c76-b4fd-d0734eb471c2",
+   "published": "2026-10-20",
+   "statement": "namespace NegAdPosition.CoLocate\n\ntheorem lemma_3 (P : Params) (hS : P.Standing) (hA1 : P.Assumption1) (i : Firm) :\n    copnDemand P .L i .neg .none < copnDemand P .L i .pos .none\n\nend NegAdPosition.CoLocate",
+   "plain": null,
+   "paper": null,
+   "arxiv": null,
+   "tags": [
+    "best-response",
+    "positive-advertising"
+   ]
+  },
+  "p2m-b82fa2": {
+   "url": "https://prove2.me/theorems/b82fa2c3-d68c-4049-a5fb-0805a7eca554",
+   "published": "2026-10-20",
+   "statement": "namespace BleedFeed.ControlLimit\n\ntheorem proposition_4 (P : Params) (hS : P.Standing) (h5 : Condition5 P) (hA1 : Assumption1 P)\n    (μ μ' : ℝ) (hμ : μ ∈ P.rates) (hμ' : μ' ∈ P.rates) (hle : μ ≤ μ') (n : ℕ) (hn : n < P.N)\n    (i : ℕ) (hi₁ : critAge P μ' ≤ i) (hi₂ : i < P.I - 1) :\n    C P i μ' n - B P n ≤ C P i μ n - B P n\n\nend BleedFeed.ControlLimit",
+   "plain": null,
+   "paper": "Increasing biomanufacturing yield with bleed–feed: optimal policies and insights",
+   "arxiv": null,
+   "tags": [
+    "biomanufacturing",
+    "bleed-feed",
+    "control-limit-policy",
+    "markov-decision-process"
+   ]
+  },
   "p2m-b9b8b4": {
    "url": "https://prove2.me/theorems/b9b8b488-5479-400f-a8a3-d129f123bebc",
    "published": "2026-11-10",
@@ -2163,6 +2921,43 @@
     "sample-complexity"
    ]
   },
+  "p2m-bb4904": {
+   "url": "https://prove2.me/theorems/bb490466-31bc-4994-98cb-a971a7d2f337",
+   "published": "2026-10-07",
+   "statement": "namespace BootRobust.Perf\n\ntheorem theorem_1 {ι : Type*} [Fintype ι] [DecidableEq ι] (n k : ℕ) (hn : 1 ≤ n)\n    (hk : 1 ≤ k) (hkn : k ≤ n) (N : ℕ → Finset ι) (hNmono : Monotone N) (hN0 : N 0 = ∅)\n    (hNn : N n = Finset.univ) (w : ι → ℝ) (hw : ∀ i, 0 < w i) (ℓ : ι → ℝ) (D : ι → ℝ)\n    (hD : D ∈ Dnn n) :\n    (∀ j ∈ Finset.Icc 1 n, D ∈ Dj n k N j →\n        ((nominalEst n k N w ℓ D : ℝ) : EReal) = partialEst n k N w ℓ j D) ∧\n      ((nominalEst n k N w ℓ D : ℝ) : EReal) = ⨆ j ∈ Finset.Icc 1 n, partialEst n k N w ℓ j D\n\nend BootRobust.Perf",
+   "plain": null,
+   "paper": "Bootstrap robust prescriptive analytics",
+   "arxiv": "1711.09974",
+   "tags": [
+    "linear-programming",
+    "nearest-neighbors",
+    "prescriptive-analytics"
+   ]
+  },
+  "p2m-bba190": {
+   "url": "https://prove2.me/theorems/bba190b9-7086-4138-94f8-464f6ae50ec4",
+   "published": "2026-10-20",
+   "statement": "namespace CollatNet.Termination\n\ntheorem round2_dominance {ι : Type*} [Fintype ι] [DecidableEq ι] (X : Network ι)\n    (hX : X.Standing) (p1 : ι → ι → ℝ) (hp1 : Clears1 X p1) :\n    (∀ i j, (initST X p1).obl i j ≤ (initFT X p1).obl i j) ∧\n      (∀ i j, ratio (initST X p1).obl i j ≤ ratio (initFT X p1).obl i j)\n\nend CollatNet.Termination",
+   "plain": null,
+   "paper": null,
+   "arxiv": null,
+   "tags": [
+    "collateral",
+    "contract-termination",
+    "financial-networks"
+   ]
+  },
+  "p2m-bd42ad": {
+   "url": "https://prove2.me/theorems/bd42adfb-12b9-4649-bfab-294bb29a0832",
+   "published": "2026-11-01",
+   "statement": "noncomputable section\n\nuniverse u\n\nnamespace QAlgorithms.Papers.Independent.Intakethird100.P73\n\nopen CategoryTheory\n\nopen scoped Topology\n\ntheorem good_group_wellSectioned_of_degree_zero\n    (B : KSpace) (hB : IsWeaklyHausdorff B) (G : SimplicialParametrizedGroup B)\n    (hgood : IsGoodSimplicialGroup G)\n    (hzero : IsWellSectioned (G.obj (Opposite.op (SimplexCategory.mk 0)))) :\n    ∀ n : ℕ, IsWellSectioned (G.obj (Opposite.op (SimplexCategory.mk n)))\n\nend QAlgorithms.Papers.Independent.Intakethird100.P73\n\nend",
+   "plain": null,
+   "paper": null,
+   "arxiv": "1203.2460",
+   "tags": [
+    "prove2quantum"
+   ]
+  },
   "p2m-bd8a4c": {
    "url": "https://prove2.me/theorems/bd8a4ca1-e460-44b2-b824-1d72fc060406",
    "published": "2026-11-07",
@@ -2175,6 +2970,18 @@
     "matching",
     "randomized-algorithms",
     "skew-symmetric-flow"
+   ]
+  },
+  "p2m-bde33a": {
+   "url": "https://prove2.me/theorems/bde33a41-2274-474f-9002-d908e23acccf",
+   "published": "2026-11-10",
+   "statement": "namespace FasterPrimeEnum\n\nopen Classical in\n\ntheorem lemma_9_11 :\n    ∃ K : ℝ, 0 < K ∧ ∀ N Y : ℕ, 0 < Y → Y ≤ N →\n      ((((Finset.range N).filter fun n =>\n          0 < n ∧ IsSquarePrime n ∧ ¬ IsSquareRough (Y : ℝ) n).card : ℕ) : ℝ) ≤\n        K * Real.sqrt N * Real.sqrt Y\n\nend FasterPrimeEnum",
+   "plain": null,
+   "paper": "Faster enumeration of primes",
+   "arxiv": "2606.22851",
+   "tags": [
+    "number-theory",
+    "prime-enumeration"
    ]
   },
   "p2m-bedd38": {
@@ -2203,6 +3010,32 @@
     "min-sum-clustering"
    ]
   },
+  "p2m-c0ee28": {
+   "url": "https://prove2.me/theorems/c0ee2807-c75b-45c7-8565-9e27cba3ab30",
+   "published": "2026-10-20",
+   "statement": "namespace CollatNet.Termination\n\ntheorem seized_eq_zero {ι : Type*} [Fintype ι] [DecidableEq ι] (X : Network ι)\n    (hX : X.Standing) (p : ℕ → ι → ι → ℝ) (hp : ClearsFT X p) (k : ℕ)\n    (hk : k + 2 ≤ numRounds ι) (i j : ι) :\n    seizedAt X (stateFT X p k) (p (k + 2)) i j = 0\n\nend CollatNet.Termination",
+   "plain": null,
+   "paper": null,
+   "arxiv": null,
+   "tags": [
+    "collateral",
+    "contract-termination",
+    "financial-networks"
+   ]
+  },
+  "p2m-c200df": {
+   "url": "https://prove2.me/theorems/c200df41-0dd2-508c-8e4d-cbfcf36b1888",
+   "published": "2026-12-08",
+   "statement": "namespace PerfCompIP\n\nopen Classical in\n\ntheorem lemma_1 (k : ℕ) (hk : 1 ≤ k) (ε : ℝ) (hε : ε ≤ 1 / (3 * (k : ℝ)))\n    (ACC : Finset (Bits k)) (hACC : (1 - ε) * 2 ^ k ≤ (ACC.card : ℝ)) :\n    (∃ s : Fin k → Bits k, IsCover ACC s) ∧\n    (((Finset.univ.filter fun s : Fin k → Bits k => ¬ IsCover ACC s).card : ℝ) <\n      (2 : ℝ)⁻¹ ^ k * 2 ^ (k * k))\n\nend PerfCompIP",
+   "plain": "**Lemma 1.** If $x\\in L$ then the preprocessing does not fail. As proved: let $k\\ge1$, $\\epsilon\\le\\frac1{3k}$ and $ACC\\subseteq\\{0,1\\}^k$ with $|ACC|\\ge(1-\\epsilon)\\cdot 2^k$ (for $ACC=ACC_x^{\\hat\\rho,\\hat M}$ and $k=q(|x|)m(|x|)$ this is the completeness of the original game at $x\\in L$). Then\n\n(a) there is a sequence $\\bar s=s^{(1)},\\dots,s^{(k)}$, $s^{(i)}\\in\\{0,1\\}^k$, such that for every $r\\in\\{0,1\\}^k$ at least one of the $r\\oplus s^{(i)}$ is in $ACC$; and\n\n(b) the statement holds for most sequences: fewer than $2^{-k}\\cdot 2^{k\\cdot k}$ of the $2^{k\\cdot k}$ sequences $\\bar s$ are not good.",
+   "paper": null,
+   "arxiv": null,
+   "tags": [
+    "arthur-merlin-games",
+    "complexity-theory",
+    "interactive-proofs"
+   ]
+  },
   "p2m-c3bd0b": {
    "url": "https://prove2.me/theorems/c3bd0bf2-7603-466e-ad15-06851b9c7e3e",
    "published": "2026-10-14",
@@ -2225,6 +3058,30 @@
    "arxiv": null,
    "tags": [
     "distribution-rank"
+   ]
+  },
+  "p2m-c47b2d": {
+   "url": "https://prove2.me/theorems/c47b2da5-e9c5-4977-92f7-a65f122df88c",
+   "published": "2026-10-22",
+   "statement": "namespace SamplingIPM.Spectra\n\ntheorem two_pow_bound {n : ℕ} (R ϑ : ℝ) (hR : 0 < R) (hϑ0 : 0 < ϑ)\n    (θ : EuclideanSpace ℝ (Fin n)) (hθ : 1 / (4 * R) < ‖θ‖) :\n    ‖thetaSeq ϑ θ (mSteps R ϑ θ)‖ ≤ 1 / (4 * R) ∧\n      (1 / 8) * (4 * R * ‖θ‖) ^ (1 / Real.logb 2 (1 - 1 / (2 * Real.sqrt ϑ + 1)))\n          ≤ (2 : ℝ) ^ (-(mSteps R ϑ θ : ℤ) - 2) ∧\n      (1 / 8) * (4 * R * ‖θ‖) ^ (-2 * Real.sqrt ϑ - 1)\n          ≤ (1 / 8) * (4 * R * ‖θ‖) ^ (1 / Real.logb 2 (1 - 1 / (2 * Real.sqrt ϑ + 1)))\n\nend SamplingIPM.Spectra",
+   "plain": "Let $R>0$, $\\vartheta>0$ and $\\theta\\in\\mathbb R^n$ with $\\|\\theta\\|>\\frac1{4R}$. Put $t=\\frac1{2\\sqrt\\vartheta+1}\\in(0,1)$,\n$$\\theta_k=(1-t)^k\\theta,\\qquad m=\\left\\lceil\\frac{\\log_2\\big(\\frac1{4R\\|\\theta\\|}\\big)}{\\log_2(1-t)}\\right\\rceil .$$\nThen\n\n1. $\\|\\theta_m\\|\\le\\frac1{4R}$;\n2. $2^{-m-2}\\ \\ge\\ \\frac18\\,(4R\\|\\theta\\|)^{1/\\log_2(1-t)}$;\n3. $\\frac18\\,(4R\\|\\theta\\|)^{1/\\log_2(1-t)}\\ \\ge\\ \\frac18\\,(4R\\|\\theta\\|)^{-2\\sqrt\\vartheta-1}$.\n\nTogether,\n$$2^{-m-2}\\ \\ge\\ \\frac18\\,(4R\\|\\theta\\|)^{1/\\log_2(1-\\frac1{2\\sqrt\\vartheta+1})}\\ \\ge\\ \\frac18\\,(4R\\|\\theta\\|)^{-2\\sqrt\\vartheta-1}.$$\n\nThese are the elementary estimates that turn the halving chain (15) and the small-parameter bound (14) into the explicit second bound of Theorem 3.1.\n\n**Formalization Note** $0<R$ and $0<\\vartheta$ are stated explicitly because this statement has no convex body: in the paper $R>0$ follows from $K$ having non-empty interior, and $\\vartheta>0$ is the paper's \"$t\\in(0,1)$\". The powers with real exponents are real powers of a base larger than one; $2^{-m-2}$ is an integer power.",
+   "paper": "Complexity Analysis of a Sampling-Based Interior Point Method for Convex Optimization",
+   "arxiv": "1811.07677",
+   "tags": [
+    "interior-point-methods",
+    "real-analysis"
+   ]
+  },
+  "p2m-c50d9f": {
+   "url": "https://prove2.me/theorems/c50d9f10-394a-4a9e-a370-388e44f020ab",
+   "published": "2026-10-31",
+   "statement": "namespace AssignToSeatRM\n\ntheorem rdp_choice_lower_bound {M : ℕ} (A : ℕ → ℕ → ℕ) (d : ℕ → ℕ → ℝ)\n    (hd : ∀ ij ∈ itins M, 0 ≤ d ij.1 ij.2) (i j : ℕ) (hij : (i, j) ∈ itins M)\n    (γ : Idx4 → ℝ) (hγ : IsFeasOPT M (fun u v => (A u v : ℝ)) d 0 γ)\n    (o : Option (ℕ × ℕ)) (ho : IsMaxOption M γ i j o) :\n    d i j / ((i * (M + 1 - j) + 1 : ℕ) : ℝ) ≤ optionValue γ i j o ∧\n      d i j / (((M : ℝ) + 1) ^ 2 / 4 + 1) ≤ optionValue γ i j o\n\nend AssignToSeatRM",
+   "plain": "Let $A\\in\\mathbb N^{\\{u\\le v\\}}$ be maximal-sequence counts, $d\\ge0$ demands, $i\\to j$ an itinerary ($1\\le i\\le j\\le M$), and $\\gamma$ a feasible solution of the dynamic primal (14). Let $o$ be an option of Algorithm 3, line 4, of maximal value: either the rejection $[0,0]$, with value $\\gamma_{0ij0}$, or a pair $(u,v)$ with $u\\le i\\le j\\le v$, with value $\\gamma_{uijv}$, maximizing this value over all $i(M+1-j)+1$ options. Then\n\n$$\\gamma_o\\ \\ge\\ \\frac{d_{ij}}{i(M+1-j)+1}\\ \\ge\\ \\frac{d_{ij}}{(M+1)^2/4+1}.$$\n\nThe first constraint of (14) says that the values of all options sum to $d_{ij}$, so the largest is at least their average. In the proof of Theorem 4, with $d=\\lambda^{[t,\\theta T]}$, this gives the lower bound on RDP's chosen coordinate that drives (EC.28).\n\nThe printed bound has denominator $i^t(M+1-j^t)$, which omits the rejection option. It is false: for $M=N=1$, $T=2$, $C_{11}=1$, $p_{11}=1$, $\\lambda^1_{11}=\\lambda^2_{11}=1$, $\\theta=1$, $t=1$ and request $1\\to1$, one has $A_{11}=1$, $d_{11}=2$, and the unique optimal solution of (14)+(15) is $\\gamma_{1111}=\\gamma_{0110}=1$, whose maximal option has value $1<2=d_{11}/(1\\cdot1)$. Theorem 4 is unaffected: only the constants of (EC.28)–(EC.29) change.",
+   "paper": "Assign-to-Seat",
+   "arxiv": null,
+   "tags": [
+    "linear-programming",
+    "revenue-management"
    ]
   },
   "p2m-c531a0": {
@@ -2332,6 +3189,18 @@
     "multinomial-logit"
    ]
   },
+  "p2m-ca550a": {
+   "url": "https://prove2.me/theorems/ca550a2b-3d82-5012-9cfb-b5d230f4bc8f",
+   "published": "2026-12-23",
+   "statement": "namespace DiracEquation\ntheorem dirac_square {A : Type*} [Ring A] [Algebra ℂ A]\n    (D : DiracMatrices A) (p₁ p₂ p₃ m : ℂ) :\n    (diracHamiltonian D p₁ p₂ p₃ m) ^ 2 = algebraMap ℂ A (p₁ ^ 2 + p₂ ^ 2 + p₃ ^ 2 + m ^ 2)\nend DiracEquation",
+   "plain": null,
+   "paper": null,
+   "arxiv": null,
+   "tags": [
+    "dirac-equation",
+    "mathematical-physics"
+   ]
+  },
   "p2m-cadb9c": {
    "url": "https://prove2.me/theorems/cadb9c8f-7332-4fd0-8c50-ad866ec19c67",
    "published": "2026-10-30",
@@ -2372,6 +3241,19 @@
     "quantum-information",
     "self-testing",
     "zero-error-communication"
+   ]
+  },
+  "p2m-cbb901": {
+   "url": "https://prove2.me/theorems/cbb901bd-036b-41c8-81e8-d77c2d3baf59",
+   "published": "2026-10-08",
+   "statement": "namespace TsallisINF.StoAlpha\ntheorem lemma_17 {K : ℕ} (hK : 0 < K) (α : ℝ) (hα : α ∈ Set.Ioo (0 : ℝ) 1) (ξ : Fin K → ℝ)\n    (hξ : ∀ i, 0 < ξ i) (η : ℝ) (hη : 0 < η) (hηξ : ∀ i, η * ξ i ≤ 1 / 4)\n    (w : Fin K → ℝ) (hw : w ∈ stdSimplex ℝ (Fin K)) (hwpos : ∀ i, 0 < w i)\n    (ℓ : Fin K → ℝ) (hℓ : ∀ i, -1 ≤ ℓ i) :\n    ∀ i, gradPsiConj α ξ η (fun k => gradPsi α ξ η w k - ℓ k) i ^ (2 - α) ≤\n      2 * w i ^ (2 - α)\nend TsallisINF.StoAlpha",
+   "plain": "Let $K\\ge1$, $\\alpha\\in(0,1)$, $\\eta>0$ and $\\xi\\in\\mathbb R^K$ with $\\xi_i>0$ and $\\eta\\xi_i\\le\\frac14$ for all $i$. Let $w$ be a point of the probability simplex $\\Delta^{K-1}$ with all coordinates positive, let $\\ell\\in\\mathbb R^K$ with $\\ell_i\\ge-1$ for all $i$, and set\n$$\\tilde w=\\nabla\\Psi_t^*\\big(\\nabla\\Psi_t(w)-\\ell\\big),$$\nwhere $\\nabla\\Psi_t(w)_i=-\\frac{w_i^{\\alpha-1}-1}{(1-\\alpha)\\eta\\xi_i}$ and $\\nabla\\Psi_t^*(Y)_i=\\big(-\\eta(1-\\alpha)\\xi_iY_i+1\\big)^{1/(\\alpha-1)}$; explicitly $\\tilde w_i=\\big(w_i^{\\alpha-1}+\\eta(1-\\alpha)\\xi_i\\ell_i\\big)^{1/(\\alpha-1)}$. Then\n$$\\tilde w_i^{\\,2-\\alpha}\\le 2\\,w_i^{\\,2-\\alpha}\\qquad\\text{for all } i.$$\n\nThe lemma controls the Hessian of $\\Psi_t^*$ along a mirror step with slightly negative losses; it is what makes the fourth bound of Lemma 11 possible.\n\n**Formalization Note** The coordinates of $w$ are assumed positive, because $\\nabla\\Psi_t(w)$ is only defined there. The base $w_i^{\\alpha-1}+\\eta(1-\\alpha)\\xi_i\\ell_i$ is then at least $3/4$, so the real power is well defined. The page states the lemma for $\\alpha\\in[0,1]$ (with $\\Psi$ at $\\alpha\\in\\{0,1\\}$ given by limits); the Lean statement takes $\\alpha\\in(0,1)$.",
+   "paper": "Tsallis-INF: An Optimal Algorithm for Stochastic and Adversarial Bandits",
+   "arxiv": "1807.07623",
+   "tags": [
+    "bandits",
+    "online-mirror-descent",
+    "tsallis-entropy"
    ]
   },
   "p2m-cbd2ab": {
@@ -2425,6 +3307,21 @@
    "arxiv": null,
    "tags": [
     "communication-complexity"
+   ]
+  },
+  "p2m-d06039": {
+   "url": "https://prove2.me/theorems/d06039db-8f00-41c8-a4aa-206fa3ad95f8",
+   "published": "2026-11-07",
+   "statement": "namespace BipColorHard\n\ntheorem lemma_11 (k s : ℕ) (hk : 1 ≤ k) (A0 B0 : Omega k) (hdisj : Disjoint A0.1 B0.1) :\n    (ConnCorr (connK k s A0 B0) A0 B0 → ∃ b θ : ℝ, ConnAntiferro (connK k s A0 B0) A0 B0 b θ) ∧\n    ∀ (u : ℝ) (L : ℕ), ConnCorr (connKL k s u L A0 B0) A0 B0 →\n      ∃ b θ : ℝ, ConnAntiferro (connKL k s u L A0 B0) A0 B0 b θ\n\nend BipColorHard",
+   "plain": null,
+   "paper": "NP-hardness for Bipartite Colorings up to the Maximum Degree",
+   "arxiv": null,
+   "tags": [
+    "bipartite-graphs",
+    "counting-complexity",
+    "graph-colorings",
+    "np-hardness",
+    "spin-systems"
    ]
   },
   "p2m-d21d0f": {
@@ -2528,6 +3425,32 @@
     "online-learning"
    ]
   },
+  "p2m-d83cac": {
+   "url": "https://prove2.me/theorems/d83cac21-8a63-4248-8ea4-1d5f057a45c5",
+   "published": "2026-10-16",
+   "statement": "namespace DERAggregation.MarketPower\n\nopen Finset\n\ntheorem proposition_7 {ι : Type*} [Fintype ι] (a b C : ι → ℝ) (α : ℝ) (N : ℕ)\n    (h5 : Assumption5 a b C α N) :\n    let dTN : ι → ℝ := fun i => max (-C i + (α - b i) / (2 * a i)) 0\n    let yTN : ℝ := (∑ i, dTN i) / (N : ℝ)\n    FeasTN N dTN (fun _ => yTN) ∧\n    (∀ (d : ι → ℝ) (y : Fin N → ℝ), FeasTN N d y →\n      welT a b C α N d y ≤ welT a b C α N dTN (fun _ => yTN)) ∧\n    ClearsN a b C ((N : ℝ) * yTN) α dTN ∧\n    WTN a b C α N =\n      (∑ i ∈ univ.filter (fun i => α < 2 * a i * C i + b i),\n          (α * C i - (b i - α) ^ 2 / (4 * a i))) +\n        (∑ i ∈ univ.filter (fun i => 2 * a i * C i + b i ≤ α), (a i * C i ^ 2 + b i * C i))\n\nend DERAggregation.MarketPower",
+   "plain": "Consider the single-node market of §5 without prosumer participation (prosumers can only buy, $d_i\\ge0$) and with truthful generators, under Assumption 5. Let\n$$d^{TN}_i=\\Big[-C_i+\\frac{\\alpha-b_i}{2a_i}\\Big]^+,\\qquad y^{TN}_j=\\frac{\\sum_i d^{TN}_i}{N}\\quad(j=1,\\dots,N). \\tag{70}$$\nThen:\n1. $(d^{TN},y^{TN})$ is feasible for the dispatch problem (69) and attains its maximum welfare;\n2. at the price $\\lambda^{TN}=\\alpha$ each $d^{TN}_i$ is prosumer $i$'s optimal purchase and the market clears at the total $Ny^{TN}_j$;\n3. the optimal welfare is\n$$\\mathcal W^{TN}=\\sum_{\\{i\\,:\\,2a_iC_i+b_i>\\alpha\\}}\\Big[\\alpha C_i-\\frac{(b_i-\\alpha)^2}{4a_i}\\Big]+\\sum_{\\{i\\,:\\,2a_iC_i+b_i\\le\\alpha\\}}\\big(a_iC_i^2+b_iC_i\\big). \\tag{71}$$\n\n**Formalization Note** The proposition as printed says \"an optimal solution to (49)\"; the problem meant is (69), and that is what is formalized. The price claim is stated, as in Proposition 5, as market clearing by price-taking prosumers at price $\\alpha$. $\\mathcal W^{TN}$ is a supremum; item 1 shows it is attained. Assumption 5 includes the readings H1, H2 of its informal clauses.",
+   "paper": "Aggregating Distributed Energy Resources: Efficiency and Market Power, working paper",
+   "arxiv": null,
+   "tags": [
+    "economic-dispatch",
+    "electricity-market",
+    "social-welfare"
+   ]
+  },
+  "p2m-d888c2": {
+   "url": "https://prove2.me/theorems/d888c2f1-cdbb-49f5-987e-4cdf9e40914c",
+   "published": "2026-10-07",
+   "statement": "namespace PrivLearn.MaskedParity\n\ntheorem good_event {d : ℕ} (hd : ∃ m : ℕ, d = 2 ^ m) (t : ℕ) (g : Fin t → Dom d → ℝ → ℝ)\n    (hg : ∀ k u y, (y = 1 ∨ y = -1) → (g k u y = 1 ∨ g k u y = -1)) :\n    1 - (t : ℝ) / (2 : ℝ) ^ ((d : ℝ) / 3 + 2) ≤\n      ((Finset.univ.filter fun ra : (Fin d → ZMod 2) × ZMod 2 =>\n          ∀ k, |ip (half 0 (fg (g k))) (half 0 (cMP ra.1 ra.2))| < 1 / (2 : ℝ) ^ ((d : ℝ) / 3)).card\n        : ℝ) / (2 : ℝ) ^ (d + 1)\n\nend PrivLearn.MaskedParity",
+   "plain": "Let $d$ be a power of two, let examples be uniform on the MASKED-PARITY domain $D$, and let $g_1,\\dots,g_t$ be statistical queries with values in $\\{+1,-1\\}$ on labels $y\\in\\{+1,-1\\}$. Let $(\\bar r,\\bar a)$ be uniform on $\\{0,1\\}^d\\times\\{0,1\\}$ and let $\\mathit{Good}$ be the event that $|\\langle f^0_{g_k},c^0_{\\bar r,\\bar a}\\rangle|<1/2^{d/3}$ for every $k\\in[t]$. Then\n$$\\Pr[\\mathit{Good}]\\ge1-\\frac t{2^{d/3+2}} .$$\n\nOn $\\mathit{Good}$ the oracle $\\mathcal O$ answers every query of tolerance at least $2^{-d/3}$ without using $\\bar a$.\n\n**Formalization Note.** The page defines $\\mathit{Good}$ with $c_{\\bar r,\\bar a}$ and $\\le$; the proof needs, and we state, $c^0_{\\bar r,\\bar a}$ and the strict $<$, which is the complement of the event counted on p. 30 and matches the oracle's strict test. The replacement of $c_{\\bar r,\\bar a}$ by $c^0_{\\bar r,\\bar a}$ changes nothing, since $f^0_{g}$ vanishes where $b=1$ and so $\\langle f^0_g,c_{\\bar r,\\bar a}\\rangle=\\langle f^0_g,c^0_{\\bar r,\\bar a}\\rangle$; the strict $<$ makes the event smaller, so the statement implies the printed one. The event does not depend on $\\bar a$ (because $c^0_{r,1}=-c^0_{r,0}$), so the probability \"taken only over $\\bar r$\" equals the probability over the uniform pair, which is the count divided by $2^{d+1}$ stated here. Powers $2^{d/3}$ are real powers.",
+   "paper": "What Can We Learn Privately?",
+   "arxiv": "0803.0924",
+   "tags": [
+    "learning-theory",
+    "parity",
+    "statistical-query-learning"
+   ]
+  },
   "p2m-dabfa9": {
    "url": "https://prove2.me/theorems/dabfa9b2-9293-4a98-a234-990336109b6b",
    "published": "2026-11-10",
@@ -2596,6 +3519,18 @@
     "random-graphs"
    ]
   },
+  "p2m-ddf695": {
+   "url": "https://prove2.me/theorems/ddf69583-d709-5bbc-9344-094226f0c26b",
+   "published": "2026-12-16",
+   "statement": "namespace DomainRelationships\nopen Set TopologicalSpace\ntheorem open_surjections_traceable (X Y : Type) [TopologicalSpace X] [TopologicalSpace Y]\n    (Z : Set (X × Y)) :\n    OpenSurjectiveProjections X Y Z → Traceable X Y Z\nend DomainRelationships",
+   "plain": null,
+   "paper": null,
+   "arxiv": null,
+   "tags": [
+    "domain-theory",
+    "topology"
+   ]
+  },
   "p2m-df68f7": {
    "url": "https://prove2.me/theorems/df68f73f-b1af-5808-a35c-9a43d94ebee5",
    "published": "2026-12-07",
@@ -2607,6 +3542,34 @@
     "combinatorics",
     "quantum-information",
     "representation-theory"
+   ]
+  },
+  "p2m-e143d7": {
+   "url": "https://prove2.me/theorems/e143d726-128d-4d29-96b0-f51cdd442d1b",
+   "published": "2026-11-10",
+   "statement": "namespace GEGIAMP.Relative\n\ntheorem lemma_8_16 (N : ℕ) (A : Fin N → Fin N → ℝ) (hA : IsSymm A) (f : Fin N → ℝ) :\n    |H A f - H A (clipVec f)| / N ≤\n      opNorm A / 2 * (vnorm (fun i => f i - clipVec f i) / Real.sqrt N) *\n        ((vnorm f + vnorm (clipVec f)) / Real.sqrt N)\n\nend GEGIAMP.Relative",
+   "plain": null,
+   "paper": null,
+   "arxiv": "2611.05446",
+   "tags": [
+    "approximate-message-passing",
+    "approximation-algorithms",
+    "random-matrices",
+    "spin-glasses"
+   ]
+  },
+  "p2m-e2161d": {
+   "url": "https://prove2.me/theorems/e2161dd7-44d3-4711-b881-7ba41953ff54",
+   "published": "2026-10-21",
+   "statement": "namespace InterimRatImpl.Sufficiency\n\nuniverse u v w\nvariable {I : Type u} [Fintype I] [DecidableEq I]\n  {T : I → Type v} [∀ i, Fintype (T i)] [∀ i, DecidableEq (T i)]\n  [∀ i, Nonempty (T i)] {A : Type w} [Fintype A] [DecidableEq A]\n\ntheorem lemma_5_2 (E : Env I T A) (f : SCF T A) (h : WeakIRM E f) :\n    SIRBIC E f\n\nend InterimRatImpl.Sufficiency",
+   "plain": null,
+   "paper": "Interim Rationalizable Implementation of Functions",
+   "arxiv": null,
+   "tags": [
+    "implementation-theory",
+    "incomplete-information",
+    "mechanism-design",
+    "rationalizability"
    ]
   },
   "p2m-e2afb8": {
@@ -2660,6 +3623,18 @@
     "bounded-contamination",
     "robust-learning",
     "vc-dimension"
+   ]
+  },
+  "p2m-ed2003": {
+   "url": "https://prove2.me/theorems/ed200362-a2fe-45d4-8d70-ed0d7e358323",
+   "published": "2026-10-07",
+   "statement": "namespace ProductFraming.Trunc\n\ntheorem trunc_lower_bound {n : ℕ} (m p : ℕ) (hm : 1 ≤ m) (hp : 1 ≤ p)\n    (r : Fin n → ℝ) (hr : ∀ i, 0 ≤ r i) (Pt : ℕ → Fin n → Finset (Fin n) → ℝ)\n    (hP : ∀ x ∈ Icc 1 m, ProductFraming.Nest.IsChoiceModel (Pt x)) (lam : ℕ → ℝ) (hlam : ProductFraming.Nest.IsPageLaw m lam)\n    (hB1 : AssumptionB1 m p r Pt) :\n    ∀ y ∈ Icc 1 m, ∀ (S : Finset (Fin n)) (f : Fin n → ℕ), IsTruncRun m p r Pt y S f →\n      Ut p r Pt y * ProductFraming.Nest.tail m lam y ≤ Vt m lam r Pt f\n\nend ProductFraming.Trunc",
+   "plain": null,
+   "paper": "Approximation Algorithms for Product Framing and Pricing",
+   "arxiv": null,
+   "tags": [
+    "approximation-algorithm",
+    "product-framing"
    ]
   },
   "p2m-ed6289": {
@@ -2768,6 +3743,35 @@
     "theorem2-base"
    ]
   },
+  "p2m-f322c6": {
+   "url": "https://prove2.me/theorems/f322c6ed-e92e-5a7b-8518-a4a4365fb395",
+   "published": "2026-12-17",
+   "statement": "namespace PluralismPairwise.Main\n\ntheorem lemma_C_3 {d : ℕ} (hd : 1 ≤ d) (wstar : Fin d → ℝ)\n    (hwstar : IsSimplex wstar) :\n    sSup (Set.range (simulationRange wstar)) = 1 ∧\n    ∃ x : SimulationInput d, simulationRange wstar x = 1\n\nend PluralismPairwise.Main",
+   "plain": null,
+   "paper": null,
+   "arxiv": "2607.02672",
+   "tags": [
+    "algorithmic-game-theory",
+    "economics",
+    "machine-learning",
+    "preference-learning"
+   ]
+  },
+  "p2m-f39508": {
+   "url": "https://prove2.me/theorems/f39508ad-e895-4c06-a3b3-cbe7f964eb6d",
+   "published": "2026-10-31",
+   "statement": "namespace SVFAppt\n\ntheorem eq_3_waiting_max {n : ℕ} (τ : Equiv.Perm (Fin n)) (x b : Fin n → ℝ) (k : ℕ) (hk : k < n) :\n    wait τ x b k = (Finset.range (k + 1)).sup' ⟨k, by simp⟩\n        (fun j => ∑ i ∈ Finset.univ.filter (fun i : Fin n => j ≤ i.val ∧ i.val < k),\n          (b (τ i) - x (τ i))) ∧\n      wait τ x b k = walkMax (fun j : Fin k =>\n        b (τ ⟨k - 1 - j.val, by have := j.isLt; omega⟩) -\n          x (τ ⟨k - 1 - j.val, by have := j.isLt; omega⟩))\n\nend SVFAppt",
+   "plain": "Fix a sequence $\\tau$, a schedule $x$ and a realization $b$ of the service times, and let $W_k$ be the waiting times of the Lindley recursion (1). For every slot $k$ (with $k+1\\le n$ in the paper's 1-based numbering), $W_{k+1}$ is the maximum of the random walk with steps $b_{\\tau(k)}-x_{\\tau(k)},\\ b_{\\tau(k-1)}-x_{\\tau(k-1)},\\dots,b_{\\tau(1)}-x_{\\tau(1)}$:\n\n$$W_{k+1}=\\max\\Big\\{0,\\ \\max\\Big\\{\\sum_{i=j}^{k}\\big(b_{\\tau(i)}-x_{\\tau(i)}\\big):\\ j\\in\\{1,\\dots,k\\}\\Big\\}\\Big\\}.$$\n\nThe statement asserts both forms: the explicit maximum of suffix sums, and the maximum $\\max\\{0,S_1,\\dots,S_k\\}$ of the walk whose $j$-th step is the step of slot $k-j+1$.\n\nThis turns the recursion into a functional of the steps that is convex in each step, which is the starting point of every bound in Section 3.\n\n**Formalization Note** Lean slots are 0-based, so Lean's $W_k$ ($k<n$) is the paper's $W_{k+1}$; the index $j=k$ of the Lean maximum contributes the empty sum $0$. The statement is pathwise.",
+   "paper": "Performance of the Smallest-Variance-First Rule in Appointment Sequencing",
+   "arxiv": "1812.01467",
+   "tags": [
+    "appointment-scheduling",
+    "convex-order",
+    "queueing",
+    "sequencing",
+    "stochastic-orders"
+   ]
+  },
   "p2m-f3d7c6": {
    "url": "https://prove2.me/theorems/f3d7c68a-1b05-5aa8-8c43-1222aff67262",
    "published": "2026-12-07",
@@ -2791,6 +3795,20 @@
    "tags": [
     "sequences",
     "threshold-policy"
+   ]
+  },
+  "p2m-f4a459": {
+   "url": "https://prove2.me/theorems/f4a459b0-8e2d-5128-8428-e6f025b47a6e",
+   "published": "2026-12-17",
+   "statement": "namespace PluralismPairwise.Main\n\ntheorem proposition_4_2 {X : Type*} [Fintype X] [Nonempty X]\n    {Y : X → Type*} [∀ x, Fintype (Y x)] {d : ℕ} (psi : (x : X) → Y x → Fin d → ℝ)\n    (w : Fin d → ℝ) (Fhat : Rule X Y) (hselect : IsLinearSelection Fhat w psi) :\n    Fhat ∈ argMaxOn Set.univ (aggregateUtility (linearPriorityModel psi w))\n\nend PluralismPairwise.Main",
+   "plain": "For every finite nonempty task, feature map, real weight vector, and deterministic rule that selects a maximizer of the weighted feature score at each input, that rule maximizes the aggregate utility of the corresponding linear priority model over all rules.",
+   "paper": null,
+   "arxiv": "2607.02672",
+   "tags": [
+    "algorithmic-game-theory",
+    "economics",
+    "machine-learning",
+    "preference-learning"
    ]
   },
   "p2m-f56eb9": {
@@ -2871,6 +3889,19 @@
     "minimum-price"
    ]
   },
+  "p2m-f8e951": {
+   "url": "https://prove2.me/theorems/f8e951ab-a2a0-4138-9d65-fc5fc13ee8ca",
+   "published": "2026-10-16",
+   "statement": "namespace QuantumTanner.Random\n\nopen TillichZemor.HGP\nopen scoped Classical\n\ntheorem lemma_24 (Δ rA : ℕ)\n    (HA : Matrix (Fin rA) (Fin Δ) (ZMod 2))\n    (V : Finset (Fin Δ → ZMod 2))\n    (hsmall : ((2 * (Finset.univ.filter\n      (fun i : Fin Δ => ∃ v ∈ V, v i ≠ 0)).card : ℕ) : ℕ∞) < minDist (code HA)) :\n    Module.finrank (ZMod 2)\n      (Submodule.span (ZMod 2) (↑(V.image HA.mulVec) : Set (Fin rA → ZMod 2))) =\n    Module.finrank (ZMod 2)\n      (Submodule.span (ZMod 2) (↑V : Set (Fin Δ → ZMod 2)))\n\nend QuantumTanner.Random",
+   "plain": null,
+   "paper": "Quantum Tanner codes",
+   "arxiv": "2202.13641",
+   "tags": [
+    "linear-code",
+    "rank",
+    "syndrome"
+   ]
+  },
   "p2m-f964c5": {
    "url": "https://prove2.me/theorems/f964c5c7-c9cb-475b-aa00-b9dc2b13246d",
    "published": "2026-11-06",
@@ -2909,6 +3940,57 @@
     "product-codes",
     "quantum-error-correction",
     "stabilizer-codes"
+   ]
+  },
+  "p2m-fc2e85": {
+   "url": "https://prove2.me/theorems/fc2e8543-76fe-43cb-b76a-4bdd49d29795",
+   "published": "2026-10-20",
+   "statement": "namespace HetImpatient.FluidSplit\n\ntheorem lemma_1 {m : ℕ} (D : ClassData m) (hD : D.Standing) (i : Fin m) (ni : ℝ)\n    (c : Config) (hc : ClassFeasible D i ni c) :\n    ∃ c' : Config, ClassFeasible D i ni c' ∧ classCost D i c' ≤ classCost D i c ∧\n      c'.J ≤ 2\n\nend HetImpatient.FluidSplit",
+   "plain": null,
+   "paper": "Optimally scheduling heterogeneous impatient customers",
+   "arxiv": null,
+   "tags": [
+    "fluid-model",
+    "impatient-customers",
+    "linear-programming",
+    "queueing"
+   ]
+  },
+  "p2m-fd8746": {
+   "url": "https://prove2.me/theorems/fd874677-1350-43e6-93d9-e07c40978014",
+   "published": "2026-10-20",
+   "statement": "namespace EVSubsidy.Marginal\n\ntheorem theorem_1 (P : Params) (ω : Policy) (hP : P.Standing)\n    (hω : Regime P ω) :\n    (∃! em : (Loc → ℝ) × (Loc → ℝ), IsRE P ω em.1 em.2) ∧\n    ∀ ξ m : Loc → ℝ, IsRE P ω ξ m →\n      ∀ i : Loc, ξ i = xiStar P ω i ∧\n        P.n * m i * ξ i = P.τ * lam P ω ξ i\n\nend EVSubsidy.Marginal",
+   "plain": null,
+   "paper": "Coping with Spatial Mismatch: Subsidy Design for Electric Vehicle and Charging Markets",
+   "arxiv": null,
+   "tags": [
+    "electric-vehicles",
+    "policy-comparison",
+    "subsidy-design"
+   ]
+  },
+  "p2m-fe6d14": {
+   "url": "https://prove2.me/theorems/fe6d149c-588c-4790-84cf-dffb73f6b6f3",
+   "published": "2026-11-10",
+   "statement": "namespace QIndInf\n\ntheorem reference_domination :\n    ∃ c : ℕ, ∀ (gen : SourceModel) (n s t : ℕ),\n      (∀ m, WildeQIT.IsDensityOperator (refState gen n s t m)) ∧\n      (∀ m, traceLast (refState gen n s t (m + 1)) = refState gen n s t m) ∧\n      (∀ T : List Bool, T.length ≤ s → ∀ m,\n        (refState gen n s t m - ((2 : ℂ) ^ (c * s))⁻¹ • (gen n t T).state m).PosSemidef)\n\nend QIndInf",
+   "plain": "There is a constant $c\\in\\mathbb N$ with the following property. For every source model $T\\mapsto\\rho^{T}$ and all $n,s,t\\in\\mathbb N$, let $\\mu$ be the reference state, the uniform mixture of the sources of all programs of length at most $s$. Then:\n\n1. each $\\mu_{R_1\\dots R_m}$ is a density operator;\n2. $\\mathrm{Tr}_{R_{m+1}}\\mu_{R_1\\dots R_{m+1}}=\\mu_{R_1\\dots R_m}$ for every $m$;\n3. for every program $T$ with $|T|\\le s$ and every $m$,\n\n$$\n\\mu_{R_1\\dots R_m}\\ \\ge\\ 2^{-cs}\\,\\rho^{T}_{R_1\\dots R_m}.\n$$\n\nHere $A\\ge B$ means that $A-B$ is positive semidefinite (p.15). This is the domination step (58) of the proof of Theorem 4.2: a single reference, independent of the unknown program and of $m$, gives every admissible source weight at least $2^{-cs}$. The constant is uniform in the source model, $n$, $t$, $s$ and $m$.",
+   "paper": null,
+   "arxiv": "2609.36912",
+   "tags": [
+    "learning-theory",
+    "quantum-information"
+   ]
+  },
+  "p2m-ff4ecd": {
+   "url": "https://prove2.me/theorems/ff4ecd87-8dd9-4518-b11f-28116f32b3ff",
+   "published": "2026-10-07",
+   "statement": "namespace SchrijverSFM.Alg\n\nopen NonmonotoneSubmod.Shared\n\ntheorem greedy_moved_compare {n : ℕ} (f : Finset (Fin n) → ℝ) (hsub : Submodular f)\n    (σ : Equiv.Perm (Fin n)) (s u : Fin n) (hsu : σ s < σ u)\n    (τ : Equiv.Perm (Fin n)) (hτ : IsMoved σ s u τ) :\n    ∀ v : Fin n,\n      (σ s ≤ σ v ∧ σ v < σ u → greedy f τ v ≤ greedy f σ v) ∧\n      (v = u → greedy f σ v ≤ greedy f τ v) ∧\n      (v ≠ u → ¬ (σ s ≤ σ v ∧ σ v < σ u) → greedy f τ v = greedy f σ v)\nend SchrijverSFM.Alg",
+   "plain": null,
+   "paper": "A combinatorial algorithm minimizing submodular functions in strongly polynomial time",
+   "arxiv": null,
+   "tags": [
+    "greedy-algorithm",
+    "submodular-function"
    ]
   }
  }
