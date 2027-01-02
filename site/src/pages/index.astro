@@ -107,7 +107,7 @@ const homes: [number, number, number][] = [
 		{/* Whether a GPU is needed right now: the box /node/ has (plain text until the gateway's numbers arrive). */}
 		<div class="need" data-home-needed>
 			<NodeNeeded>
-				<a slot="links" href={links.nodeAnchor}>Check my card</a>
+				<a slot="links" href={links.nodeNeeds}>Which cards work</a>
 			</NodeNeeded>
 		</div>
 
@@ -173,7 +173,7 @@ const homes: [number, number, number][] = [
 			<p class="node-intro node-needs" data-home-needs>
 				An NVIDIA GPU with <strong>24 GB or more</strong> (RTX 3090, 4090, 5090 class), or <strong>16 GB</strong> (RTX 4080,
 				5070 Ti class) with at most a light desktop on it. An RTX 5060 Ti with 16 GB just passes the speed test;
-				slower cards do not. <a href={`${links.node}#what-you-need`}>Everything it needs</a>
+				slower cards do not. <a href={links.nodeNeeds}>Everything it needs</a>
 			</p>
 
 			<NodeChoice home />
